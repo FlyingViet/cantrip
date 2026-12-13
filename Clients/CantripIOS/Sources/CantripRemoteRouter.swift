@@ -18,6 +18,9 @@ final class CantripRemoteRouter {
     private var probeTask: Task<Void, Never>?
     private var generation = 0
     var now: () -> Date = Date.init
+    /// Stagger interval before hedging an idempotent Outbox send to the next fallback route
+    /// when the primary route (e.g. Tailscale on airplane Wi-Fi) stalls silently.
+    var hedgeDelay: Duration = .milliseconds(1750)
 
     func reset() {
         generation += 1
@@ -69,6 +72,134 @@ final class CantripRemoteRouter {
             readOnly: readOnly, candidates: candidates(readOnly: readOnly),
             operation: operation
         )
+    }
+
+    private enum HedgeEvent<T: Sendable>: Sendable {
+        case finished(index: Int, route: CantripTransport, revision: Int, outcome: Result<T, Error>)
+        case timerFired(nextIndex: Int)
+    }
+
+    /// Runs an **idempotent** operation across available routes with staggered hedging:
+    /// starts on the preferred/highest-priority route, and if it has not answered after
+    /// `hedgeDelay` (or immediately if it throws a route failure), launches the next route
+    /// concurrently. Accepts the first 2xx/success or definitive non-route error (such as 401
+    /// pairing auth or Cloudflare Access rejection), cancels losing attempts, and safely updates
+    /// `preferred` to the winning route.
+    ///
+    /// Callers MUST only invoke this when the host confirms idempotent deduplication
+    /// (`supportsIdempotentSend == true`) and every attempt carries the same `Idempotency-Key`.
+    func performHedged<T: Sendable>(
+        operation: @escaping @Sendable (CantripTransport) async throws -> T
+    ) async throws -> T {
+        let routeCandidates = candidates(readOnly: true, recoverAll: true)
+        guard !routeCandidates.isEmpty else {
+            throw CantripRemoteError.transport(
+                "No healthy route is available. Check the host connection and Remote settings."
+            )
+        }
+        if routeCandidates.count == 1 {
+            return try await perform(readOnly: true, candidates: routeCandidates, operation: operation)
+        }
+
+        let startGeneration = generation
+        let delay = hedgeDelay
+        let initialRevisions = routeCandidates.map { routeRevisions[$0, default: 0] }
+
+        return try await withThrowingTaskGroup(of: HedgeEvent<T>.self) { group in
+            var nextToLaunch = 0
+            var inFlight = 0
+            var launched: [(index: Int, route: CantripTransport, revision: Int)] = []
+            var failedIndices: Set<Int> = []
+            var lastError: Error = CantripRemoteError.invalidResponse
+
+            @MainActor func launchNext() {
+                while nextToLaunch < routeCandidates.count {
+                    let index = nextToLaunch
+                    nextToLaunch += 1
+                    let route = routeCandidates[index]
+                    guard self.available.contains(route) else { continue }
+                    let revision = initialRevisions[index]
+                    launched.append((index: index, route: route, revision: revision))
+                    inFlight += 1
+                    group.addTask {
+                        do {
+                            let value = try await operation(route)
+                            return .finished(index: index, route: route, revision: revision, outcome: .success(value))
+                        } catch {
+                            return .finished(index: index, route: route, revision: revision, outcome: .failure(error))
+                        }
+                    }
+                    if nextToLaunch < routeCandidates.count {
+                        let scheduledIndex = nextToLaunch
+                        group.addTask {
+                            // check:allow-timer: bounded hedge stagger before racing fallback route
+                            try? await Task.sleep(for: delay)
+                            return .timerFired(nextIndex: scheduledIndex)
+                        }
+                    }
+                    break
+                }
+            }
+
+            launchNext()
+
+            while inFlight > 0, let event = try await group.next() {
+                switch event {
+                case .timerFired(let scheduledIndex):
+                    guard !Task.isCancelled, startGeneration == self.generation else {
+                        group.cancelAll()
+                        throw CancellationError()
+                    }
+                    if scheduledIndex == nextToLaunch, nextToLaunch < routeCandidates.count {
+                        launchNext()
+                    }
+                case .finished(let index, let route, let revision, let outcome):
+                    inFlight -= 1
+                    guard !Task.isCancelled, startGeneration == self.generation else {
+                        group.cancelAll()
+                        throw CancellationError()
+                    }
+                    switch outcome {
+                    case .success(let value):
+                        group.cancelAll()
+                        // Cool earlier higher-priority routes that stalled and lost the race so
+                        // immediate follow-up polls/sends stick to the winning route until probed.
+                        for earlier in launched where earlier.index < index && !failedIndices.contains(earlier.index) {
+                            self.failed(earlier.route, revision: earlier.revision)
+                        }
+                        if self.available.contains(route) {
+                            self.routeRevisions[route, default: 0] += 1
+                            self.recoverySuccesses[route] = nil
+                            self.retryAfter[route] = nil
+                            self.preferred = route
+                        }
+                        return value
+                    case .failure(let error):
+                        if error is CancellationError {
+                            if Task.isCancelled {
+                                group.cancelAll()
+                                throw CancellationError()
+                            }
+                            continue
+                        }
+                        // Definitive errors (401 auth, Cloudflare Access rejection, 4xx, capability
+                        // errors) must never hedge further: cancel losers and surface immediately.
+                        guard CantripRemoteError.isRouteFailure(error) else {
+                            group.cancelAll()
+                            throw error
+                        }
+                        failedIndices.insert(index)
+                        self.failed(route, revision: revision)
+                        lastError = error
+                        if inFlight == 0, nextToLaunch < routeCandidates.count {
+                            launchNext()
+                        }
+                    }
+                }
+            }
+            group.cancelAll()
+            throw lastError
+        }
     }
 
     func performMutation<Prepared, Result>(

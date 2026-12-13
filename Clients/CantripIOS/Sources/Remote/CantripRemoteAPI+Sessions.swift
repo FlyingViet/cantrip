@@ -213,10 +213,26 @@ extension CantripRemoteAPI {
     }
 
     /// Validates capabilities against a known session snapshot and encodes the `POST /messages` body.
-    /// Outbox idempotent sends use this directly when cached capabilities are known, avoiding an extra
-    /// full-history `GET` round trip over weak cellular links.
+    /// Outbox idempotent sends and 1-RTT cached-capability sends use this directly, avoiding an extra
+    /// full-history `GET` round trip over weak cellular or airplane Wi-Fi links.
     func encodeMessageBody(
         _ text: String, mode: CantripDeliveryMode, host: CantripRemoteSession?,
+        images: [ChatImageAttachment] = [], videoID: String? = nil, fileIDs: [String] = [],
+        inputRequestID: UUID? = nil, location: CantripClientLocation? = nil,
+        macContext: CantripMacContext? = nil, replyTo: CantripMessageBody.ReplyTo? = nil,
+        clientMessageID: UUID? = nil
+    ) throws -> Data {
+        try Self.encodeMessageBody(
+            text, mode: mode, host: host, isOwnMac: isOwnMac,
+            images: images, videoID: videoID, fileIDs: fileIDs,
+            inputRequestID: inputRequestID, location: location, macContext: macContext,
+            replyTo: replyTo, clientMessageID: clientMessageID
+        )
+    }
+
+    static func encodeMessageBody(
+        _ text: String, mode: CantripDeliveryMode, host: CantripRemoteSession?,
+        isOwnMac: Bool = false,
         images: [ChatImageAttachment] = [], videoID: String? = nil, fileIDs: [String] = [],
         inputRequestID: UUID? = nil, location: CantripClientLocation? = nil,
         macContext: CantripMacContext? = nil, replyTo: CantripMessageBody.ReplyTo? = nil,

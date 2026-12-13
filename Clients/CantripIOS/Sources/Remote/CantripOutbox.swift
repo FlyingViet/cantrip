@@ -44,8 +44,10 @@ struct CantripOutboxItem: Codable, Equatable, Identifiable, Sendable {
     /// Once set, the item is removed from disk persistence immediately so it can never replay,
     /// and stays visible inline only until the session's transcript catches up.
     var acceptedMessageID: String?
-    /// Private Local prompts live strictly in memory and are never persisted to disk.
+    /// Private Local and image-bearing prompts live strictly in memory and are never persisted to disk.
     var isEphemeral: Bool
+    /// Attached images kept strictly in memory (never encoded to the persistent outbox plist).
+    var images: [ChatImageAttachment] = []
     /// Consecutive GET transcript sync failures observed after `acceptedMessageID` was set
     /// (in-memory only; never persisted to disk).
     var postAckSyncFailureCount: Int = 0

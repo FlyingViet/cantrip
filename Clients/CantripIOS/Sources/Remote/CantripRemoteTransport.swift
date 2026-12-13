@@ -229,7 +229,7 @@ actor CantripRequestGate {
     }
 }
 
-enum CantripTransport: Hashable {
+enum CantripTransport: Hashable, Sendable {
     case lan(NWEndpoint)
     case remote(URL)
     case fallbackRemote(URL)

@@ -612,4 +612,76 @@ final class CantripRoutingTests: XCTestCase {
         }
         XCTAssertLessThan(Date().timeIntervalSince(mutationStart), 4.5)
     }
+
+    func testPerformHedgedFailsOverWhenPrimaryStallsCancelsLoserAndUpdatesPreferred() async throws {
+        let fallback = CantripTransport.fallbackRemote(URL(string: "https://fallback.cantrip.example")!)
+        let router = CantripRemoteRouter()
+        router.available = [remote, fallback]
+        router.hedgeDelay = .milliseconds(80)
+
+        let cancelled = expectation(description: "Stalled primary route is cancelled when hedge wins")
+        var attempts: [CantripTransport] = []
+        let start = Date()
+        let result: String = try await router.performHedged { route in
+            await MainActor.run { attempts.append(route) }
+            if route == self.remote {
+                do {
+                    try await Task.sleep(for: .seconds(10))
+                } catch is CancellationError {
+                    cancelled.fulfill()
+                    throw CancellationError()
+                }
+                return "primary"
+            }
+            return "fallback"
+        }
+
+        await fulfillment(of: [cancelled], timeout: 1)
+        XCTAssertEqual(result, "fallback")
+        XCTAssertLessThan(Date().timeIntervalSince(start), 2.0, "Hedge must not wait 12s for black-holed primary")
+        XCTAssertEqual(attempts, [remote, fallback])
+        XCTAssertEqual(router.preferred, fallback, "Winning hedged route must become preferred")
+
+        // Subsequent send goes directly to the promoted fallback route without touching stalled primary.
+        let next: String = try await router.performHedged { route in
+            XCTAssertEqual(route, fallback)
+            return "direct-fallback"
+        }
+        XCTAssertEqual(next, "direct-fallback")
+    }
+
+    func testPerformHedgedNeverHedgesOnDefinitiveAuthErrorsOrFastPrimary() async throws {
+        let fallback = CantripTransport.fallbackRemote(URL(string: "https://fallback.cantrip.example")!)
+        for authError in [
+            CantripRemoteError.authentication,
+            CantripRemoteError.accessAuthentication("Access service token expired"),
+        ] {
+            let router = CantripRemoteRouter()
+            router.available = [remote, fallback]
+            router.hedgeDelay = .milliseconds(80)
+            var attempts: [CantripTransport] = []
+            do {
+                let _: Int = try await router.performHedged { route in
+                    await MainActor.run { attempts.append(route) }
+                    throw authError
+                }
+                XCTFail("Expected auth error")
+            } catch {
+                XCTAssertEqual(attempts, [remote], "401 / tunnel Access auth errors must never hedge to another route")
+            }
+        }
+
+        // Fast primary answer never launches fallback.
+        let router = CantripRemoteRouter()
+        router.available = [remote, fallback]
+        router.hedgeDelay = .milliseconds(150)
+        var fastAttempts: [CantripTransport] = []
+        let value: Int = try await router.performHedged { route in
+            await MainActor.run { fastAttempts.append(route) }
+            return 99
+        }
+        XCTAssertEqual(value, 99)
+        XCTAssertEqual(fastAttempts, [remote])
+        XCTAssertEqual(router.preferred, remote)
+    }
 }

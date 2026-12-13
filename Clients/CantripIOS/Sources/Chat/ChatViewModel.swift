@@ -246,9 +246,12 @@ final class ChatViewModel: ObservableObject {
         let wasEmpty = turns.isEmpty && remote.outboxItems(forSession: targetSessionID).isEmpty
         let isQueuedSend = (remoteDeliveryMode == .queue || remoteDeliveryMode == .auto)
             && remote.selectedSession?.isStreaming == true
-        let usesOutbox = images.isEmpty && video == nil && files.isEmpty && macContext == nil
+        let canQueueImages = !images.isEmpty
+            && images.count <= ImageAttachmentProcessor.maximumCount
+            && remote.supportsImageOutbox(forSession: targetSessionID, mode: remoteDeliveryMode, replyTo: replyTo)
+        let usesOutbox = (images.isEmpty || canQueueImages) && video == nil && files.isEmpty && macContext == nil
             && !(remoteDeliveryMode == .auto && targetSessionID == remote.selectedSessionID && remote.chatInputRequest != nil)
-            && remote.supportsOutbox(forSession: targetSessionID)
+            && (canQueueImages || remote.supportsOutbox(forSession: targetSessionID))
         if usesOutbox {
             let outboxPreview = replyPreview.map {
                 CantripOutboxReplyPreview(author: $0.author ?? "Cantrip", excerpt: $0.excerpt)
@@ -256,6 +259,7 @@ final class ChatViewModel: ObservableObject {
             let outcome = await remote.sendWithOutbox(
                 text,
                 mode: remoteDeliveryMode,
+                images: images,
                 sessionID: targetSessionID,
                 replyTo: replyTo,
                 replyPreview: outboxPreview

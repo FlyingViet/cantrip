@@ -14,11 +14,39 @@ private final class ResilienceTestURLProtocol: URLProtocol {
     }
 
     static var handler: ((URLRequest) throws -> StubResponse)?
+    static var asyncHandler: ((URLRequest) async throws -> StubResponse)?
+    private var loadingTask: Task<Void, Never>?
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
+        if let asyncHandler = Self.asyncHandler {
+            let capturedRequest = request
+            loadingTask = Task { [weak self] in
+                guard let self else { return }
+                do {
+                    let reply = try await asyncHandler(capturedRequest)
+                    try Task.checkCancellation()
+                    var headers = ["Content-Type": "application/json"]
+                    for (k, v) in reply.headers { headers[k] = v }
+                    let response = HTTPURLResponse(
+                        url: capturedRequest.url!,
+                        statusCode: reply.status,
+                        httpVersion: "HTTP/1.1",
+                        headerFields: headers
+                    )!
+                    self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                    self.client?.urlProtocol(self, didLoad: reply.body)
+                    self.client?.urlProtocolDidFinishLoading(self)
+                } catch is CancellationError {
+                    self.client?.urlProtocol(self, didFailWithError: URLError(.cancelled))
+                } catch {
+                    self.client?.urlProtocol(self, didFailWithError: error)
+                }
+            }
+            return
+        }
         guard let handler = Self.handler else {
             client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
             return
@@ -41,7 +69,10 @@ private final class ResilienceTestURLProtocol: URLProtocol {
         }
     }
 
-    override func stopLoading() {}
+    override func stopLoading() {
+        loadingTask?.cancel()
+        loadingTask = nil
+    }
 }
 
 @MainActor
@@ -50,6 +81,7 @@ final class CantripResilienceTests: XCTestCase {
 
     override func tearDown() {
         ResilienceTestURLProtocol.handler = nil
+        ResilienceTestURLProtocol.asyncHandler = nil
         super.tearDown()
     }
 
@@ -622,6 +654,422 @@ final class CantripResilienceTests: XCTestCase {
         }
         XCTAssertTrue(model.outboxItems.isEmpty)
         XCTAssertGreaterThanOrEqual(detailReads, 3)
+        model.setAppActive(false)
+    }
+
+    // MARK: - 5. Independent Outbox Write Lane, Hedged Failover, Background Task & 1-RTT Attachments
+
+    func testOutboxWriteLaneBypassesStalledRequestGateGetPollInFIFOOrder() async throws {
+        let client = makeClient()
+        defer { client.invalidateAndCancel() }
+
+        let model = try await makeModel(client: client)
+        model.appIsActive = true
+        model.apply(try JSONDecoder().decode(CantripSessionResponse.self, from: sessionJSON()).session)
+        model.selectedSessionID = sessionID
+
+        // Hold `requestGate` to simulate a stalled 15-45s GET poll on airplane Wi-Fi.
+        await model.requestGate.lock()
+        var releasedGate = false
+        defer {
+            if !releasedGate {
+                Task { await model.requestGate.unlock() }
+            }
+        }
+
+        var deliveredTexts: [String] = []
+        let msg1 = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1"
+        let msg2 = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2"
+        ResilienceTestURLProtocol.handler = { [unowned self] request in
+            if request.httpMethod == "POST", request.url?.path.hasSuffix("/messages") == true {
+                let body = try JSONSerialization.jsonObject(with: self.readBody(request)) as? [String: Any]
+                let text = body?["text"] as? String ?? ""
+                deliveredTexts.append(text)
+                let serverID = deliveredTexts.count == 1 ? msg1 : msg2
+                return .init(status: 202, body: Data("""
+                {"ok":true,"accepted":true,"deduplicated":false,"sessionID":"\(self.sessionID)","messageID":"\(serverID)","queued":false,"isStreaming":true,"queuedCount":0,"historyRevision":"r\(deliveredTexts.count)"}
+                """.utf8))
+            }
+            return .init(status: 200, body: self.sessionJSON(
+                messages: deliveredTexts.enumerated().map { idx, text in
+                    ["id": idx == 0 ? msg1 : msg2, "role": "user", "text": text, "thinking": "", "activities": []]
+                },
+                revision: "r\(deliveredTexts.count)"
+            ))
+        }
+
+        let first = await model.sendWithOutbox("First", mode: .auto, sessionID: sessionID)
+        let second = await model.sendWithOutbox("Second", mode: .auto, sessionID: sessionID)
+        guard case .enqueued = first, case .enqueued = second else {
+            XCTFail("Expected both prompts to enqueue")
+            return
+        }
+
+        try await until(timeout: 2) {
+            deliveredTexts == ["First", "Second"] && model.outboxItems.isEmpty
+        }
+        XCTAssertEqual(deliveredTexts, ["First", "Second"], "Outbox POSTs must bypass stalled GET polls in strict FIFO order")
+
+        await model.requestGate.unlock()
+        releasedGate = true
+        model.setAppActive(false)
+    }
+
+    func testHedgedOutboxSendFailsOverWithIdenticalClientMessageID() async throws {
+        let client = makeClient()
+        defer { client.invalidateAndCancel() }
+
+        let suite = "CantripResilienceTests.Hedge.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        var secrets: [String: String] = [:]
+        let servers = ServerProfiles(
+            kind: .cantrip,
+            defaults: defaults,
+            credentials: ServerCredentialStore(read: { secrets[$0] }, write: { secrets[$0] = $1 }, remove: { secrets[$0] = nil })
+        )
+        let model = CantripRemoteModel(
+            urlSession: client,
+            servers: servers,
+            savedCopy: CantripSavedCopy(directory: nil),
+            outboxStore: CantripOutboxStore(directory: nil),
+            networkMonitor: CantripNetworkMonitor(startMonitoring: false)
+        )
+        let configured = await model.configure(
+            url: "https://primary.cantrip.example",
+            pairingToken: "hedge-token",
+            tailscaleOnly: true,
+            fallbackURL: "https://fallback.cantrip.example",
+            startPollingImmediately: false
+        )
+        XCTAssertTrue(configured)
+        model.router.hedgeDelay = .milliseconds(80)
+        model.appIsActive = true
+        model.apply(try JSONDecoder().decode(CantripSessionResponse.self, from: sessionJSON()).session)
+        model.selectedSessionID = sessionID
+
+        let acceptedID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+        let lock = NSLock()
+        var postRecords: [(host: String, headerKey: String?, bodyKey: String?)] = []
+
+        ResilienceTestURLProtocol.asyncHandler = { [unowned self] request in
+            let host = request.url?.host ?? ""
+            if request.httpMethod == "POST", request.url?.path.hasSuffix("/messages") == true {
+                let body = try JSONSerialization.jsonObject(with: self.readBody(request)) as? [String: Any]
+                let record = (
+                    host: host,
+                    headerKey: request.value(forHTTPHeaderField: "Idempotency-Key"),
+                    bodyKey: body?["clientMessageID"] as? String
+                )
+                lock.withLock { postRecords.append(record) }
+                if host == "primary.cantrip.example" {
+                    // Simulate black-holed Tailscale socket on airplane Wi-Fi.
+                    try await Task.sleep(for: .seconds(10))
+                }
+                return .init(status: 202, body: Data("""
+                {"ok":true,"accepted":true,"deduplicated":false,"sessionID":"\(self.sessionID)","messageID":"\(acceptedID)","queued":false,"isStreaming":true,"queuedCount":0,"historyRevision":"r-hedge"}
+                """.utf8))
+            }
+            return .init(status: 200, body: self.sessionJSON(
+                messages: [["id": acceptedID, "role": "user", "text": "Hedged airplane prompt", "thinking": "", "activities": []]],
+                revision: "r-hedge"
+            ))
+        }
+
+        let start = Date()
+        let outcome = await model.sendWithOutbox("Hedged airplane prompt", mode: .auto, sessionID: sessionID)
+        guard case .enqueued(let outboxID) = outcome else {
+            XCTFail("Expected .enqueued")
+            return
+        }
+        try await until(timeout: 2) {
+            model.outboxItems.isEmpty
+                && model.selectedSession?.transcript.contains(where: { $0.id == acceptedID }) == true
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(start), 2.0)
+
+        let captured = lock.withLock { postRecords }
+        XCTAssertEqual(captured.map(\.host), ["primary.cantrip.example", "fallback.cantrip.example"])
+        for entry in captured {
+            XCTAssertEqual(entry.headerKey, outboxID.uuidString)
+            XCTAssertEqual(entry.bodyKey, outboxID.uuidString)
+        }
+        XCTAssertEqual(model.router.preferred, .fallbackRemote(URL(string: "https://fallback.cantrip.example")!))
+        XCTAssertEqual(model.activeTransport, .fallbackRemote(URL(string: "https://fallback.cantrip.example")!))
+        model.setAppActive(false)
+    }
+
+    func testOutboxBackgroundTaskAssertionBeginsEndsAndHandlesExpirationCleanly() async throws {
+        let client = makeClient()
+        defer { client.invalidateAndCancel() }
+        let model = try await makeModel(client: client)
+        model.appIsActive = true
+        model.apply(try JSONDecoder().decode(CantripSessionResponse.self, from: sessionJSON()).session)
+        model.selectedSessionID = sessionID
+
+        var begins = 0
+        var ends = 0
+        var expireCallback: (@MainActor () -> Void)?
+        model.beginOutboxBackgroundTask = { _, onExpire in
+            begins += 1
+            expireCallback = onExpire
+            var ended = false
+            return {
+                guard !ended else { return }
+                ended = true
+                ends += 1
+            }
+        }
+
+        // 1. Normal delivery acquires once and releases cleanly on completion.
+        let msgID = "cccccccc-cccc-cccc-cccc-cccccccccccc"
+        ResilienceTestURLProtocol.handler = { [unowned self] request in
+            if request.httpMethod == "POST" {
+                return .init(status: 202, body: Data("""
+                {"ok":true,"accepted":true,"deduplicated":false,"sessionID":"\(self.sessionID)","messageID":"\(msgID)","queued":false,"isStreaming":false,"queuedCount":0,"historyRevision":"r2"}
+                """.utf8))
+            }
+            return .init(status: 200, body: self.sessionJSON(
+                messages: [["id": msgID, "role": "user", "text": "Quick send", "thinking": "", "activities": []]],
+                revision: "r2"
+            ))
+        }
+        _ = await model.sendWithOutbox("Quick send", mode: .auto, sessionID: sessionID)
+        try await until { model.outboxFlushTask == nil && ends == 1 }
+        XCTAssertEqual(begins, 1)
+        XCTAssertEqual(ends, 1)
+
+        // 2. OS background expiration cancels in-flight flush, ends assertion, and parks item as .queued.
+        ResilienceTestURLProtocol.handler = nil
+        let postStarted = expectation(description: "Stalled Outbox POST started")
+        ResilienceTestURLProtocol.asyncHandler = { _ in
+            postStarted.fulfill()
+            try await Task.sleep(for: .seconds(10))
+            return .init(status: 202, body: Data("{}".utf8))
+        }
+        let outcome = await model.sendWithOutbox("Locked phone mid-send", mode: .auto, sessionID: sessionID)
+        guard case .enqueued(let itemID) = outcome else {
+            XCTFail("Expected .enqueued")
+            return
+        }
+        await fulfillment(of: [postStarted], timeout: 1)
+        XCTAssertEqual(begins, 2)
+        expireCallback?()
+        try await until {
+            model.outboxFlushTask == nil
+                && ends == 2
+                && model.outboxItems.first(where: { $0.id == itemID })?.status == .queued
+        }
+        XCTAssertEqual(begins, 2)
+        XCTAssertEqual(ends, 2)
+
+        // 3. Rapid cancel + restart: cancelled flush #1's defer must never erase flush #2's handle.
+        let firstStarted = expectation(description: "First flush POST started")
+        let secondStarted = expectation(description: "Second flush POST started")
+        let callLock = NSLock()
+        var callCount = 0
+        ResilienceTestURLProtocol.asyncHandler = { [unowned self] request in
+            if request.httpMethod == "POST" {
+                let current = callLock.withLock { () -> Int in
+                    callCount += 1
+                    return callCount
+                }
+                if current == 1 {
+                    firstStarted.fulfill()
+                    try await Task.sleep(for: .seconds(10))
+                }
+                secondStarted.fulfill()
+                return .init(status: 202, body: Data("""
+                {"ok":true,"accepted":true,"deduplicated":false,"sessionID":"\(self.sessionID)","messageID":"\(msgID)","queued":false,"isStreaming":false,"queuedCount":0,"historyRevision":"r3"}
+                """.utf8))
+            }
+            return .init(status: 200, body: self.sessionJSON(
+                messages: [["id": msgID, "role": "user", "text": "Locked phone mid-send", "thinking": "", "activities": []]],
+                revision: "r3"
+            ))
+        }
+        model.flushOutbox(immediate: true)
+        await fulfillment(of: [firstStarted], timeout: 2)
+        model.cancelOutboxTasks()
+        model.flushOutbox(immediate: true)
+        await fulfillment(of: [secondStarted], timeout: 2)
+        try await until { model.outboxFlushTask == nil && ends == 4 }
+        XCTAssertEqual(begins, 4)
+        XCTAssertEqual(ends, 4)
+        XCTAssertNil(model.endActiveOutboxBackgroundTask)
+        model.setAppActive(false)
+    }
+
+    func testOneRttAttachmentSendAndImageOutboxSkipRedundantPrepareMessageGet() async throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cantrip-outbox-images-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+
+        let client = makeClient()
+        defer { client.invalidateAndCancel() }
+        let model = try await makeModel(client: client, outboxDirectory: folder)
+        model.appIsActive = true
+        model.connectionState = .connected
+
+        let fullCapJSON = try JSONSerialization.data(withJSONObject: [
+            "session": [
+                "id": sessionID,
+                "title": "Test Tab",
+                "workdir": "/tmp",
+                "isStreaming": false,
+                "canResume": false,
+                "councilMode": false,
+                "queuedCount": 0,
+                "supportsAutoDelivery": true,
+                "supportsIdempotentSend": true,
+                "supportsImageAttachments": true,
+                "supportsVideoAttachments": true,
+                "supportsFileAttachments": true,
+                "supportsMixedAttachments": true,
+                "supportsMessageReplies": true,
+                "supportsPagedHistory": true,
+                "historyRevision": "rev-cap",
+                "messages": [],
+                "queued": [],
+            ] as [String: Any],
+        ])
+        model.apply(try JSONDecoder().decode(CantripSessionResponse.self, from: fullCapJSON).session)
+        model.selectedSessionID = sessionID
+
+        let photo = ChatImageAttachment(data: Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]))
+        let imgMsgID = "dddddddd-dddd-dddd-dddd-dddddddddddd"
+        var methodsBeforeFirstPost: [String] = []
+        var postClientIDs: [String] = []
+        var failFirstPost = true
+
+        ResilienceTestURLProtocol.handler = { [unowned self] request in
+            let method = request.httpMethod ?? ""
+            if method == "POST", request.url?.path.hasSuffix("/messages") == true {
+                let body = try JSONSerialization.jsonObject(with: self.readBody(request)) as? [String: Any]
+                if let cid = body?["clientMessageID"] as? String {
+                    postClientIDs.append(cid)
+                }
+                let sentImages = body?["images"] as? [[String: Any]] ?? []
+                XCTAssertEqual(sentImages.count, 1, "Image attachment must be included in Outbox POST body")
+                if failFirstPost {
+                    failFirstPost = false
+                    throw URLError(.networkConnectionLost)
+                }
+                return .init(status: 202, body: Data("""
+                {"ok":true,"accepted":true,"deduplicated":false,"sessionID":"\(self.sessionID)","messageID":"\(imgMsgID)","queued":false,"isStreaming":true,"queuedCount":0,"historyRevision":"rev-img"}
+                """.utf8))
+            }
+            if postClientIDs.isEmpty {
+                methodsBeforeFirstPost.append(method)
+            }
+            return .init(status: 200, body: self.sessionJSON(
+                messages: [["id": imgMsgID, "role": "user", "text": "Look at this", "thinking": "", "activities": []]],
+                revision: "rev-img"
+            ))
+        }
+
+        // Part A: Image send routes through in-memory Outbox with 0 preflight GETs and idempotent retry.
+        let outcome = await model.sendWithOutbox("Look at this", mode: .auto, images: [photo], sessionID: sessionID)
+        guard case .enqueued(let outboxID) = outcome else {
+            XCTFail("Expected confirmed-capable image send to route through Outbox, got \(outcome)")
+            return
+        }
+        try await until { model.outboxItems.first?.status == .queued && model.outboxItems.first?.attemptCount == 1 }
+        XCTAssertTrue(methodsBeforeFirstPost.isEmpty, "Image Outbox send must not issue a preflight prepareMessage GET")
+        XCTAssertEqual(model.outboxItems.first?.isEphemeral, true, "Image Outbox items stay strictly in memory")
+        model.outboxStore.flush()
+        let pairingKey = try XCTUnwrap(model.savedCopyPairing)
+        XCTAssertTrue(CantripOutboxStore(directory: folder).open(pairing: pairingKey).isEmpty,
+                      "Raw image bytes must never be persisted into the Caches outbox plist")
+
+        model.retryOutboxItem(id: outboxID)
+        try await until {
+            model.outboxItems.isEmpty
+                && model.selectedSession?.transcript.contains(where: { $0.id == imgMsgID }) == true
+        }
+        XCTAssertEqual(postClientIDs, [outboxID.uuidString, outboxID.uuidString],
+                       "Retried image Outbox send must reuse identical clientMessageID")
+
+        // Part B: Direct `send(...)` with live cached capabilities also skips redundant prepareMessage GET (1 RTT).
+        model.apply(try JSONDecoder().decode(CantripSessionResponse.self, from: fullCapJSON).session)
+        model.connectionState = .connected
+        var directMethods: [String] = []
+        ResilienceTestURLProtocol.handler = { request in
+            directMethods.append(request.httpMethod ?? "")
+            return .init(status: 200, body: fullCapJSON)
+        }
+        let sentDirect = await model.send("Direct 1-RTT photo", mode: .auto, images: [photo], sessionID: sessionID)
+        XCTAssertTrue(sentDirect, model.errorMessage ?? "direct send failed")
+        XCTAssertEqual(directMethods, ["POST"], "Cached capabilities must allow 1-RTT POST without redundant prepareMessage GET")
+
+        // Part C: Non-idempotent cold/legacy host must NEVER hedge across routes.
+        let legacySuite = "CantripResilienceTests.NoHedge.\(UUID().uuidString)"
+        let legacyDefaults = try XCTUnwrap(UserDefaults(suiteName: legacySuite))
+        addTeardownBlock { legacyDefaults.removePersistentDomain(forName: legacySuite) }
+        var legacySecrets: [String: String] = [:]
+        let legacyServers = ServerProfiles(
+            kind: .cantrip,
+            defaults: legacyDefaults,
+            credentials: ServerCredentialStore(
+                read: { legacySecrets[$0] },
+                write: { legacySecrets[$0] = $1 },
+                remove: { legacySecrets[$0] = nil }
+            )
+        )
+        let legacyModel = CantripRemoteModel(
+            urlSession: client,
+            servers: legacyServers,
+            savedCopy: CantripSavedCopy(directory: nil),
+            outboxStore: CantripOutboxStore(directory: nil),
+            networkMonitor: CantripNetworkMonitor(startMonitoring: false)
+        )
+        let legacyOK = await legacyModel.configure(
+            url: "https://primary.cantrip.example",
+            pairingToken: "legacy-token",
+            tailscaleOnly: true,
+            fallbackURL: "https://fallback.cantrip.example",
+            startPollingImmediately: false
+        )
+        XCTAssertTrue(legacyOK)
+        legacyModel.router.hedgeDelay = .milliseconds(50)
+        legacyModel.appIsActive = true
+        // Cold/unconfirmed session (no cached supportsIdempotentSend == true): must NOT hedge.
+        let hostsLock = NSLock()
+        var legacyPostHosts: [String] = []
+        ResilienceTestURLProtocol.handler = nil
+        ResilienceTestURLProtocol.asyncHandler = { request in
+            if request.httpMethod == "POST" {
+                hostsLock.withLock { legacyPostHosts.append(request.url?.host ?? "") }
+                try await Task.sleep(for: .milliseconds(160))
+                throw URLError(.networkConnectionLost)
+            }
+            return .init(status: 200, body: fullCapJSON)
+        }
+        let legacyOutcome = await legacyModel.sendWithOutbox("Uncertain write", mode: .auto, sessionID: sessionID)
+        guard case .enqueued(let legacyID) = legacyOutcome else {
+            XCTFail("Expected cold-launch .enqueued")
+            return
+        }
+        try await until { legacyModel.outboxItems.first(where: { $0.id == legacyID })?.status == .failed }
+        XCTAssertEqual(hostsLock.withLock { legacyPostHosts }, ["primary.cantrip.example"],
+                       "Unconfirmed/non-idempotent hosts must never hedge or replay POST across routes")
+
+        // Part D: Stale SavedCopy snapshot with supportsIdempotentSend == true must ALSO refuse hedging.
+        legacyModel.apply(try JSONDecoder().decode(CantripSessionResponse.self, from: fullCapJSON).session)
+        legacyModel.savedCopyParts = [CantripSavedCopy.Part.tab(sessionID)]
+        XCTAssertTrue(legacyModel.isSavedCopy(forSession: sessionID))
+        legacyModel.router.clearCooldowns()
+        hostsLock.withLock { legacyPostHosts.removeAll() }
+        let savedCopyOutcome = await legacyModel.sendWithOutbox("Saved copy cold send", mode: .auto, sessionID: sessionID)
+        guard case .enqueued(let savedCopyID) = savedCopyOutcome else {
+            XCTFail("Expected .enqueued")
+            return
+        }
+        try await until { legacyModel.outboxItems.first(where: { $0.id == savedCopyID })?.status == .failed }
+        XCTAssertEqual(hostsLock.withLock { legacyPostHosts }, ["primary.cantrip.example"],
+                       "Stale SavedCopy capabilities must never authorize hedged failover before live confirmation")
+
+        legacyModel.setAppActive(false)
         model.setAppActive(false)
     }
 }

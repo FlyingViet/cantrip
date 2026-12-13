@@ -94,8 +94,14 @@ private struct CantripOutboxRow: View {
                     CantripQuotedReplyView(replyTo: quotedReply)
                 }
 
-                bubbleContent
-                    .frame(maxWidth: maxBubbleWidth, alignment: .trailing)
+                if !item.images.isEmpty {
+                    outboxImageStrip
+                }
+
+                if !item.visibleText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    bubbleContent
+                        .frame(maxWidth: maxBubbleWidth, alignment: .trailing)
+                }
 
                 statusRow
             }
@@ -114,6 +120,42 @@ private struct CantripOutboxRow: View {
         } message: {
             Text("This prompt hasn't reached your Mac yet and will be removed.")
         }
+    }
+
+    @ViewBuilder
+    private var outboxImageStrip: some View {
+        HStack(spacing: 6) {
+            ForEach(item.images) { attachment in
+                Group {
+                    if let preview = attachment.preview {
+                        #if os(iOS)
+                        Image(uiImage: preview)
+                            .resizable()
+                            .scaledToFill()
+                        #else
+                        Image(nsImage: preview)
+                            .resizable()
+                            .scaledToFill()
+                        #endif
+                    } else {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(bubbleFill.opacity(0.4))
+                            .overlay {
+                                Image(systemName: "photo")
+                                    .foregroundStyle(.white.opacity(0.85))
+                            }
+                    }
+                }
+                .frame(width: 56, height: 56)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75)
+                )
+            }
+        }
+        .opacity(isDimmed ? 0.85 : 1.0)
+        .accessibilityLabel("\(item.images.count) attached \(item.images.count == 1 ? "image" : "images")")
     }
 
     @ViewBuilder

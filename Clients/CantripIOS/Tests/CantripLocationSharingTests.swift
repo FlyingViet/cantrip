@@ -180,4 +180,101 @@ final class CantripLocationSharingTests: XCTestCase {
             "Approximate (~1 km)"
         )
     }
+
+    func testLocationForMessageNeverBlocksOnStaleOrMissingFixAndRefreshesInBackground() async {
+        let sharing = CantripLocationSharing()
+        let enabledKey = CantripLocationSharing.enabledKey
+        let preciseKey = CantripLocationSharing.preciseKey
+        let savedEnabled = UserDefaults.standard.object(forKey: enabledKey)
+        let savedPrecise = UserDefaults.standard.object(forKey: preciseKey)
+        defer {
+            UserDefaults.standard.set(savedEnabled, forKey: enabledKey)
+            UserDefaults.standard.set(savedPrecise, forKey: preciseKey)
+        }
+        UserDefaults.standard.set(true, forKey: enabledKey)
+        UserDefaults.standard.set(true, forKey: preciseKey)
+        sharing.authorizationOverrideForTesting = true
+
+        var clock = Date(timeIntervalSince1970: 10_000)
+        sharing.nowProvider = { clock }
+        var backgroundRefreshes = 0
+        sharing.backgroundRefreshOverrideForTesting = { backgroundRefreshes += 1 }
+
+        // 1. Fresh precise cached fix (< 60s): returned immediately, 0 background refresh.
+        let freshFix = CLLocation(
+            coordinate: CLLocationCoordinate2D(latitude: 37.389_42, longitude: -122.081_87),
+            altitude: 0, horizontalAccuracy: 20, verticalAccuracy: -1,
+            timestamp: clock.addingTimeInterval(-30)
+        )
+        sharing.setCachedFixForTesting(location: freshFix, label: "Mountain View, CA", precise: true)
+        let t0 = Date()
+        let first = await sharing.locationForMessage()
+        XCTAssertLessThan(Date().timeIntervalSince(t0), 0.25)
+        XCTAssertEqual(first?.label, "Mountain View, CA")
+        XCTAssertEqual(first?.age, 30)
+        XCTAssertEqual(backgroundRefreshes, 0)
+
+        // 2. Stale-but-usable precise fix (120s old, < 15m Mac window): returned immediately + async refresh.
+        clock = clock.addingTimeInterval(90)
+        let second = await sharing.locationForMessage()
+        XCTAssertEqual(second?.label, "Mountain View, CA")
+        XCTAssertEqual(second?.age, 120)
+        XCTAssertEqual(backgroundRefreshes, 1)
+
+        // 3. Expired fix (> 15m): returns nil immediately without blocking + kicks off async refresh.
+        clock = clock.addingTimeInterval(15 * 60)
+        let t1 = Date()
+        let third = await sharing.locationForMessage()
+        XCTAssertLessThan(Date().timeIntervalSince(t1), 0.25)
+        XCTAssertNil(third)
+        XCTAssertEqual(backgroundRefreshes, 2)
+
+        // 4. Missing fix: returns nil immediately without blocking + kicks off async refresh.
+        sharing.setCachedFixForTesting(location: nil, label: nil, precise: true)
+        let fourth = await sharing.locationForMessage()
+        XCTAssertNil(fourth)
+        XCTAssertEqual(backgroundRefreshes, 3)
+    }
+
+    func testPrivateLocalDirectSendNeverAttachesLocation() async throws {
+        let original = CantripLocationSharing.provider
+        let location = CantripClientLocation.make(fix(), label: "Mountain View, CA", precise: false,
+                                                  device: "iPhone", timeZone: pacific)
+        var providerCalls = 0
+        CantripLocationSharing.provider = {
+            providerCalls += 1
+            return location
+        }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [LocationRequestProtocol.self]
+        let model = CantripRemoteModel(urlSession: URLSession(configuration: configuration))
+        let configured = await model.configure(url: "https://cantrip.example", pairingToken: "unit-location-token",
+                                               tailscaleOnly: true)
+        XCTAssertTrue(configured)
+        addTeardownBlock { @MainActor in
+            CantripLocationSharing.provider = original
+            model.setAppActive(false)
+            model.clearConfiguration()
+            LocationRequestProtocol.handler = nil
+        }
+
+        let privateID = CantripPrivateLocalIdentity.sessionID
+        let snapshot = Data("""
+        {"session":{"id":"\(privateID)","title":"Private Local","workdir":"/tmp","isStreaming":false,"canResume":false,
+         "councilMode":false,"queuedCount":0,"isLocalPrivate":true,"supportsAutoDelivery":true,"supportsClientLocation":true,"messages":[]}}
+        """.utf8)
+        var postBodies: [[String: Any]] = []
+        LocationRequestProtocol.handler = { request, body in
+            if request.httpMethod == "POST", let body,
+               let object = try JSONSerialization.jsonObject(with: body) as? [String: Any] {
+                postBodies.append(object)
+            }
+            return (200, snapshot)
+        }
+        let ok = await model.send("Private medical note", mode: .auto, sessionID: privateID)
+        XCTAssertTrue(ok, model.errorMessage ?? "send failed")
+        XCTAssertEqual(providerCalls, 0, "Private Local direct sends must never query or attach device location")
+        XCTAssertEqual(postBodies.count, 1)
+        XCTAssertNil(postBodies.first?["location"])
+    }
 }

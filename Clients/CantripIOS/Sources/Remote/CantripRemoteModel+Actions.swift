@@ -655,17 +655,42 @@ extension CantripRemoteModel {
             guard await uploadAttachments(video: video, files: files, text: trimmed, mode: mode,
                                           images: images, sessionID: sessionID) else { return false }
         }
-        // Settings › Location: where this device is, for this message only (nil while it's off).
-        let location = question == nil ? await CantripLocationSharing.provider() : nil
-        let targetSupportsIdempotency = (selectedSession?.id == sessionID ? selectedSession : detailCache[sessionID])?.supportsIdempotentSend == true
+        // Settings › Location: where this device is, for this message only (nil while it's off
+        // or on Private Local sessions). Never blocks on GPS.
+        let isPrivateLocal = cachedSession(for: sessionID)?.isLocalPrivate == true
+            || CantripPrivateLocalIdentity.isPrivateLocal(sessionID)
+        let location = (question == nil && !isPrivateLocal) ? await CantripLocationSharing.provider() : nil
+        let targetSupportsIdempotency = cachedSession(for: sessionID)?.supportsIdempotentSend == true
         let clientMessageID: UUID? = targetSupportsIdempotency ? UUID() : nil
+        // Skip the redundant preflight `prepareMessage` GET round trip when live cached session
+        // capabilities already confirm support for this send (1-RTT send over weak links).
+        let confirmedHost = isConnected ? confirmedCachedSessionForSend(
+            sessionID: sessionID,
+            mode: mode,
+            images: images,
+            video: video,
+            files: files,
+            inputRequestID: question?.id,
+            macContext: question == nil ? macContext : nil,
+            replyTo: question == nil ? replyTo : nil
+        ) : nil
         guard let session = await mutate(prepare: { api in
-            try await api.prepareMessage(trimmed, mode: mode, sessionID: sessionID, images: images,
-                                         videoID: video?.id.uuidString, fileIDs: files.map(\.id.uuidString),
-                                         inputRequestID: question?.id, location: location,
-                                         macContext: question == nil ? macContext : nil,
-                                         replyTo: question == nil ? replyTo : nil,
-                                         clientMessageID: clientMessageID)
+            if let confirmedHost {
+                return try api.encodeMessageBody(
+                    trimmed, mode: mode, host: confirmedHost, images: images,
+                    videoID: video?.id.uuidString, fileIDs: files.map(\.id.uuidString),
+                    inputRequestID: question?.id, location: location,
+                    macContext: question == nil ? macContext : nil,
+                    replyTo: question == nil ? replyTo : nil,
+                    clientMessageID: clientMessageID
+                )
+            }
+            return try await api.prepareMessage(trimmed, mode: mode, sessionID: sessionID, images: images,
+                                                videoID: video?.id.uuidString, fileIDs: files.map(\.id.uuidString),
+                                                inputRequestID: question?.id, location: location,
+                                                macContext: question == nil ? macContext : nil,
+                                                replyTo: question == nil ? replyTo : nil,
+                                                clientMessageID: clientMessageID)
         }, { api, body in
             try await api.sendMessage(body, sessionID: sessionID, clientMessageID: clientMessageID)
         }) else { return false }
@@ -689,11 +714,21 @@ extension CantripRemoteModel {
         let subject = video != nil && !files.isEmpty ? "attachments"
             : video != nil ? "video" : files.count == 1 ? "file" : "files"
         let total = (video?.bytes ?? 0) + files.reduce(0) { $0 + $1.bytes }
-        // An older Mac or a command prompt can't take this message: say so before uploading anything.
+        // Validate capabilities and command/count guards before uploading anything. When live
+        // cached capabilities already confirm support, validate locally without an extra GET RTT.
         do {
-            _ = try await performHistoryRead {
-                try await $0.prepareMessage(text, mode: mode, sessionID: sessionID, images: images,
-                                            videoID: video?.id.uuidString, fileIDs: files.map(\.id.uuidString))
+            if let confirmed = confirmedCachedSessionForSend(
+                sessionID: sessionID, mode: mode, images: images, video: video, files: files
+            ) {
+                _ = try CantripRemoteAPI.encodeMessageBody(
+                    text, mode: mode, host: confirmed, images: images,
+                    videoID: video?.id.uuidString, fileIDs: files.map(\.id.uuidString)
+                )
+            } else {
+                _ = try await performHistoryRead {
+                    try await $0.prepareMessage(text, mode: mode, sessionID: sessionID, images: images,
+                                                videoID: video?.id.uuidString, fileIDs: files.map(\.id.uuidString))
+                }
             }
         } catch {
             errorMessage = error.localizedDescription

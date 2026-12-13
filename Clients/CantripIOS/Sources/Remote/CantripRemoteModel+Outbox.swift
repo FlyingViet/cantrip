@@ -1,5 +1,14 @@
 import Foundation
 import Network
+#if os(iOS)
+import UIKit
+#endif
+
+#if os(iOS)
+private final class CantripOutboxBackgroundTaskBox: @unchecked Sendable {
+    var identifier: UIBackgroundTaskIdentifier = .invalid
+}
+#endif
 
 enum CantripOutboxSendOutcome: Equatable {
     case sentImmediately
@@ -105,10 +114,14 @@ extension CantripRemoteModel {
     }
 
     func cancelOutboxTasks() {
+        outboxFlushID = nil
         outboxFlushTask?.cancel()
         outboxFlushTask = nil
         outboxRetryTask?.cancel()
         outboxRetryTask = nil
+        let endTask = endActiveOutboxBackgroundTask
+        endActiveOutboxBackgroundTask = nil
+        endTask?()
     }
 
     func saveOutbox() {
@@ -116,13 +129,46 @@ extension CantripRemoteModel {
         outboxStore.save(outboxItems, pairing: pairing)
     }
 
-    private func cachedSession(for id: String) -> CantripRemoteSession? {
+    func cachedSession(for id: String) -> CantripRemoteSession? {
         if selectedSession?.id == id { return selectedSession }
         if let detail = detailCache[id] { return detail }
         if let listed = sessions.first(where: { $0.id == id }) { return listed }
         if id == CantripHomeIdentity.sessionID || id == homeSummary?.id { return homeSummary }
         if id == CantripFamiliarIdentity.sessionID || id == familiarSummary?.id { return familiarSummary }
         return nil
+    }
+
+    /// True while this session's cached snapshot (or the session listing it came from) is still
+    /// an unconfirmed cold-launch SavedCopy rather than a live host response.
+    func isSavedCopy(forSession sessionID: String) -> Bool {
+        savedCopyParts.contains(CantripSavedCopy.Part.sessions)
+            || savedCopyParts.contains(Self.savedPart(forSession: sessionID))
+    }
+
+    /// Returns a live cached session snapshot only when it already confirms every capability
+    /// needed for this send (allowing 1-RTT writes without a redundant `prepareMessage` GET).
+    func confirmedCachedSessionForSend(
+        sessionID: String,
+        mode: CantripDeliveryMode,
+        images: [ChatImageAttachment] = [],
+        video: ChatVideoAttachment? = nil,
+        files: [ChatFileAttachment] = [],
+        inputRequestID: UUID? = nil,
+        macContext: CantripMacContext? = nil,
+        replyTo: CantripMessageBody.ReplyTo? = nil
+    ) -> CantripRemoteSession? {
+        // Chat input replies must always verify pending question freshness on the host.
+        guard inputRequestID == nil,
+              !isSavedCopy(forSession: sessionID),
+              let cached = cachedSession(for: sessionID) else { return nil }
+        if mode == .auto, cached.supportsAutoDelivery != true { return nil }
+        if !images.isEmpty, cached.supportsImageAttachments != true { return nil }
+        if video != nil, cached.supportsVideoAttachments != true { return nil }
+        if !files.isEmpty, cached.supportsFileAttachments != true { return nil }
+        if video != nil, !images.isEmpty, cached.supportsMixedAttachments != true { return nil }
+        if replyTo != nil, cached.supportsMessageReplies != true { return nil }
+        if macContext != nil, cached.supportsMacContext != true { return nil }
+        return cached
     }
 
     /// True when this session can safely queue prompts in the local Outbox with idempotent
@@ -133,13 +179,30 @@ extension CantripRemoteModel {
             return true
         }
         if cached.supportsIdempotentSend == true { return true }
-        if showsSavedCopy || !isConnected { return true }
+        if isSavedCopy(forSession: sessionID) || !isConnected { return true }
         return false
     }
 
+    /// True when image-bearing prompts can safely route through the in-memory Outbox for
+    /// 1-RTT compact-ACK delivery, independent write-lane FIFO, and hedged idempotent failover.
+    func supportsImageOutbox(
+        forSession sessionID: String,
+        mode: CantripDeliveryMode,
+        replyTo: CantripMessageBody.ReplyTo? = nil
+    ) -> Bool {
+        guard !isSavedCopy(forSession: sessionID),
+              let cached = cachedSession(for: sessionID),
+              cached.supportsIdempotentSend == true,
+              cached.supportsImageAttachments == true else { return false }
+        if mode == .auto, cached.supportsAutoDelivery != true { return false }
+        if replyTo != nil, cached.supportsMessageReplies != true { return false }
+        return true
+    }
+
     /// Sends a prompt through the local Outbox (idempotent `clientMessageID` + compact ACK +
-    /// automatic backoff/path-recovery retry) for text messages, or falls back cleanly to direct
-    /// `send(...)` for attachments, input replies, Mac screen context, or older non-idempotent hosts.
+    /// independent write lane + hedged route failover + automatic backoff/path-recovery retry)
+    /// for text prompts and confirmed-capable image sends, or falls back cleanly to direct
+    /// `send(...)` for video/file uploads, input replies, Mac screen context, or older hosts.
     @discardableResult
     func sendWithOutbox(
         _ text: String,
@@ -158,10 +221,14 @@ extension CantripRemoteModel {
               let sessionID = sessionID ?? selectedSessionID else { return .failed }
 
         let question = mode == .auto && sessionID == selectedSessionID ? chatInputRequest : nil
+        let canQueueImages = !images.isEmpty
+            && images.count <= ImageAttachmentProcessor.maximumCount
+            && supportsImageOutbox(forSession: sessionID, mode: mode, replyTo: replyTo)
         let mustSendDirectly = question != nil
-            || !images.isEmpty || video != nil || !files.isEmpty
+            || video != nil || !files.isEmpty
             || macContext != nil
-            || !supportsOutbox(forSession: sessionID)
+            || (!images.isEmpty && !canQueueImages)
+            || (images.isEmpty && !supportsOutbox(forSession: sessionID))
 
         if mustSendDirectly {
             let ok = await send(
@@ -172,11 +239,13 @@ extension CantripRemoteModel {
         }
 
         let target = cachedSession(for: sessionID)
-        // Fail closed: keep Private Local (by metadata or fixed UUID) and unverified cold-launch
-        // sessions strictly in memory so private prompts can never land on disk.
+        // Fail closed: keep Private Local (by metadata or fixed UUID), unverified cold-launch
+        // sessions, and image-bearing items strictly in memory so private prompts and raw photos
+        // never land in Caches plists.
         let isEphemeral = target == nil
             || target?.isLocalPrivate == true
             || CantripPrivateLocalIdentity.isPrivateLocal(sessionID)
+            || !images.isEmpty
         let item = CantripOutboxItem(
             id: UUID(),
             pairingKey: savedCopyPairing ?? "",
@@ -192,7 +261,8 @@ extension CantripRemoteModel {
             nextRetryAt: nil,
             lastError: nil,
             acceptedMessageID: nil,
-            isEphemeral: isEphemeral
+            isEphemeral: isEphemeral,
+            images: images
         )
         outboxItems.append(item)
         saveOutbox()
@@ -241,6 +311,49 @@ extension CantripRemoteModel {
         }
     }
 
+    static func defaultBeginOutboxBackgroundTask(
+        name: String,
+        onExpire: @escaping @MainActor () -> Void
+    ) -> (@MainActor () -> Void) {
+        #if os(iOS)
+        let box = CantripOutboxBackgroundTaskBox()
+        let endOnce: @MainActor () -> Void = {
+            guard box.identifier != .invalid else { return }
+            let id = box.identifier
+            box.identifier = .invalid
+            UIApplication.shared.endBackgroundTask(id)
+        }
+        box.identifier = UIApplication.shared.beginBackgroundTask(withName: name) {
+            Task { @MainActor in
+                onExpire()
+                endOnce()
+            }
+        }
+        return endOnce
+        #else
+        return {}
+        #endif
+    }
+
+    private func handleOutboxBackgroundTaskExpired(flushID: UUID) {
+        guard outboxFlushID == flushID else { return }
+        outboxFlushID = nil
+        outboxFlushTask?.cancel()
+        outboxFlushTask = nil
+        let endTask = endActiveOutboxBackgroundTask
+        endActiveOutboxBackgroundTask = nil
+        endTask?()
+        var resetAny = false
+        for idx in outboxItems.indices where !outboxItems[idx].isAcceptedOnHost && outboxItems[idx].status == .sending {
+            outboxItems[idx].status = .queued
+            resetAny = true
+        }
+        if resetAny {
+            saveOutbox()
+        }
+        outboxStore.flush()
+    }
+
     func flushOutbox(immediate: Bool = false) {
         guard isConfigured, hasPendingOutboxItems else { return }
         if immediate {
@@ -249,11 +362,28 @@ extension CantripRemoteModel {
         }
         guard outboxFlushTask == nil else { return }
         let generation = configurationGeneration
+        let flushID = UUID()
+        outboxFlushID = flushID
+        let endBackgroundTask = beginOutboxBackgroundTask("CantripOutboxDelivery") { [weak self] in
+            self?.handleOutboxBackgroundTaskExpired(flushID: flushID)
+        }
+        endActiveOutboxBackgroundTask = endBackgroundTask
         outboxFlushTask = Task { [weak self] in
-            guard let self else { return }
+            guard let self else {
+                endBackgroundTask()
+                return
+            }
             defer {
-                self.outboxFlushTask = nil
-                self.scheduleNextOutboxRetry()
+                endBackgroundTask()
+                if self.outboxFlushID == flushID {
+                    self.outboxFlushID = nil
+                    self.outboxFlushTask = nil
+                    self.endActiveOutboxBackgroundTask = nil
+                    if !self.appIsActive {
+                        self.outboxStore.flush()
+                    }
+                    self.scheduleNextOutboxRetry()
+                }
             }
             await self.drainOutbox(generation: generation, ignoreBackoff: immediate)
         }
@@ -315,7 +445,8 @@ extension CantripRemoteModel {
                     markDisconnected()
                     break
                 }
-                let targetSupportsIdempotency = cachedSession(for: item.sessionID)?.supportsIdempotentSend == true
+                let targetSupportsIdempotency = !isSavedCopy(forSession: item.sessionID)
+                    && cachedSession(for: item.sessionID)?.supportsIdempotentSend == true
                 if Self.isRetryableOutboxError(error, hostSupportsIdempotency: targetSupportsIdempotency) {
                     let nextAttempt = outboxItems[idx].attemptCount + 1
                     let delay = CantripOutboxBackoff.delay(forAttempt: nextAttempt)
@@ -343,37 +474,60 @@ extension CantripRemoteModel {
         generation: Int
     ) async throws -> CantripMessageAckResponse {
         guard let token else { throw missingTokenError }
-        let isPrivateLocal = item.isEphemeral || CantripPrivateLocalIdentity.isPrivateLocal(item.sessionID)
+        let cached = cachedSession(for: item.sessionID)
+        let isLiveConfirmed = !isSavedCopy(forSession: item.sessionID) && cached != nil
+        let isPrivateLocal = !isLiveConfirmed
+            || cached?.isLocalPrivate == true
+            || CantripPrivateLocalIdentity.isPrivateLocal(item.sessionID)
         let location = isPrivateLocal ? nil : await CantripLocationSharing.provider()
         guard generation == configurationGeneration else { throw CancellationError() }
-        let cached = cachedSession(for: item.sessionID)
-        let canFailoverAcrossRoutes = cached?.supportsIdempotentSend == true
+        // Require a live-confirmed host capability snapshot (never a stale SavedCopy) before
+        // hedging across routes so a rolled-back or legacy host can never receive a replayed POST.
+        let canFailoverAcrossRoutes = isLiveConfirmed && cached?.supportsIdempotentSend == true
         let profile = networkMonitor.currentProfile
         let access = scopedAccessToken
+        let session = urlSession
+        // Encode once before routing so every hedged attempt carries the exact same JSON body
+        // and Idempotency-Key / clientMessageID (zero duplicate payload work or digest mismatch).
+        let body = try CantripRemoteAPI.encodeMessageBody(
+            item.text,
+            mode: item.mode,
+            host: cached,
+            images: item.images,
+            location: location,
+            replyTo: item.replyTo,
+            clientMessageID: item.id
+        )
 
-        return try await requestGate.withLock {
+        // Independent FIFO write lane off `requestGate` so stalled GET polls never block sends.
+        return try await outboxWriteGate.withLock {
             guard generation == self.configurationGeneration else { throw CancellationError() }
             self.updateRoutes()
-            let ack = try await self.router.perform(readOnly: canFailoverAcrossRoutes) { transport in
-                let api = CantripRemoteAPI(
-                    transport: transport,
-                    token: token,
-                    urlSession: self.urlSession,
-                    savedCopy: self.savedCopyUse,
-                    networkProfile: profile,
-                    accessToken: access
-                )
-                let body = try api.encodeMessageBody(
-                    item.text,
-                    mode: item.mode,
-                    host: cached,
-                    location: location,
-                    replyTo: item.replyTo,
-                    clientMessageID: item.id
-                )
-                return try await api.sendMessageCompact(body, sessionID: item.sessionID, clientMessageID: item.id)
+            if canFailoverAcrossRoutes {
+                return try await self.router.performHedged { transport in
+                    let api = CantripRemoteAPI(
+                        transport: transport,
+                        token: token,
+                        urlSession: session,
+                        savedCopy: nil,
+                        networkProfile: profile,
+                        accessToken: access
+                    )
+                    return try await api.sendMessageCompact(body, sessionID: item.sessionID, clientMessageID: item.id)
+                }
+            } else {
+                return try await self.router.perform(readOnly: false) { transport in
+                    let api = CantripRemoteAPI(
+                        transport: transport,
+                        token: token,
+                        urlSession: session,
+                        savedCopy: nil,
+                        networkProfile: profile,
+                        accessToken: access
+                    )
+                    return try await api.sendMessageCompact(body, sessionID: item.sessionID, clientMessageID: item.id)
+                }
             }
-            return ack
         }
     }
 

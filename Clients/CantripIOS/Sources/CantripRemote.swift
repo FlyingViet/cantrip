@@ -195,6 +195,7 @@ final class CantripRemoteModel: ObservableObject {
     var transientPollFailures = 0
     var transientDetailFailures = 0
     var outboxFlushTask: Task<Void, Never>?
+    var outboxFlushID: UUID?
     var outboxRetryTask: Task<Void, Never>?
     /// Live SSE subscription state for the currently active tab (automatic fallback to delta polling).
     var sseTask: Task<Void, Never>?
@@ -414,12 +415,17 @@ final class CantripRemoteModel: ObservableObject {
     var activeTransport: CantripTransport?
     let lanBrowser = CantripLANBrowser()
     let requestGate = CantripRequestGate()
+    /// Independent FIFO write lane for Outbox POSTs so stalled GET polls never block sends.
+    let outboxWriteGate = CantripRequestGate()
     let router = CantripRemoteRouter()
     let networkMonitor: CantripNetworkMonitor
     var networkObserverID: UUID?
     let outboxStore: CantripOutboxStore
     var now: () -> Date = Date.init
     var onFlushIdleConnections: () -> Void = { CantripRemoteAPI.flushIdleConnections() }
+    /// Acquires an OS background-execution assertion while Outbox delivery runs (iOS `beginBackgroundTask`).
+    var beginOutboxBackgroundTask: @MainActor (String, @escaping @MainActor () -> Void) -> (@MainActor () -> Void) = CantripRemoteModel.defaultBeginOutboxBackgroundTask
+    var endActiveOutboxBackgroundTask: (@MainActor () -> Void)?
     let urlSession: URLSession?
     let imageCache: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>()

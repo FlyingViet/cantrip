@@ -80,6 +80,11 @@ final class CantripLocationSharing: NSObject, ObservableObject, CLLocationManage
     private var fix: (location: CLLocation, label: String?, precise: Bool)?
     private var waiters: [(id: UUID, continuation: CheckedContinuation<CLLocation?, Never>)] = []
     private var request = 0
+    private var backgroundRefreshTask: Task<Void, Never>?
+    /// Test seams for deterministic non-blocking cache validation without CoreLocation hardware.
+    var nowProvider: () -> Date = Date.init
+    var authorizationOverrideForTesting: Bool?
+    var backgroundRefreshOverrideForTesting: (() -> Void)?
 
     static var deviceName: String {
         #if os(iOS)
@@ -125,6 +130,7 @@ final class CantripLocationSharing: NSObject, ObservableObject, CLLocationManage
     }
 
     private var isAuthorized: Bool {
+        if let authorizationOverrideForTesting { return authorizationOverrideForTesting }
         switch manager.authorizationStatus {
         case .authorizedAlways: return true
         #if os(iOS)
@@ -136,14 +142,43 @@ final class CantripLocationSharing: NSObject, ObservableObject, CLLocationManage
 
     private func refreshAccuracyAuthorization() {
         #if os(iOS)
-        hasFullAccuracy = (manager.accuracyAuthorization == .fullAccuracy)
+        if authorizationOverrideForTesting == nil {
+            hasFullAccuracy = (manager.accuracyAuthorization == .fullAccuracy)
+        }
         #else
         hasFullAccuracy = true
         #endif
     }
 
+    func setCachedFixForTesting(location: CLLocation?, label: String?, precise: Bool) {
+        if let location {
+            fix = (location: location, label: label, precise: precise)
+            latestLocation = CantripClientLocation.make(
+                location, label: label, precise: precise, device: Self.deviceName, now: nowProvider()
+            )
+        } else {
+            fix = nil
+            latestLocation = nil
+        }
+    }
+
+    private func triggerBackgroundRefreshIfNeeded() {
+        if let backgroundRefreshOverrideForTesting {
+            backgroundRefreshOverrideForTesting()
+            return
+        }
+        guard backgroundRefreshTask == nil else { return }
+        backgroundRefreshTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.backgroundRefreshTask = nil }
+            _ = await self.currentFix(forceRefresh: false)
+        }
+    }
+
     /// Settings turned sharing on, or changed precision: ask for permission, then find the place.
     func settingsChanged() {
+        backgroundRefreshTask?.cancel()
+        backgroundRefreshTask = nil
         fix = nil
         guard isEnabled else {
             resolveAll(nil)
@@ -159,7 +194,7 @@ final class CantripLocationSharing: NSObject, ObservableObject, CLLocationManage
         case .denied, .restricted:
             state = .denied
         default:
-            Task { _ = await currentFix(forceRefresh: true) }
+            triggerBackgroundRefreshIfNeeded()
         }
     }
 
@@ -170,24 +205,63 @@ final class CantripLocationSharing: NSObject, ObservableObject, CLLocationManage
         refreshAccuracyAuthorization()
         let effectivePrecise = Self.effectivePrecision(requested: isPrecise, hasFullAccuracy: hasFullAccuracy)
         let maxAge = Self.cacheAgeLimit(precise: effectivePrecise)
-        if let fix, fix.precise == effectivePrecise, Date().timeIntervalSince(fix.location.timestamp) < maxAge {
+        if let fix, fix.precise == effectivePrecise,
+           nowProvider().timeIntervalSince(fix.location.timestamp) < maxAge {
             return
         }
-        Task { _ = await currentFix(forceRefresh: false) }
+        triggerBackgroundRefreshIfNeeded()
     }
 
     /// Forces a fresh GPS/network fix immediately (used by Settings' Refresh button).
     func refreshNow() {
         guard isEnabled else { return }
+        backgroundRefreshTask?.cancel()
+        backgroundRefreshTask = nil
         fix = nil
         Task { _ = await currentFix(forceRefresh: true) }
     }
 
-    /// The location for the message or voice session being sent; nil while sharing is off, not
-    /// allowed, or no fix arrives within a few seconds (the Mac's location stands in, and the reply says so).
+    /// Non-blocking cached location for a message or voice session being sent.
+    ///
+    /// Never awaits GPS or reverse geocoding on the send path (which can stall 5–8s indoors or
+    /// on airplane Wi-Fi). Returns a fresh cached fix immediately, returns a still-valid (<15m)
+    /// cached fix while refreshing asynchronously in the background, or returns nil immediately
+    /// while kicking off an async refresh so the Mac's location stands in for this turn.
     func locationForMessage() async -> CantripClientLocation? {
-        guard isEnabled, let fix = await currentFix(forceRefresh: false) else { return nil }
-        return CantripClientLocation.make(fix.location, label: fix.label, precise: fix.precise, device: Self.deviceName)
+        cachedLocationForMessage()
+    }
+
+    func cachedLocationForMessage() -> CantripClientLocation? {
+        guard isEnabled else { return nil }
+        guard isAuthorized else {
+            if authorizationOverrideForTesting == nil {
+                state = manager.authorizationStatus == .notDetermined ? .needsPermission : .denied
+                if manager.authorizationStatus == .notDetermined {
+                    manager.requestWhenInUseAuthorization()
+                }
+            }
+            return nil
+        }
+        refreshAccuracyAuthorization()
+        let effectivePrecise = Self.effectivePrecision(requested: isPrecise, hasFullAccuracy: hasFullAccuracy)
+        let cacheLimit = Self.cacheAgeLimit(precise: effectivePrecise)
+        let now = nowProvider()
+        if let fix, fix.precise == effectivePrecise {
+            let age = now.timeIntervalSince(fix.location.timestamp)
+            if age < cacheLimit {
+                return CantripClientLocation.make(
+                    fix.location, label: fix.label, precise: fix.precise, device: Self.deviceName, now: now
+                )
+            }
+            if age < Self.maximumAge {
+                triggerBackgroundRefreshIfNeeded()
+                return CantripClientLocation.make(
+                    fix.location, label: fix.label, precise: fix.precise, device: Self.deviceName, now: now
+                )
+            }
+        }
+        triggerBackgroundRefreshIfNeeded()
+        return nil
     }
 
     private func currentFix(forceRefresh: Bool) async -> (location: CLLocation, label: String?, precise: Bool)? {
