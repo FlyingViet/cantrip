@@ -1448,8 +1448,12 @@ extension RemoteControlServer {
                     }
                     end = index
                 }
+                let afterMessageID = request.query("before") == nil
+                    ? request.query("afterMessageID").flatMap(UUID.init(uuidString:))
+                    : nil
                 sendPagedSession(session, summary: summary, end: end,
                                  recentExchanges: request.query("before") == nil ? recentExchanges : nil,
+                                 afterMessageID: afterMessageID,
                                  on: connection)
                 return
             }

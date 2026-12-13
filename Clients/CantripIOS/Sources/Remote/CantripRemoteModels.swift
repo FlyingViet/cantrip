@@ -979,6 +979,10 @@ struct CantripRemoteSession: Decodable, Equatable, Identifiable {
     /// (nil when `messages[0]` is index 0). Enables gapless stitching even when a >128 KB reply
     /// causes `recentExchanges` to drop the prior exchange and return only `[U_new, A_new]`.
     var previousMessageID: String? = nil
+    /// True when the host returned an incremental tail starting at `deltaAnchorID` in response to
+    /// `?afterMessageID=`. Absent on full/paged responses and older hosts.
+    var isDelta: Bool? = nil
+    var deltaAnchorID: String? = nil
     /// Cantrip Home: "N Replies" for each prompt whose thread other messages split up, by prompt
     /// ID, for the whole conversation. Nil from older Macs.
     var threadReplies: [String: Int]? = nil

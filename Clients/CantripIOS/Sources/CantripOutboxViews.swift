@@ -31,6 +31,7 @@ struct CantripOutboxTranscript: View {
                     style: style,
                     waitingForSignal: waitingForSignal,
                     onRetry: { model.retryOutboxItem(id: item.id) },
+                    onRetrySync: { model.retryPostAckSync(forSession: item.sessionID) },
                     onDiscard: { model.discardOutboxItem(id: item.id) }
                 )
                 .id("outbox:\(item.id.uuidString)")
@@ -44,6 +45,7 @@ private struct CantripOutboxRow: View {
     let style: CantripOutboxTranscript.Style
     let waitingForSignal: Bool
     let onRetry: () -> Void
+    let onRetrySync: () -> Void
     let onDiscard: () -> Void
 
     @State private var confirmDiscard = false
@@ -132,8 +134,8 @@ private struct CantripOutboxRow: View {
                 .background(bubbleFill.opacity(isDimmed ? 0.82 : 1.0), in: shape)
                 .overlay(
                     shape.strokeBorder(
-                        item.status == .failed ? Color.orange.opacity(0.8) : CantripHomeTheme.userBubbleBorder,
-                        lineWidth: item.status == .failed ? 1.2 : 1
+                        (item.status == .failed || item.hasPostAckSyncDelay) ? Color.orange.opacity(0.8) : CantripHomeTheme.userBubbleBorder,
+                        lineWidth: (item.status == .failed || item.hasPostAckSyncDelay) ? 1.2 : 1
                     )
                 )
         case .familiar:
@@ -146,7 +148,7 @@ private struct CantripOutboxRow: View {
                 .padding(.vertical, 10)
                 .background(bubbleFill.opacity(isDimmed ? 0.82 : 1.0), in: shape)
                 .overlay {
-                    if item.status == .failed {
+                    if item.status == .failed || item.hasPostAckSyncDelay {
                         shape.strokeBorder(Color.orange.opacity(0.8), lineWidth: 1.2)
                     }
                 }
@@ -156,13 +158,58 @@ private struct CantripOutboxRow: View {
     @ViewBuilder
     private var statusRow: some View {
         if item.isAcceptedOnHost {
-            HStack(spacing: 5) {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                Text("Sent · Syncing…")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            if item.isRetryingPostAckSync {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text("Sent · Retrying sync…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .accessibilityIdentifier("outbox.item.retryingSync")
+            } else if item.hasPostAckSyncDelay {
+                VStack(alignment: .trailing, spacing: 2) {
+                    HStack(spacing: 8) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.caption2)
+                                .foregroundStyle(.orange)
+                            Text("Sent · Sync delayed")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.orange)
+                        }
+                        Button("Retry") {
+                            guard CantripSwipeTaps.allowsTap() else { return }
+                            onRetrySync()
+                        }
+                        .font(.caption.weight(.semibold))
+                        .buttonStyle(.plain)
+                        .foregroundStyle(actionAccent)
+                        #if os(iOS)
+                        .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+                        #endif
+                        .contentShape(Rectangle())
+                        .accessibilityIdentifier("outbox.item.retrySync")
+                    }
+                    if let reason = item.postAckSyncError, !reason.isEmpty {
+                        Text(reason)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.trailing)
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("outbox.item.syncDelayed")
+            } else {
+                HStack(spacing: 5) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text("Sent · Syncing…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
         } else {
             switch item.status {

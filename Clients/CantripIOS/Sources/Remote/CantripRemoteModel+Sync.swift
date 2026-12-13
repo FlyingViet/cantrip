@@ -121,9 +121,11 @@ extension CantripRemoteModel {
             if let chosenID {
                 let cachedRevision = selectedSession?.historyRevision
                 let listedRevision: String?
-                if chosenID == homeSummary?.id || chosenID == CantripHomeIdentity.sessionID {
+                let isHomeChoice = chosenID == homeSummary?.id || chosenID == CantripHomeIdentity.sessionID
+                let isFamiliarChoice = chosenID == familiarSummary?.id || chosenID == CantripFamiliarIdentity.sessionID
+                if isHomeChoice {
                     listedRevision = listing.home?.historyRevision
-                } else if chosenID == familiarSummary?.id || chosenID == CantripFamiliarIdentity.sessionID {
+                } else if isFamiliarChoice {
                     listedRevision = listing.familiar?.historyRevision
                 } else if let agentListed = listing.agentSessions?[chosenID] {
                     listedRevision = agentListed.historyRevision
@@ -134,6 +136,7 @@ extension CantripRemoteModel {
                     if detailError != nil { detailError = nil }
                     confirmSaved(Self.savedPart(forSession: chosenID))
                 } else {
+                    let anchorID = deltaAnchorMessageID(for: chosenID)
                     let key = "\(generation):\(revision):\(selection):\(chosenID)"
                     if detailRefreshKey != key {
                         cancelDetailRefresh()
@@ -148,13 +151,27 @@ extension CantripRemoteModel {
                                 }
                             }
                             do {
-                                let detail = try await self.performHistoryRead { api in
-                                    try await api.sessionUpdate(id: chosenID, revision: cachedRevision)
+                                let detail: CantripRemoteSession?
+                                if isHomeChoice {
+                                    detail = try await self.performHistoryRead { api in
+                                        try await api.homeSessionUpdate(revision: cachedRevision, afterMessageID: anchorID)
+                                    }
+                                } else if isFamiliarChoice {
+                                    detail = try await self.performHistoryRead { api in
+                                        try await api.familiarSessionUpdate(revision: cachedRevision, afterMessageID: anchorID)
+                                    }
+                                } else {
+                                    detail = try await self.performHistoryRead { api in
+                                        try await api.sessionUpdate(id: chosenID, revision: cachedRevision, afterMessageID: anchorID)
+                                    }
                                 }
                                 guard !Task.isCancelled, generation == self.configurationGeneration,
                                       revision == self.mutationRevision, selection == self.selectionRevision,
                                       self.selectedSessionID == chosenID else { return }
-                                if let detail { self.apply(detail) }
+                                if let detail {
+                                    self.clearPostAckSyncFailures(forSession: chosenID)
+                                    self.apply(detail)
+                                }
                                 self.confirmSaved(Self.savedPart(forSession: chosenID))
                                 if self.detailError != nil { self.detailError = nil }
                             } catch is CancellationError {
@@ -164,6 +181,7 @@ extension CantripRemoteModel {
                                       generation == self.configurationGeneration,
                                       revision == self.mutationRevision, selection == self.selectionRevision,
                                       self.selectedSessionID == chosenID else { return }
+                                self.recordPostAckSyncFailure(forSession: chosenID, error: error)
                                 if case CantripRemoteError.http(404, _) = error, chosenID == self.unlistedSessionID {
                                     // A finished background run's session is gone; its report is in Home.
                                     self.unlistedSessionID = nil
@@ -191,6 +209,9 @@ extension CantripRemoteModel {
             return
         } catch {
             guard revision == mutationRevision, selection == selectionRevision else { return }
+            if let chosenID = requestedID ?? selectedSessionID {
+                recordPostAckSyncFailure(forSession: chosenID, error: error)
+            }
             if shouldAbsorbTransientFailure(error, detailOnly: false) { return }
             errorMessage = error.localizedDescription
             handleReadFailure(error, detailOnly: false)
@@ -267,8 +288,25 @@ extension CantripRemoteModel {
         }
     }
 
+    /// Anchor message UUID for `?afterMessageID=` live delta polls: uses the last valid UUID
+    /// message in `detailCache[sessionID]` when we already hold a live-synced transcript
+    /// (never while showing a cold-launch SavedCopy, which must fetch full recent exchanges).
+    func deltaAnchorMessageID(for sessionID: String) -> String? {
+        guard !showsSavedCopy,
+              let cached = detailCache[sessionID],
+              cached.supportsPagedHistory == true,
+              let lastID = cached.transcript.last?.id,
+              UUID(uuidString: lastID) != nil else {
+            return nil
+        }
+        return lastID
+    }
+
     func apply(_ incoming: CantripRemoteSession, mergeHistory: Bool = true) {
+        let incomingWasDelta = incoming.isDelta == true
         var session = incoming
+        session.isDelta = nil
+        session.deltaAnchorID = nil
         let previous = detailCache[session.id]
         let startChanged = previous != nil && previous?.historyStartID != session.historyStartID
         if startChanged {
@@ -287,6 +325,9 @@ extension CantripRemoteModel {
                 } else if let prevID = session.previousMessageID,
                           prior.contains(where: { $0.id == prevID }) {
                     canMerge = true
+                } else if let anchorID = incoming.deltaAnchorID,
+                          prior.contains(where: { $0.id == anchorID }) {
+                    canMerge = true
                 }
             }
             if canMerge {
@@ -294,6 +335,10 @@ extension CantripRemoteModel {
                     if let first = session.transcript.first?.id,
                        let overlap = prior.firstIndex(where: { $0.id == first }) {
                         return overlap
+                    }
+                    if let anchorID = incoming.deltaAnchorID,
+                       let anchor = prior.firstIndex(where: { $0.id == anchorID }) {
+                        return anchor
                     }
                     if let prevID = session.previousMessageID,
                        let anchor = prior.lastIndex(where: { $0.id == prevID }) {
@@ -309,6 +354,17 @@ extension CantripRemoteModel {
                     stitched = true
                 }
             }
+        }
+        if incomingWasDelta && !stitched {
+            // Defensive safety: if an incremental delta ever arrives without a stitchable cached
+            // prefix (e.g. cache evicted concurrently), never replace a full transcript with a
+            // partial fragment — preserve any existing transcript and force a clean full resync
+            // on the next poll by clearing historyRevision.
+            if let previous, !previous.transcript.isEmpty {
+                session.messages = previous.messages
+                session.hasOlderMessages = previous.hasOlderMessages
+            }
+            session.historyRevision = nil
         }
         if startChanged && !stitched {
             expandedHistory.remove(session.id)
@@ -362,6 +418,7 @@ extension CantripRemoteModel {
         if let index = sessions.firstIndex(where: { $0.id == session.id }) {
             sessions[index] = session
         }
+        clearPostAckSyncFailures(forSession: session.id)
         reconcileOutbox(with: session)
     }
 

@@ -521,8 +521,9 @@ extension RemoteControlServer {
 
     @MainActor
     func sendPagedSession(_ session: ChatSession, summary: [String: Any], end: Int,
-                                  status: Int = 200, recentExchanges: Int? = nil,
-                                  on connection: RemoteRequestConnection) {
+                          status: Int = 200, recentExchanges: Int? = nil,
+                          afterMessageID: UUID? = nil,
+                          on connection: RemoteRequestConnection) {
         let sessionID = session.id
         var exchangeStart: Int?
         if var remaining = recentExchanges {
@@ -532,12 +533,30 @@ extension RemoteControlServer {
                 if remaining == 0 { break }
             }
         }
-        var candidateStart = exchangeStart ?? max(0, end - RemoteHistory.pageSize)
-        if candidateStart < end, session.messages[candidateStart].role != .user,
-           let prompt = session.messages[..<candidateStart].lastIndex(where: { $0.role == .user }) {
-            candidateStart = prompt
+        var fallbackStart = exchangeStart ?? max(0, end - RemoteHistory.pageSize)
+        if fallbackStart < end, session.messages[fallbackStart].role != .user,
+           let prompt = session.messages[..<fallbackStart].lastIndex(where: { $0.role == .user }) {
+            fallbackStart = prompt
         }
+        let live = session.liveReplyID
+        // Resolve optional `?afterMessageID=` delta anchor when polling the live tail (`end == endIndex`).
+        // Unknown, deleted, compacted, or overly stale (> pageSize) anchors fall back cleanly to normal recent history.
+        let deltaInfo: (start: Int, anchorID: UUID)? = {
+            guard let afterMessageID, end == session.messages.endIndex,
+                  let anchorIndex = session.messages[..<end].lastIndex(where: { $0.id == afterMessageID }) else {
+                return nil
+            }
+            var deltaStart = anchorIndex
+            if let live, let liveIndex = session.messages[..<end].lastIndex(where: { $0.id == live }), liveIndex < deltaStart {
+                deltaStart = liveIndex
+            }
+            guard end - deltaStart <= RemoteHistory.pageSize else { return nil }
+            return (start: deltaStart, anchorID: afterMessageID)
+        }()
+
+        let candidateStart = deltaInfo.map { min(fallbackStart, $0.start) } ?? fallbackStart
         let candidates = Array(session.messages[candidateStart..<end])
+        let fallbackOffset = fallbackStart - candidateStart
         let precedingIDs: [String?] = (candidateStart..<end).map { idx in
             idx > 0 ? session.messages[idx - 1].id.uuidString : nil
         }
@@ -547,7 +566,6 @@ extension RemoteControlServer {
         let plans = session.queuePlans.mapValues(\.snapshot)
         let queuedMeta = Self.queuedMetadata(for: session)
         let home = HomeReplyView(session)
-        let live = session.liveReplyID
         let tags = ThreadTags.tags(in: session.messages, range: candidateStart..<end, sessionID: sessionID)
         // For every loaded page: a client updates prompts it cached from older pages too.
         let replyCounts = ThreadTags.replyCountsObject(in: session.messages, sessionID: sessionID)
@@ -557,9 +575,40 @@ extension RemoteControlServer {
         sendEncoded(status: status, on: connection, pool: detailWorkPool) {
             var result = summary
             result["threadReplies"] = replyCounts
+            let queuedSnapshot = queued.map { prompt -> [String: Any] in
+                Self.queuedPromptSnapshot(prompt, sessionID: sessionID, plan: plans[prompt.id],
+                                          meta: queuedMeta[prompt.id], includeEmptyImages: true)
+            }
+            if let deltaInfo {
+                let deltaOffset = deltaInfo.start - candidateStart
+                let deltaCandidates = Array(candidates[deltaOffset...])
+                let deltaMessages = deltaCandidates.map {
+                    self.messageSnapshot($0, sessionID: sessionID, liveReplyID: live, home: home, thread: tags[$0.id],
+                                         stepSummaries: summaries, reasoningSummaries: reasoningSummaries)
+                }
+                let deltaBytes = try deltaMessages.reduce(0) {
+                    try $0 + JSONSerialization.data(withJSONObject: $1).count
+                }
+                if deltaMessages.count == 1 || deltaBytes <= RemoteHistory.recentPageBytes {
+                    result["messages"] = deltaMessages
+                    result["isDelta"] = true
+                    result["deltaAnchorID"] = deltaInfo.anchorID.uuidString
+                    result["historyStartID"] = historyStartID
+                    result["hasOlderMessages"] = deltaInfo.start > 0
+                    if deltaOffset >= 0, deltaOffset < precedingIDs.count,
+                       let previousMessageID = precedingIDs[deltaOffset] {
+                        result["previousMessageID"] = previousMessageID
+                    }
+                    result["queued"] = queuedSnapshot
+                    return try JSONSerialization.data(withJSONObject: ["session": result], options: [.sortedKeys])
+                }
+            }
+
+            let fallbackCandidates = Array(candidates[fallbackOffset...])
+            let fallbackPrecedingIDs = Array(precedingIDs[fallbackOffset...])
             var messages: [[String: Any]] = []
             if includesCompleteExchanges {
-                messages = candidates.map {
+                messages = fallbackCandidates.map {
                     self.messageSnapshot($0, sessionID: sessionID, liveReplyID: live, home: home, thread: tags[$0.id],
                                          stepSummaries: summaries, reasoningSummaries: reasoningSummaries)
                 }
@@ -567,7 +616,7 @@ extension RemoteControlServer {
                 let sizes = try messages.map { try JSONSerialization.data(withJSONObject: $0).count }
                 var total = sizes.reduce(0, +)
                 var start = 0
-                for prompt in candidates.indices.dropFirst() where candidates[prompt].role == .user {
+                for prompt in fallbackCandidates.indices.dropFirst() where fallbackCandidates[prompt].role == .user {
                     guard total > RemoteHistory.recentPageBytes else { break }
                     total -= sizes[start..<prompt].reduce(0, +)
                     start = prompt
@@ -575,7 +624,7 @@ extension RemoteControlServer {
                 messages.removeFirst(start)
             } else {
                 var bytes = 0
-                for candidate in candidates.suffix(RemoteHistory.pageSize).reversed() {
+                for candidate in fallbackCandidates.suffix(RemoteHistory.pageSize).reversed() {
                     let message = self.messageSnapshot(candidate, sessionID: sessionID, liveReplyID: live,
                                                        home: home, thread: tags[candidate.id], stepSummaries: summaries,
                                                        reasoningSummaries: reasoningSummaries)
@@ -585,11 +634,11 @@ extension RemoteControlServer {
                     bytes += size
                     if bytes >= RemoteHistory.pageBytes { break }
                 }
-                let start = candidates.count - messages.count
+                let start = fallbackCandidates.count - messages.count
                 // Soft limits must not separate a response (including council bubbles) from its prompt.
-                if start < candidates.count, candidates[start].role != .user,
-                   let prompt = candidates[..<start].lastIndex(where: { $0.role == .user }) {
-                    messages = candidates[prompt..<start].map {
+                if start < fallbackCandidates.count, fallbackCandidates[start].role != .user,
+                   let prompt = fallbackCandidates[..<start].lastIndex(where: { $0.role == .user }) {
+                    messages = fallbackCandidates[prompt..<start].map {
                         self.messageSnapshot($0, sessionID: sessionID, liveReplyID: live, home: home,
                                              thread: tags[$0.id], stepSummaries: summaries,
                                              reasoningSummaries: reasoningSummaries)
@@ -599,15 +648,12 @@ extension RemoteControlServer {
             result["messages"] = messages
             result["historyStartID"] = historyStartID
             result["hasOlderMessages"] = end > messages.count
-            let firstCandidateIndex = candidates.count - messages.count
-            if !messages.isEmpty, firstCandidateIndex >= 0, firstCandidateIndex < precedingIDs.count,
-               let previousMessageID = precedingIDs[firstCandidateIndex] {
+            let firstCandidateIndex = fallbackCandidates.count - messages.count
+            if !messages.isEmpty, firstCandidateIndex >= 0, firstCandidateIndex < fallbackPrecedingIDs.count,
+               let previousMessageID = fallbackPrecedingIDs[firstCandidateIndex] {
                 result["previousMessageID"] = previousMessageID
             }
-            result["queued"] = queued.map { prompt -> [String: Any] in
-                Self.queuedPromptSnapshot(prompt, sessionID: sessionID, plan: plans[prompt.id],
-                                          meta: queuedMeta[prompt.id], includeEmptyImages: true)
-            }
+            result["queued"] = queuedSnapshot
             return try JSONSerialization.data(withJSONObject: ["session": result], options: [.sortedKeys])
         }
     }

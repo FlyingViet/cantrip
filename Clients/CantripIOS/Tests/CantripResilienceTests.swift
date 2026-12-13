@@ -537,4 +537,91 @@ final class CantripResilienceTests: XCTestCase {
         XCTAssertFalse(wire.contains("X-Injected"))
         model.setAppActive(false)
     }
+
+    func testPostAckSyncFailuresSurfaceWarningAndManualRetryRecovers() async throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cantrip-outbox-sync-warn-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+
+        let client = makeClient()
+        defer { client.invalidateAndCancel() }
+
+        let acceptedID = "99999999-9999-9999-9999-999999999999"
+        let prevID = "88888888-8888-8888-8888-888888888888"
+        var failDetailReads = true
+        var detailReads = 0
+
+        ResilienceTestURLProtocol.handler = { [unowned self] request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "POST", path.hasSuffix("/messages") {
+                return .init(status: 202, body: Data("""
+                {"ok":true,"accepted":true,"deduplicated":false,"sessionID":"\(self.sessionID)","messageID":"\(acceptedID)","queued":false,"isStreaming":true,"queuedCount":0,"historyRevision":"r2"}
+                """.utf8))
+            }
+            if path == "/api/v1/sessions" {
+                return .init(status: 200, body: self.sessionsListingJSON(revision: failDetailReads ? "r2" : "r3"))
+            }
+            detailReads += 1
+            if failDetailReads {
+                throw URLError(.networkConnectionLost)
+            }
+            return .init(status: 200, body: self.sessionJSON(
+                supportsIdempotentSend: true,
+                messages: [
+                    ["id": prevID, "role": "user", "text": "Earlier", "thinking": "", "activities": []],
+                    ["id": acceptedID, "role": "user", "text": "Sync warning test", "thinking": "", "activities": []],
+                ],
+                revision: "r3"
+            ))
+        }
+
+        let model = try await makeModel(client: client, outboxDirectory: folder)
+        model.appIsActive = true
+        // Seed initial cached session supporting idempotent outbox sends.
+        model.apply(try JSONDecoder().decode(
+            CantripSessionResponse.self,
+            from: sessionJSON(
+                supportsIdempotentSend: true,
+                messages: [["id": prevID, "role": "user", "text": "Earlier", "thinking": "", "activities": []]],
+                revision: "r1"
+            )
+        ).session)
+        model.selectedSessionID = sessionID
+
+        let outcome = await model.sendWithOutbox("Sync warning test", mode: .auto, sessionID: sessionID)
+        guard case .enqueued(let itemID) = outcome else {
+            XCTFail("Expected .enqueued")
+            return
+        }
+
+        // Wait for compact POST ACK + 1st post-ACK GET failure (still below threshold -> calm "Sent · Syncing…").
+        try await until {
+            model.outboxItems.first(where: { $0.id == itemID })?.acceptedMessageID == acceptedID
+                && (model.outboxItems.first(where: { $0.id == itemID })?.postAckSyncFailureCount ?? 0) >= 1
+        }
+        XCTAssertEqual(model.outboxItems.first(where: { $0.id == itemID })?.postAckSyncFailureCount, 1)
+        XCTAssertEqual(model.outboxItems.first(where: { $0.id == itemID })?.hasPostAckSyncDelay, false,
+                       "A single transient post-ACK GET blip must stay calm on Sent · Syncing…")
+
+        // 2nd consecutive GET failure triggers the explicit "Sent · Sync delayed" warning badge + error reason.
+        await model.refresh()
+        try await until {
+            (model.outboxItems.first(where: { $0.id == itemID })?.postAckSyncFailureCount ?? 0) >= 2
+        }
+        let delayed = try XCTUnwrap(model.outboxItems.first(where: { $0.id == itemID }))
+        XCTAssertTrue(delayed.hasPostAckSyncDelay)
+        XCTAssertNotNil(delayed.postAckSyncError)
+        XCTAssertFalse(delayed.isRetryingPostAckSync)
+
+        // One-tap manual retry recovers the transcript and clears the outbox bubble cleanly.
+        failDetailReads = false
+        model.retryPostAckSync(forSession: sessionID)
+        try await until {
+            model.outboxItems.isEmpty
+                && model.selectedSession?.transcript.contains(where: { $0.id == acceptedID }) == true
+        }
+        XCTAssertTrue(model.outboxItems.isEmpty)
+        XCTAssertGreaterThanOrEqual(detailReads, 3)
+        model.setAppActive(false)
+    }
 }

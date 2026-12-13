@@ -399,6 +399,9 @@ extension CantripRemoteModel {
             outboxItems[idx].status = .sending
             outboxItems[idx].lastError = nil
             outboxItems[idx].nextRetryAt = nil
+            outboxItems[idx].postAckSyncFailureCount = 0
+            outboxItems[idx].postAckSyncError = nil
+            outboxItems[idx].isRetryingPostAckSync = false
             // Removes accepted item from disk immediately so it can never replay on relaunch,
             // while keeping the bubble calmly in "Sent · Syncing…" until the transcript/queue arrives.
             saveOutbox()
@@ -406,33 +409,129 @@ extension CantripRemoteModel {
         refreshSessionAfterOutboxAck(sessionID: sessionID)
     }
 
-    private func refreshSessionAfterOutboxAck(sessionID: String) {
+    /// Formats a concise user-facing sync failure reason with current route context (never raw URLs/tokens).
+    private func formattedPostAckSyncError(_ error: Error) -> String {
+        let raw = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        let concise = raw.isEmpty ? "Couldn't refresh conversation." : String(raw.prefix(120))
+        let route = routeLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !route.isEmpty, !concise.localizedCaseInsensitiveContains(route) else {
+            return concise
+        }
+        return "\(concise) (\(route))"
+    }
+
+    func recordPostAckSyncFailure(forSession sessionID: String, error: Error) {
+        guard !(error is CancellationError) else { return }
+        let detail = formattedPostAckSyncError(error)
+        var changed = false
+        for idx in outboxItems.indices where outboxItems[idx].sessionID == sessionID && outboxItems[idx].isAcceptedOnHost {
+            outboxItems[idx].postAckSyncFailureCount += 1
+            outboxItems[idx].postAckSyncError = detail
+            outboxItems[idx].isRetryingPostAckSync = false
+            changed = true
+        }
+        if changed {
+            // Re-assign triggers @Published update cleanly even when count mutated in place.
+            outboxItems = outboxItems
+        }
+    }
+
+    func clearPostAckSyncFailures(forSession sessionID: String) {
+        var changed = false
+        for idx in outboxItems.indices where outboxItems[idx].sessionID == sessionID && outboxItems[idx].isAcceptedOnHost {
+            if outboxItems[idx].postAckSyncFailureCount > 0 || outboxItems[idx].postAckSyncError != nil || outboxItems[idx].isRetryingPostAckSync {
+                outboxItems[idx].postAckSyncFailureCount = 0
+                outboxItems[idx].postAckSyncError = nil
+                outboxItems[idx].isRetryingPostAckSync = false
+                changed = true
+            }
+        }
+        if changed {
+            outboxItems = outboxItems
+        }
+    }
+
+    /// Manual one-tap retry when a compact POST ACK succeeded but subsequent GET transcript syncs failed.
+    func retryPostAckSync(forSession sessionID: String) {
+        guard isConfigured else { return }
+        var hasAccepted = false
+        for idx in outboxItems.indices where outboxItems[idx].sessionID == sessionID && outboxItems[idx].isAcceptedOnHost {
+            outboxItems[idx].isRetryingPostAckSync = true
+            hasAccepted = true
+        }
+        guard hasAccepted else { return }
+        onFlushIdleConnections()
+        router.clearCooldowns()
+        refreshSessionAfterOutboxAck(sessionID: sessionID, forceFull: true)
+    }
+
+    private func refreshSessionAfterOutboxAck(sessionID: String, forceFull: Bool = false) {
         let generation = configurationGeneration
+        let anchorID = forceFull ? nil : deltaAnchorMessageID(for: sessionID)
         Task { [weak self] in
             guard let self else { return }
             do {
                 let detail: CantripRemoteSession?
                 if sessionID == CantripHomeIdentity.sessionID || sessionID == self.homeSummary?.id {
-                    detail = try await self.performHistoryRead { try await $0.homeSession() }
+                    detail = try await self.performHistoryRead { try await $0.homeSession(afterMessageID: anchorID) }
                 } else if sessionID == CantripFamiliarIdentity.sessionID || sessionID == self.familiarSummary?.id {
-                    detail = try await self.performHistoryRead { try await $0.familiarSession() }
+                    detail = try await self.performHistoryRead { try await $0.familiarSession(afterMessageID: anchorID) }
                 } else {
-                    detail = try await self.performHistoryRead { try await $0.session(id: sessionID) }
+                    detail = try await self.performHistoryRead { try await $0.session(id: sessionID, afterMessageID: anchorID) }
                 }
                 guard generation == self.configurationGeneration, let detail else { return }
+                self.clearPostAckSyncFailures(forSession: sessionID)
                 if self.selectedSessionID == sessionID {
                     self.apply(detail)
                 } else {
-                    self.detailCache[detail.id] = detail
-                    if let index = self.sessions.firstIndex(where: { $0.id == detail.id }) {
-                        self.sessions[index] = detail
-                    }
-                    self.reconcileOutbox(with: detail)
+                    self.mergeCachedBackgroundSession(detail)
                 }
+            } catch is CancellationError {
+                return
             } catch {
-                // Polling will pick up the confirmed message on the next cycle.
+                guard generation == self.configurationGeneration else { return }
+                self.recordPostAckSyncFailure(forSession: sessionID, error: error)
             }
         }
+    }
+
+    /// Merges a refreshed (full or delta) session snapshot for a non-selected tab into `detailCache`
+    /// and reconciles any waiting outbox items without clobbering `selectedSession`.
+    private func mergeCachedBackgroundSession(_ incoming: CantripRemoteSession) {
+        var session = incoming
+        let wasDelta = incoming.isDelta == true
+        session.isDelta = nil
+        session.deltaAnchorID = nil
+        if wasDelta, let previous = detailCache[session.id], !previous.transcript.isEmpty {
+            let prior = previous.transcript
+            let cut: Int? = {
+                if let first = session.transcript.first?.id,
+                   let overlap = prior.firstIndex(where: { $0.id == first }) {
+                    return overlap
+                }
+                if let anchorID = incoming.deltaAnchorID,
+                   let anchor = prior.firstIndex(where: { $0.id == anchorID }) {
+                    return anchor
+                }
+                if let prevID = session.previousMessageID,
+                   let anchor = prior.lastIndex(where: { $0.id == prevID }) {
+                    return anchor + 1
+                }
+                return nil
+            }()
+            if let cut {
+                let incomingIDs = Set(session.transcript.map(\.id))
+                let prefix = prior.prefix(cut).filter { !incomingIDs.contains($0.id) }
+                session.messages = prefix + session.transcript
+                session.hasOlderMessages = previous.hasOlderMessages
+            }
+        }
+        CantripDeleteMessage.dropDeleted(from: &session)
+        detailCache[session.id] = session
+        if let index = sessions.firstIndex(where: { $0.id == session.id }) {
+            sessions[index] = session
+        }
+        reconcileOutbox(with: session)
     }
 
     private func scheduleNextOutboxRetry() {

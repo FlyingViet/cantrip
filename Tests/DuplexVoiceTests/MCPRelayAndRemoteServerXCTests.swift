@@ -264,4 +264,123 @@ final class MCPRelayAndRemoteServerXCTests: XCTestCase {
         XCTAssertEqual(caughtUp["totalSteps"] as? Int, 4)
         XCTAssertTrue(emptySteps.isEmpty)
     }
+
+    /// Verifies optional `?afterMessageID=` delta transcript sync on BOTH `GET /api/v1/sessions/<id>`
+    /// and `GET /api/v1/home`, including streaming tail updates, new appended messages, ETag/304,
+    /// unknown/deleted/compacted anchor fallback, and backward compatibility when `afterMessageID` is omitted.
+    @MainActor
+    func testDeltaTranscriptSyncAfterMessageIDForSessionsAndHome() async throws {
+        let manager = SessionManager()
+        let chat = manager.active
+        var seeded: [ChatMessage] = []
+        for idx in 1...6 {
+            seeded.append(ChatMessage(role: .user, text: "Prompt \(idx)"))
+            seeded.append(ChatMessage(role: .assistant, text: "Reply \(idx)"))
+        }
+        chat.messages = seeded
+
+        let prevHomeEnabled = AppSettings.shared.cantripHomeEnabled
+        AppSettings.shared.cantripHomeEnabled = true
+        defer { AppSettings.shared.cantripHomeEnabled = prevHomeEnabled }
+
+        let home = manager.homeSession
+        let homeUser = ChatMessage(role: .user, text: "Home prompt 1")
+        let homeReply = ChatMessage(role: .assistant, text: "Home reply 1")
+        home.messages = [homeUser, homeReply]
+
+        let server = RemoteControlServer(manager: manager)
+        server.advertisesLANService = false
+        let port = Int.random(in: 22_000...44_000)
+        let token = UUID().uuidString
+        server.start(port: port, token: token, servesLAN: false)
+        defer { server.stop() }
+        try await Task.sleep(for: .milliseconds(250))
+
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 5
+        let client = URLSession(configuration: config)
+        defer { client.invalidateAndCancel() }
+
+        func getJSON(_ path: String, ifNoneMatch: String? = nil) async throws -> (Int, [String: Any]?, String?) {
+            let url = URL(string: "http://127.0.0.1:\(port)\(path)")!
+            var req = URLRequest(url: url)
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            if let ifNoneMatch { req.setValue(ifNoneMatch, forHTTPHeaderField: "If-None-Match") }
+            let (data, resp) = try await client.data(for: req)
+            let http = try XCTUnwrap(resp as? HTTPURLResponse)
+            let json = data.isEmpty ? nil : (try JSONSerialization.jsonObject(with: data) as? [String: Any])
+            return (http.statusCode, json, http.value(forHTTPHeaderField: "ETag"))
+        }
+
+        // 1. Legacy client omitting afterMessageID gets full recent exchanges (no isDelta).
+        let (legacyStatus, legacyBody, _) = try await getJSON("/api/v1/sessions/\(chat.id.uuidString)?history=recent&recentExchanges=3")
+        XCTAssertEqual(legacyStatus, 200)
+        let legacySession = try XCTUnwrap(legacyBody?["session"] as? [String: Any])
+        let legacyMessages = try XCTUnwrap(legacySession["messages"] as? [[String: Any]])
+        XCTAssertEqual(legacyMessages.count, 6, "3 exchanges = 6 messages")
+        XCTAssertNil(legacySession["isDelta"])
+
+        // 2. Delta poll anchored at the last message returns only that 1 tail message + metadata + ETag.
+        let lastID = seeded[11].id.uuidString
+        let deltaPath = "/api/v1/sessions/\(chat.id.uuidString)?history=recent&recentExchanges=3&afterMessageID=\(lastID)"
+        let (deltaStatus, deltaBody, deltaETag) = try await getJSON(deltaPath)
+        XCTAssertEqual(deltaStatus, 200)
+        let deltaSession = try XCTUnwrap(deltaBody?["session"] as? [String: Any])
+        let deltaMessages = try XCTUnwrap(deltaSession["messages"] as? [[String: Any]])
+        XCTAssertEqual(deltaSession["isDelta"] as? Bool, true)
+        XCTAssertEqual(deltaSession["deltaAnchorID"] as? String, lastID)
+        XCTAssertEqual(deltaSession["previousMessageID"] as? String, seeded[10].id.uuidString)
+        XCTAssertEqual(deltaSession["historyStartID"] as? String, seeded[0].id.uuidString)
+        XCTAssertEqual(deltaSession["hasOlderMessages"] as? Bool, true)
+        XCTAssertEqual(deltaMessages.count, 1)
+        XCTAssertEqual(deltaMessages.first?["id"] as? String, lastID)
+
+        // 3. ETag / 304 Not Modified still works cleanly on delta endpoints.
+        let etag = try XCTUnwrap(deltaETag)
+        let (status304, _, _) = try await getJSON(deltaPath, ifNoneMatch: etag)
+        XCTAssertEqual(status304, 304)
+
+        // 4. Appending a new prompt + streaming assistant reply returns anchor + new messages, and
+        // streaming updates to the tail update cleanly via the new anchor.
+        let newUser = ChatMessage(role: .user, text: "Prompt 7")
+        let newAssistant = ChatMessage(role: .assistant, text: "Streaming part 1")
+        chat.messages.append(contentsOf: [newUser, newAssistant])
+        let (_, appendedBody, _) = try await getJSON(deltaPath)
+        let appendedSession = try XCTUnwrap(appendedBody?["session"] as? [String: Any])
+        let appendedMessages = try XCTUnwrap(appendedSession["messages"] as? [[String: Any]])
+        XCTAssertEqual(appendedSession["isDelta"] as? Bool, true)
+        XCTAssertEqual(appendedMessages.compactMap { $0["id"] as? String },
+                       [lastID, newUser.id.uuidString, newAssistant.id.uuidString])
+
+        chat.messages[chat.messages.count - 1].text = "Streaming part 1 + part 2"
+        let (_, streamBody, _) = try await getJSON("/api/v1/sessions/\(chat.id.uuidString)?history=recent&recentExchanges=3&afterMessageID=\(newAssistant.id.uuidString)")
+        let streamSession = try XCTUnwrap(streamBody?["session"] as? [String: Any])
+        let streamMessages = try XCTUnwrap(streamSession["messages"] as? [[String: Any]])
+        XCTAssertEqual(streamSession["isDelta"] as? Bool, true)
+        XCTAssertEqual(streamMessages.count, 1)
+        XCTAssertEqual(streamMessages.first?["text"] as? String, "Streaming part 1 + part 2")
+
+        // 5. Unknown/deleted/compacted anchor falls back cleanly to normal recent exchanges without isDelta.
+        let unknownID = UUID().uuidString
+        let (_, fallbackBody, _) = try await getJSON("/api/v1/sessions/\(chat.id.uuidString)?history=recent&recentExchanges=3&afterMessageID=\(unknownID)")
+        let fallbackSession = try XCTUnwrap(fallbackBody?["session"] as? [String: Any])
+        let fallbackMessages = try XCTUnwrap(fallbackSession["messages"] as? [[String: Any]])
+        XCTAssertNil(fallbackSession["isDelta"])
+        XCTAssertEqual(fallbackMessages.count, 6, "Unknown anchor must fall back to full 3 recent exchanges")
+
+        // 6. GET /api/v1/home also supports ?afterMessageID= delta and fallback cleanly.
+        let (_, homeDeltaBody, _) = try await getJSON("/api/v1/home?history=recent&recentExchanges=3&afterMessageID=\(homeReply.id.uuidString)")
+        let homeDeltaSession = try XCTUnwrap(homeDeltaBody?["session"] as? [String: Any])
+        let homeDeltaMessages = try XCTUnwrap(homeDeltaSession["messages"] as? [[String: Any]])
+        XCTAssertEqual(homeDeltaSession["isDelta"] as? Bool, true)
+        XCTAssertEqual(homeDeltaMessages.count, 1)
+        XCTAssertEqual(homeDeltaMessages.first?["id"] as? String, homeReply.id.uuidString)
+        XCTAssertEqual(homeDeltaSession["previousMessageID"] as? String, homeUser.id.uuidString)
+
+        let (_, homeFallbackBody, _) = try await getJSON("/api/v1/home?history=recent&recentExchanges=3&afterMessageID=\(unknownID)")
+        let homeFallbackSession = try XCTUnwrap(homeFallbackBody?["session"] as? [String: Any])
+        let homeFallbackMessages = try XCTUnwrap(homeFallbackSession["messages"] as? [[String: Any]])
+        XCTAssertNil(homeFallbackSession["isDelta"])
+        XCTAssertEqual(homeFallbackMessages.count, 2)
+    }
 }

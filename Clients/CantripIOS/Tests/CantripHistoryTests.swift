@@ -1121,4 +1121,100 @@ final class CantripHistoryTests: XCTestCase {
         await model.refreshNow()
         XCTAssertEqual(model.selectedSession?.transcript.map(\.id), [messageID(99)])
     }
+
+    func testDeltaTranscriptSyncSendsAfterMessageIDMergesTailUpdatesDeletesAndLegacyHosts() async throws {
+        let model = try await model()
+        let u1: [String: Any] = ["id": messageID(1), "role": "user", "text": "Turn 1", "thinking": "", "activities": []]
+        let a1: [String: Any] = ["id": messageID(2), "role": "assistant", "text": "Reply 1", "thinking": "", "activities": []]
+        let u2: [String: Any] = ["id": messageID(3), "role": "user", "text": "Turn 2", "thinking": "", "activities": []]
+        let a2v1: [String: Any] = ["id": messageID(4), "role": "assistant", "text": "Streaming…", "thinking": "", "activities": []]
+        let a2v2: [String: Any] = ["id": messageID(4), "role": "assistant", "text": "Streaming complete!", "thinking": "", "activities": []]
+        let u3: [String: Any] = ["id": messageID(5), "role": "user", "text": "Turn 3", "thinking": "", "activities": []]
+        let a3: [String: Any] = ["id": messageID(6), "role": "assistant", "text": "Reply 3", "thinking": "", "activities": []]
+
+        enum Stage { case initial, streamingTailDelta, appendedWithDeleteDelta, legacyHostIgnoresDelta }
+        var stage = Stage.initial
+        var observedAfterIDs: [String?] = []
+
+        HistoryRequestProtocol.handler = { request in
+            let isList = request.url!.path == "/api/v1/sessions"
+            let items = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            if !isList {
+                observedAfterIDs.append(items.first(where: { $0.name == "afterMessageID" })?.value)
+            }
+            var session: [String: Any] = [
+                "id": self.id, "title": "Tab", "workdir": "/tmp",
+                "isStreaming": stage == .streamingTailDelta,
+                "canResume": false, "councilMode": false, "queuedCount": 0,
+                "supportsAutoDelivery": true, "supportsPagedHistory": true,
+            ]
+            switch stage {
+            case .initial:
+                session["historyRevision"] = "r1"
+                if !isList {
+                    session["historyStartID"] = self.messageID(1)
+                    session["hasOlderMessages"] = false
+                    session["messages"] = [u1, a1, u2, a2v1]
+                }
+            case .streamingTailDelta:
+                session["historyRevision"] = "r2"
+                if !isList {
+                    session["historyStartID"] = self.messageID(1)
+                    session["hasOlderMessages"] = true
+                    session["isDelta"] = true
+                    session["deltaAnchorID"] = self.messageID(4)
+                    session["previousMessageID"] = self.messageID(3)
+                    session["messages"] = [a2v2]
+                }
+            case .appendedWithDeleteDelta:
+                // Host deleted [u1, a1] and appended [u3, a3] while sending only the delta from a2v2 onward.
+                session["historyRevision"] = "r3"
+                if !isList {
+                    session["historyStartID"] = self.messageID(3)
+                    session["hasOlderMessages"] = true
+                    session["isDelta"] = true
+                    session["deltaAnchorID"] = self.messageID(4)
+                    session["previousMessageID"] = self.messageID(3)
+                    session["deletedMessageIDs"] = [self.messageID(1), self.messageID(2)]
+                    session["messages"] = [a2v2, u3, a3]
+                }
+            case .legacyHostIgnoresDelta:
+                // Older host ignores ?afterMessageID= and sends full recent exchanges without isDelta.
+                session["historyRevision"] = "r4"
+                if !isList {
+                    session["historyStartID"] = self.messageID(3)
+                    session["hasOlderMessages"] = false
+                    session["messages"] = [u2, a2v2, u3, a3]
+                }
+            }
+            return (200, try JSONSerialization.data(withJSONObject: isList ? ["sessions": [session]] : ["session": session]))
+        }
+
+        // 1. Cold initial load omits afterMessageID.
+        model.setAppActive(true)
+        try await waitForRefresh(model)
+        XCTAssertEqual(observedAfterIDs.last ?? nil, nil)
+        XCTAssertEqual(model.selectedSession?.transcript.map(\.id), [1, 2, 3, 4].map(messageID))
+
+        // 2. Streaming tail update sends afterMessageID=msg4 and merges only [a2v2] cleanly, preserving hasOlderMessages=false.
+        stage = .streamingTailDelta
+        await model.refreshNow()
+        XCTAssertEqual(observedAfterIDs.last ?? nil, messageID(4))
+        XCTAssertEqual(model.selectedSession?.transcript.map(\.id), [1, 2, 3, 4].map(messageID))
+        XCTAssertEqual(model.selectedSession?.transcript.last?.text, "Streaming complete!")
+        XCTAssertEqual(model.selectedSession?.hasOlderMessages, false)
+        XCTAssertNil(model.selectedSession?.isDelta, "Cached session must clear transient delta marker")
+
+        // 3. Delta with appended turns + deletedMessageIDs removes [1, 2] and appends [5, 6] without duplicates.
+        stage = .appendedWithDeleteDelta
+        await model.refreshNow()
+        XCTAssertEqual(observedAfterIDs.last ?? nil, messageID(4))
+        XCTAssertEqual(model.selectedSession?.transcript.map(\.id), [3, 4, 5, 6].map(messageID))
+
+        // 4. Older host ignoring ?afterMessageID= still merges full response seamlessly.
+        stage = .legacyHostIgnoresDelta
+        await model.refreshNow()
+        XCTAssertEqual(observedAfterIDs.last ?? nil, messageID(6))
+        XCTAssertEqual(model.selectedSession?.transcript.map(\.id), [3, 4, 5, 6].map(messageID))
+    }
 }

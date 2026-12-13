@@ -482,9 +482,11 @@ extension RemoteControlServer {
                     sendJSON(["unchanged": true], on: connection)
                     return
                 }
+                let afterMessageID = request.query("afterMessageID").flatMap(UUID.init(uuidString:))
                 sendPagedSession(
                     session, summary: summary, end: session.messages.endIndex,
-                    recentExchanges: recentExchanges, on: connection
+                    recentExchanges: recentExchanges, afterMessageID: afterMessageID,
+                    on: connection
                 )
             } else {
                 sendJSON(["session": snapshot(session, on: connection)], on: connection)
@@ -512,9 +514,11 @@ extension RemoteControlServer {
                     sendJSON(["unchanged": true], on: connection)
                     return
                 }
+                let afterMessageID = request.query("afterMessageID").flatMap(UUID.init(uuidString:))
                 sendPagedSession(
                     session, summary: summary, end: session.messages.endIndex,
-                    recentExchanges: recentExchanges, on: connection
+                    recentExchanges: recentExchanges, afterMessageID: afterMessageID,
+                    on: connection
                 )
             } else {
                 sendJSON(["session": snapshot(session, on: connection)], on: connection)

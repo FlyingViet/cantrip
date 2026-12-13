@@ -46,6 +46,22 @@ struct CantripOutboxItem: Codable, Equatable, Identifiable, Sendable {
     var acceptedMessageID: String?
     /// Private Local prompts live strictly in memory and are never persisted to disk.
     var isEphemeral: Bool
+    /// Consecutive GET transcript sync failures observed after `acceptedMessageID` was set
+    /// (in-memory only; never persisted to disk).
+    var postAckSyncFailureCount: Int = 0
+    /// Concise error + route description from the latest post-ACK GET failure.
+    var postAckSyncError: String? = nil
+    /// True while a manual one-tap post-ACK sync retry is actively running.
+    var isRetryingPostAckSync: Bool = false
+
+    /// Number of consecutive post-ACK GET failures before surfacing the explicit sync-delayed
+    /// warning badge (avoids flashing on a single transient cellular handoff).
+    static let postAckSyncWarningThreshold = 2
+
+    private enum CodingKeys: String, CodingKey {
+        case id, pairingKey, sessionID, text, displayText, mode, replyTo, replyPreview,
+             createdAt, status, attemptCount, nextRetryAt, lastError, acceptedMessageID, isEphemeral
+    }
 
     var visibleText: String {
         let preferred = displayText?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -55,6 +71,10 @@ struct CantripOutboxItem: Codable, Equatable, Identifiable, Sendable {
 
     var isAcceptedOnHost: Bool {
         acceptedMessageID != nil
+    }
+
+    var hasPostAckSyncDelay: Bool {
+        isAcceptedOnHost && postAckSyncFailureCount >= Self.postAckSyncWarningThreshold
     }
 }
 

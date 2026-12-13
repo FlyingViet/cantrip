@@ -33,6 +33,8 @@ extension CantripRemoteModel {
         } catch {
             await lists
             guard isHomeSelected, selection == selectionRevision else { return }
+            let homeID = selectedSessionID ?? homeSummary?.id ?? CantripHomeIdentity.sessionID
+            recordPostAckSyncFailure(forSession: homeID, error: error)
             if shouldAbsorbTransientFailure(error, detailOnly: true) { return }
             detailError = "Cantrip Home is unavailable. \(error.localizedDescription)"
             errorMessage = error.localizedDescription
