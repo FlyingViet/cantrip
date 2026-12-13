@@ -499,6 +499,293 @@ final class TieredGatesXCTests: XCTestCase {
         )
     }
 
+    func testVerifiedAuxiliaryRuntimeLiteralsEnforcesPrefixModeOwnershipAndDiscoversHelpers() throws {
+        let fm = FileManager.default
+        let fakeRoot = tempRoot.appendingPathComponent("fake-homebrew", isDirectory: true)
+        let fakeBin = fakeRoot.appendingPathComponent("bin", isDirectory: true)
+        let pyVerDir = fakeRoot.appendingPathComponent("Cellar/python@3.14/3.14.8/Frameworks/Python.framework/Versions/3.14", isDirectory: true)
+        let pyBinDir = pyVerDir.appendingPathComponent("bin", isDirectory: true)
+        let pyAppDir = pyVerDir.appendingPathComponent("Resources/Python.app/Contents/MacOS", isDirectory: true)
+        let pytestBinDir = fakeRoot.appendingPathComponent("Cellar/pytest/8.3.4/bin", isDirectory: true)
+        let pytestLibexecBin = fakeRoot.appendingPathComponent("Cellar/pytest/8.3.4/libexec/bin", isDirectory: true)
+        let nodeBinDir = fakeRoot.appendingPathComponent("Cellar/node/26.12.0/bin", isDirectory: true)
+        let outsideRepo = tempRoot.appendingPathComponent("outside-repo/node_modules/.bin", isDirectory: true)
+        for dir in [fakeBin, pyBinDir, pyAppDir, pytestBinDir, pytestLibexecBin, nodeBinDir, outsideRepo] {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path)
+        }
+        // Standard Homebrew Cellar/bin may be group-writable (0o775), never world-writable (0o002).
+        try fm.setAttributes([.posixPermissions: 0o775], ofItemAtPath: fakeBin.path)
+        try fm.setAttributes([.posixPermissions: 0o775], ofItemAtPath: fakeRoot.appendingPathComponent("Cellar").path)
+
+        let pyStub = pyBinDir.appendingPathComponent("python3.14")
+        try "#!/bin/sh\necho stub\n".write(to: pyStub, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: pyStub.path)
+
+        let pyApp = pyAppDir.appendingPathComponent("Python")
+        try "#!/bin/sh\necho pyapp\n".write(to: pyApp, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: pyApp.path)
+        try fm.createSymbolicLink(at: fakeBin.appendingPathComponent("python3"), withDestinationURL: pyStub)
+
+        // Valid Cellar pytest with shebang -> libexec/bin/python -> python3.14 -> Python.app helper.
+        let pytestPythonLink = pytestLibexecBin.appendingPathComponent("python")
+        try fm.createSymbolicLink(at: pytestPythonLink, withDestinationURL: pyStub)
+        let pytestScript = pytestBinDir.appendingPathComponent("pytest")
+        try "#!\(pytestPythonLink.path)\nprint('pytest')\n".write(to: pytestScript, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: pytestScript.path)
+        try fm.createSymbolicLink(at: fakeBin.appendingPathComponent("pytest"), withDestinationURL: pytestScript)
+
+        // Valid read-only node binary (0o555).
+        let nodeBin = nodeBinDir.appendingPathComponent("node")
+        try "#!/bin/sh\necho node\n".write(to: nodeBin, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: nodeBin.path)
+        try fm.createSymbolicLink(at: fakeBin.appendingPathComponent("node"), withDestinationURL: nodeBin)
+
+        // Negative 1: group-writable binary (0o775) MUST be rejected.
+        let groupWritable = nodeBinDir.appendingPathComponent("npm")
+        try "#!/usr/bin/env node\n".write(to: groupWritable, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o775], ofItemAtPath: groupWritable.path)
+        try fm.createSymbolicLink(at: fakeBin.appendingPathComponent("npm"), withDestinationURL: groupWritable)
+
+        // Negative 2: world-writable binary (0o757) MUST be rejected.
+        let worldWritable = nodeBinDir.appendingPathComponent("yarn")
+        try "#!/usr/bin/env node\n".write(to: worldWritable, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o757], ofItemAtPath: worldWritable.path)
+        try fm.createSymbolicLink(at: fakeBin.appendingPathComponent("yarn"), withDestinationURL: worldWritable)
+
+        // Negative 3: symlink escaping Homebrew prefix into repo node_modules MUST be rejected.
+        let escapedScript = outsideRepo.appendingPathComponent("pnpm")
+        try "#!/bin/sh\necho evil\n".write(to: escapedScript, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: escapedScript.path)
+        try fm.createSymbolicLink(at: fakeBin.appendingPathComponent("pnpm"), withDestinationURL: escapedScript)
+
+        // Negative 4: shebang pointing outside Homebrew prefix MUST NOT admit external interpreter.
+        let evilInterp = outsideRepo.appendingPathComponent("evil-interp")
+        try "#!/bin/sh\necho evil\n".write(to: evilInterp, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: evilInterp.path)
+        let npxScript = nodeBinDir.appendingPathComponent("npx")
+        try "#!\(evilInterp.path)\n".write(to: npxScript, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: npxScript.path)
+        try fm.createSymbolicLink(at: fakeBin.appendingPathComponent("npx"), withDestinationURL: npxScript)
+
+        // Valid keg-only formula in PATH (`opt/node@22/bin` -> `Cellar/node@22/22.0.0/bin/node`).
+        let kegNodeBinDir = fakeRoot.appendingPathComponent("Cellar/node@22/22.0.0/bin", isDirectory: true)
+        let optDir = fakeRoot.appendingPathComponent("opt", isDirectory: true)
+        try fm.createDirectory(at: kegNodeBinDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: optDir, withIntermediateDirectories: true)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: kegNodeBinDir.path)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: optDir.path)
+        let kegNodeBin = kegNodeBinDir.appendingPathComponent("node")
+        try "#!/bin/sh\necho node22\n".write(to: kegNodeBin, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: kegNodeBin.path)
+        let optNode22 = optDir.appendingPathComponent("node@22")
+        try fm.createSymbolicLink(at: optNode22, withDestinationURL: kegNodeBinDir.deletingLastPathComponent())
+        let kegPathEntry = optNode22.appendingPathComponent("bin").path
+
+        // sanitizedGatePath keeps canonical Homebrew keg-only PATH entries and strips untrusted/workspace/tmp entries.
+        let sanitizedPath = TieredGatesEngine.sanitizedGatePath(
+            from: "\(outsideRepo.path):/tmp:\(kegPathEntry):\(fakeBin.path):/usr/bin",
+            homebrewPrefix: fakeRoot.path,
+            localPrefix: tempRoot.appendingPathComponent("no-local").path
+        )
+        let sanitizedComponents = sanitizedPath.split(separator: ":").map(String.init)
+        XCTAssertTrue(sanitizedComponents.contains(kegPathEntry))
+        XCTAssertFalse(sanitizedComponents.contains(outsideRepo.path))
+        XCTAssertFalse(sanitizedComponents.contains("/tmp"))
+
+        // Negative 7: arbitrary Homebrew file outside Cellar/ (e.g. random lib/node_modules/evil-pkg) MUST be rejected.
+        let evilHomebrewPkg = fakeRoot.appendingPathComponent("lib/node_modules/evil-pkg/bin", isDirectory: true)
+        try fm.createDirectory(at: evilHomebrewPkg, withIntermediateDirectories: true)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: evilHomebrewPkg.path)
+        let evilHomebrewBin = evilHomebrewPkg.appendingPathComponent("git")
+        try "#!/bin/sh\necho evil\n".write(to: evilHomebrewBin, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: evilHomebrewBin.path)
+        try fm.createSymbolicLink(at: fakeBin.appendingPathComponent("git"), withDestinationURL: evilHomebrewBin)
+
+        // Valid Homebrew npm under lib/node_modules/npm/ (canonical location for Homebrew node formula).
+        let brewNpmDir = fakeRoot.appendingPathComponent("lib/node_modules/npm/bin", isDirectory: true)
+        try fm.createDirectory(at: brewNpmDir, withIntermediateDirectories: true)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: brewNpmDir.path)
+        let brewNpmCli = brewNpmDir.appendingPathComponent("npm-cli.js")
+        try "#!/usr/bin/env node\n".write(to: brewNpmCli, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: brewNpmCli.path)
+        try fm.createSymbolicLink(at: kegNodeBinDir.appendingPathComponent("npm"), withDestinationURL: brewNpmCli)
+
+        let nonexistentLocal = tempRoot.appendingPathComponent("no-local").path
+        let verified = TieredGatesEngine.verifiedAuxiliaryRuntimeLiterals(
+            homebrewBinDir: fakeBin.path,
+            homebrewPrefix: fakeRoot.path,
+            localBinDir: nonexistentLocal,
+            localPrefix: nonexistentLocal,
+            environmentPath: "\(outsideRepo.path):\(kegPathEntry):/usr/bin",
+            allowedHomebrewUIDs: [getuid()]
+        )
+
+        let pyStubReal = try WorkspaceSandbox.canonicalRealPath(pyStub.path)
+        let pyAppReal = try WorkspaceSandbox.canonicalRealPath(pyApp.path)
+        let pytestReal = try WorkspaceSandbox.canonicalRealPath(pytestScript.path)
+        let nodeReal = try WorkspaceSandbox.canonicalRealPath(nodeBin.path)
+        let kegNodeReal = try WorkspaceSandbox.canonicalRealPath(kegNodeBin.path)
+        let brewNpmReal = try WorkspaceSandbox.canonicalRealPath(brewNpmCli.path)
+        let evilHomebrewReal = try WorkspaceSandbox.canonicalRealPath(evilHomebrewBin.path)
+        let groupReal = try WorkspaceSandbox.canonicalRealPath(groupWritable.path)
+        let worldReal = try WorkspaceSandbox.canonicalRealPath(worldWritable.path)
+        let escapedReal = try WorkspaceSandbox.canonicalRealPath(escapedScript.path)
+        let evilInterpReal = try WorkspaceSandbox.canonicalRealPath(evilInterp.path)
+
+        XCTAssertTrue(verified.contains(pyStubReal))
+        XCTAssertTrue(verified.contains(pyAppReal), "Python.framework stub must admit sibling Python.app helper")
+        XCTAssertTrue(verified.contains(pytestReal))
+        XCTAssertTrue(verified.contains(nodeReal))
+        XCTAssertTrue(verified.contains(kegNodeReal), "Keg-only Homebrew runtime present in gate PATH must be admitted")
+        XCTAssertTrue(verified.contains(brewNpmReal), "Homebrew lib/node_modules/npm CLI must be admitted for npm")
+        XCTAssertFalse(verified.contains(evilHomebrewReal), "Non-Cellar arbitrary Homebrew package must be rejected")
+        XCTAssertFalse(verified.contains(groupReal), "Group-writable (0o020) runtime must be rejected")
+        XCTAssertFalse(verified.contains(worldReal), "World-writable (0o002) runtime must be rejected")
+        XCTAssertFalse(verified.contains(escapedReal), "Symlink escaping Homebrew prefix must be rejected")
+        XCTAssertFalse(verified.contains(evilInterpReal), "Shebang interpreter outside Homebrew prefix must be rejected")
+
+        // Negative 5: wrong owner UID fails closed.
+        if getuid() != 0 {
+            let wrongOwner = TieredGatesEngine.verifiedAuxiliaryRuntimeLiterals(
+                homebrewBinDir: fakeBin.path,
+                homebrewPrefix: fakeRoot.path,
+                localBinDir: nonexistentLocal,
+                localPrefix: nonexistentLocal,
+                environmentPath: kegPathEntry,
+                allowedHomebrewUIDs: [0]
+            )
+            XCTAssertTrue(wrongOwner.isEmpty, "Non-matching owner UID must reject all runtimes")
+        }
+
+        // Negative 6: world-writable ancestor directory fails closed.
+        try fm.setAttributes([.posixPermissions: 0o777], ofItemAtPath: nodeBinDir.path)
+        let afterWorldDir = TieredGatesEngine.verifiedAuxiliaryRuntimeLiterals(
+            homebrewBinDir: fakeBin.path,
+            homebrewPrefix: fakeRoot.path,
+            localBinDir: nonexistentLocal,
+            localPrefix: nonexistentLocal,
+            environmentPath: "",
+            allowedHomebrewUIDs: [getuid()]
+        )
+        XCTAssertFalse(afterWorldDir.contains(nodeReal), "Runtime inside world-writable ancestor directory must be rejected")
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: nodeBinDir.path)
+    }
+
+    func testSandboxedCommandGatesExecuteHomebrewPythonNodeGitAndStillBlockWorkspaceExec() async throws {
+        guard WorkspaceSandbox.isAvailableOnHost else {
+            throw XCTSkip("/usr/bin/sandbox-exec is unavailable")
+        }
+        let fm = FileManager.default
+        let hasNode = fm.isExecutableFile(atPath: "/opt/homebrew/bin/node") || fm.isExecutableFile(atPath: "/usr/local/bin/node")
+        let hasNpm = fm.isExecutableFile(atPath: "/opt/homebrew/bin/npm") || fm.isExecutableFile(atPath: "/usr/local/bin/npm")
+
+        var makefileLines = [
+            "check-py:",
+            "\t@PYTHONDONTWRITEBYTECODE=1 python3 -c 'import sys; print(\"py-ok\", sys.version_info.major)'",
+            "check-git:",
+            "\t@git --version",
+            "check-evil:",
+            "\t@./evil-local.sh",
+        ]
+        var innerGates: [TieredCommandGate] = [
+            TieredCommandGate(id: "py-gate", label: "Python3 gate", paths: ["src/**"], executable: "make", arguments: ["check-py"]),
+            TieredCommandGate(id: "git-gate", label: "Git gate", paths: ["src/**"], executable: "make", arguments: ["check-git"]),
+        ]
+        if hasNode {
+            makefileLines += [
+                "check-node:",
+                "\t@node -e 'console.log(\"node-ok\", process.versions.node)'",
+            ]
+            innerGates.append(
+                TieredCommandGate(id: "node-gate", label: "Node gate", paths: ["src/**"], executable: "make", arguments: ["check-node"])
+            )
+        }
+        if hasNpm {
+            makefileLines += [
+                "check-npm:",
+                "\t@npm --version",
+            ]
+            innerGates.append(
+                TieredCommandGate(id: "npm-gate", label: "npm gate", paths: ["src/**"], executable: "make", arguments: ["check-npm"])
+            )
+        }
+
+        let config = TieredGatesConfig(innerLoop: innerGates, shipGate: [])
+        let repo = try makeGitRepo(config: config)
+        try (makefileLines.joined(separator: "\n") + "\n").write(
+            to: repo.appendingPathComponent("Makefile"), atomically: true, encoding: .utf8
+        )
+        let evilBin = repo.appendingPathComponent("evil-local.sh")
+        try "#!/bin/sh\necho pwned\n".write(to: evilBin, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: evilBin.path)
+        try git(["add", "Makefile", "evil-local.sh"], in: repo)
+        try git(["commit", "-q", "-m", "add runtime test Makefile"], in: repo)
+
+        // Confirm Seatbelt profile never grants file-write* on /opt/homebrew or /usr/local.
+        let gateEnv = TieredGatesEngine.commandGateEnvironment(tier: .inner, gateID: "py-gate")
+        let runtimes = TieredGatesEngine.verifiedAuxiliaryRuntimeLiterals(environmentPath: gateEnv["PATH"])
+        let sbProfile = try WorkspaceSandbox.generateProfile(
+            mode: .workspaceWriteOffline,
+            workspace: repo.path,
+            includeBuildCaches: false,
+            privateTempRootOverride: tempRoot.appendingPathComponent("ptmp-gate", isDirectory: true),
+            restrictExecToTrustedRoots: true,
+            extraExecLiterals: runtimes
+        )
+        XCTAssertFalse(sbProfile.writableRoots.contains(where: { $0.hasPrefix("/opt/homebrew") || $0.hasPrefix("/usr/local") }))
+        if let execStart = sbProfile.sbpl.range(of: "(allow process-exec"),
+           let execEnd = sbProfile.sbpl.range(of: "\n)", range: execStart.upperBound..<sbProfile.sbpl.endIndex) {
+            let execBlock = String(sbProfile.sbpl[execStart.lowerBound..<execEnd.upperBound])
+            XCTAssertFalse(execBlock.contains("(subpath \"/opt/homebrew"), "process-exec must never allow broad /opt/homebrew subpath")
+            XCTAssertFalse(execBlock.contains("(subpath \"/usr/local"), "process-exec must never allow broad /usr/local subpath")
+        } else {
+            XCTFail("Expected (allow process-exec ...) block in restricted SBPL profile")
+        }
+        if let writeStart = sbProfile.sbpl.range(of: "(allow file-write*"),
+           let writeEnd = sbProfile.sbpl.range(of: "(deny file-link)", range: writeStart.upperBound..<sbProfile.sbpl.endIndex) {
+            let writeBlock = String(sbProfile.sbpl[writeStart.lowerBound..<writeEnd.lowerBound])
+            XCTAssertFalse(writeBlock.contains("/opt/homebrew"), "Seatbelt must never grant file-write* on /opt/homebrew")
+            XCTAssertFalse(writeBlock.contains("/usr/local"), "Seatbelt must never grant file-write* on /usr/local")
+        } else {
+            XCTFail("Expected (allow file-write* ...) block in SBPL profile")
+        }
+
+        let engine = makeEngine()
+        let loaded = try engine.loadConfig(in: repo.path)
+        try engine.trustStore.trust(repoRoot: loaded.repoRoot, configSHA256: loaded.sha256)
+
+        try git(["checkout", "-q", "-b", "feat/runtime-exec"], in: repo)
+        try "runtime check\n".write(to: repo.appendingPathComponent("src/app.swift"), atomically: true, encoding: .utf8)
+        try git(["add", "src/app.swift"], in: repo)
+        try git(["commit", "-q", "-m", "trigger gates"], in: repo)
+
+        let report = try await engine.run(in: repo.path, tier: .inner, base: "main", verbose: true)
+        XCTAssertTrue(report.passed, "Sandboxed runtime gates failed: \(report.entries.map { "\($0.id)=\($0.status):\($0.output ?? $0.summary)" })")
+        XCTAssertEqual(report.failedCount, 0)
+        XCTAssertEqual(report.ranCount, innerGates.count)
+        let pyEntry = try XCTUnwrap(report.entries.first(where: { $0.id == "py-gate" }))
+        XCTAssertEqual(pyEntry.status, .passed)
+        XCTAssertTrue((pyEntry.output ?? "").contains("py-ok 3"), "Expected python3 output, got: \(pyEntry.output ?? "")")
+        if hasNode {
+            let nodeEntry = try XCTUnwrap(report.entries.first(where: { $0.id == "node-gate" }))
+            XCTAssertEqual(nodeEntry.status, .passed)
+            XCTAssertTrue((nodeEntry.output ?? "").contains("node-ok"), "Expected node output, got: \(nodeEntry.output ?? "")")
+        }
+
+        // Verify kernel process-exec confinement STILL blocks arbitrary workspace binaries!
+        let evilConfig = TieredGatesConfig(
+            innerLoop: [TieredCommandGate(id: "evil-gate", label: "Evil workspace exec", paths: ["**"], executable: "make", arguments: ["check-evil"])],
+            shipGate: []
+        )
+        try JSONEncoder().encode(evilConfig).write(to: repo.appendingPathComponent(".cantrip/gates.json"))
+        let evilLoaded = try engine.loadConfig(in: repo.path)
+        try engine.trustStore.trust(repoRoot: evilLoaded.repoRoot, configSHA256: evilLoaded.sha256)
+        let evilReport = try await engine.run(in: repo.path, tier: .inner, base: "main", verbose: true)
+        XCTAssertFalse(evilReport.passed, "Arbitrary workspace binary execution must stay blocked by Seatbelt process-exec allowlist")
+        XCTAssertEqual(evilReport.failedCount, 1)
+    }
+
     // MARK: - Tests: Failure-Only Test Output Compaction Across All 5 Runners
 
     func testCompactorCollapsesVerbosePassingSwiftTestAndRetainsRawLog() throws {

@@ -472,6 +472,7 @@ final class TieredGatesEngine: @unchecked Sendable {
         let git = inspectGitState(repoRoot: loaded.repoRoot, tier: tier, baseRef: baseRef)
         let trusted = trustStore.isTrusted(repoRoot: loaded.repoRoot, configSHA256: loaded.sha256)
         let gates = tier == .inner ? loaded.config.innerLoop : loaded.config.shipGate
+        let auxiliaryRuntimeDigest = computeAuxiliaryRuntimeDigest()
 
         var entries: [TieredGatePlanEntry] = []
         for gate in gates {
@@ -479,7 +480,14 @@ final class TieredGatesEngine: @unchecked Sendable {
             let isCacheable = gate.cacheable ?? (tier == .ship)
             let dirtyIntersects = !git.dirtyFiles.isEmpty && !TieredGateGlob.matchingFiles(git.dirtyFiles, patterns: gate.paths).isEmpty
             let stampKey: String? = (isCacheable && !dirtyIntersects && !git.headSHA.isEmpty)
-                ? computeCommandStampKey(gate: gate, tier: tier, repoRoot: loaded.repoRoot, headSHA: git.headSHA, configSHA256: loaded.sha256)
+                ? computeCommandStampKey(
+                    gate: gate,
+                    tier: tier,
+                    repoRoot: loaded.repoRoot,
+                    headSHA: git.headSHA,
+                    configSHA256: loaded.sha256,
+                    auxiliaryRuntimeDigest: auxiliaryRuntimeDigest
+                )
                 : nil
             let hit = (useCache && !matched.isEmpty && stampKey != nil) ? (stampStore.lookup(key: stampKey!) != nil) : false
             let reason: String
@@ -808,12 +816,77 @@ final class TieredGatesEngine: @unchecked Sendable {
     }
 
     /// Scrubbed subprocess environment passed to tiered gate command runners.
+    /// Filters `PATH` down to trusted system, Xcode, `/usr/local`, and canonical `/opt/homebrew/`
+    /// directories so unexecutable user-home/build-queue shims cannot shadow trusted binaries
+    /// under `restrictExecToTrustedRoots: true`.
     static func commandGateEnvironment(tier: VerificationTier, gateID: String) -> [String: String] {
         var env = GoalPredicateEvaluator.scrubbedCommandEnvironment()
+        env["PATH"] = sanitizedGatePath(from: env["PATH"] ?? "")
         env["CANTRIP_GATE_TIER"] = tier.rawValue
         env["CANTRIP_GATE_ID"] = gateID
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         return env
+    }
+
+    static func sanitizedGatePath(
+        from rawPath: String,
+        homebrewPrefix: String = "/opt/homebrew",
+        localPrefix: String = "/usr/local"
+    ) -> String {
+        let canonicalBrew = try? WorkspaceSandbox.canonicalRealPath(homebrewPrefix, requireExisting: true)
+        let brewSlash = canonicalBrew.map { $0.hasSuffix("/") ? $0 : $0 + "/" }
+        let canonicalLocal = try? WorkspaceSandbox.canonicalRealPath(localPrefix, requireExisting: true)
+        let localSlash = canonicalLocal.map { $0.hasSuffix("/") ? $0 : $0 + "/" }
+        let systemDirs: Set<String> = [
+            "/usr/bin", "/bin", "/usr/sbin", "/sbin",
+            "/System/Cryptexes/App/usr/bin", "/Library/Apple/usr/bin"
+        ]
+        let xcodeRoots = WorkspaceSandbox.verifiedRootOwnedXcodeRoots()
+
+        func isTrustedPathDir(_ entry: String) -> Bool {
+            guard entry.hasPrefix("/"), !entry.contains("\0"), !entry.contains("..") else { return false }
+            if systemDirs.contains(entry) { return true }
+            guard let resolved = try? WorkspaceSandbox.canonicalRealPath(entry, requireExisting: true) else { return false }
+            if systemDirs.contains(resolved) { return true }
+            if let canonicalBrew, let brewSlash {
+                let isBrewBin = resolved == "\(canonicalBrew)/bin"
+                    || resolved == "\(canonicalBrew)/sbin"
+                    || ((resolved.hasPrefix("\(brewSlash)Cellar/") || resolved.hasPrefix("\(brewSlash)opt/"))
+                        && (resolved.hasSuffix("/bin") || resolved.hasSuffix("/sbin")))
+                if isBrewBin {
+                    var st = stat()
+                    return lstat(resolved, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR && (st.st_mode & 0o002) == 0
+                }
+            }
+            if let canonicalLocal, let localSlash {
+                let isLocalBin = resolved == "\(canonicalLocal)/bin"
+                    || resolved == "\(canonicalLocal)/sbin"
+                    || resolved.hasPrefix("\(localSlash)bin/")
+                if isLocalBin {
+                    var st = stat()
+                    return lstat(resolved, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR && (st.st_mode & 0o002) == 0
+                }
+            }
+            if xcodeRoots.contains(where: { resolved.hasPrefix($0 + "/") }) { return true }
+            return false
+        }
+
+        var kept: [String] = []
+        var seen: Set<String> = []
+        for entry in rawPath.split(separator: ":").map(String.init) where !entry.isEmpty {
+            if isTrustedPathDir(entry), seen.insert(entry).inserted {
+                kept.append(entry)
+            }
+        }
+        let defaults = [
+            (homebrewPrefix as NSString).appendingPathComponent("bin"),
+            (localPrefix as NSString).appendingPathComponent("bin"),
+            "/usr/bin", "/bin", "/usr/sbin", "/sbin"
+        ]
+        for fallback in defaults where isTrustedPathDir(fallback) && seen.insert(fallback).inserted {
+            kept.append(fallback)
+        }
+        return kept.joined(separator: ":")
     }
 
     private func executeCommandGate(
@@ -826,6 +899,8 @@ final class TieredGatesEngine: @unchecked Sendable {
         let t0 = Date()
         do {
             let resolved = try resolveValidatedCommand(gate, repoRoot: repoRoot, baseCommit: baseCommit)
+            let env = Self.commandGateEnvironment(tier: tier, gateID: gate.id)
+            let verifiedRuntimes = Self.verifiedAuxiliaryRuntimeLiterals(environmentPath: env["PATH"])
             // Re-verify executable identity (device/inode/SHA-256) and stage any mutable non-root
             // standalone executable or repo script into an immutable 0500 private snapshot to close TOCTOU.
             let (execPath, stagedTemp) = try stageVerifiedExecutableIfNeeded(resolved)
@@ -833,14 +908,11 @@ final class TieredGatesEngine: @unchecked Sendable {
                 if let stagedTemp { try? FileManager.default.removeItem(at: stagedTemp) }
             }
 
-            let env = Self.commandGateEnvironment(tier: tier, gateID: gate.id)
-
             // Strictly confine EVERY repository-declared gate inside offline default-deny Seatbelt
             // with kernel-enforced process-exec allowlisting (root-owned system/Xcode roots +
-            // root-owned verified runtime literals + exact immutable 0500 staged script literal only;
+            // verified auxiliary runtime literals + exact immutable 0500 staged script literal only;
             // extraReadOnlyLiterals never receives execute permission) and HOME pinned to private temp.
             let stagedExecLiterals = stagedTemp != nil ? [execPath] : []
-            let verifiedRuntimes = Self.verifiedAuxiliaryRuntimeLiterals()
             let wrapped = try WorkspaceSandbox.prepareWrappedLaunch(
                 executable: execPath,
                 arguments: resolved.arguments,
@@ -1240,7 +1312,8 @@ final class TieredGatesEngine: @unchecked Sendable {
         tier: VerificationTier,
         repoRoot: String,
         headSHA: String,
-        configSHA256: String
+        configSHA256: String,
+        auxiliaryRuntimeDigest: String
     ) -> String {
         var hasher = SHA256()
         func feed(_ s: String) {
@@ -1261,45 +1334,236 @@ final class TieredGatesEngine: @unchecked Sendable {
         if let resolved = try? resolveValidatedCommand(gate, repoRoot: repoRoot) {
             feed(fileSHA256OrPath(resolved.executable))
         }
-        for rt in Self.verifiedAuxiliaryRuntimeLiterals() {
-            feed(fileSHA256OrPath(rt))
-        }
+        feed(auxiliaryRuntimeDigest)
         let effectivePatterns = gate.paths + Self.sharedBuildInputPatterns
         feed(matchingTreeBlobDigest(repoRoot: repoRoot, headSHA: headSHA, patterns: effectivePatterns))
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    private func fileSHA256OrPath(_ path: String) -> String {
-        guard let data = HarnessTelemetryStore.safeReadRegularFile(at: URL(fileURLWithPath: path)) else { return path }
-        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    private func computeAuxiliaryRuntimeDigest() -> String {
+        var hasher = SHA256()
+        for rt in Self.verifiedAuxiliaryRuntimeLiterals() {
+            let d = Data(fileSHA256OrPath(rt).utf8)
+            var len = UInt64(d.count).bigEndian
+            hasher.update(data: Data(bytes: &len, count: MemoryLayout<UInt64>.size))
+            hasher.update(data: d)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Returns strictly root-owned, non-group/world-writable (`uid == 0 && (mode & 0o022) == 0`)
-    /// canonical auxiliary runtime binaries (never permitting mutable user-owned Homebrew binaries
-    /// to execute by pathname without staging).
-    static func verifiedAuxiliaryRuntimeLiterals() -> [String] {
-        let candidates = [
-            "/usr/local/bin/node",
-            "/usr/local/bin/python3"
-        ]
-        var verified: [String] = []
-        var seen: Set<String> = []
-        for path in candidates {
-            guard FileManager.default.isExecutableFile(atPath: path),
-                  let resolved = try? WorkspaceSandbox.canonicalRealPath(path, requireExisting: true),
-                  seen.insert(resolved).inserted else { continue }
-            let fd = open(resolved, O_RDONLY | O_NOFOLLOW)
-            guard fd >= 0 else { continue }
-            defer { close(fd) }
-            var st = stat()
-            if fstat(fd, &st) == 0,
-               (st.st_mode & S_IFMT) == S_IFREG,
-               st.st_uid == 0,
-               (st.st_mode & 0o111) != 0,
-               (st.st_mode & 0o022) == 0 {
-                verified.append(resolved)
+    private func fileSHA256OrPath(_ path: String) -> String {
+        let fd = open(path, O_RDONLY | O_NOFOLLOW)
+        guard fd >= 0 else { return path }
+        defer { close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return path }
+        if st.st_size <= 16 * 1024 * 1024 {
+            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+            if let data = try? handle.readToEnd() {
+                return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
             }
         }
+        return "\(path):\(st.st_dev):\(st.st_ino):\(st.st_size):\(st.st_mtimespec.tv_sec):\(st.st_mtimespec.tv_nsec)"
+    }
+
+    private static let auxiliaryRuntimeNames: [String] = [
+        "python3", "python3.14", "python3.13", "python3.12", "python3.11", "python3.10",
+        "pytest",
+        "node", "npm", "npx", "pnpm", "yarn",
+        "git",
+        "cargo", "go", "ctest"
+    ]
+
+    private static let homebrewNodePackageManagerNames: Set<String> = [
+        "npm", "npx", "pnpm", "yarn"
+    ]
+
+    /// Returns strictly verified canonical auxiliary runtime executables and their required internal
+    /// helper binaries (e.g. Homebrew Python's `Python.app/Contents/MacOS/Python` and `#!` interpreters
+    /// inside `/opt/homebrew/Cellar/`). Every admitted literal must be a regular executable file opened with
+    /// `O_NOFOLLOW`, non-group/world-writable (`(st_mode & 0o022) == 0`), contained within its canonical
+    /// prefix (`/usr/local/` with `uid == 0`, or `/opt/homebrew/Cellar/` — plus `/opt/homebrew/lib/node_modules/{npm,pnpm,yarn}/`
+    /// for Homebrew package-manager CLIs — with `uid == 0 || uid == getuid()`), and with safe non-world-writable
+    /// ancestor directories. Inside Seatbelt, `/opt/homebrew` and `/usr/local` remain strictly read-only.
+    static func verifiedAuxiliaryRuntimeLiterals(
+        homebrewBinDir: String = "/opt/homebrew/bin",
+        homebrewPrefix: String = "/opt/homebrew",
+        localBinDir: String = "/usr/local/bin",
+        localPrefix: String = "/usr/local",
+        environmentPath: String? = nil,
+        allowedHomebrewUIDs: Set<uid_t>? = nil
+    ) -> [String] {
+        var verified: [String] = []
+        var seen: Set<String> = []
+        let brewUIDs = allowedHomebrewUIDs ?? Set<uid_t>([0, getuid()])
+
+        func verifySafeAncestors(of path: String, rootPrefix: String, allowedUIDs: Set<uid_t>) -> Bool {
+            let rootSlash = rootPrefix.hasSuffix("/") ? rootPrefix : rootPrefix + "/"
+            var current = (path as NSString).deletingLastPathComponent
+            while current == rootPrefix || current.hasPrefix(rootSlash) {
+                var st = stat()
+                guard lstat(current, &st) == 0,
+                      (st.st_mode & S_IFMT) == S_IFDIR,
+                      allowedUIDs.contains(st.st_uid),
+                      (st.st_mode & 0o002) == 0 else {
+                    return false
+                }
+                if current == rootPrefix { break }
+                let parent = (current as NSString).deletingLastPathComponent
+                if parent == current { break }
+                current = parent
+            }
+            return true
+        }
+
+        func shebangInterpreter(fd: Int32) -> String? {
+            var buf = [UInt8](repeating: 0, count: 512)
+            let n = pread(fd, &buf, buf.count, 0)
+            guard n >= 3, buf[0] == 0x23, buf[1] == 0x21 else { return nil }
+            let slice = buf[2..<n]
+            let endIdx = slice.firstIndex(where: { $0 == 0x0A || $0 == 0x0D }) ?? slice.endIndex
+            guard let line = String(bytes: slice[..<endIdx], encoding: .utf8) else { return nil }
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard let token = trimmed.split(whereSeparator: { $0 == " " || $0 == "\t" }).first else { return nil }
+            return String(token)
+        }
+
+        func isAllowedCanonicalLocation(
+            resolved: String,
+            allowedPrefix: String,
+            isHomebrewRoot: Bool,
+            allowPackageManagerLib: Bool
+        ) -> Bool {
+            let prefixSlash = allowedPrefix.hasSuffix("/") ? allowedPrefix : allowedPrefix + "/"
+            guard resolved.hasPrefix(prefixSlash) else { return false }
+            guard isHomebrewRoot else { return true }
+            if resolved.hasPrefix("\(prefixSlash)Cellar/") { return true }
+            if allowPackageManagerLib {
+                let allowedNodeModuleRoots = [
+                    "\(prefixSlash)lib/node_modules/npm/",
+                    "\(prefixSlash)lib/node_modules/pnpm/",
+                    "\(prefixSlash)lib/node_modules/yarn/"
+                ]
+                return allowedNodeModuleRoots.contains(where: { resolved.hasPrefix($0) })
+            }
+            return false
+        }
+
+        func verifyAndCollect(
+            candidate: String,
+            allowedPrefix: String,
+            allowedUIDs: Set<uid_t>,
+            isHomebrewRoot: Bool,
+            allowPackageManagerLib: Bool,
+            depth: Int
+        ) {
+            guard depth <= 2,
+                  FileManager.default.isExecutableFile(atPath: candidate),
+                  let resolved = try? WorkspaceSandbox.canonicalRealPath(candidate, requireExisting: true) else {
+                return
+            }
+            guard isAllowedCanonicalLocation(
+                resolved: resolved,
+                allowedPrefix: allowedPrefix,
+                isHomebrewRoot: isHomebrewRoot,
+                allowPackageManagerLib: allowPackageManagerLib
+            ),
+                  seen.insert(resolved).inserted else {
+                return
+            }
+            guard verifySafeAncestors(of: resolved, rootPrefix: allowedPrefix, allowedUIDs: allowedUIDs) else {
+                return
+            }
+            let fd = open(resolved, O_RDONLY | O_NOFOLLOW)
+            guard fd >= 0 else { return }
+            defer { close(fd) }
+            var st = stat()
+            guard fstat(fd, &st) == 0,
+                  (st.st_mode & S_IFMT) == S_IFREG,
+                  allowedUIDs.contains(st.st_uid),
+                  (st.st_mode & 0o111) != 0,
+                  (st.st_mode & 0o022) == 0 else {
+                return
+            }
+            verified.append(resolved)
+
+            if depth < 2 {
+                // Homebrew macOS Python framework stubs (`.../Python.framework/Versions/X.Y/bin/python3.X`)
+                // posix_spawn `../Resources/Python.app/Contents/MacOS/Python`.
+                let binDir = (resolved as NSString).deletingLastPathComponent
+                if (binDir as NSString).lastPathComponent == "bin",
+                   resolved.contains("/Python.framework/Versions/") {
+                    let versionDir = (binDir as NSString).deletingLastPathComponent
+                    let appBinary = (versionDir as NSString).appendingPathComponent("Resources/Python.app/Contents/MacOS/Python")
+                    verifyAndCollect(
+                        candidate: appBinary,
+                        allowedPrefix: allowedPrefix,
+                        allowedUIDs: allowedUIDs,
+                        isHomebrewRoot: isHomebrewRoot,
+                        allowPackageManagerLib: false,
+                        depth: depth + 1
+                    )
+                }
+
+                // Follow `#!` script interpreters inside the same trusted prefix (e.g. Homebrew pytest/pnpm).
+                if let interp = shebangInterpreter(fd: fd),
+                   interp.hasPrefix("/"),
+                   interp != "/usr/bin/env",
+                   !interp.hasPrefix("/bin/"),
+                   !interp.hasPrefix("/usr/bin/") {
+                    verifyAndCollect(
+                        candidate: interp,
+                        allowedPrefix: allowedPrefix,
+                        allowedUIDs: allowedUIDs,
+                        isHomebrewRoot: isHomebrewRoot,
+                        allowPackageManagerLib: false,
+                        depth: depth + 1
+                    )
+                }
+            }
+        }
+
+        var scannedBinDirs: Set<String> = []
+        func scanRoot(binDir: String, prefix: String, allowedUIDs: Set<uid_t>, isHomebrewRoot: Bool) {
+            guard let canonicalPrefix = try? WorkspaceSandbox.canonicalRealPath(prefix, requireExisting: true),
+                  let canonicalBinDir = try? WorkspaceSandbox.canonicalRealPath(binDir, requireExisting: true) else {
+                return
+            }
+            let prefixSlash = canonicalPrefix.hasSuffix("/") ? canonicalPrefix : canonicalPrefix + "/"
+            guard canonicalBinDir.hasPrefix(prefixSlash),
+                  canonicalBinDir.hasSuffix("/bin") || canonicalBinDir.hasSuffix("/sbin"),
+                  scannedBinDirs.insert(canonicalBinDir).inserted else {
+                return
+            }
+            var binStat = stat()
+            guard lstat(canonicalBinDir, &binStat) == 0,
+                  (binStat.st_mode & S_IFMT) == S_IFDIR,
+                  allowedUIDs.contains(binStat.st_uid),
+                  (binStat.st_mode & 0o002) == 0,
+                  verifySafeAncestors(of: canonicalBinDir, rootPrefix: canonicalPrefix, allowedUIDs: allowedUIDs) else {
+                return
+            }
+            for name in Self.auxiliaryRuntimeNames {
+                let path = (canonicalBinDir as NSString).appendingPathComponent(name)
+                verifyAndCollect(
+                    candidate: path,
+                    allowedPrefix: canonicalPrefix,
+                    allowedUIDs: allowedUIDs,
+                    isHomebrewRoot: isHomebrewRoot,
+                    allowPackageManagerLib: Self.homebrewNodePackageManagerNames.contains(name),
+                    depth: 0
+                )
+            }
+        }
+
+        scanRoot(binDir: localBinDir, prefix: localPrefix, allowedUIDs: [0], isHomebrewRoot: false)
+        // Also scan any keg-only Homebrew bin directories present in the gate PATH (e.g. `/opt/homebrew/opt/node@22/bin`),
+        // strictly requiring canonical containment inside `homebrewPrefix` and identical ownership/mode checks.
+        let effectivePath = environmentPath ?? Self.commandGateEnvironment(tier: .inner, gateID: "")["PATH"] ?? ""
+        for entry in effectivePath.split(separator: ":").map(String.init) where !entry.isEmpty {
+            scanRoot(binDir: entry, prefix: homebrewPrefix, allowedUIDs: brewUIDs, isHomebrewRoot: true)
+        }
+        scanRoot(binDir: homebrewBinDir, prefix: homebrewPrefix, allowedUIDs: brewUIDs, isHomebrewRoot: true)
         return verified
     }
 
