@@ -262,20 +262,18 @@ struct TurnView: View, Equatable {
                 }
                 if let message = remoteMessage,
                    turn.executionLane?.usesCantripRemote == true,
-                   CantripReasoningTurnModel.hasReasoning(message),
-                   let onOpenReasoning {
-                    CantripTurnReasoningChip(
+                   CantripReasoningTurnModel.hasReasoning(message) || activityModel != nil {
+                    CantripInlineTurnReasoningDisclosure(
                         message: message,
+                        sessionID: cantripSessionID,
+                        remote: remote,
                         streaming: turn.streaming,
-                        isSelected: isReasoningInspected,
-                        onOpen: onOpenReasoning
-                    )
-                }
-                if let activityModel {
-                    CantripTurnActivityStrip(
-                        model: activityModel,
-                        isSelected: isActivityInspected,
-                        onOpen: { onOpenActivity?() }
+                        activityModel: activityModel,
+                        isSelectedInInspector: isReasoningInspected || isActivityInspected,
+                        onOpenInspector: CantripReasoningTurnModel.hasReasoning(message)
+                            ? (onOpenReasoning ?? onOpenActivity)
+                            : (onOpenActivity ?? onOpenReasoning),
+                        onOpenTab: onOpenTab
                     )
                 }
                 let rawCards = CantripCard.forReply(cards: remoteMessage?.cards ?? turn.cards,

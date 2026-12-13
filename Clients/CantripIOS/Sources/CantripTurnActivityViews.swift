@@ -715,13 +715,17 @@ struct CantripActivityInspectorSegmentView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var filter: CantripActivityInspectorFilter = .timeline
+    @State private var showFullDetails = true
     @State private var expandedIDs: Set<String> = []
+    @State private var collapsedIDs: Set<String> = []
     @State private var showResolvedFailures = false
     @State private var loadedReasoningByMsg: [String: [CantripRemoteReasoningStep]] = [:]
     @State private var loadingReasoningMsgID: String? = nil
     @State private var loadedStepOutputByKey: [String: (input: String?, output: String?)] = [:]
-    @State private var loadingStepKey: String? = nil
+    @State private var loadingStepKeys: Set<String> = []
     @State private var readingEvent: CantripTurnActivityEvent? = nil
+    @State private var reasoningCoalescer = CantripReasoningRefreshCoalescer()
+    @State private var stepBatchTask: Task<Void, Never>? = nil
 
     private var session: CantripRemoteSession? {
         remote.selectedSession
@@ -822,6 +826,31 @@ struct CantripActivityInspectorSegmentView: View {
             .padding(14)
         }
         .accessibilityIdentifier("inspector.activity")
+        .onAppear {
+            if showFullDetails, let model = activeModel {
+                scheduleFullDetailsLoad(for: model)
+            }
+        }
+        .onChange(of: activeModel?.messageID) { _, _ in
+            if showFullDetails, let model = activeModel {
+                scheduleFullDetailsLoad(for: model)
+            }
+        }
+        .onChange(of: activeModel?.timeline.count) { _, _ in
+            if showFullDetails, let model = activeModel {
+                scheduleFullDetailsLoad(for: model)
+            }
+        }
+        .onChange(of: showFullDetails) { _, full in
+            if full, let model = activeModel {
+                scheduleFullDetailsLoad(for: model)
+            }
+        }
+        .onDisappear {
+            reasoningCoalescer.cancelAll()
+            stepBatchTask?.cancel()
+            stepBatchTask = nil
+        }
         .sheet(item: $readingEvent) { event in
             CantripActivityTranscriptSheet(
                 event: event,
@@ -884,6 +913,25 @@ struct CantripActivityInspectorSegmentView: View {
                 }
             }
             Spacer(minLength: 4)
+            Button {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    showFullDetails.toggle()
+                    collapsedIDs.removeAll()
+                    expandedIDs.removeAll()
+                }
+            } label: {
+                Text(showFullDetails ? "Compact" : "Full details")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(semanticLinkBlue)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(cardSurface, in: Capsule())
+                    .overlay(Capsule().strokeBorder(cardBorder, lineWidth: 1))
+                    .frame(minHeight: minTouchDimension)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(showFullDetails ? "Switch to compact step summaries" : "Expand all full reasoning and step details")
             if total > 1 {
                 HStack(spacing: 4) {
                     Button {
@@ -1140,14 +1188,22 @@ struct CantripActivityInspectorSegmentView: View {
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
     }
 
+    private func isEventExpanded(_ event: CantripTurnActivityEvent) -> Bool {
+        if showFullDetails {
+            return !collapsedIDs.contains(event.id)
+        }
+        return expandedIDs.contains(event.id)
+    }
+
     private func eventCard(_ event: CantripTurnActivityEvent, in model: CantripTurnActivityModel) -> some View {
-        let isOpen = expandedIDs.contains(event.id)
+        let isOpen = isEventExpanded(event)
         let resolvedDetail = detailText(for: event, in: model)
         let resolvedLog = logText(for: event, in: model)
         let canLoadReasoning = event.kind == "reasoning" && model.reasoningBytes != nil && resolvedDetail == nil
+        let stepKey = "\(model.messageID):\(event.activityID ?? "")"
         let canLoadStep = (event.kind == "step" || event.kind == "build") && event.activityID != nil
             && (event.detailBytes != nil || model.activitiesByID[event.activityID ?? ""]?.detailBytes != nil)
-            && loadedStepOutputByKey["\(model.messageID):\(event.activityID ?? "")"] == nil
+            && loadedStepOutputByKey[stepKey] == nil
         let hasBody = !(resolvedDetail ?? "").isEmpty || !(resolvedLog ?? "").isEmpty || canLoadReasoning || canLoadStep
 
         return TimelineView(.periodic(from: .now, by: event.isActive ? 1 : 60)) { context in
@@ -1249,32 +1305,35 @@ struct CantripActivityInspectorSegmentView: View {
                             Text("Loading reasoning…").font(.caption).foregroundStyle(.secondary)
                         }
                     }
-                    if loadingStepKey == "\(model.messageID):\(event.activityID ?? "")" {
+                    if loadingStepKeys.contains(stepKey) {
                         HStack(spacing: 6) {
                             ProgressView().controlSize(.small)
                             Text("Loading step details…").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                     if let detail = resolvedDetail, !detail.isEmpty {
-                        Text(detail)
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if let log = resolvedLog, !log.isEmpty {
-                        ScrollView([.horizontal, .vertical], showsIndicators: true) {
-                            Text(log)
-                                .font(.system(size: 11, design: .monospaced))
+                        if event.kind == "reasoning" {
+                            Text(CantripReasoningFormat.cachedMarkdown(detail) ?? CantripReasoningFormat.markdown(detail))
+                                .font(.system(size: 12.5))
+                                .lineSpacing(3)
+                                .foregroundStyle(.primary.opacity(colorScheme == .dark ? 0.90 : 0.88))
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else if event.kind == "step" || event.kind == "build" {
+                            CantripDiffCodeBlockView(text: detail, label: "Input", collapsedMaxHeight: 160)
+                        } else {
+                            Text(detail)
+                                .font(.system(size: 12))
                                 .foregroundStyle(.secondary)
                                 .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
-                        .frame(maxHeight: 200)
-                        .padding(8)
-                        .background(
-                            colorScheme == .dark ? Color.black.opacity(0.32) : Color.black.opacity(0.05),
-                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    }
+                    if let log = resolvedLog, !log.isEmpty {
+                        CantripDiffCodeBlockView(
+                            text: log,
+                            label: event.kind == "build" ? "Log" : "Output",
+                            collapsedMaxHeight: 220
                         )
                     }
                 }
@@ -1286,29 +1345,93 @@ struct CantripActivityInspectorSegmentView: View {
     }
 
     private func toggleEvent(_ event: CantripTurnActivityEvent, in model: CantripTurnActivityModel, needsReasoning: Bool, needsStep: Bool) {
-        if expandedIDs.contains(event.id) {
-            expandedIDs.remove(event.id)
-            return
-        }
-        expandedIDs.insert(event.id)
-        if needsReasoning, let sessionID = model.sessionID {
-            loadingReasoningMsgID = model.messageID
-            Task {
-                defer { if loadingReasoningMsgID == model.messageID { loadingReasoningMsgID = nil } }
-                if let steps = try? await remote.reasoningSteps(sessionID: sessionID, messageID: model.messageID, live: model.isStreaming) {
-                    loadedReasoningByMsg[model.messageID] = steps
-                }
+        if showFullDetails {
+            if collapsedIDs.contains(event.id) {
+                collapsedIDs.remove(event.id)
+            } else {
+                collapsedIDs.insert(event.id)
+                return
             }
+        } else {
+            if expandedIDs.contains(event.id) {
+                expandedIDs.remove(event.id)
+                return
+            }
+            expandedIDs.insert(event.id)
+        }
+        if needsReasoning {
+            scheduleReasoningLoad(for: model, force: true)
         }
         if needsStep, let sessionID = model.sessionID, let actID = event.activityID {
             let key = "\(model.messageID):\(actID)"
-            loadingStepKey = key
+            let bytes = event.detailBytes ?? model.activitiesByID[actID]?.detailBytes ?? 0
+            loadingStepKeys.insert(key)
             Task {
-                defer { if loadingStepKey == key { loadingStepKey = nil } }
-                let bytes = event.detailBytes ?? model.activitiesByID[actID]?.detailBytes ?? 0
+                defer { loadingStepKeys.remove(key) }
                 if let loaded = try? await remote.stepDetails(CantripRemoteStepRef(sessionID: sessionID, messageID: model.messageID, stepID: actID, bytes: bytes)) {
                     loadedStepOutputByKey[key] = (loaded.input, loaded.output)
                 }
+            }
+        }
+    }
+
+    @MainActor
+    private func scheduleFullDetailsLoad(for model: CantripTurnActivityModel) {
+        if (model.reasoningBytes ?? 0) > 0,
+           loadedReasoningByMsg[model.messageID] == nil || model.isStreaming {
+            scheduleReasoningLoad(for: model, force: loadedReasoningByMsg[model.messageID] == nil)
+        }
+        guard let sessionID = model.sessionID else { return }
+        let pending: [(id: String, key: String, bytes: Int)] = model.timeline.compactMap { ev in
+            guard ev.kind == "step" || ev.kind == "build",
+                  let actID = ev.activityID else { return nil }
+            let key = "\(model.messageID):\(actID)"
+            guard loadedStepOutputByKey[key] == nil, !loadingStepKeys.contains(key) else { return nil }
+            let bytes = ev.detailBytes ?? model.activitiesByID[actID]?.detailBytes ?? 0
+            guard bytes > 0 else { return nil }
+            return (id: actID, key: key, bytes: bytes)
+        }
+        guard !pending.isEmpty else { return }
+        stepBatchTask?.cancel()
+        stepBatchTask = Task {
+            for start in stride(from: 0, to: pending.count, by: 4) {
+                guard !Task.isCancelled else { return }
+                let slice = Array(pending[start..<min(start + 4, pending.count)])
+                for item in slice { loadingStepKeys.insert(item.key) }
+                await withTaskGroup(of: (String, (input: String?, output: String?)?).self) { group in
+                    for item in slice {
+                        let ref = CantripRemoteStepRef(sessionID: sessionID, messageID: model.messageID, stepID: item.id, bytes: item.bytes)
+                        group.addTask { [remote] in
+                            let loaded = try? await remote.stepDetails(ref)
+                            return (item.key, loaded.map { ($0.input, $0.output) })
+                        }
+                    }
+                    for await (key, details) in group {
+                        loadingStepKeys.remove(key)
+                        if let details {
+                            loadedStepOutputByKey[key] = details
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private func scheduleReasoningLoad(for model: CantripTurnActivityModel, force: Bool) {
+        guard let sessionID = model.sessionID, (model.reasoningBytes ?? 0) > 0 else { return }
+        let rev = "\(model.messageID)|\(model.isStreaming)|\(model.reasoningBytes ?? 0)|\(model.timeline.count)"
+        reasoningCoalescer.schedule(messageID: model.messageID, revision: rev, force: force) {
+            loadingReasoningMsgID = model.messageID
+            defer { if loadingReasoningMsgID == model.messageID { loadingReasoningMsgID = nil } }
+            do {
+                let steps = try await remote.reasoningSteps(sessionID: sessionID, messageID: model.messageID, live: model.isStreaming)
+                _ = await CantripReasoningFormat.prepareRenderedSteps(steps)
+                guard !Task.isCancelled else { return false }
+                loadedReasoningByMsg[model.messageID] = steps
+                return true
+            } catch {
+                return false
             }
         }
     }
@@ -1414,7 +1537,7 @@ struct CantripActivityInspectorSegmentView: View {
 
 // MARK: - Full Consultation Transcript Sheet
 
-private struct CantripActivityTranscriptSheet: View {
+struct CantripActivityTranscriptSheet: View {
     let event: CantripTurnActivityEvent
     var onOpenTab: (() -> Void)? = nil
 

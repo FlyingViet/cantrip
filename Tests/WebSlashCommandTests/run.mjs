@@ -796,6 +796,16 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
     same(rContext.webReasoningTurns(rSession).map(t => t.messageID), ["a1", "a2"], "Web reasoning turns list all turns with reasoning in open tab");
     const rChip = rContext.renderWebReasoningChip(rSession.messages[1], false);
     expect(collectText(rChip).includes("Reasoning") && collectText(rChip).includes("Inspect layout"), "Web inline reasoning chip shows summary");
+    // Clicking the inline chip expands full untruncated reasoning right inside the turn (zero Inspector modal hop)
+    // and updates WCAG aria-expanded / aria-controls attributes.
+    const rChipBtn = rChip.children[0];
+    same(rChipBtn.attributes["aria-expanded"], "false", "Collapsed Web inline reasoning chip sets aria-expanded=false");
+    expect(Boolean(rChipBtn.attributes["aria-controls"]), "Web inline reasoning chip wires aria-controls");
+    rChipBtn.onclick();
+    same(rChipBtn.attributes["aria-expanded"], "true", "Expanded Web inline reasoning chip sets aria-expanded=true");
+    await new Promise(resolve => setImmediate(resolve));
+    expect(collectText(rChip).includes("Full untruncated reasoning text from server."),
+        "Clicking Web inline reasoning chip expands full fetched reasoning inline");
     rContext.openReasoningInspector("a1");
     await new Promise(resolve => setImmediate(resolve));
     const rRendered = collectText(rPanel);

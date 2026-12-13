@@ -31,6 +31,11 @@ extension RemoteControlServer {
     .insp-tab-btn.active{background:var(--surface-2);color:var(--text);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.14)}
     .insp-tab-count{font-size:10.5px;padding:0 5px;border-radius:999px;background:color-mix(in srgb,var(--text) 10%,transparent);color:var(--secondary);font-variant-numeric:tabular-nums}
     .insp-tab-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:8px;background:var(--surface-2);font-size:12.5px;font-weight:600}
+    .reasoning-inline-wrap{margin:6px 0 2px;border:1px solid var(--line);border-radius:10px;background:var(--surface);overflow:hidden}
+    .reasoning-inline-wrap .reasoning-chip{margin:0;border:0;border-radius:0;background:transparent}
+    .reasoning-inline-body{padding:10px 12px 12px;border-top:1px solid var(--line);display:grid;gap:10px;user-select:text}
+    .reasoning-inline-bar{display:flex;align-items:center;justify-content:flex-end;gap:10px;font-size:11.5px;color:var(--secondary)}
+    .reasoning-inline-step{padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface-2);display:grid;gap:5px}
     .reasoning-chip{display:flex;align-items:center;gap:7px;width:100%;min-height:36px;margin:6px 0 2px;padding:7px 11px;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--text);font:inherit;text-align:left;cursor:pointer;transition:border-color .14s,background .14s}
     .reasoning-chip:hover{background:var(--surface-2)}
     .reasoning-chip.selected{border-color:color-mix(in srgb,var(--accent) 55%,transparent);background:var(--surface-2)}
@@ -75,8 +80,8 @@ extension RemoteControlServer {
     """
 
     static let webAppActivityScript = """
-    let activityInspectorOpen=false,activityInspectorTab="activity",activityInspectorMessageID=null,activityInspectorFilter="timeline";
-    const activityExpanded=new Set(),activityReasoningCache=new Map(),activityReasoningRev=new Map(),activityReasoningInFlight=new Set(),activityStepCache=new Map();
+    let activityInspectorOpen=false,activityInspectorTab="activity",activityInspectorMessageID=null,activityInspectorFilter="timeline",activityFullDetails=true;
+    const activityExpanded=new Set(),activityCollapsed=new Set(),inlineReasoningOpen=new Set(),activityReasoningCache=new Map(),activityReasoningRev=new Map(),activityReasoningInFlight=new Set(),activityStepCache=new Map(),activityStepInFlight=new Set();
     function activityClock(sec){if(!sec||!Number.isFinite(sec))return "";return new Date(sec*1000).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})}
     function activityDuration(sec){if(sec==null||!Number.isFinite(sec)||sec<0)return "";const total=Math.floor(sec);if(total<60)return `0:${String(total).padStart(2,"0")}`;const m=Math.floor(total/60),s=total%60;if(m<60)return `${m}m ${String(s).padStart(2,"0")}s`;return `${Math.floor(m/60)}h ${m%60}m`}
     function activityLiveDur(start,end){if(!start||!Number.isFinite(start))return "";const stop=(end&&Number.isFinite(end))?end:Date.now()/1000;return activityDuration(Math.max(0,stop-start))}
@@ -135,7 +140,10 @@ extension RemoteControlServer {
       if(!parts.length&&model.noteCount)parts.push({text:`${model.noteCount} ${model.noteCount===1?"note":"notes"}`,tone:"muted"});
       if(!model.isRunning){const end=model.completedAt||Math.max(0,...model.timeline.map(e=>e.finishedAt||e.timelineAt||0));if(model.createdAt&&end-model.createdAt>=1)parts.push({text:activityDuration(end-model.createdAt),tone:"muted"});const clk=activityClock(end||model.createdAt);if(clk)parts.push({text:clk,tone:"muted"})}
       return parts}
-    function renderWebActivityStrip(model){const btn=document.createElement("button");btn.type="button";btn.className=`activity-strip${activityInspectorOpen&&activityInspectorMessageID===model.messageID?" selected":""}`;
+    function renderWebActivityStrip(model){const wrap=document.createElement("div");wrap.className="reasoning-inline-wrap";
+      const key=`act:${model.messageID}`,isOpen=inlineReasoningOpen.has(key),bodyID=`inline-activity-${model.messageID}`;
+      const btn=document.createElement("button");btn.type="button";btn.className=`activity-strip${isOpen||(activityInspectorOpen&&activityInspectorMessageID===model.messageID)?" selected":""}`;btn.dataset.messageId=model.messageID;
+      btn.setAttribute("aria-expanded",isOpen?"true":"false");btn.setAttribute("aria-controls",bodyID);
       const glyph=document.createElement("span");glyph.className=`activity-strip-glyph ${model.isRunning?"running":model.needsInput?"input":model.hasUnresolvedFailure?"failed":"done"}`;
       if(model.isRunning){const sp=document.createElement("span");sp.className="spinner";glyph.append(sp)}else glyph.textContent=model.needsInput?"?":model.hasUnresolvedFailure?"×":"✓";
       const lbl=document.createElement("span");lbl.className="activity-strip-label";lbl.textContent="Activity";
@@ -145,22 +153,80 @@ extension RemoteControlServer {
         btn.append(sep,sum)}
       const right=document.createElement("span");right.className="activity-strip-right";
       if(model.totalItems>0){const cnt=document.createElement("span");cnt.textContent=`${model.totalItems} ${model.totalItems===1?"item":"items"}`;right.append(cnt)}
-      const chev=document.createElement("span");chev.textContent="›";right.append(chev);btn.append(right);
-      if(model.isRunning){const track=document.createElement("div");track.className="activity-progress-track";const bar=document.createElement("div");bar.className="activity-progress-bar";bar.style.width="58%";track.append(bar);btn.append(track)}
+      const chev=document.createElement("span");chev.textContent=isOpen?"⌄":"›";right.append(chev);btn.append(right);
+      if(model.isRunning&&!isOpen){const track=document.createElement("div");track.className="activity-progress-track";const bar=document.createElement("div");bar.className="activity-progress-bar";bar.style.width="58%";track.append(bar);btn.append(track)}
       btn.setAttribute("aria-label",`Activity: ${parts.map(p=>p.text).join(", ")}`);
-      btn.onclick=()=>openActivityInspector(model.messageID);return btn}
+      const body=document.createElement("div");body.id=bodyID;body.className=`reasoning-inline-body${isOpen?"":" hidden"}`;
+      const fillActivityBody=()=>{body.replaceChildren();const bar=document.createElement("div");bar.className="reasoning-inline-bar";
+        const inspBtn=document.createElement("button");inspBtn.type="button";inspBtn.className="insp-link";inspBtn.textContent="Open in Inspector";inspBtn.onclick=()=>openActivityInspector(model.messageID);bar.append(inspBtn);body.append(bar);
+        const hiddenFailed=new Set(model.resolvedFailed.map(e=>e.id));
+        for(const ev of model.timeline){if(hiddenFailed.has(ev.id))continue;
+          if((ev.kind==="step"||ev.kind==="build")&&ev.activityID&&ev.detailBytes&&model.sessionID)ensureWebStepLoaded(model.sessionID,model.messageID,ev,()=>{if(inlineReasoningOpen.has(key))fillActivityBody()});
+          const sLoaded=ev.activityID?activityStepCache.get(`${model.messageID}:${ev.activityID}`):null;
+          const inp=sLoaded?.input||ev.detail||"",out=sLoaded?.output||ev.logText||ev.fullOutput||"";
+          const row=document.createElement("div");row.className="reasoning-inline-step";
+          const rh=document.createElement("div");rh.className="insp-card-head";const rt=document.createElement("span");rt.className="insp-card-title";rt.textContent=ev.title;rh.append(rt);
+          const clk=activityClock(ev.finishedAt||ev.startedAt||ev.timelineAt);if(clk){const c=document.createElement("span");c.className="insp-card-meta";c.textContent=clk;rh.append(c)}row.append(rh);
+          if(inp){const pre=document.createElement("pre");pre.className="insp-log";pre.textContent=inp;row.append(pre)}
+          if(out){const pre=document.createElement("pre");pre.className="insp-log";pre.textContent=out;row.append(pre)}
+          body.append(row)}};
+      if(isOpen)fillActivityBody();
+      btn.onclick=()=>{if(inlineReasoningOpen.has(key)){inlineReasoningOpen.delete(key);body.classList.add("hidden");btn.setAttribute("aria-expanded","false");chev.textContent="›";btn.classList.remove("selected")}
+        else{inlineReasoningOpen.add(key);body.classList.remove("hidden");btn.setAttribute("aria-expanded","true");chev.textContent="⌄";btn.classList.add("selected");fillActivityBody()}};
+      wrap.append(btn,body);return wrap}
     function webInlineReasoningSteps(message){const raw=Array.isArray(message.reasoning)?message.reasoning.filter(s=>(s.title||"").trim()||(s.text||"").trim()):[];if(raw.length)return raw;const t=(message.thinking||"").trim();if(t)return [{title:"Reasoning",text:t,number:1}];if(Array.isArray(message.activityTimeline)){const fromT=message.activityTimeline.filter(e=>e.kind==="reasoning"&&((e.title||"").trim()||(e.detail||"").trim())).map((e,i)=>({title:e.title||`Reasoning ${i+1}`,text:e.detail||"",number:e.stepNumber||i+1}));if(fromT.length)return fromT}return []}
     function webHasReasoning(message){if(!isAssistantReply(message))return false;return (message.reasoningBytes||0)>0||webInlineReasoningSteps(message).length>0}
     function webMergedReasoning(inlineSteps,loadedSteps){if(!Array.isArray(loadedSteps)||!loadedSteps.length)return inlineSteps;const byNum=new Map(loadedSteps.map((s,i)=>[s.number||i+1,s]));const merged=inlineSteps.map((s,i)=>((s.text||"").trim()?s:(byNum.get(s.number||i+1)||s)));return merged.length>=loadedSteps.length?merged:loadedSteps}
     function webReasoningSummary(message,isLive){const steps=webInlineReasoningSteps(message);if(isLive){const last=[...steps].reverse().find(s=>(s.title||"").trim());if(last)return last.title.trim()}const count=Math.max(steps.length,(message.reasoningBytes||0)>0?1:0);if(count===1&&(steps[0]?.title||"").trim()&&steps[0].title.trim().toLowerCase()!=="reasoning")return steps[0].title.trim();return `${count} ${count===1?"step":"steps"}`}
     function webReasoningTurns(session){if(!session||!Array.isArray(session.messages))return [];const liveID=session.isStreaming?(session.messages.findLast?.(isAssistantReply)?.id??null):null;const turns=[];let n=0;for(const msg of session.messages){if(!webHasReasoning(msg))continue;n+=1;const steps=webInlineReasoningSteps(msg),bytes=msg.reasoningBytes||0,chars=steps.reduce((a,s)=>a+(s.title||"").length+(s.text||"").length,0),streaming=msg.id===liveID;turns.push({messageID:msg.id,sessionID:session.id,turnNumber:n,author:msg.author||(session.isCantripHome?"Cantrip Home":"Assistant"),createdAt:msg.createdAt,completedAt:msg.completedAt,isStreaming:streaming,inlineSteps:steps,reasoningBytes:bytes,revKey:`${msg.id}|${streaming?1:0}|${bytes}|${steps.length}|${chars}`})}return turns}
-    function renderWebReasoningChip(message,isLive){const btn=document.createElement("button");btn.type="button";btn.className=`reasoning-chip${activityInspectorOpen&&activityInspectorTab==="reasoning"&&activityInspectorMessageID===message.id?" selected":""}`;btn.dataset.messageId=message.id;
+    function webReasoningIncrementalCursor(steps){if(!Array.isArray(steps)||steps.length<=1)return 0;let fin=0;for(let i=0;i<steps.length-1;i++){const exp=i+1,num=steps[i]?.number||exp;if(num!==exp||!(steps[i]?.text||"").trim())break;fin=exp}return fin}
+    function webMergeReasoningDelta(existing,delta,afterStep,incremental){if(!afterStep||(!incremental&&(delta[0]?.number||1)<=1))return delta;const byNum=new Map();(existing||[]).forEach((s,i)=>{const n=s.number||i+1;if(n<=afterStep)byNum.set(n,s)});(delta||[]).forEach((s,i)=>{const n=s.number||(afterStep+i+1);byNum.set(n,s)});return [...byNum.keys()].sort((a,b)=>a-b).map(k=>byNum.get(k))}
+    function ensureWebStepLoaded(sessionID,messageID,ev,onReady){if(!sessionID||!ev?.activityID||!ev.detailBytes)return;const key=`${messageID}:${ev.activityID}`;if(activityStepCache.has(key)||activityStepInFlight.has(key))return;activityStepInFlight.add(key);
+      api(`/api/v1/sessions/${encodeURIComponent(sessionID)}/messages/${encodeURIComponent(messageID)}/steps/${encodeURIComponent(ev.activityID)}`).then(d=>{if(d?.step)activityStepCache.set(key,d.step);onReady?.()}).catch(()=>{}).finally(()=>{activityStepInFlight.delete(key)})}
+    function fillInlineReasoningBody(body,message,isLive){body.replaceChildren();const session=lastRenderedSession||{id:message.sessionID||"",isLocalPrivate:false};
+      const folded=Array.isArray(session.messages)?foldWebConsultations(session.messages):{byOwner:new Map()};
+      const actModel=buildWebTurnActivityModel(message,folded.byOwner.get(message.id)||[],session,isLive);
+      const bar=document.createElement("div");bar.className="reasoning-inline-bar";
+      const inspBtn=document.createElement("button");inspBtn.type="button";inspBtn.className="insp-link";inspBtn.textContent="Open in Inspector";inspBtn.onclick=()=>openReasoningInspector(message.id);bar.append(inspBtn);body.append(bar);
+      const inlineSteps=webInlineReasoningSteps(message),loaded=activityReasoningCache.get(message.id),merged=webMergedReasoning(inlineSteps,loaded);
+      const byNum=new Map(merged.map((s,i)=>[s.number||i+1,s]));
+      if(message.reasoningBytes&&session.id){const revKey=`${message.id}|${isLive?1:0}|${message.reasoningBytes}|${inlineSteps.length}`;
+        if(activityReasoningRev.get(message.id)!==revKey&&!activityReasoningInFlight.has(message.id)){
+          activityReasoningInFlight.add(message.id);const cur=webReasoningIncrementalCursor(loaded);
+          const q=cur>0?`?afterStep=${cur}`:"";
+          api(`/api/v1/sessions/${encodeURIComponent(session.id)}/messages/${encodeURIComponent(message.id)}/reasoning${q}`).then(d=>{const next=webMergeReasoningDelta(loaded,d.reasoning||[],d.afterStep??cur,d.incremental===true);activityReasoningCache.set(message.id,next);activityReasoningRev.set(message.id,revKey);if(inlineReasoningOpen.has(message.id))fillInlineReasoningBody(body,message,isLive)}).catch(()=>{}).finally(()=>{activityReasoningInFlight.delete(message.id)})}}
+      const hiddenFailed=new Set(actModel.resolvedFailed.map(e=>e.id));const events=actModel.timeline.filter(e=>!hiddenFailed.has(e.id));
+      if(events.length){for(const ev of events){
+        if(ev.kind==="reasoning"){const num=ev.stepNumber||1,st=byNum.get(num)||{title:ev.title,text:ev.detail||"",number:num},tt=(st.title||"").trim(),bd=(st.text||"").trim();
+          const wrap=document.createElement("div");if(tt){const sh=document.createElement("div");sh.className="insp-reasoning-step-head";const sn=document.createElement("span");sn.className="insp-reasoning-step-num";sn.textContent=`${num}.`;const sTitle=document.createElement("span");sTitle.textContent=tt;sh.append(sn,sTitle);wrap.append(sh)}
+          if(bd){const p=document.createElement("p");p.className="insp-reasoning-body";p.textContent=bd;wrap.append(p)}body.append(wrap)}
+        else{if((ev.kind==="step"||ev.kind==="build")&&ev.activityID&&ev.detailBytes&&session.id)ensureWebStepLoaded(session.id,message.id,ev,()=>{if(inlineReasoningOpen.has(message.id))fillInlineReasoningBody(body,message,isLive)});
+          const sLoaded=ev.activityID?activityStepCache.get(`${message.id}:${ev.activityID}`):null;
+          const inp=sLoaded?.input||ev.detail||"",out=sLoaded?.output||ev.logText||ev.fullOutput||"";
+          const row=document.createElement("div");row.className="reasoning-inline-step";
+          const rh=document.createElement("div");rh.className="insp-card-head";const rt=document.createElement("span");rt.className="insp-card-title";rt.textContent=ev.title;rh.append(rt);
+          const clk=activityClock(ev.finishedAt||ev.startedAt||ev.timelineAt);if(clk){const c=document.createElement("span");c.className="insp-card-meta";c.textContent=clk;rh.append(c)}row.append(rh);
+          if(inp){const pre=document.createElement("pre");pre.className="insp-log";pre.textContent=inp;row.append(pre)}
+          if(out){const pre=document.createElement("pre");pre.className="insp-log";pre.textContent=out;row.append(pre)}
+          body.append(row)}}}
+      else{merged.forEach((step,idx)=>{const num=step.number||idx+1,tt=(step.title||"").trim(),bd=(step.text||"").trim();const wrap=document.createElement("div");
+        if(tt){const sh=document.createElement("div");sh.className="insp-reasoning-step-head";const sn=document.createElement("span");sn.className="insp-reasoning-step-num";sn.textContent=`${num}.`;const sTitle=document.createElement("span");sTitle.textContent=tt;sh.append(sn,sTitle);wrap.append(sh)}
+        if(bd){const p=document.createElement("p");p.className="insp-reasoning-body";p.textContent=bd;wrap.append(p)}body.append(wrap)})}}
+    function renderWebReasoningChip(message,isLive){const wrap=document.createElement("div");wrap.className="reasoning-inline-wrap";
+      const isOpen=inlineReasoningOpen.has(message.id),bodyID=`inline-reasoning-${message.id}`;
+      const btn=document.createElement("button");btn.type="button";btn.className=`reasoning-chip${isOpen||(activityInspectorOpen&&activityInspectorTab==="reasoning"&&activityInspectorMessageID===message.id)?" selected":""}`;btn.dataset.messageId=message.id;
+      btn.setAttribute("aria-expanded",isOpen?"true":"false");btn.setAttribute("aria-controls",bodyID);
       const g=document.createElement("span");g.className="reasoning-chip-glyph";if(isLive){const sp=document.createElement("span");sp.className="spinner";g.append(sp)}else g.textContent="◈";
       const lbl=document.createElement("span");lbl.className="reasoning-chip-label";lbl.textContent="Reasoning";
       const sum=webReasoningSummary(message,isLive);btn.append(g,lbl);
       if(sum){const sep=document.createElement("span");sep.className="activity-strip-sep";sep.textContent="·";const s=document.createElement("span");s.className="reasoning-chip-summary";s.textContent=sum;btn.append(sep,s)}
-      const right=document.createElement("span");right.className="reasoning-chip-right";const mode=document.createElement("span");if(isLive)mode.className="tone-live";mode.textContent=isLive?"Live":"Read";const ch=document.createElement("span");ch.textContent="›";right.append(mode,ch);btn.append(right);
-      btn.setAttribute("aria-label",`Reasoning: ${sum}`);btn.onclick=()=>openReasoningInspector(message.id);return btn}
+      const right=document.createElement("span");right.className="reasoning-chip-right";const mode=document.createElement("span");if(isLive)mode.className="tone-live";mode.textContent=isOpen?"Hide":(isLive?"Live":"Full details");const ch=document.createElement("span");ch.textContent=isOpen?"⌄":"›";right.append(mode,ch);btn.append(right);
+      btn.setAttribute("aria-label",`Reasoning: ${sum}`);
+      const body=document.createElement("div");body.id=bodyID;body.className=`reasoning-inline-body${isOpen?"":" hidden"}`;
+      if(isOpen)fillInlineReasoningBody(body,message,isLive);
+      btn.onclick=()=>{if(inlineReasoningOpen.has(message.id)){inlineReasoningOpen.delete(message.id);body.classList.add("hidden");btn.setAttribute("aria-expanded","false");mode.textContent=isLive?"Live":"Full details";ch.textContent="›";btn.classList.remove("selected")}
+        else{inlineReasoningOpen.add(message.id);body.classList.remove("hidden");btn.setAttribute("aria-expanded","true");mode.textContent="Hide";ch.textContent="⌄";btn.classList.add("selected");fillInlineReasoningBody(body,message,isLive)}};
+      wrap.append(btn,body);return wrap}
     let lastRenderedSession=null;
     function syncInspectorSelectionHighlights(){document.querySelectorAll(".activity-strip").forEach(el=>el.classList.toggle("selected",activityInspectorOpen&&activityInspectorTab==="activity"&&el.dataset.messageId===activityInspectorMessageID));document.querySelectorAll(".reasoning-chip").forEach(el=>el.classList.toggle("selected",activityInspectorOpen&&activityInspectorTab==="reasoning"&&el.dataset.messageId===activityInspectorMessageID))}
     function openActivityInspector(messageID){activityInspectorOpen=true;activityInspectorTab="activity";if(messageID)activityInspectorMessageID=messageID;document.body.classList.add("inspector-open");const btn=$("toggleInspector");if(btn)btn.setAttribute("aria-expanded","true");renderActivityInspector(lastRenderedSession);syncInspectorSelectionHighlights()}
@@ -180,16 +246,18 @@ extension RemoteControlServer {
       const kLabel={reasoning:"Reasoning",step:"Step",build:"Build",consultation:"Consult",subagent:"Subagent",note:"Note"}[ev.kind]||"Activity";
       const clk=activityClock(ev.finishedAt||ev.startedAt||ev.timelineAt),dur=(isEventActive(ev)||((ev.finishedAt||0)-(ev.startedAt||0)>=1))?activityLiveDur(ev.startedAt,ev.finishedAt):"";
       meta.textContent=[kLabel,clk,dur,ev.state==="failed"&&ev.exitCode!=null?`exit ${ev.exitCode}`:""].filter(Boolean).join(" · ");card.append(meta);
-      const open=activityExpanded.has(ev.id),rLoaded=activityReasoningCache.get(model.messageID),sLoaded=ev.activityID?activityStepCache.get(`${model.messageID}:${ev.activityID}`):null;
+      const open=activityFullDetails?!activityCollapsed.has(ev.id):activityExpanded.has(ev.id),rLoaded=activityReasoningCache.get(model.messageID),sLoaded=ev.activityID?activityStepCache.get(`${model.messageID}:${ev.activityID}`):null;
+      if(open&&ev.kind==="reasoning"&&model.reasoningBytes&&!activityReasoningCache.has(model.messageID)&&!activityReasoningInFlight.has(model.messageID)){
+        activityReasoningInFlight.add(model.messageID);
+        api(`/api/v1/sessions/${encodeURIComponent(model.sessionID)}/messages/${encodeURIComponent(model.messageID)}/reasoning`).then(d=>{activityReasoningCache.set(model.messageID,d.reasoning||[]);if(activityInspectorOpen)renderActivityInspector(lastRenderedSession)}).catch(()=>{}).finally(()=>{activityReasoningInFlight.delete(model.messageID)})}
+      if(open&&(ev.kind==="step"||ev.kind==="build")&&ev.activityID&&ev.detailBytes&&!sLoaded){ensureWebStepLoaded(model.sessionID,model.messageID,ev,()=>{if(activityInspectorOpen)renderActivityInspector(lastRenderedSession)})}
       const detail=(ev.kind==="reasoning"&&rLoaded)?(rLoaded.find(s=>s.number===ev.stepNumber)?.text||ev.detail||""):(sLoaded?.input||ev.detail||"");
       const log=sLoaded?.output||ev.logText||"";
       if(!open&&ev.kind==="consultation"&&detail){const p=document.createElement("p");p.className="insp-card-detail";p.textContent=detail;card.append(p)}
       const actions=document.createElement("div");actions.className="insp-card-actions";
       if(ev.kind==="consultation"&&(ev.fullOutput||ev.detail)&&!isEventActive(ev)){const b=document.createElement("button");b.type="button";b.className="insp-link";b.textContent="Read ›";b.onclick=()=>openActivityEventModal(ev);actions.append(b)}
       else if(detail||log||(ev.kind==="reasoning"&&model.reasoningBytes)||((ev.kind==="step"||ev.kind==="build")&&ev.activityID&&ev.detailBytes)){const b=document.createElement("button");b.type="button";b.className="insp-link";b.textContent=ev.kind==="build"?(open?"Hide logs":"Logs ›"):(open?"Hide":"Details ›");
-        b.onclick=async()=>{if(activityExpanded.has(ev.id))activityExpanded.delete(ev.id);else{activityExpanded.add(ev.id);
-          if(ev.kind==="reasoning"&&model.reasoningBytes&&!activityReasoningCache.has(model.messageID)){try{const d=await api(`/api/v1/sessions/${encodeURIComponent(model.sessionID)}/messages/${encodeURIComponent(model.messageID)}/reasoning`);activityReasoningCache.set(model.messageID,d.reasoning||[])}catch{}}
-          if((ev.kind==="step"||ev.kind==="build")&&ev.activityID&&ev.detailBytes&&!activityStepCache.has(`${model.messageID}:${ev.activityID}`)){try{const d=await api(`/api/v1/sessions/${encodeURIComponent(model.sessionID)}/messages/${encodeURIComponent(model.messageID)}/steps/${encodeURIComponent(ev.activityID)}`);if(d.step)activityStepCache.set(`${model.messageID}:${ev.activityID}`,d.step)}catch{}}}
+        b.onclick=async()=>{if(activityFullDetails){if(activityCollapsed.has(ev.id))activityCollapsed.delete(ev.id);else activityCollapsed.add(ev.id)}else{if(activityExpanded.has(ev.id))activityExpanded.delete(ev.id);else activityExpanded.add(ev.id)}
           renderActivityInspector(lastRenderedSession)};actions.append(b)}
       if(actions.childElementCount)card.append(actions);
       if(open){if(detail){const p=document.createElement("p");p.className="insp-card-detail";p.textContent=detail;card.append(p)}
@@ -222,6 +290,7 @@ extension RemoteControlServer {
       const turnBar=document.createElement("div");turnBar.className="insp-turn-bar";const strong=document.createElement("strong");strong.textContent=model.title;turnBar.append(strong);
       const tClk=activityClock(model.createdAt);if(tClk)turnBar.append(tClk);if(model.isRunning){const w=document.createElement("span");w.className="insp-pill working";w.textContent="Working";turnBar.append(w)}
       const tSp=document.createElement("span");tSp.className="insp-head-spacer";turnBar.append(tSp);
+      const detailToggle=document.createElement("button");detailToggle.type="button";detailToggle.className="insp-link";detailToggle.textContent=activityFullDetails?"Compact":"Full details";detailToggle.onclick=()=>{activityFullDetails=!activityFullDetails;activityCollapsed.clear();activityExpanded.clear();renderActivityInspector(session)};turnBar.append(detailToggle);
       if(turns.length>1){const prev=document.createElement("button");prev.type="button";prev.className="control quiet";prev.textContent="‹";prev.disabled=idx===0;prev.onclick=()=>{activityInspectorMessageID=turns[idx-1].messageID;renderActivityInspector(session)};
         const next=document.createElement("button");next.type="button";next.className="control quiet";next.textContent="›";next.disabled=idx>=turns.length-1;next.onclick=()=>{activityInspectorMessageID=turns[idx+1].messageID;renderActivityInspector(session)};
         turnBar.append(prev,next);if(idx<turns.length-1){const lat=document.createElement("button");lat.type="button";lat.className="insp-link";lat.textContent="Latest";lat.onclick=()=>{activityInspectorMessageID=turns.at(-1).messageID;renderActivityInspector(session)};turnBar.append(lat)}}

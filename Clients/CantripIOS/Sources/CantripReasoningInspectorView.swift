@@ -781,3 +781,811 @@ struct CantripReasoningInspectorSegmentView: View {
         #endif
     }
 }
+
+// MARK: - Direct Inline Full-Detail Reasoning & Chronological Timeline Disclosure (Chat)
+
+/// Restores direct 1-tap inline reading of a turn's full untruncated reasoning text AND full
+/// interleaved tool-call details (inputs, commands, outputs, unified diffs, builds, subagents,
+/// consultations, and progress notes) in strict chronological order with timestamps — right inside
+/// the chat conversation without forcing an Inspector modal or clicking open rows one by one.
+///
+/// Preserves every `f06d08f3` performance optimization:
+/// - `?afterStep=` incremental reasoning deltas via `remote.reasoningSteps`
+/// - Non-cancelling live refresh coalescing (`CantripReasoningRefreshCoalescer`)
+/// - Bounded parallel remote step-detail loading hitting host `detailWorkPool`
+/// - Off-main-thread cached Markdown rendering (`CantripReasoningFormat.prepareRenderedSteps`)
+struct CantripInlineTurnReasoningDisclosure: View {
+    let message: CantripRemoteMessage
+    let sessionID: String?
+    let remote: CantripRemoteModel
+    let streaming: Bool
+    let activityModel: CantripTurnActivityModel?
+    var isSelectedInInspector: Bool = false
+    var initiallyExpanded: Bool = false
+    var onOpenInspector: (() -> Void)? = nil
+    var onOpenTab: ((String) -> Void)? = nil
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    @State private var expanded: Bool
+    @State private var loadedReasoning: [CantripRemoteReasoningStep]? = nil
+    @State private var renderedSteps: [CantripRenderedReasoningStep]? = nil
+    @State private var renderedKey: String = ""
+    @State private var loadingReasoning = false
+    @State private var reasoningError: String? = nil
+    @State private var loadedStepsByID: [String: (input: String?, output: String?)] = [:]
+    @State private var loadingStepIDs: Set<String> = []
+    @State private var showResolvedFailures = false
+    @State private var copied = false
+    @State private var readingEvent: CantripTurnActivityEvent? = nil
+    @State private var fetchCoalescer = CantripReasoningRefreshCoalescer()
+    @State private var renderTask: Task<Void, Never>? = nil
+    @State private var stepBatchTask: Task<Void, Never>? = nil
+
+    init(
+        message: CantripRemoteMessage,
+        sessionID: String?,
+        remote: CantripRemoteModel,
+        streaming: Bool,
+        activityModel: CantripTurnActivityModel?,
+        isSelectedInInspector: Bool = false,
+        initiallyExpanded: Bool = false,
+        onOpenInspector: (() -> Void)? = nil,
+        onOpenTab: ((String) -> Void)? = nil
+    ) {
+        self.message = message
+        self.sessionID = sessionID
+        self.remote = remote
+        self.streaming = streaming
+        self.activityModel = activityModel
+        self.isSelectedInInspector = isSelectedInInspector
+        self.onOpenInspector = onOpenInspector
+        self.onOpenTab = onOpenTab
+        _expanded = State(initialValue: initiallyExpanded)
+    }
+
+    private var hasReasoning: Bool {
+        CantripReasoningTurnModel.hasReasoning(message)
+    }
+
+    private var inlineReasoningSteps: [CantripRemoteReasoningStep] {
+        CantripReasoningTurnModel.inlineSteps(for: message)
+    }
+
+    private var mergedReasoningSteps: [CantripRemoteReasoningStep] {
+        CantripReasoningFormat.merged(titles: inlineReasoningSteps, loaded: loadedReasoning)
+    }
+
+    private var reasoningByNumber: [Int: CantripRemoteReasoningStep] {
+        Dictionary(
+            mergedReasoningSteps.enumerated().map { ($1.number ?? ($0 + 1), $1) },
+            uniquingKeysWith: { _, latest in latest }
+        )
+    }
+
+    private var liveRevisionKey: String {
+        let chars = inlineReasoningSteps.reduce(0) { $0 + $1.title.count + $1.text.count }
+        let timelineCount = activityModel?.timeline.count ?? 0
+        return "\(message.id)|\(streaming)|\(message.reasoningBytes ?? 0)|\(inlineReasoningSteps.count)|\(chars)|\(timelineCount)"
+    }
+
+    private var headerTitle: String {
+        if hasReasoning {
+            let toolCount = (activityModel?.timeline.filter { $0.kind != "reasoning" }.count ?? 0)
+            return toolCount > 0 ? "Reasoning & Steps" : "Reasoning"
+        }
+        return "Activity"
+    }
+
+    private var isRunning: Bool {
+        streaming || (activityModel?.isRunning == true)
+    }
+
+    private var minHeaderHeight: CGFloat {
+        #if os(macOS)
+        return 38
+        #else
+        return 44
+        #endif
+    }
+
+    private var surfaceFill: Color {
+        if colorScheme == .dark {
+            return (expanded || isSelectedInInspector)
+                ? Color(red: 0.125, green: 0.142, blue: 0.185)
+                : Color(red: 0.10, green: 0.112, blue: 0.142)
+        }
+        return (expanded || isSelectedInInspector)
+            ? Color.black.opacity(0.05)
+            : Color.black.opacity(0.034)
+    }
+
+    private var borderStroke: Color {
+        if isSelectedInInspector || expanded {
+            return CantripHomeTheme.accentSky.opacity(colorScheme == .dark ? 0.45 : 0.38)
+        }
+        return colorScheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.10)
+    }
+
+    private var liveTint: Color {
+        colorScheme == .dark ? CantripHomeTheme.workingAmber : Color(red: 0.60, green: 0.33, blue: 0.0)
+    }
+
+    private var semanticGreen: Color {
+        colorScheme == .dark ? Color(red: 0.24, green: 0.86, blue: 0.56) : Color(red: 0.05, green: 0.48, blue: 0.24)
+    }
+
+    private var semanticRed: Color {
+        colorScheme == .dark ? Color(red: 1.0, green: 0.42, blue: 0.42) : Color(red: 0.76, green: 0.11, blue: 0.11)
+    }
+
+    private func collapsedSummary(now: Date) -> String {
+        if let activityModel, !activityModel.timeline.isEmpty {
+            let segs = activityModel.summarySegments(now: now).map(\.text)
+            if !segs.isEmpty {
+                if hasReasoning, streaming,
+                   let latest = CantripReasoningTurnModel.chipSummary(for: message, streaming: true) as String?,
+                   !latest.isEmpty,
+                   !segs.contains(latest) {
+                    return ([latest] + segs).joined(separator: " · ")
+                }
+                return segs.joined(separator: " · ")
+            }
+        }
+        return CantripReasoningTurnModel.chipSummary(for: message, streaming: streaming)
+    }
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: isRunning ? 1 : 60)) { context in
+            let summary = collapsedSummary(now: context.date)
+            VStack(alignment: .leading, spacing: 0) {
+                Button {
+                    withAnimation(.easeOut(duration: 0.18)) { expanded.toggle() }
+                } label: {
+                    VStack(spacing: 0) {
+                        headerLabel(summary: summary)
+                        if isRunning && !expanded {
+                            progressHairline
+                        }
+                    }
+                    .frame(minHeight: minHeaderHeight)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(headerTitle): \(summary)")
+                .accessibilityHint(expanded ? "Collapses full reasoning and step details" : "Expands full reasoning and tool details inline")
+                .accessibilityIdentifier("cantrip.reasoning.chip.\(message.id)")
+
+                if expanded {
+                    Divider().overlay(CantripHomeTheme.hairline)
+                    expandedContent(now: context.date)
+                }
+            }
+            .background(surfaceFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(borderStroke, lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .onChange(of: expanded) { _, isOpen in
+            if isOpen {
+                loadExpandedDetails(forceReasoning: loadedReasoning == nil || streaming)
+            }
+        }
+        .onChange(of: liveRevisionKey) { _, _ in
+            if expanded {
+                loadExpandedDetails(forceReasoning: false)
+            }
+        }
+        .onAppear {
+            if expanded {
+                loadExpandedDetails(forceReasoning: loadedReasoning == nil || streaming)
+            }
+        }
+        .onDisappear {
+            fetchCoalescer.cancelAll()
+            renderTask?.cancel()
+            renderTask = nil
+            stepBatchTask?.cancel()
+            stepBatchTask = nil
+        }
+        .sheet(item: $readingEvent) { event in
+            CantripActivityTranscriptSheet(
+                event: event,
+                onOpenTab: event.isAsk == true ? nil : event.tabID.map { id in { onOpenTab?(id) } }
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func headerLabel(summary: String) -> some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 8) {
+                    headerGlyph
+                    Text(headerTitle)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Spacer(minLength: 4)
+                    Text(expanded ? "Hide" : (isRunning ? "Live" : "Details"))
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(isRunning ? liveTint : Color.secondary)
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                if !summary.isEmpty {
+                    Text(summary)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+        } else {
+            HStack(spacing: 7) {
+                headerGlyph
+                Text(headerTitle)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .fixedSize()
+                if !summary.isEmpty {
+                    Text("·")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.tertiary)
+                    Text(summary)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                Spacer(minLength: 4)
+                Text(expanded ? "Hide" : (isRunning ? "Live" : "Full details"))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(isRunning ? liveTint : Color.secondary)
+                    .fixedSize()
+                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+        }
+    }
+
+    @ViewBuilder
+    private var headerGlyph: some View {
+        if isRunning {
+            ProgressView()
+                .controlSize(.mini)
+                .frame(width: 14, height: 14)
+        } else if activityModel?.hasUnresolvedFailure == true {
+            Image(systemName: "xmark.circle.fill")
+                .font(.system(size: 12.5))
+                .foregroundStyle(semanticRed)
+                .frame(width: 14, height: 14)
+        } else if activityModel?.needsInput == true {
+            Image(systemName: "questionmark.circle.fill")
+                .font(.system(size: 12.5))
+                .foregroundStyle(liveTint)
+                .frame(width: 14, height: 14)
+        } else if hasReasoning {
+            Image(systemName: "brain.head.profile")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle((expanded || isSelectedInInspector) ? CantripHomeTheme.accentSky : Color.secondary)
+                .frame(width: 14, height: 14)
+        } else {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 12.5))
+                .foregroundStyle(semanticGreen)
+                .frame(width: 14, height: 14)
+        }
+    }
+
+    private var progressHairline: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Rectangle()
+                    .fill(colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.06))
+                Rectangle()
+                    .fill(
+                        LinearGradient(
+                            colors: [CantripHomeTheme.accentSky, semanticGreen],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(width: max(28, geo.size.width * (activityModel?.progressFraction ?? 0.55)))
+            }
+        }
+        .frame(height: 2)
+    }
+
+    @ViewBuilder
+    private func expandedContent(now: Date) -> some View {
+        let timeline = visibleTimelineEvents
+        VStack(alignment: .leading, spacing: 12) {
+            // Action bar: Copy all + optional Inspector pin
+            HStack(spacing: 10) {
+                if let clock = CantripActivityTimeFormat.clock(message.completedAt ?? message.createdAt) {
+                    Text(clock)
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                if isRunning {
+                    HStack(spacing: 4) {
+                        Circle().fill(liveTint).frame(width: 6, height: 6)
+                        Text("Live")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(liveTint)
+                    }
+                }
+                Spacer(minLength: 4)
+                let copyPayload = fullCopyText(events: timeline)
+                if !copyPayload.isEmpty {
+                    Button {
+                        copyToPasteboard(copyPayload)
+                        copied = true
+                    } label: {
+                        Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            #if os(iOS)
+                            .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+                            .contentShape(Rectangle())
+                            #endif
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Copy full reasoning and step details")
+                }
+                if let onOpenInspector {
+                    Button {
+                        onOpenInspector()
+                    } label: {
+                        Label("Inspector", systemImage: "sidebar.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(colorScheme == .dark ? CantripHomeTheme.accentSky : Color.accentColor)
+                            #if os(iOS)
+                            .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+                            .contentShape(Rectangle())
+                            #endif
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Open in Inspector")
+                }
+            }
+
+            if loadingReasoning && mergedReasoningSteps.allSatisfy({ $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Loading full reasoning…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if let reasoningError {
+                HStack(spacing: 8) {
+                    Text(reasoningError)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    Spacer()
+                    Button("Retry") {
+                        loadExpandedDetails(forceReasoning: true)
+                    }
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.bordered)
+                    #if os(iOS)
+                    .frame(minWidth: 44, minHeight: 44)
+                    #else
+                    .controlSize(.mini)
+                    #endif
+                }
+            }
+
+            if !timeline.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(timeline) { event in
+                        inlineTimelineItem(event, now: now)
+                        if event.id == activityModel?.latestBuildEvent?.id,
+                           let resolvedFailed = activityModel?.resolvedEarlierFailedBuilds,
+                           !resolvedFailed.isEmpty {
+                            resolvedFailedBuildsDisclosure(resolvedFailed, now: now)
+                        }
+                    }
+                }
+            } else {
+                // Reasoning-only turn (no activityTimeline entries)
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(Array(mergedReasoningSteps.enumerated()), id: \.offset) { idx, step in
+                        inlineReasoningStepView(step: step, index: idx, totalCount: mergedReasoningSteps.count, timestamp: step.timestamp)
+                    }
+                }
+            }
+
+            if let notes = activityModel?.notesText, !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("PROGRESS NOTES")
+                        .font(.system(size: 10, weight: .semibold))
+                        .tracking(0.4)
+                        .foregroundStyle(.secondary)
+                    CantripMarkdownText(markdown: notes, size: .small, secondary: true)
+                }
+                .padding(.top, 2)
+            }
+        }
+        .padding(12)
+        .textSelection(.enabled)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("cantrip.reasoning.inline.expanded.\(message.id)")
+    }
+
+    private var visibleTimelineEvents: [CantripTurnActivityEvent] {
+        guard let activityModel, !activityModel.timeline.isEmpty else { return [] }
+        let hiddenResolved = Set(activityModel.resolvedEarlierFailedBuilds.map(\.id))
+        return activityModel.timeline.filter { !hiddenResolved.contains($0.id) }
+    }
+
+    @ViewBuilder
+    private func inlineTimelineItem(_ event: CantripTurnActivityEvent, now: Date) -> some View {
+        switch event.kind {
+        case "reasoning":
+            let num = event.stepNumber ?? 1
+            let step = reasoningByNumber[num] ?? CantripRemoteReasoningStep(
+                title: event.title,
+                text: event.detail ?? "",
+                number: num,
+                timestamp: event.finishedAt ?? event.startedAt
+            )
+            let idx = mergedReasoningSteps.firstIndex(where: { ($0.number ?? 0) == num }) ?? max(0, num - 1)
+            inlineReasoningStepView(
+                step: step,
+                index: idx,
+                totalCount: max(mergedReasoningSteps.count, 1),
+                timestamp: event.finishedAt ?? event.startedAt ?? (event.timelineAt > 0 ? event.timelineAt : nil)
+            )
+        default:
+            inlineToolOrActivityItem(event, now: now)
+        }
+    }
+
+    @ViewBuilder
+    private func inlineReasoningStepView(
+        step: CantripRemoteReasoningStep,
+        index: Int,
+        totalCount: Int,
+        timestamp: TimeInterval?
+    ) -> some View {
+        let num = step.number ?? (index + 1)
+        let title = step.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bodyText = step.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let showHeading = !title.isEmpty && !(totalCount == 1 && title.lowercased() == "reasoning" && !bodyText.isEmpty)
+        let preRendered: CantripRenderedReasoningStep? = {
+            guard let renderedSteps else { return nil }
+            return renderedSteps.first { $0.number == num && $0.rawTitle == title && $0.rawBody == bodyText }
+        }()
+        let renderedTitle = preRendered?.title
+            ?? CantripReasoningFormat.cachedMarkdown(title)
+            ?? AttributedString(title)
+        let renderedBody = preRendered?.body
+            ?? CantripReasoningFormat.cachedMarkdown(bodyText)
+            ?? AttributedString(bodyText)
+
+        VStack(alignment: .leading, spacing: 5) {
+            if showHeading {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("\(num).")
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    Text(renderedTitle)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    if let clk = CantripActivityTimeFormat.clock(timestamp) {
+                        Text(clk)
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.tertiary)
+                            .fixedSize()
+                    }
+                }
+            }
+            if !bodyText.isEmpty {
+                Text(renderedBody)
+                    .font(.callout)
+                    .lineSpacing(3.2)
+                    .foregroundStyle(.primary.opacity(colorScheme == .dark ? 0.92 : 0.90))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func inlineToolOrActivityItem(_ event: CantripTurnActivityEvent, now: Date) -> some View {
+        let loaded = event.activityID.flatMap { loadedStepsByID[$0] }
+        let inputText = (loaded?.input?.isEmpty == false ? loaded?.input : event.detail)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let outputText = (loaded?.output?.isEmpty == false ? loaded?.output : event.logText)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let isLoadingStep = event.activityID.map { loadingStepIDs.contains($0) } == true
+        let rowFill = colorScheme == .dark ? Color.white.opacity(0.035) : Color.black.opacity(0.028)
+        let rowBorder = colorScheme == .dark ? Color.white.opacity(0.075) : Color.black.opacity(0.085)
+
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                stepStatusIcon(for: event)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(event.title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let toolName = event.toolName, !toolName.isEmpty,
+                           !event.title.localizedCaseInsensitiveContains(toolName) {
+                            Text(toolName)
+                                .font(.caption2.weight(.medium).monospaced())
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Color.primary.opacity(0.06), in: Capsule())
+                        }
+                    }
+                    HStack(spacing: 5) {
+                        Text(kindLabel(event.kind))
+                        if let clk = CantripActivityTimeFormat.clock(event.finishedAt ?? event.startedAt ?? (event.timelineAt > 0 ? event.timelineAt : nil)) {
+                            Text("· \(clk)").monospacedDigit()
+                        }
+                        if let start = event.startedAt,
+                           event.isActive || ((event.finishedAt ?? start) - start >= 0.5),
+                           let dur = CantripActivityTimeFormat.liveDuration(startedAt: start, finishedAt: event.finishedAt, now: now) {
+                            Text("· \(dur)").monospacedDigit()
+                        }
+                        if let code = event.exitCode, event.state == "failed" {
+                            Text("· exit \(code)").monospacedDigit().foregroundStyle(semanticRed)
+                        }
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 4)
+                if event.kind == "consultation", !(event.fullOutput ?? event.detail ?? "").isEmpty, !event.isActive {
+                    Button {
+                        readingEvent = event
+                    } label: {
+                        Text("Full ›")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(colorScheme == .dark ? CantripHomeTheme.accentSky : Color.accentColor)
+                            #if os(iOS)
+                            .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+                            .contentShape(Rectangle())
+                            #endif
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if isLoadingStep {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text("Loading full step details…")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if let inputText, !inputText.isEmpty {
+                if event.kind == "step" || event.kind == "build" {
+                    CantripDiffCodeBlockView(text: inputText, label: "Input", collapsedMaxHeight: 160)
+                } else {
+                    Text(inputText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            if let outputText, !outputText.isEmpty {
+                CantripDiffCodeBlockView(text: outputText, label: event.kind == "build" ? "Log" : "Output", collapsedMaxHeight: 240)
+            } else if event.kind == "consultation", let fullOut = event.fullOutput, !fullOut.isEmpty, fullOut != inputText {
+                Text(fullOut)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(12)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(rowFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(rowBorder, lineWidth: 0.75))
+    }
+
+    private func resolvedFailedBuildsDisclosure(_ failed: [CantripTurnActivityEvent], now: Date) -> some View {
+        DisclosureGroup(isExpanded: $showResolvedFailures) {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(failed) { item in
+                    inlineToolOrActivityItem(item, now: now)
+                }
+            }
+            .padding(.top, 6)
+        } label: {
+            Text("\(failed.count) earlier failed \(failed.count == 1 ? "attempt" : "attempts") (resolved)")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+        }
+        .tint(.secondary)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    @ViewBuilder
+    private func stepStatusIcon(for event: CantripTurnActivityEvent) -> some View {
+        if event.isActive {
+            ProgressView().controlSize(.mini).frame(width: 13, height: 13)
+        } else if event.state == "failed" {
+            Image(systemName: "xmark.circle.fill").font(.system(size: 12)).foregroundStyle(semanticRed)
+        } else if event.state == "needsInput" {
+            Image(systemName: "questionmark.circle.fill").font(.system(size: 12)).foregroundStyle(liveTint)
+        } else if event.kind == "build" {
+            Image(systemName: "hammer.fill").font(.system(size: 11)).foregroundStyle(semanticGreen)
+        } else if event.kind == "consultation" || event.kind == "subagent" {
+            Image(systemName: "person.2.fill").font(.system(size: 11)).foregroundStyle(CantripHomeTheme.accentSky)
+        } else {
+            Image(systemName: "terminal").font(.system(size: 11)).foregroundStyle(semanticGreen)
+        }
+    }
+
+    private func kindLabel(_ kind: String) -> String {
+        switch kind {
+        case "reasoning": return "Reasoning"
+        case "build": return "Build"
+        case "consultation": return "Consult"
+        case "subagent": return "Subagent"
+        case "note": return "Note"
+        default: return "Step"
+        }
+    }
+
+    private func fullCopyText(events: [CantripTurnActivityEvent]) -> String {
+        if !events.isEmpty {
+            return events.compactMap { ev -> String? in
+                if ev.kind == "reasoning" {
+                    let num = ev.stepNumber ?? 1
+                    let step = reasoningByNumber[num]
+                    let t = (step?.title ?? ev.title).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let b = (step?.text ?? ev.detail ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !t.isEmpty && !b.isEmpty { return "\(num). \(t)\n\(b)" }
+                    return b.isEmpty ? t : b
+                }
+                let loaded = ev.activityID.flatMap { loadedStepsByID[$0] }
+                let inp = loaded?.input ?? ev.detail ?? ""
+                let out = loaded?.output ?? ev.logText ?? ev.fullOutput ?? ""
+                var lines = ["[\(kindLabel(ev.kind))] \(ev.title)"]
+                if !inp.isEmpty { lines.append("Input:\n\(inp)") }
+                if !out.isEmpty { lines.append("Output:\n\(out)") }
+                return lines.joined(separator: "\n")
+            }.joined(separator: "\n\n")
+        }
+        return CantripReasoningTurnModel.plainCopyText(steps: mergedReasoningSteps)
+    }
+
+    @MainActor
+    private func loadExpandedDetails(forceReasoning: Bool) {
+        let currentSteps = mergedReasoningSteps
+        schedulePreRender(steps: currentSteps)
+
+        if let sessionID, (message.reasoningBytes ?? 0) > 0 {
+            let needsFetch = forceReasoning || loadedReasoning == nil || streaming
+            if needsFetch {
+                fetchCoalescer.schedule(messageID: message.id, revision: liveRevisionKey, force: forceReasoning) {
+                    await fetchFullReasoning(sessionID: sessionID)
+                }
+            }
+        }
+
+        if let sessionID, let activityModel {
+            let pendingStepRefs: [(id: String, bytes: Int)] = activityModel.timeline.compactMap { ev in
+                guard ev.kind == "step" || ev.kind == "build",
+                      let actID = ev.activityID,
+                      loadedStepsByID[actID] == nil,
+                      !loadingStepIDs.contains(actID) else { return nil }
+                let bytes = ev.detailBytes ?? activityModel.activitiesByID[actID]?.detailBytes ?? 0
+                guard bytes > 0 else { return nil }
+                return (id: actID, bytes: bytes)
+            }
+            if !pendingStepRefs.isEmpty {
+                stepBatchTask?.cancel()
+                stepBatchTask = Task {
+                    await fetchStepDetailsBatch(sessionID: sessionID, refs: pendingStepRefs)
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private func schedulePreRender(steps: [CantripRemoteReasoningStep]) {
+        let key = liveRevisionKey + "|\(loadedReasoning?.count ?? 0)"
+        guard !steps.isEmpty, renderedKey != key else { return }
+        let needsParse = steps.contains { step in
+            let t = step.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let b = step.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (!t.isEmpty && CantripReasoningFormat.cachedMarkdown(t) == nil)
+                || (!b.isEmpty && CantripReasoningFormat.cachedMarkdown(b) == nil)
+        }
+        guard needsParse else {
+            renderedKey = key
+            return
+        }
+        renderTask?.cancel()
+        renderTask = Task {
+            let rendered = await CantripReasoningFormat.prepareRenderedSteps(steps)
+            guard !Task.isCancelled else { return }
+            renderedSteps = rendered
+            renderedKey = key
+            renderTask = nil
+        }
+    }
+
+    @MainActor
+    private func fetchFullReasoning(sessionID: String) async -> Bool {
+        loadingReasoning = true
+        defer { loadingReasoning = false }
+        do {
+            let fetched = try await remote.reasoningSteps(sessionID: sessionID, messageID: message.id, live: streaming)
+            let merged = CantripReasoningFormat.merged(titles: inlineReasoningSteps, loaded: fetched)
+            let preRendered = await CantripReasoningFormat.prepareRenderedSteps(merged)
+            guard !Task.isCancelled else { return false }
+            loadedReasoning = fetched
+            renderedSteps = preRendered
+            renderedKey = liveRevisionKey + "|\(fetched.count)"
+            reasoningError = nil
+            return true
+        } catch is CancellationError {
+            return false
+        } catch {
+            reasoningError = "Couldn't load full reasoning: \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    /// Loads summarized remote tool steps in bounded parallel batches of 4 hitting the host's
+    /// `.userInitiated` `detailWorkPool`, caching permanently in `remote.stepDetailsCache`.
+    @MainActor
+    private func fetchStepDetailsBatch(sessionID: String, refs: [(id: String, bytes: Int)]) async {
+        for start in stride(from: 0, to: refs.count, by: 4) {
+            guard !Task.isCancelled else { return }
+            let slice = Array(refs[start..<min(start + 4, refs.count)])
+            for ref in slice { loadingStepIDs.insert(ref.id) }
+            await withTaskGroup(of: (String, (input: String?, output: String?)?).self) { group in
+                for item in slice {
+                    let stepRef = CantripRemoteStepRef(sessionID: sessionID, messageID: message.id, stepID: item.id, bytes: item.bytes)
+                    group.addTask { [remote] in
+                        let loaded = try? await remote.stepDetails(stepRef)
+                        return (item.id, loaded.map { ($0.input, $0.output) })
+                    }
+                }
+                for await (actID, details) in group {
+                    loadingStepIDs.remove(actID)
+                    if let details {
+                        loadedStepsByID[actID] = details
+                    }
+                }
+            }
+        }
+    }
+
+    private func copyToPasteboard(_ text: String) {
+        #if canImport(UIKit)
+        UIPasteboard.general.string = text
+        #elseif canImport(AppKit)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        #endif
+    }
+}

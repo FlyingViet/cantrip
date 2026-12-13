@@ -168,6 +168,87 @@ final class CantripReasoningTests: XCTestCase {
         XCTAssertFalse(String(rendered[0].body.characters).contains("`IsolatedWorkPool`"))
     }
 
+    func testInlineFullDetailReasoningAndDiffBlockPreserveChronologicalTimelineAndSpeedOptimizations() async throws {
+        // 1. Unified diff rendering highlights +, -, and @@ lines cleanly while keeping exact content.
+        let diff = """
+        diff --git a/Foo.swift b/Foo.swift
+        @@ -10,2 +10,3 @@
+        -let oldValue = 1
+        +let newValue = 2
+        +let extra = 3
+        """
+        let highlighted = CantripDiffCodeBlockView.attributedDiff(diff, dark: true)
+        XCTAssertEqual(String(highlighted.characters), diff)
+
+        // 2. CantripReasoningStepList defaults to expandAllDetails == true so full step details
+        // render directly without per-step tapping.
+        let steps = [
+            CantripRemoteReasoningStep(title: "Inspect timeline", text: "Chronological reasoning detail.", number: 1),
+            CantripRemoteReasoningStep(title: "Verify diff", text: "Checked command output.", number: 2),
+        ]
+        let list = CantripReasoningStepList(steps: steps, streaming: false)
+        XCTAssertTrue(list.expandAllDetails, "Reasoning steps should expand full details by default")
+
+        // 3. CantripInlineTurnReasoningDisclosure renders expanded full-detail reasoning + tool steps
+        // chronologically inline without requiring an Inspector modal hop.
+        let msg = try JSONDecoder().decode(CantripRemoteMessage.self, from: Data(#"""
+        {
+          "id": "m-inline-1",
+          "role": "assistant",
+          "text": "Done.",
+          "thinking": "",
+          "createdAt": 1765500000,
+          "completedAt": 1765500018,
+          "reasoning": [
+            {"number": 1, "title": "Inspect build config", "text": "Checking `Package.swift` targets.", "timestamp": 1765500002},
+            {"number": 2, "title": "Confirm tests pass", "text": "All unit tests succeeded cleanly.", "timestamp": 1765500015}
+          ],
+          "activities": [
+            {
+              "id": "act-1",
+              "title": "Run swift test",
+              "toolName": "bash",
+              "state": "succeeded",
+              "input": "swift test --filter CantripReasoningTests",
+              "output": "Test Suite passed (9/9)",
+              "startedAt": 1765500004,
+              "finishedAt": 1765500012
+            }
+          ]
+        }
+        """#.utf8))
+        let activity = CantripTurnActivityModel.make(
+            message: msg,
+            sessionID: "s-1",
+            foldedConsultations: [],
+            streaming: false,
+            isLocalPrivate: false
+        )
+        XCTAssertEqual(activity.timeline.map(\.id), ["reasoning:1", "step:act-1", "reasoning:2"],
+                       "Inline disclosure timeline must interleave reasoning and tool calls chronologically")
+
+        #if os(iOS)
+        let view = CantripInlineTurnReasoningDisclosure(
+            message: msg,
+            sessionID: "s-1",
+            remote: CantripRemoteModel(),
+            streaming: false,
+            activityModel: activity,
+            initiallyExpanded: true
+        )
+        let host = UIHostingController(rootView: view.frame(width: 393))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(150))
+        host.view.layoutIfNeeded()
+        XCTAssertGreaterThan(host.view.frame.height, 100)
+        #endif
+    }
+
     func testReasoningScreenshotsAtPhoneWidth() async throws {
         let artifactDirectory = ProcessInfo.processInfo.environment["TEST_RUNNER_REASONING_ARTIFACT_DIR"]
         guard let artifactDirectory, !artifactDirectory.isEmpty else {

@@ -264,62 +264,203 @@ struct LauncherActivityStrip: View {
     var isSelected: Bool = false
     let onOpen: () -> Void
 
+    @State private var expanded = false
+    @State private var showResolvedFailures = false
+    @State private var readingEvent: TurnActivityEvent? = nil
+
+    private var hasReasoning: Bool {
+        model.timeline.contains { $0.kind == .reasoning }
+    }
+
+    private var headerTitle: String {
+        if hasReasoning {
+            return model.timeline.contains(where: { $0.kind != .reasoning }) ? "Reasoning & Steps" : "Reasoning"
+        }
+        return "Activity"
+    }
+
     var body: some View {
         TimelineView(.periodic(from: .now, by: model.isRunning ? 1 : 60)) { context in
             let segments = model.summarySegments(now: context.date)
-            Button(action: onOpen) {
-                VStack(spacing: 0) {
-                    HStack(spacing: 8) {
-                        statusGlyph
-                        Text("Activity")
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(.primary)
-                        if !segments.isEmpty {
-                            Text("·")
-                                .font(.system(size: 12))
+            VStack(alignment: .leading, spacing: 0) {
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) { expanded.toggle() }
+                } label: {
+                    VStack(spacing: 0) {
+                        HStack(spacing: 8) {
+                            statusGlyph
+                            Text(headerTitle)
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(.primary)
+                            if !segments.isEmpty {
+                                Text("·")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.tertiary)
+                                Text(summaryAttributedString(segments))
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                    .frame(minWidth: 0, alignment: .leading)
+                            }
+                            Spacer(minLength: 6)
+                            if model.totalItemCount > 0 {
+                                Text("\(model.totalItemCount) \(model.totalItemCount == 1 ? "item" : "items")")
+                                    .font(.system(size: 11.5))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.tertiary)
+                            }
+                            Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                                .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(.tertiary)
-                            Text(summaryAttributedString(segments))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                                .frame(minWidth: 0, alignment: .leading)
                         }
-                        Spacer(minLength: 6)
-                        if model.totalItemCount > 0 {
-                            Text("\(model.totalItemCount) \(model.totalItemCount == 1 ? "item" : "items")")
-                                .font(.system(size: 11.5))
-                                .monospacedDigit()
-                                .foregroundStyle(.tertiary)
-                        }
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(.tertiary)
-                    }
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 42)
-                    .contentShape(Rectangle())
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 42)
+                        .contentShape(Rectangle())
 
-                    if model.isRunning {
-                        progressHairline
+                        if model.isRunning && !expanded {
+                            progressHairline
+                        }
                     }
                 }
-                .background(
-                    Color.primary.opacity(isSelected ? 0.08 : 0.045),
-                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(
-                            isSelected ? Color.accentColor.opacity(0.48) : Color.primary.opacity(0.09),
-                            lineWidth: 1
-                        )
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .buttonStyle(.plain)
+                .help("Expand full reasoning and chronological tool details inline")
+                .accessibilityLabel(accessibilityText(segments: segments))
+                .accessibilityIdentifier("launcher.activity.strip.\(model.messageID.uuidString)")
+
+                if expanded {
+                    Divider()
+                    inlineExpandedTimeline
+                }
             }
-            .buttonStyle(.plain)
-            .help("Inspect full chronological activity timeline, build logs, and consultations")
-            .accessibilityLabel(accessibilityText(segments: segments))
-            .accessibilityIdentifier("launcher.activity.strip.\(model.messageID.uuidString)")
+            .background(
+                Color.primary.opacity((expanded || isSelected) ? 0.065 : 0.045),
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(
+                        (expanded || isSelected) ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.09),
+                        lineWidth: 1
+                    )
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
+        .sheet(item: $readingEvent) { event in
+            LauncherTimelineTranscriptSheet(event: event)
+        }
+    }
+
+    @ViewBuilder
+    private var inlineExpandedTimeline: some View {
+        let hiddenResolved = Set(model.resolvedEarlierFailedBuilds.map(\.id))
+        let visibleEvents = model.timeline.filter { !hiddenResolved.contains($0.id) }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                if let ts = LauncherActivityFormat.clock(model.completedAt ?? model.turnTimestamp) {
+                    Text(ts)
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button {
+                    onOpen()
+                } label: {
+                    Label("Inspector", systemImage: "sidebar.right")
+                        .font(.caption2.weight(.semibold))
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(Color.accentColor)
+            }
+
+            ForEach(visibleEvents) { event in
+                inlineEventView(event)
+                if event.id == model.latestBuild?.id, !model.resolvedEarlierFailedBuilds.isEmpty {
+                    DisclosureGroup(isExpanded: $showResolvedFailures) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(model.resolvedEarlierFailedBuilds) { failed in
+                                inlineEventView(failed)
+                            }
+                        }
+                        .padding(.top, 4)
+                    } label: {
+                        Text("\(model.resolvedEarlierFailedBuilds.count) earlier failed \(model.resolvedEarlierFailedBuilds.count == 1 ? "attempt" : "attempts") (resolved)")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            if let notes = model.notesText, !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("PROGRESS NOTES")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    MarkdownContent(text: notes, size: .small, secondary: true, loadsImages: false)
+                }
+            }
+        }
+        .padding(12)
+        .textSelection(.enabled)
+    }
+
+    @ViewBuilder
+    private func inlineEventView(_ event: TurnActivityEvent) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: event.kind == .reasoning ? "brain" : (event.state == "failed" ? "xmark.circle.fill" : "terminal"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(event.state == "failed" ? Color.red : (event.kind == .reasoning ? Color.secondary : Color.green))
+                Text(event.title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 4)
+                if let ts = LauncherActivityFormat.clock(event.finishedAt ?? event.startedAt ?? event.timelineAt) {
+                    Text(ts)
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                }
+                if let dur = LauncherActivityFormat.duration(event.durationSeconds) {
+                    Text("· \(dur)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                }
+                if event.kind == .consultation, !(event.fullOutput ?? "").isEmpty, !event.isActive {
+                    Button("Full ›") { readingEvent = event }
+                        .font(.caption2.weight(.semibold))
+                        .buttonStyle(.borderless)
+                }
+            }
+            if let detail = event.detail, !detail.isEmpty {
+                if event.kind == .reasoning {
+                    Text(detail)
+                        .font(.callout)
+                        .foregroundStyle(.primary.opacity(0.9))
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    ScrollView(.horizontal, showsIndicators: true) {
+                        Text(detail)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxHeight: 160)
+                    .padding(7)
+                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                }
+            }
+            if let log = event.logText, !log.isEmpty {
+                ScrollView([.horizontal, .vertical], showsIndicators: true) {
+                    Text(log)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 220)
+                .padding(7)
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(event.kind == .reasoning ? 0.02 : 0.038), in: RoundedRectangle(cornerRadius: 8))
     }
 
     @ViewBuilder
@@ -419,7 +560,9 @@ struct LauncherActivityInspectorView: View {
     let onSelectLatest: () -> Void
 
     @State private var filter: LauncherActivityFilter = .all
+    @State private var showFullDetails = true
     @State private var expandedIDs: Set<String> = []
+    @State private var collapsedIDs: Set<String> = []
     @State private var showResolvedFailures = false
     @State private var readingEvent: TurnActivityEvent? = nil
 
@@ -662,7 +805,7 @@ struct LauncherActivityInspectorView: View {
     }
 
     private func timelineRow(_ event: TurnActivityEvent) -> some View {
-        let isOpen = expandedIDs.contains(event.id)
+        let isOpen = showFullDetails ? !collapsedIDs.contains(event.id) : expandedIDs.contains(event.id)
         let hasExpandableDetail = !(event.detail ?? "").isEmpty || !(event.logText ?? "").isEmpty
         return VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .center, spacing: 7) {
@@ -691,7 +834,11 @@ struct LauncherActivityInspectorView: View {
                         .buttonStyle(.borderless)
                 } else if hasExpandableDetail {
                     Button {
-                        if isOpen { expandedIDs.remove(event.id) } else { expandedIDs.insert(event.id) }
+                        if showFullDetails {
+                            if collapsedIDs.contains(event.id) { collapsedIDs.remove(event.id) } else { collapsedIDs.insert(event.id) }
+                        } else {
+                            if expandedIDs.contains(event.id) { expandedIDs.remove(event.id) } else { expandedIDs.insert(event.id) }
+                        }
                     } label: {
                         Text(event.kind == .build && !(event.logText ?? "").isEmpty ? (isOpen ? "Hide logs" : "Logs ›") : (isOpen ? "Hide" : "Details"))
                             .font(.caption2.weight(.semibold))
