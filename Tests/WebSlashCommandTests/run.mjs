@@ -1057,6 +1057,33 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
     same(reconciledWebA1?.delegations?.length, 1, "Web cacheSession attaches finalized delegations on reconciled message");
     same(cacheCtx.unreconciledSSEMessages.get("tab-1")?.has("a1"), false, "Web clears reconciled non-tail message a1");
     same(cacheCtx.unreconciledSSEMessages.get("tab-1")?.has("a2"), true, "Web keeps still-streaming tail a2 marked until turn completes");
+
+    // Web settleConversationPosition must never overwrite followOutput back to true after a mid-render upward gesture.
+    const rAFQueue = [];
+    const scrollRoot = { scrollTop: 900, scrollHeight: 1500, clientHeight: 600 };
+    const settleCtx = vm.createContext({
+        document: {
+            scrollingElement: scrollRoot,
+            documentElement: scrollRoot,
+            querySelector: () => null,
+        },
+        $: () => ({ querySelectorAll: () => [] }),
+        innerHeight: 600,
+        followOutput: true,
+        suppressScroll: true,
+        requestAnimationFrame: cb => rAFQueue.push(cb),
+        addEventListener: () => {},
+        loadOlderMessages: () => {},
+    });
+    vm.runInContext(templateSlice("    let historyScrollIntent=", "    const revalidatedReads="), settleCtx);
+    const settlePromise = settleCtx.settleConversationPosition(null, 1500, true, 0);
+    // Simulate user scrolling upward before rAF finishes settling!
+    settleCtx.historyGesture(true);
+    same(settleCtx.followOutput, false, "Upward gesture disengages followOutput immediately");
+    while (rAFQueue.length) rAFQueue.shift()();
+    same(settleCtx.followOutput, false, "settleConversationPosition must never re-enable followOutput after user scrolled up");
+    same(scrollRoot.scrollTop, 900, "settleConversationPosition must not yank scrollTop down after user scrolled up");
+    void settlePromise;
 }
 
 console.log(failures === 0 ? `Web slash command tests passed (${passes})` : `${failures} web slash command tests failed`);

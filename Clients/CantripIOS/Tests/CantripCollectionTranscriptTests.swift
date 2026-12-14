@@ -663,4 +663,128 @@ final class CantripCollectionTranscriptTests: XCTestCase {
             )
         }
     }
+
+    func testStreamingMarkdownPast512BytesAppendsDownwardWithoutPushUpOrBounceWhileDraggingAndParked() async throws {
+        final class StreamingMarkdownModel: ObservableObject {
+            @Published var markdown: String
+            @Published var revision: Int = 0
+            init(markdown: String) { self.markdown = markdown }
+        }
+        struct StreamingMarkdownHarness: View {
+            @ObservedObject var state: StreamingMarkdownModel
+            var body: some View {
+                CantripTranscriptCollectionView(
+                    rows: [
+                        CantripTranscriptRow(id: AnyHashable("u1"), revision: 1, estimatedHeight: 60) {
+                            Text("Explain the scrolling architecture in detail.")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .frame(height: 60)
+                        },
+                        CantripTranscriptRow(id: AnyHashable("a0"), revision: 1, estimatedHeight: 360) {
+                            Text("Earlier response context occupying the upper part of the conversation.")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .frame(height: 360)
+                        },
+                        CantripTranscriptRow(
+                            id: AnyHashable("a-live"),
+                            revision: state.revision,
+                            renderKey: CantripTranscriptRenderKey(state.markdown),
+                            estimatedHeight: 220
+                        ) {
+                            CantripMarkdownText(
+                                markdown: state.markdown,
+                                size: .body,
+                                messageID: "a-live"
+                            )
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        },
+                    ]
+                )
+                .frame(width: 393, height: 500)
+            }
+        }
+
+        CantripRichText.clearCaches()
+        defer { CantripRichText.clearCaches() }
+
+        let initial = """
+        ## Scrolling Architecture
+
+        - **Virtualization:** Only visible cells mount inside `UICollectionView`.
+        - **Prepend anchoring:** Shifts `bounds.origin.y` synchronously in the same CoreAnimation commit.
+        - **Markdown stability:** Keeps already-parsed rich prefixes while new tokens stream in at the tail so line height never reverts to plain fallback text.
+        """
+        XCTAssertLessThan(initial.utf8.count, CantripRichText.asyncParseThresholdBytes)
+
+        let state = StreamingMarkdownModel(markdown: initial)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let controller = UIHostingController(rootView: StreamingMarkdownHarness(state: state))
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 560)
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+
+        let cv = try await settle(controller, ms: 220)
+        assertAtBottom(cv)
+        let startBottomY = cv.contentOffset.y
+
+        // Phase A: User touches screen and nudges slightly UP (10pt) while streaming crosses 512 bytes.
+        cv.delegate?.scrollViewWillBeginDragging?(cv)
+        let draggedY = max(0, startBottomY - 10)
+        cv.setContentOffset(CGPoint(x: 0, y: draggedY), animated: false)
+        cv.delegate?.scrollViewDidScroll?(cv)
+
+        let startHeight = cv.contentSize.height
+        var previousHeight = startHeight
+        for tick in 1...5 {
+            state.markdown += "\n\n### Streaming chunk \(tick)\n- Appending **rich token \(tick)** with `code_\(tick)` cleanly downward below the reader's current viewport."
+            state.revision += 1
+            let liveCV = try await settle(controller, ms: 90)
+            XCTAssertEqual(
+                liveCV.contentOffset.y, draggedY, accuracy: 1.0,
+                "Active drag tick \(tick) must NEVER push visible text up or yank offset"
+            )
+            XCTAssertGreaterThanOrEqual(
+                liveCV.contentSize.height, previousHeight - 1.0,
+                "Streaming past 512 bytes on tick \(tick) must grow monotonically without plainFallback height bounce"
+            )
+            previousHeight = liveCV.contentSize.height
+        }
+        XCTAssertGreaterThan(state.markdown.utf8.count, CantripRichText.asyncParseThresholdBytes)
+
+        // Phase B: User lifts finger right after that modest 10pt upward drag -> stays parked while more tokens stream!
+        cv.delegate?.scrollViewDidEndDragging?(cv, willDecelerate: false)
+        let parkedY = cv.contentOffset.y
+        for tick in 6...10 {
+            state.markdown += "\n\nParagraph \(tick): Additional **streamed explanation** appending strictly downward below the viewport without bouncing or stealing reading position."
+            state.revision += 1
+            let liveCV = try await settle(controller, ms: 90)
+            XCTAssertEqual(
+                liveCV.contentOffset.y, parkedY, accuracy: 1.0,
+                "Parked reader tick \(tick) must stay rock-steady (text appends downward, never pushes up)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                liveCV.contentSize.height, previousHeight - 1.0,
+                "Parked streaming tick \(tick) must never bounce height downward"
+            )
+            previousHeight = liveCV.contentSize.height
+        }
+        XCTAssertGreaterThan(state.markdown.utf8.count, CantripRichText.asyncParseThresholdBytes * 2)
+        XCTAssertGreaterThan(cv.contentSize.height, startHeight + 250,
+                             "Streamed Markdown must actually grow substantially downward while viewport stayed locked")
+
+        // Phase C: User intentionally scrolls all the way back to bottom -> resumes smooth bottom follow.
+        cv.delegate?.scrollViewWillBeginDragging?(cv)
+        let bottomTarget = maxOffsetY(of: cv)
+        cv.setContentOffset(CGPoint(x: 0, y: bottomTarget), animated: false)
+        cv.delegate?.scrollViewDidScroll?(cv)
+        cv.delegate?.scrollViewDidEndDragging?(cv, willDecelerate: false)
+        _ = try await settle(controller, ms: 80)
+
+        state.markdown += "\n\nFinal **closing paragraph** appended while parked at the bottom."
+        state.revision += 1
+        let finalCV = try await settle(controller, ms: 160)
+        assertAtBottom(finalCV)
+    }
 }

@@ -290,8 +290,9 @@ struct ChatTranscriptScrollView<Content: View>: View {
                 }
             }
             guard !sendStage.isHoldingPromptAtTop,
+                  followsBottom || holdsLatest,
                   HistoryScrollSample.keepsLatestVisible(previous: previous, current: current, holdingLatest: holdsLatest),
-                  !prependAnchorState.isRestoring, !scrollPhase.isFingerDriven else { return }
+                  !prependAnchorState.isRestoring, !userIsScrolling else { return }
             followToLatest(proxy)
         }
         // The first layout can also finish short of the end without any geometry callback, so

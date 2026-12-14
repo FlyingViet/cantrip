@@ -566,7 +566,7 @@ extension RemoteControlServer {
     // historyScrollIntent: the latest input gesture points upward (cleared by each render).
     // historyReading: the reader is heading into older history, so loaded pages may chain.
     // restoredScrollTop: where Remote itself last positioned the page, so that scroll is not mistaken for reading.
-    let historyScrollIntent=false,historyReading=false,lastHistoryScrollTop=0,lastHistoryScrollHeight=0,restoredScrollTop=null,historyTouchY=null;
+    let historyScrollIntent=false,historyReading=false,lastHistoryScrollTop=0,lastHistoryScrollHeight=0,restoredScrollTop=null,historyTouchY=null,touchScrolling=false;
     let historyAnchorRows=()=>Array.from($("messages").querySelectorAll("article[data-message-id]"));
     let renderScrollRevision=0;
     function positionConversation(top){const root=document.scrollingElement||document.documentElement;root.scrollTop=top;restoredScrollTop=root.scrollTop}
@@ -575,15 +575,16 @@ extension RemoteControlServer {
       const step=()=>requestAnimationFrame(()=>{if(revision!==renderScrollRevision){resolve();return}
         const row=anchor&&historyAnchorRows().find(item=>item.dataset.messageId===anchor.id);
         if(row){const delta=row.getBoundingClientRect().top-anchor.top;if(Math.abs(delta)>=0.5){positionConversation(root.scrollTop+delta);stable=0}else stable++}
-        else{if(!attempts)positionConversation(target);stable=2}
-        attempts++;if(!anchor||attempts>=6||stable>=2){followOutput=shouldFollow;suppressScroll=false;resolve()}else step()});
+        else{if(!attempts&&followOutput&&!touchScrolling)positionConversation(target);stable=2}
+        attempts++;if(!anchor||attempts>=6||stable>=2){followOutput=shouldFollow&&followOutput;suppressScroll=false;resolve()}else step()});
       step()})}
     function nearHistoryTop(){return (document.scrollingElement||document.documentElement).scrollTop<=Math.max(600,innerHeight)}
     function requestHistoryOnScroll(){if(historyScrollIntent&&!suppressScroll&&!document.querySelector("dialog[open]")&&nearHistoryTop())loadOlderMessages(true)}
     function historyGesture(upward){historyScrollIntent=upward;historyReading=upward;if(upward){followOutput=false;requestHistoryOnScroll()}}
     addEventListener("wheel",event=>{if(event.target.closest("#sessions")||!event.deltaY)return;historyGesture(event.deltaY<0)},{passive:true});
-    addEventListener("touchstart",event=>{historyTouchY=event.touches[0]?.clientY??null;historyScrollIntent=false},{passive:true});
+    addEventListener("touchstart",event=>{touchScrolling=!event.target.closest("#sessions");historyTouchY=event.touches[0]?.clientY??null;historyScrollIntent=false},{passive:true});
     addEventListener("touchmove",event=>{const y=event.touches[0]?.clientY;if(y!==undefined&&historyTouchY!==null&&y!==historyTouchY&&!event.target.closest("#sessions"))historyGesture(y>historyTouchY);historyTouchY=y??null},{passive:true});
+    addEventListener("touchend",()=>{touchScrolling=false},{passive:true});addEventListener("touchcancel",()=>{touchScrolling=false},{passive:true});
     addEventListener("keydown",event=>{if(event.target.closest("input,textarea,select,[contenteditable],#sessions")||document.querySelector("dialog[open]"))return;
       const upward=["ArrowUp","PageUp","Home"].includes(event.key)||(event.key===" "&&event.shiftKey);if(upward||["ArrowDown","PageDown","End"," "].includes(event.key))historyGesture(upward)});
     // Any upward scroll Remote did not cause (momentum after a render, scrollbar drags, find, assistive tech)
@@ -2220,7 +2221,7 @@ extension RemoteControlServer {
       try{await api(`/api/v1/sessions/${sessionID}/queue/${item.id}/${name}`,{method:"POST"});renderedPayload="";await refresh()}
       catch(error){$("actionError").textContent=`Couldn't ${name==="fork"?"start a child tab":"send it now"}: ${error.message}`;button.disabled=false}}
     \(RemoteControlServer.webAppQueueScript)
-    function render(session,prepend=false){const root=document.scrollingElement||document.documentElement,previousTop=root.scrollTop,previousHeight=root.scrollHeight,sessionID=session?.id||null,sameSession=sessionID===renderedSession,shouldFollow=!prepend&&(followOutput||!sameSession),anchor=(prepend||(!shouldFollow&&sameSession))?visibleHistoryAnchor():null;
+    function render(session,prepend=false){const root=document.scrollingElement||document.documentElement,previousTop=root.scrollTop,previousHeight=root.scrollHeight,sessionID=session?.id||null,sameSession=sessionID===renderedSession,shouldFollow=!prepend&&!touchScrolling&&(followOutput||!sameSession),anchor=(prepend||(!shouldFollow&&sameSession))?visibleHistoryAnchor():null;
       if(session?.isCantripHome){personalHome=session;renderPersonalMascot()}
       $("inputBanner").classList.toggle("hidden",!session?.pendingInputs?.some(r=>r.kind==="secret"));$("inputBanner").textContent="Enter password securely";
       renderProgress(session);updateHistoryControls(session);const liveBox=$("messages"),box=document.createElement("div"),payload=JSON.stringify(session);if(sessionID===renderedSession&&payload===renderedPayload)return;

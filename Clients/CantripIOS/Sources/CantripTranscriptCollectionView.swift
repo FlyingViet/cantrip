@@ -240,6 +240,7 @@ private final class CantripTranscriptCollectionLayout: UICollectionViewLayout {
     private(set) var items: [ItemMeta] = []
     private(set) var heights: [CGFloat] = []
     private(set) var frames: [CGRect] = []
+    private var measuredIDsAtCurrentWidth: Set<AnyHashable> = []
     private(set) var realContentHeight: CGFloat = 0
     private(set) var totalContentHeight: CGFloat = 0
     private(set) var contentWidth: CGFloat = 0
@@ -252,7 +253,8 @@ private final class CantripTranscriptCollectionLayout: UICollectionViewLayout {
         _ index: Int,
         _ oldFrame: CGRect,
         _ heightDelta: CGFloat,
-        _ newRealContentHeight: CGFloat
+        _ newRealContentHeight: CGFloat,
+        _ wasAlreadyMeasured: Bool
     ) -> CGFloat)?
 
     func applyItems(_ rows: [CantripTranscriptRow], revisions: [Int], boundsWidth: CGFloat) {
@@ -260,6 +262,20 @@ private final class CantripTranscriptCollectionLayout: UICollectionViewLayout {
             ItemMeta(id: row.id, revision: rev, estimate: row.estimatedHeight, isChrome: row.isChrome)
         }
         recomputeMetrics(forBoundsWidth: boundsWidth)
+    }
+
+    /// Updates item revisions in place when item IDs are unchanged (e.g., live SSE streaming
+    /// deltas) without discarding already-measured heights or invalidating the whole layout.
+    func updateItemRevisionsInPlace(_ rows: [CantripTranscriptRow], revisions: [Int]) {
+        guard rows.count == items.count, revisions.count == items.count else { return }
+        for i in 0..<rows.count {
+            items[i] = ItemMeta(
+                id: rows[i].id,
+                revision: revisions[i],
+                estimate: rows[i].estimatedHeight,
+                isChrome: rows[i].isChrome
+            )
+        }
     }
 
     func updateGeometryConfig(
@@ -291,6 +307,7 @@ private final class CantripTranscriptCollectionLayout: UICollectionViewLayout {
         let rounded = ceil(newHeight * 2) / 2
         let oldHeight = heights[index]
         let delta = rounded - oldHeight
+        measuredIDsAtCurrentWidth.insert(items[index].id)
         heightCache.store(
             id: items[index].id,
             width: contentWidth,
@@ -314,7 +331,11 @@ private final class CantripTranscriptCollectionLayout: UICollectionViewLayout {
 
     func recomputeMetrics(forBoundsWidth boundsWidth: CGFloat) {
         let safeBoundsWidth = boundsWidth.isFinite && boundsWidth > 0 ? boundsWidth : lastBoundsWidth
+        let widthChanged = abs(safeBoundsWidth - lastBoundsWidth) > 0.5
         lastBoundsWidth = safeBoundsWidth
+        if widthChanged {
+            measuredIDsAtCurrentWidth.removeAll(keepingCapacity: true)
+        }
         let sideInset = horizontalPadding + max(0, horizontalMargin)
         let rawInner = max(0, safeBoundsWidth - sideInset * 2)
         let resolvedContentWidth = maxContentWidth.map { min(rawInner, $0) } ?? rawInner
@@ -323,6 +344,7 @@ private final class CantripTranscriptCollectionLayout: UICollectionViewLayout {
 
         heights = items.map { item in
             if let cached = heightCache.height(for: item.id, width: contentWidth, revision: item.revision) {
+                if cached.exact { measuredIDsAtCurrentWidth.insert(item.id) }
                 return cached.height
             }
             return item.estimate
@@ -439,10 +461,11 @@ private final class CantripTranscriptCollectionLayout: UICollectionViewLayout {
         guard idx >= 0 && idx < heights.count else { return context }
         let oldFrame = idx < frames.count ? frames[idx] : originalAttributes.frame
         let oldTotalHeight = totalContentHeight
+        let wasAlreadyMeasured = measuredIDsAtCurrentWidth.contains(items[idx].id)
         let delta = updateMeasuredHeight(preferredAttributes.frame.height, at: idx)
         guard abs(delta) > 0.5 else { return context }
 
-        let adjY = offsetAdjustmentForPreferredResize?(idx, oldFrame, delta, realContentHeight) ?? 0
+        let adjY = offsetAdjustmentForPreferredResize?(idx, oldFrame, delta, realContentHeight, wasAlreadyMeasured) ?? 0
         if abs(adjY) > 0.25 {
             context.contentOffsetAdjustment = CGPoint(x: 0, y: adjY)
         }
@@ -701,6 +724,7 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
             }
         }
         private var userIsScrolling = false
+        private var scrolledUpInCurrentGesture = false
         private var userInteracted = false
         private var readingHistory = false
         private var isProgrammaticScroll = false
@@ -764,12 +788,13 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
             collectionView.onBoundsOrInsetDidChange = { [weak self] in
                 self?.handleBoundsOrInsetChange()
             }
-            layout.offsetAdjustmentForPreferredResize = { [weak self] idx, oldFrame, delta, newRealHeight in
+            layout.offsetAdjustmentForPreferredResize = { [weak self] idx, oldFrame, delta, newRealHeight, wasAlreadyMeasured in
                 self?.offsetAdjustmentForSelfSizing(
                     index: idx,
                     oldFrame: oldFrame,
                     heightDelta: delta,
-                    newRealContentHeight: newRealHeight
+                    newRealContentHeight: newRealHeight,
+                    wasAlreadyMeasured: wasAlreadyMeasured
                 ) ?? 0
             }
         }
@@ -958,8 +983,12 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
             lastOffsetY = cv.contentOffset.y
         }
 
+        private func isUserActivelyScrolling(_ cv: UICollectionView) -> Bool {
+            userIsScrolling || cv.isTracking || cv.isDragging || cv.isDecelerating
+        }
+
         private func pinToBottomSynchronously(in cv: UICollectionView) {
-            guard cv.bounds.height > 1 else { return }
+            guard cv.bounds.height > 1, !isUserActivelyScrolling(cv) else { return }
             let target = maxOffsetY(in: cv)
             performProgrammaticOffset(target, in: cv, animated: false)
         }
@@ -984,7 +1013,7 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
                 // Remeasure ONLY visible cells so 120Hz Duo sidebar slides reflow smoothly without
                 // touching off-screen rows.
                 remeasureVisibleCells(in: cv, layout: layout, adjustForAnchor: followsBottom ? nil : anchor)
-                if followsBottom && !userIsScrolling && !sendStage.isHoldingPromptAtTop {
+                if followsBottom && !isUserActivelyScrolling(cv) && !sendStage.isHoldingPromptAtTop {
                     pinToBottomSynchronously(in: cv)
                 } else if let anchor, !followsBottom, let newFrame = layout.frame(for: anchor.id) {
                     let target = CantripTranscriptPrependMath.anchoredOffsetY(
@@ -1001,7 +1030,7 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
 
             if !hasCompletedInitialBottomAnchor && !rows.isEmpty {
                 hasCompletedInitialBottomAnchor = true
-                if followsBottom && !userInteracted && !sendStage.isActive {
+                if followsBottom && !userInteracted && !sendStage.isActive && !isUserActivelyScrolling(cv) {
                     cv.layoutIfNeeded()
                     remeasureVisibleCells(in: cv, layout: layout, adjustForAnchor: nil)
                     pinToBottomSynchronously(in: cv)
@@ -1009,7 +1038,7 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
                 return
             }
 
-            if !isFrozenSlide && followsBottom && !userIsScrolling && !sendStage.isHoldingPromptAtTop {
+            if !isFrozenSlide && followsBottom && !isUserActivelyScrolling(cv) && !sendStage.isHoldingPromptAtTop {
                 pinToBottomSynchronously(in: cv)
             }
         }
@@ -1018,10 +1047,26 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
             index: Int,
             oldFrame: CGRect,
             heightDelta: CGFloat,
-            newRealContentHeight: CGFloat
+            newRealContentHeight: CGFloat,
+            wasAlreadyMeasured: Bool
         ) -> CGFloat {
             guard let cv = collectionView, let layout, cv.bounds.height > 1 else { return 0 }
             let vpHeight = viewportHeight(in: cv)
+            let activelyScrolling = isUserActivelyScrolling(cv)
+
+            // While the user is touching, dragging, or decelerating, NEVER auto-scroll to bottom
+            // or push visible streaming text upward: streamed tokens append cleanly downward while
+            // only strictly-above or newly-dequeued unmeasured top-edge rows compensate offset.
+            if activelyScrolling {
+                let visibleTopY = cv.contentOffset.y + cv.adjustedContentInset.top
+                if oldFrame.maxY <= visibleTopY + 1 {
+                    return heightDelta
+                }
+                if !wasAlreadyMeasured && readingHistory && oldFrame.minY < visibleTopY && oldFrame.maxY <= visibleTopY + 160 {
+                    return heightDelta
+                }
+                return 0
+            }
 
             if sendStage.isActive {
                 let visibleMaxY = cv.contentOffset.y + cv.bounds.height - cv.adjustedContentInset.bottom
@@ -1038,21 +1083,16 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
                 }
             }
 
-            if followsBottom && !userIsScrolling {
+            if followsBottom {
                 let target = maxOffsetY(in: cv, contentHeight: layout.totalContentHeight)
-                let delta = target - cv.contentOffset.y
-                return delta
+                return target - cv.contentOffset.y
             }
 
-            // Reader is scrolled up: compensate synchronously whenever a cell strictly above the
-            // visible top edge changes height, or when a newly prepended cell enters from the top
-            // while actively scrolling upward, without shifting a visible cell the user just tapped
-            // to expand (such as Reasoning & Steps).
+            // Reader is parked scrolled up: compensate ONLY when a cell strictly above the
+            // visible viewport changes height; streaming cells at/below the viewport append
+            // purely downward with 0.0 pt viewport shift.
             let visibleTopY = cv.contentOffset.y + cv.adjustedContentInset.top
             if oldFrame.maxY <= visibleTopY + 1 {
-                return heightDelta
-            }
-            if userIsScrolling && readingHistory && oldFrame.minY < visibleTopY && oldFrame.maxY <= visibleTopY + 120 {
                 return heightDelta
             }
             return 0
@@ -1289,46 +1329,32 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
             in cv: UICollectionView,
             layout: CantripTranscriptCollectionLayout
         ) {
+            layout.updateItemRevisionsInPlace(newRows, revisions: newRevs)
             var changedIndices: [Int] = []
             for i in 0..<newRows.count where forceRebind || i >= oldRevs.count || oldRevs[i] != newRevs[i] {
                 changedIndices.append(i)
             }
             guard !changedIndices.isEmpty else { return }
 
-            let visibleTopY = cv.contentOffset.y + cv.adjustedContentInset.top
-            var aboveViewportDelta: CGFloat = 0
-            var anyHeightChanged = false
-
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            // Rebind only the changed visible cells and let UIKit's coalesced self-sizing pass
+            // (`selfSizingInvalidation = .enabledIncludingConstraints`) measure once AFTER SwiftUI
+            // flushes the updated `@Observable` view tree — eliminating pre-flush stale height
+            // measurements, double layouts per token, and `setContentOffset` scroll fighting.
             for idx in changedIndices {
                 let path = IndexPath(item: idx, section: 0)
                 guard let cell = cv.cellForItem(at: path) as? CantripTranscriptHostingCell else { continue }
-                let oldFrame = idx < layout.frames.count ? layout.frames[idx] : .zero
                 cell.bind(row: newRows[idx], effectiveRevision: newRevs[idx], env: env, envSignature: envSignature)
-                if let measured = cell.measureHeight(forWidth: layout.contentWidth) {
-                    let delta = layout.updateMeasuredHeight(measured, at: idx)
-                    if abs(delta) > 0.5 {
-                        anyHeightChanged = true
-                        if oldFrame.maxY <= visibleTopY + 1 {
-                            aboveViewportDelta += delta
-                        }
-                    }
-                }
+                cell.invalidateIntrinsicContentSize()
             }
-            if anyHeightChanged || forceRebind {
-                if sendStage.isActive {
-                    updateSendStageForCurrentLayout(in: cv, layout: layout)
-                }
+            if forceRebind {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
                 layout.invalidateLayout()
-                cv.layoutIfNeeded()
-                if followsBottom && !userIsScrolling && !sendStage.isHoldingPromptAtTop {
-                    pinToBottomSynchronously(in: cv)
-                } else if !followsBottom && abs(aboveViewportDelta) > 0.5 {
-                    performProgrammaticOffset(cv.contentOffset.y + aboveViewportDelta, in: cv, animated: false)
+                if !isUserActivelyScrolling(cv) {
+                    cv.layoutIfNeeded()
                 }
+                CATransaction.commit()
             }
-            CATransaction.commit()
         }
 
         private func applySynchronousPrepend(
@@ -1459,7 +1485,7 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
                     layout.invalidateLayout()
                     cv.layoutIfNeeded()
                 }
-                if followsBottom && !userIsScrolling && !sendStage.isHoldingPromptAtTop && pendingSendAnchorID == nil {
+                if followsBottom && !isUserActivelyScrolling(cv) && !sendStage.isHoldingPromptAtTop && pendingSendAnchorID == nil {
                     pinToBottomSynchronously(in: cv)
                 }
             }
@@ -1653,6 +1679,7 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
 
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
             userIsScrolling = true
+            scrolledUpInCurrentGesture = false
             userInteracted = true
             isProgrammaticScroll = false
             pendingSendAnchorID = nil
@@ -1668,33 +1695,34 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
             let distBottom = distanceFromBottom(in: cv)
             let topInset = cv.adjustedContentInset.top
             let vpHeight = viewportHeight(in: cv)
+            let activeScroll = isUserActivelyScrolling(cv)
 
-            let userDriven = userIsScrolling
-                || scrollView.isDragging
-                || scrollView.isDecelerating
+            let userDriven = activeScroll
                 || (!isProgrammaticScroll && currentY < prevY - 0.5)
 
-            if userIsScrolling || scrollView.isDragging || scrollView.isDecelerating {
-                let movedUp = currentY < prevY - 1
-                if sendStage.isActive,
-                   movedUp || distBottom > TranscriptFollowPolicy.upwardDisengageDistance {
-                    let visibleMaxY = currentY + cv.bounds.height - cv.adjustedContentInset.bottom
-                    var nextStage = sendStage
-                    nextStage.handleUserScroll(visibleMaxY: visibleMaxY, realContentHeight: layout.realContentHeight)
-                    if nextStage != sendStage {
+            if activeScroll {
+                let movedUp = currentY < prevY - 0.5
+                if movedUp {
+                    scrolledUpInCurrentGesture = true
+                    // Disengage auto-follow immediately on ANY upward scroll so incoming streaming
+                    // tokens append cleanly downward instead of pushing visible text upward.
+                    if followsBottom { followsBottom = false }
+                    if sendStage.isActive && !sendStage.userScrolledAway {
+                        let visibleMaxY = currentY + cv.bounds.height - cv.adjustedContentInset.bottom
+                        var nextStage = sendStage
+                        nextStage.handleUserScroll(visibleMaxY: visibleMaxY, realContentHeight: layout.realContentHeight)
+                        // Defer any spacerHeight collapse until `finishUserScroll` so contentSize
+                        // never shocks mid-drag.
                         sendStage = nextStage
-                        layout.setSendStageSpacerHeight(nextStage.spacerHeight)
-                        layout.invalidateLayout()
                     }
-                }
-                let nextFollow = TranscriptFollowPolicy.followsBottomWhileScrolling(
-                    currentFollows: followsBottom,
-                    previousOffsetY: prevY,
-                    currentOffsetY: currentY,
-                    distanceFromBottom: distBottom
-                )
-                if nextFollow != followsBottom {
-                    followsBottom = nextFollow
+                } else if distBottom >= TranscriptFollowPolicy.farFromBottomDistance {
+                    if followsBottom { followsBottom = false }
+                    if sendStage.isActive && !sendStage.userScrolledAway {
+                        let visibleMaxY = currentY + cv.bounds.height - cv.adjustedContentInset.bottom
+                        var nextStage = sendStage
+                        nextStage.handleUserScroll(visibleMaxY: visibleMaxY, realContentHeight: layout.realContentHeight)
+                        sendStage = nextStage
+                    }
                 }
             }
 
@@ -1770,6 +1798,8 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
 
         private func finishUserScroll(_ scrollView: UIScrollView) {
             userIsScrolling = false
+            let endedUpward = scrolledUpInCurrentGesture
+            scrolledUpInCurrentGesture = false
             guard let cv = collectionView, let layout else { return }
             let distBottom = distanceFromBottom(in: cv)
             if sendStage.userScrolledAway {
@@ -1786,10 +1816,9 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
                     layout.invalidateLayout()
                 }
             }
-            followsBottom = TranscriptFollowPolicy.followsBottomAfterScrollEnded(
-                currentFollows: followsBottom,
-                distanceFromBottom: distBottom
-            )
+            // Only re-engage bottom follow when the reader intentionally scrolled down to rest
+            // right at the bottom edge (never after an upward scroll or while parked mid-message).
+            followsBottom = !endedUpward && distBottom <= 12
             if followsBottom {
                 readingHistory = false
             }

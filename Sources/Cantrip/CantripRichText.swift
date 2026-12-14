@@ -692,6 +692,19 @@ enum CantripRichText {
         ])
     }
 
+    /// Appends newly streamed unparsed tail tokens onto an already-rendered rich Markdown prefix
+    /// so live streaming never reverts past-512-byte messages to `plainFallback` or bounces height.
+    static func appendingPlainTail(
+        _ tail: String,
+        to prefix: NSAttributedString,
+        style: Style
+    ) -> NSAttributedString {
+        guard !tail.isEmpty else { return prefix }
+        let combined = NSMutableAttributedString(attributedString: prefix)
+        combined.append(plainFallback(tail, style: style))
+        return combined
+    }
+
     /// `markdown` (prose only; see `segments`) as attributed text: headings, emphasis, inline
     /// code, links, lists with hanging indents, quotes, and tables nested in a list or quote as
     /// tab-aligned columns.
@@ -1476,7 +1489,14 @@ struct CantripMarkdownText: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     #endif
     @Environment(\.colorScheme) private var colorScheme
-    @State private var asyncRendered: (key: CantripRichText.CacheKey, value: NSAttributedString)?
+    @State private var asyncRendered: (
+        key: CantripRichText.CacheKey,
+        source: String,
+        style: CantripRichText.Style,
+        isDark: Bool,
+        messageID: String?,
+        value: NSAttributedString
+    )?
 
     private var isDark: Bool { colorScheme == .dark }
 
@@ -1491,6 +1511,18 @@ struct CantripMarkdownText: View {
         if let asyncRendered, asyncRendered.key == cacheKey {
             return asyncRendered.value
         }
+        // Stale-while-revalidate during live streaming: keep the already-parsed rich prefix and
+        // append only the unparsed tail so message height never shrinks back to plainFallback.
+        if let prev = asyncRendered,
+           prev.style == style,
+           prev.isDark == isDark,
+           prev.messageID == messageID,
+           !prev.source.isEmpty,
+           markdown.count >= prev.source.count,
+           markdown.hasPrefix(prev.source) {
+            let tail = String(markdown.dropFirst(prev.source.count))
+            return CantripRichText.appendingPlainTail(tail, to: prev.value, style: style)
+        }
         if markdown.utf8.count < CantripRichText.asyncParseThresholdBytes {
             return CantripRichText.attributed(markdown, style: style, isDark: isDark, messageID: messageID)
         }
@@ -1501,14 +1533,19 @@ struct CantripMarkdownText: View {
         let key = cacheKey
         CantripSelectableText(text: displayedText, onOpenURL: onOpenURL)
             .task(id: key) {
-                guard CantripRichText.cachedAttributed(
+                if let hit = CantripRichText.cachedAttributed(
                     markdown, style: style, isDark: isDark, messageID: messageID
-                ) == nil else { return }
+                ) {
+                    if asyncRendered?.key != key {
+                        asyncRendered = (key: key, source: markdown, style: style, isDark: isDark, messageID: messageID, value: hit)
+                    }
+                    return
+                }
                 let parsed = await CantripRichText.prepareAttributed(
                     markdown, style: style, isDark: isDark, messageID: messageID
                 )
                 guard !Task.isCancelled else { return }
-                asyncRendered = (key: key, value: parsed)
+                asyncRendered = (key: key, source: markdown, style: style, isDark: isDark, messageID: messageID, value: parsed)
             }
     }
 
@@ -1576,7 +1613,13 @@ struct CantripMarkdownTable: View {
     #endif
     @Environment(\.displayScale) private var displayScale
     @Environment(\.colorScheme) private var colorScheme
-    @State private var asyncTable: (key: CantripRichText.CacheKey, value: CantripRichText.Table?)?
+    @State private var asyncTable: (
+        key: CantripRichText.CacheKey,
+        style: CantripRichText.Style,
+        isDark: Bool,
+        messageID: String?,
+        value: CantripRichText.Table?
+    )?
 
     static let inset: CGFloat = 10
 
@@ -1596,6 +1639,13 @@ struct CantripMarkdownTable: View {
         }
         if let asyncTable, asyncTable.key == cacheKey {
             return asyncTable.value
+        }
+        if let prev = asyncTable,
+           prev.style == tableStyle,
+           prev.isDark == isDark,
+           prev.messageID == messageID,
+           let value = prev.value {
+            return value
         }
         if markdown.utf8.count < CantripRichText.asyncParseThresholdBytes {
             return CantripRichText.table(markdown, style: tableStyle, isDark: isDark, messageID: messageID)
@@ -1622,14 +1672,19 @@ struct CantripMarkdownTable: View {
             }
         }
         .task(id: key) {
-            guard CantripRichText.cachedTable(
+            if let hit = CantripRichText.cachedTable(
                 markdown, style: tableStyle, isDark: isDark, messageID: messageID
-            ) == nil else { return }
+            ) {
+                if asyncTable?.key != key {
+                    asyncTable = (key: key, style: tableStyle, isDark: isDark, messageID: messageID, value: hit)
+                }
+                return
+            }
             let parsed = await CantripRichText.prepareTable(
                 markdown, style: tableStyle, isDark: isDark, messageID: messageID
             )
             guard !Task.isCancelled else { return }
-            asyncTable = (key: key, value: parsed)
+            asyncTable = (key: key, style: tableStyle, isDark: isDark, messageID: messageID, value: parsed)
         }
     }
 
