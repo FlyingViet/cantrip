@@ -337,14 +337,16 @@ struct QueuedPrompt: Identifiable, Equatable {
     var waitNotice: WaitNotice?
     /// An explicit quote-reply attached to this queued prompt.
     var replyTo: MessageReplyReference?
+    let queuedAt: Date?
 
     init(id: UUID = UUID(), text: String, includesAmbientContext: Bool, waitNotice: WaitNotice? = nil,
-         replyTo: MessageReplyReference? = nil) {
+         replyTo: MessageReplyReference? = nil, queuedAt: Date? = Date()) {
         self.id = id
         self.text = text
         self.includesAmbientContext = includesAmbientContext
         self.waitNotice = waitNotice
         self.replyTo = replyTo
+        self.queuedAt = queuedAt
     }
 }
 

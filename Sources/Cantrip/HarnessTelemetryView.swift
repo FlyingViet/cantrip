@@ -28,6 +28,7 @@ struct HarnessTelemetryView: View {
                         emptyBanner
                     }
                     kpiGrid
+                    HarnessProfileSection(summary: summary)
                     breakdownSection
                     evalSection
                     if codingEvalReport != nil {
@@ -110,11 +111,11 @@ struct HarnessTelemetryView: View {
                 detail: summary.handoffCount == 0 ? "No handoffs in period" : "\(summary.handoffCount) handoffs completed"
             )
             kpiTile(
-                title: "Turn Pass & Cost",
+                title: "Run Success & Cost",
                 value: formatPercent(summary.turnPassRate) ?? "Not enough data",
                 detail: [
-                    summary.turnCount > 0 ? "\(summary.succeededTurnCount)/\(summary.turnCount) solved" : "No turns in period",
-                    summary.costPerSolvedTurnUSD.map { "\(formatUSD($0))/solved" },
+                    summary.turnCount > 0 ? "\(summary.succeededTurnCount)/\(summary.turnCount) succeeded" : "No turns in period",
+                    summary.costPerSolvedTurnUSD.map { "\(formatUSD($0))/success" },
                     summary.smartRoutedTurnCount > 0 ? "\(summary.smartRoutedTurnCount) smart-routed" : nil
                 ].compactMap { $0 }.joined(separator: " · ")
             )
@@ -418,7 +419,7 @@ struct HarnessTelemetryView: View {
             "fallbacks \(row.fallbackCount)"
         ]
         if let cps = row.costPerSolvedTurnUSD {
-            parts.append("\(formatUSD(cps))/solved")
+            parts.append("\(formatUSD(cps))/success")
         }
         return parts.joined(separator: " · ")
     }
@@ -429,7 +430,7 @@ struct HarnessTelemetryView: View {
             "cache \(formatPercent(row.cacheHitRate) ?? "n/a")"
         ]
         if let cps = row.costPerSolvedTurnUSD {
-            parts.append("\(formatUSD(cps))/solved")
+            parts.append("\(formatUSD(cps))/success")
         }
         if row.fallbackCount > 0 {
             parts.append("fallbacks \(row.fallbackCount)")

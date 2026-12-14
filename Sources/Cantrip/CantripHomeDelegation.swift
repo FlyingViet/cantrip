@@ -678,6 +678,7 @@ final class CantripHomeDelegations {
                         _ = CantripHandoffChaining.executeIfNeeded(delegation: &next, manager: manager, now: now)
                     }
                     if next != current {
+                        if current.isActive && !next.isActive { recordFinalHandoff(next, now: now) }
                         host.messages[messageIndex].delegations[index] = next
                         changedFlag = changedFlag || next.status != current.status
                             || next.needsInput != current.needsInput || next.tabID != current.tabID
@@ -726,6 +727,7 @@ final class CantripHomeDelegations {
             for index in handoffs.indices where handoffs[index].isActive || handoffs[index].followsChild {
                 let next = advanced(handoffs[index], claimed: &claimed, now: now, waitsForAnswer: false)
                 if next != handoffs[index] {
+                    if handoffs[index].isActive && !next.isActive { recordFinalHandoff(next, now: now) }
                     changed = true
                     backgroundFinished = backgroundFinished || (handoffs[index].isActive && !next.isActive)
                     handoffs[index] = next
@@ -778,21 +780,6 @@ final class CantripHomeDelegations {
             return true
         }
         guard let result = CantripHomeHandoffResult(delegation, now: now) else { return false }
-        let sendBacks = delegation.doneWhenSendBacks ?? 0
-        let doneWhenChecked = delegation.doneWhenState != nil && delegation.doneWhenState != .checking
-        let doneWhenFirstPass: Bool? = doneWhenChecked
-            ? (delegation.doneWhenState == .met && sendBacks == 0)
-            : nil
-        HarnessTelemetryStore.shared.recordHandoff(
-            tabID: delegation.tabID,
-            handoffID: delegation.id,
-            turnsToDone: max(1, sendBacks + 1),
-            wallClockMS: max(0, Int(now.timeIntervalSince(delegation.createdAt) * 1000)),
-            doneWhenChecked: doneWhenChecked,
-            doneWhenFirstPass: doneWhenFirstPass,
-            doneWhenAttempts: max(delegation.doneWhenHistory?.count ?? 0, doneWhenChecked ? 1 : 0),
-            timestamp: now
-        )
         var message = ChatMessage(role: .handoff, text: result.fallbackText)
         message.handoffResult = result
         if let sourceIndex = home.messages.firstIndex(where: { $0.delegations.contains { $0.id == delegation.id } }) {
@@ -1211,6 +1198,7 @@ final class CantripHomeDelegations {
             let count = (handoff.doneWhenRechecks ?? 0) + 1
             next.doneWhenRechecks = count
             next.doneWhenCheckedThrough = through
+            defer { recordFinalHandoff(next, now: now) }
             let before = CantripHomeDoneWhen.label(handoff.doneWhenState, waiting: handoff.doneWhenWaiting) ?? ""
             guard case .success(let verdict) = verdict else {
                 Log.write("home: handoff \(id) re-check didn't run (\(count) of \(CantripHomeDoneWhen.maximumRechecks))")
@@ -1297,7 +1285,9 @@ final class CantripHomeDelegations {
             let sendBacks = next.doneWhenSendBacks ?? 0
             let outcome: CantripHomeDoneWhen.Outcome
             switch verdict {
-            case .success(let verdict): outcome = CantripHomeDoneWhen.outcome(of: verdict, sendBacks: sendBacks)
+            case .success(let verdict):
+                let repeated = sendBacks > 0 && next.doneWhenNote == verdict.missing.trimmingCharacters(in: .whitespacesAndNewlines)
+                outcome = CantripHomeDoneWhen.outcome(of: verdict, sendBacks: sendBacks, canSendBack: !repeated)
             case .failure(let error): outcome = .unchecked("The check didn't run (\(error.localizedDescription)).")
             }
             func complete(_ state: CantripHomeDoneWhen.State, _ note: String?, waiting: CantripHomeDoneWhen.Waiting? = nil) {
@@ -1310,6 +1300,7 @@ final class CantripHomeDelegations {
                 next.doneWhenHistory = CantripHomeDoneWhen.appending(
                     .init(at: now, state: CantripHomeDoneWhen.label(state, waiting: waiting) ?? state.rawValue,
                           note: note, recheck: false), to: next.doneWhenHistory)
+                recordFinalHandoff(next, now: now)
             }
             switch outcome {
             case .met: complete(.met, nil)
@@ -1547,6 +1538,7 @@ final class CantripHomeDelegations {
     ) -> Bool {
         let text = next.text.trimmingCharacters(in: .whitespacesAndNewlines)
         if text == ChatSession.resumePrompt || text.hasPrefix(CantripHomeDoneWhen.sendBackPrefix)
+            || MainTabGateEngine.isAutoFixPrompt(text)
             || text.hasPrefix(HomeUpcoming.waitWakePrefix) { return true }
         guard !text.isEmpty, !text.hasPrefix("!"), !text.hasPrefix("/"),
               !text.hasPrefix("(Handed off by"),

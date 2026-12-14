@@ -262,7 +262,10 @@ struct CopilotJSONStreamParser {
                 backend: "copilot", costUSD: 0,
                 inputTokens: input,
                 outputTokens: output,
-                cachedInputTokens: eventData?["cacheReadTokens"] as? Int ?? 0
+                cachedInputTokens: eventData?["cacheReadTokens"] as? Int ?? 0,
+                reportsInput: eventData?["inputTokens"] is Int,
+                reportsOutput: eventData?["outputTokens"] is Int,
+                reportsCached: eventData?["cacheReadTokens"] is Int
             ))]
             if let agentID = object["agentId"] as? String {
                 events += updateSubagent(agentID: agentID) { $0.tokens += input + output }

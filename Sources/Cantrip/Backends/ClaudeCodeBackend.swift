@@ -1326,7 +1326,10 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
                         + (usage?["cache_read_input_tokens"] as? Int ?? 0),
                     outputTokens: usage?["output_tokens"] as? Int ?? 0,
                     cachedInputTokens: usage?["cache_read_input_tokens"] as? Int ?? 0,
-                    modelCalls: max(1, obj["num_turns"] as? Int ?? 1)
+                    modelCalls: max(1, obj["num_turns"] as? Int ?? 1),
+                    reportsInput: usage?["input_tokens"] is Int,
+                    reportsOutput: usage?["output_tokens"] is Int,
+                    reportsCached: usage?["cache_read_input_tokens"] is Int
                 )))
             }
             if let isError = obj["is_error"] as? Bool, isError,

@@ -450,6 +450,9 @@ struct BackendUsage {
     var cachedInputTokens = 0
     /// Model calls this usage covers (Claude reports a whole turn at once).
     var modelCalls = 1
+    var reportsInput = true
+    var reportsOutput = true
+    var reportsCached = false
 }
 
 /// What the model had in its context window for the prompt being answered.

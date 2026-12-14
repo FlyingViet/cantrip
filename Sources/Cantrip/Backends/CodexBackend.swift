@@ -62,7 +62,7 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
     private var textItem: String?
     private var textEnding = ""
     private var checkedItems: Set<String> = []
-    private var turnUsage = (input: 0, cached: 0, output: 0, calls: 0)
+    private var turnUsage = (input: 0, cached: 0, output: 0, calls: 0, hasInput: true, hasCache: true, hasOutput: true)
     private var lastLimit: [String: Any]?
     private var limitReported = false
     private var pendingInputs: [UUID: BackendInputRequest] = [:]
@@ -243,7 +243,7 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
             textItem = nil
             textEnding = ""
             checkedItems.removeAll()
-            turnUsage = (0, 0, 0, 0)
+            turnUsage = (0, 0, 0, 0, true, true, true)
             lastLimit = nil
             limitReported = false
             self.workdir = workdir
@@ -496,6 +496,9 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
                 turnUsage.cached += int("cachedInputTokens")
                 turnUsage.output += int("outputTokens")
                 turnUsage.calls += 1
+                turnUsage.hasInput = turnUsage.hasInput && last["inputTokens"] is NSNumber
+                turnUsage.hasCache = turnUsage.hasCache && last["cachedInputTokens"] is NSNumber
+                turnUsage.hasOutput = turnUsage.hasOutput && last["outputTokens"] is NSNumber
             }
             if let window = (usage["modelContextWindow"] as? NSNumber)?.intValue {
                 emit(.context(BackendContextUsage(tokens: int("inputTokens") + int("outputTokens"), limit: window)))
@@ -519,7 +522,8 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
         let usage = lock.withLock { turnUsage }
         if usage.calls > 0 {
             emit(.usage(BackendUsage(backend: BackendKind.codex.rawValue, costUSD: 0, inputTokens: usage.input,
-                                     outputTokens: usage.output, cachedInputTokens: usage.cached, modelCalls: usage.calls)))
+                                     outputTokens: usage.output, cachedInputTokens: usage.cached, modelCalls: usage.calls,
+                                     reportsInput: usage.hasInput, reportsOutput: usage.hasOutput, reportsCached: usage.hasCache)))
         }
         switch turn["status"] as? String {
         case "failed":
@@ -527,7 +531,7 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
             reportLimit(error)
             finish(.failure(error["message"] as? String ?? "Codex couldn't finish this turn."))
         case "interrupted":
-            finish(.done)
+            finish(.failure("Codex interrupted the turn before completion."))
         default:
             if persistsSession, let seen = pendingSeenTurns { UserDefaults.standard.set(seen, forKey: seenTurnsKey) }
             pendingSeenTurns = nil

@@ -130,7 +130,7 @@ extension ChatSession {
             backends: members.map(\.label) + ["Chair: \(effectiveBackendKind.rawValue)"],
             backend: nil,
             includesAmbientContext: includesAmbientContext,
-            queueItemID: queuedItem?.id
+            queueItemID: queuedItem?.id, queuedAt: queuedItem?.queuedAt
         )
         let isFirstOfConversation = messages.isEmpty
         let previousTurns = completedConversationTurns()
@@ -173,6 +173,7 @@ extension ChatSession {
                       generation: generation) { [weak self] prepared in
             guard let self else { return }
             self.statusText = "Council of \(members.count) deliberating…"
+            self.turnProfiler?.dispatch()
             for (index, member) in members.enumerated() {
                 let message = ChatMessage(role: .assistant, text: "", author: member.label)
                 let messageID = message.id
@@ -200,13 +201,16 @@ extension ChatSession {
         case .inputRequired(let request):
             request.cancel()
         case .textDelta(let delta):
+            if !delta.isEmpty { turnProfiler?.token() }
             appendCouncil(text: delta, to: messageID)
             recordOutput(delta, messageID: messageID)
         case .thinkingDelta(let delta):
+            if !delta.isEmpty { turnProfiler?.token() }
             appendCouncil(thinking: delta, to: messageID)
         case .status:
             break // council status is the X/N counter, not per-member
         case .activity(let activity):
+            turnProfiler?.activity(activity)
             if let idx = messages.firstIndex(where: { $0.id == messageID }) {
                 if let aIdx = messages[idx].activities.firstIndex(where: { $0.id == activity.id }) {
                     messages[idx].activities[aIdx] = activity
@@ -298,13 +302,16 @@ extension ChatSession {
                 case .inputRequired(let request):
                     self.receiveInput(request)
                 case .textDelta(let delta):
+                    if !delta.isEmpty { self.turnProfiler?.token() }
                     self.appendCouncil(text: delta, to: messageID)
                     self.recordOutput(delta, messageID: messageID)
                 case .thinkingDelta(let delta):
+                    if !delta.isEmpty { self.turnProfiler?.token() }
                     self.appendCouncil(thinking: delta, to: messageID)
                 case .status:
                     break
                 case .activity(let activity):
+                    self.turnProfiler?.activity(activity)
                     if let idx = self.messages.firstIndex(where: { $0.id == messageID }) {
                         if let aIdx = self.messages[idx].activities.firstIndex(
                             where: { $0.id == activity.id }) {
@@ -323,6 +330,7 @@ extension ChatSession {
                 case .approval(let approval):
                     self.recordApproval(approval)
                 case .done:
+                    self.turnProfiler?.backendDone()
                     self.streamGeneration += 1 // orphan chair double-terminals
                     self.councilRunning = false
                     self.finalizeRunningActivities(as: .succeeded)
@@ -788,6 +796,7 @@ extension ChatSession {
         case .inputRequired(let request):
             receiveInput(request)
         case .textDelta(var delta):
+            if !delta.isEmpty { turnProfiler?.token() }
             Log.write("ui: textDelta(\(delta.count) chars)")
             pauseDeliveryAwaitingResume = false
             acknowledgeSteeringIfNeeded()
@@ -821,6 +830,7 @@ extension ChatSession {
             }
             statusText = currentActivity?.title
         case .thinkingDelta(let delta):
+            if !delta.isEmpty { turnProfiler?.token() }
             if let idx = messages.lastIndex(where: { $0.role == .assistant }),
                // Skip a block-separator landing at the top of a fresh
                // bubble (e.g. right after a mid-turn injection).
@@ -851,15 +861,18 @@ extension ChatSession {
                 )
             }
             if BackgroundWaitStatus.isWaiting(status) {
+                turnProfiler?.backgroundWait(true)
                 // A new pause: the turn's own work is done and only background tasks remain.
                 if !isWaitingOnBackgroundWatchers { pauseDeliveryAttempted.removeAll() }
                 isWaitingOnBackgroundWatchers = true
                 scheduleDeliveryAtPause()
             } else if BackgroundWaitStatus.isResuming(status) {
+                turnProfiler?.backgroundWait(false)
                 pauseDeliveryAwaitingResume = false
                 isWaitingOnBackgroundWatchers = false
             }
         case .activity(let activity):
+            turnProfiler?.activity(activity)
             pauseDeliveryAwaitingResume = false
             updateActivity(activity)
             dropWaitNoticesRead(by: activity)
@@ -955,6 +968,7 @@ extension ChatSession {
                 return
             }
             if continueWithCantripHomeCorrection() { return }
+            turnProfiler?.backendDone()
             finalizeRunningActivities(as: .succeeded)
             let summary = messages.last(where: { $0.role == .assistant })?.text ?? ""
             if !isLocalPrivate {
@@ -1055,6 +1069,8 @@ extension ChatSession {
         let generation = streamGeneration
         let backend = backend(for: kind)
         (backend as? CantripHomeGuardedBackend)?.guardrailLabel = notificationTitle
+        turnProfiler?.repair()
+        turnProfiler?.dispatch()
         backend.send(
             BackendRequest(prompt: prompt, userMessage: prompt, previousTurns: completedConversationTurns()),
             workdir: workdir

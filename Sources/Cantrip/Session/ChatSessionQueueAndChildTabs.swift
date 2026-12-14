@@ -52,7 +52,8 @@ extension ChatSession {
         let count = notice.earlier.count
         let text = item.text + "\n\n(This notice replaces \(count) earlier one\(count == 1 ? "" : "s") from waits with "
             + "the same title that ended while you worked: " + notice.earlier.joined(separator: "; ") + ".)"
-        return QueuedPrompt(id: item.id, text: text, includesAmbientContext: item.includesAmbientContext, waitNotice: notice)
+        return QueuedPrompt(id: item.id, text: text, includesAmbientContext: item.includesAmbientContext,
+                            waitNotice: notice, queuedAt: item.queuedAt)
     }
 
     /// Rule 2: a just-queued notice joins the running turn when it can take a message now.
@@ -400,7 +401,7 @@ extension ChatSession {
             text: item.text,
             includesAmbientContext: item.includesAmbientContext,
             waitNotice: item.waitNotice,
-            replyTo: item.replyTo
+            replyTo: item.replyTo, queuedAt: item.queuedAt
         )
         appendRunEvent(event, durable: true)
     }

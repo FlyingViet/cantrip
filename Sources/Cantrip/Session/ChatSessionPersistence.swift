@@ -604,7 +604,7 @@ extension ChatSession {
                 added.queueItem = RunJournal.QueueItem(id: item.id, text: item.text,
                                                        includesAmbientContext: item.includesAmbientContext,
                                                        waitNotice: item.waitNotice,
-                                                       replyTo: item.replyTo)
+                                                       replyTo: item.replyTo, queuedAt: item.queuedAt)
                 return added
             }
         return { state in
@@ -669,6 +669,7 @@ extension ChatSession {
         backend: BackendKind?,
         includesAmbientContext: Bool,
         queueItemID: UUID? = nil,
+        queuedAt: Date? = nil,
         additionalQueueItemIDs: [UUID] = []
     ) -> UUID {
         autoResumePending = false
@@ -687,7 +688,15 @@ extension ChatSession {
         remoteCompletion = nil
         currentRunID = runID
         lastJournalRunID = runID
-        currentRunStartedAt = Date()
+        let started = Date()
+        currentRunStartedAt = started
+        let repairing = MainTabGateEngine.isAutoFixPrompt(prompt)
+        if !isPrivate && !isLocalPrivate {
+            turnProfiler = HarnessTurnProfiler(
+                prompt: prompt, started: started, queuedAt: queuedAt, queued: queueItemID != nil,
+                repairRequirements: repairing ? MainTabGateRuntimeStore.shared.entry(for: id).required : nil
+            )
+        }
         currentRunMode = mode
         currentRunBackend = backend
         currentRunFallback = nil
@@ -859,6 +868,7 @@ extension ChatSession {
     }
 
     func recordUsage(_ usage: BackendUsage) {
+        turnProfiler?.usage(usage)
         if usage.costUSD > 0, usage.costUSD.isFinite {
             currentRunCostUSD += usage.costUSD
             currentRunHasCost = true
@@ -911,6 +921,8 @@ extension ChatSession {
     func recordInterruption(_ reason: String) {
         remoteCompletion = nil
         guard let runID = currentRunID else { return }
+        turnProfiler?.interrupt()
+        recordHarnessTurn(runID, status: "interrupted", at: Date())
         var event = RunJournal.Event(
             sessionID: id,
             runID: runID,
@@ -960,14 +972,17 @@ extension ChatSession {
         }
         event.summaryDigest = RunJournal.digest(summary)
         appendRunEvent(event, durable: true)
-        if !isPrivate {
-            let usage = promptUsageMessageID.flatMap { uid in
-                messages.first(where: { $0.id == uid })?.promptUsage
-            }
-            let hasTokens = (usage?.modelCalls ?? 0) > 0 || (usage?.inputTokens ?? 0) > 0 || (usage?.outputTokens ?? 0) > 0
-            let toolCalls = messages.last(where: { $0.role == .assistant })?.activities.count ?? 0
-            let tabKind: HarnessTabKind = isSpecialistAgent ? .specialist
-                : (isAttendedHomeOrFamiliar || isCantripHomeRun) ? .home
+        recordHarnessTurn(runID, status: status, at: finishedAt)
+        pendingTurnCompletion = (runID, status, summary)
+        clearCurrentRun()
+    }
+
+    private func recordHarnessTurn(_ runID: UUID, status: String, at now: Date) {
+        if !isPrivate && !isLocalPrivate {
+            let snapshot = turnProfiler?.finish(success: status == "succeeded", at: now)
+            let tabKind: HarnessTabKind = isCantripHomeRun || isCantripHomeBackground ? .background
+                : isSpecialistAgent ? .specialist
+                : isAttendedHomeOrFamiliar ? .home
                 : ChildTabStore.shared.isActiveChild(id) ? .child
                 : .project
             let backendKind = runningBackendKind ?? effectiveBackendKind
@@ -986,20 +1001,20 @@ extension ChatSession {
                 modelTier: activeTier,
                 routingKind: routingKind,
                 smartRouted: smartRouted,
-                inputTokens: hasTokens ? usage?.inputTokens : nil,
-                cachedTokens: hasTokens && (usage?.cachedInputTokens ?? 0) > 0 ? usage?.cachedInputTokens : nil,
-                outputTokens: hasTokens ? usage?.outputTokens : nil,
+                inputTokens: turnProfiler?.input,
+                cachedTokens: turnProfiler?.cached,
+                outputTokens: turnProfiler?.output,
                 costUSD: currentRunHasCost ? currentRunCostUSD : nil,
-                wallClockMS: event.durationMS ?? 0,
-                toolCallCount: toolCalls,
+                wallClockMS: Int(now.timeIntervalSince(currentRunStartedAt ?? now) * 1000),
+                toolCallCount: turnProfiler?.toolCount,
                 fallbackCount: max(0, currentRunAttempts.count - 1),
                 sandboxMode: effectiveSandboxMode,
                 sandboxViolationCount: sandboxViolations.count,
-                succeeded: status == "succeeded"
+                succeeded: status == "succeeded", runID: runID, profile: snapshot?.0,
+                backendCompleted: snapshot?.0.backendMS == nil ? nil : turnProfiler?.backendCompleted,
+                acceptance: snapshot?.1 ?? .unverified, deferred: status == "interrupted", timestamp: now
             )
         }
-        pendingTurnCompletion = (runID, status, summary)
-        clearCurrentRun()
     }
 
     /// Privacy-safe APNs preview for Familiar replies: redacts whenever the turn routed locally,
@@ -1056,6 +1071,7 @@ extension ChatSession {
             max(0, Int(Date().timeIntervalSince($0) * 1_000))
         }
         appendRunEvent(event, durable: true)
+        recordHarnessTurn(runID, status: "cancelled", at: Date())
         onTurnCompleted?(runID, "cancelled", reason)
         clearCurrentRun()
     }
@@ -1064,6 +1080,7 @@ extension ChatSession {
         let hadSmartRouting = currentRunSmartRouting?.smartRouted == true
         currentRunID = nil
         currentRunStartedAt = nil
+        turnProfiler = nil
         currentRunMode = nil
         currentRunBackend = nil
         currentRunFallback = nil
@@ -1132,7 +1149,7 @@ extension ChatSession {
                 text: $0.text,
                 includesAmbientContext: $0.includesAmbientContext,
                 waitNotice: $0.waitNotice,
-                replyTo: $0.replyTo
+                replyTo: $0.replyTo, queuedAt: $0.queuedAt
             )
         }
         lastJournalRunID = state.lastRunID

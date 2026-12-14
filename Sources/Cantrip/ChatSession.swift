@@ -216,6 +216,7 @@ final class ChatSession: ObservableObject {
     var currentRunIdentifier: UUID? { currentRunID }
     var lastJournalRunID: UUID?
     var currentRunStartedAt: Date?
+    var turnProfiler: HarnessTurnProfiler?
     var currentRunStart: Date? { currentRunStartedAt }
     var lastRunOutcome: LiveStatusRunOutcome?
     var currentRunMode: RunJournal.Mode?
@@ -1675,6 +1676,7 @@ final class ChatSession: ObservableObject {
                 backend: backendKind,
                 includesAmbientContext: includesAmbientContext,
                 queueItemID: queuedItem?.id,
+                queuedAt: queuedItem?.queuedAt,
                 additionalQueueItemIDs: combinedItems.map(\.id)
             )
             currentRunPrompt = continuing?.prompt ?? prompt
@@ -1924,6 +1926,7 @@ final class ChatSession: ObservableObject {
 
         let startBackend: (BackendRequest) -> Void = { [weak self] finalRequest in
             guard let self, self.streamGeneration == generation else { return }
+            self.turnProfiler?.dispatch()
             backend.send(finalRequest, workdir: self.workdir) { [weak self] event in
                 DispatchQueue.main.async {
                     guard let self, self.streamGeneration == generation else {

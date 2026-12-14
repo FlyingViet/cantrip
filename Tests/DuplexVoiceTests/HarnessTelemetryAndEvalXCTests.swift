@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import XCTest
 @testable import Cantrip
 
@@ -39,6 +40,126 @@ final class HarnessTelemetryAndEvalXCTests: XCTestCase {
         XCTAssertTrue(summary.byModel.isEmpty)
         XCTAssertTrue(summary.byTab.isEmpty)
         XCTAssertTrue(summary.byHook.isEmpty)
+    }
+
+    @MainActor
+    func testProfilePanelRendersAtMinimumWindowWidth() throws {
+        let store = HarnessTelemetryStore(fileURL: tempRoot.appendingPathComponent("turns"), keyURL: tempRoot.appendingPathComponent("key"))
+        store.recordTurn(tabID: UUID(), tabKind: .project, backend: "codex", model: nil, inputTokens: 100,
+                         cachedTokens: nil, outputTokens: 10, costUSD: nil, wallClockMS: 2000, toolCallCount: 2,
+                         fallbackCount: 0, sandboxMode: .off, sandboxViolationCount: 0, succeeded: true,
+                         profile: HarnessTurnProfile(contextMS: 15, firstTokenMS: 150, toolMS: 500),
+                         backendCompleted: true, acceptance: .partiallyVerified)
+        let content = HarnessProfileSection(summary: store.summary()).padding(18).frame(width: 660)
+            .background(Color(nsColor: .windowBackgroundColor))
+        let image = try XCTUnwrap(ImageRenderer(content: content).cgImage)
+        XCTAssertEqual(image.width, 660)
+        XCTAssertGreaterThan(image.height, 100)
+        let shot = XCTAttachment(image: NSImage(cgImage: image, size: .zero))
+        shot.name = "Efficiency profile"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    func testExclusivePhasesMissingMetricsAndRepeatedReads() throws {
+        let t = Date()
+        let p = HarnessTurnProfiler(prompt: "Fix a crash /private/sample", started: t, queuedAt: t - 2)
+        p.dispatch(at: t + 1)
+        p.token(at: t + 2)
+        func read(_ id: String, _ state: ToolActivityState, _ second: Double) {
+            p.activity(ToolActivity(id: id, title: "sensitive", toolName: "view", state: state,
+                                    input: "/private/sample", output: "do not retain", fileChanges: []), at: t + second)
+        }
+        read("a", .running, 3)
+        read("a", .running, 3.2)
+        read("b", .running, 4)
+        p.inputWait(true, at: t + 5)
+        read("b", .succeeded, 6)
+        p.inputWait(false, at: t + 7)
+        read("a", .succeeded, 8)
+        p.backendDone(at: t + 9)
+        let (snapshot, outcome) = p.finish(success: true, at: t + 10)
+        XCTAssertEqual(snapshot.queueMS, 2000)
+        XCTAssertEqual(snapshot.contextMS, 1000)
+        XCTAssertEqual(snapshot.firstTokenMS, 1000)
+        XCTAssertEqual(snapshot.toolMS, 3000)
+        XCTAssertEqual(snapshot.waitMS, 2000)
+        XCTAssertEqual(snapshot.generationEstimateMS, 2000)
+        XCTAssertEqual(snapshot.verificationMS, 1000)
+        XCTAssertEqual(snapshot.repeatedReads, 1)
+        XCTAssertEqual(p.toolCount, 2)
+        XCTAssertEqual(outcome, .unverified)
+        XCTAssertTrue(p.backendCompleted)
+        XCTAssertNil(p.cached)
+        p.usage(.init(backend: "codex", costUSD: 0, inputTokens: 8, outputTokens: 1, reportsCached: true))
+        XCTAssertEqual(p.cached, 0)
+        p.usage(.init(backend: "other", costUSD: 0, inputTokens: 3, outputTokens: 1))
+        XCTAssertNil(p.cached)
+        let text = String(decoding: try JSONEncoder().encode(snapshot), as: UTF8.self)
+        for secret in ["sample", "private", "sensitive", "retain"] { XCTAssertFalse(text.contains(secret)) }
+    }
+
+    func testAcceptanceIsNotCompletionOrBuildSuccess() throws {
+        let bug = HarnessProof.required(for: "Fix a UI crash and deploy")
+        XCTAssertEqual(bug, [.reproduction, .regression, .rendered, .runningVersion])
+        XCTAssertEqual(HarnessProof.outcome(required: bug, observed: [], executed: true, failed: false,
+                                            checked: true, edited: true), .partiallyVerified)
+        XCTAssertEqual(HarnessTurnProfiler(prompt: "Explain the UI").finish(success: true).1, .notRequired)
+        let valid = #"{"reproduced":"r","regression":"r","render":{"frames":2,"assertions":1},"deployment":{"expected":"a","running":"a"}}"#
+        let observations = try HarnessProbeReport.parse(Data(valid.utf8)).validatedEvidence()
+        XCTAssertEqual(observations, bug)
+        XCTAssertEqual(HarnessProof.outcome(required: bug, observed: observations, executed: true, failed: false,
+                                            checked: true, edited: true), .verified)
+        for bad in [#"{"running":"build"}"#, #"{"reproduced":"x","regression":"y"}"#,
+                    #"{"deployment":{"expected":"v2","running":"v1"}}"#, #"{"render":{"frames":0,"assertions":1}}"#,
+                    #"{"performance":{"before":10,"after":2,"target":3,"baselineWorkload":"x","candidateWorkload":"y","samples":10,"lowerIsBetter":true}}"#] {
+            XCTAssertThrowsError(try HarnessProbeReport.parse(Data(bad.utf8)).validatedEvidence())
+        }
+    }
+
+    @MainActor
+    func testRecheckUsesRealRunsAndReplacesDeferredOutcome() throws {
+        let store = HarnessTelemetryStore(fileURL: tempRoot.appendingPathComponent("log"), keyURL: tempRoot.appendingPathComponent("key"))
+        let first = UUID(), second = UUID(), tab = UUID()
+        func message(_ role: ChatMessage.Role, _ run: UUID) -> ChatMessage {
+            var m = ChatMessage(role: role, text: "example")
+            m.runID = run
+            return m
+        }
+        let messages = [message(.user, first), message(.assistant, first), message(.assistant, first),
+                        message(.user, second), message(.assistant, second)]
+        var task = CantripHomeDelegation(tabID: tab, tabTitle: "tab", summary: "", prompt: "Deploy", createdAt: Date())
+        task.tabMessageID = messages[0].id
+        XCTAssertEqual(CantripHomeDelegations.measuredRuns(task, messages: messages, others: []), [first])
+        task.doneWhenCheckedThrough = messages[4].id
+        XCTAssertEqual(CantripHomeDelegations.measuredRuns(task, messages: messages, others: []), [first, second])
+        let p = HarnessTurnProfiler(prompt: "Deploy")
+        p.dispatch()
+        p.interrupt()
+        XCTAssertEqual(p.finish(success: false).1, .unverified)
+        for deferred in [true, false] {
+            if !deferred { p.dispatch(); p.backendDone() }
+            var profile = p.finish(success: !deferred).0
+            if !deferred { profile.observed = [.runningVersion] }
+            store.recordTurn(tabID: tab, tabKind: .background, backend: "codex", model: nil, inputTokens: nil,
+                             cachedTokens: nil, outputTokens: nil, costUSD: nil, wallClockMS: 100, toolCallCount: 0,
+                             fallbackCount: 0, sandboxMode: .off, sandboxViolationCount: 0, succeeded: !deferred,
+                             runID: first, profile: profile, backendCompleted: !deferred, deferred: deferred)
+            let turns = try XCTUnwrap(store.summary().recentTurns)
+            let outcome = CantripHomeDelegations.handoffAcceptance(required: [.runningVersion], turns: turns,
+                                                                  met: !deferred, deferred: deferred)
+            store.recordHandoff(tabID: tab, handoffID: task.id, turnsToDone: deferred ? 1 : 2, wallClockMS: 10,
+                                doneWhenChecked: true, doneWhenFirstPass: false, doneWhenAttempts: deferred ? 1 : 2,
+                                acceptance: outcome, deferred: deferred)
+        }
+        let final = store.summary()
+        XCTAssertEqual(final.turnCount, 1)
+        XCTAssertEqual(final.handoffCount, 1)
+        XCTAssertEqual(final.avgTurnsToDone, 2)
+        XCTAssertEqual(final.doneWhenFirstPassCount, 0)
+        XCTAssertEqual(final.handoffAcceptanceCounts, ["verified": 1])
+        XCTAssertEqual(final.trends?.first?.metrics["interruptions"]?.p95, 1)
+        XCTAssertNil(final.trends?.first?.metrics["cached"])
     }
 
     func testPrivacyAnonymizationNeverPersistsRawIDsCustomReposOrPromptText() throws {
@@ -274,7 +395,8 @@ final class HarnessTelemetryAndEvalXCTests: XCTestCase {
         let cliText = CantripCLI.formatTelemetrySummary(summary)
         XCTAssertTrue(cliText.contains("By Tier"))
         XCTAssertTrue(cliText.contains("Fast (3 smart)"))
-        XCTAssertTrue(cliText.contains("$0.030/solved") || cliText.contains("cost/solved=$0.030"))
+        XCTAssertTrue(cliText.contains("cost/success=$0.030"))
+        XCTAssertFalse(cliText.contains("cost/solved"), "Backend success is not evidence of task acceptance")
     }
 
     @MainActor

@@ -300,6 +300,41 @@ final class MainTabGateAndCIAutoHealXCTests: XCTestCase {
     // MARK: - 3. Bounded Auto-Fix Cap (<= 2) & Duplicate Failure Signature Halt
 
     @MainActor
+    func testIndependentProbeRejectsPublicFalsePositiveAndStopsUnchangedFailure() async throws {
+        let root = try makeTempDir(prefix: "cantrip-acceptance")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repo = try makeCommittedRepo(in: root,
+            gateJSON: #"{"script":"scripts/check.sh","acceptanceScript":"scripts/accept","runOnMainTab":true,"autoFixOnFailure":true,"maxAutoFixTurns":2}"#,
+            scriptBody: "#!/bin/sh\necho 'Build complete'\n")
+        let script = repo.appendingPathComponent("scripts/accept")
+        try """
+        #!/bin/sh
+        if grep -q 'boundary' App.swift; then echo '{"behavior":2,"boundary":1}'; exit 0; fi
+        echo '{"failed":"boundary"}'; exit 1
+        """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        try runGit(["add", "scripts/accept"], in: repo)
+        try runGit(["commit", "-qm", "independent probe"], in: repo)
+        let baseline = MainTabGateEngine.captureBaseline(workdir: repo.path, isAutoFixTurn: false)
+        func check(_ text: String) async throws -> MainTabGateExecutionResult {
+            try text.write(to: repo.appendingPathComponent("App.swift"), atomically: true, encoding: .utf8)
+            return await MainTabGateEngine.execute(workdir: repo.path, baseline: baseline, tabOverride: nil,
+                                                  autoFixOverride: nil, sandboxMode: .workspaceWriteOffline)
+        }
+        let first = try await check("example")
+        XCTAssertEqual(first.status, .failed)
+        XCTAssertTrue(first.shouldAutoFix(attempt: 0, previousSignature: nil))
+        let repeated = try await check("example plus unrelated edits")
+        XCTAssertFalse(repeated.shouldAutoFix(attempt: 1, previousSignature: first.failureSignature))
+        let repaired = try await check("example and boundary")
+        XCTAssertEqual(repaired.evidence, [.behavior, .boundary])
+        try "#!/bin/sh\nexit 0\n".write(to: script, atomically: false, encoding: .utf8)
+        let tampered = try await check("another edit")
+        XCTAssertEqual(tampered.status, .blocked)
+        XCTAssertFalse(tampered.shouldAutoFix(attempt: 0, previousSignature: nil))
+    }
+
+    @MainActor
     func testMainTabGateBoundedAutoFixCapAndDuplicateHalt() async throws {
         let base = try makeTempDir(prefix: "cantrip-main-gate-autofix")
         defer { try? FileManager.default.removeItem(at: base) }

@@ -348,6 +348,7 @@ final class TabAskChild {
     private(set) var footprint: Footprint
     private(set) var retiredFootprints: [Footprint] = []
     let startedAt = Date()
+    private(set) var profiler: HarnessTurnProfiler?
     var onStatus: ((String) -> Void)?
     var onFootprint: ((Footprint) -> Void)?
     var onFinish: ((Result<String, TabInsight.Failure>) -> Void)?
@@ -375,6 +376,7 @@ final class TabAskChild {
     }
 
     func start(prompt: String, question: String, turns: [ConversationTurn]) {
+        profiler = HarnessTurnProfiler(prompt: question, started: startedAt)
         Self.running.insert(spec.id)
         savedPrompt = prompt
         savedQuestion = question
@@ -409,6 +411,7 @@ final class TabAskChild {
         self.backend = backend
         if current.kind != .localModel { UsageTracker.shared.recordQuery(backend: current.kind) }
         let request = BackendRequest(prompt: savedPrompt, userMessage: savedQuestion, previousTurns: savedTurns)
+        profiler?.dispatch()
         backend.send(request, workdir: current.workdir) { [weak self] event in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
@@ -461,10 +464,14 @@ final class TabAskChild {
     private func handle(_ event: BackendEvent) {
         guard !finished else { return }
         switch event {
+        case .usage(let usage):
+            profiler?.usage(usage)
         case .textDelta(let delta):
+            if !delta.isEmpty { profiler?.token() }
             armInactivityTimer()
             text += delta
         case .thinkingDelta:
+            profiler?.token()
             armInactivityTimer()
             if !hasReportedStatus {
                 hasReportedStatus = true
@@ -480,6 +487,7 @@ final class TabAskChild {
         case .heartbeat:
             armInactivityTimer()
         case .activity(let activity):
+            profiler?.activity(activity)
             armInactivityTimer()
             if activity.state == .running {
                 hasReportedStatus = true
@@ -496,6 +504,7 @@ final class TabAskChild {
                 handleAttemptFailure("Its temporary copy finished without an answer.")
             } else {
                 BackendLimitTracker.shared.clearOutage(activeSpec.kind, model: activeSpec.selection?.model)
+                profiler?.backendDone()
                 finish(.success(answer))
             }
         case .failure(let message):
@@ -507,6 +516,7 @@ final class TabAskChild {
 
     private func handleAttemptFailure(_ message: String) {
         guard !finished else { return }
+        profiler?.interrupt()
         let report = reportedUsageLimit
         reportedUsageLimit = nil
         let effectiveModel = AppSettings.shared.effectiveModel(activeSpec.kind, chosen: activeSpec.selection?.model ?? "")

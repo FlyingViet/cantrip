@@ -6,6 +6,7 @@ extension CantripCLI {
     static let telemetryUsage = """
     Usage:
       cantrip telemetry summary [--days N] [--by model|tier|tab|hook] [--json]
+      cantrip telemetry turns [--days N] [--json]
     """
 
     static let evalUsage = """
@@ -27,10 +28,10 @@ extension CantripCLI {
             print(telemetryUsage)
             return 0
         }
-        guard first == "summary" || first.hasPrefix("--") else {
+        guard first == "summary" || first == "turns" || first.hasPrefix("--") else {
             throw Failure(message: "Unknown telemetry action \(first).\n\(telemetryUsage)", code: 2)
         }
-        let rest = first == "summary" ? Array(arguments.dropFirst()) : arguments
+        let rest = first.hasPrefix("--") ? arguments : Array(arguments.dropFirst())
         var days = 7
         var groupBy: HarnessTelemetryGroupBy = .model
         var json = false
@@ -57,6 +58,23 @@ extension CantripCLI {
             idx += 1
         }
 
+        if first == "turns" {
+            let rows = HarnessTelemetryStore.shared.loadRecords(since: Date().addingTimeInterval(-86400 * Double(days)))
+            let turns = (HarnessTelemetryStore.latest(rows, kind: .turn, key: \.runKey)
+                         + rows.filter { $0.kind == .consult && $0.profile != nil }).sorted { $0.timestamp < $1.timestamp }
+            if json {
+                let encoder = JSONEncoder()
+                encoder.dateEncodingStrategy = .iso8601
+                encoder.outputFormatting = .sortedKeys
+                print(String(decoding: try encoder.encode(turns), as: UTF8.self))
+            } else {
+                for row in turns {
+                    let metrics = row.measurements.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }
+                    print("\(row.timestamp.ISO8601Format()) \(row.tabKind?.rawValue ?? "unknown") \(row.runKey ?? "legacy") \(row.acceptance?.label ?? "n/a") \(metrics.joined(separator: " "))")
+                }
+            }
+            return 0
+        }
         let summary = HarnessTelemetryStore.shared.summary(days: days, groupBy: groupBy)
         if json {
             let encoder = JSONEncoder()
@@ -250,14 +268,26 @@ extension CantripCLI {
 
         var lines: [String] = [
             "Cantrip Harness Telemetry — last \(s.days)d (grouped by \(s.groupBy.rawValue))",
-            "  Turns: \(s.turnCount) (pass: \(fmtPct(s.turnPassRate)), smart-routed: \(s.smartRoutedTurnCount)) · Handoffs: \(s.handoffCount) · Sandboxed turns: \(s.sandboxedTurnCount) (violations: \(s.sandboxViolationTotal))",
-            "  Tokens: in=\(fmtTok(s.totalInputTokens)) cached=\(fmtTok(s.totalCachedTokens)) out=\(fmtTok(s.totalOutputTokens)) · Cache hit: \(fmtPct(s.cacheHitRate)) · Cost: \(fmtUSDOpt(s.totalCostUSD)) (per solved: \(fmtUSDOpt(s.costPerSolvedTurnUSD)))",
+            "  Turns: \(s.turnCount) (run success: \(fmtPct(s.turnPassRate)), smart-routed: \(s.smartRoutedTurnCount)) · Handoffs: \(s.handoffCount) · Sandboxed turns: \(s.sandboxedTurnCount) (violations: \(s.sandboxViolationTotal))",
+            "  Tokens: in=\(fmtTok(s.totalInputTokens)) cached=\(fmtTok(s.totalCachedTokens)) out=\(fmtTok(s.totalOutputTokens)) · Cache hit: \(fmtPct(s.cacheHitRate)) · Cost: \(fmtUSDOpt(s.totalCostUSD)) (per successful run: \(fmtUSDOpt(s.costPerSolvedTurnUSD)))",
             "  Wall time: median=\(fmtMSOpt(s.medianWallClockMS)) p95=\(fmtMSOpt(s.p95WallClockMS)) · Avg turns/handoff: \(s.avgTurnsToDone.map { String(format: "%.1f", $0) } ?? "n/a")",
             "  Fallbacks: \(s.fallbackTurnCount) (\(fmtPct(s.fallbackRate))) · Done-When 1st-pass: \(s.doneWhenFirstPassCount)/\(s.doneWhenCheckedCount) (\(fmtPct(s.doneWhenFirstPassRate)))",
             "  Hooks: \(s.hookEvaluations) evals, \(s.hookCatches) catches (\(fmtPct(s.hookCatchRate))) · Specialist consults: \(s.specialistConsultCount) (avg \(fmtMSOpt(s.avgSpecialistConsultMS)))",
             "  Gates: \(s.gateRuns) ran (\(s.gatePasses) pass / \(s.gateFails) fail) · \(s.gateCacheHits) cache hits (\(fmtPct(s.gateCacheHitRate))) · \(s.gateSkips) skipped · avg inner=\(fmtMSOpt(s.avgInnerGateMS)) ship=\(fmtMSOpt(s.avgShipGateMS))"
         ]
 
+        if let n = s.backendReportedCount, n > 0, let completed = s.backendCompletionCount {
+            lines.append("  Backend completed: \(completed)/\(n) measured turns")
+        }
+        for (label, counts) in [("Turns", s.acceptanceCounts), ("Handoffs", s.handoffAcceptanceCounts)] {
+            if let counts, !counts.isEmpty {
+                lines.append("  \(label) acceptance: " + counts.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "))
+            }
+        }
+        for trend in s.trends ?? [] {
+            let values = trend.metrics.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.p50)/\($0.value.p95) [n=\($0.value.count)]" }
+            lines.append("  \(trend.lane.rawValue) p50/p95: " + values.joined(separator: " "))
+        }
         switch s.groupBy {
         case .model:
             lines.append("By Model (\(s.byModel.count)):")
@@ -265,7 +295,7 @@ extension CantripCLI {
                 lines.append("  No turns recorded in this period.")
             } else {
                 for row in s.byModel {
-                    lines.append("  \(row.backend)/\(row.model): \(row.turns) turns · pass=\(fmtPct(row.passRate)) · in=\(fmtTok(row.inputTokens)) cache=\(fmtPct(row.cacheHitRate)) · cost/solved=\(fmtUSDOpt(row.costPerSolvedTurnUSD)) · median=\(fmtMSOpt(row.medianWallClockMS)) · fallbacks=\(row.fallbackCount)")
+                    lines.append("  \(row.backend)/\(row.model): \(row.turns) turns · run success=\(fmtPct(row.passRate)) · in=\(fmtTok(row.inputTokens)) cache=\(fmtPct(row.cacheHitRate)) · cost/success=\(fmtUSDOpt(row.costPerSolvedTurnUSD)) · median=\(fmtMSOpt(row.medianWallClockMS)) · fallbacks=\(row.fallbackCount)")
                 }
             }
         case .tier:
@@ -275,7 +305,7 @@ extension CantripCLI {
             } else {
                 for row in s.byTier {
                     let smartNote = row.smartRoutedTurns > 0 ? " (\(row.smartRoutedTurns) smart)" : ""
-                    lines.append("  \(row.label)\(smartNote): \(row.turns) turns · pass=\(fmtPct(row.passRate)) · cache=\(fmtPct(row.cacheHitRate)) · cost/solved=\(fmtUSDOpt(row.costPerSolvedTurnUSD)) · median=\(fmtMSOpt(row.medianWallClockMS)) · fallbacks=\(row.fallbackCount)")
+                    lines.append("  \(row.label)\(smartNote): \(row.turns) turns · run success=\(fmtPct(row.passRate)) · cache=\(fmtPct(row.cacheHitRate)) · cost/success=\(fmtUSDOpt(row.costPerSolvedTurnUSD)) · median=\(fmtMSOpt(row.medianWallClockMS)) · fallbacks=\(row.fallbackCount)")
                 }
             }
         case .tab:

@@ -108,6 +108,34 @@ Codex against Cantrip's gated Codex execution on 20 synthetic repositories.
 It is separate from `cantrip eval run` and the historical `--suite coding`
 manifest. Live trials require explicit subscription opt-in.
 
+`cantrip telemetry turns --days 2 --json` prints local, pseudonymous turns and
+consults; `telemetry summary` and the Mac **Efficiency & Evals** panel show
+per-lane p50/p95 and sample counts. Legacy rows have no verification outcome.
+Queue delay precedes wall time. Preparation ends at backend dispatch. First
+token includes streamed reasoning. Backend elapsed includes concurrent tools
+(counted once) and explicit waits (subtracted from tool time); generation is
+the remaining time after first token, **not** measured server compute. Repair
+time overlaps these phases. Missing metrics are not zero. Run success, backend
+completion and independent acceptance are separate; legacy `costPerSolvedTurnUSD`
+is cost per successful run. Handoffs count distinct recorded runs, not bubbles
+or send-backs. Later decisions supersede earlier snapshots by anonymous ID.
+
+Main coding tabs can opt into `"acceptanceScript":"scripts/accept"` alongside
+`"runOnMainTab":true` in the committed `.cantrip/gate.json`. After the regular
+gate passes, this independently committed executable runs within the same
+policy, sandbox and remaining deadline. Emit **one JSON object** (≤8 KiB).
+Exit 0 with positive `behavior` and `boundary` check counts for features;
+for fixes, `reproduced` and `regression` must identify the same failing-before,
+passing-after test. UI also requires `render:{frames,assertions}`; performance
+requires `performance:{before,after,target,lowerIsBetter,baselineWorkload,
+candidateWorkload,samples}` with matching workloads and improvement meeting
+the target. Deployment needs `deployment:{expected,running}` from the live
+service. Only include evidence actually checked by the script. A successful
+build alone is not acceptance. Exit 1 with e.g. `{"failed":"boundary"}` for
+an actionable failure; missing proof, unavailable checks and timeouts are
+not automatic repair prompts. Existing auto-fix opt-in and two-turn cap apply.
+Only proof categories and counts enter telemetry, never script output.
+
 ### Specialist Agents & Orchestration
 
 - **Specialist Agents & Shared Rule Library:** create named domain specialists

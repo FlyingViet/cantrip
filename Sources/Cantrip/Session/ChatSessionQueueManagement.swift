@@ -123,7 +123,7 @@ extension ChatSession {
             text: trimmed,
             includesAmbientContext: existing.includesAmbientContext,
             waitNotice: existing.waitNotice,
-            replyTo: existing.replyTo
+            replyTo: existing.replyTo, queuedAt: existing.queuedAt
         )
         invalidateGrouping()
         queuePlans[id] = nil
@@ -177,7 +177,7 @@ extension ChatSession {
             text: mergedText,
             includesAmbientContext: orderedItems.allSatisfy(\.includesAmbientContext),
             waitNotice: mergedWaitNotice,
-            replyTo: orderedItems.compactMap(\.replyTo).first
+            replyTo: orderedItems.compactMap(\.replyTo).first, queuedAt: orderedItems.compactMap(\.queuedAt).min()
         )
 
         invalidateGrouping()

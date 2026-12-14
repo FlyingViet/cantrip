@@ -835,6 +835,7 @@ final class TabAskCoordinator {
             specialistKind: SpecialistAgentRuntimeRegistry.isSpecialistAgentSession(ask.targetID) ? "specialist" : "tab-ask",
             durationMS: max(0, Int((seconds * 1000).rounded())),
             succeeded: ask.status == "answered",
+            profiler: runner.profiler,
             timestamp: now
         )
         Log.write("tab-ask: \(ask.targetID.uuidString.prefix(8)) \(ask.status) in \(Int(seconds.rounded())) s by a temporary child"

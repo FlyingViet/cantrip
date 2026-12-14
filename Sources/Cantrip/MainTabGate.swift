@@ -78,9 +78,10 @@ struct MainTabGateExecutionResult: Equatable, Sendable {
     let effectiveAutoFixEnabled: Bool
     let effectiveMaxAutoFixTurns: Int
     let skippedBecauseClean: Bool
+    var evidence: Set<HarnessProof> = []
 
     func shouldAutoFix(attempt: Int, previousSignature: String?) -> Bool {
-        status == .failed && effectiveAutoFixEnabled
+        status == .failed && effectiveAutoFixEnabled && exitCode == 1 && failureSignature != nil
             && attempt < min(effectiveMaxAutoFixTurns, MainTabGateEngine.maxAutoFixCeiling)
             && (failureSignature == nil || failureSignature != previousSignature)
     }
@@ -224,7 +225,7 @@ enum MainTabGateEngine {
             )
         }
 
-        if !forceRun, let baseline, !didMutateFiles(baseline: baseline, activities: activities) {
+        if !forceRun, let baseline, !baseline.isAutoFixTurn, !didMutateFiles(baseline: baseline, activities: activities) {
             return MainTabGateExecutionResult(
                 status: .idle, gateID: nil, gateLabel: inspected.label,
                 summary: "No files mutated during turn; post-turn gate skipped.",
@@ -275,7 +276,9 @@ enum MainTabGateEngine {
                     clampedMaxFix: clampedMaxFix,
                     logDirOverride: logDirOverride
                 ) {
-                    return tiered
+                    guard tiered.status == .passed else { return tiered }
+                    return try withAcceptance(tiered, root: root, baseCommit: baseCommit, gate: gate,
+                                              tabID: tabID, sandboxMode: effectiveSandboxMode, started: started)
                 }
             }
 
@@ -305,7 +308,7 @@ enum MainTabGateEngine {
             )
 
             if exitCode == 0 {
-                return MainTabGateExecutionResult(
+                let passed = MainTabGateExecutionResult(
                     status: .passed,
                     gateID: gate.gateID,
                     gateLabel: gate.label,
@@ -319,13 +322,11 @@ enum MainTabGateEngine {
                     effectiveMaxAutoFixTurns: clampedMaxFix,
                     skippedBecauseClean: false
                 )
+                return try withAcceptance(passed, root: root, baseCommit: baseCommit, gate: gate,
+                                          tabID: tabID, sandboxMode: effectiveSandboxMode, started: started)
             }
 
-            let sig = failureSignature(
-                gateID: gate.gateID,
-                workdir: root,
-                exitCode: exitCode
-            )
+            let sig = failureSignature(gateID: gate.gateID, diagnostic: rawText, exitCode: exitCode)
             return MainTabGateExecutionResult(
                 status: .failed,
                 gateID: gate.gateID,
@@ -357,6 +358,46 @@ enum MainTabGateEngine {
                 skippedBecauseClean: false
             )
         }
+    }
+
+    private static func withAcceptance(
+        _ primary: MainTabGateExecutionResult, root: String, baseCommit: String?, gate: ResolvedPreMergeGate,
+        tabID: UUID?, sandboxMode: WorkspaceSandboxMode, started: Date
+    ) throws -> MainTabGateExecutionResult {
+        guard let script = try PreMergeGateLoader.acceptanceScript(in: root, baseCommit: baseCommit) else {
+            return primary
+        }
+        let remaining = gate.timeout - Date().timeIntervalSince(started)
+        guard remaining > 0 else { throw CantripHomeError(408, "No time remaining for the acceptance probe.") }
+        let probe = try runGateCommand(
+            executable: script, arguments: [], workdir: root,
+            environment: PreMergeGateLoader.commandEnvironment(gateID: gate.gateID, baseCommit: baseCommit),
+            timeout: remaining, tabID: tabID, sandboxMode: sandboxMode
+        )
+        guard !probe.timedOut, probe.status == 0 || probe.status == 1 else {
+            throw CantripHomeError(500, "Acceptance probe unavailable or timed out. Check the verification environment.")
+        }
+        let report = try HarnessProbeReport.parse(probe.output)
+        let elapsed = elapsedMS(since: started)
+        if probe.status == 1 {
+            guard let failed = report.failed else { throw CantripHomeError(400, "Probe failed without an actionable check.") }
+            let reason = "Public \(failed.rawValue) probe failed. Run the configured acceptance script and correct that behavior."
+            return MainTabGateExecutionResult(
+                status: .failed, gateID: gate.gateID, gateLabel: gate.label, summary: reason,
+                compactedOutput: reason, rawLogPath: nil, exitCode: 1, durationMS: elapsed,
+                failureSignature: failureSignature(gateID: gate.gateID, diagnostic: reason, exitCode: 1),
+                effectiveAutoFixEnabled: primary.effectiveAutoFixEnabled,
+                effectiveMaxAutoFixTurns: primary.effectiveMaxAutoFixTurns, skippedBecauseClean: false
+            )
+        }
+        let evidence = try report.validatedEvidence()
+        return MainTabGateExecutionResult(
+            status: .passed, gateID: gate.gateID, gateLabel: gate.label,
+            summary: primary.summary + " · Acceptance probe passed", compactedOutput: primary.compactedOutput,
+            rawLogPath: primary.rawLogPath, exitCode: 0, durationMS: elapsed, failureSignature: nil,
+            effectiveAutoFixEnabled: primary.effectiveAutoFixEnabled,
+            effectiveMaxAutoFixTurns: primary.effectiveMaxAutoFixTurns, skippedBecauseClean: false, evidence: evidence
+        )
     }
 
     static func buildAutoFixPrompt(
@@ -438,7 +479,7 @@ enum MainTabGateEngine {
             return header
         }.joined(separator: "\n\n")
         let summary = "Tiered inner_loop failed (\(failedEntries.count) failing gate(s))"
-        let sig = failureSignature(gateID: "\(gate.gateID):inner", workdir: repoRoot, exitCode: 1)
+        let sig = failureSignature(gateID: "\(gate.gateID):inner", diagnostic: failureText, exitCode: 1)
         return MainTabGateExecutionResult(
             status: .failed,
             gateID: gate.gateID,
@@ -594,10 +635,10 @@ enum MainTabGateEngine {
         return map
     }
 
-    private static func failureSignature(gateID: String, workdir: String, exitCode: Int32) -> String {
-        let head = gitHeadSHA(in: workdir) ?? "nogit"
-        let fp = workingTreeFingerprint(in: workdir)
-        let raw = "\(gateID)|\(head)|\(fp)|\(exitCode)"
+    private static func failureSignature(gateID: String, diagnostic: String, exitCode: Int32) -> String {
+        let stable = String(diagnostic.suffix(4096))
+            .replacingOccurrences(of: #"\b\d+(\.\d+)?\s*(ms|seconds|s)\b"#, with: "<time>", options: .regularExpression)
+        let raw = "\(gateID)|\(exitCode)|\(stable)"
         return SHA256.hash(data: Data(raw.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
     }
 
@@ -626,6 +667,7 @@ final class MainTabGateRuntimeStore {
         var autoFixAttempt: Int = 0
         var maxAutoFixTurns: Int = 0
         var lastFailureSignature: String?
+        var required: Set<HarnessProof> = []
     }
 
     private var entries: [UUID: Entry] = [:]
@@ -721,10 +763,15 @@ extension ChatSession {
         let sessionID = self.id
         if !isAutoFix {
             MainTabGateRuntimeStore.shared.update(sessionID) { entry in
+                entry.required = turnProfiler?.required ?? []
                 entry.autoFixAttempt = 0
                 entry.lastFailureSignature = nil
                 if entry.status == .fixing { entry.status = .idle }
             }
+        }
+        guard mainTabGateSnapshot.enabled else {
+            MainTabGateRuntimeStore.shared.update(sessionID) { $0.baseline = nil }
+            return
         }
         let baseline = MainTabGateEngine.captureBaseline(workdir: workdir, isAutoFixTurn: isAutoFix)
         MainTabGateRuntimeStore.shared.update(sessionID) { entry in
@@ -747,7 +794,7 @@ extension ChatSession {
         let tabOverride = tabMetadata.postTurnGateEnabled
         let autoFixOverride = tabMetadata.postTurnGateAutoFix
         let sandboxMode = effectiveSandboxMode
-        let baseline = MainTabGateRuntimeStore.shared.entry(for: sessionID).baseline
+        guard let baseline = MainTabGateRuntimeStore.shared.entry(for: sessionID).baseline else { return false }
         let turnActivities = messages.last(where: { $0.role == .assistant })?.activities ?? []
 
         MainTabGateRuntimeStore.shared.update(sessionID) { entry in
@@ -770,6 +817,7 @@ extension ChatSession {
                 )
             }.value
             guard let self, self.streamGeneration == generation else { return }
+            self.turnProfiler?.gate(result)
             self.applyMainTabGateResult(result, allowAutoFixQueue: true)
             let ok = (result.status != .failed && result.status != .blocked)
             onFinish(ok)
@@ -827,7 +875,15 @@ extension ChatSession {
             entry.status = finalStatus
             entry.gateID = result.gateID
             entry.gateLabel = result.gateLabel
-            entry.summary = result.summary
+            if result.status == .passed, let profiler = turnProfiler, allowAutoFixQueue {
+                let missing = profiler.required.subtracting(result.evidence)
+                let complete = HarnessProof.outcome(required: profiler.required, observed: result.evidence,
+                                                    executed: true, failed: false, checked: true, edited: true)
+                entry.summary = result.summary + " · " + complete.label
+                    + (missing.isEmpty ? "" : " (missing: \(missing.map(\.rawValue).sorted().joined(separator: ", ")))")
+            } else {
+                entry.summary = result.summary
+            }
             entry.compactedOutput = result.compactedOutput
             entry.rawLogPath = result.rawLogPath
             entry.exitCode = result.exitCode

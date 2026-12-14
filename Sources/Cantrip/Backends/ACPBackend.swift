@@ -907,7 +907,10 @@ final class ACPBackend: Backend, CantripHomeGuardedBackend, CantripHomeProtocolC
             inputTokens: input,
             outputTokens: output,
             cachedInputTokens: cached,
-            modelCalls: 1
+            modelCalls: 1,
+            reportsInput: ["inputTokens", "input_tokens", "promptTokens"].contains { usage[$0] is NSNumber },
+            reportsOutput: ["outputTokens", "output_tokens", "completionTokens"].contains { usage[$0] is NSNumber },
+            reportsCached: ["cachedReadTokens", "cachedInputTokens", "cached_input_tokens"].contains { usage[$0] is NSNumber }
         )))
         if limit > 0 {
             emit(.context(BackendContextUsage(tokens: input + output, limit: limit)))

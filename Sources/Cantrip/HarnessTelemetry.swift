@@ -23,6 +23,7 @@ enum HarnessTelemetryEventKind: String, Codable, Sendable {
 /// Coarse tab category — never stores free-form tab titles or repository paths.
 enum HarnessTabKind: String, Codable, Sendable {
     case home
+    case background
     case project
     case child
     case specialist
@@ -81,6 +82,11 @@ struct HarnessTelemetryRecord: Codable, Equatable, Sendable {
     var gateKey: String?
     var gateTier: String?
     var gateStatus: String?
+    var runKey: String?
+    var profile: HarnessTurnProfile?
+    var backendCompleted: Bool?
+    var acceptance: HarnessAcceptance?
+    var deferred: Bool?
 }
 
 // MARK: - Aggregation Summary (Real Data Only — Optional When Absent)
@@ -199,6 +205,13 @@ struct HarnessTelemetrySummary: Codable, Equatable, Sendable {
     let byTier: [HarnessTierBreakdown]
     let byTab: [HarnessTabBreakdown]
     let byHook: [HarnessHookBreakdown]
+    var trends: [HarnessProfileTrend]?
+    var acceptanceCounts: [String: Int]?
+    var handoffAcceptanceCounts: [String: Int]?
+    var backendCompletionCount: Int?
+    var backendReportedCount: Int?
+    var profiledTurnCount: Int?
+    var recentTurns: [HarnessTelemetryRecord]?
 }
 
 // MARK: - Store
@@ -256,7 +269,7 @@ final class HarnessTelemetryStore: @unchecked Sendable {
         lock.withLock {
             let key = hmacKeyLocked()
             let mac = HMAC<SHA256>.authenticationCode(for: Data(raw.utf8), using: key)
-            let hex = mac.prefix(4).map { String(format: "%02x", $0) }.joined()
+            let hex = mac.prefix(prefix == "run" ? 12 : 4).map { String(format: "%02x", $0) }.joined()
             return "\(prefix)-\(hex)"
         }
     }
@@ -361,16 +374,21 @@ final class HarnessTelemetryStore: @unchecked Sendable {
         outputTokens: Int?,
         costUSD: Double?,
         wallClockMS: Int,
-        toolCallCount: Int,
+        toolCallCount: Int?,
         fallbackCount: Int,
         sandboxMode: WorkspaceSandboxMode,
         sandboxViolationCount: Int,
         succeeded: Bool,
+        runID: UUID? = nil,
+        profile: HarnessTurnProfile? = nil,
+        backendCompleted: Bool? = nil,
+        acceptance: HarnessAcceptance? = nil,
+        deferred: Bool? = nil,
         timestamp: Date = Date()
     ) {
         let safeModel = sanitizeModel(model)
         let rec = HarnessTelemetryRecord(
-            schemaVersion: 1,
+            schemaVersion: profile == nil ? 1 : 2,
             kind: .turn,
             timestamp: timestamp,
             tabKey: anonymizedID(tabID.uuidString, prefix: "tab"),
@@ -385,11 +403,13 @@ final class HarnessTelemetryStore: @unchecked Sendable {
             outputTokens: outputTokens,
             costUSD: sanitizeCostUSD(costUSD),
             wallClockMS: max(0, wallClockMS),
-            toolCallCount: max(0, toolCallCount),
+            toolCallCount: toolCallCount.map { max(0, $0) },
             fallbackCount: max(0, fallbackCount),
             sandboxMode: sandboxMode.rawValue,
             sandboxViolationCount: max(0, sandboxViolationCount),
-            succeeded: succeeded
+            succeeded: succeeded,
+            runKey: runID.map { anonymizedID($0.uuidString, prefix: "run") },
+            profile: profile, backendCompleted: backendCompleted, acceptance: acceptance, deferred: deferred
         )
         append(rec)
     }
@@ -397,24 +417,26 @@ final class HarnessTelemetryStore: @unchecked Sendable {
     func recordHandoff(
         tabID: UUID,
         handoffID: UUID,
-        turnsToDone: Int,
+        turnsToDone: Int?,
         wallClockMS: Int,
         doneWhenChecked: Bool,
         doneWhenFirstPass: Bool?,
         doneWhenAttempts: Int,
+        acceptance: HarnessAcceptance? = nil,
+        deferred: Bool? = nil,
         timestamp: Date = Date()
     ) {
         let rec = HarnessTelemetryRecord(
-            schemaVersion: 1,
+            schemaVersion: acceptance == nil ? 1 : 2,
             kind: .handoff,
             timestamp: timestamp,
             tabKey: anonymizedID(tabID.uuidString, prefix: "tab"),
             wallClockMS: max(0, wallClockMS),
             handoffKey: anonymizedID(handoffID.uuidString, prefix: "handoff"),
-            turnsToDone: max(1, turnsToDone),
+            turnsToDone: turnsToDone,
             doneWhenChecked: doneWhenChecked,
             doneWhenFirstPass: doneWhenFirstPass,
-            doneWhenAttempts: max(0, doneWhenAttempts)
+            doneWhenAttempts: max(0, doneWhenAttempts), acceptance: acceptance, deferred: deferred
         )
         append(rec)
     }
@@ -446,18 +468,24 @@ final class HarnessTelemetryStore: @unchecked Sendable {
         specialistKind: String,
         durationMS: Int,
         succeeded: Bool,
+        profiler: HarnessTurnProfiler? = nil,
         timestamp: Date = Date()
     ) {
         let allowedKinds: Set<String> = ["specialist", "tab-ask", "review", "security", "qa", "design"]
         let safeKind = allowedKinds.contains(specialistKind.lowercased()) ? specialistKind.lowercased() : "specialist"
+        let snapshot = profiler?.finish(success: succeeded, at: timestamp)
         let rec = HarnessTelemetryRecord(
-            schemaVersion: 1,
+            schemaVersion: profiler == nil ? 1 : 2,
             kind: .consult,
             timestamp: timestamp,
             tabKey: anonymizedID(tabID.uuidString, prefix: "tab"),
+            tabKind: safeKind == "tab-ask" ? .child : .specialist,
+            inputTokens: profiler?.input, cachedTokens: profiler?.cached, outputTokens: profiler?.output,
             wallClockMS: max(0, durationMS),
+            toolCallCount: profiler?.toolCount,
             succeeded: succeeded,
-            specialistKind: safeKind
+            specialistKind: safeKind, profile: snapshot?.0, backendCompleted: profiler?.backendCompleted,
+            acceptance: snapshot?.1
         )
         append(rec)
     }
@@ -606,8 +634,8 @@ final class HarnessTelemetryStore: @unchecked Sendable {
         let cutoff = now.addingTimeInterval(-Double(clampedDays) * 86_400)
         let records = loadRecords(since: cutoff)
 
-        let turns = records.filter { $0.kind == .turn }
-        let handoffs = records.filter { $0.kind == .handoff }
+        let turns = Self.latest(records, kind: .turn, key: \.runKey)
+        let handoffs = Self.latest(records, kind: .handoff, key: \.handoffKey)
         let hooks = records.filter { $0.kind == .hook }
         let consults = records.filter { $0.kind == .consult }
         let gates = records.filter { $0.kind == .gate }
@@ -827,12 +855,30 @@ final class HarnessTelemetryStore: @unchecked Sendable {
             byModel: byModel,
             byTier: byTier,
             byTab: byTab,
-            byHook: byHook
+            byHook: byHook,
+            trends: HarnessProfileTrend.aggregate(turns + consults),
+            acceptanceCounts: Dictionary(grouping: turns.compactMap(\.acceptance), by: \.rawValue).mapValues(\.count),
+            handoffAcceptanceCounts: Dictionary(grouping: handoffs.compactMap(\.acceptance), by: \.rawValue).mapValues(\.count),
+            backendCompletionCount: turns.filter { $0.backendCompleted == true }.count,
+            backendReportedCount: turns.filter { $0.backendCompleted != nil }.count,
+            profiledTurnCount: turns.filter { $0.profile != nil }.count,
+            recentTurns: Array((turns + consults.filter { $0.profile != nil }).sorted { $0.timestamp > $1.timestamp }.prefix(20))
         )
         lock.withLock {
             cachedSummary = (clampedDays, groupBy, now, result)
         }
         return result
+    }
+
+    // Interrupted runs and deferred handoffs append a replacement snapshot, never an extra trial.
+    static func latest(_ rows: [HarnessTelemetryRecord], kind: HarnessTelemetryEventKind,
+                       key: KeyPath<HarnessTelemetryRecord, String?>) -> [HarnessTelemetryRecord] {
+        var seen = Set<String>()
+        return rows.reversed().filter { row in
+            guard row.kind == kind else { return false }
+            guard let id = row[keyPath: key] else { return true }
+            return seen.insert(id).inserted
+        }.reversed()
     }
 
     private func costStats(for rows: [HarnessTelemetryRecord]) -> (total: Double?, perSolved: Double?) {

@@ -31,6 +31,7 @@ extension ChatSession {
         Log.write("input: \(request.snapshot.kind) from \(request.snapshot.source) in tab \(self.id.uuidString.prefix(8)) "
                   + "on \((runningBackendKind ?? effectiveBackendKind).rawValue): \(request.snapshot.title.prefix(120))")
         inputRequests[id] = request
+        turnProfiler?.inputWait(true)
         request.onResolved = { [weak self] in
             Task { @MainActor in self?.removeInput(id) }
         }
@@ -78,6 +79,7 @@ extension ChatSession {
         guard inputRequests.removeValue(forKey: id) != nil else { return }
         inputExpiryTasks.removeValue(forKey: id)?.cancel()
         pendingInputs.removeAll { $0.id == id }
+        if pendingInputs.isEmpty { turnProfiler?.inputWait(false) }
         if inputReplyID == id { inputReplyID = nil }
         if let existing = WatchSurfaceStore.shared.surface(id: WatchSurfaceBuilder.inputSurfaceID(for: id)),
            existing.status == "active" {

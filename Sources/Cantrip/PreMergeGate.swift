@@ -23,6 +23,8 @@ struct RepoPreMergeGateConfig: Codable, Equatable, Sendable {
     var runOnMainTab: Bool?
     /// Opt-in: when `.cantrip/gates.json` is hash-pinned and trusted, execute `TieredGates` `.inner` loop on main tabs.
     var useTieredInnerLoop: Bool?
+    /// Optional committed, independent post-turn acceptance probe (not a model command).
+    var acceptanceScript: String?
 
     static let minimumTimeoutSeconds = 5
     static let maximumTimeoutSeconds = 300
@@ -264,6 +266,25 @@ enum PreMergeGateLoader {
             }
         }
         return arguments
+    }
+
+    static func acceptanceScript(in root: String, baseCommit: String?) throws -> String? {
+        let path = (root as NSString).appendingPathComponent(configRelativePath)
+        guard FileManager.default.fileExists(atPath: path) else { return nil }
+        let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+        guard isContained(url.path, within: root), let bytes = HarnessTelemetryStore.safeReadRegularFile(at: url),
+              bytes.count <= maximumConfigBytes else { throw CantripHomeError(403, "Invalid acceptance configuration.") }
+        let config = try JSONDecoder().decode(RepoPreMergeGateConfig.self, from: bytes)
+        guard let raw = config.acceptanceScript else { return nil }
+        guard let baseCommit, !baseCommit.isEmpty else { throw CantripHomeError(403, "Acceptance probes require a committed baseline.") }
+        try assertFileMatchesBaseCommit(relativePath: configRelativePath, worktreeRoot: root,
+                                        baseCommit: baseCommit, presentOnDisk: true)
+        let executable = try resolveRepoScript(raw, worktreeRoot: root)
+        let rel = String(executable.dropFirst(root.count + 1))
+        try assertFileMatchesBaseCommit(relativePath: rel, worktreeRoot: root,
+                                        baseCommit: baseCommit, presentOnDisk: true)
+        try enforcePolicy(executable: executable, arguments: [], workdir: root)
+        return executable
     }
 
     private static func enforcePolicy(executable: String, arguments: [String], workdir: String) throws {

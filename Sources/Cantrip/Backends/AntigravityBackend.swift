@@ -1392,7 +1392,10 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
                     costUSD: 0,
                     inputTokens: deltaInput,
                     outputTokens: deltaOutput,
-                    cachedInputTokens: deltaCached
+                    cachedInputTokens: deltaCached,
+                    reportsInput: usage["input_tokens"] is Int,
+                    reportsOutput: usage["output_tokens"] is Int,
+                    reportsCached: usage["cache_read_tokens"] is Int
                 )))
                 callback(.context(BackendContextUsage(tokens: deltaInput)))
             }
