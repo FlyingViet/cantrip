@@ -1,5 +1,8 @@
 # Paired coding pilot (macOS)
 
+[Benchmark V2](v2/README.md) freezes this original harness alongside standalone
+Codex and the improved harness. The historical 120 attempts are not rescored.
+
 This is an **opt-in live** comparison, not part of `cantrip eval run --suite all`,
 `--suite coding`, CI, or the default test suite. The three history-based coding
 replays remain separate: they check out real source and must not be used as
