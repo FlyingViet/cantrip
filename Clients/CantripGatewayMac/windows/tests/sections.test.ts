@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { RemoteSessionSummary } from "../src/gateway/api/types";
 import { activeWaitSummary, isWaitingTab, tabRowDetail, tabState, waitingTabs } from "../src/gateway/state/format";
 import {
-  collapsedSections, LOOSE_ID, movedSections, normalizeSectionName, sectionDropPosition, sectionNameError, sectionOf, tabGroups,
+  collapsedSections, LOOSE_ID, movedSections, normalizeSectionName, partitionTabs, sectionDropPosition, sectionNameError, sectionOf, tabGroups,
   toggleCollapsed, visibleTabs,
 } from "../src/gateway/state/sections";
 
@@ -95,5 +95,17 @@ describe("tab sections", () => {
     expect(tabState(inputWithWait, "connected")).toBe("Needs input");
 
     expect(waitingTabs([waiting, legacyWaiting, streamingWithWait, inputWithWait, tab("idle")])).toBe(2);
+  });
+
+  it("partitions active/busy/pinned tabs above idle tabs with parent-child cohesion", () => {
+    const idle1 = tab("idle1");
+    const busy = tab("busy", { isStreaming: true });
+    const pinned = tab("pinned", { isLocked: true });
+    const open = tab("open");
+    const parent = tab("parent");
+    const child = tab("child", { parentID: "parent", isStreaming: true });
+    const res = partitionTabs([idle1, busy, pinned, open, parent, child], "open");
+    expect(res.active.map((t) => t.id)).toEqual(["busy", "pinned", "open", "parent", "child"]);
+    expect(res.idle.map((t) => t.id)).toEqual(["idle1"]);
   });
 });

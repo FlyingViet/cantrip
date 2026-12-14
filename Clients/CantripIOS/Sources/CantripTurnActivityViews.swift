@@ -71,7 +71,9 @@ struct CantripTurnActivityModel: Equatable {
     }
 
     var hasActivity: Bool {
-        !timeline.isEmpty || !(notesText ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !timeline.isEmpty
+            || (reasoningBytes ?? 0) > 0
+            || !(notesText ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var activeCount: Int {
@@ -741,6 +743,7 @@ struct CantripActivityInspectorSegmentView: View {
     @State private var loadingStepKeys: Set<String> = []
     @State private var queuedSteps: [(sessionID: String, messageID: String, id: String, key: String, bytes: Int)] = []
     @State private var readingEvent: CantripTurnActivityEvent? = nil
+    @State private var copiedReasoningEventID: String? = nil
     @State private var reasoningCoalescer = CantripReasoningRefreshCoalescer()
     @State private var stepBatchTask: Task<Void, Never>? = nil
 
@@ -858,6 +861,16 @@ struct CantripActivityInspectorSegmentView: View {
                 scheduleFullDetailsLoad(for: model)
             }
         }
+        .onChange(of: activeModel?.reasoningBytes) { _, _ in
+            if showFullDetails, let model = activeModel {
+                scheduleFullDetailsLoad(for: model)
+            }
+        }
+        .onChange(of: activeModel?.isStreaming) { _, _ in
+            if showFullDetails, let model = activeModel {
+                scheduleFullDetailsLoad(for: model)
+            }
+        }
         .onChange(of: showFullDetails) { _, full in
             if full, let model = activeModel {
                 scheduleFullDetailsLoad(for: model)
@@ -883,7 +896,7 @@ struct CantripActivityInspectorSegmentView: View {
             Label("No turn activity yet", systemImage: "clock.arrow.circlepath")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.secondary)
-            Text("Tap any turn’s Activity strip to inspect its chronological timeline, build logs, and specialist consultations here.")
+            Text("Tap any turn’s Activity or Reasoning strip to inspect its chronological reasoning, tool steps, diffs, subagents, build logs, and consultations here.")
                 .font(.caption)
                 .foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -895,43 +908,44 @@ struct CantripActivityInspectorSegmentView: View {
     }
 
     private func turnHeader(model: CantripTurnActivityModel, index: Int, total: Int) -> some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(model.turnTitle)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.primary)
+        let titleBlock = VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Text(model.turnTitle)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                if let ts = CantripActivityTimeFormat.clock(model.createdAt) {
+                    Text(ts)
+                        .font(.system(size: 12))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
-                    if let ts = CantripActivityTimeFormat.clock(model.createdAt) {
-                        Text(ts)
-                            .font(.system(size: 12))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                }
-                HStack(spacing: 6) {
-                    if model.isRunning {
-                        Text("Working")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .foregroundStyle(semanticAmber)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(semanticAmber.opacity(0.14), in: Capsule())
-                    }
-                    if total > 1 {
-                        Text("Turn \(index + 1) of \(total)")
-                            .font(.system(size: 11))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
+                        .fixedSize(horizontal: true, vertical: false)
                 }
             }
-            Spacer(minLength: 4)
+            HStack(spacing: 6) {
+                if model.isRunning {
+                    Text("Working")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundStyle(semanticAmber)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(semanticAmber.opacity(0.14), in: Capsule())
+                }
+                if total > 1 {
+                    Text("Turn \(index + 1) of \(total)")
+                        .font(.system(size: 11))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+            }
+        }
+        let controlsBlock = HStack(spacing: 4) {
             Button {
                 withAnimation(.easeOut(duration: 0.16)) {
                     showFullDetails.toggle()
@@ -942,6 +956,8 @@ struct CantripActivityInspectorSegmentView: View {
                 Text(showFullDetails ? "Compact" : "Full details")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(semanticLinkBlue)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(cardSurface, in: Capsule())
@@ -952,7 +968,7 @@ struct CantripActivityInspectorSegmentView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(showFullDetails ? "Switch to compact step summaries" : "Expand all full reasoning and step details")
             if total > 1 {
-                HStack(spacing: 4) {
+                HStack(spacing: 2) {
                     Button {
                         if index > 0 { selectedMessageID = activityTurns[index - 1].messageID }
                     } label: {
@@ -988,12 +1004,25 @@ struct CantripActivityInspectorSegmentView: View {
                             Text("Latest")
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(semanticLinkBlue)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .frame(minWidth: minTouchDimension, minHeight: minTouchDimension)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
                 }
+            }
+        }
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                titleBlock
+                Spacer(minLength: 4)
+                controlsBlock
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                titleBlock
+                controlsBlock
             }
         }
     }
@@ -1034,24 +1063,74 @@ struct CantripActivityInspectorSegmentView: View {
         }
     }
 
+    /// Continuous chronological timeline merging any lazy-fetched reasoning steps not yet present in `model.timeline`.
+    private func resolvedTimeline(for model: CantripTurnActivityModel) -> [CantripTurnActivityEvent] {
+        var events = model.timeline
+        if let loaded = loadedReasoningByMsg[model.messageID], !loaded.isEmpty {
+            var existingByID = Dictionary(events.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
+            var nextSeq = (events.map(\.sequence).max() ?? 0) + 1
+            for (idx, step) in loaded.enumerated() {
+                let num = step.number ?? (idx + 1)
+                let eid = "reasoning:\(num)"
+                if let pos = existingByID[eid] {
+                    if (events[pos].detail ?? "").isEmpty, !step.text.isEmpty {
+                        events[pos].detail = step.text
+                    }
+                } else {
+                    let ts = step.timestamp ?? model.createdAt ?? 0
+                    let synthesized = CantripTurnActivityEvent(
+                        id: eid,
+                        kind: "reasoning",
+                        title: step.title.isEmpty ? "Reasoning \(num)" : step.title,
+                        detail: step.text.isEmpty ? nil : step.text,
+                        state: model.isStreaming && idx == loaded.count - 1 ? "running" : "completed",
+                        startedAt: step.timestamp,
+                        finishedAt: step.timestamp,
+                        timelineAt: ts,
+                        sequence: nextSeq,
+                        stepNumber: num
+                    )
+                    nextSeq += 1
+                    existingByID[eid] = events.count
+                    events.append(synthesized)
+                }
+            }
+            events.sort { lhs, rhs in
+                if lhs.timelineAt != rhs.timelineAt { return lhs.timelineAt < rhs.timelineAt }
+                return lhs.sequence < rhs.sequence
+            }
+        }
+        return events
+    }
+
     private func filterCount(_ item: CantripActivityInspectorFilter, in model: CantripTurnActivityModel) -> Int {
+        let merged = resolvedTimeline(for: model)
         switch item {
-        case .timeline: return max(0, model.timeline.count - model.resolvedEarlierFailedBuilds.count)
+        case .timeline: return max(0, merged.count - model.resolvedEarlierFailedBuilds.count)
         case .builds: return model.buildEvents.count
         case .agents: return model.consultationEvents.count
-        case .steps: return model.stepEvents.count
+        case .steps: return merged.filter { $0.kind == "step" || $0.kind == "subagent" || $0.kind == "reasoning" || $0.kind == "note" }.count
         }
     }
 
     @ViewBuilder
     private func timelineList(model: CantripTurnActivityModel) -> some View {
         let hiddenResolvedIDs = Set(model.resolvedEarlierFailedBuilds.map(\.id))
-        let visibleEvents = model.timeline.filter { !hiddenResolvedIDs.contains($0.id) }
+        let visibleEvents = resolvedTimeline(for: model).filter { !hiddenResolvedIDs.contains($0.id) }
 
         if visibleEvents.isEmpty && (model.notesText ?? "").isEmpty {
-            Text("No activity entries recorded for this turn yet.")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
+            if loadingReasoningMsgID == model.messageID || (model.reasoningBytes ?? 0) > 0 {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Loading reasoning & activity…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Text("No activity entries recorded for this turn yet.")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(visibleEvents) { event in
@@ -1174,13 +1253,16 @@ struct CantripActivityInspectorSegmentView: View {
 
     @ViewBuilder
     private func stepsList(model: CantripTurnActivityModel) -> some View {
-        if model.stepEvents.isEmpty {
+        let steps = resolvedTimeline(for: model).filter {
+            $0.kind == "step" || $0.kind == "subagent" || $0.kind == "reasoning" || $0.kind == "note"
+        }
+        if steps.isEmpty {
             Text("No reasoning or tool steps recorded yet.")
                 .font(.caption)
                 .foregroundStyle(.tertiary)
         } else {
             VStack(alignment: .leading, spacing: 8) {
-                ForEach(model.stepEvents) { event in
+                ForEach(steps) { event in
                     eventCard(event, in: model)
                 }
             }
@@ -1300,8 +1382,21 @@ struct CantripActivityInspectorSegmentView: View {
                     .buttonStyle(.plain)
                 }
             } else if hasBody {
-                HStack {
+                HStack(spacing: 8) {
                     Spacer()
+                    if event.kind == "reasoning", let text = resolvedDetail, !text.isEmpty {
+                        Button {
+                            copyReasoningText(text, eventID: event.id)
+                        } label: {
+                            Text(copiedReasoningEventID == event.id ? "Copied" : "Copy")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 6)
+                                .frame(minWidth: minTouchDimension, minHeight: minTouchDimension)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
                     Button {
                         toggleEvent(event, in: model, needsReasoning: canLoadReasoning, needsStep: canLoadStep)
                     } label: {
@@ -1485,6 +1580,16 @@ struct CantripActivityInspectorSegmentView: View {
                 return false
             }
         }
+    }
+
+    private func copyReasoningText(_ text: String, eventID: String) {
+        #if canImport(UIKit)
+        UIPasteboard.general.string = text
+        #elseif canImport(AppKit)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        #endif
+        copiedReasoningEventID = eventID
     }
 
     private func detailText(for event: CantripTurnActivityEvent, in model: CantripTurnActivityModel) -> String? {

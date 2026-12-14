@@ -9,7 +9,7 @@ import { isWaitingTab, relativeShort, runningTasks, tabRowDetail, waitingTabs, w
 import { tabBackgroundLabel } from "./activity/activityLogic";
 import * as nav from "../state/nav";
 import * as remote from "../state/remote";
-import { collapsedSections, LOOSE_ID, sectionDropPosition, tabGroups, toggleCollapsed, visibleTabs, type TabGroup } from "../state/sections";
+import { collapsedSections, LOOSE_ID, partitionTabs, sectionDropPosition, tabGroups, toggleCollapsed, visibleTabs, type TabGroup } from "../state/sections";
 import { Icon, StatusIcon, symbolIcon } from "./icons";
 import { confirmDialog, MenuButton, openMenu, Spinner, toast, type MenuEntry } from "./kit";
 import { agentsSupported, homeSpaces, sharedRules, sidebarAgents } from "../state/agentsAndSpaces";
@@ -117,7 +117,7 @@ function QuickNavGrid(): JSX.Element {
   const openSpace = nav.openSpaceID.value;
   const atHome = openID === null && openAgent === null && openSpace === null && nav.logID.value === null;
   const spacesCount = homeSpaces.value.length;
-  const spacesActive = openSpace !== null || (nav.inspectorOpen.value && nav.inspectorSegment.value === "spaces" && openAgent === null);
+  const spacesActive = openSpace !== null || (atHome && nav.section.value === "spaces");
   const tiles: Array<{
     id: string;
     title: string;
@@ -145,16 +145,13 @@ function QuickNavGrid(): JSX.Element {
       id: "spaces", title: "Spaces", icon: "sparkles",
       active: spacesActive,
       badge: spacesCount > 0 ? String(spacesCount > 9 ? "9+" : spacesCount) : undefined,
-      shortcutHint: shortcut("Ctrl+]"),
-      onClick: () => {
-        nav.inspectorSegment.value = "spaces";
-        nav.inspectorOpen.value = true;
-      },
+      shortcutHint: shortcut("Ctrl+3"),
+      onClick: () => nav.showHome("spaces"),
     },
     {
       id: "artifacts", title: "Artifacts", icon: "square.grid.2x2",
       active: atHome && nav.section.value === "artifacts",
-      shortcutHint: shortcut("Ctrl+3"),
+      shortcutHint: shortcut("Ctrl+4"),
       onClick: () => nav.showHome("artifacts"),
     },
   ];
@@ -321,10 +318,48 @@ function SidebarList(): JSX.Element {
   const [overSection, setOverSection] = useState<string | null>(null);
   /** A section header being dragged onto another to reorder. */
   const [sectionDrag, setSectionDrag] = useState<string | null>(null);
+  /** Per-group Idle disclosures start auto-collapsed so Active/Busy/Pinned tabs stay at the top. */
+  const [expandedIdleGroups, setExpandedIdleGroups] = useState<Set<string>>(() => new Set());
   const listRef = useRef<HTMLDivElement>(null);
   const groups = searchQuery ? null : tabGroups(tabs, remote.tabSections.value);
   void collapseRevision.value;
   const collapsed = collapsedSections(localStorage, collapseScope());
+
+  const toggleIdleGroup = (key: string) => {
+    setExpandedIdleGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const renderPartitionedTabs = (items: RemoteSessionSummary[], groupKey: string): JSX.Element[] => {
+    if (searchQuery) return items.map((session) => tabRow(session));
+    const { active, idle } = partitionTabs(items, openID);
+    const idleOpen = expandedIdleGroups.has(groupKey);
+    const rows: JSX.Element[] = active.map((session) => tabRow(session));
+    if (idle.length > 0) {
+      rows.push(
+        <button
+          key={`idle-toggle-${groupKey}`}
+          type="button"
+          class="sidebar-idle-toggle"
+          aria-expanded={idleOpen}
+          data-id={groupKey === "flat" ? "sidebar.idleHeader" : `sidebar.idle.${groupKey}`}
+          onClick={() => toggleIdleGroup(groupKey)}
+        >
+          <Icon name="chevron.right" size={12} class={idleOpen ? "rotated" : ""} />
+          <span>Idle</span>
+          <span class="count-muted">({idle.length})</span>
+        </button>,
+      );
+      if (idleOpen) {
+        rows.push(...idle.map((session) => tabRow(session)));
+      }
+    }
+    return rows;
+  };
 
   const onListKeyDown = (event: KeyboardEvent) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
@@ -408,11 +443,13 @@ function SidebarList(): JSX.Element {
               <Icon name="ellipsis" size={14} />
             </button>
           </div>,
-          ...visibleTabs(group, isCollapsed, openID).map((session) => tabRow(session)),
+          ...(isCollapsed
+            ? visibleTabs(group, true, openID).map((session) => tabRow(session))
+            : renderPartitionedTabs(group.sessions, group.id)),
         ];
       }) : <>
         <div class="sidebar-section" role="heading" aria-level={2}>
-          <span>Tabs · {tabs.length}</span>
+          <span>{searchQuery ? `Results · ${tabs.length}` : `Tabs · ${tabs.length}`}</span>
           <span class="grow" />
           {working > 0 ? <span class="working">{working} working</span> : null}
           {waiting > 0 ? <span class="waiting"><Icon name="hourglass" size={12} />{waiting} waiting</span> : null}
@@ -421,7 +458,7 @@ function SidebarList(): JSX.Element {
             <Icon name="plus" size={14} />
           </button>
         </div>
-        {tabs.map((session) => tabRow(session))}
+        {renderPartitionedTabs(tabs, "flat")}
       </>}
       {!tabs.length && remote.listed.value ? <div class="sidebar-empty">No tabs yet</div> : null}
       {remote.supportsTabSections.value ? (

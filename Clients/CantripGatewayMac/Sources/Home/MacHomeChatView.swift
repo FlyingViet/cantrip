@@ -208,9 +208,9 @@ struct MacHomeChatView: View {
                         onOpenReasoning: {
                             navigation.inspectedActivityMessageID = message?.id
                             if isTab, remote.selectedAgent != nil {
-                                navigation.agentInspectorSegment = .reasoning
+                                navigation.agentInspectorSegment = .activity
                             } else {
-                                navigation.inspectorSegment = .reasoning
+                                navigation.inspectorSegment = .activity
                             }
                             navigation.showingInspector = true
                         },
@@ -226,8 +226,8 @@ struct MacHomeChatView: View {
                                 || navigation.inspectorSegment == .activity)
                             && navigation.inspectedActivityMessageID == message?.id,
                         isReasoningInspected: navigation.showingInspector
-                            && ((isTab && remote.selectedAgent != nil && navigation.agentInspectorSegment == .reasoning)
-                                || navigation.inspectorSegment == .reasoning)
+                            && ((isTab && remote.selectedAgent != nil && navigation.agentInspectorSegment == .activity)
+                                || navigation.inspectorSegment == .activity)
                             && navigation.inspectedActivityMessageID == message?.id,
                         threadLine: message.flatMap { threadLines[$0.id] },
                         isLatestBrowserReply: message != nil && message?.id == latestBrowserReplyID,

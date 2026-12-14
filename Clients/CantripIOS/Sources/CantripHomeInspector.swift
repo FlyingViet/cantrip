@@ -1,20 +1,16 @@
 import SwiftUI
 
-/// Segments of the collapsible right Inspector pane (`Activity` | `Reasoning` | `Live` | `Spaces` | `Terminal`).
+/// Segments of the collapsible right Inspector pane (`Activity` | `Live` | `Terminal`).
 enum CantripInspectorSegment: String, CaseIterable, Identifiable {
     case activity
-    case reasoning
     case live
-    case spaces
     case terminal
 
     var id: String { rawValue }
     var title: String {
         switch self {
         case .activity: "Activity"
-        case .reasoning: "Reasoning"
         case .live: "Live"
-        case .spaces: "Spaces"
         case .terminal: "Terminal"
         }
     }
@@ -236,7 +232,7 @@ enum CantripInspectorState {
 
 // MARK: - Collapsible Right Inspector View
 
-/// Concept 2 collapsible right Inspector pane (`Live` | `Spaces` | `Terminal`), shared across
+/// Collapsible right Inspector pane (`Activity` | `Live` | `Terminal`), shared across
 /// macOS Home window, iPad, iPhone Duo unfolded, and standard iPhone sheet.
 struct CantripHomeInspectorView: View {
     @ObservedObject var remote: CantripRemoteModel
@@ -254,8 +250,8 @@ struct CantripHomeInspectorView: View {
     var showsCloseButton: Bool = false
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var showingNewSpaceSheet = false
-    @State private var spaceSearch = ""
 
     private var runningItems: [CantripInspectorRunningItem] {
         CantripInspectorState.runningItems(
@@ -290,15 +286,8 @@ struct CantripHomeInspectorView: View {
                         selectedMessageID: inspectedActivityMessageID,
                         onOpenTab: onOpenTab
                     )
-                case .reasoning:
-                    CantripReasoningInspectorSegmentView(
-                        remote: remote,
-                        selectedMessageID: inspectedActivityMessageID
-                    )
                 case .live:
                     liveBody
-                case .spaces:
-                    spacesBody
                 case .terminal:
                     CantripInspectorTerminalView(remote: remote, session: remote.selectedSession)
                 }
@@ -329,36 +318,78 @@ struct CantripHomeInspectorView: View {
 
     private var segmentBar: some View {
         HStack(spacing: 8) {
-            ViewThatFits(in: .horizontal) {
-                segmentPills(equalWidth: true)
-                ScrollViewReader { proxy in
-                    let hasLeadingOverflow = segment != CantripInspectorSegment.allCases.first
-                    let hasTrailingOverflow = segment != CantripInspectorSegment.allCases.last
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        segmentPills(equalWidth: false)
-                            .padding(.trailing, hasTrailingOverflow ? 16 : 0)
-                    }
-                    .mask(
-                        HStack(spacing: 0) {
-                            if hasLeadingOverflow {
-                                LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
-                                    .frame(width: 18)
-                            }
-                            Color.black
-                            if hasTrailingOverflow {
-                                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
-                                    .frame(width: 22)
+            if dynamicTypeSize.isAccessibilitySize {
+                Menu {
+                    ForEach(CantripInspectorSegment.allCases) { item in
+                        Button {
+                            segment = item
+                        } label: {
+                            if segment == item {
+                                Label(item.title, systemImage: "checkmark")
+                            } else {
+                                Text(item.title)
                             }
                         }
-                    )
-                    .onAppear { proxy.scrollTo(segment, anchor: .center) }
-                    .onChange(of: segment) { _, next in
-                        withAnimation(.easeOut(duration: 0.16)) { proxy.scrollTo(next, anchor: .center) }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        if segment == .activity, remote.selectedSession?.isStreaming == true {
+                            Circle()
+                                .fill(CantripHomeTheme.workingAmber)
+                                .frame(width: 7, height: 7)
+                        } else if segment == .terminal, remote.selectedSession?.terminalBusy == true {
+                            Circle()
+                                .fill(CantripHomeTheme.workingAmber)
+                                .frame(width: 7, height: 7)
+                        }
+                        Text(segment.title)
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .background(CantripHomeTheme.elevatedSurface(for: colorScheme), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Inspector section: \(segment.title)")
+                .accessibilityIdentifier("inspector.segment.picker")
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    segmentPills(equalWidth: true)
+                    ScrollViewReader { proxy in
+                        let hasLeadingOverflow = segment != CantripInspectorSegment.allCases.first
+                        let hasTrailingOverflow = segment != CantripInspectorSegment.allCases.last
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            segmentPills(equalWidth: false)
+                                .padding(.trailing, hasTrailingOverflow ? 16 : 0)
+                        }
+                        .mask(
+                            HStack(spacing: 0) {
+                                if hasLeadingOverflow {
+                                    LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
+                                        .frame(width: 18)
+                                }
+                                Color.black
+                                if hasTrailingOverflow {
+                                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                                        .frame(width: 22)
+                                }
+                            }
+                        )
+                        .onAppear { proxy.scrollTo(segment, anchor: .center) }
+                        .onChange(of: segment) { _, next in
+                            withAnimation(.easeOut(duration: 0.16)) { proxy.scrollTo(next, anchor: .center) }
+                        }
                     }
                 }
+                .padding(3)
+                .background(colorScheme == .dark ? Color.white.opacity(0.045) : Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             }
-            .padding(3)
-            .background(colorScheme == .dark ? Color.white.opacity(0.045) : Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
 
             if showsCloseButton {
                 Button(action: onClose) {
@@ -645,9 +676,7 @@ struct CantripHomeInspectorView: View {
             guard CantripSwipeTaps.allowsTap() else { return }
             #endif
             selectedSpaceID = space.id
-            withAnimation(.easeOut(duration: 0.14)) {
-                segment = .spaces
-            }
+            onOpenSpaceFullScreen(space.id)
         } label: {
             VStack(alignment: .leading, spacing: 6) {
                 Image(systemName: space.symbol)
@@ -749,156 +778,6 @@ struct CantripHomeInspectorView: View {
                     }
                 }
             }
-        }
-    }
-
-    // MARK: Spaces Segment
-
-    @ViewBuilder private var spacesBody: some View {
-        let openSpace = selectedSpaceID.flatMap { id in
-            remote.homeSpaces.first(where: { $0.id == id })
-        }
-        ZStack {
-            inspectorSpacesList
-                .allowsHitTesting(openSpace == nil)
-                .accessibilityHidden(openSpace != nil)
-
-            if let space = openSpace {
-                inspectorSpaceDetail(space)
-                    #if os(iOS)
-                    .cantripSpaceSwipeBack {
-                        var instant = Transaction(animation: nil)
-                        instant.disablesAnimations = true
-                        withTransaction(instant) {
-                            selectedSpaceID = nil
-                        }
-                    }
-                    #endif
-                    .zIndex(20)
-            }
-        }
-    }
-
-    private func inspectorSpaceDetail(_ space: CantripSpaceSummary) -> some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Button {
-                    selectedSpaceID = nil
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "chevron.left")
-                            .font(.caption.weight(.semibold))
-                        Text("Spaces")
-                            .font(.caption.weight(.medium))
-                    }
-                    .foregroundStyle(CantripHomeTheme.accentSky)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("inspector.space.back")
-
-                Spacer(minLength: 4)
-
-                HStack(spacing: 5) {
-                    Image(systemName: space.symbol)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color(cantripSpaceHex: space.accent) ?? CantripHomeTheme.accentSky)
-                    Text(space.name)
-                        .font(.caption.weight(.semibold))
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 4)
-
-                Button {
-                    onOpenSpaceFullScreen(space.id)
-                } label: {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 24, height: 24)
-                }
-                .buttonStyle(.plain)
-                .help("Open Space full width")
-                .accessibilityLabel("Open Space full width")
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Color.white.opacity(0.02))
-            Divider().overlay(CantripHomeTheme.hairline)
-
-            CantripSpaceRunnerScreen(
-                remote: remote,
-                spaceID: space.id,
-                initialSummary: space,
-                openChat: onOpenHomeChat,
-                sendToChat: onSendToHomeChat,
-                embeddedInInspector: true
-            )
-            .id(space.id)
-        }
-        .background(CantripHomeTheme.inspectorBackground)
-    }
-
-    private var inspectorSpacesList: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 8) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        TextField("Search Spaces", text: $spaceSearch)
-                            .textFieldStyle(.plain)
-                            .font(.callout)
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
-                    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-                    Button {
-                        showingNewSpaceSheet = true
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 28, height: 28)
-                            .background(CantripHomeTheme.accentBlue, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .help("New Space")
-                    .accessibilityLabel("New Space")
-                }
-
-                let filtered = filteredSpaces
-                if filtered.isEmpty {
-                    VStack(spacing: 8) {
-                        Image(systemName: "sparkles.rectangle.stack")
-                            .font(.title2)
-                            .foregroundStyle(.secondary)
-                        Text(remote.homeSpaces.isEmpty ? "No Spaces yet" : "No matching Spaces")
-                            .font(.callout.weight(.medium))
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 36)
-                } else {
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                        ForEach(filtered) { space in
-                            inspectorSpaceTile(space)
-                        }
-                    }
-                }
-            }
-            .padding(14)
-        }
-        .accessibilityIdentifier("inspector.spaces")
-    }
-
-    private var filteredSpaces: [CantripSpaceSummary] {
-        let q = spaceSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return remote.homeSpaces }
-        return remote.homeSpaces.filter {
-            $0.name.lowercased().contains(q) || ($0.subtitle?.lowercased().contains(q) ?? false)
         }
     }
 

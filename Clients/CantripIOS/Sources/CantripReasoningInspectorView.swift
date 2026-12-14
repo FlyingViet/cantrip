@@ -123,7 +123,7 @@ struct CantripReasoningTurnModel: Identifiable, Equatable {
 // MARK: - Subtle Inline Turn Reasoning Affordance
 
 /// Clean, low-noise inline pill shown on assistant turns that have model reasoning.
-/// Tapping opens Inspector -> Reasoning directly scrolled to that turn's full untruncated reasoning.
+/// Tapping opens Inspector -> Activity scrolled to that turn's chronological reasoning + tool trace.
 struct CantripTurnReasoningChip: View {
     let message: CantripRemoteMessage
     let streaming: Bool
@@ -231,7 +231,7 @@ struct CantripTurnReasoningChip: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Reasoning: \(summary)")
-        .accessibilityHint("Opens full reasoning details in the Inspector")
+        .accessibilityHint("Opens full reasoning and activity timeline in the Inspector")
         .accessibilityIdentifier("cantrip.reasoning.chip.\(message.id)")
     }
 

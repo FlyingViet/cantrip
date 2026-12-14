@@ -347,8 +347,8 @@ struct SettingsWorkspaceMemoryPage: View {
 
             SettingsAdvancedGroup(
                 destination: .workspace,
-                title: "Advanced workspace & storage",
-                subtitle: "Child-tab limits, build queue, simulator pool, and storage upkeep",
+                title: "Advanced",
+                subtitle: "Build Resources, child-tab limits, simulator pool, and storage upkeep",
                 sections: projected.advanced,
                 macName: remote.macName,
                 focus: focus,
@@ -419,16 +419,8 @@ struct SettingsToolsPage: View {
                     }
                     .disabled(!remote.isConfigured)
                     .accessibilityIdentifier("settings.skills")
-                    NavigationLink {
-                        SettingsHooksPage(remote: remote)
-                            .settingsBack(to: SettingsDestination.tools.title)
-                    } label: {
-                        Label("Cantrip Hooks", systemImage: "bolt.shield")
-                    }
-                    .disabled(!remote.isConfigured)
-                    .accessibilityIdentifier("settings.hooks")
                 } header: {
-                    Text("Extensions & Automation")
+                    Text("Extensions")
                 }
                 SettingsProjectedManifestSections(
                     destination: .tools,
@@ -442,13 +434,23 @@ struct SettingsToolsPage: View {
                 if let macTools { macTools }
                 SettingsAdvancedGroup(
                     destination: .tools,
-                    title: "Advanced tool settings",
-                    subtitle: "Code Mode sandboxed chaining and custom CLI executable paths",
+                    title: "Advanced",
+                    subtitle: "Cantrip Hooks, Code Mode sandboxed chaining, and custom CLI executable paths",
                     sections: projected.advanced,
                     macName: remote.macName,
                     focus: focus,
-                    pushAdvanced: $pushAdvanced
-                )
+                    pushAdvanced: $pushAdvanced,
+                    hasExtraContent: true
+                ) {
+                    NavigationLink {
+                        SettingsHooksPage(remote: remote)
+                            .settingsBack(to: SettingsDestination.tools.title)
+                    } label: {
+                        Label("Cantrip Hooks", systemImage: "bolt.shield")
+                    }
+                    .disabled(!remote.isConfigured)
+                    .accessibilityIdentifier("settings.hooks")
+                }
             }
         )
         .settingsProjectedNavigation(

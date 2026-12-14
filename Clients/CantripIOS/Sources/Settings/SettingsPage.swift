@@ -5,7 +5,7 @@ import SwiftUI
 /// `SettingsManifest.swift` (`macs`, `models`, `tools`, `home`, `memory`, `location`,
 /// `appearance`, `about`) so older/newer hosts and clients stay wire-compatible.
 enum SettingsDestination: String, CaseIterable, Identifiable, Hashable {
-    case general, models, workspace, tools, voice, devices, privacy
+    case devices, general, models, workspace, tools, voice, privacy
 
     // Semantic aliases retaining source compatibility with older deep-link references.
     static let macs: Self = .devices

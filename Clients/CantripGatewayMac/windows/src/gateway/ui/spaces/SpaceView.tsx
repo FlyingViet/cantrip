@@ -7,11 +7,14 @@ import {
   executeSpaceAction,
   homeSpaces,
   loadSpaceDetail,
+  refreshSpaces,
   removeSpace,
   saveSpaceState,
   spaceDetailErrors,
   spaceDetailLoading,
   spaceDetails,
+  spacesError,
+  spacesSupported,
   togglePinSpace,
   triggerRefreshSpace,
 } from "../../state/agentsAndSpaces";
@@ -394,6 +397,108 @@ export function SpaceFullView(props: { spaceID: string }): JSX.Element {
       ) : null}
 
       <SpaceFrame detail={detail} />
+    </div>
+  );
+}
+
+/** Main Home › Spaces section (keeps Spaces in its own primary tab instead of duplicating it in the Inspector). */
+export function SpacesHomeView(): JSX.Element {
+  const [query, setQuery] = useState("");
+  const spaces = homeSpaces.value;
+  const filtered = query.trim()
+    ? spaces.filter((s) => `${s.name} ${s.subtitle ?? ""}`.toLowerCase().includes(query.trim().toLowerCase()))
+    : spaces;
+  const activeSpace = filtered.find((s) => s.id === nav.inspectorSpaceID.value) ?? filtered[0] ?? null;
+  const activeID = activeSpace?.id ?? null;
+  const detail = activeID ? spaceDetails.value.get(activeID) : null;
+  const loadError = activeID ? spaceDetailErrors.value.get(activeID) ?? null : null;
+  const loading = activeID ? spaceDetailLoading.value.has(activeID) : false;
+
+  useEffect(() => {
+    if (activeID && !spaceDetails.peek().has(activeID) && !spaceDetailLoading.peek().has(activeID)) {
+      void loadSpaceDetail(activeID);
+    }
+  }, [activeID]);
+
+  return (
+    <div class="insp-spaces-wrap" data-id="home.spaces">
+      <div class="insp-spaces-top">
+        <div class="insp-search">
+          <Icon name="magnifyingglass" size={14} />
+          <input type="search" value={query} placeholder="Filter Spaces…" aria-label="Filter Spaces"
+            onInput={(e) => setQuery((e.target as HTMLInputElement).value)} />
+        </div>
+        <button type="button" class="btn small primary" title="Ask Home to build a new Space" aria-label="New Space"
+          onClick={() => nav.openChat("Build an interactive Cantrip Space for ")}>
+          <Icon name="plus" size={14} />
+        </button>
+      </div>
+
+      {filtered.length === 0 ? (
+        spaces.length === 0 && spacesError.value ? (
+          <div class="insp-space-error" role="alert" data-id="home.spaces.error">
+            <Icon name="exclamationmark.triangle" size={18} class="orange" />
+            <p class="insp-space-error-msg">{spacesError.value}</p>
+            <button type="button" class="btn small primary" data-id="home.spaces.retry" onClick={() => void refreshSpaces()}>
+              <Icon name="arrow.clockwise" size={12} />
+              <span>Retry</span>
+            </button>
+          </div>
+        ) : (
+          <div class="insp-empty padded">
+            {query.trim()
+              ? "No Spaces match your filter."
+              : spacesSupported.value
+                ? "No interactive Spaces yet. Click + to ask Home to build a dashboard, tracker, or tool."
+                : "This host doesn't expose Interactive Spaces yet."}
+          </div>
+        )
+      ) : (
+        <>
+          <div class="insp-space-pills">
+            {filtered.map((sp) => {
+              const accent = sanitizeAccentHex(sp.accent);
+              const selected = sp.id === activeID;
+              return (
+                <button key={sp.id} type="button" class={`insp-space-pill${selected ? " selected" : ""}`}
+                  style={selected ? { borderColor: accent } : undefined}
+                  onClick={() => {
+                    nav.inspectorSpaceID.value = sp.id;
+                    if (sp.id === activeID && !spaceDetailLoading.peek().has(sp.id)) void loadSpaceDetail(sp.id);
+                  }}>
+                  <Icon name={symbolIcon(sp.icon) ?? "sparkles"} size={12} />
+                  <span>{sp.name}</span>
+                </button>
+              );
+            })}
+          </div>
+          {activeID ? (
+            <div class="insp-space-preview">
+              <div class="insp-space-preview-bar">
+                <span class="insp-space-preview-title">{detail?.space.name ?? activeSpace?.name ?? "Loading…"}</span>
+                <button type="button" class="insp-link-btn" onClick={() => nav.openSpace(activeID)}>
+                  <Icon name="arrow.up.left.and.arrow.down.right" size={12} />
+                  <span>Expand</span>
+                </button>
+              </div>
+              {detail ? (
+                <SpaceFrame detail={detail} compact />
+              ) : loadError && !loading ? (
+                <div class="insp-space-error" role="alert" data-id="home.space.error">
+                  <Icon name="exclamationmark.triangle" size={18} class="orange" />
+                  <p class="insp-space-error-msg">{loadError}</p>
+                  <button type="button" class="btn small primary" data-id="home.space.retry" onClick={() => void loadSpaceDetail(activeID)}>
+                    <Icon name="arrow.clockwise" size={12} />
+                    <span>Retry</span>
+                  </button>
+                </div>
+              ) : (
+                <div class="insp-empty padded" data-id="home.space.loading">Loading Space…</div>
+              )}
+            </div>
+          ) : null}
+        </>
+      )}
     </div>
   );
 }

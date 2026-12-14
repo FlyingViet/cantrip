@@ -15,6 +15,7 @@ struct SettingsModelsPage: View {
     @State private var tiersError: String?
     @State private var tierBackend = ""
     @State private var showUnavailableBackends = false
+    @State private var pushAdvanced = false
     @State private var localFocusGuard = SettingsFocusGuard()
     @Environment(\.settingsFocusRouter) private var focusRouter
     @StateObject private var usage = CopilotUsageModel()
@@ -35,8 +36,13 @@ struct SettingsModelsPage: View {
         _backends = StateObject(wrappedValue: CantripBackendsStore(remote: remote))
     }
 
+    private var projectedModelsBucket: SettingsProjection.ProjectedDestination {
+        SettingsProjection.project(macSettings?.manifest)[.models]
+            ?? SettingsProjection.ProjectedDestination(destination: .models, primary: [], advanced: [])
+    }
+
     private var projectedModels: [SettingsProjection.ProjectedSection] {
-        SettingsProjection.project(macSettings?.manifest)[.models]?.primary ?? []
+        projectedModelsBucket.primary
     }
 
     private var partitionedBackends: (readyOrNeedsSignIn: [CantripBackendStatus], unavailable: [CantripBackendStatus]) {
@@ -128,32 +134,6 @@ struct SettingsModelsPage: View {
                 }
             }
 
-            // Manage generic Agent Client Protocol (stdio JSON-RPC 2.0) CLI profiles on the paired Mac.
-            // Gate on the Mac's SettingsManifest advertising the `acp` section so older Macs show an update hint.
-            let hostSupportsACP = macSettings?.manifest == nil
-                || (macSettings?.manifest?.pages.contains { page in
-                    page.id == "models" && page.sections.contains { $0.id == "acp" }
-                } ?? false)
-            Section {
-                if hostSupportsACP {
-                    NavigationLink {
-                        CantripACPProfilesView(remote: remote)
-                            .settingsBack(to: SettingsDestination.models.title)
-                    } label: {
-                        Label("ACP Agents", systemImage: "terminal")
-                    }
-                    .disabled(!remote.isConfigured)
-                    .accessibilityIdentifier("settings.acpProfiles")
-                } else {
-                    Label("ACP Agents — Update Cantrip on your Mac to manage ACP profiles.", systemImage: "arrow.down.circle")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .accessibilityIdentifier("settings.acpProfiles.updateMac")
-                }
-            } footer: {
-                Text("Configure OpenCode, Gemini CLI, Cursor ACP, Kiro, or any custom Agent Client Protocol stdio binary.")
-            }
-
             // "Add another backend…" retains every unavailable/not-installed backend with status & setup path.
             if !partitionedBackends.unavailable.isEmpty || !partitionedSections.unavailable.isEmpty {
                 unavailableBackendsSection
@@ -161,13 +141,48 @@ struct SettingsModelsPage: View {
 
             tiersSection
             CantripUsageFallbackSection(model: remote, fallback: $fallback)
+
+            // Low-frequency power controls: ACP Profiles (stdio JSON-RPC 2.0 CLI agents) tucked under Advanced.
+            let hostSupportsACP = macSettings?.manifest == nil
+                || (macSettings?.manifest?.pages.contains { page in
+                    page.id == "models" && page.sections.contains { $0.id == "acp" }
+                } ?? false)
+            SettingsAdvancedGroup(
+                destination: .models,
+                title: "Advanced",
+                subtitle: "ACP Profiles (OpenCode, Gemini CLI, Cursor ACP, Kiro, or custom stdio binaries)",
+                sections: projectedModelsBucket.advanced,
+                macName: remote.macName,
+                focus: focus,
+                pushAdvanced: $pushAdvanced,
+                hasExtraContent: true
+            ) {
+                if hostSupportsACP {
+                    NavigationLink {
+                        CantripACPProfilesView(remote: remote)
+                            .settingsBack(to: SettingsDestination.models.title)
+                    } label: {
+                        Label("ACP Profiles", systemImage: "terminal")
+                    }
+                    .disabled(!remote.isConfigured)
+                    .accessibilityIdentifier("settings.acpProfiles")
+                } else {
+                    Label("ACP Profiles — Update Cantrip on your Mac to manage ACP profiles.", systemImage: "arrow.down.circle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("settings.acpProfiles.updateMac")
+                }
+            }
         }
         .formStyle(.grouped)
         .settingsProjectedNavigation(
             destination: .models,
             sections: partitionedSections.primary,
+            advancedSections: projectedModelsBucket.advanced,
+            advancedTitle: "Advanced",
             macName: remote.macName,
-            focus: focus
+            focus: focus,
+            pushAdvanced: $pushAdvanced
         )
         #if os(iOS)
         .navigationDestination(isPresented: $showUnavailableBackends) {

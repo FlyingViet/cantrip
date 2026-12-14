@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// The app's one left menu, modelled on Gateway Mac's sidebar: Pip and Cantrip Home, Home's sections,
-/// Background jobs, every project tab, and the open chat's skills, with the connection at the bottom.
+/// Background jobs, and project tabs (Active/Busy/Pinned surfaced above auto-collapsed Idle tabs),
+/// with the connection at the bottom. Slash commands stay in the composer's `/` autocomplete list.
 /// It sits beside the chat on the unfolded iPhone Duo (or over it, upright), and is the tab drawer's
 /// panel (iPhone, folded Duo, unfolded Duo with the sidebar put away) and iPad's sidebar column.
 /// Header and footer stay put; everything between them scrolls inside it, so the keyboard shortens
@@ -14,13 +15,12 @@ struct CantripDuoSidebar: View {
     /// Home (rather than a project tab) is showing, on `homeSection`.
     let isHomeShown: Bool
     let homeSection: CantripHomeSection
-    /// The open tab's or Home chat's skills are listed (a chat is on screen).
-    let showsSkills: Bool
-    /// The composer's "/" token while it filters the skills; nil lists them grouped.
-    let slashToken: String?
-    /// The highlighted match while filtering (Return/Tab choose it).
-    let highlighted: Int?
-    let canOpenModelSettings: Bool
+    /// Retained for source compatibility with callers; Skills are no longer listed in the sidebar.
+    var showsSkills: Bool = false
+    /// Retained for source compatibility with callers; composer handles `/` autocomplete directly.
+    var slashToken: String? = nil
+    var highlighted: Int? = nil
+    var canOpenModelSettings: Bool = false
     let backgroundStatus: CantripDuoSidebarBackground?
     let isListening: Bool
     let isSpeaking: Bool
@@ -35,7 +35,7 @@ struct CantripDuoSidebar: View {
     let onClose: (String) -> Void
     let onOpenBackground: () -> Void
     let onCustomizeMascot: () -> Void
-    let onChoose: (BackendCommandMatch) -> Void
+    var onChoose: (BackendCommandMatch) -> Void = { _ in }
     var placement: CantripLeftMenuPlacement = .beside
     /// Over a dimmed chat (the drawer): VoiceOver starts at the header.
     var isModal = false
@@ -52,8 +52,8 @@ struct CantripDuoSidebar: View {
     @AppStorage(CantripMascotName.storageKey) private var mascotName = ""
     @AppStorage("cantrip.duoSidebar.tabsExpanded") private var tabsExpanded = true
     @ObservedObject private var collapse = CantripTabSectionCollapse.shared
-    @AppStorage("cantrip.duoSidebar.skillsExpanded") private var skillsExpanded = true
-    @State private var expandedGroups: Set<BackendSkillsSidebar.Group> = Self.initialExpandedGroups
+    /// Per-group Idle disclosures start auto-collapsed so Active/Busy/Pinned tabs stay at the top.
+    @State private var expandedIdleGroups: Set<String> = []
     @State private var query = ""
     @State private var isSearching = false
     @State private var showingAgentCreator = false
@@ -63,86 +63,65 @@ struct CantripDuoSidebar: View {
 
     static var width: CGFloat { 288 }
 
-    private static var initialExpandedGroups: Set<BackendSkillsSidebar.Group> {
-        var groups = Set(BackendSkillsSidebar.Group.allCases.filter { !$0.isCollapsedByDefault })
-        #if DEBUG
-        if CantripUITestFixtures.expandsUnavailableSkills { groups.insert(.unavailable) }
-        #endif
-        return groups
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             header
-            if isSearching { searchField }
-            ScrollViewReader { proxy in
-                ScrollView {
-                    // Not lazy: in a LazyVStack a moved highlight was never redrawn (iOS 27.1).
-                    VStack(alignment: .leading, spacing: 2) {
-                        if query.isEmpty {
-                            sections
-                            if model.supportsSpecialistAgents || !model.agents.isEmpty {
-                                CantripAgentsSectionView(
-                                    agents: model.agents.filter(\.showInCantrip),
-                                    agentSessions: model.agentSessions,
-                                    selectedAgentID: model.selectedAgentID,
-                                    defaultExpanded: false,
-                                    storageKey: "cantrip.ios.agents.expanded",
-                                    onSelectAgent: { id in
-                                        if let onSelectAgent {
-                                            onSelectAgent(id)
-                                        } else {
-                                            model.selectedAgentID = id
-                                            onSelectTab(id)
-                                        }
-                                    },
-                                    onEditAgent: onEditAgent,
-                                    onOpenRuleLibrary: {
-                                        if let onOpenRuleLibrary {
-                                            onOpenRuleLibrary()
-                                        } else {
-                                            showingRuleLibrary = true
-                                        }
-                                    },
-                                    onNewAgent: {
-                                        if let onNewAgent {
-                                            onNewAgent()
-                                        } else {
-                                            showingAgentCreator = true
-                                        }
-                                    }
-                                )
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 6)
-                            }
-                            tabs
-                            if showsSkills { skills }
-                        } else {
-                            searchResults
-                        }
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 12)
-                }
-                .contentMargins(.bottom, keyboardOverlap, for: .scrollContent)
-                .scrollDismissesKeyboard(.never)
-                .accessibilityIdentifier(id("list"))
-                .onChange(of: highlighted) { _, position in
-                    guard let id = filteredMatchID(at: position) else { return }
-                    withAnimation(nil) { proxy.scrollTo(id, anchor: .center) }
-                }
-                .onChange(of: slashToken != nil) { _, filtering in
-                    if filtering { withAnimation(nil) { proxy.scrollTo(Self.skillsAnchor, anchor: .top) } }
-                }
-                #if DEBUG
-                .task {
-                    // Screenshots of the "Can't run here" group.
-                    guard CantripUITestFixtures.expandsUnavailableSkills else { return }
-                    try? await Task.sleep(for: .seconds(4))
-                    proxy.scrollTo("duo.sidebar.skills.unavailable", anchor: .top)
-                }
-                #endif
+                .zIndex(2)
+            if isSearching {
+                searchField
+                    .zIndex(2)
             }
+            ScrollView {
+                // Not lazy: in a LazyVStack a moved highlight was never redrawn (iOS 27.1).
+                VStack(alignment: .leading, spacing: 2) {
+                    if query.isEmpty {
+                        sections
+                        if model.supportsSpecialistAgents || !model.agents.isEmpty {
+                            CantripAgentsSectionView(
+                                agents: model.agents.filter(\.showInCantrip),
+                                agentSessions: model.agentSessions,
+                                selectedAgentID: model.selectedAgentID,
+                                defaultExpanded: false,
+                                storageKey: "cantrip.ios.agents.expanded",
+                                onSelectAgent: { id in
+                                    if let onSelectAgent {
+                                        onSelectAgent(id)
+                                    } else {
+                                        model.selectedAgentID = id
+                                        onSelectTab(id)
+                                    }
+                                },
+                                onEditAgent: onEditAgent,
+                                onOpenRuleLibrary: {
+                                    if let onOpenRuleLibrary {
+                                        onOpenRuleLibrary()
+                                    } else {
+                                        showingRuleLibrary = true
+                                    }
+                                },
+                                onNewAgent: {
+                                    if let onNewAgent {
+                                        onNewAgent()
+                                    } else {
+                                        showingAgentCreator = true
+                                    }
+                                }
+                            )
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 6)
+                        }
+                        tabs
+                    } else {
+                        searchResults
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.bottom, 12)
+            }
+            .contentMargins(.bottom, keyboardOverlap, for: .scrollContent)
+            .scrollDismissesKeyboard(.never)
+            .clipped()
+            .accessibilityIdentifier(id("list"))
             footer
         }
         .frame(width: placement == .beside ? (dynamicTypeSize.isAccessibilitySize ? 340 : Self.width) : nil)
@@ -150,14 +129,9 @@ struct CantripDuoSidebar: View {
         .background(CantripHomeTheme.sidebarBackground, ignoresSafeAreaEdges: .all)
         .onAppear {
             headerFocused = isModal
-            Task { @MainActor in model.refreshSlashCommandsIfNeeded() }
         }
         .onChange(of: model.sessions.isEmpty) { _, empty in
             if empty { closeSearch() }
-        }
-        .onChange(of: model.slashCommandContext) { _, _ in model.refreshSlashCommandsIfNeeded() }
-        .onChange(of: filteredCountAnnouncement) { _, text in
-            if let text { BackendSlashAnnouncer.announce(text, polite: true) }
         }
         .sheet(isPresented: $showingAgentCreator) {
             CantripAgentCreatorView(
@@ -523,13 +497,18 @@ struct CantripDuoSidebar: View {
             Task { await model.perform(action) }
             return true
         }
-        ForEach(CantripTabGrouping.visible(group, collapsed: collapsed,
-                                           selectedID: isHomeShown ? nil : model.selectedSessionID)) { session in
-            tabRow(session)
+        let selectedID = isHomeShown ? nil : model.selectedSessionID
+        if collapsed {
+            ForEach(CantripTabGrouping.visible(group, collapsed: true, selectedID: selectedID)) { session in
+                tabRow(session)
+            }
+        } else {
+            partitionedTabRows(group.sessions, groupKey: group.id, selectedID: selectedID)
         }
     }
 
     @ViewBuilder private var flatTabs: some View {
+        let selectedID = isHomeShown ? nil : model.selectedSessionID
         sectionHeader(
             title: "Tabs · \(model.sessions.count)",
             spokenTitle: "Tabs, \(Self.tabCount(model.sessions.count))",
@@ -554,15 +533,65 @@ struct CantripDuoSidebar: View {
             }
         )
         if tabsExpanded {
-            ForEach(model.sessions) { session in
-                tabRow(session)
-            }
             if model.sessions.isEmpty {
                 Text(model.isConfigured ? "No tabs yet" : "Not connected")
                     .font(.subheadline)
                     .foregroundStyle(CantripHomeTheme.timestampText)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
+            } else {
+                partitionedTabRows(model.sessions, groupKey: "flat", selectedID: selectedID)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func partitionedTabRows(_ sessions: [CantripRemoteSession], groupKey: String, selectedID: String?) -> some View {
+        let partitioned = CantripTabActivityPartition.partition(sessions, selectedID: selectedID)
+        ForEach(partitioned.active) { session in
+            tabRow(session)
+        }
+        if !partitioned.idle.isEmpty {
+            let idleOpen = expandedIdleGroups.contains(groupKey)
+            Button {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    if idleOpen {
+                        expandedIdleGroups.remove(groupKey)
+                    } else {
+                        expandedIdleGroups.insert(groupKey)
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.bold))
+                        .rotationEffect(.degrees(idleOpen ? 90 : 0))
+                        .foregroundStyle(CantripHomeTheme.timestampText)
+                        .accessibilityHidden(true)
+                    Text("Idle")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(CantripHomeTheme.sectionHeaderText)
+                    Text("(\(partitioned.idle.count))")
+                        .font(.caption.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(CantripHomeTheme.timestampText)
+                    Spacer(minLength: 4)
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Idle tabs, \(partitioned.idle.count)")
+            .accessibilityValue(idleOpen ? "Expanded" : "Collapsed")
+            .accessibilityHint(idleOpen ? "Hides idle tabs" : "Shows idle tabs")
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier(id(groupKey == "flat" ? "idleHeader" : "idle.\(groupKey)"))
+
+            if idleOpen {
+                ForEach(partitioned.idle) { session in
+                    tabRow(session)
+                }
             }
         }
     }
@@ -641,143 +670,22 @@ struct CantripDuoSidebar: View {
         query.isEmpty && session.supportsTabReordering == true && model.sessions.count >= 2 && !model.isMutating
     }
 
-    /// The tabs as shown here: grouped by section, leaving out collapsed sections' idle tabs.
+    /// The tabs as shown here: active tabs plus any expanded Idle tabs.
     private var tabOrder: [CantripRemoteSession] {
+        let selectedID = isHomeShown ? nil : model.selectedSessionID
         guard let groups = CantripTabGrouping.groups(model.sessions, sections: model.tabSections) else {
-            return tabsExpanded ? model.sessions : []
+            guard tabsExpanded else { return [] }
+            let part = CantripTabActivityPartition.partition(model.sessions, selectedID: selectedID)
+            return expandedIdleGroups.contains("flat") ? part.active + part.idle : part.active
         }
         return groups.flatMap { group in
-            CantripTabGrouping.visible(group, collapsed: collapse.isCollapsed(group.id, scope: model.tabSectionScope),
-                                       selectedID: isHomeShown ? nil : model.selectedSessionID)
-        }
-    }
-
-    // MARK: Skills
-
-    private static let skillsAnchor = "duo.sidebar.skills"
-
-    private var skillsContent: BackendSkillsSidebar.Content? {
-        guard let context = model.slashCommandContext else { return nil }
-        return BackendSkillsSidebar.content(
-            response: slashCommands.response(for: context.key),
-            isLoading: slashCommands.isLoading(context.key),
-            token: slashToken, highlighted: highlighted
-        )
-    }
-
-    @ViewBuilder private var skills: some View {
-        if let content = skillsContent {
-            let expanded = BackendSkillsSidebar.isExpanded(stored: skillsExpanded, isFiltering: slashToken != nil)
-            sectionHeader(
-                title: "Skills",
-                detail: skillsDetail(content),
-                detailIsActive: false,
-                isExpanded: expanded,
-                identifier: id("skillsHeader"),
-                toggle: { skillsExpanded = !expanded },
-                accessory: { EmptyView() }
-            )
-            .id(Self.skillsAnchor)
-            if expanded { skillRows(content) }
-        }
-    }
-
-    @ViewBuilder private func skillRows(_ content: BackendSkillsSidebar.Content) -> some View {
-        switch content {
-        case .loading:
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text("Loading commands…").font(.subheadline).foregroundStyle(CantripHomeTheme.timestampText)
+            let isCollapsed = collapse.isCollapsed(group.id, scope: model.tabSectionScope)
+            if isCollapsed {
+                return CantripTabGrouping.visible(group, collapsed: true, selectedID: selectedID)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .accessibilityElement(children: .combine)
-        case .grouped(let groups, let status):
-            ForEach(groups) { section in
-                let open = expandedGroups.contains(section.group)
-                Button {
-                    if open { expandedGroups.remove(section.group) } else { expandedGroups.insert(section.group) }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "chevron.right")
-                            .font(.caption2.weight(.bold))
-                            .rotationEffect(.degrees(open ? 90 : 0))
-                            .accessibilityHidden(true)
-                        Text(section.group.title)
-                        Spacer(minLength: 4)
-                        Text("\(section.matches.count)")
-                    }
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(CantripHomeTheme.sectionHeaderText)
-                    .padding(.horizontal, 12)
-                    .padding(.top, 8)
-                    .padding(.bottom, 4)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(section.group.title), \(section.matches.count)")
-                .accessibilityValue(open ? "Expanded" : "Collapsed")
-                .accessibilityAddTraits(.isHeader)
-                .id("duo.sidebar.skills.\(section.group.rawValue)")
-                .accessibilityIdentifier(id("skills.\(section.group.rawValue)"))
-                if open {
-                    ForEach(section.matches) { match in
-                        skillRow(match, highlighted: false)
-                    }
-                }
-            }
-            statusRow(status)
-        case .filtered(let matches, let highlighted, let status):
-            if matches.isEmpty {
-                Text("No matching commands")
-                    .font(.subheadline)
-                    .foregroundStyle(CantripHomeTheme.timestampText)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-            }
-            ForEach(Array(matches.enumerated()), id: \.element.id) { position, match in
-                skillRow(match, highlighted: position == highlighted)
-            }
-            statusRow(status)
+            let part = CantripTabActivityPartition.partition(group.sessions, selectedID: selectedID)
+            return expandedIdleGroups.contains(group.id) ? part.active + part.idle : part.active
         }
-    }
-
-    private func skillRow(_ match: BackendCommandMatch, highlighted: Bool) -> some View {
-        BackendSlashSuggestionButton(match: match, isHighlighted: highlighted, style: .sidebar,
-                                     canOpenModelSettings: canOpenModelSettings, onChoose: onChoose)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .id("skill-\(match.id)")
-    }
-
-    @ViewBuilder private func statusRow(_ status: String?) -> some View {
-        if let status {
-            Text(status)
-                .font(.caption)
-                .foregroundStyle(CantripHomeTheme.timestampText)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .accessibilityIdentifier(id("skills.status"))
-        }
-    }
-
-    private func skillsDetail(_ content: BackendSkillsSidebar.Content) -> String? {
-        switch content {
-        case .loading: nil
-        case .grouped(let groups, _): "\(groups.reduce(0) { $0 + $1.matches.count })"
-        case .filtered(let matches, _, _): "/\(slashToken ?? "") · \(matches.count)"
-        }
-    }
-
-    private var filteredCountAnnouncement: String? {
-        guard case .filtered(let matches, _, _)? = skillsContent else { return nil }
-        return BackendSlashCommands.countAnnouncement(matches.count)
-    }
-
-    private func filteredMatchID(at position: Int?) -> String? {
-        guard let position, case .filtered(let matches, _, _)? = skillsContent,
-              matches.indices.contains(position) else { return nil }
-        return "skill-\(matches[position].id)"
     }
 
     // MARK: Pieces

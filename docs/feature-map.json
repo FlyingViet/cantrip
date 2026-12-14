@@ -154,7 +154,7 @@
         "Clients/CantripGatewayMac/windows/src/main/hooksBridge.ts",
         "Clients/CantripGatewayMac/windows/src/gateway/ui/sheets/HooksList.tsx"
       ],
-      "navigation": "Use `cantrip hooks list|test|trust|logs` CLI, open Launcher Settings > Cantrip hooks, Home Window / Cantrip Agent Settings > Tools & Integrations > Cantrip Hooks, Familiar Settings > Automation & Safety > Cantrip Hooks, or Windows Gateway Settings > Tools & Integrations.",
+      "navigation": "Use `cantrip hooks list|test|trust|logs` CLI, open Launcher Settings > Cantrip hooks, Home Window / Cantrip Agent Settings > Tools & Integrations > Advanced > Cantrip Hooks, Familiar Settings > Automation & Safety > Cantrip Hooks, or Windows Gateway Settings > Tools & Integrations > Advanced.",
       "driver": "shell-test",
       "spec": {
         "command": ["env", "CANTRIP_TAB_TEST_ONLY=hooks", "make", "test-session-tabs"]
@@ -1060,7 +1060,7 @@
         "Clients/CantripIOS/Sources/Settings/SettingsModelsPage.swift",
         "Clients/CantripIOS/Sources/CantripModelSettings.swift"
       ],
-      "navigation": "Open Settings › Models › ACP Agents on Mac Launcher, Cantrip Home Window, Cantrip Agent iOS, or Web Remote -> auto-detect presets (OpenCode, Gemini CLI, Cursor Agent, Kiro) or add/edit a custom ACP stdio profile, then select Backend = ACP and any profile in a tab's Model Settings with mid-chat backend switching.",
+      "navigation": "Open Settings › Models › Advanced › ACP Profiles on Mac Launcher, Cantrip Home Window, Cantrip Agent iOS, or Web Remote -> auto-detect presets (OpenCode, Gemini CLI, Cursor Agent, Kiro) or add/edit a custom ACP stdio profile, then select Backend = ACP and any profile in a tab's Model Settings with mid-chat backend switching.",
       "driver": "shell-test",
       "spec": {
         "command": ["make", "test-acp"]

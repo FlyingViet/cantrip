@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SettingsManifest } from "../src/gateway/api/types";
 import { settingsValues } from "../src/gateway/ui/settings/macSettingsLogic";
 import {
-  LAST_PAGE_LEGACY_KEY, LAST_PAGE_V2_KEY, migrateSettingsDestination, partitionWindowsBackends,
+  filterSettingsDestinations, LAST_PAGE_LEGACY_KEY, LAST_PAGE_V2_KEY, migrateSettingsDestination, partitionWindowsBackends,
   projectSettingsManifest, restoreSettingsDestination, saveSettingsDestination, searchSettings,
   SETTINGS_DESTINATIONS,
 } from "../src/gateway/ui/settings/settingsProjection";
@@ -43,6 +43,7 @@ const fullManifest: SettingsManifest = {
           ],
         },
         { id: "claude", title: "Claude Code", link: true, fields: [{ key: "claudeModel", type: "choice", label: "Model", value: "" }] },
+        { id: "acp", title: "ACP Agents", link: true, fields: [{ key: "acpDefaultProfileID", type: "choice", label: "Default ACP agent", value: "" }] },
         { id: "duplexVoice", title: "Full-Duplex Voice brain", fields: [{ key: "duplexVoiceEnabled", type: "toggle", label: "Full-Duplex Voice", value: false }] },
       ],
     },
@@ -85,10 +86,13 @@ const fullManifest: SettingsManifest = {
 };
 
 describe("7-page Windows settings projection, migration, and search", () => {
-  it("exposes 7 canonical destinations and migrates all 10 legacy lastPage IDs with dual-write", () => {
+  it("exposes 7 canonical destinations with Devices first and migrates all 10 legacy lastPage IDs with dual-write", () => {
     expect(SETTINGS_DESTINATIONS.map((d) => d.id)).toEqual([
-      "general", "models", "workspace", "tools", "voice", "devices", "privacy",
+      "devices", "general", "models", "workspace", "tools", "voice", "privacy",
     ]);
+    expect(filterSettingsDestinations("paired macs").map((d) => d.id)).toEqual(["devices"]);
+    expect(filterSettingsDestinations("privacy").map((d) => d.id)).toEqual(["privacy"]);
+    expect(filterSettingsDestinations("").length).toBe(7);
     const legacyPairs: Array<[string, string]> = [
       ["macs", "devices"], ["models", "models"], ["tools", "tools"], ["home", "workspace"],
       ["memory", "workspace"], ["voice", "voice"], ["location", "privacy"],
@@ -118,6 +122,8 @@ describe("7-page Windows settings projection, migration, and search", () => {
     expect(new Set(projectedKeys)).toEqual(new Set(wireKeys));
     expect(unfiltered.voice.primary.some((s) => s.wireSectionID === "duplexVoice")).toBe(true);
     expect(unfiltered.models.primary.some((s) => s.wireSectionID === "duplexVoice")).toBe(false);
+    expect(unfiltered.models.advanced.some((s) => s.wireSectionID === "acp")).toBe(true);
+    expect(unfiltered.workspace.advanced.some((s) => s.wireSectionID === "builds")).toBe(true);
     expect(unfiltered.privacy.primary.flatMap((s) => s.section.fields).some((f) => f.key === "allowActions")).toBe(true);
     expect(unfiltered.general.primary.flatMap((s) => s.section.fields).some((f) => f.key === "futureFlag")).toBe(true);
 
@@ -144,7 +150,10 @@ describe("7-page Windows settings projection, migration, and search", () => {
     expect(portHits[0]?.prerequisiteHint).toContain("Remote control");
 
     const nativeHits = searchSettings("seatbelt", fullManifest, values, "Studio Mac");
-    expect(nativeHits.some((h) => h.destination === "privacy")).toBe(true);
+    expect(nativeHits.some((h) => h.destination === "privacy" && h.isAdvanced)).toBe(true);
+    expect(searchSettings("hooks", fullManifest, values, "Studio Mac").some((h) => h.destination === "tools" && h.isAdvanced)).toBe(true);
+    expect(searchSettings("ACP Profiles", fullManifest, values, "Studio Mac").some((h) => h.destination === "models" && h.isAdvanced)).toBe(true);
+    expect(searchSettings("Build Resources", fullManifest, values, "Studio Mac").some((h) => h.destination === "workspace" && h.isAdvanced)).toBe(true);
 
     // Unavailable backend field search sets openUnavailableBackends=true and routes to Models › Add another backend.
     const unavailableHits = searchSettings("Claude Code", fullManifest, values, "Studio Mac", new Set(["claude"]));

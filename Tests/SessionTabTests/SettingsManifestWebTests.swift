@@ -22,6 +22,9 @@ extension SessionTabTests {
         function clearTimeout(){}
         function runTimers(ms){const due=timers.filter(timer=>timer.ms===ms);timers=timers.filter(timer=>timer.ms!==ms);for(const timer of due)timer.callback()}
         function api(path,options={}){if(path==="/api/v1/sandbox/status")return Promise.resolve({available:true,tabs:[{id:"t1",effectiveMode:"workspace-write",verified:true}]});
+          if(path==="/api/v1/copilot/usage")return Promise.resolve({copilot:{premiumRequests:{percentUsed:12}}});
+          if(path==="/api/v1/acp/profiles")return Promise.resolve({profiles:[],presets:[]});
+          if(path==="/api/v1/hooks")return Promise.resolve({revision:"h1",enabled:true,file:"~/.cantrip/hooks.json",hooks:[],trustedRepos:[],pendingRepoTrusts:[],logs:[]});
           calls.push({path,method:options.method||"GET",body:options.body?JSON.parse(options.body):null,token});
           const reply=replies.shift();if(!reply)return Promise.reject(new Error("No reply"));
           if(reply.status){const error=new Error(reply.error||`HTTP ${reply.status}`);error.status=reply.status;error.data=reply.data||{error:reply.error};return Promise.reject(error)}
@@ -80,8 +83,8 @@ extension SessionTabTests {
         context.evaluateScript(#"localStorage["cantrip.settings.lastPage"]="macs";replies.push(manifest("r1"));$("tabMacSettings").onclick();"#)
         check(#"calls.length===1&&calls[0].path==="/api/v1/settings"&&calls[0].method==="GET"&&$("macSettingsEditor").open"#,
               "Mac Settings loads the manifest when it opens")
-        check(#"macSettingsState.activeDest==="devices"&&SETTINGS_7_DESTINATIONS.length===7&&$("macSettingsTitle").textContent==="Mac Settings · Fixture Mac""#,
-              "Legacy macs migrates to Devices and exposes all 7 destinations")
+        check(#"macSettingsState.activeDest==="devices"&&SETTINGS_7_DESTINATIONS.length===7&&SETTINGS_7_DESTINATIONS[0].id==="devices"&&$("macSettingsTitle").textContent==="Mac Settings · Fixture Mac""#,
+              "Legacy macs migrates to Devices, Devices is first at the top, and all 7 destinations are exposed")
         check(#"""
         control("remoteControlEnabled").disabled&&text(row("remoteControlEnabled")).includes("Change this in Cantrip's Settings on the Mac.")
           &&control("remoteControlEnabled").attributes["aria-describedby"].includes("macSetting-remoteControlEnabled-reason")
@@ -95,10 +98,20 @@ extension SessionTabTests {
         check(#"control("duplexVoiceEnabled")!==undefined&&localStorage["cantrip.settings.lastPage.v2"]==="voice"&&localStorage["cantrip.settings.lastPage"]==="voice""#,
               "duplexVoice projects to Voice & Alerts and dual-writes v2 + legacy keys")
         context.evaluateScript(#"goDest("privacy");"#)
-        check(#"control("allowActions")!==undefined&&localStorage["cantrip.settings.lastPage.v2"]==="privacy"&&localStorage["cantrip.settings.lastPage"]==="location"&&text().includes("Verified Seatbelt Sandbox")"#,
-              "allowActions and Verified Seatbelt Sandbox render on Privacy & Safety and dual-write legacy location key")
+        check(#"control("allowActions")!==undefined&&localStorage["cantrip.settings.lastPage.v2"]==="privacy"&&localStorage["cantrip.settings.lastPage"]==="location"&&text().includes("Verified Seatbelt Sandbox")&&byID("macSetting-advanced-privacy")&&!byID("macSetting-advanced-privacy").open"#,
+              "allowActions renders on Privacy & Safety, Verified Seatbelt Sandbox is tucked under collapsed Advanced, and legacy location key is dual-written")
+        context.evaluateScript(#"goDest("models");"#)
+        check(#"byID("macSetting-advanced-models")&&!byID("macSetting-advanced-models").open&&text(byID("macSetting-advanced-models")).includes("ACP Agent Profiles")"#,
+              "ACP Agent Profiles sit under collapsed Advanced on Models")
+        context.evaluateScript(#"goDest("tools");"#)
+        check(#"byID("macSetting-advanced-tools")&&!byID("macSetting-advanced-tools").open&&text(byID("macSetting-advanced-tools")).includes("Cantrip Hooks")"#,
+              "Cantrip Hooks sit under collapsed Advanced on Tools & Integrations")
 
-        // Prerequisite-aware unified Search: finds hidden Parallel runs + native Seatbelt; never leaks private paths.
+        // Top-level destination + row search filters both categories and setting rows.
+        context.evaluateScript(#"""
+        const searchDest=byID("macSettingsSearch");searchDest.value="Devices";searchDest.oninput();
+        """#)
+        check(#"byID("macSetting-hit-dest-devices")!==undefined"#, "Search filters top-level Settings destinations")
         context.evaluateScript(#"""
         const searchBox=byID("macSettingsSearch");searchBox.value="Parallel runs";searchBox.oninput();
         """#)

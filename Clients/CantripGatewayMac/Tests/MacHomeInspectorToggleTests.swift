@@ -475,14 +475,15 @@ final class MacHomeInspectorToggleTests: XCTestCase {
             XCTAssertFalse(navigation.showingInspector, "Section \(section.rawValue) close")
         }
 
-        // 4. Open a Space inside the Inspector (WKWebView) and toggle Inspector closed/open repeatedly.
-        navigation.openInspector(.spaces, spaceID: "trip")
+        // 4. Open a Space in Home's Spaces tab with Inspector open on Activity and toggle Inspector closed/open repeatedly.
+        navigation.openSpace("trip")
+        navigation.openInspector(.activity)
         try await pumpRunLoop(window, ticks: 8)
         for cycle in 0..<4 {
             let expectedOpen = (cycle % 2 == 1)
             try clickToolbarButton(.inspector, in: window, eventNumber: &ev)
             try await pumpRunLoop(window, ticks: 6)
-            XCTAssertEqual(navigation.showingInspector, expectedOpen, "Inspector Space WKWebView cycle \(cycle)")
+            XCTAssertEqual(navigation.showingInspector, expectedOpen, "Space + Inspector toggle cycle \(cycle)")
         }
         navigation.showingInspector = false
         try await pumpRunLoop(window, ticks: 4)

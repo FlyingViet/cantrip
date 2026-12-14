@@ -203,22 +203,44 @@ extension SessionTabTests {
           return Promise.resolve({sessions:[],sections:tabSections,session:{id:"t-new"}})};
         const tab=(id,extra={})=>({id,title:id.toUpperCase(),supportsTabMetadata:true,supportsTabReordering:true,supportsTabSections:true,...extra});
         const items=[{id:"h",title:"Home",isCantripHome:true},tab("a"),tab("b",{sectionID:"s1"}),tab("c",{sectionID:"s1",isStreaming:true}),tab("d",{sectionID:"gone"})];
-        const keys=()=>Array.from(nav.children,node=>node.dataset.sessionId||"#"+node.dataset.sectionId).join();
+        const keys=()=>Array.from(nav.children,node=>node.dataset.sessionId||(node.dataset.idleGroupId?"~"+node.dataset.idleGroupId:"#"+node.dataset.sectionId)).join();
         try{
-          localStorage.removeItem("cantrip.collapsedSections");collapsedSections=new Set();sectionsSupported=true;
+          localStorage.removeItem("cantrip.collapsedSections");collapsedSections=new Set();expandedIdleGroups.clear();sectionsSupported=true;
           tabSections=[];selected="a";renderSessions(items);
-          check(keys()==="h,a,b,c,d"&&!nav.querySelector(".section-header"),"Without sections the list is unchanged");
+          if(sidebarLayout){
+            check(keys()==="h,a,c,~flat","Sidebar surfaces active/busy tabs above auto-collapsed Idle disclosure: "+keys());
+            nav.querySelector('[data-idle-group-id="flat"] .section-toggle').click();
+            check(keys()==="h,a,c,~flat,b,d","Expanding Idle reveals idle tabs: "+keys());
+            expandedIdleGroups.clear();
+          }else{
+            check(keys()==="h,a,b,c,d"&&!nav.querySelector(".section-header"),"Without sections the list is unchanged");
+          }
           tabSections=[{id:"s1",name:"Work"},{id:"s2",name:"Empty"}];renderSessions(items);
-          check(keys()==="h,#s1,b,c,#s2,#tabs,a,d","Home, then sections in order, then Tabs (with tabs of deleted sections) last: "+keys());
+          if(sidebarLayout){
+            check(keys()==="h,#s1,c,~s1,#s2,#tabs,a,~tabs","Sidebar sections surface active tabs above Idle disclosures: "+keys());
+          }else{
+            check(keys()==="h,#s1,b,c,#s2,#tabs,a,d","Home, then sections in order, then Tabs (with tabs of deleted sections) last: "+keys());
+          }
           const work=nav.querySelector('[data-section-id="s1"]'),buttonA=nav.querySelector('[data-session-id="a"]').children[0];
           check(work.querySelector(".section-name").textContent==="▾ Work"&&work.querySelector(".section-count").textContent==="2","Header shows name and count");
           work.children[0].click();
-          check(keys()==="h,#s1,c,#s2,#tabs,a,d","Collapsing hides idle tabs and keeps working ones: "+keys());
+          if(sidebarLayout){
+            check(keys()==="h,#s1,c,#s2,#tabs,a,~tabs","Collapsing section hides its Idle disclosure and keeps working tabs: "+keys());
+          }else{
+            check(keys()==="h,#s1,c,#s2,#tabs,a,d","Collapsing hides idle tabs and keeps working ones: "+keys());
+          }
           check(JSON.parse(localStorage.getItem("cantrip.collapsedSections")).includes("s1"),"Collapse is remembered on this device");
           check(work.children[0].getAttribute("aria-expanded")==="false"&&nav.querySelector('[data-session-id="a"]').children[0]===buttonA,"Header reports its state; other tabs stay mounted");
           renderSessions(items);check(nav.querySelector('[data-section-id="s1"]')===work,"Polling keeps headers mounted");
           selected="b";renderSessions(items);check(keys().includes("#s1,b,c"),"The open tab shows in a collapsed section");
-          selected="a";work.children[0].click();check(keys()==="h,#s1,b,c,#s2,#tabs,a,d","Expanding shows every tab");
+          selected="a";work.children[0].click();
+          if(sidebarLayout){
+            check(keys()==="h,#s1,c,~s1,#s2,#tabs,a,~tabs","Expanding section restores active tabs above Idle disclosure: "+keys());
+            nav.querySelector('[data-idle-group-id="s1"] .section-toggle').click();
+            check(keys()==="h,#s1,c,~s1,b,#s2,#tabs,a,~tabs","Expanding section Idle reveals idle tabs: "+keys());
+          }else{
+            check(keys()==="h,#s1,b,c,#s2,#tabs,a,d","Expanding shows every tab");
+          }
 
           const transfer=new DataTransfer();
           nav.querySelector('[data-session-id="a"]').dispatchEvent(new DragEvent("dragstart",{bubbles:true,cancelable:true,dataTransfer:transfer}));

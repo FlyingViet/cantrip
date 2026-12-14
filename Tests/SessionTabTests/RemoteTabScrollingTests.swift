@@ -89,9 +89,17 @@ extension SessionTabTests {
             webView.frame.size = NSSize(width: width, height: height)
             _ = try await webView.evaluateJavaScript("""
             (()=>{
+            expandedIdleGroups.clear();
             selected=null;renderSessions([]);selected=tabs[0].id;renderSessions(tabs);
-            check(nav.children.length===32,"No tab count limit");
             if(sidebarLayout){
+              // Active (selected tab-0 + locked/pinned tab-2) surface cleanly above an auto-collapsed Idle (30) disclosure.
+              check(nav.children.length===3,"Sidebar surfaces active/pinned tabs above collapsed Idle (30)");
+              const idleHeader=nav.children[2];
+              check(idleHeader.dataset.idleGroupId==="flat"&&idleHeader.children[0].getAttribute("aria-expanded")==="false","Idle disclosure starts collapsed");
+              check(idleHeader.textContent.includes("Idle")&&idleHeader.textContent.includes("(30)"),"Idle disclosure shows collapsed count");
+              // Expanding Idle reveals all 30 idle tabs so all 32 tabs remain scrollable.
+              idleHeader.children[0].click();
+              check(nav.children.length===33,"Expanding Idle reveals all 32 tabs plus the Idle header");
               check(nav.scrollHeight>nav.clientHeight&&nav.clientHeight>200,"Sidebar must scroll vertically within the window");
               check(nav.scrollWidth<=nav.clientWidth+1,"Sidebar titles wrap without horizontal overflow");
               const sidebar=$("sessionSidebar").getBoundingClientRect(),header=document.querySelector(".workspace").getBoundingClientRect();
@@ -104,6 +112,7 @@ extension SessionTabTests {
                 check(bounds.width>0&&bounds.left>=sidebar.left&&bounds.right<=sidebar.right,"Row actions stay inside the sidebar");
               }
             }else{
+              check(nav.children.length===32,"No tab count limit");
               check(nav.scrollWidth>nav.clientWidth&&nav.clientWidth>60,"Browser tab strip must overflow inside the window");
               check(nav.closest(".tools")&&$("sessionSidebar").classList.contains("hidden"),"Browser keeps the original top strip");
             }
@@ -112,7 +121,8 @@ extension SessionTabTests {
               const bounds=$(id).getBoundingClientRect();
               check(bounds.left>=0&&bounds.right<=innerWidth+1,`${id} must remain reachable`);
             }
-            check(nav.children[2].children[1].disabled,"Locked tabs cannot close");
+            const lockedRow=Array.from(nav.children).find(n=>n.dataset.sessionId==="tab-2");
+            check(lockedRow&&lockedRow.children[1].disabled,"Locked tabs cannot close");
             check(visible(nav.firstElementChild),"Initial selection must be visible");
             const horizontal=wheel({deltaX:80,deltaY:2});
             check(!horizontal.defaultPrevented,"Native horizontal trackpad scrolling stays native");
@@ -145,15 +155,18 @@ extension SessionTabTests {
             check(Math.abs(nav[offset]-savedOffset)<1,"Polling must not reset scrolling or snap to selection");
             check($("draft").value==="Keep my unsent draft","Polling preserves the draft");
             lastButton.click();renderSessions(tabs);
-            check(selected===tabs[31].id&&visible(nav.lastElementChild),"Last tab must be selectable");
+            const selectedRow=Array.from(nav.children).find(n=>n.dataset.sessionId===tabs[31].id);
+            check(selected===tabs[31].id&&selectedRow&&visible(selectedRow),"Last tab must be selectable");
             check(lastButton.getAttribute("aria-current")==="true","Selection is accessible");
             nav[offset]=0;renderSessions(tabs);
             check(nav[offset]===0,"Browsing away from the selected tab survives refresh");
             selected=tabs[20].id;renderSessions(tabs);
-            check(visible(nav.children[20]),"Changed selection must scroll into view");
+            const row20=Array.from(nav.children).find(n=>n.dataset.sessionId===tabs[20].id);
+            check(row20&&visible(row20),"Changed selection must scroll into view");
             window.added=[...tabs,{id:"created",title:"New remote tab",supportsTabMetadata:true}];
             selected="created";renderSessions(added);
-            check(visible(nav.lastElementChild),"Newly created selection must scroll into view");
+            const createdRow=Array.from(nav.children).find(n=>n.dataset.sessionId==="created");
+            check(createdRow&&visible(createdRow),"Newly created selection must scroll into view");
             window.renamed=added.map(tab=>({...tab,title:"Renamed remote project",isLocked:true}));
             renderSessions(renamed);
             check((nav.children[10].querySelector(".session-name")||nav.children[10].children[0]).textContent==="Renamed remote project","Existing titles update");

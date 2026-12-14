@@ -616,7 +616,7 @@ extension RemoteControlServer {
     function pair(show){$("pair").classList.toggle("hidden",!show);$("app").classList.toggle("hidden",show);if(show){revalidatedReads.clear();resetPersonalMascot();connection(false);if(timer){clearInterval(timer);timer=null}}}
     let refreshTask=null,refreshRequested=false,sessionItems=[],agentSessionMap=new Map(),draggedTabID=null,draggedSectionID=null,movingTab=false,tabOrderRevision=0,loadingHistory=false;
     // Sections come from the Mac; which ones are collapsed is this browser's choice.
-    const collapsedSectionsKey="cantrip.collapsedSections",looseSectionID="tabs";let tabSections=[],sectionsSupported=false,collapsedSections=new Set();
+    const collapsedSectionsKey="cantrip.collapsedSections",looseSectionID="tabs";let tabSections=[],sectionsSupported=false,collapsedSections=new Set(),expandedIdleGroups=new Set();
     try{collapsedSections=new Set(JSON.parse(localStorage.getItem(collapsedSectionsKey)||"[]"))}catch{}
     const tabDrafts=new Map(),tabMentionLists=new Map(),tabReplyTargets=new Map(),childConversations=new Map();
     function selectTab(id){if(selected)tabDrafts.set(selected,$("draft").value);selected=id;$("draft").value=tabDrafts.get(id)||"";renderPersonalMascot();if(typeof renderReplyBanner==="function")renderReplyBanner();if(typeof syncSlashCommands==="function")syncSlashCommands();if(typeof renderMentionChips==="function"){renderMentionChips();syncMentions()}}
@@ -837,11 +837,11 @@ extension RemoteControlServer {
     function renderSessions(items){const nav=$("sessions"),previousLeft=nav.scrollLeft,previousTop=nav.scrollTop,selectionChanged=nav.dataset.selected!==(selected||"");
       if(draggedTabID||draggedSectionID||movingTab)return;sessionItems=items;
       // Keep existing controls mounted so polling does not interrupt scrolling or keyboard focus.
-      const existing=new Map(),headers=new Map();for(const node of nav.children)(node.dataset.sessionId?existing:headers).set(node.dataset.sessionId||node.dataset.sectionId,node);
-      const order=sectionedOrder(items),wanted=new Set(order.map(entry=>entry.item?entry.item.id:"section:"+entry.group.id));
-      for(const node of Array.from(nav.children))if(!wanted.has(node.dataset.sessionId||"section:"+node.dataset.sectionId))node.remove();
-      for(const [index,entry] of order.entries()){if(entry.group){const header=headers.get(entry.group.id)||sectionHeader(entry.group.id);updateSectionHeader(header,entry.group);
-          if(nav.children[index]!==header)nav.insertBefore(header,nav.children[index]||null);continue}
+      const existing=new Map(),headers=new Map(),idleHeaders=new Map();for(const n of nav.children){if(n.dataset.sessionId)existing.set(n.dataset.sessionId,n);else if(n.dataset.idleGroupId)idleHeaders.set(n.dataset.idleGroupId,n);else if(n.dataset.sectionId)headers.set(n.dataset.sectionId,n)}
+      const order=sectionedOrder(items),wanted=new Set(order.map(e=>e.item?e.item.id:e.idleGroup?"idle:"+e.idleGroup.id:"section:"+e.group.id));
+      for(const n of Array.from(nav.children))if(!wanted.has(n.dataset.sessionId||(n.dataset.idleGroupId?"idle:"+n.dataset.idleGroupId:"section:"+n.dataset.sectionId)))n.remove();
+      for(const [index,entry] of order.entries()){if(entry.group){const header=headers.get(entry.group.id)||sectionHeader(entry.group.id);updateSectionHeader(header,entry.group);if(nav.children[index]!==header)nav.insertBefore(header,nav.children[index]||null);continue}
+        if(entry.idleGroup){const header=idleHeaders.get(entry.idleGroup.id)||idleGroupHeader(entry.idleGroup.id);updateIdleGroupHeader(header,entry.idleGroup);if(nav.children[index]!==header)nav.insertBefore(header,nav.children[index]||null);continue}
         const item=entry.item;let tab=existing.get(item.id);
         if(!tab){tab=document.createElement("span");tab.dataset.sessionId=item.id;
           const button=document.createElement("button");button.className="session-select";
@@ -880,16 +880,16 @@ extension RemoteControlServer {
       if(sidebarLayout||event.ctrlKey||event.shiftKey||Math.abs(event.deltaX)>=Math.abs(event.deltaY)||nav.scrollWidth<=nav.clientWidth)return;
       event.preventDefault();const unit=event.deltaMode===1?16:event.deltaMode===2?nav.clientWidth:1;nav.scrollLeft+=event.deltaY*unit
     },{passive:false});
-    // Home first, then each section in the Mac's order, then unfiled tabs under "Tabs". A collapsed
-    // section still shows the open tab and tabs that are working, waiting on a wait, or waiting for an answer.
-    function sectionedOrder(items){if(!tabSections.length)return items.map(item=>({item}));
-      const known=new Set(tabSections.map(section=>section.id)),groups=[],order=[];
-      const loose=items.filter(item=>!item.isCantripHome&&!known.has(item.sectionID));
+    // Home first, then each section in the Mac's order, then unfiled tabs under "Tabs". In sidebar layout,
+    // Active/Busy/Pinned tabs surface cleanly above auto-collapsed Idle (N) disclosures.
+    function sectionedOrder(items){if(!tabSections.length){if(!sidebarLayout)return items.map(item=>({item}));const order=[];for(const item of items)if(item.isCantripHome)order.push({item});pushSidebarPartitioned(order,items.filter(item=>!item.isCantripHome),"flat");return order}
+      const known=new Set(tabSections.map(section=>section.id)),groups=[],order=[],loose=items.filter(item=>!item.isCantripHome&&!known.has(item.sectionID));
       for(const item of items)if(item.isCantripHome)order.push({item});
       for(const section of tabSections)groups.push({id:section.id,name:section.name,items:items.filter(item=>item.sectionID===section.id)});
       if(loose.length)groups.push({id:looseSectionID,name:"Tabs",items:loose});
       for(const group of groups){order.push({group});const collapsed=collapsedSections.has(group.id);
-        for(const item of group.items)if(!collapsed||item.id===selected||item.isStreaming||item.pendingInputCount>0||isSessionWaiting(item))order.push({item})}
+        if(collapsed){for(const item of group.items)if(item.id===selected||item.isStreaming||item.pendingInputCount>0||isSessionWaiting(item))order.push({item})}
+        else if(sidebarLayout){pushSidebarPartitioned(order,group.items,group.id)}else{for(const item of group.items)order.push({item})}}
       return order}
     function sectionHeader(id){const header=document.createElement("div"),toggle=document.createElement("button"),name=document.createElement("span"),count=document.createElement("span"),menu=document.createElement("button");
       header.className="section-header";header.dataset.sectionId=id;toggle.type="button";toggle.className="section-toggle";name.className="section-name";count.className="section-count";toggle.append(name,count);

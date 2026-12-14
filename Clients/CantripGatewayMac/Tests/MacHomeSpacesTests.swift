@@ -325,11 +325,12 @@ final class MacHomeSpacesTests: XCTestCase {
         XCTAssertLessThan(secondStats.cpu / max(0.1, secondStats.wall), 0.75, "Re-opening another Space must not spin CPU")
     }
 
-    func testOpeningSpaceFromInspectorAndExpandingFullWidthWorks() async throws {
+    func testOpeningSpaceFromLiveInspectorOpensMainSpacesTabWithoutSpinningCPU() async throws {
         let (remote, env, defaults) = try await fixtureModel()
         let navigation = MacHomeNavigation()
         navigation.showingInspector = true
         navigation.inspectorSegment = .live
+        XCTAssertEqual(CantripInspectorSegment.allCases, [.activity, .live, .terminal])
         let window = makeHostedWindow(env: env, remote: remote, navigation: navigation, defaults: defaults)
         defer { window.close() }
 
@@ -338,19 +339,12 @@ final class MacHomeSpacesTests: XCTestCase {
         await remote.refreshHomeSpaces()
         _ = try await pumpAndMeasureCPU(window: window, ticks: 4)
 
-        // Entry point 2a: Open a Space from the Inspector (switching Live -> Spaces with selectedSpaceID)
-        navigation.openInspector(.spaces, spaceID: "trip")
-        let inspectorStats = try await pumpAndMeasureCPU(window: window, ticks: 15)
-        let inspectorWebView = findWebViews(in: window.contentView).first
-        XCTAssertNotNil(inspectorWebView, "Selecting a Space in the Inspector should mount WKWebView inline")
-        XCTAssertLessThan(inspectorStats.cpu / max(0.1, inspectorStats.wall), 0.75, "Opening a Space in the Inspector must not spin CPU")
-
-        // Entry point 2b: Expand full width (switches sidebar section to .spaces and sets launchedSpaceID)
+        // Launching a Space from Live Inspector's Pinned Spaces opens it in the main Spaces tab (no duplicate Spaces inspector tab).
         navigation.openSpace("trip")
         let expandStats = try await pumpAndMeasureCPU(window: window, ticks: 15)
 
         let webViewsAfterExpand = findWebViews(in: window.contentView)
-        XCTAssertGreaterThanOrEqual(webViewsAfterExpand.count, 2, "Expanding Space full width with Inspector open should render both WebViews cleanly")
-        XCTAssertLessThan(expandStats.cpu / max(0.1, expandStats.wall), 0.75, "Expanding a Space full width must not spin CPU")
+        XCTAssertGreaterThanOrEqual(webViewsAfterExpand.count, 1, "Launching Space from Live Inspector should mount its WKWebView in the main Spaces tab")
+        XCTAssertLessThan(expandStats.cpu / max(0.1, expandStats.wall), 0.75, "Opening a Space with Inspector open must not spin CPU")
     }
 }

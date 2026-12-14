@@ -52,7 +52,7 @@ extension RemoteControlServer {
     .insp-reasoning-step-head{display:flex;align-items:baseline;gap:6px;font-size:13px;font-weight:600;color:var(--text)}
     .insp-reasoning-step-num{font-size:11.5px;color:var(--secondary);font-variant-numeric:tabular-nums}
     .insp-reasoning-body{font-size:13px;line-height:1.55;color:var(--text);white-space:pre-wrap;overflow-wrap:anywhere;margin:0;user-select:text}
-    @media (pointer:coarse){.reasoning-chip{min-height:44px}.insp-tab-btn{min-height:40px}}
+    @media (pointer:coarse){.reasoning-chip{min-height:44px}.insp-tab-btn{min-height:44px}.remote-sidebar .idle-toggle,.remote-sidebar .idle-toggle .section-toggle{min-height:44px}}
     .insp-live-dot{width:7px;height:7px;border-radius:999px;background:var(--orange)}
     .insp-head-spacer{flex:1}
     .insp-turn-bar{display:flex;align-items:center;gap:6px;padding:10px 14px 6px;font-size:12px;color:var(--secondary);font-variant-numeric:tabular-nums}
@@ -77,9 +77,25 @@ extension RemoteControlServer {
     .insp-resolved summary{cursor:pointer;font-weight:500}
     .insp-resolved-list{margin-top:8px;display:grid;gap:7px}
     .insp-agent-run{display:flex;align-items:center;gap:6px;padding-top:6px;border-top:1px solid var(--line);font-size:11.5px;color:var(--secondary);font-variant-numeric:tabular-nums}
+    .insp-term-bar{display:flex;align-items:center;gap:6px;padding:8px 14px;border-bottom:1px solid var(--line);font-size:12px;color:var(--secondary)}
+    .insp-term-bar code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .insp-term-out{flex:1;min-height:140px;margin:0;padding:12px 14px;overflow:auto;background:color-mix(in srgb,var(--text) 5%,transparent);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}
+    .insp-term-form{display:flex;align-items:center;gap:6px;padding:8px 12px;border-top:1px solid var(--line)}
+    .insp-term-form input{flex:1;min-width:0;min-height:36px;padding:6px 8px;border:1px solid var(--line);border-radius:7px;background:var(--surface);color:var(--text);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+    .remote-sidebar .idle-toggle{margin-top:4px;min-height:28px}.remote-sidebar .idle-toggle .section-toggle{text-transform:none;letter-spacing:0;font-size:11.5px;font-weight:600;color:var(--secondary)}
     """
 
     static let webAppActivityScript = """
+    function isActiveSession(item){return item.id===selected||Boolean(item.isStreaming)||(item.pendingInputCount||0)>0||isSessionWaiting(item)||(item.queuedCount||0)>0||(item.backgroundTaskCount||0)>0||item.isLocked===true}
+    function partitionWebSessions(list){const activeIDs=new Set(list.filter(isActiveSession).map(i=>i.id));for(const i of list)if(activeIDs.has(i.id)&&i.parentID)activeIDs.add(i.parentID);const active=[],idle=[];for(const i of list)(activeIDs.has(i.id)?active:idle).push(i);return {active,idle}}
+    function pushSidebarPartitioned(order,list,groupID){const {active,idle}=partitionWebSessions(list);for(const item of active)order.push({item});
+      if(idle.length){order.push({idleGroup:{id:groupID,count:idle.length}});if(expandedIdleGroups.has(groupID))for(const item of idle)order.push({item})}}
+    function idleGroupHeader(id){const header=document.createElement("div"),toggle=document.createElement("button"),name=document.createElement("span"),count=document.createElement("span");
+      header.className="section-header idle-toggle";header.dataset.idleGroupId=id;toggle.type="button";toggle.className="section-toggle";name.className="section-name";count.className="section-count";toggle.append(name,count);header.append(toggle);
+      toggle.onclick=()=>{if(expandedIdleGroups.has(id))expandedIdleGroups.delete(id);else expandedIdleGroups.add(id);renderSessions(sessionItems)};return header}
+    function updateIdleGroupHeader(header,group){const open=expandedIdleGroups.has(group.id),toggle=header.children[0];
+      setText(toggle.children[0],`${open?"▾":"▸"} Idle`);setText(toggle.children[1],`(${group.count})`);
+      toggle.setAttribute("aria-expanded",String(open));toggle.setAttribute("aria-label",`Idle tabs, ${group.count}`)}
     let activityInspectorOpen=false,activityInspectorTab="activity",activityInspectorMessageID=null,activityInspectorFilter="timeline",activityFullDetails=true;
     const activityExpanded=new Set(),activityCollapsed=new Set(),inlineReasoningOpen=new Set(),activityReasoningCache=new Map(),activityReasoningRev=new Map(),activityReasoningInFlight=new Set(),activityStepCache=new Map(),activityStepInFlight=new Set();
     function activityClock(sec){if(!sec||!Number.isFinite(sec))return "";return new Date(sec*1000).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})}
@@ -124,7 +140,7 @@ extension RemoteControlServer {
       const latestBuild=buildEvs.findLast?.(isEventActive)??buildEvs.at(-1)??null;
       const resolvedFailed=(latestBuild&&latestBuild.state==="succeeded")?buildEvs.filter(e=>e.id!==latestBuild.id&&e.state==="failed"):[];
       const running=Boolean(isLive)||events.some(isEventActive),needsInput=consultEvs.some(e=>e.state==="needsInput"),failed=(latestBuild?.state==="failed")||consultEvs.some(e=>e.state==="failed");
-      return {messageID:message.id,sessionID:session.id,title:message.author||(session.isCantripHome?"Cantrip Home":"Cantrip"),createdAt:message.createdAt,completedAt:message.completedAt,isLive:Boolean(isLive),isRunning:running,needsInput,hasUnresolvedFailure:failed,timeline:events,builds:buildEvs,consultations:consultEvs,steps:stepEvs,latestBuild,resolvedFailed,notesText,noteCount,reasoningBytes:message.reasoningBytes||0,hasActivity:events.length>0||Boolean(notesText.trim()),totalItems:Math.max(events.length-resolvedFailed.length,noteCount)}}
+      return {messageID:message.id,sessionID:session.id,title:message.author||(session.isCantripHome?"Cantrip Home":"Cantrip"),createdAt:message.createdAt,completedAt:message.completedAt,isLive:Boolean(isLive),isRunning:running,needsInput,hasUnresolvedFailure:failed,timeline:events,builds:buildEvs,consultations:consultEvs,steps:stepEvs,latestBuild,resolvedFailed,notesText,noteCount,reasoningBytes:message.reasoningBytes||0,hasActivity:events.length>0||(message.reasoningBytes||0)>0||Boolean(notesText.trim()),totalItems:Math.max(events.length-resolvedFailed.length,noteCount)}}
     function standaloneConsultActivityModel(message,session){const card=message.handoffResult,name=card.tabTitle||"Specialist Agent",done=!["working","needsInput"].includes(card.state),end=done?(card.finishedAt||card.updatedAt):null,out=(card.fullOutput||card.detail||"").trim();
       const ev={id:`consult:${card.delegationID}`,kind:"consultation",title:card.kind==="ask"?`Consulted @${name}`:name,detail:(card.summary||"").trim(),state:card.state||"completed",startedAt:card.startedAt,finishedAt:end,timelineAt:end||card.startedAt||0,sequence:1,durationSeconds:(card.startedAt&&end)?Math.max(0,end-card.startedAt):null,agentName:name,delegationID:card.delegationID,tabID:card.tabID,isAsk:card.kind==="ask",fullOutput:out,rawCard:card};
       return {messageID:message.id,sessionID:session.id,title:`@${name}`,createdAt:card.startedAt,completedAt:end,isLive:card.state==="working",isRunning:card.state==="working",needsInput:card.state==="needsInput",hasUnresolvedFailure:card.state==="failed",timeline:[ev],builds:[],consultations:[ev],steps:[],latestBuild:null,resolvedFailed:[],notesText:"",noteCount:0,reasoningBytes:0,hasActivity:true,totalItems:1}}
@@ -228,9 +244,9 @@ extension RemoteControlServer {
         else{inlineReasoningOpen.add(message.id);body.classList.remove("hidden");btn.setAttribute("aria-expanded","true");mode.textContent="Hide";ch.textContent="⌄";btn.classList.add("selected");fillInlineReasoningBody(body,message,isLive)}};
       wrap.append(btn,body);return wrap}
     let lastRenderedSession=null;
-    function syncInspectorSelectionHighlights(){document.querySelectorAll(".activity-strip").forEach(el=>el.classList.toggle("selected",activityInspectorOpen&&activityInspectorTab==="activity"&&el.dataset.messageId===activityInspectorMessageID));document.querySelectorAll(".reasoning-chip").forEach(el=>el.classList.toggle("selected",activityInspectorOpen&&activityInspectorTab==="reasoning"&&el.dataset.messageId===activityInspectorMessageID))}
+    function syncInspectorSelectionHighlights(){document.querySelectorAll(".activity-strip").forEach(el=>el.classList.toggle("selected",activityInspectorOpen&&el.dataset.messageId===activityInspectorMessageID));document.querySelectorAll(".reasoning-chip").forEach(el=>el.classList.toggle("selected",activityInspectorOpen&&el.dataset.messageId===activityInspectorMessageID))}
     function openActivityInspector(messageID){activityInspectorOpen=true;activityInspectorTab="activity";if(messageID)activityInspectorMessageID=messageID;document.body.classList.add("inspector-open");const btn=$("toggleInspector");if(btn)btn.setAttribute("aria-expanded","true");renderActivityInspector(lastRenderedSession);syncInspectorSelectionHighlights()}
-    function openReasoningInspector(messageID){activityInspectorOpen=true;activityInspectorTab="reasoning";if(messageID)activityInspectorMessageID=messageID;document.body.classList.add("inspector-open");const btn=$("toggleInspector");if(btn)btn.setAttribute("aria-expanded","true");renderActivityInspector(lastRenderedSession);syncInspectorSelectionHighlights()}
+    function openReasoningInspector(messageID){openActivityInspector(messageID)}
     function closeActivityInspector(){activityInspectorOpen=false;document.body.classList.remove("inspector-open");const btn=$("toggleInspector");if(btn)btn.setAttribute("aria-expanded","false");$("activityInspector")?.classList.add("hidden");syncInspectorSelectionHighlights()}
     function openActivityEventModal(ev){if(ev.rawCard){openAgentOutputModal(ev.rawCard);return}
       openAgentOutputModal({delegationID:ev.delegationID||ev.id,tabID:ev.tabID||"",tabTitle:ev.agentName||ev.title,summary:ev.detail||"",state:ev.state||"completed",detail:ev.fullOutput||ev.detail||"",fullOutput:ev.fullOutput||ev.detail||"",startedAt:ev.startedAt,finishedAt:ev.finishedAt,updatedAt:ev.finishedAt||ev.startedAt,kind:ev.isAsk?"ask":undefined})}
@@ -270,23 +286,36 @@ extension RemoteControlServer {
         for(const msg of session.messages){if(isAssistantReply(msg)){const m=buildWebTurnActivityModel(msg,folded.byOwner.get(msg.id)||[],session,msg.id===liveID);if(m.hasActivity)turns.push(m)}
           else if(msg.role==="handoff"&&msg.handoffResult?.kind==="ask"&&!folded.foldedIDs.has(msg.id))turns.push(standaloneConsultActivityModel(msg,session))}}
       let idx=turns.findIndex(t=>t.messageID===activityInspectorMessageID);if(idx<0)idx=turns.length-1;const model=turns[idx]||null;if(model)activityInspectorMessageID=model.messageID;
-      const rTurns=webReasoningTurns(session);
+      if(!["activity","live","terminal"].includes(activityInspectorTab))activityInspectorTab="activity";
       const head=document.createElement("div");head.className="insp-head";
       const tabs=document.createElement("div");tabs.className="insp-tabs";tabs.setAttribute("role","tablist");tabs.setAttribute("aria-label","Inspector mode");
-      const tabOrder=["activity","reasoning"];
-      for(const [id,label] of [["activity","Activity"],["reasoning","Reasoning"]]){
+      const tabOrder=["activity","live","terminal"];
+      for(const [id,label] of [["activity","Activity"],["live","Live"],["terminal","Terminal"]]){
         const tabBtn=document.createElement("button");tabBtn.type="button";tabBtn.id=`insp-tab-${id}`;tabBtn.setAttribute("role","tab");tabBtn.setAttribute("aria-selected",activityInspectorTab===id?"true":"false");tabBtn.setAttribute("aria-controls","insp-panel-body");tabBtn.setAttribute("tabindex",activityInspectorTab===id?"0":"-1");
         tabBtn.className=`insp-tab-btn${activityInspectorTab===id?" active":""}`;
-        if(session?.isStreaming){const dot=document.createElement("span");dot.className="insp-live-dot";tabBtn.append(dot)}
+        if(id==="activity"&&session?.isStreaming){const dot=document.createElement("span");dot.className="insp-live-dot";tabBtn.append(dot)}
+        if(id==="terminal"&&session?.terminalBusy){const dot=document.createElement("span");dot.className="insp-live-dot";tabBtn.append(dot)}
         tabBtn.append(label);
-        if(id==="reasoning"&&rTurns.length){const c=document.createElement("span");c.className="insp-tab-count";c.textContent=String(rTurns.length);tabBtn.append(c)}
         tabBtn.onclick=()=>{activityInspectorTab=id;renderActivityInspector(session);syncInspectorSelectionHighlights()};
         tabBtn.onkeydown=e=>{const i=tabOrder.indexOf(id);let next=null;if(e.key==="ArrowRight")next=tabOrder[(i+1)%tabOrder.length];else if(e.key==="ArrowLeft")next=tabOrder[(i-1+tabOrder.length)%tabOrder.length];else if(e.key==="Home")next=tabOrder[0];else if(e.key==="End")next=tabOrder[tabOrder.length-1];if(next){e.preventDefault();activityInspectorTab=next;renderActivityInspector(session);syncInspectorSelectionHighlights();$(`insp-tab-${next}`)?.focus?.()}};
         tabs.append(tabBtn)}
       const spacer=document.createElement("span");spacer.className="insp-head-spacer";const closeBtn=document.createElement("button");closeBtn.type="button";closeBtn.className="control quiet";closeBtn.textContent="×";closeBtn.setAttribute("aria-label","Close Inspector");closeBtn.onclick=closeActivityInspector;
       head.append(tabs,spacer,closeBtn);panel.append(head);
-      if(activityInspectorTab==="reasoning"){renderReasoningInspectorBody(session,panel,rTurns);return}
-      if(!model){const body=document.createElement("div");body.id="insp-panel-body";body.setAttribute("role","tabpanel");body.setAttribute("aria-labelledby","insp-tab-activity");body.className="insp-body";const p=document.createElement("p");p.className="muted";p.textContent="Click any turn’s Activity strip to inspect its chronological timeline, build logs, and consultations.";body.append(p);panel.append(body);return}
+      if(activityInspectorTab==="live"){renderLiveInspectorBody(session,panel);return}
+      if(activityInspectorTab==="terminal"){renderTerminalInspectorBody(session,panel);return}
+      if(!model){const body=document.createElement("div");body.id="insp-panel-body";body.setAttribute("role","tabpanel");body.setAttribute("aria-labelledby","insp-tab-activity");body.className="insp-body";const p=document.createElement("p");p.className="muted";p.textContent="Click any turn’s Activity or Reasoning strip to inspect its chronological reasoning, tool steps, build logs, and consultations.";body.append(p);panel.append(body);return}
+      const revKey=`${model.messageID}|${model.isLive?1:0}|${model.reasoningBytes}|${model.timeline.length}`;
+      if(activityFullDetails&&model.reasoningBytes&&activityReasoningRev.get(model.messageID)!==revKey&&!activityReasoningInFlight.has(model.messageID)){
+        activityReasoningInFlight.add(model.messageID);
+        api(`/api/v1/sessions/${encodeURIComponent(model.sessionID)}/messages/${encodeURIComponent(model.messageID)}/reasoning`).then(d=>{activityReasoningCache.set(model.messageID,d.reasoning||[]);activityReasoningRev.set(model.messageID,revKey);if(activityInspectorOpen)renderActivityInspector(lastRenderedSession)}).catch(()=>{}).finally(()=>{activityReasoningInFlight.delete(model.messageID)})}
+      const loadedR=activityReasoningCache.get(model.messageID)||[];
+      let timeline=[...model.timeline];
+      if(loadedR.length){let seq=timeline.reduce((m,e)=>Math.max(m,e.sequence||0),0)+1;
+        loadedR.forEach((st,i)=>{const num=st.number||i+1,id=`reasoning:${num}`,ex=timeline.find(e=>e.id===id);
+          if(ex){if(!ex.detail&&st.text)ex.detail=st.text;if(!ex.title&&st.title)ex.title=st.title}
+          else timeline.push({id,kind:"reasoning",title:st.title||`Reasoning ${num}`,detail:st.text||"",state:(model.isLive&&i===loadedR.length-1)?"running":"completed",startedAt:st.timestamp,finishedAt:st.timestamp,timelineAt:st.timestamp||model.createdAt||0,sequence:seq++,stepNumber:num})});
+        timeline.sort((a,b)=>((a.timelineAt||0)-(b.timelineAt||0))||((a.sequence||0)-(b.sequence||0)))}
+      const stepsEvents=timeline.filter(e=>["step","subagent","reasoning","note"].includes(e.kind));
       const turnBar=document.createElement("div");turnBar.className="insp-turn-bar";const strong=document.createElement("strong");strong.textContent=model.title;turnBar.append(strong);
       const tClk=activityClock(model.createdAt);if(tClk)turnBar.append(tClk);if(model.isRunning){const w=document.createElement("span");w.className="insp-pill working";w.textContent="Working";turnBar.append(w)}
       const tSp=document.createElement("span");tSp.className="insp-head-spacer";turnBar.append(tSp);
@@ -296,13 +325,13 @@ extension RemoteControlServer {
         turnBar.append(prev,next);if(idx<turns.length-1){const lat=document.createElement("button");lat.type="button";lat.className="insp-link";lat.textContent="Latest";lat.onclick=()=>{activityInspectorMessageID=turns.at(-1).messageID;renderActivityInspector(session)};turnBar.append(lat)}}
       panel.append(turnBar);
       const filters=document.createElement("div");filters.className="insp-filters";
-      for(const [id,label,cnt] of [["timeline","All",Math.max(0,model.timeline.length-model.resolvedFailed.length)],["builds","Builds",model.builds.length],["agents","Agents",model.consultations.length],["steps","Steps",model.steps.length]]){
+      for(const [id,label,cnt] of [["timeline","All",Math.max(0,timeline.length-model.resolvedFailed.length)],["builds","Builds",model.builds.length],["agents","Agents",model.consultations.length],["steps","Steps",stepsEvents.length]]){
         const b=document.createElement("button");b.type="button";b.className=`insp-filter${activityInspectorFilter===id?" active":""}`;b.textContent=cnt?`${label} (${cnt})`:label;
         b.onclick=()=>{activityInspectorFilter=id;renderActivityInspector(session)};filters.append(b)}
       panel.append(filters);
       const body=document.createElement("div");body.id="insp-panel-body";body.setAttribute("role","tabpanel");body.setAttribute("aria-labelledby","insp-tab-activity");body.className="insp-body";const hiddenFailed=new Set(model.resolvedFailed.map(e=>e.id));
       const appendResolved=()=>{if(!model.resolvedFailed.length)return;const det=document.createElement("details");det.className="insp-resolved";const sum=document.createElement("summary");sum.textContent=`${model.resolvedFailed.length} earlier failed ${model.resolvedFailed.length===1?"attempt":"attempts"} (resolved)`;const list=document.createElement("div");list.className="insp-resolved-list";for(const f of model.resolvedFailed)list.append(renderInspectorEventCard(f,model));det.append(sum,list);body.append(det)};
-      if(activityInspectorFilter==="timeline"){for(const ev of model.timeline){if(hiddenFailed.has(ev.id))continue;body.append(renderInspectorEventCard(ev,model));if(ev.id===model.latestBuild?.id)appendResolved()}
+      if(activityInspectorFilter==="timeline"){for(const ev of timeline){if(hiddenFailed.has(ev.id))continue;body.append(renderInspectorEventCard(ev,model));if(ev.id===model.latestBuild?.id)appendResolved()}
         if(model.notesText.trim()){const det=document.createElement("details");det.className="insp-resolved";const sum=document.createElement("summary");sum.textContent="Progress notes";const div=document.createElement("div");div.className="insp-resolved-list";appendProse(div,model.notesText);det.append(sum,div);body.append(det)}}
       else if(activityInspectorFilter==="builds"){if(!model.builds.length){const p=document.createElement("p");p.className="muted";p.textContent="No builds or tests in this turn.";body.append(p)}else{for(const ev of [...model.builds].reverse())if(!hiddenFailed.has(ev.id))body.append(renderInspectorEventCard(ev,model));appendResolved()}}
       else if(activityInspectorFilter==="agents"){if(!model.consultations.length){const p=document.createElement("p");p.className="muted";p.textContent="No agent consultations in this turn.";body.append(p)}
@@ -311,8 +340,51 @@ extension RemoteControlServer {
             runs.forEach((r,i)=>{const row=document.createElement("div");row.className="insp-agent-run";const lbl=document.createElement("span");lbl.textContent=`Run ${runs.length-i} · ${activityClock(r.finishedAt||r.startedAt)} ${activityLiveDur(r.startedAt,r.finishedAt)?`(${activityLiveDur(r.startedAt,r.finishedAt)})`:""}`.trim();row.append(lbl);
               const sp=document.createElement("span");sp.className="insp-head-spacer";row.append(sp);
               if((r.fullOutput||r.detail)&&!isEventActive(r)){const b=document.createElement("button");b.type="button";b.className="insp-link";b.textContent="Read ›";b.onclick=()=>openActivityEventModal(r);row.append(b)}card.append(row)});body.append(card)}}}
-      else{if(!model.steps.length){const p=document.createElement("p");p.className="muted";p.textContent="No reasoning or tool steps recorded yet.";body.append(p)}else for(const ev of model.steps)body.append(renderInspectorEventCard(ev,model))}
+      else{if(!stepsEvents.length){const p=document.createElement("p");p.className="muted";p.textContent="No reasoning or tool steps recorded yet.";body.append(p)}else for(const ev of stepsEvents)body.append(renderInspectorEventCard(ev,model))}
       panel.append(body)}
+    const webInspectorTerminalState=new Map();
+    function renderLiveInspectorBody(session,panel){
+      const body=document.createElement("div");body.id="insp-panel-body";body.setAttribute("role","tabpanel");body.setAttribute("aria-labelledby","insp-tab-live");body.className="insp-body";
+      const all=Array.isArray(sessionItems)?sessionItems:[],running=all.filter(s=>s.isStreaming),attn=all.filter(s=>(s.pendingInputCount||0)>0);
+      const runCard=document.createElement("div");runCard.className="insp-card";
+      const rHead=document.createElement("div");rHead.className="insp-card-head";const rt=document.createElement("span");rt.className="insp-card-title";rt.textContent="Running Now";rHead.append(rt);
+      if(running.length){const p=document.createElement("span");p.className="insp-pill working";p.textContent=`${running.length} active`;rHead.append(p)}
+      runCard.append(rHead);
+      if(!running.length){const p=document.createElement("p");p.className="insp-card-detail";p.textContent="All quiet — no active runs right now.";runCard.append(p)}
+      else for(const item of running){const row=document.createElement("div");row.className="insp-agent-run";const lbl=document.createElement("span");lbl.textContent=`${item.title} · ${item.status||"Working…"}`;row.append(lbl);const sp=document.createElement("span");sp.className="insp-head-spacer";row.append(sp);const b=document.createElement("button");b.type="button";b.className="insp-link";b.textContent="Open ›";b.onclick=()=>{selectTab(item.id);renderSessions(sessionItems);refresh()};row.append(b);runCard.append(row)}
+      body.append(runCard);
+      if(attn.length){const aCard=document.createElement("div");aCard.className="insp-card";const ah=document.createElement("div");ah.className="insp-card-head";const at=document.createElement("span");at.className="insp-card-title";at.textContent="Needs Attention";ah.append(at);aCard.append(ah);
+        for(const item of attn){const row=document.createElement("div");row.className="insp-agent-run";const lbl=document.createElement("span");lbl.textContent=`${item.title} · ${item.pendingInputCount} waiting`;row.append(lbl);const sp=document.createElement("span");sp.className="insp-head-spacer";row.append(sp);const b=document.createElement("button");b.type="button";b.className="insp-link";b.textContent="Open ›";b.onclick=()=>{selectTab(item.id);renderSessions(sessionItems);refresh()};row.append(b);aCard.append(row)}
+        body.append(aCard)}
+      panel.append(body)}
+    async function loadWebInspectorTerminal(sessionID,action,command){
+      const st=webInspectorTerminalState.get(sessionID)||{output:"",workdir:"",epoch:"",end:0,loading:false,error:"",isRunning:false};
+      if(st.loading&&!action&&command===undefined)return;
+      st.loading=true;webInspectorTerminalState.set(sessionID,st);
+      try{const q=st.epoch?`?from=${st.end}&epoch=${encodeURIComponent(st.epoch)}`:"";
+        const path=`/api/v1/sessions/${encodeURIComponent(sessionID)}/terminal${action?"/"+action:""}${q}`;
+        const opts=(action||command!==undefined)?{method:"POST",body:JSON.stringify(command!==undefined?{command}:{})}:{};
+        const snap=await api(path,opts);
+        st.output=snap.reset?(snap.text||""):(st.output+(snap.text||"")).slice(-120000);
+        st.epoch=snap.epoch||st.epoch;st.end=typeof snap.end==="number"?snap.end:st.end;st.workdir=snap.workdir||st.workdir;st.isRunning=Boolean(snap.isRunning||snap.agentCommandRunning);st.error=""}
+      catch(err){st.error=err?.message||"Terminal unavailable"}
+      finally{st.loading=false;webInspectorTerminalState.set(sessionID,st);if(activityInspectorOpen&&activityInspectorTab==="terminal")renderActivityInspector(lastRenderedSession)}}
+    function renderTerminalInspectorBody(session,panel){
+      if(!session){const body=document.createElement("div");body.id="insp-panel-body";body.setAttribute("role","tabpanel");body.setAttribute("aria-labelledby","insp-tab-terminal");body.className="insp-body";const p=document.createElement("p");p.className="muted";p.textContent="Open Home or a project tab to use its persistent shell.";body.append(p);panel.append(body);return}
+      if(session.isLocalPrivate||session.supportsTerminal===false){const body=document.createElement("div");body.id="insp-panel-body";body.setAttribute("role","tabpanel");body.setAttribute("aria-labelledby","insp-tab-terminal");body.className="insp-body";const p=document.createElement("p");p.className="muted";p.textContent="Shell commands and tools are disabled for this session.";body.append(p);panel.append(body);return}
+      const st=webInspectorTerminalState.get(session.id);if(!st)loadWebInspectorTerminal(session.id);
+      const bar=document.createElement("div");bar.className="insp-term-bar";const wd=document.createElement("code");wd.textContent=st?.workdir||session.workdir||"Shell";bar.append(wd);
+      if(st?.isRunning){const stop=document.createElement("button");stop.type="button";stop.className="insp-link";stop.textContent="Stop";stop.onclick=()=>loadWebInspectorTerminal(session.id,"interrupt");bar.append(stop)}
+      const clr=document.createElement("button");clr.type="button";clr.className="insp-link";clr.textContent="Clear";clr.onclick=()=>loadWebInspectorTerminal(session.id,"clear");bar.append(clr);
+      const ref=document.createElement("button");ref.type="button";ref.className="insp-link";ref.textContent="Refresh";ref.onclick=()=>loadWebInspectorTerminal(session.id);bar.append(ref);
+      panel.append(bar);
+      const out=document.createElement("pre");out.id="insp-panel-body";out.setAttribute("role","tabpanel");out.setAttribute("aria-labelledby","insp-tab-terminal");out.className="insp-term-out";
+      out.textContent=st?.error?st.error:(st?.output||`Persistent shell for ${session.title}.`);panel.append(out);
+      const form=document.createElement("form");form.className="insp-term-form";
+      const inp=document.createElement("input");inp.type="text";inp.placeholder="$ Run command…";inp.setAttribute("aria-label","Terminal command");
+      const run=document.createElement("button");run.type="submit";run.className="control";run.textContent="Run";
+      form.onsubmit=e=>{e.preventDefault();const cmd=inp.value.trim();if(!cmd)return;inp.value="";loadWebInspectorTerminal(session.id,null,cmd)};
+      form.append(inp,run);panel.append(form)}
     function ensureWebReasoningLoaded(turn){if(!turn.reasoningBytes)return;if(activityReasoningRev.get(turn.messageID)===turn.revKey||activityReasoningInFlight.has(turn.messageID))return;
       activityReasoningInFlight.add(turn.messageID);
       api(`/api/v1/sessions/${encodeURIComponent(turn.sessionID)}/messages/${encodeURIComponent(turn.messageID)}/reasoning`).then(d=>{activityReasoningCache.set(turn.messageID,d.reasoning||[]);activityReasoningRev.set(turn.messageID,turn.revKey);if(activityInspectorOpen&&activityInspectorTab==="reasoning")renderActivityInspector(lastRenderedSession)}).catch(()=>{}).finally(()=>{activityReasoningInFlight.delete(turn.messageID)})}

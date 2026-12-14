@@ -745,16 +745,18 @@ describe.skipIf(!electronBinary && !chromiumBinary)("Real Electron/Chromium Spac
         res.end("Not found");
       },
       async ({ evalJS, waitFor }) => {
-        // 1. Open Inspector -> Spaces tab; Space 1 fails once -> verify error UI & Retry recovers.
-        await waitFor<boolean>(`Boolean(document.querySelector('[data-id="inspector.segment.spaces"]'))`, 8000, "inspector Spaces button");
-        await evalJS(`document.querySelector('[data-id="inspector.segment.spaces"]').click()`);
+        // 1. Open main Spaces tab (duplicate Spaces segment is removed from Inspector); verify 3 Inspector segments only.
+        await waitFor<boolean>(`Boolean(document.querySelector('[data-section="spaces"]'))`, 8000, "main Spaces nav tile");
+        const segIDs = await evalJS<string[]>(`Array.from(document.querySelectorAll('.inspector-seg-btn')).map((b) => b.dataset.id)`);
+        expect(segIDs).toEqual(["inspector.segment.activity", "inspector.segment.live", "inspector.segment.terminal"]);
+        await evalJS(`document.querySelector('[data-section="spaces"]').click()`);
         const inspErr = await waitFor<string>(
-          `document.querySelector('[data-id="inspector.space.error"]')?.textContent?.trim() || null`,
+          `document.querySelector('[data-id="home.space.error"]')?.textContent?.trim() || null`,
           8000,
-          "Inspector error state",
+          "Spaces view error state",
         );
 
-        await evalJS(`document.querySelector('[data-id="inspector.space.retry"]').click()`);
+        await evalJS(`document.querySelector('[data-id="home.space.retry"]').click()`);
         const compactFrame = await waitFor<{ src: string; hasSrcDoc: boolean; sandbox: string; width: number; height: number }>(`(() => {
           const f = document.querySelector('.insp-space-preview iframe.space-iframe');
           if (!f || !f.getAttribute('src')) return null;
@@ -778,9 +780,11 @@ describe.skipIf(!electronBinary && !chromiumBinary)("Real Electron/Chromium Spac
         await evalJS(`document.querySelector('[data-id="space.full"] iframe.space-iframe').contentWindow.postMessage({ __cmd: true, kind: "refresh" }, "*")`);
         await waitFor<boolean>(`window.__e2eToasts.includes("REFRESHED:99")`, 8000, "REFRESHED:99 toast");
 
-        // 3. Switch to Space 2 -> fails in Inspector + SpaceFullView -> verify SpaceFullView error + Retry + disposal of Space 1 full frame.
+        // 3. Return to Spaces main tab & switch to Space 2 -> fails -> verify SpaceFullView error + Retry + disposal of Space 1 full frame.
+        await evalJS(`document.querySelector('[data-section="spaces"]').click()`);
+        await waitFor<boolean>(`Boolean(Array.from(document.querySelectorAll('.insp-space-pill')).find((el) => el.textContent.includes('Trip Planner')))`, 8000, "Trip Planner pill");
         await evalJS(`Array.from(document.querySelectorAll('.insp-space-pill')).find((el) => el.textContent.includes('Trip Planner')).click()`);
-        await waitFor<boolean>(`Boolean(document.querySelector('[data-id="inspector.space.error"]'))`, 8000, "Space 2 inspector error");
+        await waitFor<boolean>(`Boolean(document.querySelector('[data-id="home.space.error"]'))`, 8000, "Space 2 preview error");
         const beforeExpandReqs = sp2Requests;
         sp2FailsLeft = 1;
         await evalJS(`document.querySelector('.insp-space-preview-bar .insp-link-btn').click()`);

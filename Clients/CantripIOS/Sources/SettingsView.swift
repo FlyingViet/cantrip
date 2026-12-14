@@ -59,6 +59,10 @@ struct SettingsView: View {
         return Set(unavailable.map { SettingsProjection.backendSectionID(forBackendID: $0.id) })
     }
 
+    private var matchingDestinations: [SettingsDestination] {
+        SettingsSearchIndex.matchingDestinations(query: searchText)
+    }
+
     private var searchHits: [SettingsSearchHit] {
         #if os(macOS)
         let isMacOS = true
@@ -233,7 +237,11 @@ struct SettingsView: View {
         homeList
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
+            #if os(iOS)
+            .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search settings")
+            #else
             .searchable(text: $searchText, prompt: "Search settings")
+            #endif
             .toolbar {
                 #if os(iOS)
                 ToolbarItem(placement: .confirmationAction) {
@@ -262,42 +270,62 @@ struct SettingsView: View {
     @ViewBuilder
     private var homeRows: some View {
         if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            if searchHits.isEmpty {
+            if matchingDestinations.isEmpty && searchHits.isEmpty {
                 Section {
                     Label("No settings match \"\(searchText)\"", systemImage: "magnifyingglass")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
             } else {
-                Section("Search results (\(searchHits.count))") {
-                    ForEach(searchHits) { hit in
-                        Button {
-                            selectSearchHit(hit)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    Text(hit.title)
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(.primary)
-                                    Spacer(minLength: 4)
-                                    Text(hit.destination.title)
-                                        .font(.caption2.weight(.medium))
-                                        .foregroundStyle(.secondary)
-                                }
-                                Text(hit.subtitle)
-                                    .font(.caption)
-                                    .foregroundStyle(hit.prerequisiteHint != nil || hit.requiresNewerMac ? Color.orange : Color.secondary)
-                                    .lineLimit(2)
-                                Text(hit.scopeLabel)
-                                    .font(.caption2)
-                                    .foregroundStyle(.tertiary)
+                if !matchingDestinations.isEmpty {
+                    Section("Categories (\(matchingDestinations.count))") {
+                        ForEach(matchingDestinations) { item in
+                            Button {
+                                searchText = ""
+                                showingUsageLimits = false
+                                focusRouter.clear()
+                                page = item
+                            } label: {
+                                SettingsPageRow(page: item)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
                             }
-                            .padding(.vertical, 2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("settings.search.dest.\(item.rawValue)")
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("settings.search.\(hit.id)")
+                    }
+                }
+                if !searchHits.isEmpty {
+                    Section("Settings (\(searchHits.count))") {
+                        ForEach(searchHits) { hit in
+                            Button {
+                                selectSearchHit(hit)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 6) {
+                                        Text(hit.title)
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(.primary)
+                                        Spacer(minLength: 4)
+                                        Text(hit.destination.title)
+                                            .font(.caption2.weight(.medium))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Text(hit.subtitle)
+                                        .font(.caption)
+                                        .foregroundStyle(hit.prerequisiteHint != nil || hit.requiresNewerMac ? Color.orange : Color.secondary)
+                                        .lineLimit(2)
+                                    Text(hit.scopeLabel)
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
+                                }
+                                .padding(.vertical, 2)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("settings.search.\(hit.id)")
+                        }
                     }
                 }
             }

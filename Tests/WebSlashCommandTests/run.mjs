@@ -820,16 +820,21 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
     rContext.openReasoningInspector("a1");
     await new Promise(resolve => setImmediate(resolve));
     const rRendered = collectText(rPanel);
-    expect(rRendered.includes("Activity") && rRendered.includes("Reasoning"), "Web Inspector renders both Activity and Reasoning tabs");
-    expect(rFetched.some(p => p.endsWith("/messages/a1/reasoning")), "Web Reasoning tab auto-fetches full untruncated reasoning text");
-    expect(rRendered.includes("Full untruncated reasoning text from server."), "Web Reasoning tab displays full fetched reasoning text");
-    expect(rRendered.includes("Streaming live thought details."), "Web Reasoning tab displays live streaming turn thinking");
+    const rTabButtons = rPanel.children[0]?.children?.[0]?.children || [];
+    same(rTabButtons.map(b => collectText(b).trim()), ["Activity", "Live", "Terminal"],
+        "Web Inspector renders the 3 unified tabs (Activity, Live, Terminal)");
+    expect(rFetched.some(p => p.endsWith("/messages/a1/reasoning")), "Web Activity tab auto-fetches full untruncated reasoning text");
+    expect(rRendered.includes("Full untruncated reasoning text from server."), "Web Activity tab displays full fetched reasoning text for focused turn");
     const tabpanel = rPanel.children.find(c => c.attributes?.role === "tabpanel");
-    expect(tabpanel?.id === "insp-panel-body" && tabpanel?.attributes?.["aria-labelledby"] === "insp-tab-reasoning",
-        "Web Reasoning panel connects tabpanel role and aria-labelledby to active tab");
-    const rTabBtn = rPanel.children[0]?.children?.[0]?.children?.[1];
+    expect(tabpanel?.id === "insp-panel-body" && tabpanel?.attributes?.["aria-labelledby"] === "insp-tab-activity",
+        "Web Activity panel connects tabpanel role and aria-labelledby to active tab");
+    const rTabBtn = rTabButtons[1];
     expect(rTabBtn?.attributes?.["aria-controls"] === "insp-panel-body" && typeof rTabBtn?.onkeydown === "function",
         "Web Inspector tabs wire aria-controls and keyboard arrow navigation");
+    rContext.openReasoningInspector("a2");
+    await new Promise(resolve => setImmediate(resolve));
+    expect(collectText(rPanel).includes("Streaming live thought details."),
+        "Web Activity tab displays live streaming turn thinking when focused on the live turn");
 
     // Automated wait/scheduled notice parsing & collapsible disclosure rendering (Web RemoteWebApp+Replies).
     const autoExpanded = new Set();

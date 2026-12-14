@@ -20,7 +20,7 @@ import { forgetFix, PRECISE_KEY, readFlag, readPosition, SHARE_KEY, writeFlag } 
 import { MacSettingsBanner, MacSettingsProjectedList, MacSettingsSectionPage, useMacSettings, type MacSettingsTransport } from "./ui/settings/MacSettings";
 import { isEditableTarget, normalizeManifest, settingsBackKey, type SettingsRevisionInfo } from "./ui/settings/macSettingsLogic";
 import {
-  backendSectionID, BACKEND_SECTION_IDS, partitionWindowsBackends, projectSettingsManifest,
+  backendSectionID, BACKEND_SECTION_IDS, filterSettingsDestinations, partitionWindowsBackends, projectSettingsManifest,
   restoreSettingsDestination, saveSettingsDestination, scopeLabel, searchSettings, SETTINGS_DESTINATIONS,
   type SettingsDestinationID, type SettingsSearchHit,
 } from "./ui/settings/settingsProjection";
@@ -206,6 +206,7 @@ function SettingsApp(): JSX.Element {
   const unavailableBackendIDs = new Set(
     partitionWindowsBackends(backendsSnapshot?.backends ?? []).unavailable.map((b) => backendSectionID(b.id)),
   );
+  const matchingDestinations = filterSettingsDestinations(searchQuery);
   const searchHits = searchSettings(searchQuery, mac.manifest, mac.values, macName, unavailableBackendIDs);
 
   const choose = (id: SettingsDestinationID, focus = false) => {
@@ -319,18 +320,32 @@ function SettingsApp(): JSX.Element {
           </div>
           {searchQuery.trim() ? (
             <div class="settings-search-results" role="list" aria-label="Search results">
-              {searchHits.length === 0 ? (
+              {matchingDestinations.length === 0 && searchHits.length === 0 ? (
                 <p class="caption muted settings-search-empty">No settings match "{searchQuery}".</p>
-              ) : searchHits.map((hit) => (
-                <button key={hit.id} type="button" class="settings-search-hit" onClick={() => selectSearchHit(hit)}>
-                  <div class="row between gap-sm">
-                    <span class="label truncate">{hit.title}</span>
-                    <span class="caption muted">{SETTINGS_DESTINATIONS.find((d) => d.id === hit.destination)?.title}</span>
-                  </div>
-                  <div class={`caption ${hit.prerequisiteHint ? "warning" : "muted"} truncate`}>{hit.subtitle}</div>
-                  <div class="caption muted">{hit.scopeLabel}</div>
-                </button>
-              ))}
+              ) : (
+                <>
+                  {matchingDestinations.map((dest) => (
+                    <button key={`dest-${dest.id}`} type="button" class="settings-search-hit"
+                      onClick={() => { setSearchQuery(""); choose(dest.id); }}>
+                      <div class="row between gap-sm">
+                        <span class="label truncate">{dest.title}</span>
+                        <span class="caption muted">Category</span>
+                      </div>
+                      <div class="caption muted truncate">{dest.summary}</div>
+                    </button>
+                  ))}
+                  {searchHits.map((hit) => (
+                    <button key={hit.id} type="button" class="settings-search-hit" onClick={() => selectSearchHit(hit)}>
+                      <div class="row between gap-sm">
+                        <span class="label truncate">{hit.title}</span>
+                        <span class="caption muted">{SETTINGS_DESTINATIONS.find((d) => d.id === hit.destination)?.title}</span>
+                      </div>
+                      <div class={`caption ${hit.prerequisiteHint ? "warning" : "muted"} truncate`}>{hit.subtitle}</div>
+                      <div class="caption muted">{hit.scopeLabel}</div>
+                    </button>
+                  ))}
+                </>
+              )}
             </div>
           ) : (
             <nav ref={tabList} class="settings-nav" role="tablist" aria-orientation="vertical" aria-label="Settings" onKeyDown={onTabKey}>
@@ -446,7 +461,6 @@ function SettingsApp(): JSX.Element {
                   {state?.selectedID ? (
                     <>
                       <GitHubSignIn github={backendsSnapshot?.github} loaded={backendsSnapshot !== null} />
-                      <HooksList transport={hooksTransport} />
                       <MCPServerList transport={mcpTransport} />
                     </>
                   ) : (
@@ -489,14 +503,6 @@ function SettingsApp(): JSX.Element {
                     highlightedFieldKey={highlightedFieldKey}
                   />
                   <FormSection
-                    header={`Safety, Policy & Seatbelt Sandbox · ${scopeLabel("allTabs", macName)}`}
-                    footer="Per-tab macOS Seatbelt sandboxing defaults to Off globally and is opted in per tab or project folder; Agent Policy and Privacy Gate enforce every tool call and cloud route."
-                  >
-                    <FormRow label="Seatbelt Sandbox & Agent Policy">
-                      <span class="caption muted">Configure per-tab Seatbelt mode from any tab's Settings sheet, or edit rules on your Mac.</span>
-                    </FormRow>
-                  </FormSection>
-                  <FormSection
                     header={`Network & Pairing Security · ${scopeLabel("allPairedDevices", macName)}`}
                     footer="QR pairing codes use 5-minute single-use tickets. Manage Remote Control, LAN ports, ticket revocation, and token rotation in Devices."
                   >
@@ -507,7 +513,9 @@ function SettingsApp(): JSX.Element {
                 </>
               ) : null}
 
-              {currentBucket.advanced.length > 0 ? (
+              {currentBucket.advanced.length > 0
+                || (current.id === "tools" && Boolean(state?.selectedID))
+                || current.id === "privacy" ? (
                 <details
                   class="settings-advanced"
                   open={Boolean(advancedOpen[current.id])}
@@ -517,6 +525,17 @@ function SettingsApp(): JSX.Element {
                   }}
                 >
                   <summary class="settings-advanced-summary">Advanced</summary>
+                  {current.id === "tools" && state?.selectedID ? <HooksList transport={hooksTransport} /> : null}
+                  {current.id === "privacy" ? (
+                    <FormSection
+                      header={`Verified Seatbelt Sandbox · ${scopeLabel("allTabs", macName)}`}
+                      footer="Per-tab macOS Seatbelt sandboxing defaults to Off globally and is opted in per tab or project folder; Agent Policy and Privacy Gate enforce every tool call and cloud route."
+                    >
+                      <FormRow label="Seatbelt Sandbox">
+                        <span class="caption muted">Configure per-tab Seatbelt mode from any tab's Settings sheet, or edit rules on your Mac.</span>
+                      </FormRow>
+                    </FormSection>
+                  ) : null}
                   <MacSettingsProjectedList
                     model={mac}
                     sections={toProjectedItems(currentBucket.advanced, isMixedScope)}

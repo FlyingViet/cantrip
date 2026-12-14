@@ -153,6 +153,23 @@ final class CantripHomeTabDrawerTests: XCTestCase {
         XCTAssertEqual(CantripTabsBadge.accessibilityValue(workingCount: 0, inputCount: 1, waitingCount: 1), "1 needs your input, 1 waiting")
     }
 
+    func testActivityPartitionSurfacesActiveBusyAndPinnedAboveIdle() {
+        let activeStreaming = session(plexID, "Plexible", streaming: true)
+        let pinnedIdle = session(bassID, "Bass Compass", locked: true)
+        let idleTab = session(newID, "Old Notes")
+        let selectedIdle = session("60000000-0000-0000-0000-000000000004", "Current Idle")
+        var childBusy = session("60000000-0000-0000-0000-000000000005", "Child Worker", streaming: true)
+        childBusy.parentID = "60000000-0000-0000-0000-000000000006"
+        let parentOfBusyChild = session("60000000-0000-0000-0000-000000000006", "Parent Repo")
+
+        let result = CantripTabActivityPartition.partition(
+            [idleTab, activeStreaming, pinnedIdle, selectedIdle, parentOfBusyChild, childBusy],
+            selectedID: selectedIdle.id
+        )
+        XCTAssertEqual(result.active.map(\.id), [activeStreaming.id, pinnedIdle.id, selectedIdle.id, parentOfBusyChild.id, childBusy.id])
+        XCTAssertEqual(result.idle.map(\.id), [idleTab.id])
+    }
+
     func testSearchMatchesNameFolderAndOutcome() {
         let tabs = [
             session(plexID, "Plexible", preview: "Cold launch faster", workdir: "/Users/me/Coding/Plexa"),

@@ -508,6 +508,9 @@ final class CantripTurnActivityRenderTests: XCTestCase {
         XCTAssertTrue(merged[0].text.contains("34pt bottom safe area inset"))
         XCTAssertTrue(CantripReasoningTurnModel.plainCopyText(steps: merged).contains("1. Inspect Duo split container"))
 
+        XCTAssertEqual(CantripInspectorSegment.allCases, [.activity, .live, .terminal])
+        XCTAssertEqual(CantripAgentInspectorSegment.allCases, [.activity, .profile, .spaces, .comms])
+
         let env = ProcessInfo.processInfo.environment
         let outPath = env["REASONING_QA_DIR"] ?? env["SIMCTL_CHILD_REASONING_QA_DIR"] ?? env["TEST_RUNNER_REASONING_QA_DIR"]
         guard let outPath, !outPath.isEmpty else { return }
@@ -517,18 +520,18 @@ final class CantripTurnActivityRenderTests: XCTestCase {
 
         try await renderPNG(Option1IOSChatHarness(remote: remote, sessionID: session.id), size: CGSize(width: 393, height: 852), scene: scene)
             .write(to: outDir.appendingPathComponent("ios-chat-reasoning-chip-dark.png"))
-        try await renderPNG(Option1IOSSheetHarness(remote: remote, inspectedID: msg1ID, segment: .reasoning), size: CGSize(width: 393, height: 852), scene: scene, style: .dark)
-            .write(to: outDir.appendingPathComponent("ios-inspector-reasoning-dark.png"))
-        try await renderPNG(Option1IOSSheetHarness(remote: remote, inspectedID: msg1ID, segment: .reasoning), size: CGSize(width: 393, height: 852), scene: scene, style: .light)
-            .write(to: outDir.appendingPathComponent("ios-inspector-reasoning-light.png"))
-        try await renderPNG(Option1DuoUnfoldedHarness(remote: remote, sessionID: session.id, inspectedID: msg2ID, segment: .reasoning), size: CGSize(width: 960, height: 820), scene: scene, style: .dark)
-            .write(to: outDir.appendingPathComponent("duo-unfolded-reasoning-dark.png"))
+        try await renderPNG(Option1IOSSheetHarness(remote: remote, inspectedID: msg1ID, segment: .activity), size: CGSize(width: 393, height: 852), scene: scene, style: .dark)
+            .write(to: outDir.appendingPathComponent("ios-inspector-activity-dark.png"))
+        try await renderPNG(Option1IOSSheetHarness(remote: remote, inspectedID: msg1ID, segment: .activity), size: CGSize(width: 393, height: 852), scene: scene, style: .light)
+            .write(to: outDir.appendingPathComponent("ios-inspector-activity-light.png"))
+        try await renderPNG(Option1DuoUnfoldedHarness(remote: remote, sessionID: session.id, inspectedID: msg2ID, segment: .activity), size: CGSize(width: 960, height: 820), scene: scene, style: .dark)
+            .write(to: outDir.appendingPathComponent("duo-unfolded-activity-dark.png"))
         try await renderPNG(Option1IOSAX3Harness(remote: remote, sessionID: session.id), size: CGSize(width: 393, height: 852), scene: scene, contentSize: .accessibilityExtraLarge)
             .write(to: outDir.appendingPathComponent("ios-ax3-reasoning-dark.png"))
-        try await renderPNG(Option1IOSSheetHarness(remote: remote, inspectedID: msg1ID, segment: .reasoning), size: CGSize(width: 393, height: 852), scene: scene, style: .dark, contentSize: .accessibilityExtraLarge)
-            .write(to: outDir.appendingPathComponent("ios-inspector-reasoning-ax3-dark.png"))
+        try await renderPNG(Option1IOSSheetHarness(remote: remote, inspectedID: msg1ID, segment: .activity), size: CGSize(width: 393, height: 852), scene: scene, style: .dark, contentSize: .accessibilityExtraLarge)
+            .write(to: outDir.appendingPathComponent("ios-inspector-activity-ax3-dark.png"))
         try await renderPNG(AgentInspectorReasoningHarness(remote: remote, inspectedID: msg1ID), size: CGSize(width: 340, height: 820), scene: scene, style: .dark)
-            .write(to: outDir.appendingPathComponent("duo-agent-inspector-reasoning-dark.png"))
+            .write(to: outDir.appendingPathComponent("duo-agent-inspector-activity-dark.png"))
     }
 }
 
@@ -664,7 +667,7 @@ private struct Option1DuoUnfoldedHarness: View {
 
 private struct AgentInspectorReasoningHarness: View {
     @ObservedObject var remote: CantripRemoteModel
-    @State var segment: CantripAgentInspectorSegment = .reasoning
+    @State var segment: CantripAgentInspectorSegment = .activity
     @State var inspectedID: String?
 
     init(remote: CantripRemoteModel, inspectedID: String?) {

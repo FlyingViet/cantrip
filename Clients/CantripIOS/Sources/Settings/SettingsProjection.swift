@@ -226,6 +226,11 @@ enum SettingsProjection {
                                   destination: .voice, isAdvanced: false, scope: .thisMac,
                                   title: "Voice brain tuning", footer: section.footer, link: section.link,
                                   summary: section.summary, fields: section.fields)
+                case ("models", "acp"):
+                    appendSection(id: "models/acp", wirePageID: page.id, wireSectionID: section.id,
+                                  destination: .models, isAdvanced: true, scope: .allTabs,
+                                  title: section.title, footer: section.footer, link: section.link,
+                                  summary: section.summary, fields: section.fields)
                 case ("models", _):
                     appendSection(id: "\(page.id)/\(section.id)", wirePageID: page.id, wireSectionID: section.id,
                                   destination: .models, isAdvanced: false, scope: .allTabs,
@@ -408,11 +413,17 @@ enum SettingsSearchIndex {
         NativeEntry(id: "native.backends", title: "Agent backends & sign-ins", subtitle: "Installed CLIs, sign-in status, and adding another backend",
                     keywords: ["claude", "copilot", "codex", "antigravity", "local", "backend", "sign in"],
                     destination: .models, scope: .allTabs, isAdvanced: false, iOSOnly: false, macOnly: false, requiresManifestPage: nil),
+        NativeEntry(id: "native.acpProfiles", title: "ACP Profiles", subtitle: "Agent Client Protocol stdio CLI profiles (OpenCode, Gemini, Cursor, Kiro)",
+                    keywords: ["acp", "profiles", "agents", "opencode", "gemini", "cursor", "kiro", "stdio", "advanced"],
+                    destination: .models, scope: .allTabs, isAdvanced: true, iOSOnly: false, macOnly: false, requiresManifestPage: nil),
 
         // Workspace & Memory
         NativeEntry(id: "native.memoryNotes", title: "Memory vault & notes", subtitle: "Browse what Cantrip remembers on your Mac",
                     keywords: ["memory", "vault", "notes", "remember", "markdown"],
                     destination: .workspace, scope: .allTabs, isAdvanced: false, iOSOnly: false, macOnly: false, requiresManifestPage: nil),
+        NativeEntry(id: "native.buildResources", title: "Build Resources", subtitle: "Heavy build queue, build root, and resource limits",
+                    keywords: ["build", "builds", "resources", "queue", "slots", "advanced"],
+                    destination: .workspace, scope: .allTabs, isAdvanced: true, iOSOnly: false, macOnly: false, requiresManifestPage: nil),
 
         // Tools & Integrations
         NativeEntry(id: "native.mcp", title: "MCP Servers", subtitle: "Shared Model Context Protocol servers and credentials",
@@ -422,8 +433,8 @@ enum SettingsSearchIndex {
                     keywords: ["skills", "library", "rules", "sync"],
                     destination: .tools, scope: .allTabs, isAdvanced: false, iOSOnly: false, macOnly: false, requiresManifestPage: nil),
         NativeEntry(id: "native.hooks", title: "Cantrip Hooks", subtitle: "Deterministic lifecycle hooks and repo trust",
-                    keywords: ["hooks", "pretooluse", "posttooluse", "trust", "automation"],
-                    destination: .tools, scope: .allTabs, isAdvanced: false, iOSOnly: false, macOnly: false, requiresManifestPage: nil),
+                    keywords: ["hooks", "pretooluse", "posttooluse", "trust", "automation", "advanced"],
+                    destination: .tools, scope: .allTabs, isAdvanced: true, iOSOnly: false, macOnly: false, requiresManifestPage: nil),
         NativeEntry(id: "native.github", title: "GitHub sign-in", subtitle: "Sign the Mac's gh CLI into GitHub",
                     keywords: ["github", "gh", "git", "login", "sign in", "builds"],
                     destination: .tools, scope: .allTabs, isAdvanced: false, iOSOnly: false, macOnly: false, requiresManifestPage: nil),
@@ -467,8 +478,8 @@ enum SettingsSearchIndex {
                     keywords: ["policy", "rules", "guardrails", "allow", "deny", "ask", "safety"],
                     destination: .privacy, scope: .allTabs, isAdvanced: false, iOSOnly: false, macOnly: false, requiresManifestPage: nil),
         NativeEntry(id: "native.sandbox", title: "Seatbelt Sandbox status", subtitle: "Verified OS-level workspace-write and offline confinement",
-                    keywords: ["sandbox", "seatbelt", "workspace-write", "offline", "isolation", "security"],
-                    destination: .privacy, scope: .allTabs, isAdvanced: false, iOSOnly: false, macOnly: false, requiresManifestPage: nil),
+                    keywords: ["sandbox", "seatbelt", "workspace-write", "offline", "isolation", "security", "advanced"],
+                    destination: .privacy, scope: .allTabs, isAdvanced: true, iOSOnly: false, macOnly: false, requiresManifestPage: nil),
         NativeEntry(id: "native.secrets", title: "Secrets Broker", subtitle: "Zero-exposure credential names and Bitwarden sync status",
                     keywords: ["secrets", "broker", "bitwarden", "keychain", "credentials", "passwords"],
                     destination: .privacy, scope: .allTabs, isAdvanced: false, iOSOnly: false, macOnly: false, requiresManifestPage: nil),
@@ -476,6 +487,20 @@ enum SettingsSearchIndex {
                     keywords: ["lan", "listener", "revoke", "rotate", "token", "pairing", "qr", "ticket"],
                     destination: .privacy, scope: .allPairedDevices, isAdvanced: false, iOSOnly: false, macOnly: false, requiresManifestPage: nil),
     ]
+
+    /// Filters top-level Settings destinations whose title or summary matches every search term.
+    static func matchingDestinations(query rawQuery: String) -> [SettingsDestination] {
+        let terms = rawQuery
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .split(whereSeparator: \.isWhitespace)
+            .map(String.init)
+        guard !terms.isEmpty else { return SettingsDestination.available }
+        return SettingsDestination.available.filter { dest in
+            let haystack = "\(dest.title) \(dest.summary)".lowercased()
+            return terms.allSatisfy { haystack.contains($0) }
+        }
+    }
 
     static func search(
         query rawQuery: String,

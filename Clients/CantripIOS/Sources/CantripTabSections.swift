@@ -66,6 +66,46 @@ enum CantripTabGrouping {
     }
 }
 
+/// Separates Active/Busy/Pinned tabs cleanly above auto-collapsed Idle tabs so active work
+/// always sits at the top of the sidebar with zero scrolling.
+enum CantripTabActivityPartition {
+    struct Result: Equatable {
+        let active: [CantripRemoteSession]
+        let idle: [CantripRemoteSession]
+    }
+
+    static func isActive(_ session: CantripRemoteSession, selectedID: String?) -> Bool {
+        if session.id == selectedID { return true }
+        if session.isStreaming { return true }
+        if (session.pendingInputCount ?? 0) > 0 { return true }
+        if session.isWaitingOnWait { return true }
+        if session.queuedCount > 0 { return true }
+        if (session.backgroundTaskCount ?? 0) > 0 { return true }
+        if session.isLocked == true { return true }
+        return false
+    }
+
+    static func partition(_ sessions: [CantripRemoteSession], selectedID: String?) -> Result {
+        var activeIDs = Set(sessions.filter { isActive($0, selectedID: selectedID) }.map(\.id))
+        // Keep parent-child hierarchy intact when a child tab is active.
+        for session in sessions where activeIDs.contains(session.id) {
+            if let parentID = session.parentID {
+                activeIDs.insert(parentID)
+            }
+        }
+        var active: [CantripRemoteSession] = []
+        var idle: [CantripRemoteSession] = []
+        for session in sessions {
+            if activeIDs.contains(session.id) {
+                active.append(session)
+            } else {
+                idle.append(session)
+            }
+        }
+        return Result(active: active, idle: idle)
+    }
+}
+
 /// Which sections this device keeps collapsed, per paired Mac (`CantripRemoteModel.tabSectionScope`).
 @MainActor
 final class CantripTabSectionCollapse: ObservableObject {

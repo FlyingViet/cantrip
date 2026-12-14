@@ -19,12 +19,12 @@ export interface SettingsDestinationMeta {
 }
 
 export const SETTINGS_DESTINATIONS: readonly SettingsDestinationMeta[] = [
+  { id: "devices", title: "Devices", summary: "Paired Macs, Remote Control, QR pairing, Watch and View Mac", icon: "antenna.radiowaves.left.and.right", legacyValue: "macs" },
   { id: "general", title: "General", summary: "Interface, startup, CLI and updates", icon: "gearshape", legacyValue: "appearance" },
   { id: "models", title: "Models", summary: "Active backend, models, tiers, quotas and backups", icon: "cpu", legacyValue: "models" },
   { id: "workspace", title: "Workspace & Memory", summary: "Cantrip Home, tabs, memory vault, Muse and build resources", icon: "house", legacyValue: "home" },
   { id: "tools", title: "Tools & Integrations", summary: "MCP servers, Skills, Hooks, GitHub and OpenAI API", icon: "point.3.connected", legacyValue: "tools" },
   { id: "voice", title: "Voice & Alerts", summary: "Full-Duplex Voice, speech, dictation and reply voice", icon: "waveform", legacyValue: "voice" },
-  { id: "devices", title: "Devices", summary: "Paired Macs, Remote Control, QR pairing, Watch and View Mac", icon: "antenna.radiowaves.left.and.right", legacyValue: "macs" },
   { id: "privacy", title: "Privacy & Safety", summary: "Location, personal context, Privacy Gate, Policy, Sandbox and Secrets", icon: "lock.shield", legacyValue: "location" },
 ];
 
@@ -205,6 +205,9 @@ export function projectSettingsManifest(
         case "models/duplexVoice":
           push(key, page.id, section.id, "voice", false, "thisMac", section, section.fields);
           break;
+        case "models/acp":
+          push(key, page.id, section.id, "models", true, "allTabs", section, section.fields);
+          break;
         case "home/home":
         case "home/tabs":
         case "memory/memory":
@@ -303,20 +306,34 @@ interface NativeSearchItem {
   keywords: string[];
   destination: SettingsDestinationID;
   scope: SettingsScopeKind;
+  isAdvanced?: boolean;
 }
 
 const NATIVE_ITEMS: readonly NativeSearchItem[] = [
+  { id: "native.pairedMacs", title: "Paired Macs & Connection", subtitle: "Pair, switch, test routes, or remove Macs", keywords: ["macs", "pair", "qr", "connection", "tailscale", "lan", "direct", "fallback"], destination: "devices", scope: "thisDevice" },
   { id: "native.pause", title: "Pause Agent", subtitle: "Stop every request from this PC until resumed", keywords: ["pause", "stop", "general"], destination: "general", scope: "thisDevice" },
   { id: "native.version", title: "App version & logs", subtitle: "Gateway version and diagnostic log folder", keywords: ["about", "version", "log", "updates"], destination: "general", scope: "thisDevice" },
   { id: "native.backends", title: "Agent backends & sign-ins", subtitle: "Ready backends and Add another backend setup", keywords: ["claude", "copilot", "codex", "antigravity", "backend", "sign in"], destination: "models", scope: "allTabs" },
+  { id: "native.acpProfiles", title: "ACP Profiles", subtitle: "Agent Client Protocol stdio CLI profiles", keywords: ["acp", "profiles", "agents", "opencode", "gemini", "cursor", "kiro", "advanced"], destination: "models", scope: "allTabs", isAdvanced: true },
+  { id: "native.buildResources", title: "Build Resources", subtitle: "Heavy build queue, build root, and resource limits", keywords: ["build", "builds", "resources", "queue", "slots", "advanced"], destination: "workspace", scope: "allTabs", isAdvanced: true },
   { id: "native.mcp", title: "MCP Servers", subtitle: "Shared Model Context Protocol servers on your Mac", keywords: ["mcp", "servers", "integrations", "tools"], destination: "tools", scope: "allTabs" },
-  { id: "native.hooks", title: "Cantrip Hooks", subtitle: "Deterministic lifecycle hooks and repo trust", keywords: ["hooks", "trust", "automation"], destination: "tools", scope: "allTabs" },
+  { id: "native.hooks", title: "Cantrip Hooks", subtitle: "Deterministic lifecycle hooks and repo trust", keywords: ["hooks", "trust", "automation", "advanced"], destination: "tools", scope: "allTabs", isAdvanced: true },
   { id: "native.github", title: "GitHub sign-in", subtitle: "Sign the Mac's gh CLI into github.com", keywords: ["github", "gh", "login", "sign in"], destination: "tools", scope: "allTabs" },
   { id: "native.voice", title: "Speech recognition & reply voice", subtitle: "Voice input and spoken replies on this PC", keywords: ["voice", "speech", "stt", "tts", "dictation", "duplex"], destination: "voice", scope: "thisDevice" },
-  { id: "native.pairedMacs", title: "Paired Macs & Connection", subtitle: "Pair, switch, test routes, or remove Macs", keywords: ["macs", "pair", "qr", "connection", "tailscale", "lan", "direct", "fallback"], destination: "devices", scope: "thisDevice" },
   { id: "native.location", title: "Share PC location", subtitle: "Approximate or precise location from Windows Location service", keywords: ["location", "weather", "precise", "privacy"], destination: "privacy", scope: "thisDevice" },
-  { id: "native.securitySummary", title: "Privacy Gate, Agent Policy, Seatbelt & Pairing Security", subtitle: "Safety overview and direct jump to LAN listener revocation", keywords: ["privacy", "gate", "policy", "sandbox", "seatbelt", "secrets", "revoke", "lan"], destination: "privacy", scope: "allPairedDevices" },
+  { id: "native.sandbox", title: "Seatbelt Sandbox status", subtitle: "Verified OS-level workspace-write and offline confinement", keywords: ["sandbox", "seatbelt", "workspace-write", "offline", "isolation", "advanced"], destination: "privacy", scope: "allTabs", isAdvanced: true },
+  { id: "native.securitySummary", title: "Privacy Gate, Agent Policy & Pairing Security", subtitle: "Safety overview and direct jump to LAN listener revocation", keywords: ["privacy", "gate", "policy", "secrets", "revoke", "lan"], destination: "privacy", scope: "allPairedDevices" },
 ];
+
+/** Filters top-level Settings destinations whose title or summary matches every search term. */
+export function filterSettingsDestinations(rawQuery: string): SettingsDestinationMeta[] {
+  const terms = rawQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!terms.length) return [...SETTINGS_DESTINATIONS];
+  return SETTINGS_DESTINATIONS.filter((dest) => {
+    const haystack = `${dest.title} ${dest.summary}`.toLowerCase();
+    return terms.every((t) => haystack.includes(t));
+  });
+}
 
 /**
  * Prerequisite-aware unified Settings Search across manifest fields (labels & help ONLY — never
@@ -401,7 +418,7 @@ export function searchSettings(
       title: item.title,
       subtitle: item.subtitle,
       destination: item.destination,
-      isAdvanced: false,
+      isAdvanced: Boolean(item.isAdvanced),
       scopeLabel: sLabel,
     });
   }

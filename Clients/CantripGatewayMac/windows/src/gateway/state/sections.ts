@@ -34,6 +34,35 @@ export function visibleTabs(group: TabGroup, collapsed: boolean, openID: string 
   return group.sessions.filter((item) => item.id === openID || item.isStreaming || (item.pendingInputCount ?? 0) > 0 || isWaitingTab(item));
 }
 
+/** True when a tab is open, working, waiting, queued, running background tasks, or pinned (locked). */
+export function isActiveTab(session: RemoteSessionSummary, openID: string | null): boolean {
+  return session.id === openID
+    || session.isStreaming
+    || (session.pendingInputCount ?? 0) > 0
+    || isWaitingTab(session)
+    || session.queuedCount > 0
+    || (session.backgroundTaskCount ?? 0) > 0
+    || session.isLocked === true;
+}
+
+/** Separates Active/Busy/Pinned tabs above Idle tabs while keeping parent-child cohesion and order. */
+export function partitionTabs(
+  sessions: RemoteSessionSummary[],
+  openID: string | null,
+): { active: RemoteSessionSummary[]; idle: RemoteSessionSummary[] } {
+  const activeIDs = new Set(sessions.filter((item) => isActiveTab(item, openID)).map((item) => item.id));
+  for (const item of sessions) {
+    if (activeIDs.has(item.id) && item.parentID) activeIDs.add(item.parentID);
+  }
+  const active: RemoteSessionSummary[] = [];
+  const idle: RemoteSessionSummary[] = [];
+  for (const item of sessions) {
+    if (activeIDs.has(item.id)) active.push(item);
+    else idle.push(item);
+  }
+  return { active, idle };
+}
+
 /** The section a tab shows under, or null for Tabs. */
 export function sectionOf(session: Pick<RemoteSessionSummary, "sectionID">, sections: TabSection[]): string | null {
   return session.sectionID && sections.some((section) => section.id === session.sectionID) ? session.sectionID : null;

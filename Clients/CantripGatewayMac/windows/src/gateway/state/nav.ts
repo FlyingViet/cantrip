@@ -6,16 +6,17 @@ import { closeBackgroundLog, openBackgroundLog, shownSessionID } from "./backgro
 import { agents, agentSessions, loadAgentDetail } from "./agentsAndSpaces";
 import * as remote from "./remote";
 
-export type Section = "chat" | "tasks" | "artifacts";
+export type Section = "chat" | "tasks" | "spaces" | "artifacts";
 
-export const SECTIONS: { id: Section; title: string; icon: "bubble.left.and.bubble.right" | "checklist" | "square.grid.2x2" }[] = [
+export const SECTIONS: { id: Section; title: string; icon: "bubble.left.and.bubble.right" | "checklist" | "sparkles" | "square.grid.2x2" }[] = [
   { id: "chat", title: "Chat", icon: "bubble.left.and.bubble.right" },
   { id: "tasks", title: "Tasks", icon: "checklist" },
+  { id: "spaces", title: "Spaces", icon: "sparkles" },
   { id: "artifacts", title: "Artifacts", icon: "square.grid.2x2" },
 ];
 
-export type InspectorSegment = "activity" | "reasoning" | "live" | "spaces" | "terminal";
-export type AgentInspectorSegment = "activity" | "reasoning" | "profile" | "spaces" | "comms";
+export type InspectorSegment = "activity" | "live" | "terminal";
+export type AgentInspectorSegment = "activity" | "profile" | "spaces" | "comms";
 
 export type SheetState =
   | { kind: "background"; focusSessionID?: string }
@@ -88,12 +89,7 @@ export function openActivityInspector(messageID?: string): void {
 }
 
 export function openReasoningInspector(messageID?: string): void {
-  batch(() => {
-    if (messageID) inspectedActivityMessageID.value = messageID;
-    if (openAgentID.value) agentInspectorSegment.value = "reasoning";
-    else inspectorSegment.value = "reasoning";
-    inspectorOpen.value = true;
-  });
+  openActivityInspector(messageID);
 }
 /** Inline sidebar tab search state. */
 export const tabSearchOpen = signal(false);

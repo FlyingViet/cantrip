@@ -15,7 +15,7 @@ import { RuleLibrarySheet } from "./agents/RuleLibrarySheet";
 import { ArtifactsView } from "./home/ArtifactsView";
 import { TasksView } from "./home/TasksView";
 import { InspectorPane } from "./inspector/InspectorPane";
-import { SpaceFullView } from "./spaces/SpaceView";
+import { SpaceFullView, SpacesHomeView } from "./spaces/SpaceView";
 import { ConfirmLayer, MenuLayer, Sheet, ToastLayer, toast } from "./kit";
 import { MascotCustomization } from "./pip/MascotCustomization";
 import { BuildsSheet } from "./sheets/BuildsSheet";
@@ -153,6 +153,7 @@ function Detail(): JSX.Element {
   if (nav.openTabID.value) return <ChatView key="tab" isTab />;
   switch (nav.section.value) {
     case "tasks": return <TasksView />;
+    case "spaces": return <SpacesHomeView />;
     case "artifacts": return <ArtifactsView />;
     default: return <ChatView key="home" isTab={false} />;
   }

@@ -98,13 +98,23 @@ final class CantripLeftMenuUITests: XCTestCase {
             tabs.tap()
             prefix = "drawer"
         }
+        let section = app.buttons["\(prefix).section.tasks"].firstMatch
+        XCTAssertTrue(section.waitForExistence(timeout: 10), "Home's sections show")
+        // Expand any auto-collapsed Idle disclosures so we can inspect all listed tabs.
+        let idleToggles = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "\(prefix).idle"))
+        _ = idleToggles.firstMatch.waitForExistence(timeout: 2)
+        for idx in 0..<idleToggles.count {
+            let toggle = idleToggles.element(boundBy: idx)
+            if toggle.exists && toggle.isHittable && (toggle.value as? String) == "Collapsed" {
+                toggle.tap()
+            }
+        }
         let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "\(prefix).tab."))
         XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 10), "The menu lists tabs")
         let all = rows.allElementsBoundByIndex.map(\.label)
         let wanted = try XCTUnwrap(all.first { title in all.filter { $0.localizedStandardContains(title) }.count == 1 },
                                    "A tab whose name no other tab contains: \(all)")
-        let section = app.buttons["\(prefix).section.tasks"].firstMatch
-        XCTAssertTrue(section.exists, "Home's sections show")
+        XCTAssertFalse(app.buttons["\(prefix).skillsHeader"].exists, "Skills section is removed from the left sidebar")
 
         app.buttons["\(prefix).searchButton"].firstMatch.tap()
         let field = app.textFields["\(prefix).search"].firstMatch

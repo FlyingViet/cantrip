@@ -855,7 +855,7 @@ export function MessageRow(props: {
   const hasReasoning = !isError && hasTurnReasoning(message);
   const reasoningSelected = Boolean(
     hasReasoning && nav.inspectorOpen.value && nav.inspectedActivityMessageID.value === message.id
-      && (nav.openAgentID.value ? nav.agentInspectorSegment.value === "reasoning" : nav.inspectorSegment.value === "reasoning"),
+      && (nav.openAgentID.value ? nav.agentInspectorSegment.value === "activity" : nav.inspectorSegment.value === "activity"),
   );
   const activitySelected = Boolean(
     hasActivityStrip && nav.inspectorOpen.value && nav.inspectedActivityMessageID.value === message.id

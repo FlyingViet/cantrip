@@ -1,10 +1,9 @@
 import SwiftUI
 
 /// Right-hand Inspector pane for a selected Specialist Agent on macOS (and iPad/Duo):
-/// `Activity` | `Reasoning` | `Profile` | `Spaces` | `Comms`.
+/// `Activity` (merged reasoning + tools) | `Profile` | `Spaces` | `Comms`.
 enum CantripAgentInspectorSegment: String, CaseIterable, Identifiable {
     case activity
-    case reasoning
     case profile
     case spaces
     case comms
@@ -13,7 +12,6 @@ enum CantripAgentInspectorSegment: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .activity: return "Activity"
-        case .reasoning: return "Reasoning"
         case .profile: return "Profile"
         case .spaces: return "Spaces"
         case .comms: return "Comms"
@@ -34,6 +32,7 @@ struct CantripAgentInspectorView: View {
     /// True when presented in a sheet on compact iPhone/folded Duo (adds a Done button).
     var showsCloseButton: Bool = false
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var detail: CantripAgentDetailResponse? {
         remote.agentDetails[agent.id]
@@ -103,16 +102,11 @@ struct CantripAgentInspectorView: View {
                     selectedMessageID: inspectedActivityMessageID,
                     onOpenTab: onSelectAgent
                 )
-            } else if segment == .reasoning {
-                CantripReasoningInspectorSegmentView(
-                    remote: remote,
-                    selectedMessageID: inspectedActivityMessageID
-                )
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         switch segment {
-                        case .activity, .reasoning:
+                        case .activity:
                             EmptyView()
                         case .profile:
                             profileContent
@@ -135,31 +129,69 @@ struct CantripAgentInspectorView: View {
 
     private var segmentBar: some View {
         HStack(spacing: 6) {
-            ViewThatFits(in: .horizontal) {
-                agentSegmentPills(equalWidth: true)
-                ScrollViewReader { proxy in
-                    let hasLeadingOverflow = segment != CantripAgentInspectorSegment.allCases.first
-                    let hasTrailingOverflow = segment != CantripAgentInspectorSegment.allCases.last
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        agentSegmentPills(equalWidth: false)
-                            .padding(.trailing, hasTrailingOverflow ? 16 : 0)
-                    }
-                    .mask(
-                        HStack(spacing: 0) {
-                            if hasLeadingOverflow {
-                                LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
-                                    .frame(width: 18)
-                            }
-                            Color.black
-                            if hasTrailingOverflow {
-                                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
-                                    .frame(width: 22)
+            if dynamicTypeSize.isAccessibilitySize {
+                Menu {
+                    ForEach(CantripAgentInspectorSegment.allCases) { item in
+                        Button {
+                            segment = item
+                        } label: {
+                            if segment == item {
+                                Label(item.title, systemImage: "checkmark")
+                            } else {
+                                Text(item.title)
                             }
                         }
-                    )
-                    .onAppear { proxy.scrollTo(segment, anchor: .center) }
-                    .onChange(of: segment) { _, next in
-                        withAnimation(.easeOut(duration: 0.16)) { proxy.scrollTo(next, anchor: .center) }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        if segment == .activity, remote.selectedSession?.isStreaming == true {
+                            Circle()
+                                .fill(CantripHomeTheme.workingAmber)
+                                .frame(width: 7, height: 7)
+                        }
+                        Text(segment.title)
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .background(CantripHomeTheme.elevatedSurface(for: colorScheme), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Agent inspector section: \(segment.title)")
+                .accessibilityIdentifier("agent.inspector.segment.picker")
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    agentSegmentPills(equalWidth: true)
+                    ScrollViewReader { proxy in
+                        let hasLeadingOverflow = segment != CantripAgentInspectorSegment.allCases.first
+                        let hasTrailingOverflow = segment != CantripAgentInspectorSegment.allCases.last
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            agentSegmentPills(equalWidth: false)
+                                .padding(.trailing, hasTrailingOverflow ? 16 : 0)
+                        }
+                        .mask(
+                            HStack(spacing: 0) {
+                                if hasLeadingOverflow {
+                                    LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
+                                        .frame(width: 18)
+                                }
+                                Color.black
+                                if hasTrailingOverflow {
+                                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                                        .frame(width: 22)
+                                }
+                            }
+                        )
+                        .onAppear { proxy.scrollTo(segment, anchor: .center) }
+                        .onChange(of: segment) { _, next in
+                            withAnimation(.easeOut(duration: 0.16)) { proxy.scrollTo(next, anchor: .center) }
+                        }
                     }
                 }
             }

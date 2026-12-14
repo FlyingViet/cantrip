@@ -378,12 +378,12 @@ final class TurnActivityMacRenderTests: XCTestCase {
         }
     }
 
-    func testInspectorReasoningTabAndMacScreenshots() async throws {
+    func testInspectorActivityMergesReasoningAndMacScreenshots() async throws {
         let (remote, _, _) = try await makeFixture()
         let session = try XCTUnwrap(remote.selectedSession)
         let turns = CantripReasoningTurnModel.turns(in: session)
-        XCTAssertTrue(CantripInspectorSegment.allCases.contains(.reasoning))
-        XCTAssertTrue(CantripAgentInspectorSegment.allCases.contains(.reasoning))
+        XCTAssertEqual(CantripInspectorSegment.allCases, [.activity, .live, .terminal])
+        XCTAssertEqual(CantripAgentInspectorSegment.allCases, [.activity, .profile, .spaces, .comms])
         XCTAssertEqual(turns.map(\.messageID), ["a1", "a2"])
         XCTAssertFalse(turns[0].isStreaming)
         XCTAssertTrue(turns[1].isStreaming)
@@ -398,7 +398,7 @@ final class TurnActivityMacRenderTests: XCTestCase {
             ("dark", ColorScheme.dark, NSAppearance.Name.darkAqua),
             ("light", ColorScheme.light, NSAppearance.Name.aqua),
         ] {
-            let view = Option1MacHarness(remote: remote, sessionID: session.id, inspectedID: "a2", segment: .reasoning)
+            let view = Option1MacHarness(remote: remote, sessionID: session.id, inspectedID: "a2", segment: .activity)
                 .preferredColorScheme(scheme)
             let hosting = NSHostingController(rootView: view)
             let window = NSWindow(contentViewController: hosting)
@@ -414,7 +414,7 @@ final class TurnActivityMacRenderTests: XCTestCase {
             let rep = try XCTUnwrap(rootView.bitmapImageRepForCachingDisplay(in: rootView.bounds))
             rootView.cacheDisplay(in: rootView.bounds, to: rep)
             try XCTUnwrap(rep.representation(using: .png, properties: [:]))
-                .write(to: outDir.appendingPathComponent("mac-inspector-reasoning-\(label).png"))
+                .write(to: outDir.appendingPathComponent("mac-inspector-activity-\(label).png"))
         }
     }
 }
@@ -454,10 +454,10 @@ private struct Option1MacHarness: View {
                             cantripSessionID: sessionID,
                             remoteMessage: msg,
                             onOpenActivity: { inspectedID = msg.id; segment = .activity },
-                            onOpenReasoning: { inspectedID = msg.id; segment = .reasoning },
+                            onOpenReasoning: { inspectedID = msg.id; segment = .activity },
                             foldedConsultations: folded.byOwner[msg.id] ?? [],
                             isActivityInspected: segment == .activity && inspectedID == msg.id,
-                            isReasoningInspected: segment == .reasoning && inspectedID == msg.id
+                            isReasoningInspected: segment == .activity && inspectedID == msg.id
                         )
                     }
                 }

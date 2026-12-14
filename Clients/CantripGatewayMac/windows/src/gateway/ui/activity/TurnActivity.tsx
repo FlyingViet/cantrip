@@ -1,6 +1,6 @@
 // Option 1 single quiet Activity strip + right Inspector -> Activity timeline for Windows Gateway.
 import type { JSX } from "preact";
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import type {
   RemoteHandoffResult,
   RemoteReasoningStep,
@@ -87,46 +87,106 @@ export function TurnActivityStrip(props: {
 export function ActivityInspectorSegment(): JSX.Element {
   const session = remote.selectedSession.value;
   const [filter, setFilter] = useState<ActivityFilter>("timeline");
+  const [showFullDetails, setShowFullDetails] = useState(true);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [loadedReasoning, setLoadedReasoning] = useState<Record<string, RemoteReasoningStep[]>>({});
   const [loadedStep, setLoadedStep] = useState<Record<string, { input?: string; output?: string }>>({});
   const nowSec = now.value / 1000;
+
+  const messages = (session && "messages" in session && Array.isArray(session.messages)) ? session.messages : [];
+  const folded = foldTurnConsultations(messages);
+  const liveID = session?.isStreaming ? [...messages].reverse().find(isAssistantTurn)?.id ?? null : null;
+
+  const turns: TurnActivityModel[] = [];
+  if (session) {
+    for (const msg of messages) {
+      if (isAssistantTurn(msg)) {
+        const m = buildTurnActivityModel(msg, folded.byOwner.get(msg.id) ?? [], session, msg.id === liveID);
+        if (m.hasActivity) turns.push(m);
+      } else if (msg.role === "handoff" && msg.handoffResult?.kind === "ask" && !folded.foldedIDs.has(msg.id)) {
+        turns.push(standaloneConsultationModel(msg, msg.handoffResult, session.id));
+      }
+    }
+  }
+
+  let idx = turns.findIndex((t) => t.messageID === nav.inspectedActivityMessageID.value);
+  if (idx < 0) idx = turns.length - 1;
+  const model = turns[idx] ?? null;
+
+  // Automatically fetch full reasoning & tool step details when Full details mode is active.
+  useEffect(() => {
+    if (!showFullDetails || !model) return;
+    let cancelled = false;
+    if (model.reasoningBytes > 0 && (!loadedReasoning[model.messageID] || model.isLive)) {
+      void remote.reasoningSteps(model.sessionID, model.messageID, model.isLive)
+        .then((steps) => {
+          if (!cancelled) setLoadedReasoning((prev) => ({ ...prev, [model.messageID]: steps }));
+        })
+        .catch(() => { /* fallback to existing detail */ });
+    }
+    for (const ev of model.timeline) {
+      if ((ev.kind === "step" || ev.kind === "build") && ev.activityID && ev.detailBytes) {
+        const key = `${model.messageID}:${ev.activityID}`;
+        if (!loadedStep[key]) {
+          void remote.stepDetail(model.sessionID, model.messageID, ev.activityID)
+            .then((step) => {
+              if (!cancelled && step) setLoadedStep((prev) => ({ ...prev, [key]: step }));
+            })
+            .catch(() => { /* fallback to existing detail */ });
+        }
+      }
+    }
+    return () => { cancelled = true; };
+  }, [showFullDetails, model?.messageID, model?.reasoningBytes, model?.timeline.length, model?.isLive]);
 
   if (!session) {
     return <div class="insp-empty padded">Open a chat or project tab to inspect turn activity.</div>;
   }
 
-  const messages = ("messages" in session && Array.isArray(session.messages)) ? session.messages : [];
-  const folded = foldTurnConsultations(messages);
-  const liveID = session.isStreaming ? [...messages].reverse().find(isAssistantTurn)?.id ?? null : null;
-
-  const turns: TurnActivityModel[] = [];
-  for (const msg of messages) {
-    if (isAssistantTurn(msg)) {
-      const m = buildTurnActivityModel(msg, folded.byOwner.get(msg.id) ?? [], session, msg.id === liveID);
-      if (m.hasActivity) turns.push(m);
-    } else if (msg.role === "handoff" && msg.handoffResult?.kind === "ask" && !folded.foldedIDs.has(msg.id)) {
-      turns.push(standaloneConsultationModel(msg, msg.handoffResult, session.id));
-    }
-  }
-
-  if (!turns.length) {
+  if (!model) {
     return (
       <div class="inspector-scroll" data-id="inspector.activity">
         <div class="insp-empty padded">
-          No turn activity yet. Click any turn’s Activity strip to inspect its chronological timeline, build logs, and consultations.
+          No turn activity yet. Click any turn’s Activity or Reasoning strip to inspect its chronological reasoning, tool steps, build logs, and consultations.
         </div>
       </div>
     );
   }
 
-  let idx = turns.findIndex((t) => t.messageID === nav.inspectedActivityMessageID.value);
-  if (idx < 0) idx = turns.length - 1;
-  const model = turns[idx];
   const hiddenResolved = new Set(model.resolvedFailed.map((e) => e.id));
+  const mergedTimeline: RemoteTurnActivityEvent[] = [...model.timeline];
+  const fetchedReasoning = loadedReasoning[model.messageID] ?? [];
+  if (fetchedReasoning.length > 0) {
+    let seq = mergedTimeline.reduce((m, e) => Math.max(m, e.sequence || 0), 0) + 1;
+    fetchedReasoning.forEach((step, i) => {
+      const num = step.number ?? i + 1;
+      const eid = `reasoning:${num}`;
+      const ex = mergedTimeline.find((e) => e.id === eid);
+      if (ex) {
+        if (!ex.detail && step.text) ex.detail = step.text;
+        if (!ex.title && step.title) ex.title = step.title;
+      } else {
+        mergedTimeline.push({
+          id: eid,
+          kind: "reasoning",
+          title: step.title || `Reasoning ${num}`,
+          detail: step.text || undefined,
+          state: model.isLive && i === fetchedReasoning.length - 1 ? "running" : "completed",
+          startedAt: step.timestamp,
+          finishedAt: step.timestamp,
+          timelineAt: step.timestamp ?? model.createdAt ?? 0,
+          sequence: seq++,
+          stepNumber: num,
+        });
+      }
+    });
+    mergedTimeline.sort((a, b) => (a.timelineAt - b.timelineAt) || (a.sequence - b.sequence));
+  }
+  const mergedSteps = mergedTimeline.filter((e) => e.kind === "step" || e.kind === "subagent" || e.kind === "reasoning" || e.kind === "note");
 
   function openTranscript(ev: RemoteTurnActivityEvent): void {
-    const raw = model.rawCardsByID.get(ev.id);
+    const raw = model!.rawCardsByID.get(ev.id);
     const result: RemoteHandoffResult = raw ?? {
       delegationID: ev.delegationID || ev.id,
       tabID: ev.tabID || "",
@@ -144,26 +204,39 @@ export function ActivityInspectorSegment(): JSX.Element {
     nav.sheet.value = { kind: "agentOutput", result };
   }
 
+  function isEventOpen(ev: RemoteTurnActivityEvent): boolean {
+    return showFullDetails ? !collapsed.has(ev.id) : expanded.has(ev.id);
+  }
+
   async function toggleExpand(ev: RemoteTurnActivityEvent): Promise<void> {
-    const next = new Set(expanded);
-    if (next.has(ev.id)) {
-      next.delete(ev.id);
+    const currentlyOpen = isEventOpen(ev);
+    if (showFullDetails) {
+      const next = new Set(collapsed);
+      if (currentlyOpen) next.add(ev.id);
+      else next.delete(ev.id);
+      setCollapsed(next);
+      if (currentlyOpen) return;
+    } else {
+      const next = new Set(expanded);
+      if (currentlyOpen) {
+        next.delete(ev.id);
+        setExpanded(next);
+        return;
+      }
+      next.add(ev.id);
       setExpanded(next);
-      return;
     }
-    next.add(ev.id);
-    setExpanded(next);
-    if (ev.kind === "reasoning" && model.reasoningBytes > 0 && !loadedReasoning[model.messageID]) {
+    if (ev.kind === "reasoning" && model!.reasoningBytes > 0 && !loadedReasoning[model!.messageID]) {
       try {
-        const steps = await remote.reasoningSteps(model.sessionID, model.messageID, model.isLive);
-        setLoadedReasoning((prev) => ({ ...prev, [model.messageID]: steps }));
+        const steps = await remote.reasoningSteps(model!.sessionID, model!.messageID, model!.isLive);
+        setLoadedReasoning((prev) => ({ ...prev, [model!.messageID]: steps }));
       } catch { /* fallback to existing detail */ }
     }
     if ((ev.kind === "step" || ev.kind === "build") && ev.activityID && ev.detailBytes) {
-      const key = `${model.messageID}:${ev.activityID}`;
+      const key = `${model!.messageID}:${ev.activityID}`;
       if (!loadedStep[key]) {
         try {
-          const step = await remote.stepDetail(model.sessionID, model.messageID, ev.activityID);
+          const step = await remote.stepDetail(model!.sessionID, model!.messageID, ev.activityID);
           if (step) setLoadedStep((prev) => ({ ...prev, [key]: step }));
         } catch { /* fallback to existing detail */ }
       }
@@ -171,7 +244,7 @@ export function ActivityInspectorSegment(): JSX.Element {
   }
 
   const renderEventCard = (ev: RemoteTurnActivityEvent) => {
-    const isOpen = expanded.has(ev.id);
+    const isOpen = isEventOpen(ev);
     const active = isTimelineEventActive(ev);
     const loadedStepData = ev.activityID ? loadedStep[`${model.messageID}:${ev.activityID}`] : undefined;
     const loadedStepR = ev.kind === "reasoning"
@@ -235,6 +308,17 @@ export function ActivityInspectorSegment(): JSX.Element {
         {model.createdAt ? <span class="mono-digits muted">{formatActivityClock(model.createdAt)}</span> : null}
         {model.isRunning ? <span class="insp-act-pill working">Working</span> : null}
         <span class="grow" />
+        <button
+          type="button"
+          class="insp-link-btn"
+          onClick={() => {
+            setShowFullDetails((v) => !v);
+            setCollapsed(new Set());
+            setExpanded(new Set());
+          }}
+        >
+          {showFullDetails ? "Compact" : "Full details"}
+        </button>
         {turns.length > 1 ? (
           <span class="insp-act-nav">
             <button type="button" class="icon-btn" aria-label="Previous turn" disabled={idx === 0}
@@ -256,10 +340,10 @@ export function ActivityInspectorSegment(): JSX.Element {
 
       <div class="insp-act-filters" role="tablist" aria-label="Activity filter">
         {([
-          ["timeline", "All", Math.max(0, model.timeline.length - model.resolvedFailed.length)],
+          ["timeline", "All", Math.max(0, mergedTimeline.length - model.resolvedFailed.length)],
           ["builds", "Builds", model.builds.length],
           ["agents", "Agents", model.consultations.length],
-          ["steps", "Steps", model.steps.length],
+          ["steps", "Steps", mergedSteps.length],
         ] as const).map(([id, label, count]) => (
           <button
             key={id}
@@ -276,7 +360,7 @@ export function ActivityInspectorSegment(): JSX.Element {
 
       {filter === "timeline" ? (
         <div class="insp-act-list">
-          {model.timeline.filter((ev) => !hiddenResolved.has(ev.id)).map((ev) => (
+          {mergedTimeline.filter((ev) => !hiddenResolved.has(ev.id)).map((ev) => (
             <div key={ev.id} class="insp-act-group">
               {renderEventCard(ev)}
               {ev.id === model.latestBuild?.id ? resolvedSection : null}
@@ -336,7 +420,7 @@ export function ActivityInspectorSegment(): JSX.Element {
         </div>
       ) : (
         <div class="insp-act-list">
-          {!model.steps.length ? <div class="insp-empty">No reasoning or tool steps recorded yet.</div> : model.steps.map(renderEventCard)}
+          {!mergedSteps.length ? <div class="insp-empty">No reasoning or tool steps recorded yet.</div> : mergedSteps.map(renderEventCard)}
         </div>
       )}
     </div>

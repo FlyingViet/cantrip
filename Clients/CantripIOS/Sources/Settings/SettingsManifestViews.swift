@@ -205,17 +205,8 @@ struct SettingsProjectedFocusNavigationModifier: ViewModifier {
             #endif
             .onChange(of: focus?.nonce, initial: true) { _, _ in
                 guard let focus, focus.destination == destination else { return }
-                #if os(iOS)
-                if focus.openAdvanced, !advancedSections.isEmpty {
-                    let allowed = focusRouter != nil
-                        ? focusRouter!.consumeContainerPush(matching: destination)?.nonce == focus.nonce
-                        : localFocusGuard.consumeIfNew(focus, matching: destination) != nil
-                    if allowed { pushAdvanced = true }
-                    return
-                }
-                #endif
                 if let targetSectionID = focus.sectionID,
-                   let match = sections.first(where: { $0.wireSectionID == targetSectionID && $0.section.link == true }) {
+                   let match = (sections + advancedSections).first(where: { $0.wireSectionID == targetSectionID && $0.section.link == true }) {
                     let allowed = focusRouter != nil
                         ? focusRouter!.consumeLinkPush(matching: destination)?.nonce == focus.nonce
                         : localFocusGuard.consumeIfNew(focus, matching: destination) != nil
@@ -249,11 +240,10 @@ extension View {
     }
 }
 
-/// Nested Advanced entry: pushes a compact subpage on folded iOS (avoiding long inline accordions
-/// and supporting automatic route-based push from Search hits) and renders a clean DisclosureGroup
-/// on macOS / desktop. Never renders when `sections` is empty; keeps `.navigationDestination` on
-/// the enclosing `Form` via `pushAdvanced` binding so the `Section` stays native and unmodified.
-struct SettingsAdvancedGroup: View {
+/// Collapsed-by-default `Advanced` DisclosureGroup shared across iOS, Duo, and macOS.
+/// Renders projected advanced manifest sections and optional native power-user rows cleanly inside
+/// one Form Section (avoiding nested `Section` inside `DisclosureGroup`, which breaks iOS Form layout).
+struct SettingsAdvancedGroup<ExtraContent: View>: View {
     let destination: SettingsDestination
     let title: String
     let subtitle: String
@@ -262,7 +252,10 @@ struct SettingsAdvancedGroup: View {
     var showScopeBadges: Bool = false
     var focus: SettingsNavigationFocus? = nil
     @Binding var pushAdvanced: Bool
+    let hasExtraContent: Bool
+    let extraContent: ExtraContent
     @State private var expanded = false
+    @Environment(\.cantripSettings) private var store
     @Environment(\.settingsFocusRouter) private var focusRouter
 
     init(
@@ -273,7 +266,9 @@ struct SettingsAdvancedGroup: View {
         macName: String,
         showScopeBadges: Bool = false,
         focus: SettingsNavigationFocus? = nil,
-        pushAdvanced: Binding<Bool> = .constant(false)
+        pushAdvanced: Binding<Bool> = .constant(false),
+        hasExtraContent: Bool = true,
+        @ViewBuilder extraContent: () -> ExtraContent
     ) {
         self.destination = destination
         self.title = title
@@ -283,46 +278,63 @@ struct SettingsAdvancedGroup: View {
         self.showScopeBadges = showScopeBadges
         self.focus = focus
         _pushAdvanced = pushAdvanced
+        self.hasExtraContent = hasExtraContent
+        self.extraContent = extraContent()
     }
 
     var body: some View {
-        if !sections.isEmpty {
-            #if os(iOS)
-            Section {
-                Button {
-                    focusRouter?.clear()
-                    pushAdvanced = true
-                } label: {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Label(title, systemImage: "slider.horizontal.3")
-                                .foregroundStyle(.primary)
-                            Text(subtitle)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 8)
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.tertiary)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("settings.advanced.\(destination.rawValue)")
-            }
-            #else
+        if !sections.isEmpty || hasExtraContent {
             Section {
                 DisclosureGroup(isExpanded: $expanded) {
-                    SettingsProjectedManifestSections(
-                        destination: destination,
-                        sections: sections,
-                        macName: macName,
-                        showScopeBadges: showScopeBadges,
-                        highlightedFieldKey: focus?.fieldKey,
-                        focus: focus
-                    )
+                    if hasExtraContent {
+                        extraContent
+                    }
+                    if let store, let manifest = store.manifest {
+                        ForEach(sections) { item in
+                            if item.section.link == true {
+                                NavigationLink {
+                                    SettingsManifestLinkPage(
+                                        store: store,
+                                        pageID: item.wirePageID,
+                                        sectionID: item.wireSectionID,
+                                        highlightedFieldKey: focus?.fieldKey
+                                    )
+                                    .settingsBack(to: destination.title)
+                                } label: {
+                                    LabeledContent(item.section.title, value: item.section.summary ?? "")
+                                }
+                                .accessibilityIdentifier("settings.section.\(item.wireSectionID)")
+                            } else {
+                                let visibleFields = manifest.visibleFields(item.section)
+                                if !visibleFields.isEmpty {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        if showScopeBadges {
+                                            SettingsScopedSectionHeader(title: item.section.title, scope: item.scope, macName: macName)
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(.secondary)
+                                        } else {
+                                            Text(item.section.title)
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        if let footer = item.section.footer {
+                                            Text(footer)
+                                                .font(.caption2)
+                                                .foregroundStyle(.tertiary)
+                                        }
+                                    }
+                                    .padding(.top, 4)
+                                    ForEach(visibleFields) { field in
+                                        SettingsManifestFieldRow(
+                                            store: store,
+                                            field: field,
+                                            highlighted: focus?.fieldKey == field.key
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         Label(title, systemImage: "slider.horizontal.3")
@@ -335,13 +347,37 @@ struct SettingsAdvancedGroup: View {
                 .accessibilityIdentifier("settings.advanced.\(destination.rawValue)")
                 .onChange(of: focus?.nonce, initial: true) { _, _ in
                     guard let focus, focus.destination == destination, focus.openAdvanced else { return }
-                    if focusRouter?.consumeContainerPush(matching: destination)?.nonce == focus.nonce {
+                    if focusRouter == nil || focusRouter?.consumeContainerPush(matching: destination)?.nonce == focus.nonce {
                         expanded = true
                     }
                 }
             }
-            #endif
         }
+    }
+}
+
+extension SettingsAdvancedGroup where ExtraContent == EmptyView {
+    init(
+        destination: SettingsDestination,
+        title: String,
+        subtitle: String,
+        sections: [SettingsProjection.ProjectedSection],
+        macName: String,
+        showScopeBadges: Bool = false,
+        focus: SettingsNavigationFocus? = nil,
+        pushAdvanced: Binding<Bool> = .constant(false)
+    ) {
+        self.init(
+            destination: destination,
+            title: title,
+            subtitle: subtitle,
+            sections: sections,
+            macName: macName,
+            showScopeBadges: showScopeBadges,
+            focus: focus,
+            pushAdvanced: pushAdvanced,
+            hasExtraContent: false
+        ) { EmptyView() }
     }
 }
 

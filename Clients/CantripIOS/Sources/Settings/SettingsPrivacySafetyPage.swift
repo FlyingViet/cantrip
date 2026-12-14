@@ -20,6 +20,7 @@ struct SettingsPrivacySafetyPage: View {
     @State private var isLoadingFeeds = false
     @State private var sandboxTestReport: CantripSandboxSelfTestReport?
     @State private var testingSandbox = false
+    @State private var pushAdvanced = false
     @State private var loadError: String?
 
     private var projected: SettingsProjection.ProjectedDestination {
@@ -106,8 +107,70 @@ struct SettingsPrivacySafetyPage: View {
                 Text("Privacy Gate routes private data away from cloud models. Agent Policy checks every tool call before execution.")
             }
 
-            // 4. Verified Seatbelt Sandbox status
+            // 4. Secrets Broker
             Section {
+                NavigationLink {
+                    SettingsSecretsPage(remote: remote)
+                        .settingsBack(to: SettingsDestination.privacy.title)
+                } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack {
+                            Label("Secrets Broker", systemImage: "key.fill")
+                            Spacer()
+                            if secretsError != nil {
+                                Text("Unavailable")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.orange)
+                            } else if let secrets {
+                                Text("\(secrets.items.count) synced")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        Text(secretsError ?? secrets?.status() ?? (remote.isConfigured ? (isLoadingFeeds ? "Checking…" : "Zero-exposure credentials injected only into approved processes.") : "Pair a Mac to view synced secret names."))
+                            .font(.caption)
+                            .foregroundStyle(secretsError != nil ? Color.orange : Color.secondary)
+                    }
+                }
+                .disabled(!remote.isConfigured)
+                .accessibilityIdentifier("settings.privacy.secretsBroker")
+            } header: {
+                SettingsScopedSectionHeader(title: "Secrets Broker", scope: .allTabs, macName: remote.macName)
+            }
+
+            // 5. Active LAN listener & pairing revocation summary (read-only link to Devices › Remote Control)
+            if remote.isConfigured {
+                Section {
+                    LabeledContent("Remote control", value: remoteControlEnabled ? "Listening" : "Off")
+                    if let lanStatusSummary, !lanStatusSummary.isEmpty {
+                        LabeledContent("LAN listener", value: lanStatusSummary)
+                            .font(.caption)
+                    }
+                    Button {
+                        onNavigate(SettingsNavigationFocus(destination: .devices, fieldKey: "revokePairingTickets"))
+                    } label: {
+                        Label("Manage LAN Listener & Revoke Pairing Codes", systemImage: "arrow.right.circle")
+                    }
+                    .accessibilityIdentifier("settings.privacy.managePairing")
+                } header: {
+                    SettingsScopedSectionHeader(title: "Network & Pairing Security", scope: .allPairedDevices, macName: remote.macName)
+                } footer: {
+                    Text("QR pairing codes use 5-minute single-use tickets. Manage Remote Control, LAN ports, ticket revocation, and token rotation in Devices.")
+                }
+            }
+
+            // 6. Advanced: Verified Seatbelt Sandbox status & kernel self-test (collapsed by default)
+            SettingsAdvancedGroup(
+                destination: .privacy,
+                title: "Advanced",
+                subtitle: "Verified macOS Seatbelt Sandbox status and kernel confinement self-test",
+                sections: projected.advanced,
+                macName: remote.macName,
+                showScopeBadges: true,
+                focus: focus,
+                pushAdvanced: $pushAdvanced,
+                hasExtraContent: true
+            ) {
                 HStack {
                     Label("macOS Seatbelt Sandbox", systemImage: "shield.lefthalf.filled")
                     Spacer()
@@ -157,62 +220,10 @@ struct SettingsPrivacySafetyPage: View {
                     .font(.caption)
                     .foregroundStyle(report.passed ? Color.green : Color.orange)
                 }
-            } header: {
-                SettingsScopedSectionHeader(title: "Verified Sandbox", scope: .allTabs, macName: remote.macName)
-            } footer: {
+
                 Text("Per-tab Seatbelt profiles enforce default-deny filesystem and network isolation at the macOS kernel boundary.")
-            }
-
-            // 5. Secrets Broker
-            Section {
-                NavigationLink {
-                    SettingsSecretsPage(remote: remote)
-                        .settingsBack(to: SettingsDestination.privacy.title)
-                } label: {
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack {
-                            Label("Secrets Broker", systemImage: "key.fill")
-                            Spacer()
-                            if secretsError != nil {
-                                Text("Unavailable")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.orange)
-                            } else if let secrets {
-                                Text("\(secrets.items.count) synced")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        Text(secretsError ?? secrets?.status() ?? (remote.isConfigured ? (isLoadingFeeds ? "Checking…" : "Zero-exposure credentials injected only into approved processes.") : "Pair a Mac to view synced secret names."))
-                            .font(.caption)
-                            .foregroundStyle(secretsError != nil ? Color.orange : Color.secondary)
-                    }
-                }
-                .disabled(!remote.isConfigured)
-                .accessibilityIdentifier("settings.privacy.secretsBroker")
-            } header: {
-                SettingsScopedSectionHeader(title: "Secrets Broker", scope: .allTabs, macName: remote.macName)
-            }
-
-            // 6. Active LAN listener & pairing revocation summary (read-only link to Devices › Remote Control)
-            if remote.isConfigured {
-                Section {
-                    LabeledContent("Remote control", value: remoteControlEnabled ? "Listening" : "Off")
-                    if let lanStatusSummary, !lanStatusSummary.isEmpty {
-                        LabeledContent("LAN listener", value: lanStatusSummary)
-                            .font(.caption)
-                    }
-                    Button {
-                        onNavigate(SettingsNavigationFocus(destination: .devices, fieldKey: "revokePairingTickets"))
-                    } label: {
-                        Label("Manage LAN Listener & Revoke Pairing Codes", systemImage: "arrow.right.circle")
-                    }
-                    .accessibilityIdentifier("settings.privacy.managePairing")
-                } header: {
-                    SettingsScopedSectionHeader(title: "Network & Pairing Security", scope: .allPairedDevices, macName: remote.macName)
-                } footer: {
-                    Text("QR pairing codes use 5-minute single-use tickets. Manage Remote Control, LAN ports, ticket revocation, and token rotation in Devices.")
-                }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             if let loadError {
@@ -253,9 +264,12 @@ struct SettingsPrivacySafetyPage: View {
         .settingsProjectedNavigation(
             destination: .privacy,
             sections: projected.primary,
+            advancedSections: projected.advanced,
+            advancedTitle: "Advanced",
             macName: remote.macName,
             showScopeBadges: true,
-            focus: focus
+            focus: focus,
+            pushAdvanced: $pushAdvanced
         )
         .navigationTitle(SettingsDestination.privacy.title)
         .navigationBarTitleDisplayMode(.inline)

@@ -314,7 +314,7 @@ export function buildTurnActivityModel(
     notesText: fold?.notes ?? "",
     noteCount: fold?.work.notes ?? 0,
     reasoningBytes: message.reasoningBytes ?? 0,
-    hasActivity: events.length > 0 || Boolean(fold?.notes?.trim()),
+    hasActivity: events.length > 0 || (message.reasoningBytes ?? 0) > 0 || Boolean(fold?.notes?.trim()),
     totalItems: Math.max(events.length - resolvedFailed.length, fold?.work.notes ?? 0),
     progressFraction,
     rawCardsByID,

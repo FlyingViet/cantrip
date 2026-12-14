@@ -43,23 +43,26 @@ extension RemoteControlServer {
     let macSettingsState=null,macSettingsSupported=false;
     const SETTINGS_V2_KEY="cantrip.settings.lastPage.v2",SETTINGS_LEGACY_KEY="cantrip.settings.lastPage";
     const SETTINGS_7_DESTINATIONS=[
+      {id:"devices",title:"Devices",summary:"Remote Control, QR pairing, Watch and View Mac",legacy:"macs"},
       {id:"general",title:"General",summary:"Interface, startup, CLI and updates",legacy:"appearance"},
       {id:"models",title:"Models",summary:"Active backend, models, tiers and backups",legacy:"models"},
       {id:"workspace",title:"Workspace & Memory",summary:"Home, tabs, memory vault, Muse and resources",legacy:"home"},
       {id:"tools",title:"Tools & Integrations",summary:"MCP, Skills, Hooks, GitHub and OpenAI API",legacy:"tools"},
       {id:"voice",title:"Voice & Alerts",summary:"Full-Duplex Voice brain and spoken replies",legacy:"voice"},
-      {id:"devices",title:"Devices",summary:"Remote Control, QR pairing, Watch and View Mac",legacy:"macs"},
       {id:"privacy",title:"Privacy & Safety",summary:"Location, personal context, Policy, Sandbox and Secrets",legacy:"location"}
     ];
     const SETTINGS_NATIVE_SEARCH=[
-      {id:"native.mcp",title:"MCP Servers",subtitle:"Manage shared Model Context Protocol servers",destination:"tools",scope:"allTabs",keywords:["mcp","servers","integrations"],action:"mcp"},
-      {id:"native.skills",title:"Skills & Rules",subtitle:"Shared skills synced across all backends",destination:"tools",scope:"allTabs",keywords:["skills","rules","library"],action:"skills"},
+      {id:"native.desktop",title:"View Mac & Mac Permissions",subtitle:"Screen Recording, Accessibility, and remote desktop",destination:"devices",scope:"thisMac",keywords:["view mac","desktop","screen","accessibility","permissions"],action:"desktop"},
       {id:"native.usage",title:"Usage Limits",subtitle:"Plan quotas, usage percentages, and reset times",destination:"models",scope:"allTabs",keywords:["usage","limits","quota","reset","plan","copilot","claude","codex"]},
       {id:"native.backends",title:"Agent Backends & Sign-ins",subtitle:"Ready backends and Add another backend setup",destination:"models",scope:"allTabs",keywords:["backends","claude","copilot","codex","sign in"],action:"backends"},
+      {id:"native.acpProfiles",title:"ACP Profiles",subtitle:"Agent Client Protocol stdio CLI profiles",destination:"models",scope:"allTabs",isAdvanced:true,keywords:["acp","profiles","agents","opencode","gemini","cursor","kiro","advanced"]},
+      {id:"native.buildResources",title:"Build Resources",subtitle:"Heavy build queue, build root, and resource limits",destination:"workspace",scope:"allTabs",isAdvanced:true,keywords:["build","builds","resources","queue","slots","advanced"]},
+      {id:"native.mcp",title:"MCP Servers",subtitle:"Manage shared Model Context Protocol servers",destination:"tools",scope:"allTabs",keywords:["mcp","servers","integrations"],action:"mcp"},
+      {id:"native.skills",title:"Skills & Rules",subtitle:"Shared skills synced across all backends",destination:"tools",scope:"allTabs",keywords:["skills","rules","library"],action:"skills"},
+      {id:"native.hooks",title:"Cantrip Hooks",subtitle:"Deterministic lifecycle hooks and repo trust",destination:"tools",scope:"allTabs",isAdvanced:true,keywords:["hooks","trust","automation","advanced"]},
       {id:"native.policy",title:"Agent Policy & Privacy Gate",subtitle:"Allow/ask/deny guardrails and Privacy Gate routing",destination:"privacy",scope:"allTabs",keywords:["policy","privacy","gate","enforce","observe","rules"],action:"policy"},
       {id:"native.secrets",title:"Secrets Broker",subtitle:"Zero-exposure Bitwarden & Keychain credential names",destination:"privacy",scope:"allTabs",keywords:["secrets","bitwarden","keychain","credentials"],action:"secrets"},
-      {id:"native.sandbox",title:"Verified Seatbelt Sandbox",subtitle:"Per-tab macOS kernel sandbox enforcement",destination:"privacy",scope:"allTabs",keywords:["sandbox","seatbelt","workspace-write","offline"]},
-      {id:"native.desktop",title:"View Mac & Mac Permissions",subtitle:"Screen Recording, Accessibility, and remote desktop",destination:"devices",scope:"thisMac",keywords:["view mac","desktop","screen","accessibility","permissions"],action:"desktop"}
+      {id:"native.sandbox",title:"Verified Seatbelt Sandbox",subtitle:"Per-tab macOS kernel sandbox enforcement",destination:"privacy",scope:"allTabs",isAdvanced:true,keywords:["sandbox","seatbelt","workspace-write","offline","advanced"]}
     ];
     function migrateWebSettingsPage(raw){
       const key=String(raw||"").trim().toLowerCase();
@@ -106,6 +109,7 @@ extension RemoteControlServer {
             add("privacy",false,"allTabs",page.id,{id:"autonomy",title:"Autonomy & action consent",footer:"Every tool call is still checked against Agent Policy and Privacy Gate."},(section.fields||[]).filter(f=>f.key==="allowActions"));
           }
           else if(key==="models/duplexVoice")add("voice",false,"thisMac",page.id,section,section.fields||[]);
+          else if(key==="models/acp")add("models",true,"allTabs",page.id,section,section.fields||[]);
           else if(page.id==="models")add("models",false,"allTabs",page.id,section,section.fields||[]);
           else if(key==="home/home"||key==="home/tabs"||key==="memory/memory"||key==="tools/muse")add("workspace",false,"allTabs",page.id,section,section.fields||[]);
           else if(key==="home/childTabs"||key==="home/builds"||key==="about/simulators"||key==="about/storage")add("workspace",true,"allTabs",page.id,section,section.fields||[]);
@@ -122,6 +126,11 @@ extension RemoteControlServer {
         }
       }
       return buckets;
+    }
+    function filterWebSettingsDestinations(rawQuery){
+      const terms=String(rawQuery||"").trim().toLowerCase().split(" ").filter(Boolean);
+      if(!terms.length)return SETTINGS_7_DESTINATIONS;
+      return SETTINGS_7_DESTINATIONS.filter(d=>{const hay=`${d.title} ${d.summary}`.toLowerCase();return terms.every(t=>hay.includes(t))});
     }
     function searchMacSettings(rawQuery,data,values){
       const terms=String(rawQuery||"").trim().toLowerCase().split(" ").filter(Boolean);
@@ -149,7 +158,7 @@ extension RemoteControlServer {
         const meta=SETTINGS_7_DESTINATIONS.find(d=>d.id===n.destination),sLabel=macSettingsScopeLabel(n.scope,mac);
         if(!matches([n.title,n.subtitle,meta?.title||"",sLabel,...n.keywords]))continue;
         if(seen.has(n.id))continue;seen.add(n.id);
-        hits.push({id:n.id,title:n.title,subtitle:n.subtitle,destination:n.destination,isAdvanced:false,scopeLabel:sLabel,action:n.action||null});
+        hits.push({id:n.id,title:n.title,subtitle:n.subtitle,destination:n.destination,isAdvanced:Boolean(n.isAdvanced),scopeLabel:sLabel,action:n.action||null});
       }
       return hits;
     }
@@ -178,6 +187,19 @@ extension RemoteControlServer {
     function macSettingID(...parts){return "macSetting-"+parts.filter(Boolean).join("-").replace(/[^A-Za-z0-9_-]/g,"_")}
     function macSettingNumber(text){const trimmed=String(text).trim();return /^-?[0-9]+$/.test(trimmed)?Number(trimmed):trimmed}
     function macSettingAmount(field,value){return field.format==="percent"?`${Math.round(value*100)}%`:`${Number(value.toFixed(2))}${field.unit?" "+field.unit:""}`}
+    async function loadMacHooksStatus(state){
+      if(state.hooksLoading)return;
+      state.hooksLoading=true;
+      try{const h=await api("/api/v1/hooks");if(macSettingsState!==state)return;state.hooks=h;state.hooksError=""}
+      catch(err){if(macSettingsState!==state)return;state.hooks=null;state.hooksError=err?.message||"Could not read Cantrip Hooks"}
+      finally{if(macSettingsState===state){state.hooksLoading=false;renderMacSettings()}}
+    }
+    async function toggleMacHooks(state,enabled){
+      state.hooksBusy=true;state.hooksError="";renderMacSettings();
+      try{const h=await api("/api/v1/hooks",{method:"POST",body:JSON.stringify({enabled})});if(macSettingsState!==state)return;state.hooks=h}
+      catch(err){if(macSettingsState!==state)return;state.hooksError=err?.message||"Could not update Cantrip Hooks"}
+      finally{if(macSettingsState===state){state.hooksBusy=false;renderMacSettings()}}
+    }
     async function loadMacSandboxStatus(state){
       try{const sb=await api("/api/v1/sandbox/status");if(macSettingsState!==state)return;state.sandbox=sb;state.sandboxError="";renderMacSettings()}
       catch(err){if(macSettingsState!==state)return;state.sandbox=null;state.sandboxError=err?.message||"Could not read sandbox status";renderMacSettings()}
@@ -258,14 +280,22 @@ extension RemoteControlServer {
       searchInput.oninput=()=>{state.search=searchInput.value;renderMacSettings()};
       sidebar.append(searchInput);
       if((state.search||"").trim()){
-        const hits=searchMacSettings(state.search,data,values);
+        const destMatches=filterWebSettingsDestinations(state.search),hits=searchMacSettings(state.search,data,values);
         const list=el("div","settings-nav");list.setAttribute("role","list");
-        if(!hits.length)list.append(el("p","muted",`No settings match "${state.search}".`));
-        else for(const hit of hits){
-          const btn=el("button","settings-search-hit");btn.type="button";btn.id=macSettingID("hit",hit.id);state.nodes[btn.id]=btn;
-          btn.append(el("strong","",hit.title),el("span",hit.prerequisiteHint?"settings-nav-sub warn":"settings-nav-sub",hit.subtitle),el("span","settings-nav-sub",hit.scopeLabel));
-          btn.onclick=()=>{if(hit.action)triggerWebNativeAction(hit.action);else selectMacSettingsDestination(state,hit.destination,{isAdvanced:hit.isAdvanced,sectionID:hit.sectionID,fieldKey:hit.fieldKey,clearSearch:true})};
-          list.append(btn);
+        if(!destMatches.length&&!hits.length)list.append(el("p","muted",`No settings match "${state.search}".`));
+        else{
+          for(const d of destMatches){
+            const btn=el("button","settings-search-hit");btn.type="button";btn.id=macSettingID("hit-dest",d.id);state.nodes[btn.id]=btn;
+            btn.append(el("strong","",d.title),el("span","settings-nav-sub",d.summary),el("span","settings-nav-sub","Category"));
+            btn.onclick=()=>selectMacSettingsDestination(state,d.id,{clearSearch:true});
+            list.append(btn);
+          }
+          for(const hit of hits){
+            const btn=el("button","settings-search-hit");btn.type="button";btn.id=macSettingID("hit",hit.id);state.nodes[btn.id]=btn;
+            btn.append(el("strong","",hit.title),el("span",hit.prerequisiteHint?"settings-nav-sub warn":"settings-nav-sub",hit.subtitle),el("span","settings-nav-sub",hit.scopeLabel));
+            btn.onclick=()=>{if(hit.action)triggerWebNativeAction(hit.action);else selectMacSettingsDestination(state,hit.destination,{isAdvanced:hit.isAdvanced,sectionID:hit.sectionID,fieldKey:hit.fieldKey,clearSearch:true})};
+            list.append(btn);
+          }
         }
         sidebar.append(list);
       }else{
@@ -301,9 +331,10 @@ extension RemoteControlServer {
         uRow.append(el("p","settings-help",uText),uBtn);uBox.append(uHead,uRow);pageNode.append(uBox);
       }
       for(const item of bucket.primary)pageNode.append(renderMacSettingsSectionBox(state,item,data.mac));
-      // Native Web tool shortcuts inside their canonical destinations (never duplicating manifest fields).
+      const advancedExtras=[];
+      // Native Web tool shortcuts & power controls inside their canonical destinations (never duplicating manifest fields).
       if(destMeta.id==="models"){
-        if(!state.acp&&!state.acpError&&!state.acpLoading)loadMacACPProfiles(state);
+        if(state.advancedOpen.has("models")&&!state.acp&&!state.acpError&&!state.acpLoading)loadMacACPProfiles(state);
         const aBox=el("div","settings-section"),aHead=el("div","settings-section-head");
         aHead.append(el("h4","","ACP Agent Profiles (JSON-RPC stdio)"),el("span","settings-scope",macSettingsScopeLabel("allTabs",data.mac)));
         aBox.append(aHead);
@@ -414,7 +445,21 @@ extension RemoteControlServer {
           }
           pRow.append(pLine);aBox.append(pRow);
         }
-        pageNode.append(aBox);
+        advancedExtras.push(aBox);
+      }
+      if(destMeta.id==="tools"){
+        if(state.advancedOpen.has("tools")&&!state.hooks&&!state.hooksError&&!state.hooksLoading)loadMacHooksStatus(state);
+        const hBox=el("div","settings-section"),hHead=el("div","settings-section-head");
+        hHead.append(el("h4","","Cantrip Hooks"),el("span","settings-scope",macSettingsScopeLabel("allTabs",data.mac)));
+        const hList=state.hooks?.hooks||[],trusted=state.hooks?.trustedRepos||[],pendingTrusts=state.hooks?.pendingRepoTrusts||[];
+        const hText=state.hooksError?`Hooks unavailable: ${state.hooksError}`:state.hooks?`${state.hooks.enabled?"Enabled":"Disabled"} · ${hList.length} hook(s) · ${trusted.length} trusted repo(s)${pendingTrusts.length?` · ${pendingTrusts.length} pending approval`:""}`:"Expand to inspect and toggle Cantrip Hooks.";
+        const hRow=el("div","settings-row");hRow.append(el("p","settings-help",hText));
+        if(state.hooks){
+          const tog=el("button","control",state.hooks.enabled?"Disable Hooks":"Enable Hooks");tog.type="button";tog.disabled=Boolean(state.hooksBusy);
+          tog.onclick=()=>toggleMacHooks(state,!state.hooks.enabled);hRow.append(tog);
+        }
+        const refH=el("button","control","Refresh Hooks");refH.type="button";refH.disabled=Boolean(state.hooksLoading);refH.onclick=()=>loadMacHooksStatus(state);
+        hRow.append(refH);hBox.append(hHead,hRow);advancedExtras.push(hBox);
       }
       const shortcuts=[];
       if(destMeta.id==="models")shortcuts.push(["Backends & Sign-ins","backends"]);
@@ -426,7 +471,7 @@ extension RemoteControlServer {
         head.append(el("h4","","Verified Seatbelt Sandbox"),el("span","settings-scope",macSettingsScopeLabel("allTabs",data.mac)));
         const info=el("p","settings-help",state.sandboxError?`Sandbox status unavailable: ${state.sandboxError}`:state.sandbox?`${state.sandbox.available?"macOS Seatbelt available":"Seatbelt unavailable"} · ${(state.sandbox.tabs||[]).filter(t=>t.effectiveMode!=="off").length} active sandboxed tab(s) · Global fallback: Off (opt-in per tab or project).`:"Checking Seatbelt sandbox status…");
         const refreshSb=el("button","control","Refresh Sandbox Status");refreshSb.type="button";refreshSb.onclick=()=>loadMacSandboxStatus(state);
-        const row=el("div","settings-row");row.append(info,refreshSb);sb.append(head,row);pageNode.append(sb);
+        const row=el("div","settings-row");row.append(info,refreshSb);sb.append(head,row);advancedExtras.push(sb);
         const lanCard=el("div","settings-section"),lHead=el("div","settings-section-head");
         lHead.append(el("h4","","Network & Pairing Security"),el("span","settings-scope warning",macSettingsScopeLabel("allPairedDevices",data.mac)));
         const jump=el("button","control","Manage LAN Listener & Revoke Pairing Codes");jump.type="button";jump.onclick=()=>selectMacSettingsDestination(state,"devices",{fieldKey:"revokePairingTickets"});
@@ -442,15 +487,16 @@ extension RemoteControlServer {
         }
         group.append(head,row);pageNode.append(group);
       }
-      if(bucket.advanced.length){
+      if(bucket.advanced.length||advancedExtras.length){
         const adv=el("details","settings-advanced-box");adv.id=macSettingID("advanced",destMeta.id);
         adv.open=state.advancedOpen.has(destMeta.id);
-        adv.ontoggle=()=>{if(adv.open)state.advancedOpen.add(destMeta.id);else state.advancedOpen.delete(destMeta.id)};
+        adv.ontoggle=()=>{if(adv.open){state.advancedOpen.add(destMeta.id);if(destMeta.id==="models"&&!state.acp&&!state.acpError&&!state.acpLoading)loadMacACPProfiles(state);if(destMeta.id==="tools"&&!state.hooks&&!state.hooksError&&!state.hooksLoading)loadMacHooksStatus(state)}else state.advancedOpen.delete(destMeta.id)};
         adv.append(el("summary","","Advanced"));
+        for(const extra of advancedExtras)adv.append(extra);
         for(const item of bucket.advanced)adv.append(renderMacSettingsSectionBox(state,item,data.mac));
         pageNode.append(adv);
       }
-      if(!bucket.primary.length&&!bucket.advanced.length&&!shortcuts.length){
+      if(!bucket.primary.length&&!bucket.advanced.length&&!advancedExtras.length&&!shortcuts.length){
         pageNode.append(el("p","muted","No settings available for this section on the connected Mac."));
       }
       detail.append(pageNode);

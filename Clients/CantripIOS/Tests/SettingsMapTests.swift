@@ -73,8 +73,9 @@ final class SettingsMapTests: XCTestCase {
 
     func testPagesFollowTheSharedMapAndReopenTheLastOne() {
         XCTAssertEqual(SettingsDestination.allCases.map(\.title), [
-            "General", "Models", "Workspace & Memory", "Tools & Integrations", "Voice & Alerts", "Devices", "Privacy & Safety",
+            "Devices", "General", "Models", "Workspace & Memory", "Tools & Integrations", "Voice & Alerts", "Privacy & Safety",
         ])
+        XCTAssertEqual(SettingsDestination.allCases.first, .devices, "Devices (Paired Macs) is first at the top")
         XCTAssertEqual(SettingsDestination.available, SettingsDestination.allCases, "all 7 semantic destinations are shown")
         XCTAssertTrue(SettingsDestination.allCases.allSatisfy { !$0.summary.isEmpty && !$0.systemImage.isEmpty })
         XCTAssertEqual(SettingsView.restoredPage("models"), .models)
@@ -82,6 +83,11 @@ final class SettingsMapTests: XCTestCase {
         XCTAssertEqual(SettingsView.restoredPage(""), .devices)
         XCTAssertEqual(SettingsDestination.lastPageKey, "cantrip.settings.lastPage")
         XCTAssertEqual(SettingsDestination.lastPageV2Key, "cantrip.settings.lastPage.v2")
+
+        // Top-level destination filtering matches titles and summaries.
+        XCTAssertEqual(SettingsSearchIndex.matchingDestinations(query: "paired macs"), [.devices])
+        XCTAssertEqual(SettingsSearchIndex.matchingDestinations(query: "privacy"), [.privacy])
+        XCTAssertEqual(SettingsSearchIndex.matchingDestinations(query: ""), SettingsDestination.available)
 
         // All 10 legacy 10-page lastPage keys migrate deterministically to the 7 destinations.
         let legacyExpectations: [(String, SettingsDestination)] = [
@@ -135,6 +141,9 @@ final class SettingsMapTests: XCTestCase {
                     ]],
                     ["id": "claude", "title": "Claude Code", "link": true, "fields": [
                         ["key": "claudeModel", "type": "choice", "label": "Model", "value": ""],
+                    ]],
+                    ["id": "acp", "title": "ACP Agents", "link": true, "fields": [
+                        ["key": "acpDefaultProfileID", "type": "choice", "label": "Default ACP agent", "value": ""],
                     ]],
                     ["id": "duplexVoice", "title": "Full-Duplex Voice brain", "fields": [
                         ["key": "duplexVoiceEnabled", "type": "toggle", "label": "Full-Duplex Voice", "value": false],
@@ -232,6 +241,8 @@ final class SettingsMapTests: XCTestCase {
         XCTAssertTrue(unfiltered[.privacy]!.primary.flatMap(\.section.fields).contains { $0.key == "allowActions" })
         XCTAssertFalse(unfiltered[.models]!.allSections.flatMap(\.section.fields).contains { $0.key == "allowActions" })
         XCTAssertTrue(unfiltered[.workspace]!.advanced.map(\.wireSectionID).contains("childTabs"))
+        XCTAssertTrue(unfiltered[.workspace]!.advanced.map(\.wireSectionID).contains("builds"))
+        XCTAssertTrue(unfiltered[.models]!.advanced.map(\.wireSectionID).contains("acp"))
         XCTAssertTrue(unfiltered[.tools]!.advanced.map(\.wireSectionID).contains("codeMode"))
         XCTAssertTrue(unfiltered[.devices]!.advanced.flatMap(\.section.fields).contains { $0.key == "remoteControlPort" })
         XCTAssertTrue(unfiltered[.general]!.primary.flatMap(\.section.fields).contains { $0.key == "futureToggle" })
@@ -240,7 +251,7 @@ final class SettingsMapTests: XCTestCase {
         let filtered = SettingsProjection.project(manifest, filterVisible: true)
         XCTAssertTrue(filtered[.devices]!.advanced.isEmpty, "Empty Advanced groups must be pruned before rendering")
 
-        // Unified Search: finds hidden prerequisite fields with explanation, finds native items, NEVER indexes private values/paths.
+        // Unified Search: finds hidden prerequisite fields with explanation, finds native items (with power knobs flagged Advanced), NEVER indexes private values/paths.
         let portHits = SettingsSearchIndex.search(query: "HTTP port", manifest: manifest, macName: "Test Mac", isMacOS: false)
         let portHit = try XCTUnwrap(portHits.first { $0.id == "field.remoteControlPort" })
         XCTAssertEqual(portHit.destination, .devices)
@@ -249,7 +260,21 @@ final class SettingsMapTests: XCTestCase {
         XCTAssertTrue(portHit.prerequisiteHint?.contains("Remote control") == true)
 
         let sandboxHits = SettingsSearchIndex.search(query: "seatbelt", manifest: manifest, macName: "Test Mac", isMacOS: false)
-        XCTAssertTrue(sandboxHits.contains { $0.destination == .privacy && $0.id == "native.sandbox" })
+        let sandboxHit = try XCTUnwrap(sandboxHits.first { $0.id == "native.sandbox" })
+        XCTAssertEqual(sandboxHit.destination, .privacy)
+        XCTAssertTrue(sandboxHit.isAdvanced)
+
+        let hooksHit = try XCTUnwrap(SettingsSearchIndex.search(query: "hooks", manifest: manifest, macName: "Test Mac", isMacOS: false).first { $0.id == "native.hooks" })
+        XCTAssertEqual(hooksHit.destination, .tools)
+        XCTAssertTrue(hooksHit.isAdvanced)
+
+        let acpHit = try XCTUnwrap(SettingsSearchIndex.search(query: "ACP Profiles", manifest: manifest, macName: "Test Mac", isMacOS: false).first { $0.id == "native.acpProfiles" })
+        XCTAssertEqual(acpHit.destination, .models)
+        XCTAssertTrue(acpHit.isAdvanced)
+
+        let buildResHit = try XCTUnwrap(SettingsSearchIndex.search(query: "Build Resources", manifest: manifest, macName: "Test Mac", isMacOS: false).first { $0.id == "native.buildResources" })
+        XCTAssertEqual(buildResHit.destination, .workspace)
+        XCTAssertTrue(buildResHit.isAdvanced)
 
         let privatePathLeakHits = SettingsSearchIndex.search(query: "/tmp/demo", manifest: manifest, macName: "Test Mac", isMacOS: false)
         XCTAssertTrue(privatePathLeakHits.isEmpty, "Search must NEVER index field values or paths")

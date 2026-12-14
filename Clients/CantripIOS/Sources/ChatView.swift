@@ -1528,9 +1528,9 @@ struct ChatView: View {
                             guard CantripSwipeTaps.allowsTap() else { return }
                             inspectedActivityMessageID = remoteMessage?.id
                             if vm.activeLane == .cantrip, remote.selectedAgent != nil {
-                                agentInspectorSegment = .reasoning
+                                agentInspectorSegment = .activity
                             } else {
-                                inspectorSegment = .reasoning
+                                inspectorSegment = .activity
                             }
                             showInspector = true
                         } : nil,
@@ -1546,8 +1546,8 @@ struct ChatView: View {
                                 || inspectorSegment == .activity)
                             && inspectedActivityMessageID == remoteMessage?.id,
                         isReasoningInspected: showInspector
-                            && ((vm.activeLane == .cantrip && remote.selectedAgent != nil && agentInspectorSegment == .reasoning)
-                                || inspectorSegment == .reasoning)
+                            && ((vm.activeLane == .cantrip && remote.selectedAgent != nil && agentInspectorSegment == .activity)
+                                || inspectorSegment == .activity)
                             && inspectedActivityMessageID == remoteMessage?.id,
                         threadLine: remoteMessage.flatMap { threadLines[$0.id] },
                         isLatestBrowserReply: remoteMessage != nil && remoteMessage?.id == latestBrowserReplyID,
@@ -1671,10 +1671,7 @@ struct ChatView: View {
                 && ((vm.activeLane == .cantrip && remote.selectedAgent != nil && agentInspectorSegment == .activity)
                     || inspectorSegment == .activity)
                 && inspectedActivityMessageID == remoteMessage?.id
-            let isReasoningInspected = showInspector
-                && ((vm.activeLane == .cantrip && remote.selectedAgent != nil && agentInspectorSegment == .reasoning)
-                    || inspectorSegment == .reasoning)
-                && inspectedActivityMessageID == remoteMessage?.id
+            let isReasoningInspected = isActivityInspected
             let isLatestBrowserReply = remoteMessage != nil && remoteMessage?.id == latestBrowserReplyID
             let replyCount = remoteMessage.flatMap { threadReplies[$0.id] } ?? 0
 
@@ -1743,9 +1740,9 @@ struct ChatView: View {
                         guard CantripSwipeTaps.allowsTap() else { return }
                         inspectedActivityMessageID = remoteMessage?.id
                         if vm.activeLane == .cantrip, remote.selectedAgent != nil {
-                            agentInspectorSegment = .reasoning
+                            agentInspectorSegment = .activity
                         } else {
-                            inspectorSegment = .reasoning
+                            inspectorSegment = .activity
                         }
                         showInspector = true
                     } : nil,

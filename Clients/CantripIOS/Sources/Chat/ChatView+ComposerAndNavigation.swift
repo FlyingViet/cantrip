@@ -83,8 +83,8 @@ extension ChatView {
                         .accessibilityElement(children: .contain)
                     }
                 }
-                // The Duo sidebar's Skills section filters instead of a pop-up over the chat.
-                if !showsDuoSidebar, let presentation = backendSlashPresentation {
+                // Composer "/" slash-command autocomplete shows consistently in every layout (including unfolded Duo).
+                if let presentation = backendSlashPresentation {
                     BackendSlashSuggestionList(
                         presentation: presentation,
                         highlighted: backendSlashHighlightIndex,

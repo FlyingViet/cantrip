@@ -23,6 +23,8 @@ struct MacHomeSidebar: View {
     @ObservedObject private var collapse = CantripTabSectionCollapse.shared
     /// The section header a drag is over (outlined).
     @State private var dropTarget: String?
+    /// Per-group Idle disclosures start auto-collapsed so Active/Busy/Pinned tabs stay at the top.
+    @State private var expandedIdleGroups: Set<String> = []
     @State private var isSearching = false
     @State private var searchQuery = ""
     @FocusState private var searchFocused: Bool
@@ -247,11 +249,12 @@ struct MacHomeSidebar: View {
                 Section {
                     tabsHeader
                         .modifier(MacSidebarHeaderRow())
-                    tabRows(remote.sessions)
                     if remote.sessions.isEmpty, remote.isConfigured {
                         Text("No tabs yet")
                             .foregroundStyle(.secondary)
                             .selectionDisabled()
+                    } else {
+                        partitionedTabRows(remote.sessions, groupKey: "flat")
                     }
                 }
             }
@@ -341,12 +344,59 @@ struct MacHomeSidebar: View {
         let collapsed = collapse.isCollapsed(group.id, scope: remote.tabSectionScope)
         Section {
             sectionHeader(group, collapsed: collapsed)
-            tabRows(CantripTabGrouping.visible(group, collapsed: collapsed, selectedID: selectedTabID))
-            if group.sessions.isEmpty, !collapsed {
+            if collapsed {
+                tabRows(CantripTabGrouping.visible(group, collapsed: true, selectedID: selectedTabID))
+            } else if group.sessions.isEmpty {
                 Text(group.section == nil ? "No unfiled tabs" : "Drop a tab on this header, or use Move to Section")
                     .font(.caption)
                     .foregroundStyle(CantripHomeTheme.timestampText)
                     .selectionDisabled()
+            } else {
+                partitionedTabRows(group.sessions, groupKey: group.id)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func partitionedTabRows(_ sessions: [CantripRemoteSession], groupKey: String) -> some View {
+        let partitioned = CantripTabActivityPartition.partition(sessions, selectedID: selectedTabID)
+        tabRows(partitioned.active)
+        if !partitioned.idle.isEmpty {
+            let idleOpen = expandedIdleGroups.contains(groupKey)
+            Button {
+                if idleOpen {
+                    expandedIdleGroups.remove(groupKey)
+                } else {
+                    expandedIdleGroups.insert(groupKey)
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.bold))
+                        .rotationEffect(.degrees(idleOpen ? 90 : 0))
+                        .foregroundStyle(CantripHomeTheme.timestampText)
+                        .frame(width: 10)
+                    Text("Idle")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(CantripHomeTheme.sectionHeaderText)
+                    Text("(\(partitioned.idle.count))")
+                        .font(.caption.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(CantripHomeTheme.timestampText)
+                    Spacer(minLength: 4)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .selectionDisabled()
+            .accessibilityLabel("Idle tabs, \(partitioned.idle.count)")
+            .accessibilityValue(idleOpen ? "Expanded" : "Collapsed")
+            .accessibilityHint(idleOpen ? "Hides idle tabs" : "Shows idle tabs")
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier(groupKey == "flat" ? "sidebar.idleHeader" : "sidebar.idle.\(groupKey)")
+
+            if idleOpen {
+                tabRows(partitioned.idle)
             }
         }
     }
