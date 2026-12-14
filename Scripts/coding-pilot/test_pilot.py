@@ -52,8 +52,9 @@ class PilotTests(unittest.TestCase):
             self.assertEqual(len(state["rows"]), 120)
             report = scoreboard(state)
             self.assertIn("0/20 (0.0%) | 20/20 (100.0%)", report)
-            self.assertIn("20 Cantrip-only passes, 0 native-only passes, 40 ties", report)
+            self.assertIn("Cantrip alone passed 20, native alone passed 0, both passed 40, both failed 0", report)
             self.assertIn("Δ +33.33 pp", report)
+            self.assertIn("Verified per agent-hour Δ +1200.00", report)
             self.assertIn("Unavailable", report)
             state["rows"].append(state["rows"][0])
             with self.assertRaisesRegex(ValueError, "Duplicate"):

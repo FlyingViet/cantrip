@@ -5,6 +5,49 @@ This is an **opt-in live** comparison, not part of `cantrip eval run --suite all
 replays remain separate: they check out real source and must not be used as
 fixtures for this comparison.
 
+**2026-12-14 run:** [scoreboard and paired estimates](RESULTS.md) ·
+[machine-readable checkpoint](results.json). The benchmark implementation is
+`d6789b05` on top of the `cantripBase` recorded at launch. The checkpoint
+includes SHA-256 pins for the measurement code and each snapshot. Recreate the
+report without authentication, Xcode or inference:
+
+```sh
+python3 -B Scripts/coding-pilot/report.py Scripts/coding-pilot/results.json
+```
+
+### What failed in the pilot
+
+Native Codex passed 57/60, Cantrip 55/60. This is not a demonstrated throughput
+advantage for either path: Cantrip used 3.6% less agent time but verified two
+fewer solutions. It used 0.7% more total tokens, or about 63,338 tokens per
+verified attempt versus 60,676 native, including failed attempts and cache hits.
+Only four pairs disagreed. Cantrip led on the first round, then dropped from
+20 to 18 to 17 solves; native scored 19 in each. First-round success alone
+would have given the opposite impression.
+
+The failed private probes identify the following behaviors, not internal
+reasoning or root causes in discarded solutions:
+
+- **handoff-state:** four failures across both arms on a higher-epoch heartbeat
+  between a completed and a newly queued task. The heartbeat must not advance
+  the epoch. One native attempt also failed the stale completion/heartbeat case.
+- **safe-revert:** both missed the same third-round case: restore a deleted
+  empty file, remove a new file and preserve another edit in one operation.
+- **context-budget:** Cantrip missed the zero-budget case with over-budget
+  pinned notes and an empty unpinned note. This boundary deserves a more explicit
+  spec; dropping that disagreement alone halves the observed two-solve gap.
+- **frozen-facade:** Cantrip missed preserving a backtick span immediately
+  adjacent to text on both sides.
+
+Every failure ended in an explicit DONE claim. All 60 Cantrip public checks
+passed, including the five private failures, so adding more retries alone
+would not have corrected these misses. Test a richer public gate on new
+examples before increasing retry budgets. Sixteen tasks passed every attempt
+in both arms; a harder follow-up should include real process recovery and
+multi-turn context pressure rather than extrapolating from this near-ceiling pilot.
+
+## Running a new comparison
+
 From the repo root, use a Mac with Xcode, Python 3.9+ at the Xcode path,
 Python 3.10+ as `python3`, and the signed-in standalone Codex CLI at
 `~/.local/bin/codex`. Check local headroom before building. The live commands

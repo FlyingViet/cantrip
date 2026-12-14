@@ -26,6 +26,26 @@ def interval(values):
     return percentile(means, 2.5), percentile(means, 97.5)
 
 
+def throughput_interval(pairs):
+    # Resample the ratio of totals, not the mean of per-attempt speeds.
+    groups = {}
+    for native, cantrip in pairs:
+        totals = groups.setdefault(native["task"], [0, 0, 0, 0])
+        totals[0] += native["passed"]
+        totals[1] += native["ms"]
+        totals[2] += cantrip["passed"]
+        totals[3] += cantrip["ms"]
+    blocks = list(groups.values())
+
+    def difference(sample):
+        a, ms_a, b, ms_b = map(sum, zip(*sample))
+        return 3_600_000 * (b / ms_b - a / ms_a)
+
+    rng = random.Random(771)
+    draws = [difference(rng.choices(blocks, k=len(blocks))) for _ in range(10000)]
+    return difference(blocks), percentile(draws, 2.5), percentile(draws, 97.5)
+
+
 def total(rows, key):
     known = [r[key] for r in rows if r.get(key) is not None]
     if not known:
@@ -81,13 +101,12 @@ def findings(pairs):
     missed = [r for r in checks if not r["passed"]]
     repaired = [r for r in cantrip if r.get("retries")]
     lines = ["## Interpretation and next experiments", "",
-             f"Cantrip verified {difference:+d} additional attempts in "
-             f"{100*(elapsed[1]/elapsed[0]-1):+.1f}% aggregate agent time. "
-             f"{sum(r['passed'] for r in repaired)}/{len(repaired)} attempts with a host repair passed."
-             if repaired else
-             f"Cantrip verified {difference:+d} additional attempts in "
-             f"{100*(elapsed[1]/elapsed[0]-1):+.1f}% aggregate agent time. "
-             "No automatic repair ran, so these observations do not measure repair effectiveness."]
+             f"Cantrip minus native: {difference:+d} verified attempts, "
+             f"{100*(elapsed[1]/elapsed[0]-1):+.1f}% aggregate agent time."]
+    if repaired:
+        lines.append(f"{sum(r['passed'] for r in repaired)}/{len(repaired)} attempts with a host repair passed.")
+    else:
+        lines.append("No automatic repair ran, so these observations do not measure repair effectiveness.")
     if all("input" in r and "output" in r for r in (*native, *cantrip)):
         totals = [sum(r["input"] + r["output"] for r in group) for group in (native, cantrip)]
         if totals[0]:
@@ -132,6 +151,8 @@ def scoreboard(state):
     lines = ["# Paired coding pilot", "",
              f"**{len(rows)}/120 scored** · {len(state['smoke'])} unscored smoke attempts · "
              f"{config['codex']} · `{config['model']}` / {config['effort']} · {config['seconds']} s cap.",
+             "", "Cantrip uses the isolated app-server backend and production post-turn gates, not the live "
+             "desktop or Home delegation stack. See [method and failure analysis](README.md).",
              "", "| Metric | Native Codex | Cantrip + Codex |", "|---|---:|---:|"]
     lines.extend(f"| {label} | {a[label]} | {b[label]} |" for label in a)
     lines += ["", "First trial means round 1, not best-of-three. Times include failed attempts and "
@@ -160,10 +181,14 @@ def scoreboard(state):
         lines.append(f"| {case.name} | {case.area} | {flags[0]} | {flags[1]} | "
                      f"{delta if matched else '–'} | {times} | {tokens} |")
     lines += ["", f"{len(pairs)} matched pairs: "
-              f"{sum(y['passed'] and not x['passed'] for x,y in pairs)} Cantrip-only passes, "
-              f"{sum(x['passed'] and not y['passed'] for x,y in pairs)} native-only passes, "
-              f"{sum(x['passed'] == y['passed'] for x,y in pairs)} ties.", ""]
+              f"Cantrip alone passed {sum(y['passed'] and not x['passed'] for x,y in pairs)}, "
+              f"native alone passed {sum(x['passed'] and not y['passed'] for x,y in pairs)}, "
+              f"both passed {sum(x['passed'] and y['passed'] for x,y in pairs)}, "
+              f"both failed {sum(not x['passed'] and not y['passed'] for x,y in pairs)}.", ""]
     if len(by_task) == len(CASES):
+        delta, lo, hi = throughput_interval(pairs)
+        lines.append(f"- Verified per agent-hour Δ {delta:+.2f} (paired task bootstrap 95% interval "
+                     f"{lo:+.2f} to {hi:+.2f}).")
         for label, unit, values in zip(("Verified rate", "Mean wall time"), ("pp", "s"), zip(*by_task)):
             lo, hi = interval(values)
             lines.append(f"- {label} Δ {statistics.fmean(values):+.2f} {unit} "
