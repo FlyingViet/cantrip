@@ -22,7 +22,8 @@ final class CantripHistoryUITests: XCTestCase {
                        "Only the newest three exchanges load before scrolling")
         attach(app, "1-opened-at-latest")
 
-        let transcript = app.scrollViews.firstMatch
+        let collectionTranscript = app.collectionViews["cantrip.transcript"]
+        let transcript = collectionTranscript.exists ? collectionTranscript : app.scrollViews.firstMatch
         let status = app.descendants(matching: .any)["cantrip.olderMessagesStatus"]
         let first = app.staticTexts["Prompt 1: what happened in step 1?"]
         XCTAssertTrue(status.exists, "The idle history row stays reachable for VoiceOver")

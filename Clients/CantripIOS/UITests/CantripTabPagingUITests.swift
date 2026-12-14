@@ -50,7 +50,10 @@ final class CantripTabPagingUITests: XCTestCase {
 
         // The newest reply keeps streaming while older pages load.
         signal("working")
-        let transcript = app.scrollViews.containing(NSPredicate(format: "label BEGINSWITH 'Prompt '")).firstMatch
+        let collectionTranscript = app.collectionViews["cantrip.transcript"]
+        let transcript = collectionTranscript.exists
+            ? collectionTranscript
+            : app.scrollViews.containing(NSPredicate(format: "label BEGINSWITH 'Prompt '")).firstMatch
         let status = app.descendants(matching: .any)["cantrip.olderMessagesStatus"]
         let first = prompt(1)
         var sawLoading = false

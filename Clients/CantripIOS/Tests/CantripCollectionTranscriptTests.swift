@@ -1,0 +1,666 @@
+import SwiftUI
+import UIKit
+import XCTest
+@testable import Hermes
+
+@MainActor
+private final class CollectionHarnessModel: ObservableObject {
+    struct RowItem: Identifiable {
+        let id: String
+        var height: CGFloat
+        var estimate: CGFloat
+        var revision: Int = 0
+        var isChrome: Bool = false
+        var label: String
+    }
+
+    @Published var items: [RowItem] = []
+    @Published var viewportWidth: CGFloat = 393
+    @Published var viewportHeight: CGFloat = 500
+    @Published var topInset: CGFloat = 0
+    @Published var horizontalMargin: CGFloat = 0
+    @Published var scrollRequest: Int = 0
+    @Published var sendPromptNonce: Int = 0
+    @Published var sendPromptAnchorID: AnyHashable? = nil
+    @Published var sendPromptWasEmpty: Bool = false
+    @Published var scrollToTargetID: AnyHashable? = nil
+    @Published var scrollToTargetNonce: Int = 0
+    @Published var prependRevision: Int = 0
+    @Published var prependAnchorID: AnyHashable? = nil
+
+    var loadOlderCalls: Int = 0
+    var dismissKeyboardCalls: Int = 0
+    var renderedRowIDs: Set<String> = []
+    var onLoadOlder: (() -> Void)?
+}
+
+private struct CollectionTranscriptHarness: View {
+    @ObservedObject var model: CollectionHarnessModel
+
+    var body: some View {
+        CantripTranscriptCollectionView(
+            rows: model.items.map { item in
+                CantripTranscriptRow(
+                    id: AnyHashable(item.id),
+                    revision: item.revision,
+                    estimatedHeight: item.estimate,
+                    isChrome: item.isChrome
+                ) {
+                    let _ = model.renderedRowIDs.insert(item.id)
+                    Text(item.label)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(height: item.height)
+                }
+            },
+            scrollRequest: model.scrollRequest,
+            sendPromptNonce: model.sendPromptNonce,
+            sendPromptAnchorID: model.sendPromptAnchorID,
+            sendPromptWasEmpty: model.sendPromptWasEmpty,
+            scrollToTargetID: model.scrollToTargetID,
+            scrollToTargetNonce: model.scrollToTargetNonce,
+            prependRevision: model.prependRevision,
+            prependAnchorID: model.prependAnchorID,
+            horizontalMargin: model.horizontalMargin,
+            dismissKeyboard: { model.dismissKeyboardCalls += 1 },
+            loadOlder: {
+                model.loadOlderCalls += 1
+                model.onLoadOlder?()
+            }
+        )
+        .safeAreaInset(edge: .top, spacing: 0) {
+            Color.clear.frame(height: model.topInset)
+        }
+        .frame(width: model.viewportWidth, height: model.viewportHeight)
+    }
+}
+
+@MainActor
+final class CantripCollectionTranscriptTests: XCTestCase {
+    private func host(
+        _ model: CollectionHarnessModel
+    ) throws -> (UIWindow, UIHostingController<CollectionTranscriptHarness>) {
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: max(393, model.viewportWidth), height: max(600, model.viewportHeight + 100))
+        let controller = UIHostingController(rootView: CollectionTranscriptHarness(model: model))
+        controller.safeAreaRegions = []
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        controller.view.layoutIfNeeded()
+        return (window, controller)
+    }
+
+    private func findCollectionView(in view: UIView) -> UICollectionView? {
+        if let cv = view as? UICollectionView { return cv }
+        return view.subviews.lazy.compactMap { self.findCollectionView(in: $0) }.first
+    }
+
+    private func settle(_ controller: UIViewController, ms: Int = 220) async throws -> UICollectionView {
+        try await Task.sleep(for: .milliseconds(ms))
+        controller.view.layoutIfNeeded()
+        let cv = try XCTUnwrap(findCollectionView(in: controller.view))
+        cv.layoutIfNeeded()
+        return cv
+    }
+
+    private func maxOffsetY(of cv: UICollectionView) -> CGFloat {
+        max(
+            -cv.adjustedContentInset.top,
+            cv.contentSize.height - cv.bounds.height + cv.adjustedContentInset.bottom
+        )
+    }
+
+    private func assertAtBottom(
+        _ cv: UICollectionView,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        XCTAssertEqual(cv.contentOffset.y, maxOffsetY(of: cv), accuracy: 3, file: file, line: line)
+    }
+
+    // MARK: - Pure Policy & Cache Unit Tests
+
+    func testPrefetchPolicyTriggersEarlyAtTwoPointSevenFiveViewports() {
+        // 2.75x viewport height, minimum 1200pt.
+        XCTAssertEqual(CantripTranscriptPrefetchPolicy.prefetchDistance(visibleHeight: 400), 1_200)
+        XCTAssertEqual(CantripTranscriptPrefetchPolicy.prefetchDistance(visibleHeight: 800), 2_200)
+
+        // Never triggers on programmatic movement or downward scroll.
+        XCTAssertFalse(CantripTranscriptPrefetchPolicy.isReadingHistory(
+            was: false, previousOffsetY: 3_000, currentOffsetY: 2_500, topInset: 0, distanceFromBottom: 2_000, userDriven: false
+        ))
+        XCTAssertTrue(CantripTranscriptPrefetchPolicy.isReadingHistory(
+            was: false, previousOffsetY: 3_000, currentOffsetY: 2_900, topInset: 0, distanceFromBottom: 2_000, userDriven: true
+        ))
+        XCTAssertFalse(CantripTranscriptPrefetchPolicy.isReadingHistory(
+            was: true, previousOffsetY: 1_000, currentOffsetY: 1_200, topInset: 0, distanceFromBottom: 2_000, userDriven: true
+        ))
+        // Springing back from negative top rubber-band bounce keeps readingHistory active.
+        XCTAssertTrue(CantripTranscriptPrefetchPolicy.isReadingHistory(
+            was: true, previousOffsetY: -40, currentOffsetY: -5, topInset: 0, distanceFromBottom: 2_000, userDriven: true
+        ))
+
+        // Early prefetch triggers at 2,100pt from top on an 800pt viewport (threshold = 2,200pt).
+        XCTAssertTrue(CantripTranscriptPrefetchPolicy.shouldLoad(
+            readingHistory: true, previousOffsetY: 2_180, currentOffsetY: 2_100, topInset: 0, visibleHeight: 800, userDriven: true
+        ))
+        XCTAssertFalse(CantripTranscriptPrefetchPolicy.shouldLoad(
+            readingHistory: true, previousOffsetY: 2_400, currentOffsetY: 2_300, topInset: 0, visibleHeight: 800, userDriven: true
+        ))
+    }
+
+    func testHeightCacheKeysByIDWidthAndRevisionWithSmoothFallbacks() {
+        let cache = CantripTranscriptHeightCache(maxEntries: 128)
+        cache.store(id: "m1", width: 361.2, revision: 1, height: 142.5)
+        let exact = cache.height(for: "m1", width: 361.4, revision: 1)
+        XCTAssertEqual(exact?.height, 142.5)
+        XCTAssertEqual(exact?.exact, true)
+
+        // Streaming revision bump inherits same-width measured height instead of flashing to estimate.
+        let streamingFallback = cache.height(for: "m1", width: 361.0, revision: 2)
+        XCTAssertEqual(streamingFallback?.height, 142.5)
+        XCTAssertEqual(streamingFallback?.exact, false)
+
+        // Live Duo width drag inherits previous measured height smoothly.
+        let widthFallback = cache.height(for: "m1", width: 631.0, revision: 1)
+        XCTAssertEqual(widthFallback?.height, 142.5)
+        XCTAssertEqual(widthFallback?.exact, false)
+    }
+
+    // MARK: - Live UIKit UICollectionView Simulator Verification
+
+    func testTrueCellVirtualizationMountsOnlyVisibleRowsOutOf120Messages() async throws {
+        let model = CollectionHarnessModel()
+        model.items = (0..<120).map { i in
+            .init(id: "msg-\(i)", height: 120, estimate: 120, label: "Message \(i)")
+        }
+        let (window, controller) = try host(model)
+        defer { window.isHidden = true }
+
+        let cv = try await settle(controller)
+        assertAtBottom(cv)
+        XCTAssertEqual(cv.keyboardDismissMode, .interactive, "Native interactive keyboard dismissal must be enabled")
+        XCTAssertEqual(model.loadOlderCalls, 0, "Opening at bottom must never trigger history prefetch")
+        XCTAssertLessThanOrEqual(
+            cv.visibleCells.count, 12,
+            "UICollectionView must virtualize 120 messages down to visible cells only (visible=\(cv.visibleCells.count))"
+        )
+        XCTAssertLessThan(
+            model.renderedRowIDs.count, 30,
+            "Off-screen rows must not eagerly build SwiftUI views on open (rendered=\(model.renderedRowIDs.count))"
+        )
+        XCTAssertFalse(model.renderedRowIDs.contains("msg-0"), "Far-above msg-0 must stay virtualized off-screen")
+        XCTAssertTrue(model.renderedRowIDs.contains("msg-119"), "Bottom tail message must be visible")
+    }
+
+    func testZeroJumpSynchronousPrependPreservesVisualAnchorUnderHeaderInset() async throws {
+        let model = CollectionHarnessModel()
+        model.topInset = 110
+        model.items = [
+            .init(id: "chrome.history", height: 28, estimate: 28, isChrome: true, label: "History"),
+            .init(id: "msg-10", height: 220, estimate: 120, label: "Message 10"),
+            .init(id: "msg-11", height: 340, estimate: 120, label: "Message 11"),
+            .init(id: "msg-12", height: 260, estimate: 120, label: "Message 12"),
+            .init(id: "msg-13", height: 300, estimate: 120, label: "Message 13"),
+        ]
+        let (window, controller) = try host(model)
+        defer { window.isHidden = true }
+
+        let cv = try await settle(controller)
+        XCTAssertEqual(cv.adjustedContentInset.top, 110, accuracy: 1)
+
+        // Scroll up to read msg-10 partially under the 110pt header.
+        cv.delegate?.scrollViewWillBeginDragging?(cv)
+        cv.setContentOffset(CGPoint(x: 0, y: -cv.adjustedContentInset.top + 80), animated: false)
+        cv.delegate?.scrollViewDidScroll?(cv)
+        cv.delegate?.scrollViewDidEndDragging?(cv, willDecelerate: false)
+        _ = try await settle(controller, ms: 150)
+
+        let beforeFrame = try XCTUnwrap(cv.layoutAttributesForItem(at: IndexPath(item: 1, section: 0))?.frame)
+        let beforeScreenY = beforeFrame.minY - cv.contentOffset.y
+
+        // Prepend 10 older messages AFTER chrome.history (index 1), with deliberately varied heights!
+        let older: [CollectionHarnessModel.RowItem] = (0..<10).map { i in
+            .init(id: "msg-\(i)", height: CGFloat(140 + (i % 4) * 70), estimate: 100, label: "Older \(i)")
+        }
+        model.prependAnchorID = AnyHashable("msg-10")
+        model.items.insert(contentsOf: older, at: 1)
+        model.prependRevision += 1
+
+        let updated = try await settle(controller, ms: 200)
+        // msg-10 moved from index 1 -> index 11.
+        let afterFrame = try XCTUnwrap(updated.layoutAttributesForItem(at: IndexPath(item: 11, section: 0))?.frame)
+        let afterScreenY = afterFrame.minY - updated.contentOffset.y
+        XCTAssertEqual(
+            afterScreenY, beforeScreenY, accuracy: 2.0,
+            "Synchronous prepend must keep the visible anchor message pixel-locked under the header"
+        )
+
+        // Appending new streaming messages below must NOT pull the scrolled-up reader back to bottom.
+        let scrolledOffset = updated.contentOffset.y
+        model.items.append(.init(id: "msg-14", height: 420, estimate: 420, label: "New streaming reply"))
+        let afterStream = try await settle(controller, ms: 150)
+        XCTAssertEqual(
+            afterStream.contentOffset.y, scrolledOffset, accuracy: 2.0,
+            "Streaming appends below must never steal a scrolled-up reader's position"
+        )
+    }
+
+    func testEarlyUpwardPrefetchTriggersWithinThreeViewportsAndChainsWithoutOverlap() async throws {
+        let model = CollectionHarnessModel()
+        model.viewportHeight = 500
+        // Total height ~ 4,000pt (30 rows * 134pt) so we start well below the 1,375pt prefetch band.
+        model.items = [.init(id: "chrome.history", height: 28, estimate: 28, isChrome: true, label: "History")]
+            + (20..<50).map { i in
+                .init(id: "msg-\(i)", height: 120, estimate: 120, label: "Message \(i)")
+            }
+
+        var nextBatchStart = 15
+        var isLoading = false
+        var overlaps = 0
+        model.onLoadOlder = { [weak model] in
+            guard let model, nextBatchStart >= 0 else { return }
+            if isLoading { overlaps += 1; return }
+            isLoading = true
+            let start = nextBatchStart
+            nextBatchStart -= 5
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(25))
+                let batch = (start..<(start + 5)).map { i in
+                    CollectionHarnessModel.RowItem(id: "msg-\(i)", height: 120, estimate: 120, label: "Older \(i)")
+                }
+                model.prependAnchorID = AnyHashable(model.items[1].id)
+                model.items.insert(contentsOf: batch, at: 1)
+                model.prependRevision += 1
+                isLoading = false
+            }
+        }
+
+        let (window, controller) = try host(model)
+        defer { window.isHidden = true }
+
+        let cv = try await settle(controller)
+        assertAtBottom(cv)
+        XCTAssertEqual(model.loadOlderCalls, 0)
+
+        // Scroll upward to y = 1,100 (inside 2.75 * 500 = 1,375pt early prefetch band, well before top!).
+        cv.delegate?.scrollViewWillBeginDragging?(cv)
+        cv.setContentOffset(CGPoint(x: 0, y: 1_800), animated: false)
+        cv.delegate?.scrollViewDidScroll?(cv)
+        XCTAssertEqual(model.loadOlderCalls, 0, "Above prefetch band (1,800 > 1,375) must not prefetch yet")
+
+        cv.setContentOffset(CGPoint(x: 0, y: 1_100), animated: false)
+        cv.delegate?.scrollViewDidScroll?(cv)
+        cv.delegate?.scrollViewDidEndDragging?(cv, willDecelerate: false)
+
+        try await Task.sleep(for: .milliseconds(350))
+        controller.view.layoutIfNeeded()
+        XCTAssertGreaterThanOrEqual(model.loadOlderCalls, 1, "Entering 2.75x viewport band while scrolling up must trigger early prefetch")
+        XCTAssertEqual(overlaps, 0, "Prefetch must never fire overlapping loads")
+        XCTAssertGreaterThan(model.items.count, 31, "Prepend batch must splice seamlessly into transcript")
+    }
+
+    func testStreamingFollowUnfollowJumpAndSendToTopWorkCleanlyInCollectionView() async throws {
+        let model = CollectionHarnessModel()
+        model.viewportWidth = 393
+        model.viewportHeight = 560
+        model.items = [
+            .init(id: "m0", height: 300, estimate: 300, label: "Msg 0"),
+            .init(id: "m1", height: 480, estimate: 480, label: "Msg 1"),
+            .init(id: "m2", height: 320, estimate: 320, label: "Msg 2"),
+        ]
+        let (window, controller) = try host(model)
+        defer { window.isHidden = true }
+
+        let cv = try await settle(controller)
+        assertAtBottom(cv)
+
+        // 1. Streaming in-place growth follows bottom automatically.
+        model.items[2].height = 460
+        model.items[2].revision += 1
+        assertAtBottom(try await settle(controller, ms: 160))
+
+        // 2. Keyboard resize (viewport shrinks -> grows) keeps bottom pinned.
+        model.viewportHeight = 280
+        assertAtBottom(try await settle(controller, ms: 160))
+        model.viewportHeight = 560
+        assertAtBottom(try await settle(controller, ms: 160))
+
+        // 3. Upward user drag disengages auto-follow immediately.
+        cv.delegate?.scrollViewWillBeginDragging?(cv)
+        let scrolledUpY = max(0, cv.contentOffset.y - 260)
+        cv.setContentOffset(CGPoint(x: 0, y: scrolledUpY), animated: false)
+        cv.delegate?.scrollViewDidScroll?(cv)
+        cv.delegate?.scrollViewDidEndDragging?(cv, willDecelerate: false)
+        _ = try await settle(controller, ms: 120)
+
+        model.items[2].height = 540
+        model.items[2].revision += 1
+        let afterUnfollowedStream = try await settle(controller, ms: 160)
+        XCTAssertEqual(afterUnfollowedStream.contentOffset.y, scrolledUpY, accuracy: 3,
+                       "Disengaged upward scroll must stay pinned across streaming updates")
+
+        // 4. Explicit scrollRequest ("Latest") returns to bottom.
+        model.scrollRequest += 1
+        assertAtBottom(try await settle(controller, ms: 160))
+
+        // 5. Send-to-top reserves trailing space, pins prompt near top, and collapses once reply fills viewport.
+        let baselineHeight = cv.contentSize.height
+        model.items.append(.init(id: "prompt-new", height: 64, estimate: 64, label: "New Prompt"))
+        model.sendPromptAnchorID = AnyHashable("prompt-new")
+        model.sendPromptWasEmpty = false
+        model.sendPromptNonce += 1
+        let afterSend = try await settle(controller, ms: 480)
+        XCTAssertGreaterThan(afterSend.contentSize.height, baselineHeight + 180,
+                             "Send stage must reserve trailing answer space")
+        XCTAssertGreaterThan(afterSend.contentOffset.y, baselineHeight - 90,
+                             "Newly sent prompt must scroll to the top of the viewport")
+
+        model.items.append(.init(id: "reply-new", height: 680, estimate: 680, label: "Full Reply"))
+        let afterFill = try await settle(controller, ms: 200)
+        assertAtBottom(afterFill)
+
+        // 6. Jump-to-turn centers target message m0.
+        model.scrollToTargetID = AnyHashable("m0")
+        model.scrollToTargetNonce += 1
+        let afterJump = try await settle(controller, ms: 350)
+        XCTAssertLessThan(afterJump.contentOffset.y, 200, "Jump-to-turn must scroll up to target message m0")
+    }
+
+    func testUnfoldedDuoWidthSlideAndReasoningDisclosureStayStableDuringStreaming() async throws {
+        final class LiveDisclosureModel: ObservableObject {
+            @Published var width: CGFloat = 663
+            @Published var tick: Int = 0
+        }
+        let remote = CantripRemoteModel()
+        let base = Date().timeIntervalSince1970 - 20
+        func makeMsg(tick: Int) throws -> CantripRemoteMessage {
+            let dict: [String: Any] = [
+                "id": "m-duo-stream",
+                "role": "assistant",
+                "text": "Streaming tick \(tick) with **markdown** and `code`.",
+                "thinking": "",
+                "createdAt": base,
+                "reasoning": [
+                    ["number": 1, "title": "Inspecting layout tick \(tick)", "text": "Checking UICollectionView virtualization.", "timestamp": base + 1],
+                ],
+                "activities": [
+                    ["id": "a1", "title": "Run tests", "toolName": "bash", "state": "running", "startedAt": base + 2],
+                ],
+            ]
+            return try JSONDecoder().decode(CantripRemoteMessage.self, from: JSONSerialization.data(withJSONObject: dict))
+        }
+
+        struct DuoStreamingHarness: View {
+            @ObservedObject var state: LiveDisclosureModel
+            let remote: CantripRemoteModel
+            let makeMessage: (Int) -> CantripRemoteMessage
+
+            var body: some View {
+                let msg = makeMessage(state.tick)
+                let activity = CantripTurnActivityModel.make(
+                    message: msg, sessionID: "s-duo", foldedConsultations: [], streaming: true, isLocalPrivate: false
+                )
+                CantripTranscriptCollectionView(
+                    rows: [
+                        CantripTranscriptRow(id: AnyHashable("u1"), revision: 1, estimatedHeight: 60) {
+                            Text("Run full verification on Duo").frame(maxWidth: .infinity, alignment: .leading)
+                        },
+                        CantripTranscriptRow(id: AnyHashable("m-duo-stream"), revision: state.tick, estimatedHeight: 160) {
+                            CantripInlineTurnReasoningDisclosure(
+                                message: msg,
+                                sessionID: "s-duo",
+                                remote: remote,
+                                streaming: true,
+                                activityModel: activity,
+                                initiallyExpanded: true
+                            )
+                        },
+                    ],
+                    horizontalMargin: state.width >= 620 ? 20 : 0
+                )
+                .frame(width: state.width, height: 600)
+            }
+        }
+
+        let liveModel = LiveDisclosureModel()
+        let fallbackMsg = try makeMsg(tick: 0)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let controller = UIHostingController(rootView: DuoStreamingHarness(state: liveModel, remote: remote) { tick in
+            (try? makeMsg(tick: tick)) ?? fallbackMsg
+        })
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 951, height: 669)
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+
+        _ = try await settle(controller, ms: 200)
+        // Simulate unfolded iPhone Duo sidebar retracting 663 -> 807 -> 951 while streaming ticks arrive.
+        for (i, w) in [CGFloat(735), 807, 879, 951].enumerated() {
+            liveModel.width = w
+            liveModel.tick = i + 1
+            let cv = try await settle(controller, ms: 80)
+            XCTAssertEqual(cv.bounds.width, w, accuracy: 2)
+            assertAtBottom(cv)
+        }
+    }
+
+    func testPrewarmMessagesPopulatesRichTextCacheOffMainThread() async {
+        let token = UUID().uuidString
+        let markdown = "Checking **pre-warmed older page \(token)** with `UICollectionView` cache hit."
+        let style = CantripRichText.Style(size: CantripRichText.currentBodyPointSize)
+        let isDark = CantripRichText.currentAppearanceIsDark
+
+        XCTAssertNil(CantripRichText.cachedAttributed(markdown, style: style, isDark: isDark, messageID: "pre-\(token)"))
+        await CantripRichText.prewarmMessages(
+            [(id: "pre-\(token)", text: markdown)],
+            style: style,
+            tableStyle: CantripRichText.Style(size: CantripRichText.currentTablePointSize),
+            isDark: isDark
+        )
+        XCTAssertNotNil(
+            CantripRichText.cachedAttributed(markdown, style: style, isDark: isDark, messageID: "pre-\(token)"),
+            "Older page Markdown must be pre-parsed into CantripRichText cache off the main thread before splicing"
+        )
+    }
+
+    func testSelfSizingPrependedRowAboveViewportCompensatesOffsetWithoutVisualJump() async throws {
+        let model = CollectionHarnessModel()
+        model.viewportHeight = 500
+        model.items = [
+            .init(id: "chrome.history", height: 28, estimate: 28, isChrome: true, label: "History"),
+            .init(id: "msg-10", height: 180, estimate: 180, label: "Message 10"),
+            .init(id: "msg-11", height: 220, estimate: 220, label: "Message 11"),
+            .init(id: "msg-12", height: 240, estimate: 240, label: "Message 12"),
+            .init(id: "msg-13", height: 240, estimate: 240, label: "Message 13"),
+        ]
+        let (window, controller) = try host(model)
+        defer { window.isHidden = true }
+
+        let cv = try await settle(controller)
+        // Scroll up to read msg-11 near the top of the viewport.
+        cv.delegate?.scrollViewWillBeginDragging?(cv)
+        let msg11Start = try XCTUnwrap(cv.layoutAttributesForItem(at: IndexPath(item: 2, section: 0))?.frame.minY)
+        cv.setContentOffset(CGPoint(x: 0, y: msg11Start), animated: false)
+        cv.delegate?.scrollViewDidScroll?(cv)
+        cv.delegate?.scrollViewDidEndDragging?(cv, willDecelerate: false)
+        _ = try await settle(controller, ms: 120)
+
+        let beforeFrame11 = try XCTUnwrap(cv.layoutAttributesForItem(at: IndexPath(item: 2, section: 0))?.frame)
+        let beforeScreenY11 = beforeFrame11.minY - cv.contentOffset.y
+
+        // Simulate streaming growth strictly above the reader (msg-10 grows by +160pt while off-screen/above).
+        model.items[1].height = 340
+        model.items[1].revision += 1
+        // Also prepend 6 older items whose real heights (310pt) differ dramatically from their initial estimates (90pt).
+        let older = (4..<10).map { i in
+            CollectionHarnessModel.RowItem(id: "msg-\(i)", height: 310, estimate: 90, label: "Older \(i)")
+        }
+        model.prependAnchorID = AnyHashable("msg-11")
+        model.items.insert(contentsOf: older, at: 1)
+        model.prependRevision += 1
+
+        let updated = try await settle(controller, ms: 200)
+        // msg-11 moved from index 2 -> index 8.
+        let afterFrame11 = try XCTUnwrap(updated.layoutAttributesForItem(at: IndexPath(item: 8, section: 0))?.frame)
+        let afterScreenY11 = afterFrame11.minY - updated.contentOffset.y
+        XCTAssertEqual(
+            afterScreenY11, beforeScreenY11, accuracy: 2.0,
+            "Visible message must remain pixel-locked even when prepended rows have wildly different actual vs estimated heights"
+        )
+    }
+
+    func testPrependDuringActiveDragKeepsReadingAnchorAndPanTrackingIntact() async throws {
+        let model = CollectionHarnessModel()
+        model.viewportHeight = 500
+        model.items = [
+            .init(id: "chrome.history", height: 28, estimate: 28, isChrome: true, label: "History"),
+        ] + (10..<22).map { i in
+            .init(id: "msg-\(i)", height: 140, estimate: 140, label: "Message \(i)")
+        }
+        let (window, controller) = try host(model)
+        defer { window.isHidden = true }
+
+        let cv = try await settle(controller)
+        // Begin dragging upward into the early prefetch band.
+        cv.delegate?.scrollViewWillBeginDragging?(cv)
+        cv.setContentOffset(CGPoint(x: 0, y: 300), animated: false)
+        cv.delegate?.scrollViewDidScroll?(cv)
+        _ = try await settle(controller, ms: 80)
+
+        let anchorFrameBefore = try XCTUnwrap(cv.layoutAttributesForItem(at: IndexPath(item: 3, section: 0))?.frame)
+        let screenYBefore = anchorFrameBefore.minY - cv.contentOffset.y
+
+        // Prepend arrives mid-drag (before scrollViewDidEndDragging!).
+        let older = (0..<10).map { i in
+            CollectionHarnessModel.RowItem(id: "msg-\(i)", height: 150, estimate: 150, label: "Older \(i)")
+        }
+        model.prependAnchorID = AnyHashable("msg-12")
+        model.items.insert(contentsOf: older, at: 1)
+        model.prependRevision += 1
+
+        let midDrag = try await settle(controller, ms: 160)
+        // msg-12 moved from index 3 -> index 13.
+        let anchorFrameAfter = try XCTUnwrap(midDrag.layoutAttributesForItem(at: IndexPath(item: 13, section: 0))?.frame)
+        let screenYAfter = anchorFrameAfter.minY - midDrag.contentOffset.y
+        XCTAssertEqual(screenYAfter, screenYBefore, accuracy: 2.0,
+                       "Prepending while finger is dragging must keep visible anchor pixel-locked")
+        XCTAssertGreaterThan(midDrag.contentOffset.y, 1_500,
+                             "Content offset must shift synchronously by the exact inserted height")
+        cv.delegate?.scrollViewDidEndDragging?(midDrag, willDecelerate: false)
+    }
+
+    func testRenderKeyDetectsEqualLengthMutationsAndRebindsVisibleCell() async throws {
+        final class MutationModel: ObservableObject {
+            @Published var payload: String = "AAAA"
+            @Published var renderCount: Int = 0
+        }
+        struct MutationHarness: View {
+            @ObservedObject var state: MutationModel
+            var body: some View {
+                CantripTranscriptCollectionView(
+                    rows: [
+                        CantripTranscriptRow(
+                            id: AnyHashable("mut-1"),
+                            revision: 42, // Deliberately unchanged hash!
+                            renderKey: CantripTranscriptRenderKey(state.payload),
+                            estimatedHeight: 80
+                        ) {
+                            let _ = { state.renderCount += 1 }()
+                            Text(state.payload).frame(maxWidth: .infinity).frame(height: 80)
+                        }
+                    ]
+                )
+                .frame(width: 393, height: 400)
+            }
+        }
+        let state = MutationModel()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let controller = UIHostingController(rootView: MutationHarness(state: state))
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 400)
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+
+        _ = try await settle(controller, ms: 160)
+        let initialRenders = state.renderCount
+        XCTAssertGreaterThan(initialRenders, 0)
+
+        // Mutate payload to equal-length different string while numeric `revision` stays 42:
+        state.payload = "BBBB"
+        _ = try await settle(controller, ms: 160)
+        XCTAssertGreaterThan(
+            state.renderCount, initialRenders,
+            "Exact Equatable renderKey must trigger visible cell rebind even on equal-length / same-hash mutations"
+        )
+    }
+
+    func testScrolledUpWidthTransitionPreservesVisibleAnchorScreenY() async throws {
+        final class WidthAnchorModel: ObservableObject {
+            @Published var width: CGFloat = 393
+        }
+        let longText = String(repeating: "Wrapped transcript paragraph testing Duo fold and unfold width transitions. ", count: 14)
+        struct WidthAnchorHarness: View {
+            @ObservedObject var state: WidthAnchorModel
+            let text: String
+            var body: some View {
+                CantripTranscriptCollectionView(
+                    rows: (0..<20).map { i in
+                        CantripTranscriptRow(
+                            id: AnyHashable("w-\(i)"),
+                            revision: 1,
+                            estimatedHeight: 140
+                        ) {
+                            Text("Row \(i): \(text)")
+                                .font(.body)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                )
+                .frame(width: state.width, height: 500)
+            }
+        }
+        let state = WidthAnchorModel()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let controller = UIHostingController(rootView: WidthAnchorHarness(state: state, text: longText))
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 951, height: 600)
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+
+        let cv = try await settle(controller, ms: 220)
+        // Scroll up into the middle of the transcript and let visible cells settle their real heights.
+        cv.delegate?.scrollViewWillBeginDragging?(cv)
+        let midFrame = try XCTUnwrap(cv.layoutAttributesForItem(at: IndexPath(item: 8, section: 0))?.frame)
+        cv.setContentOffset(CGPoint(x: 0, y: midFrame.minY), animated: false)
+        cv.delegate?.scrollViewDidScroll?(cv)
+        cv.delegate?.scrollViewDidEndDragging?(cv, willDecelerate: false)
+        _ = try await settle(controller, ms: 200)
+
+        // Identify the actual top-most visible row after self-sizing settles.
+        let visibleTop = cv.contentOffset.y + cv.adjustedContentInset.top
+        let anchorPath = try XCTUnwrap(
+            cv.indexPathsForVisibleItems
+                .sorted { $0.item < $1.item }
+                .first { (cv.layoutAttributesForItem(at: $0)?.frame.maxY ?? 0) > visibleTop + 1 }
+        )
+        let beforeFrame = try XCTUnwrap(cv.layoutAttributesForItem(at: anchorPath)?.frame)
+        let beforeScreenY = beforeFrame.minY - cv.contentOffset.y
+
+        for nextWidth: CGFloat in [663, 951, 393] {
+            state.width = nextWidth
+            let resized = try await settle(controller, ms: 160)
+            let afterFrame = try XCTUnwrap(resized.layoutAttributesForItem(at: anchorPath)?.frame)
+            let afterScreenY = afterFrame.minY - resized.contentOffset.y
+            XCTAssertEqual(
+                afterScreenY, beforeScreenY, accuracy: 4.0,
+                "Scrolled-up top visible anchor row \(anchorPath.item) must stay pinned at its screen Y across width transition to \(nextWidth)pt"
+            )
+        }
+    }
+}

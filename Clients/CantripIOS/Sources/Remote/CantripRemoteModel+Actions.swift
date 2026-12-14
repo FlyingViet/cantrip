@@ -38,7 +38,30 @@ extension CantripRemoteModel {
             guard !received.isEmpty || page.hasOlderMessages == false else {
                 throw CantripRemoteError.invalidResponse
             }
-            latest.messages = received + latest.transcript
+            // Pre-parse incoming assistant Markdown & tables off the main thread before splicing
+            // so the first frame showing older rows hits CantripRichText's cache with zero hitch.
+            if latest.isLocalPrivate != true, !CantripPrivateLocalIdentity.isPrivateLocal(latest.id) {
+                let assistantItems = received.compactMap { msg -> (id: String, text: String)? in
+                    guard msg.role == "assistant", !msg.text.isEmpty else { return nil }
+                    return (id: msg.id, text: msg.text)
+                }
+                if !assistantItems.isEmpty {
+                    await CantripRichText.prewarmMessages(
+                        assistantItems,
+                        style: CantripRichText.Style(size: CantripRichText.currentBodyPointSize),
+                        tableStyle: CantripRichText.Style(size: CantripRichText.currentTablePointSize),
+                        isDark: CantripRichText.currentAppearanceIsDark
+                    )
+                    guard revision == mutationRevision, selection == selectionRevision,
+                          let refreshed = selectedSession, refreshed.id == current.id,
+                          refreshed.historyStartID == page.historyStartID,
+                          refreshed.transcript.first?.id == before else { return }
+                    latest = refreshed
+                }
+            }
+            let freshExisting = Set(latest.transcript.map(\.id))
+            let freshReceived = received.filter { !freshExisting.contains($0.id) }
+            latest.messages = freshReceived + latest.transcript
             latest.hasOlderMessages = page.hasOlderMessages == true
             olderHistoryFailures.removeValue(forKey: current.id)
             expandedHistory.insert(current.id)

@@ -429,40 +429,106 @@ struct FamiliarChatView: View {
     }
 
     private var transcript: some View {
-        FamiliarTranscriptScrollView(
+        CantripTranscriptCollectionView(
+            rows: buildFamiliarTranscriptRows(),
             scrollRequest: scrollToLatestRequest,
             sendPromptNonce: sendPromptScrollNonce,
             sendPromptAnchorID: sendPromptAnchorID,
             sendPromptWasEmpty: sendPromptWasEmpty,
             settleIfFollowingRequest: settleIfFollowingRequest,
-            scrollToMessageID: jumpToMessageID,
-            scrollToMessageNonce: jumpToMessageNonce,
+            scrollToTargetID: jumpToMessageID.map { AnyHashable($0) },
+            scrollToTargetNonce: jumpToMessageNonce,
             prependRevision: remote.historyPrependRevision,
-            hasPrependAnchor: remote.historyPrependAnchor != nil,
+            prependAnchorID: remote.historyPrependAnchor.map { AnyHashable($0) },
             maxContentWidth: nil,
+            verticalPadding: 12,
+            latestButtonStyle: .familiar,
+            dismissKeyboard: { composerFocused = false },
             loadOlder: { remote.requestOlderMessages() }
-        ) {
-            if remote.selectedSession?.supportsPagedHistory == true {
+        )
+        .id(transcriptIdentity)
+        .environment(\.cantripStepDetails, remote.stepDetailsLoader)
+    }
+
+    private func buildFamiliarTranscriptRows() -> [CantripTranscriptRow] {
+        var rows: [CantripTranscriptRow] = []
+        let activeSessionID = remote.selectedSessionID ?? CantripFamiliarIdentity.sessionID
+        let outboxItems = remote.outboxItems(forSession: activeSessionID)
+
+        if remote.selectedSession?.supportsPagedHistory == true {
+            var rev = Hasher()
+            rev.combine(remote.selectedSession?.hasOlderMessages == true)
+            rev.combine(remote.isLoadingHistory)
+            rev.combine(remote.olderHistoryError)
+            rev.combine(remote.isMutating)
+            rows.append(CantripTranscriptRow(
+                id: AnyHashable("chrome.history"),
+                revision: rev.finalize(),
+                estimatedHeight: remote.olderHistoryError != nil ? 52 : 28,
+                isChrome: true
+            ) {
                 CantripHistoryControls(model: remote)
-            } else if remote.selectedSession?.hasOlderMessages == true {
+            })
+        } else if remote.selectedSession?.hasOlderMessages == true {
+            rows.append(CantripTranscriptRow(
+                id: AnyHashable("chrome.olderButton"),
+                revision: remote.isLoadingHistory ? 1 : 0,
+                estimatedHeight: 36,
+                isChrome: true
+            ) {
                 olderMessagesRow
-            }
-            let activeSessionID = remote.selectedSessionID ?? CantripFamiliarIdentity.sessionID
-            let hasOutboxItems = !remote.outboxItems(forSession: activeSessionID).isEmpty
-            if messages.isEmpty && !hasOutboxItems {
+            })
+        }
+
+        if messages.isEmpty && outboxItems.isEmpty {
+            rows.append(CantripTranscriptRow(
+                id: AnyHashable("chrome.empty"),
+                revision: colorScheme == .dark ? 1 : 0,
+                estimatedHeight: 240,
+                isChrome: true
+            ) {
                 chatEmptyState
-            } else {
-                let canReply = remote.selectedSession?.supportsMessageReplies == true
-                let reportedHandoffs = CantripHandoffCards.reportedIDs(in: messages)
-                let threadLines = CantripThreadLine.lines(in: messages)
-                ForEach(messages) { message in
+            })
+        } else {
+            let canReply = remote.selectedSession?.supportsMessageReplies == true
+            let reportedHandoffs = CantripHandoffCards.reportedIDs(in: messages)
+            let threadLines = CantripThreadLine.lines(in: messages)
+            let currentSpaces = combinedSpaces
+            rows.reserveCapacity(rows.count + messages.count + outboxItems.count + 2)
+            for message in messages {
+                let visibleMsg = CantripHandoffCards.visible(message, reported: reportedHandoffs)
+                let isLive = FamiliarChatPresentation.isLiveMessage(
+                    message, in: messages, isStreaming: isStreaming
+                )
+                let line = threadLines[message.id]
+                let rev = CantripTranscriptRow.revision(
+                    forFamiliarMessage: visibleMsg,
+                    isLive: isLive,
+                    threadLine: line,
+                    canReply: canReply,
+                    canPinToDuoPane: canPinToDuoPane,
+                    spacesCount: currentSpaces.count
+                )
+                let renderKey = CantripTranscriptRenderKey(CantripFamiliarRowRenderKey(
+                    message: visibleMsg,
+                    isLive: isLive,
+                    threadLine: line,
+                    canReply: canReply,
+                    canPinToDuoPane: canPinToDuoPane,
+                    spaces: currentSpaces
+                ))
+                let est = CantripTranscriptRow.estimateHeight(forMessage: visibleMsg)
+                rows.append(CantripTranscriptRow(
+                    id: AnyHashable(message.id),
+                    revision: rev,
+                    renderKey: renderKey,
+                    estimatedHeight: est
+                ) {
                     FamiliarMessageRow(
-                        message: CantripHandoffCards.visible(message, reported: reportedHandoffs),
+                        message: visibleMsg,
                         sessionID: remote.selectedSessionID,
-                        isLive: FamiliarChatPresentation.isLiveMessage(
-                            message, in: messages, isStreaming: isStreaming
-                        ),
-                        spaces: combinedSpaces,
+                        isLive: isLive,
+                        spaces: currentSpaces,
                         remote: remote,
                         canPinToDuoPane: canPinToDuoPane,
                         onOpenSpace: { id in
@@ -485,22 +551,49 @@ struct FamiliarChatView: View {
                             jumpToMessageID = messageID
                             jumpToMessageNonce += 1
                         },
-                        threadLine: threadLines[message.id]
+                        threadLine: line
                     )
-                    .id(message.id)
-                }
-            }
-            CantripOutboxTranscript(
-                model: remote,
-                sessionID: activeSessionID,
-                style: .familiar
-            )
-            if hasInlineInputRequests {
-                CantripInputTranscript(model: remote)
+                })
             }
         }
-        .id(transcriptIdentity)
-        .environment(\.cantripStepDetails, remote.stepDetailsLoader)
+
+        for item in outboxItems {
+            var oRev = Hasher()
+            oRev.combine(item.id)
+            oRev.combine(item.status.rawValue)
+            oRev.combine(item.acceptedMessageID)
+            oRev.combine(item.lastError)
+            oRev.combine(item.postAckSyncFailureCount)
+            oRev.combine(item.postAckSyncError)
+            oRev.combine(item.text)
+            rows.append(CantripTranscriptRow(
+                id: AnyHashable("outbox:\(item.id.uuidString)"),
+                revision: oRev.finalize(),
+                renderKey: CantripTranscriptRenderKey(item),
+                estimatedHeight: 68
+            ) {
+                CantripOutboxItemView(model: remote, item: item, style: .familiar)
+            })
+        }
+
+        if hasInlineInputRequests {
+            let pendingInputs = remote.pendingInputRequests.filter { $0.kind != "question" }
+            var iRev = Hasher()
+            iRev.combine(remote.isMutating)
+            for req in pendingInputs {
+                iRev.combine(req.id)
+                iRev.combine(req.kind)
+            }
+            rows.append(CantripTranscriptRow(
+                id: AnyHashable("chrome.inputs"),
+                revision: iRev.finalize(),
+                estimatedHeight: max(110, CGFloat(pendingInputs.count) * 110),
+                isChrome: true
+            ) {
+                CantripInputTranscript(model: remote)
+            })
+        }
+        return rows
     }
 
     private var olderMessagesRow: some View {

@@ -567,11 +567,13 @@ struct ChatView: View {
                 .id(transcriptIdentity)
                 .environment(\.cantripStepDetails, vm.activeLane.usesCantripRemote ? remote.stepDetailsLoader : nil)
                 .environment(\.cantripProseMaxWidth, usesWideReadingColumn ? CantripHomeTheme.proseMaxWidth : nil)
+                #if !os(iOS)
                 .contentMargins(
                     .horizontal,
                     usesWideReadingColumn ? conversationLayout.horizontalMargin : 0,
                     for: .scrollContent
                 )
+                #endif
             if vm.activeLane.usesCantripRemote {
                 CantripPinnedSubagents(
                     remote: remote,
@@ -1422,7 +1424,30 @@ struct ChatView: View {
         }
     }
 
+    @ViewBuilder
     var transcriptList: some View {
+        #if os(iOS)
+        CantripTranscriptCollectionView(
+            rows: buildIOSTranscriptRows(),
+            scrollRequest: vm.scrollToLatestRequest,
+            sendPromptNonce: vm.sendPromptScrollNonce,
+            sendPromptAnchorID: vm.sendPromptAnchorID,
+            sendPromptWasEmpty: vm.sendPromptWasEmpty,
+            scrollToTargetID: jumpToTurnID.map { AnyHashable($0) },
+            scrollToTargetNonce: jumpToTurnNonce,
+            prependRevision: vm.historyPrependRevision,
+            prependAnchorID: vm.historyPrependAnchor.map { AnyHashable($0) },
+            horizontalMargin: usesWideReadingColumn ? conversationLayout.horizontalMargin : 0,
+            latestButtonStyle: .cantrip,
+            dismissKeyboard: { composerFocused = false },
+            loadOlder: {
+                guard vm.activeLane.usesCantripRemote else { return }
+                remote.requestOlderMessages()
+            }
+        )
+        // Mentions of open tabs open them, like handoff cards.
+        .cantripMentionLinks(remote: remote, onOpenTab: vm.activeLane.usesCantripRemote ? { openTab($0) } : nil)
+        #else
         ChatTranscriptScrollView(
             scrollRequest: vm.scrollToLatestRequest,
             sendPromptNonce: vm.sendPromptScrollNonce,
@@ -1552,7 +1577,255 @@ struct ChatView: View {
         }
         // Mentions of open tabs open them, like handoff cards.
         .cantripMentionLinks(remote: remote, onOpenTab: vm.activeLane.usesCantripRemote ? { openTab($0) } : nil)
+        #endif
     }
+
+    #if os(iOS)
+    private func buildIOSTranscriptRows() -> [CantripTranscriptRow] {
+        var rows: [CantripTranscriptRow] = []
+        let usesRemote = vm.activeLane.usesCantripRemote
+        let session = remote.selectedSession
+        let sessionID = remote.selectedSessionID
+
+        if usesRemote {
+            if session?.supportsPagedHistory == true {
+                var historyRev = Hasher()
+                historyRev.combine(session?.hasOlderMessages == true)
+                historyRev.combine(remote.isLoadingHistory)
+                historyRev.combine(remote.olderHistoryError)
+                historyRev.combine(remote.isMutating)
+                rows.append(CantripTranscriptRow(
+                    id: AnyHashable("chrome.history"),
+                    revision: historyRev.finalize(),
+                    estimatedHeight: remote.olderHistoryError != nil ? 52 : 28,
+                    isChrome: true
+                ) {
+                    CantripHistoryControls(model: remote)
+                })
+            }
+            if vm.activeLane == .cantrip, let session,
+               session.id == sessionID, let child = session.child, let parentID = session.parentID {
+                var childRev = Hasher()
+                childRev.combine(parentID)
+                childRev.combine(child.parentTitle)
+                childRev.combine(child.statusLine)
+                childRev.combine(child.state.rawValue)
+                rows.append(CantripTranscriptRow(
+                    id: AnyHashable("chrome.childBanner"),
+                    revision: childRev.finalize(),
+                    estimatedHeight: 56,
+                    isChrome: true
+                ) {
+                    CantripChildTabBanner(child: child, onOpenParent: {
+                        if CantripSwipeTaps.allowsTap() { openTab(parentID) }
+                    })
+                })
+            }
+        }
+
+        let outboxItems: [CantripOutboxItem] = usesRemote
+            ? (sessionID.map { remote.outboxItems(forSession: $0) } ?? [])
+            : []
+
+        if vm.turns.isEmpty && outboxItems.isEmpty {
+            var emptyRev = Hasher()
+            emptyRev.combine(vm.activeLane.rawValue)
+            emptyRev.combine(remote.isConfigured)
+            emptyRev.combine(pairingOnboardingDeferred)
+            emptyRev.combine(session?.id)
+            emptyRev.combine(session?.title)
+            emptyRev.combine(remote.detailError)
+            emptyRev.combine(mascotName)
+            rows.append(CantripTranscriptRow(
+                id: AnyHashable("chrome.empty"),
+                revision: emptyRev.finalize(),
+                estimatedHeight: 280,
+                isChrome: true
+            ) {
+                emptyState
+            })
+        }
+
+        let transcriptMessages = session?.transcript ?? []
+        let threadLines = usesRemote ? CantripThreadLine.lines(in: transcriptMessages) : [:]
+        let foldedConsultations = usesRemote
+            ? CantripTurnActivityModel.foldConsultations(in: transcriptMessages)
+            : (byOwner: [String: [CantripRemoteHandoffResult]](), foldedIDs: Set<String>())
+        let canReply = usesRemote && session?.supportsMessageReplies == true
+        let latestBrowserReplyID = usesRemote
+            ? CantripBrowserPreviewLogic.latestBrowserReplyID(in: transcriptMessages) : nil
+        let canInspectPage = usesRemote
+            && session?.isLocalPrivate != true
+            && session?.isMuse != true
+        let threadReplies = session?.threadReplies ?? [:]
+
+        rows.reserveCapacity(rows.count + vm.turns.count + outboxItems.count + 2)
+        for turn in vm.turns {
+            let remoteMessage = usesRemote ? vm.remoteMessage(for: turn.id) : nil
+            if let remoteMessage, foldedConsultations.foldedIDs.contains(remoteMessage.id) {
+                continue
+            }
+            let folded = remoteMessage.flatMap { foldedConsultations.byOwner[$0.id] } ?? []
+            let line = remoteMessage.flatMap { threadLines[$0.id] }
+            let isActivityInspected = showInspector
+                && ((vm.activeLane == .cantrip && remote.selectedAgent != nil && agentInspectorSegment == .activity)
+                    || inspectorSegment == .activity)
+                && inspectedActivityMessageID == remoteMessage?.id
+            let isReasoningInspected = showInspector
+                && ((vm.activeLane == .cantrip && remote.selectedAgent != nil && agentInspectorSegment == .reasoning)
+                    || inspectorSegment == .reasoning)
+                && inspectedActivityMessageID == remoteMessage?.id
+            let isLatestBrowserReply = remoteMessage != nil && remoteMessage?.id == latestBrowserReplyID
+            let replyCount = remoteMessage.flatMap { threadReplies[$0.id] } ?? 0
+
+            let rev = CantripTranscriptRow.revision(
+                forTurn: turn,
+                remoteMessage: remoteMessage,
+                foldedConsultations: folded,
+                threadLine: line,
+                isActivityInspected: isActivityInspected,
+                isReasoningInspected: isReasoningInspected,
+                isLatestBrowserReply: isLatestBrowserReply,
+                canReply: canReply,
+                canInspectPage: canInspectPage,
+                threadReplyCount: replyCount
+            )
+            let renderKey = CantripTranscriptRenderKey(CantripTurnRowRenderKey(
+                turn: turn,
+                remoteMessage: remoteMessage,
+                foldedConsultations: folded,
+                threadLine: line,
+                isActivityInspected: isActivityInspected,
+                isReasoningInspected: isReasoningInspected,
+                isLatestBrowserReply: isLatestBrowserReply,
+                canReply: canReply,
+                canInspectPage: canInspectPage,
+                threadReplyCount: replyCount
+            ))
+            let est = CantripTranscriptRow.estimateHeight(forTurn: turn, remoteMessage: remoteMessage)
+
+            rows.append(CantripTranscriptRow(
+                id: AnyHashable(turn.id),
+                revision: rev,
+                renderKey: renderKey,
+                estimatedHeight: est
+            ) {
+                TurnView(
+                    turn: turn,
+                    remote: remote,
+                    cantripSessionID: usesRemote ? sessionID : nil,
+                    remoteMessage: remoteMessage,
+                    onAction: CantripSwipeTaps.tap { vm.send($0.command) },
+                    onApproval: CantripSwipeTaps.tap { vm.approveRun($0, for: turn.id) },
+                    onOpenTab: usesRemote ? CantripSwipeTaps.tap { openTab($0) } : nil,
+                    onOpenSpace: vm.activeLane == .home ? CantripSwipeTaps.tap { openHomeSpace($0) } : nil,
+                    onReply: canReply ? CantripSwipeTaps.tap { draft in
+                        guard let sid = remote.selectedSessionID else { return }
+                        replyDrafts[remoteDraftKey(sid)] = draft
+                        composerFocused = true
+                    } : nil,
+                    onJumpToMessage: CantripSwipeTaps.tap { messageID in
+                        guard let targetTurnID = vm.turnID(forRemoteMessageID: messageID) else { return }
+                        jumpToTurnID = targetTurnID
+                        jumpToTurnNonce += 1
+                    },
+                    onOpenActivity: usesRemote ? {
+                        guard CantripSwipeTaps.allowsTap() else { return }
+                        inspectedActivityMessageID = remoteMessage?.id
+                        if vm.activeLane == .cantrip, remote.selectedAgent != nil {
+                            agentInspectorSegment = .activity
+                        } else {
+                            inspectorSegment = .activity
+                        }
+                        showInspector = true
+                    } : nil,
+                    onOpenReasoning: usesRemote ? {
+                        guard CantripSwipeTaps.allowsTap() else { return }
+                        inspectedActivityMessageID = remoteMessage?.id
+                        if vm.activeLane == .cantrip, remote.selectedAgent != nil {
+                            agentInspectorSegment = .reasoning
+                        } else {
+                            inspectorSegment = .reasoning
+                        }
+                        showInspector = true
+                    } : nil,
+                    onComposeReviewPrompt: usesRemote ? CantripSwipeTaps.tap { prompt in
+                        input = input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            ? prompt
+                            : input + "\n\n" + prompt
+                        composerFocused = true
+                    } : nil,
+                    foldedConsultations: folded,
+                    isActivityInspected: isActivityInspected,
+                    isReasoningInspected: isReasoningInspected,
+                    threadLine: line,
+                    isLatestBrowserReply: isLatestBrowserReply,
+                    onInspectPage: canInspectPage ? {
+                        guard CantripSwipeTaps.allowsTap() else { return }
+                        composerFocused = false
+                        remote.openBrowserInspector(for: remote.selectedSessionID)
+                    } : nil,
+                    onAttachBrowserContext: canInspectPage ? { attachment in
+                        remote.setBrowserContextDraft(attachment, for: remote.selectedSessionID)
+                        composerFocused = true
+                    } : nil
+                )
+                .equatable()
+            })
+
+            if usesRemote, let message = remoteMessage, message.isPreview == true {
+                rows.append(CantripTranscriptRow(
+                    id: AnyHashable("preview:\(message.id)"),
+                    revision: message.id.hashValue,
+                    estimatedHeight: 44,
+                    isChrome: true
+                ) {
+                    CantripMessageDetailsButton(model: remote, message: message, sessionID: sessionID ?? "")
+                })
+            }
+        }
+
+        if usesRemote {
+            for item in outboxItems {
+                var oRev = Hasher()
+                oRev.combine(item.id)
+                oRev.combine(item.status.rawValue)
+                oRev.combine(item.acceptedMessageID)
+                oRev.combine(item.lastError)
+                oRev.combine(item.postAckSyncFailureCount)
+                oRev.combine(item.postAckSyncError)
+                oRev.combine(item.text)
+                rows.append(CantripTranscriptRow(
+                    id: AnyHashable("outbox:\(item.id.uuidString)"),
+                    revision: oRev.finalize(),
+                    renderKey: CantripTranscriptRenderKey(item),
+                    estimatedHeight: 68
+                ) {
+                    CantripOutboxItemView(model: remote, item: item, style: .cantrip)
+                })
+            }
+
+            let pendingInputs = remote.pendingInputRequests.filter { $0.kind != "question" }
+            if !pendingInputs.isEmpty {
+                var iRev = Hasher()
+                iRev.combine(remote.isMutating)
+                for req in pendingInputs {
+                    iRev.combine(req.id)
+                    iRev.combine(req.kind)
+                }
+                rows.append(CantripTranscriptRow(
+                    id: AnyHashable("chrome.inputs"),
+                    revision: iRev.finalize(),
+                    estimatedHeight: CGFloat(pendingInputs.count) * 110,
+                    isChrome: true
+                ) {
+                    CantripInputTranscript(model: remote)
+                })
+            }
+        }
+        return rows
+    }
+    #endif
 
     var transcriptIdentity: String {
         if vm.activeLane.usesCantripRemote {

@@ -40,6 +40,30 @@ struct CantripOutboxTranscript: View {
     }
 }
 
+/// Single-item wrapper for virtualized `UICollectionView` transcript rows so each outbox bubble
+/// carries its exact `"outbox:<uuid>"` anchor ID for send-to-top transitions.
+struct CantripOutboxItemView: View {
+    @ObservedObject var model: CantripRemoteModel
+    let item: CantripOutboxItem
+    var style: CantripOutboxTranscript.Style = .cantrip
+
+    private var waitingForSignal: Bool {
+        let profile = model.networkMonitor.currentProfile
+        return !profile.isSatisfied || profile.usesWeakSignalTuning
+    }
+
+    var body: some View {
+        CantripOutboxRow(
+            item: item,
+            style: style,
+            waitingForSignal: waitingForSignal,
+            onRetry: { model.retryOutboxItem(id: item.id) },
+            onRetrySync: { model.retryPostAckSync(forSession: item.sessionID) },
+            onDiscard: { model.discardOutboxItem(id: item.id) }
+        )
+    }
+}
+
 private struct CantripOutboxRow: View {
     let item: CantripOutboxItem
     let style: CantripOutboxTranscript.Style

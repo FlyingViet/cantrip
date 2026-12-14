@@ -681,6 +681,64 @@ enum CantripRichText {
         }
     }
 
+    /// Pre-parses an incoming page of older messages off the main thread before it is spliced into
+    /// the transcript, warming newest-first (the exact rows closest to the reader's viewport) within
+    /// a bounded byte budget so prepends stay hitch-free without delaying the splice.
+    static func prewarmMessages(
+        _ messages: [(id: String, text: String)],
+        style: Style,
+        tableStyle: Style? = nil,
+        isDark: Bool = false,
+        maxCount: Int = 20,
+        maxTotalBytes: Int = 96_000
+    ) async {
+        let nonEmpty = messages.filter { !$0.text.isEmpty }
+        guard !nonEmpty.isEmpty else { return }
+        let resolvedTableStyle = tableStyle ?? style
+        var immediate: [(id: String, text: String)] = []
+        var deferred: [(id: String, text: String)] = []
+        var totalBytes = 0
+        for item in nonEmpty.reversed() {
+            let bytes = item.text.utf8.count
+            if immediate.count < maxCount && (immediate.isEmpty || totalBytes + bytes <= maxTotalBytes) {
+                immediate.append(item)
+                totalBytes += bytes
+            } else {
+                deferred.append(item)
+            }
+        }
+        await Task.detached(priority: .userInitiated) {
+            for item in immediate {
+                if Task.isCancelled { return }
+                let segs = displaySegments(item.text, messageID: item.id)
+                for segment in segs {
+                    if Task.isCancelled { return }
+                    switch segment {
+                    case .prose(let prose):
+                        if cachedAttributed(prose, style: style, isDark: isDark, messageID: item.id) == nil {
+                            _ = attributed(prose, style: style, isDark: isDark, messageID: item.id)
+                        }
+                    case .table(let tbl):
+                        if cachedTable(tbl, style: resolvedTableStyle, isDark: isDark, messageID: item.id) == nil {
+                            _ = table(tbl, style: resolvedTableStyle, isDark: isDark, messageID: item.id)
+                        }
+                    case .code, .image:
+                        break
+                    }
+                }
+            }
+        }.value
+        if !deferred.isEmpty {
+            prewarmTranscript(
+                Array(deferred.reversed()),
+                style: style,
+                tableStyle: resolvedTableStyle,
+                isDark: isDark,
+                limit: deferred.count
+            )
+        }
+    }
+
     @MainActor
     static var currentAppearanceIsDark: Bool {
         #if canImport(UIKit)
