@@ -171,6 +171,45 @@ final class CantripCollectionTranscriptTests: XCTestCase {
 
     // MARK: - Live UIKit UICollectionView Simulator Verification
 
+    func testRecycledCellFitsCompletedAnswerAndThreadQuoteOnFirstPass() async throws {
+        let model = CollectionHarnessModel()
+        model.items = [.init(id: "earlier", height: 80, estimate: 80, label: "Earlier message")]
+        let (window, controller) = try host(model)
+        defer { window.isHidden = true }
+        let cv = try await settle(controller)
+        let path = IndexPath(item: 0, section: 0)
+        let cell = try XCTUnwrap(cv.cellForItem(at: path) as? CantripTranscriptHostingCell)
+        let attributes = try XCTUnwrap(cv.layoutAttributesForItem(at: path))
+        let env = CantripTranscriptEnvironmentSnapshot(from: EnvironmentValues())
+        let remote = CantripRemoteModel()
+        let answer = CantripRemoteMessage(
+            id: "answer", role: "assistant", text: "The checks are complete.\n\nThe results are ready for review.",
+            thinking: "", author: nil,
+            activities: [.init(id: "step", title: "Check results", toolName: "bash", state: "completed")],
+            apps: nil
+        )
+        let handoff = CantripRemoteMessage(
+            id: "handoff", role: "handoff", text: "Done in tab", thinking: "", author: nil, activities: [], apps: nil,
+            handoffResult: .init(tabID: "tab", tabTitle: "Cantrip", summary: "Check message layout",
+                                 state: .completed, detail: "The transcript is ready for review."),
+            thread: .init(id: "other", prompt: "Review the conversation layout and make sure all the controls remain visible above the next message while scrolling.")
+        )
+        for message in [answer, handoff] {
+            let turn = ChatTurn(role: .assistant, text: message.text, streaming: false, executionLane: .home)
+            let row = CantripTranscriptRow(id: message.id, revision: 1, estimatedHeight: 90) {
+                TurnView(turn: turn, remote: remote, cantripSessionID: "home", remoteMessage: message,
+                         onOpenTab: { _ in }, onReply: { _ in })
+            }
+            cell.prepareForReuse()
+            cell.bind(row: row, effectiveRevision: row.revision, env: env, envSignature: env.visualSignature)
+            let first = cell.preferredLayoutAttributesFitting(attributes).frame.height
+            _ = try await settle(controller)
+            let settled = try XCTUnwrap(cell.measureHeight(forWidth: attributes.frame.width))
+            XCTAssertGreaterThan(settled, 100)
+            XCTAssertEqual(first, settled, accuracy: 1, "\(message.id) must not inherit the previous row's height")
+        }
+    }
+
     func testTrueCellVirtualizationMountsOnlyVisibleRowsOutOf120Messages() async throws {
         let model = CollectionHarnessModel()
         model.items = (0..<120).map { i in

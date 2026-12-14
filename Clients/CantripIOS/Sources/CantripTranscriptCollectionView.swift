@@ -10,7 +10,7 @@ import UIKit
 
 /// Snapshot of custom SwiftUI environment values bridged across the `UIViewRepresentable` ->
 /// `UIHostingConfiguration` boundary into every virtualized transcript cell.
-private struct CantripTranscriptEnvironmentSnapshot {
+struct CantripTranscriptEnvironmentSnapshot {
     let stepDetails: (@MainActor (CantripRemoteStepRef) async throws -> CantripRemoteActivity)?
     let proseMaxWidth: CGFloat?
     let mentionLinks: CantripMentionLinks?
@@ -147,14 +147,13 @@ private struct CantripTranscriptCellHostView: View {
     }
 }
 
-private final class CantripTranscriptHostingCell: UICollectionViewCell {
+final class CantripTranscriptHostingCell: UICollectionViewCell {
     static let reuseIdentifier = "CantripTranscriptHostingCell"
 
-    let box = CantripTranscriptCellBox()
-    private var configuredHost = false
-    private(set) var boundItemID: AnyHashable?
-    private(set) var boundEffectiveRevision: Int?
-    private(set) var boundEnvSignature: Int?
+    private let box = CantripTranscriptCellBox()
+    private var boundItemID: AnyHashable?
+    private var boundEffectiveRevision: Int?
+    private var boundEnvSignature: Int?
     private var boundExactCachedHeight: CGFloat?
     private var boundExactCachedWidth: CGFloat?
     private var needsLayoutBeforeMeasure = true
@@ -173,8 +172,11 @@ private final class CantripTranscriptHostingCell: UICollectionViewCell {
             && boundEnvSignature == envSignature
         boundExactCachedHeight = exactCachedHeight
         boundExactCachedWidth = exactCachedWidth
-        if configuredHost && sameContent { return }
+        if sameContent { return }
         if !sameItem {
+            // Assigning another UIHostingConfiguration can reuse the old content view until the
+            // next SwiftUI update. Its first fitting pass would then size this row as its predecessor.
+            if boundItemID != nil { contentConfiguration = nil }
             needsLayoutBeforeMeasure = true
         }
         boundItemID = row.id
@@ -187,12 +189,7 @@ private final class CantripTranscriptHostingCell: UICollectionViewCell {
             env: env,
             content: row.makeView()
         )
-        // Reconfigure UIHostingConfiguration when first mounting OR recycling to a different row ID
-        // so synchronous `preferredLayoutAttributesFitting` immediately measures the new row
-        // instead of the recycled row's stale height. In-place streaming updates (`sameItem == true`)
-        // stay on the zero-reconfiguration `@Observable` fast path.
-        if !configuredHost || !sameItem {
-            configuredHost = true
+        if !sameItem {
             backgroundColor = .clear
             contentView.backgroundColor = .clear
             contentConfiguration = UIHostingConfiguration {

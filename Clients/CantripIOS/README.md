@@ -724,7 +724,9 @@ When replies from different threads interleave (a background agent finishing
 after you've moved on, or a handoff's result card), Home draws them like inline
 replies in Messages: a reply from another thread quotes the prompt that started
 it in a small blue bubble, joined to the reply by a curved line in the left
-margin. Replies right after it in the same thread don't quote it again: the line
+margin. The bubble sits below the previous answer's Activity and Reply controls,
+including when you scroll back to a completed handoff. Replies right after it
+in the same thread don't quote it again: the line
 runs on past them and curves into the last one. That prompt says **N Replies ›**
 under it. Tap either to open the
 whole thread over the blurred chat (the prompt and every message in it, whole);

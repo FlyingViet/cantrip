@@ -26,6 +26,7 @@ STREAM_USER_ID = "20000000-0000-0000-0000-000000000101"
 STREAM_ASSISTANT_ID = "20000000-0000-0000-0000-000000000102"
 STREAM2_USER_ID = "20000000-0000-0000-0000-000000000201"
 STREAM2_ASSISTANT_ID = "20000000-0000-0000-0000-000000000202"
+HANDOFF_ID = "20000000-0000-0000-0000-000000000203"
 
 
 def _msg_id(kind: int, idx: int) -> str:
@@ -457,18 +458,31 @@ class FixtureState:
         with self.lock:
             msg = self.all_messages[-1]
             msg["completedAt"] = time.time()
-            msg["delegations"] = [
-                {
-                    "id": "A0336753",
+            msg["activities"] = [
+                {"id": "check", "title": "Check layout", "toolName": "bash", "state": "completed"}
+            ]
+            # A different thread reports back just as Activity and Reply appear on the answer.
+            self.all_messages.append({
+                "id": HANDOFF_ID,
+                "role": "handoff",
+                "text": "Done in tab",
+                "thinking": "",
+                "activities": [],
+                "createdAt": time.time(),
+                "thread": {
+                    "id": STREAM_USER_ID,
+                    "prompt": "Review the conversation layout and make sure the activity controls and the reply button remain visible above the next message while scrolling.",
+                },
+                "handoffResult": {
+                    "delegationID": "A0336753",
                     "tabID": TAB_ID,
                     "tabTitle": "Cantrip",
                     "summary": "Tab-entry cold scroll verification",
-                    "prompt": "Verify tab-entry immediate upward scroll smoothness",
-                    "status": "queued",
-                    "startedAt": time.time(),
-                    "needsInput": False,
-                }
-            ]
+                    "state": "completed",
+                    "detail": "The conversation was checked with multiple paragraphs, a three-line quoted prompt, and a completed handoff. Open the tab to review the full results.",
+                    "finishedAt": time.time(),
+                },
+            })
             self.is_streaming = False
             self.stream2_finished = True
             self._next_rev_locked()

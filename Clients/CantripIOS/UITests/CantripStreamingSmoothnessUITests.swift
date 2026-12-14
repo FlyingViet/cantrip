@@ -202,6 +202,23 @@ final class CantripStreamingSmoothnessUITests: XCTestCase {
             "Scrolling all the way back down to the bottom must automatically hide the Latest button"
         )
 
+        let quote = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'cantrip-thread-tag-'")).firstMatch
+        XCTAssertTrue(quote.waitForExistence(timeout: 5))
+        let activity = app.descendants(matching: .any)["cantrip.reasoning.chip.20000000-0000-0000-0000-000000000202"]
+        let resultHeader = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH 'Handoff. Done in tab, Cantrip'")).firstMatch
+        let replies = app.buttons.matching(NSPredicate(format: "label == 'Reply to this response'"))
+        let spacingShot = XCTAttachment(screenshot: app.screenshot())
+        spacingShot.name = "home-thread-spacing"
+        spacingShot.lifetime = .keepAlways
+        add(spacingShot)
+        XCTAssertTrue(activity.exists)
+        XCTAssertTrue(resultHeader.exists)
+        let replyButton = try XCTUnwrap(replies.allElementsBoundByIndex.last)
+        XCTAssertGreaterThanOrEqual(replyButton.frame.minY, activity.frame.maxY)
+        XCTAssertGreaterThan(quote.frame.minY, replyButton.frame.maxY, "Thread quote covered the previous answer's footer")
+        XCTAssertGreaterThan(resultHeader.frame.minY, quote.frame.maxY, "Handoff covered its own thread quote")
+
         // Phase E — Enter the project tab ("Cantrip") with 18 varied-height cold unmeasured
         // exchanges and IMMEDIATELY scroll upward across cold self-sizing rows (verifying zero
         // snap-to-bottom-and-back-up jumps), then verify only the single bottom thinking mascot
