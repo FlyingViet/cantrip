@@ -192,14 +192,17 @@ struct ChatAssistantText: View {
     var secondary = false
     /// False shows each image's description instead of loading it (Private Local loads nothing).
     var loadsImages = true
+    var streaming = false
     @Environment(\.openURL) private var openURL
     @Environment(\.cantripMentionLinks) private var mentionLinks
     @Environment(\.cantripProseMaxWidth) private var proseMaxWidth
 
     var body: some View {
+        // Hide fenced protocol/card JSON blocks mid-stream and on any unfinalized SSE buffer.
+        let cleanText = CantripRichText.strippingHiddenProtocolFences(text, streaming: streaming)
         // Tab mentions read as a bold "@Label", linked when the tab can open from here.
         let markdown = ChatMarkdownImages.separatingBlocks(
-            CantripTabMentions.markdown(text) { mentionLinks?.canOpen($0) == true }
+            CantripTabMentions.markdown(cleanText) { mentionLinks?.canOpen($0) == true }
         )
         VStack(alignment: .leading, spacing: size == .body ? 12 : 8) {
             ForEach(Array(CantripRichText.displaySegments(markdown, messageID: messageID).enumerated()), id: \.offset) { _, segment in

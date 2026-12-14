@@ -282,6 +282,7 @@ enum StatePortability {
                     isHomeRun: s.isHomeRun,
                     specialistAgentID: s.specialistAgentID,
                     preserveEarlierMessages: false,
+                    explicitSeq: s.lastSeq,
                     now: s.updatedAt
                 )
                 for ev in s.events {

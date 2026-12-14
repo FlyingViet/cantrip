@@ -979,10 +979,12 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
         expandedHistory: new Set(),
         historyPaused: new Map(),
         forceFullResync: new Set(),
+        unreconciledSSEMessages: new Map(),
         initialHistoryGroups: 11,
         maximumShownMessages: 150,
         historySuffix: (msgs, _g) => msgs,
     });
+    vm.runInContext(templateSlice("    function isHiddenProtocolFenceInfo(", "    function canAutomaticallyLoadHistory("), cacheCtx);
     vm.runInContext(templateSlice("    function cacheSession(", "    function scheduleRefresh("), cacheCtx);
     const baseSess = {
         id: "tab-1", historyStartID: "u1", hasOlderMessages: false, supportsPagedHistory: true,
@@ -1013,6 +1015,48 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
         "Web cacheSession preserves prior latestSeq on unstitchable delta");
     same(cacheCtx.forceFullResync.has("tab-1"), true,
         "Web cacheSession schedules full resync after unstitchable delta");
+
+    // Web mid-stream protocol/card fence suppression + shorter post-strip card reconciliation across queued turns.
+    same(
+        cacheCtx.stripHiddenProtocolFences("Queuing Option A.\n\n```cantrip-delegate\n{\"tabID\":\"abc\"}", true),
+        "Queuing Option A.",
+        "Web hides unclosed streaming cantrip-delegate fence"
+    );
+    same(
+        cacheCtx.stripHiddenProtocolFences("Forecast:\n\n```swift\nlet x = 1\n```\n\n```weather\n{\"place\":\"SF\"}\n```\n\n```card\n{\"title\":\"Card\"}\n```", false),
+        "Forecast:\n\n```swift\nlet x = 1\n```",
+        "Web strips weather/card fences while preserving user swift code fences"
+    );
+    same(
+        cacheCtx.stripHiddenProtocolFences("Working\n\n```json cantrip", true),
+        "Working",
+        "Web trims partial opening protocol fence line while streaming"
+    );
+    // Simulate SSE streaming raw cantrip-delegate into a1, then queued a2 starting, then shorter finalized delta arriving.
+    const streamedWithRaw = {
+        ...baseSess, latestSeq: 50, isStreaming: true,
+        messages: [
+            { id: "u1", role: "user", text: "Option A" },
+            { id: "a1", role: "assistant", text: "Queuing.\n\n```cantrip-delegate\n{\"tabID\":\"abc\"}\n```" },
+            { id: "a2", role: "assistant", text: "Queued reply" },
+        ],
+    };
+    cacheCtx.cacheSession(streamedWithRaw, false);
+    cacheCtx.markUnreconciledSSE("tab-1", "a1");
+    cacheCtx.markUnreconciledSSE("tab-1", "a2");
+    const finalizedLowerSeq = cacheCtx.cacheSession({
+        ...streamedWithRaw, isDelta: true, latestSeq: 48, deltaAnchorID: "a1", previousMessageID: "u1",
+        historyRevision: "r4",
+        messages: [
+            { id: "a1", role: "assistant", text: "Queuing.", delegations: [{ id: "d1", tabTitle: "Cantrip", status: "queued" }] },
+            { id: "a2", role: "assistant", text: "Queued reply" },
+        ],
+    });
+    const reconciledWebA1 = finalizedLowerSeq.messages.find(m => m.id === "a1");
+    same(reconciledWebA1?.text, "Queuing.", "Web cacheSession accepts shorter post-strip finalized text even with lower seq");
+    same(reconciledWebA1?.delegations?.length, 1, "Web cacheSession attaches finalized delegations on reconciled message");
+    same(cacheCtx.unreconciledSSEMessages.get("tab-1")?.has("a1"), false, "Web clears reconciled non-tail message a1");
+    same(cacheCtx.unreconciledSSEMessages.get("tab-1")?.has("a2"), true, "Web keeps still-streaming tail a2 marked until turn completes");
 }
 
 console.log(failures === 0 ? `Web slash command tests passed (${passes})` : `${failures} web slash command tests failed`);

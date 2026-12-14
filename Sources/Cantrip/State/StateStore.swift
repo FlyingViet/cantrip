@@ -866,6 +866,7 @@ final class StateStore: @unchecked Sendable {
                 baseOrdinal = 0
             }
             let ts = now.timeIntervalSince1970
+            var allocatedWriteSeq: UInt64?
             for (idx, item) in rows.enumerated() {
                 let idStr = item.id.uuidString
                 let ordinal = baseOrdinal + idx
@@ -879,7 +880,16 @@ final class StateStore: @unchecked Sendable {
                    old.blobHash == encoded.blobHash {
                     continue
                 }
-                let seq = item.seq > 0 ? item.seq : latestSeq(for: sessionID)
+                let seq: UInt64
+                if item.seq > 0 {
+                    seq = item.seq
+                } else if let existingWriteSeq = allocatedWriteSeq {
+                    seq = existingWriteSeq
+                } else {
+                    let fresh = allocateSeq(for: sessionID)
+                    allocatedWriteSeq = fresh
+                    seq = fresh
+                }
                 try database.run(
                     """
                     INSERT OR REPLACE INTO messages(
@@ -928,10 +938,17 @@ final class StateStore: @unchecked Sendable {
                 writtenCount += 1
             }
             if writtenCount > 0 {
-                try database.run(
-                    "UPDATE sessions SET updated_at = MAX(updated_at, ?) WHERE id = ?",
-                    [.double(ts), .text(sid)]
-                )
+                if let writeSeq = allocatedWriteSeq, writeSeq > 0 {
+                    try database.run(
+                        "UPDATE sessions SET updated_at = MAX(updated_at, ?), last_seq = MAX(last_seq, ?) WHERE id = ?",
+                        [.double(ts), .uint64(writeSeq), .text(sid)]
+                    )
+                } else {
+                    try database.run(
+                        "UPDATE sessions SET updated_at = MAX(updated_at, ?) WHERE id = ?",
+                        [.double(ts), .text(sid)]
+                    )
+                }
             }
         }
         return writtenCount

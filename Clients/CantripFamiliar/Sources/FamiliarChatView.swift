@@ -1140,7 +1140,8 @@ private struct FamiliarMessageRow: View {
                         messageID: local ? nil : message.id,
                         size: size,
                         secondary: size == .small,
-                        loadsImages: !local
+                        loadsImages: !local,
+                        streaming: isLive
                     )
                 }
             }

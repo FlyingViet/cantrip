@@ -194,7 +194,17 @@ final class CantripRemoteModel: ObservableObject {
     var homeTaskOrderRevision = 0
     @Published var errorMessage: String?
     var isRefreshing = false
-    @Published var isMutating = false
+    /// Deferred refresh requested (e.g. SSE `turnComplete` or `messageUpdated`) while `isRefreshing`
+    /// or `isMutating` was active so post-turn card/protocol stripping is never silently dropped.
+    var pendingRefreshAfterBusy = false
+    @Published var isMutating = false {
+        didSet {
+            if oldValue && !isMutating && pendingRefreshAfterBusy {
+                pendingRefreshAfterBusy = false
+                Task { [weak self] in await self?.refresh() }
+            }
+        }
+    }
     /// Locally queued/sending user prompts for weak-signal resilience (persisted per pairing;
     /// memory-only for Private Local sessions).
     @Published var outboxItems: [CantripOutboxItem] = []
@@ -211,6 +221,10 @@ final class CantripRemoteModel: ObservableObject {
     var sseConnectedSessionID: String?
     var sseUnsupportedForPairing = false
     var sseLastEventIDBySession: [String: String] = [:]
+    /// Message IDs mutated locally via raw SSE `textDelta` (or flagged by `turnComplete` /
+    /// `messageUpdated`) that still require authoritative HTTP reconciliation to apply stripped
+    /// protocol blocks and resolved smart cards, even if a queued message immediately starts.
+    var unreconciledSSEMessageIDsBySession: [String: Set<String>] = [:]
     var backgroundedAt: Date?
     var backgroundInterfaceGeneration: Int?
     static let backgroundSocketFlushThreshold: TimeInterval = 25

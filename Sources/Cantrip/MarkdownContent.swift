@@ -16,7 +16,8 @@ struct MarkdownContent: View {
     @Environment(\.openURL) private var openURL
 
     var body: some View {
-        let segments = CantripRichText.displaySegments(Self.separatingImages(text))
+        let cleanText = CantripRichText.strippingHiddenProtocolFences(text, streaming: true)
+        let segments = CantripRichText.displaySegments(Self.separatingImages(cleanText))
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
                 switch segment {

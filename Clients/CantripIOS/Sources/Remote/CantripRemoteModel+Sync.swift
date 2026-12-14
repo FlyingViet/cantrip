@@ -10,10 +10,28 @@ import UIKit
 
 @MainActor
 extension CantripRemoteModel {
+    /// Requests a transcript refresh immediately, or queues exactly one follow-up refresh if
+    /// another refresh or queued-message mutation is currently in flight (so SSE `turnComplete`
+    /// and `messageUpdated` reconciliation is never silently dropped).
+    func requestRefresh() {
+        guard appIsActive, isConfigured else { return }
+        if isRefreshing || isMutating {
+            pendingRefreshAfterBusy = true
+            return
+        }
+        Task { [weak self] in await self?.refresh() }
+    }
+
     func refresh() async {
         guard appIsActive, isConfigured, !isRefreshing, !isMutating else { return }
         isRefreshing = true
-        defer { isRefreshing = false }
+        defer {
+            isRefreshing = false
+            if pendingRefreshAfterBusy && !isMutating && appIsActive && isConfigured {
+                pendingRefreshAfterBusy = false
+                Task { [weak self] in await self?.refresh() }
+            }
+        }
 
         let requestedID = selectedSessionID
         let revision = mutationRevision
@@ -135,13 +153,15 @@ extension CantripRemoteModel {
                 } else {
                     listedRevision = listed.first { $0.id == chosenID }?.historyRevision
                 }
-                if let cachedRevision, cachedRevision == listedRevision {
+                let hasUnreconciledSSE = !(unreconciledSSEMessageIDsBySession[chosenID]?.isEmpty ?? true)
+                if let cachedRevision, cachedRevision == listedRevision, !hasUnreconciledSSE {
                     if detailError != nil { detailError = nil }
                     confirmSaved(Self.savedPart(forSession: chosenID))
                 } else {
+                    let effectiveRevision = hasUnreconciledSSE ? nil : cachedRevision
                     let anchorID = deltaAnchorMessageID(for: chosenID)
                     let afterSeq = deltaAfterSeq(for: chosenID)
-                    let key = "\(generation):\(revision):\(selection):\(chosenID)"
+                    let key = "\(generation):\(revision):\(selection):\(chosenID):\(hasUnreconciledSSE ? "sse" : (cachedRevision ?? "nil"))"
                     if detailRefreshKey != key {
                         cancelDetailRefresh()
                         detailRefreshKey = key
@@ -158,15 +178,15 @@ extension CantripRemoteModel {
                                 let detail: CantripRemoteSession?
                                 if isHomeChoice {
                                     detail = try await self.performHistoryRead { api in
-                                        try await api.homeSessionUpdate(revision: cachedRevision, afterMessageID: anchorID, afterSeq: afterSeq)
+                                        try await api.homeSessionUpdate(revision: effectiveRevision, afterMessageID: anchorID, afterSeq: afterSeq)
                                     }
                                 } else if isFamiliarChoice {
                                     detail = try await self.performHistoryRead { api in
-                                        try await api.familiarSessionUpdate(revision: cachedRevision, afterMessageID: anchorID, afterSeq: afterSeq)
+                                        try await api.familiarSessionUpdate(revision: effectiveRevision, afterMessageID: anchorID, afterSeq: afterSeq)
                                     }
                                 } else {
                                     detail = try await self.performHistoryRead { api in
-                                        try await api.sessionUpdate(id: chosenID, revision: cachedRevision, afterMessageID: anchorID, afterSeq: afterSeq)
+                                        try await api.sessionUpdate(id: chosenID, revision: effectiveRevision, afterMessageID: anchorID, afterSeq: afterSeq)
                                     }
                                 }
                                 guard !Task.isCancelled, generation == self.configurationGeneration,
@@ -292,15 +312,21 @@ extension CantripRemoteModel {
         }
     }
 
-    /// Anchor message UUID for `?afterMessageID=` live delta polls: uses the last valid UUID
-    /// message in `detailCache[sessionID]` when we already hold a live-synced transcript
-    /// (never while showing a cold-launch SavedCopy, which must fetch full recent exchanges).
+    /// Anchor message UUID for `?afterMessageID=` live delta polls: uses the earliest unreconciled
+    /// SSE-mutated message in `detailCache[sessionID]` (so a queued message starting immediately
+    /// never strands an earlier turn's raw protocol/card JSON), else the last valid UUID message.
     func deltaAnchorMessageID(for sessionID: String) -> String? {
         guard !showsSavedCopy,
               !forceFullResyncSessionIDs.contains(sessionID),
               let cached = detailCache[sessionID],
-              cached.supportsPagedHistory == true,
-              let lastID = cached.transcript.last?.id,
+              cached.supportsPagedHistory == true else {
+            return nil
+        }
+        if let pending = unreconciledSSEMessageIDsBySession[sessionID], !pending.isEmpty,
+           let earliest = cached.transcript.first(where: { pending.contains($0.id) && UUID(uuidString: $0.id) != nil }) {
+            return earliest.id
+        }
+        guard let lastID = cached.transcript.last?.id,
               UUID(uuidString: lastID) != nil else {
             return nil
         }
@@ -331,7 +357,9 @@ extension CantripRemoteModel {
 
         // Out-of-order stale HTTP response guard: if a slower earlier HTTP response finishes after
         // a newer snapshot (strictly lower `latestSeq` on the same transcript history with no new
-        // message IDs or longer tail text), drop it instead of rolling the chat backward.
+        // message IDs, no longer tail text, no newly attached cards/delegations/checkpoints, and no
+        // stripped protocol/card fences), drop it instead of rolling the chat backward.
+        let pendingSSE = unreconciledSSEMessageIDsBySession[session.id] ?? []
         if mergeHistory, let previous, !previous.transcript.isEmpty,
            previous.historyStartID == session.historyStartID,
            previous.deletedMessageIDs == session.deletedMessageIDs,
@@ -340,7 +368,16 @@ extension CantripRemoteModel {
             let prevByID = Dictionary(previous.transcript.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
             let introducesNewerContent = session.transcript.contains { msg in
                 guard let old = prevByID[msg.id] else { return true }
-                return msg.text.count > old.text.count || msg.activities.count > old.activities.count
+                if msg.text.count > old.text.count || msg.activities.count > old.activities.count {
+                    return true
+                }
+                if Self.messageCarriesFinalizedEnrichment(incoming: msg, over: old) {
+                    return true
+                }
+                if pendingSSE.contains(msg.id) && msg.text != old.text {
+                    return true
+                }
+                return false
             }
             if !introducesNewerContent {
                 return
@@ -417,6 +454,21 @@ extension CantripRemoteModel {
             forceFullResyncSessionIDs.insert(session.id)
         } else {
             forceFullResyncSessionIDs.remove(session.id)
+            if var pending = unreconciledSSEMessageIDsBySession[session.id], !pending.isEmpty {
+                let deliveredIDs = Set(incoming.transcript.map(\.id))
+                let liveTailID = session.isStreaming ? session.transcript.last(where: \.isAssistantReply)?.id : nil
+                for delivered in deliveredIDs where delivered != liveTailID {
+                    pending.remove(delivered)
+                }
+                // Drop IDs no longer in the transcript (e.g. pruned empty placeholders or reset).
+                let currentIDs = Set(session.transcript.map(\.id))
+                pending.formIntersection(currentIDs)
+                if pending.isEmpty {
+                    unreconciledSSEMessageIDsBySession.removeValue(forKey: session.id)
+                } else {
+                    unreconciledSSEMessageIDsBySession[session.id] = pending
+                }
+            }
         }
         if startChanged && !stitched {
             expandedHistory.remove(session.id)
@@ -462,6 +514,7 @@ extension CantripRemoteModel {
             detailCache.removeValue(forKey: removed)
             expandedHistory.remove(removed)
             forceFullResyncSessionIDs.remove(removed)
+            unreconciledSSEMessageIDsBySession.removeValue(forKey: removed)
             olderHistoryFailures.removeValue(forKey: removed)
         }
         if selectedSession != session {
@@ -490,6 +543,27 @@ extension CantripRemoteModel {
             }
             syncSSEForActiveSession()
         }
+    }
+
+    /// Returns `true` when `incoming` carries post-turn finalization data over `old` — newly
+    /// attached smart cards, delegations, link previews, checkpoints, or stripped raw protocol/card
+    /// JSON fences (whose removal makes finalized text legitimately SHORTER than streamed text).
+    static func messageCarriesFinalizedEnrichment(
+        incoming msg: CantripRemoteMessage,
+        over old: CantripRemoteMessage
+    ) -> Bool {
+        if !(msg.cards ?? []).isEmpty && msg.cards != old.cards { return true }
+        if !(msg.delegations ?? []).isEmpty && msg.delegations != old.delegations { return true }
+        if msg.weatherCard != nil && msg.weatherCard != old.weatherCard { return true }
+        if msg.placeCard != nil && msg.placeCard != old.placeCard { return true }
+        if !(msg.linkPreviews ?? []).isEmpty && msg.linkPreviews != old.linkPreviews { return true }
+        if !(msg.inlineCanvases ?? []).isEmpty && msg.inlineCanvases != old.inlineCanvases { return true }
+        if msg.checkpoint != nil && msg.checkpoint != old.checkpoint { return true }
+        if CantripRichText.containsHiddenProtocolFence(old.text)
+            && !CantripRichText.containsHiddenProtocolFence(msg.text) {
+            return true
+        }
+        return false
     }
 
     static func historySuffix(_ messages: [CantripRemoteMessage], groups: Int) -> [CantripRemoteMessage] {
@@ -564,6 +638,7 @@ extension CantripRemoteModel {
     }
 
     func stopPolling() {
+        pendingRefreshAfterBusy = false
         pollingTask?.cancel()
         pollingTask = nil
         appOpenedTask?.cancel()
@@ -629,6 +704,8 @@ extension CantripRemoteModel {
         cacheOrder.removeAll()
         expandedHistory.removeAll()
         forceFullResyncSessionIDs.removeAll()
+        unreconciledSSEMessageIDsBySession.removeAll()
+        pendingRefreshAfterBusy = false
         olderHistoryFailures.removeAll()
         unlistedSessionID = nil
         detailError = nil

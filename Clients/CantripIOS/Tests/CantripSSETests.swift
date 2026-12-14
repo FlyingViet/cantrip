@@ -480,4 +480,131 @@ final class CantripSSETests: XCTestCase {
         XCTAssertNotNil(CantripRichText.cachedAttributed("Summary:", style: style15, isDark: true, messageID: "msg-table"))
         XCTAssertNotNil(CantripRichText.cachedTable("| Metric | Value |\n|---|---:|\n| Poll reduction | 90% |", style: style15, isDark: true, messageID: "msg-table"))
     }
+
+    func testStreamingProtocolAndCardFencesHiddenMidStreamAndReconciledAcrossQueuedTurn() async throws {
+        // 1. Mid-stream & post-stream hidden protocol/card fence stripping preserves user code blocks.
+        let rawDelegate = """
+        Queuing Option A onto the Cantrip tab.
+
+        ```cantrip-delegate
+        {"tabID":"E5884247-F88B-444C-BC96-57D12F989FEA","summary":"Replace ScrollView"}
+        """
+        XCTAssertTrue(CantripRichText.containsHiddenProtocolFence(rawDelegate))
+        XCTAssertEqual(
+            CantripRichText.strippingHiddenProtocolFences(rawDelegate, streaming: true),
+            "Queuing Option A onto the Cantrip tab."
+        )
+        let mixed = """
+        Done!
+
+        ```json
+        {"normal": true}
+        ```
+
+        ```card
+        {"title":"Order 1234","blocks":[]}
+        ```
+
+        ```places
+        {"near":"SF","places":[]}
+        ```
+
+        ```weather
+        {"place":"SF"}
+        ```
+        """
+        XCTAssertEqual(
+            CantripRichText.strippingHiddenProtocolFences(mixed, streaming: false),
+            "Done!\n\n```json\n{\"normal\": true}\n```"
+        )
+        XCTAssertEqual(
+            CantripRichText.strippingHiddenProtocolFences("Checking…\n\n```json cantrip", streaming: true),
+            "Checking…"
+        )
+
+        // 2. CantripSSEParser decodes `messageUpdated` cleanly.
+        var parser = CantripSSEParser()
+        XCTAssertNil(parser.feedLine("id: 55"))
+        XCTAssertNil(parser.feedLine("event: messageUpdated"))
+        XCTAssertNil(parser.feedLine(#"data: {"sessionID":"s1","messageID":"m1","isStreaming":true,"queuedCount":1}"#))
+        let decoded = parser.feedLine("")
+        XCTAssertEqual(decoded, .messageUpdated(id: "55", .init(
+            sessionID: "s1", messageID: "m1", isStreaming: true, queuedCount: 1, historyRevision: nil
+        )))
+
+        // 3. Queued turn M2 starting via SSE must NOT strand M1's raw JSON / missing cards!
+        let model = CantripRemoteModel()
+        let sid = "7EAE0CE5-8C8B-4652-9FD0-214867A90E5D"
+        let u1ID = "11111111-1111-1111-1111-111111111101"
+        let m1ID = "11111111-1111-1111-1111-111111111102"
+        let m2ID = "11111111-1111-1111-1111-111111111104"
+
+        let initial = try JSONDecoder().decode(CantripSessionResponse.self, from: Data("""
+        {"session":{"id":"\(sid)","title":"Home","workdir":"/tmp","isStreaming":true,"canResume":false,"councilMode":false,"queuedCount":1,"isCantripHome":true,"supportsPagedHistory":true,"supportsSeqSync":true,"latestSeq":40,"historyStartID":"\(u1ID)","historyRevision":"r1","messages":[
+          {"id":"\(u1ID)","role":"user","text":"Let's do Option A","thinking":"","activities":[]},
+          {"id":"\(m1ID)","role":"assistant","text":"Queuing Option A.","thinking":"","activities":[]}
+        ]}}
+        """.utf8)).session
+        model.selectedSessionID = sid
+        model.apply(initial, mergeHistory: false)
+
+        // SSE streams raw cantrip-delegate JSON into M1, then queued M2 starts streaming immediately.
+        let rawFenceDelta = "\n\n```cantrip-delegate\n{\"tabID\":\"E5884247-F88B-444C-BC96-57D12F989FEA\",\"summary\":\"Option A\"}\n```"
+        model.applySSEEvent(.textDelta(id: "41", .init(
+            sessionID: sid, messageID: m1ID, delta: rawFenceDelta, offset: "Queuing Option A.".count
+        )), expectedSessionID: sid)
+        model.applySSEEvent(.turnComplete(id: "42", .init(
+            sessionID: sid, messageID: m1ID, outcome: "completed", isStreaming: true, queuedCount: 0, historyRevision: nil
+        )), expectedSessionID: sid)
+        model.applySSEEvent(.textDelta(id: "43", .init(
+            sessionID: sid, messageID: m2ID, delta: "Starting queued turn.", offset: 0
+        )), expectedSessionID: sid)
+
+        // Even though transcript.last is now M2, deltaAnchorMessageID MUST stay anchored at M1!
+        XCTAssertEqual(model.selectedSession?.transcript.last?.id, m2ID)
+        XCTAssertEqual(model.deltaAnchorMessageID(for: sid), m1ID,
+                       "Anchor must remain on unreconciled M1 when queued M2 starts via SSE")
+
+        // Finalized HTTP delta arrives with SHORTER stripped text + delegation even with lower latestSeq (39 < 40).
+        let finalizedDelta = try JSONDecoder().decode(CantripSessionResponse.self, from: Data("""
+        {"session":{"id":"\(sid)","title":"Home","workdir":"/tmp","isStreaming":true,"canResume":false,"councilMode":false,"queuedCount":0,"isCantripHome":true,"supportsPagedHistory":true,"supportsSeqSync":true,"latestSeq":39,"isDelta":true,"deltaAnchorID":"\(m1ID)","previousMessageID":"\(u1ID)","historyStartID":"\(u1ID)","historyRevision":"r2","messages":[
+          {"id":"\(m1ID)","role":"assistant","text":"Queuing Option A.","thinking":"","activities":[],"delegations":[{"id":"A0336752","tabID":"E5884247-F88B-444C-BC96-57D12F989FEA","tabTitle":"Cantrip","summary":"Option A","status":"queued"}]},
+          {"id":"\(m2ID)","role":"assistant","text":"Starting queued turn.","thinking":"","activities":[]}
+        ]}}
+        """.utf8)).session
+        model.apply(finalizedDelta)
+
+        let reconciledM1 = try XCTUnwrap(model.selectedSession?.transcript.first(where: { $0.id == m1ID }))
+        XCTAssertEqual(reconciledM1.text, "Queuing Option A.", "Shorter post-strip finalized text must replace raw SSE JSON")
+        XCTAssertFalse(CantripRichText.containsHiddenProtocolFence(reconciledM1.text))
+        XCTAssertEqual(reconciledM1.delegations?.count, 1, "Delegation card must attach on reconciled M1")
+        // M1 is now reconciled while M2 is still live -> anchor advances cleanly to M2!
+        XCTAssertEqual(model.deltaAnchorMessageID(for: sid), m2ID)
+
+        // Meanwhile, a genuinely stale lower-seq snapshot (no new cards/text/stripped fence) is STILL rejected.
+        let staleLower = try JSONDecoder().decode(CantripSessionResponse.self, from: Data("""
+        {"session":{"id":"\(sid)","title":"Home","workdir":"/tmp","isStreaming":false,"canResume":false,"councilMode":false,"queuedCount":0,"isCantripHome":true,"supportsPagedHistory":true,"supportsSeqSync":true,"latestSeq":20,"historyStartID":"\(u1ID)","historyRevision":"r0","messages":[
+          {"id":"\(u1ID)","role":"user","text":"Let's do Option A","thinking":"","activities":[]}
+        ]}}
+        """.utf8)).session
+        model.apply(staleLower)
+        XCTAssertEqual(model.selectedSession?.transcript.map(\.id), [u1ID, m1ID, m2ID],
+                       "Genuine stale lower-seq HTTP snapshot must still be dropped")
+
+        // 4. Busy-deferred refresh: requestRefresh() while isMutating == true sets pendingRefreshAfterBusy.
+        model.baseURL = URL(string: "https://cantrip.example")
+        model.token = "sse-test-token"
+        model.appIsActive = true
+        defer {
+            model.appIsActive = false
+            model.token = nil
+            model.baseURL = nil
+        }
+        model.isMutating = true
+        model.pendingRefreshAfterBusy = false
+        model.requestRefresh()
+        XCTAssertTrue(model.pendingRefreshAfterBusy, "turnComplete/messageUpdated arriving during mutation must queue follow-up refresh")
+        model.isMutating = false
+        XCTAssertFalse(model.pendingRefreshAfterBusy, "Clearing isMutating must consume pendingRefreshAfterBusy")
+    }
 }

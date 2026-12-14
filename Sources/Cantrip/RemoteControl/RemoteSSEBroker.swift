@@ -528,6 +528,50 @@ final class RemoteSSEBroker: @unchecked Sendable {
         return seq
     }
 
+    /// Durable SSE notification for post-turn message updates (for example, async smart-card,
+    /// weather, place, or link-preview resolution attaching to an earlier message while a queued
+    /// turn is already streaming).
+    @discardableResult
+    func publishMessageUpdated(
+        sessionID: UUID,
+        messageID: UUID,
+        isStreaming: Bool,
+        queuedCount: Int,
+        historyRevision: String? = nil
+    ) -> UInt64 {
+        guard !isBlocked(sessionID) else { return 0 }
+        let capturedGen = currentRevocationGeneration(for: sessionID)
+        let seq = allocateEventID(for: sessionID)
+        guard seq > 0 else { return 0 }
+        var obj: [String: Any] = [
+            "sessionID": sessionID.uuidString,
+            "messageID": messageID.uuidString,
+            "isStreaming": isStreaming,
+            "queuedCount": max(0, queuedCount),
+            "seq": seq,
+            "latestSeq": seq,
+        ]
+        if let historyRevision, !historyRevision.isEmpty { obj["historyRevision"] = historyRevision }
+        persistDurableSSEEvent(
+            sessionID: sessionID,
+            seq: seq,
+            kind: "sse_message_updated",
+            sseEvent: "messageUpdated",
+            messageID: messageID,
+            jsonObject: obj
+        )
+        queue.async { [self] in
+            self.publishLocked(
+                sessionID: sessionID,
+                event: "messageUpdated",
+                jsonObject: obj,
+                explicitID: seq,
+                expectedGeneration: capturedGen
+            )
+        }
+        return seq
+    }
+
     func publish(sessionID: UUID, event: String, jsonObject: [String: Any], explicitID: UInt64? = nil) {
         guard !isBlocked(sessionID) else { return }
         let capturedGen = currentRevocationGeneration(for: sessionID)

@@ -620,7 +620,13 @@ extension RemoteControlServer {
     const tabDrafts=new Map(),tabMentionLists=new Map(),tabReplyTargets=new Map(),childConversations=new Map();
     function selectTab(id){if(selected)tabDrafts.set(selected,$("draft").value);selected=id;$("draft").value=tabDrafts.get(id)||"";renderPersonalMascot();if(typeof renderReplyBanner==="function")renderReplyBanner();if(typeof syncSlashCommands==="function")syncSlashCommands();if(typeof renderMentionChips==="function"){renderMentionChips();syncMentions()}}
     // historyPaused: tabs whose last older page failed; automatic loading waits for Retry.
-    const historyCache=new Map(),expandedHistory=new Set(),historyPaused=new Map(),forceFullResync=new Set(),initialHistoryGroups=sidebarLayout?3:11,maximumShownMessages=150;
+    const historyCache=new Map(),expandedHistory=new Set(),historyPaused=new Map(),forceFullResync=new Set(),unreconciledSSEMessages=new Map(),initialHistoryGroups=sidebarLayout?3:11,maximumShownMessages=150;
+    function isHiddenProtocolFenceInfo(info){const parts=String(info||"").trim().split(/[ \t{]+/).filter(Boolean);let tag=(parts[0]||"").toLowerCase().replace(/^[:`~ ]+|[:`~ ]+$/g,"").replace(/_/g,"-");if(tag==="json")tag=(parts[1]||"").toLowerCase().replace(/^[:`~ ]+|[:`~ ]+$/g,"").replace(/_/g,"-");return Boolean(tag)&&(tag==="cantrip"||tag.startsWith("cantrip-")||["card","places","weather","watch","watch-surface","overlay","shared-context"].includes(tag))}
+    function isPendingProtocolFenceInfo(info){const norm=String(info||"").trim().toLowerCase().replace(/_/g,"-");if(!norm||"json".startsWith(norm))return true;const tag=(norm.startsWith("json ")||norm.startsWith("json\\t"))?norm.slice(4).trim():norm;return !tag||["cantrip","places","weather","card","watch","overlay","shared-context"].some(p=>p.startsWith(tag)||tag.startsWith(p))}
+    function containsHiddenProtocolFence(text){const s=String(text||"");if(!s.includes("```")&&!s.includes("~~~"))return false;let inNormal=null;for(const line of s.split("\\n")){const t=line.trim();if(inNormal){if(t.length>=inNormal.count&&[...t].every(c=>c===inNormal.mark))inNormal=null;continue}const ch=t[0];if(ch==="`"||ch==="~"){let n=0;while(n<t.length&&t[n]===ch)n++;const info=t.slice(n).trim();if(n>=3&&!(ch==="`"&&info.includes("`"))){if(isHiddenProtocolFenceInfo(info))return true;inNormal={mark:ch,count:n}}}}return false}
+    function stripHiddenProtocolFences(text,streaming=false){const s=String(text||"");if(!s.includes("```")&&!s.includes("~~~"))return s;const lines=s.split("\\n"),kept=[];let open=null,modified=false;for(let i=0;i<lines.length;i++){const line=lines[i],t=line.trim();if(open){const closes=t.length>=open.count&&[...t].every(c=>c===open.mark);if(!open.hidden)kept.push(line);if(closes)open=null;continue}const ch=t[0];if(ch==="`"||ch==="~"){let n=0;while(n<t.length&&t[n]===ch)n++;const info=t.slice(n).trim();if(n>=3&&!(ch==="`"&&info.includes("`"))){if(isHiddenProtocolFenceInfo(info)){open={mark:ch,count:n,hidden:true};modified=true;continue}if(streaming&&i===lines.length-1&&isPendingProtocolFenceInfo(info)){modified=true;continue}open={mark:ch,count:n,hidden:false};kept.push(line);continue}}kept.push(line)}return modified?kept.join("\\n").trim():s}
+    function markUnreconciledSSE(sessionID,messageID){if(!sessionID||!messageID)return;let set=unreconciledSSEMessages.get(sessionID);if(!set){set=new Set();unreconciledSSEMessages.set(sessionID,set)}set.add(messageID)}
+    function messageHasFinalizedEnrichment(m,old){return ((m.cards?.length||0)>0&&JSON.stringify(m.cards)!==JSON.stringify(old.cards||[]))||((m.delegations?.length||0)>0&&JSON.stringify(m.delegations)!==JSON.stringify(old.delegations||[]))||(Boolean(m.weatherCard)&&JSON.stringify(m.weatherCard)!==JSON.stringify(old.weatherCard||null))||(Boolean(m.placeCard)&&JSON.stringify(m.placeCard)!==JSON.stringify(old.placeCard||null))||((m.linkPreviews?.length||0)>0&&JSON.stringify(m.linkPreviews)!==JSON.stringify(old.linkPreviews||[]))||((m.inlineCanvases?.length||0)>0&&JSON.stringify(m.inlineCanvases)!==JSON.stringify(old.inlineCanvases||[]))||(Boolean(m.checkpoint)&&JSON.stringify(m.checkpoint)!==JSON.stringify(old.checkpoint||null))||(containsHiddenProtocolFence(old.text)&&!containsHiddenProtocolFence(m.text))}
     function historySuffix(messages,groups){if(groups<=0)return [];const prompts=messages.flatMap((m,i)=>m.role==="user"?[i]:[]);return prompts.length>groups?messages.slice(prompts[prompts.length-groups]):messages}
     function canAutomaticallyLoadHistory(session){return Boolean(session?.hasOlderMessages&&!historyPaused.has(session.id))}
     // The row keeps its height for paged tabs, so progress or reaching the start never moves the text being read.
@@ -634,10 +640,12 @@ extension RemoteControlServer {
     function continueHistoryReading(id){setTimeout(()=>{if(historyReading&&selected===id&&!document.querySelector("dialog[open]")&&nearHistoryTop())loadOlderMessages(true)},120)}
     function cacheSession(session,merge=true){const previous=historyCache.get(session.id);
       const wasDelta=session.isDelta===true,incomingAnchorID=session.deltaAnchorID||null;
+      const incomingMessageIDs=new Set((session.messages||[]).map(m=>m.id));
+      const pendingSSE=typeof unreconciledSSEMessages!=="undefined"?unreconciledSSEMessages.get(session.id):null;
       session={...session};delete session.isDelta;delete session.deltaAnchorID;delete session.afterSeq;
       if(merge&&previous&&Array.isArray(previous.messages)&&previous.messages.length&&previous.historyStartID===session.historyStartID&&JSON.stringify(previous.deletedMessageIDs||[])===JSON.stringify(session.deletedMessageIDs||[])&&typeof previous.latestSeq==="number"&&typeof session.latestSeq==="number"&&previous.latestSeq>0&&session.latestSeq>0&&session.latestSeq<previous.latestSeq){
         const prevByID=new Map(previous.messages.map(m=>[m.id,m]));
-        const hasNewer=(session.messages||[]).some(m=>{const old=prevByID.get(m.id);return !old||(m.text||"").length>(old.text||"").length||(m.activities||[]).length>(old.activities||[]).length});
+        const hasNewer=(session.messages||[]).some(m=>{const old=prevByID.get(m.id);if(!old)return true;if((m.text||"").length>(old.text||"").length||(m.activities||[]).length>(old.activities||[]).length)return true;if(typeof messageHasFinalizedEnrichment==="function"&&messageHasFinalizedEnrichment(m,old))return true;if(pendingSSE?.has(m.id)&&(m.text||"")!==(old.text||""))return true;return false});
         if(!hasNewer)return previous}
       const startChanged=Boolean(previous&&previous.historyStartID!==session.historyStartID);
       if(startChanged)historyPaused.delete(session.id);
@@ -662,7 +670,7 @@ extension RemoteControlServer {
         if(previous&&Array.isArray(previous.messages)&&previous.messages.length){
           session={...session,messages:previous.messages,hasOlderMessages:previous.hasOlderMessages,latestSeq:previous.latestSeq}}
         session.historyRevision=null;if(typeof forceFullResync!=="undefined")forceFullResync.add(session.id)}
-      else{if(typeof forceFullResync!=="undefined")forceFullResync.delete(session.id)}
+      else{if(typeof forceFullResync!=="undefined")forceFullResync.delete(session.id);if(pendingSSE?.size){const liveTailID=session.isStreaming?(session.messages||[]).findLast(m=>m.role==="assistant")?.id:null;for(const id of incomingMessageIDs)if(id!==liveTailID)pendingSSE.delete(id);const currentIDs=new Set((session.messages||[]).map(m=>m.id));for(const id of [...pendingSSE])if(!currentIDs.has(id))pendingSSE.delete(id);if(!pendingSSE.size)unreconciledSSEMessages.delete(session.id)}}
       if(startChanged&&!stitched)expandedHistory.delete(session.id);
       // Messages deleted on any device leave older pages loaded earlier too.
       if(session.deletedMessageIDs?.length){const gone=new Set(session.deletedMessageIDs);session={...session,messages:session.messages.filter(m=>!gone.has(m.id))}}
@@ -683,7 +691,7 @@ extension RemoteControlServer {
       // backgroundTaskIDs) shows as finished instead of running with a Stop the Mac answers "already finished".
       if(Array.isArray(session.backgroundTaskIDs)){const running=new Set(session.backgroundTaskIDs),stale=a=>a.background&&(a.status==="queued"||a.status==="running"||a.status==="idle")&&!running.has(a.id);
         if(session.messages.some(m=>m.subagents?.some(stale)))session={...session,messages:session.messages.map(m=>m.subagents?.some(stale)?{...m,subagents:m.subagents.map(a=>stale(a)?{...a,status:"completed",canCancel:false}:a)}:m)}}
-      historyCache.delete(session.id);historyCache.set(session.id,session);while(historyCache.size>5){const id=historyCache.keys().next().value;historyCache.delete(id);expandedHistory.delete(id);historyPaused.delete(id);if(typeof forceFullResync!=="undefined")forceFullResync.delete(id)}return session}
+      historyCache.delete(session.id);historyCache.set(session.id,session);while(historyCache.size>5){const id=historyCache.keys().next().value;historyCache.delete(id);expandedHistory.delete(id);historyPaused.delete(id);if(typeof forceFullResync!=="undefined")forceFullResync.delete(id);if(typeof unreconciledSSEMessages!=="undefined")unreconciledSSEMessages.delete(id)}return session}
     function scheduleRefresh(){if(timer)clearTimeout(timer);timer=null;if(!token||document.hidden||uiNavigating)return;
       // Relax polling to a 45s safety heartbeat while SSE is healthy (multiplexing sidebar + Home revisions);
       // immediately fall back to 1.5s busy / 5s idle polling whenever SSE disconnects.
@@ -708,8 +716,9 @@ extension RemoteControlServer {
         return}
       if(payload.sessionID!==sessionID)return;const cached=historyCache.get(sessionID);if(!cached)return;
       if(eventName==="textDelta"){const msgs=[...(cached.messages||[])];let idx=msgs.findLastIndex(m=>m.id===payload.messageID);const delta=String(payload.delta||""),offset=Number(payload.offset)||0;
-        if(idx>=0){const cur=String(msgs[idx].text||"");if(offset===cur.length)msgs[idx]={...msgs[idx],text:cur+delta};else if(offset<cur.length){const ov=cur.length-offset;if(ov>=delta.length)return;msgs[idx]={...msgs[idx],text:cur+delta.slice(ov)}}else{refresh();return}}
-        else if(offset===0){msgs.push({id:payload.messageID,role:"assistant",text:delta,thinking:"",activities:[]})}else{refresh();return}
+        if(idx>=0){const cur=String(msgs[idx].text||"");if(offset===cur.length)msgs[idx]={...msgs[idx],text:cur+delta};else if(offset<cur.length){const ov=cur.length-offset;if(ov>=delta.length)return;msgs[idx]={...msgs[idx],text:cur+delta.slice(ov)}}else{markUnreconciledSSE(sessionID,payload.messageID);refresh();return}}
+        else if(offset===0){msgs.push({id:payload.messageID,role:"assistant",text:delta,thinking:"",activities:[]})}else{markUnreconciledSSE(sessionID,payload.messageID);refresh();return}
+        markUnreconciledSSE(sessionID,payload.messageID);
         const next={...cached,messages:msgs,isStreaming:true};historyCache.set(sessionID,next);if(selected===sessionID)render(next);return}
       if(eventName==="thinkingSummary"){const msgs=[...(cached.messages||[])];const idx=msgs.findLastIndex(m=>m.id===payload.messageID);if(idx<0)return;
         const steps=[...(msgs[idx].reasoning||[])],num=Math.max(1,Number(payload.stepNumber)||1),si=steps.findIndex(s=>s.number===num);
@@ -722,10 +731,8 @@ extension RemoteControlServer {
         else acts.push({id:payload.id,title:payload.title||"",toolName:payload.toolName||"",state:payload.state||"running"});
         msgs[idx]={...msgs[idx],activities:acts};const next={...cached,messages:msgs,isStreaming:true,status:payload.state==="running"&&payload.title?payload.title:cached.status};
         historyCache.set(sessionID,next);if(selected===sessionID)render(next);return}
-      if(eventName==="status"){const next={...cached,isStreaming:Boolean(payload.isStreaming),status:payload.status??cached.status,queuedCount:Number(payload.queuedCount)||0};
-        historyCache.set(sessionID,next);if(selected===sessionID)render(next);return}
-      if(eventName==="turnComplete"){const next={...cached,isStreaming:Boolean(payload.isStreaming),queuedCount:Number(payload.queuedCount)||0,status:payload.isStreaming?cached.status:null};
-        historyCache.set(sessionID,next);if(selected===sessionID)render(next);refresh()}}
+      if(eventName==="status"){const next={...cached,isStreaming:Boolean(payload.isStreaming),status:payload.status??cached.status,queuedCount:Number(payload.queuedCount)||0};historyCache.set(sessionID,next);if(selected===sessionID)render(next);if(payload.latestMessageID){const last=(cached.messages||[])[(cached.messages||[]).length-1];if(last?.id!==payload.latestMessageID||(typeof payload.latestTextLength==="number"&&payload.latestTextLength!==String(last?.text||"").length)){markUnreconciledSSE(sessionID,payload.latestMessageID);refresh()}}return}
+      if(eventName==="turnComplete"||eventName==="messageUpdated"){if(payload.messageID)markUnreconciledSSE(sessionID,payload.messageID);const next={...cached,isStreaming:Boolean(payload.isStreaming),queuedCount:Number(payload.queuedCount)||0,status:eventName==="turnComplete"&&!payload.isStreaming?null:cached.status};historyCache.set(sessionID,next);if(selected===sessionID)render(next);refresh()}}
     function syncWebSSE(sessionID,summary){if(!token||document.hidden||uiNavigating||sseUnsupported||!sessionID||summary?.supportsSSE!==true){stopWebSSE();return}
       const key=`${token}:${sessionID}`;if(sseTargetKey===key&&sseAbort)return;stopWebSSE();sseTargetKey=key;
       const ctrl=new AbortController();sseAbort=ctrl;const headers={Authorization:`Bearer ${token}`,Accept:"text/event-stream"};
@@ -747,17 +754,20 @@ extension RemoteControlServer {
           agentSessionMap=new Map(Object.values(listed.agentSessions||{}).map(s=>[s.id,s]));
           // Cantrip Home is pinned first when the Mac has it on; it is never closed or moved.
           const sessions=listed.home?[listed.home,...listed.sessions]:listed.sessions;$("homeTasks").classList.toggle("hidden",!listed.home);$("homeArtifacts").classList.toggle("hidden",!listed.home);$("homeBackground").classList.toggle("hidden",!listed.home);
-          for(const id of historyCache.keys())if(!sessions.some(s=>s.id===id)&&!agentSessionMap.has(id)){historyCache.delete(id);expandedHistory.delete(id);historyPaused.delete(id);forceFullResync.delete(id)}
+          for(const id of historyCache.keys())if(!sessions.some(s=>s.id===id)&&!agentSessionMap.has(id)){historyCache.delete(id);expandedHistory.delete(id);historyPaused.delete(id);forceFullResync.delete(id);unreconciledSSEMessages.delete(id)}
           if(selected!==requestedID){refreshRequested=true;continue}
           if(tabLink&&(sessions.some(s=>s.id===tabLink)||agentSessionMap.has(tabLink))){selectTab(tabLink);tabLink=null;history.replaceState(null,"",location.pathname+location.search)}
           if(!selected||(!sessions.some(s=>s.id===selected)&&!agentSessionMap.has(selected)))selectTab(listed.sessions[0]?.id||listed.home?.id||null);
           requestSelection=selected;
           renderSessions(sessions);renderHomeStartFresh(listed.home);const detailID=selected;if(detailID){const cached=historyCache.get(detailID),summary=sessions.find(s=>s.id===detailID)||agentSessionMap.get(detailID);if(typeof renderSandboxPill==="function")renderSandboxPill(summary);
             if(cached)render(cached);else if(renderedSession!==detailID)render(null);
-            if(!cached?.historyRevision||cached.historyRevision!==summary.historyRevision){
-              const q=[];if(cached?.historyRevision)q.push(`revision=${encodeURIComponent(cached.historyRevision)}`);
+            const hasUnreconciled=Boolean(unreconciledSSEMessages.get(detailID)?.size);
+            if(!cached?.historyRevision||cached.historyRevision!==summary.historyRevision||hasUnreconciled){
+              const q=[];if(cached?.historyRevision&&!hasUnreconciled)q.push(`revision=${encodeURIComponent(cached.historyRevision)}`);
               if(!forceFullResync.has(detailID)){
-                const tailID=cached?.messages?.length?cached.messages[cached.messages.length-1]?.id:null;
+                const pendingSet=unreconciledSSEMessages.get(detailID);
+                const earliestPending=pendingSet?.size?(cached?.messages||[]).find(m=>pendingSet.has(m.id))?.id:null;
+                const tailID=earliestPending||(cached?.messages?.length?cached.messages[cached.messages.length-1]?.id:null);
                 if(cached?.supportsSeqSync&&typeof cached?.latestSeq==="number")q.push(`afterSeq=${encodeURIComponent(String(cached.latestSeq))}`);
                 if(tailID&&cached?.supportsPagedHistory)q.push(`afterMessageID=${encodeURIComponent(tailID)}`);
               }
@@ -1719,7 +1729,7 @@ extension RemoteControlServer {
     $("imageFull").addEventListener("click",event=>{if(!$("imageZoom").disabled)setImageZoom(!$("imageViewer").classList.contains("zoomed"),{x:event.clientX,y:event.clientY})});
     $("imageViewer").addEventListener("keydown",event=>{if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==="c"&&!$("imageCopy").disabled){event.preventDefault();copyViewerImage()}});$("imageViewer").addEventListener("close",()=>{viewerRequest++;viewerState=null;$("imageFull").removeAttribute("src");$("imageStatus").textContent="";$("imageCopy").textContent="Copy";$("imageCopy").disabled=true;$("imageViewer").classList.remove("zoomed")});
     addEventListener("resize",()=>{if($("imageViewer").open)updateImageZoomControl()});
-    function appendProse(parent,source){const prose=document.createElement("div");prose.className="prose";const lines=source.split("\\n");let index=0,paragraph=[];
+    function appendProse(parent,source){const prose=document.createElement("div");prose.className="prose";const cleaned=typeof stripHiddenProtocolFences==="function"?stripHiddenProtocolFences(String(source||""),true):String(source||"");const lines=cleaned.split("\\n");let index=0,paragraph=[];
       const flush=()=>{if(!paragraph.length)return;const p=document.createElement("p");appendInline(p,paragraph.join(" "));prose.append(p);paragraph=[]};
       while(index<lines.length){const line=lines[index],trimmed=line.trim();if(!trimmed){flush();index++;continue}
         if(trimmed.startsWith("```")){flush();index++;const codeLines=[];while(index<lines.length&&!lines[index].trim().startsWith("```"))codeLines.push(lines[index++]);if(index<lines.length)index++;const pre=document.createElement("pre"),code=document.createElement("code");code.textContent=codeLines.join("\\n");pre.append(code);prose.append(pre);continue}
@@ -2248,7 +2258,7 @@ extension RemoteControlServer {
     async function action(name,body){if(!selected)return;await api(`/api/v1/sessions/${selected}/${name}`,{method:"POST",body:body?JSON.stringify(body):undefined});await refresh()}
     async function closeSession(id){$("actionError").textContent="";try{const data=await api(`/api/v1/sessions/${id}/close`,{method:"POST"});if(selected===id)selectTab(data.session.id);renderedPayload="";await refresh()}
       catch(error){$("actionError").textContent=`Close failed: ${error.message}`}}
-    $("pairButton").onclick=async()=>{resetPersonalMascot();if(desktopState)await endDesktop();clearUIReloadState();historyCache.clear();clearMacImages();expandedHistory.clear();historyPaused.clear();forceFullResync.clear();tabDrafts.clear();tabReplyTargets.clear();childConversations.clear();selected=null;$("draft").value="";renderReplyBanner();tokenHandoff=null;token=$("token").value.trim();try{await api("/api/v1/sessions");localStorage.cantripToken=token;connection(true);pair(false);refresh()}
+    $("pairButton").onclick=async()=>{resetPersonalMascot();if(desktopState)await endDesktop();clearUIReloadState();historyCache.clear();clearMacImages();expandedHistory.clear();historyPaused.clear();forceFullResync.clear();unreconciledSSEMessages.clear();tabDrafts.clear();tabReplyTargets.clear();childConversations.clear();selected=null;$("draft").value="";renderReplyBanner();tokenHandoff=null;token=$("token").value.trim();try{await api("/api/v1/sessions");localStorage.cantripToken=token;connection(true);pair(false);refresh()}
       catch(error){$("pairError").textContent=error.message}};
     // Location: off by default. While on, each message carries this device's location (about 1 km
     // unless Precise) and time zone; a fix is reused for up to 15 minutes. Needs a secure (https) page.
@@ -2439,7 +2449,7 @@ extension RemoteControlServer {
     addEventListener("resize",placeMentionPopover);window.visualViewport?.addEventListener("resize",placeMentionPopover);
     $("draft").onkeydown=event=>{if(mentionKeydown(event))return;if(slashKeydown(event))return;if(event.key==="Enter"&&!event.shiftKey){event.preventDefault();$("send").click()}};
     $("stop").onclick=()=>action("cancel");$("resume").onclick=()=>action("resume");$("newSession").onclick=async()=>{const data=await api("/api/v1/sessions",{method:"POST"});selectTab(data.session.id);refresh()};
-    $("forget").onclick=async()=>{resetPersonalMascot();if(desktopState)await endDesktop();clearUIReloadState();localStorage.removeItem("cantripToken");artifactThumbs.clear();viewThumbs.clear();if($("artifactsPanel").open)$("artifactsPanel").close();historyCache.clear();clearMacImages();expandedHistory.clear();forceFullResync.clear();tabDrafts.clear();tabMentionLists.clear();renderMentionChips();selected=null;$("draft").value="";token="";tokenHandoff=null;connection(false);pair(true);window.webkit?.messageHandlers?.cantripRemoteUnpair?.postMessage(null);window.cantripGateway?.unpair?.()};
+    $("forget").onclick=async()=>{resetPersonalMascot();if(desktopState)await endDesktop();clearUIReloadState();localStorage.removeItem("cantripToken");artifactThumbs.clear();viewThumbs.clear();if($("artifactsPanel").open)$("artifactsPanel").close();historyCache.clear();clearMacImages();expandedHistory.clear();forceFullResync.clear();unreconciledSSEMessages.clear();tabDrafts.clear();tabMentionLists.clear();renderMentionChips();selected=null;$("draft").value="";token="";tokenHandoff=null;connection(false);pair(true);window.webkit?.messageHandlers?.cantripRemoteUnpair?.postMessage(null);window.cantripGateway?.unpair?.()};
     // Home Tasks: the task list, each workspace's records (grouped when its list declares a groupField) and record details.
     const appleEpochSeconds=978307200,workspaceGroupsKey="cantrip.workspaceGroups.",otherGroupID=String.fromCharCode(1)+"other";
     let tasksState=null;

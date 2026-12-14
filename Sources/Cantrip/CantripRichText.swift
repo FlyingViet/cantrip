@@ -70,6 +70,129 @@ enum CantripRichText {
         regex.firstMatch(in: line, range: NSRange(location: 0, length: (line as NSString).length)) != nil
     }
 
+    /// Returns `true` when a fenced code block's info string identifies a Cantrip protocol or
+    /// smart-card payload (`cantrip-*`, `card`, `places`, `weather`, `watch`, `overlay`, etc.)
+    /// that is meant to be parsed by the host rather than shown as raw JSON in a chat bubble.
+    static func isHiddenProtocolFenceInfo(_ info: String) -> Bool {
+        var remaining = Substring(info.trimmingCharacters(in: .whitespacesAndNewlines))
+        func nextToken() -> String {
+            remaining = remaining.drop { $0 == " " || $0 == "\t" }
+            let token = remaining.prefix { $0 != " " && $0 != "\t" && $0 != "{" }
+            remaining = remaining.dropFirst(token.count)
+            return String(token)
+        }
+        var tag = nextToken()
+            .lowercased()
+            .trimmingCharacters(in: CharacterSet(charactersIn: ":`~ "))
+            .replacingOccurrences(of: "_", with: "-")
+        if tag == "json" {
+            tag = nextToken()
+                .lowercased()
+                .trimmingCharacters(in: CharacterSet(charactersIn: ":`~ "))
+                .replacingOccurrences(of: "_", with: "-")
+        }
+        guard !tag.isEmpty else { return false }
+        if tag == "cantrip" || tag.hasPrefix("cantrip-") { return true }
+        switch tag {
+        case "card", "places", "weather", "watch", "watch-surface", "overlay", "shared-context":
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func isPendingProtocolFenceInfo(_ info: String) -> Bool {
+        let normalized = info
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "_", with: "-")
+        if normalized.isEmpty { return true }
+        var tag = Substring(normalized)
+        if "json".hasPrefix(normalized) { return true }
+        if tag.hasPrefix("json") {
+            let afterJSON = tag.dropFirst(4)
+            if let first = afterJSON.first, first == " " || first == "\t" {
+                tag = afterJSON.drop { $0 == " " || $0 == "\t" }
+                if tag.isEmpty { return true }
+            }
+        }
+        let prefixes = ["cantrip", "places", "weather", "card", "watch", "overlay", "shared-context"]
+        return prefixes.contains { $0.hasPrefix(tag) || tag.hasPrefix($0) }
+    }
+
+    /// True if `markdown` contains any fenced Cantrip protocol or smart-card block (closed or unclosed).
+    static func containsHiddenProtocolFence(_ markdown: String) -> Bool {
+        guard markdown.contains("```") || markdown.contains("~~~") else { return false }
+        var inNormalFence: (mark: Character, count: Int)?
+        for rawLine in markdown.split(separator: "\n", omittingEmptySubsequences: false) {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let open = inNormalFence {
+                if trimmed.prefix(while: { $0 == open.mark }).count >= open.count,
+                   trimmed.allSatisfy({ $0 == open.mark }) {
+                    inNormalFence = nil
+                }
+                continue
+            }
+            if let first = trimmed.first, first == "`" || first == "~" {
+                let count = trimmed.prefix(while: { $0 == first }).count
+                let info = String(trimmed.dropFirst(count)).trimmingCharacters(in: .whitespaces)
+                if count >= 3, !(first == "`" && info.contains("`")) {
+                    if isHiddenProtocolFenceInfo(info) { return true }
+                    inNormalFence = (first, count)
+                }
+            }
+        }
+        return false
+    }
+
+    /// Strips fenced Cantrip protocol (`cantrip-*`) and smart-card (`card`, `places`, `weather`,
+    /// `watch`, `overlay`, `shared-context`) blocks — including unclosed trailing blocks while
+    /// streaming — without touching ordinary user code fences (`swift`, `json`, `bash`, etc.).
+    static func strippingHiddenProtocolFences(_ markdown: String, streaming: Bool = false) -> String {
+        guard markdown.contains("```") || markdown.contains("~~~") else { return markdown }
+        let lines = markdown.components(separatedBy: "\n")
+        var kept: [String] = []
+        kept.reserveCapacity(lines.count)
+        var openFence: (mark: Character, count: Int, hidden: Bool)?
+        var modified = false
+
+        for (index, line) in lines.enumerated() {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let open = openFence {
+                let closes = trimmed.prefix(while: { $0 == open.mark }).count >= open.count
+                    && trimmed.allSatisfy { $0 == open.mark }
+                if !open.hidden {
+                    kept.append(line)
+                }
+                if closes {
+                    openFence = nil
+                }
+                continue
+            }
+            if let first = trimmed.first, first == "`" || first == "~" {
+                let count = trimmed.prefix(while: { $0 == first }).count
+                let info = String(trimmed.dropFirst(count)).trimmingCharacters(in: .whitespaces)
+                if count >= 3, !(first == "`" && info.contains("`")) {
+                    if isHiddenProtocolFenceInfo(info) {
+                        openFence = (first, count, true)
+                        modified = true
+                        continue
+                    }
+                    if streaming, index == lines.count - 1, isPendingProtocolFenceInfo(info) {
+                        modified = true
+                        continue
+                    }
+                    openFence = (first, count, false)
+                    kept.append(line)
+                    continue
+                }
+            }
+            kept.append(line)
+        }
+        guard modified else { return markdown }
+        return kept.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// `markdown` cut into prose, top-level code fences, image lines and tables, in order. Fences
     /// and tables inside a list item or quote stay in the prose so the list keeps its numbering.
     static func segments(_ markdown: String) -> [Segment] {

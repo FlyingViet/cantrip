@@ -604,4 +604,100 @@ final class RemoteSSEStreamingXCTests: XCTestCase {
         }
         XCTAssertTrue(sawUpdatedStatus, "Active SSE stream should receive live multiplexed sessionsStatus updates")
     }
+
+    @MainActor
+    func testPostTurnStripAndAsyncCardUpdateDuringQueuedTurnRemainVisibleInDeltaAndSSE() async throws {
+        // 1. Mid-stream & post-stream hidden protocol/card fence suppression on host CantripRichText.
+        let streamedWithDelegate = """
+        Queuing Option A onto the Cantrip tab.
+
+        ```cantrip-delegate
+        {"tabID":"E5884247-F88B-444C-BC96-57D12F989FEA","summary":"Replace ScrollView"}
+        """
+        XCTAssertTrue(CantripRichText.containsHiddenProtocolFence(streamedWithDelegate))
+        XCTAssertEqual(
+            CantripRichText.strippingHiddenProtocolFences(streamedWithDelegate, streaming: true),
+            "Queuing Option A onto the Cantrip tab."
+        )
+        let closedCardAndCode = """
+        Here is your forecast and snippet:
+
+        ```swift
+        let temp = 68
+        ```
+
+        ```weather
+        {"place":"San Francisco, CA"}
+        ```
+        """
+        XCTAssertEqual(
+            CantripRichText.strippingHiddenProtocolFences(closedCardAndCode, streaming: false),
+            "Here is your forecast and snippet:\n\n```swift\nlet temp = 68\n```"
+        )
+        XCTAssertEqual(
+            CantripRichText.strippingHiddenProtocolFences("Working on it.\n\n```cantrip-del", streaming: true),
+            "Working on it."
+        )
+
+        // 2. Host SQLite seq monotonicity + SSE `messageUpdated` + delta resolution when async card
+        //    attaches to M1 while queued turn M2 is already streaming.
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cantrip-card-queued-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = try StateStore(url: dir.appendingPathComponent("state.sqlite"))
+        defer { store.close() }
+        let broker = RemoteSSEBroker(stateStore: store)
+
+        let sessionID = UUID()
+        let u1 = ChatMessage(role: .user, text: "Check weather")
+        var m1 = ChatMessage(role: .assistant, text: "Checking weather…\n\n```weather\n{\"place\":\"SF\"}\n```")
+        let u2 = ChatMessage(role: .user, text: "Queued follow-up")
+        let m2 = ChatMessage(role: .assistant, text: "Starting queued follow-up…")
+
+        // Initial persist while M1 has raw text and queued M2 has already started streaming.
+        _ = try store.saveMessages(sessionID: sessionID, messages: [u1, m1, u2, m2], sessionTitle: "Home")
+        let seqAfterM2Start = store.latestSeq(for: sessionID)
+        XCTAssertGreaterThan(seqAfterM2Start, 0)
+
+        // Now M1's post-strip text + async weather card finalize while M2 is still live!
+        m1.text = "Here is the SF forecast."
+        m1.weatherCard = WeatherCard(
+            place: "San Francisco, CA",
+            unit: "F",
+            timeZone: "America/Los_Angeles",
+            updatedAt: Date(),
+            current: .init(temperature: 64, feelsLike: 62, code: 1, isDay: true, precipitationChance: 10),
+            hours: [],
+            days: []
+        )
+        let written = try store.saveMessages(sessionID: sessionID, messages: [u1, m1, u2, m2], sessionTitle: "Home")
+        XCTAssertEqual(written, 1, "Only modified message M1 should be rewritten")
+
+        let updateSeq = broker.publishMessageUpdated(
+            sessionID: sessionID,
+            messageID: m1.id,
+            isStreaming: true,
+            queuedCount: 0
+        )
+        XCTAssertGreaterThan(updateSeq, seqAfterM2Start)
+
+        // Client polls with `?afterSeq=<seqAfterM2Start>&afterMessageID=<m2.id>` (already moved on to M2!).
+        let messages = [u1, m1, u2, m2]
+        let plan = try XCTUnwrap(RemoteHistory.resolveDeltaWindow(
+            messages: messages,
+            end: messages.endIndex,
+            liveReplyID: m2.id,
+            afterMessageID: m2.id,
+            afterSeq: seqAfterM2Start,
+            currentSeq: store.latestSeq(for: sessionID),
+            isPrivateOrLocalPrivate: false,
+            fetchEvents: { after, limit in (try? store.sessionEvents(sessionID: sessionID, afterSeq: after, limit: limit)) ?? [] },
+            fetchMessageIDsAfterSeq: { after in store.messageIDsModifiedAfterSeq(sessionID: sessionID, afterSeq: after) }
+        ))
+        XCTAssertEqual(plan.start, 1, "Delta window MUST reach back to M1 (index 1) even though client anchored on queued M2")
+        XCTAssertEqual(plan.deltaAnchorID, m1.id)
+        XCTAssertTrue(store.messageIDsModifiedAfterSeq(sessionID: sessionID, afterSeq: seqAfterM2Start).contains(m1.id))
+    }
 }

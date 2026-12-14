@@ -1113,7 +1113,13 @@ final class RemoteControlServer {
         }
         if let lastMsg = session.messages.last {
             initialStatus["latestMessageID"] = lastMsg.id.uuidString
-            initialStatus["latestTextLength"] = lastMsg.text.count
+            let visibleLen: Int
+            if SessionManager.isCantripHomeReserved(session), lastMsg.role == .assistant {
+                visibleLen = CantripHomeProtocol.visibleText(lastMsg.text, streaming: session.isStreaming).count
+            } else {
+                visibleLen = lastMsg.text.count
+            }
+            initialStatus["latestTextLength"] = visibleLen
         }
         guard let socket = connection.detachForSSE() else {
             return

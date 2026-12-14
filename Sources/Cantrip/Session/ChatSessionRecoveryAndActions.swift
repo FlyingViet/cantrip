@@ -846,7 +846,16 @@ extension ChatSession {
                 changed = true
             }
             if changed {
-                self.persistTranscript()
+                self.persistTranscript(modifiedMessageID: messageID)
+                RemoteControlServer.notifySessionMutated(self)
+                if !self.isPrivate && !self.isLocalPrivate {
+                    RemoteSSEBroker.shared.publishMessageUpdated(
+                        sessionID: self.id,
+                        messageID: messageID,
+                        isStreaming: self.isStreaming,
+                        queuedCount: self.queued.count
+                    )
+                }
             }
         }
         return proposal != nil || weather != nil
@@ -875,7 +884,16 @@ extension ChatSession {
             let cards = await RunCards.resolve(pending, context: context)
             guard let self, let current = self.messages.firstIndex(where: { $0.id == messageID }) else { return }
             self.messages[current].cards = cards
-            self.persistTranscript()
+            self.persistTranscript(modifiedMessageID: messageID)
+            RemoteControlServer.notifySessionMutated(self)
+            if !self.isPrivate && !self.isLocalPrivate {
+                RemoteSSEBroker.shared.publishMessageUpdated(
+                    sessionID: self.id,
+                    messageID: messageID,
+                    isStreaming: self.isStreaming,
+                    queuedCount: self.queued.count
+                )
+            }
         }
     }
 
@@ -960,15 +978,6 @@ extension ChatSession {
         }
         let finishedConsolidationSourceID = activeConsolidationSourceMessageID
         let finishedConsolidationLocalOnly = activeConsolidationRequiresLocalOnly
-        if !isPrivate && !isLocalPrivate {
-            RemoteSSEBroker.shared.publishTurnComplete(
-                sessionID: id,
-                messageID: messages.last(where: { $0.role == .assistant })?.id,
-                outcome: "completed",
-                isStreaming: false,
-                queuedCount: queued.count
-            )
-        }
         if let sourceID = finishedConsolidationSourceID {
             markAgentConsolidationSettled(sourceMessageID: sourceID)
             activeConsolidationSourceMessageID = nil
@@ -1014,8 +1023,21 @@ extension ChatSession {
            !hasPendingRichCard {
             messages.remove(at: idx)
         }
-        finalizeTurnCheckpointIfNeeded(assistantMessageID: messages.last(where: { $0.role == .assistant })?.id)
-        persistTranscript()
+        let finishedAssistantID = messages.last(where: { $0.role == .assistant })?.id
+        finalizeTurnCheckpointIfNeeded(assistantMessageID: finishedAssistantID)
+        // Persist stripped final text, cards, delegations, and checkpoint to SQLite and publish the
+        // updated MVCC snapshot BEFORE emitting SSE `turnComplete` or draining the next queued turn.
+        persistTranscript(modifiedMessageID: finishedAssistantID)
+        RemoteControlServer.notifySessionMutated(self)
+        if !isPrivate && !isLocalPrivate {
+            RemoteSSEBroker.shared.publishTurnComplete(
+                sessionID: id,
+                messageID: finishedAssistantID,
+                outcome: "completed",
+                isStreaming: false,
+                queuedCount: queued.count
+            )
+        }
         if isCantripHome, GracefulRestartCoordinator.shared.hasPendingAfterHomeTurn {
             GracefulRestartCoordinator.shared.homeTurnFinished()
         }

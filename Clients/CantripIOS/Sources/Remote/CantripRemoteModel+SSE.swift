@@ -18,6 +18,7 @@ extension CantripRemoteModel {
         if clearUnsupported {
             sseUnsupportedForPairing = false
             sseLastEventIDBySession.removeAll()
+            unreconciledSSEMessageIDsBySession.removeAll()
         }
     }
 
@@ -141,7 +142,8 @@ extension CantripRemoteModel {
                 case .duplicate:
                     return
                 case .gapDetected:
-                    Task { [weak self] in await self?.refresh() }
+                    unreconciledSSEMessageIDsBySession[expectedSessionID, default: []].insert(payload.messageID)
+                    requestRefresh()
                     return
                 }
             } else if payload.offset == 0 {
@@ -155,9 +157,11 @@ extension CantripRemoteModel {
                     apps: nil
                 ))
             } else {
-                Task { [weak self] in await self?.refresh() }
+                unreconciledSSEMessageIDsBySession[expectedSessionID, default: []].insert(payload.messageID)
+                requestRefresh()
                 return
             }
+            unreconciledSSEMessageIDsBySession[expectedSessionID, default: []].insert(payload.messageID)
             session.messages = messages
             session.isStreaming = true
             commitSSEMutation(session)
@@ -245,16 +249,21 @@ extension CantripRemoteModel {
                 session.queuedCount = payload.queuedCount
                 commitSSEMutation(session)
             }
-            // If host reports a newer revision or longer tail on connect, trigger one delta reconcile.
+            // If host reports a newer tail message OR a different text length (including shorter
+            // post-strip text after protocol/card removal), trigger one delta reconcile.
             if let latestID = payload.latestMessageID {
                 let localLast = session.transcript.last
-                if localLast?.id != latestID || (payload.latestTextLength ?? 0) > (localLast?.text.count ?? 0) {
-                    Task { [weak self] in await self?.refresh() }
+                if localLast?.id != latestID || (payload.latestTextLength ?? localLast?.text.count) != localLast?.text.count {
+                    unreconciledSSEMessageIDsBySession[expectedSessionID, default: []].insert(latestID)
+                    requestRefresh()
                 }
             }
 
         case .turnComplete(_, let payload):
             guard payload.sessionID == expectedSessionID else { return }
+            if let mid = payload.messageID {
+                unreconciledSSEMessageIDsBySession[expectedSessionID, default: []].insert(mid)
+            }
             if var session = detailCache[expectedSessionID] ?? selectedSession,
                session.id == expectedSessionID {
                 session.isStreaming = payload.isStreaming
@@ -262,8 +271,19 @@ extension CantripRemoteModel {
                 if !payload.isStreaming { session.status = nil }
                 commitSSEMutation(session)
             }
-            // Run one lightweight `?afterMessageID=` reconciliation poll to pick up final cards/diffs/outbox.
-            Task { [weak self] in await self?.refresh() }
+            // Coalesced reconciliation poll (never dropped if a refresh or queued-message POST is in flight).
+            requestRefresh()
+
+        case .messageUpdated(_, let payload):
+            guard payload.sessionID == expectedSessionID else { return }
+            unreconciledSSEMessageIDsBySession[expectedSessionID, default: []].insert(payload.messageID)
+            if var session = detailCache[expectedSessionID] ?? selectedSession,
+               session.id == expectedSessionID {
+                session.isStreaming = payload.isStreaming
+                session.queuedCount = payload.queuedCount
+                commitSSEMutation(session)
+            }
+            requestRefresh()
 
         case .sessionsStatus(let payload):
             applySSESessionsStatus(payload)

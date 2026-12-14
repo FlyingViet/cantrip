@@ -45,6 +45,14 @@ enum CantripSSEEvent: Equatable, Sendable {
         let historyRevision: String?
     }
 
+    struct MessageUpdated: Equatable, Sendable {
+        let sessionID: String
+        let messageID: String
+        let isStreaming: Bool
+        let queuedCount: Int
+        let historyRevision: String?
+    }
+
     struct SessionStatusEntry: Equatable, Sendable {
         let id: String
         let isStreaming: Bool
@@ -68,6 +76,7 @@ enum CantripSSEEvent: Equatable, Sendable {
     case stepDelta(id: String?, StepDelta)
     case status(id: String?, StatusUpdate)
     case turnComplete(id: String?, TurnComplete)
+    case messageUpdated(id: String?, MessageUpdated)
     case sessionsStatus(SessionsStatusUpdate)
     case homeRevisions(CantripHomeSectionRevisions)
 
@@ -77,7 +86,8 @@ enum CantripSSEEvent: Equatable, Sendable {
              .thinkingSummary(let id, _),
              .stepDelta(let id, _),
              .status(let id, _),
-             .turnComplete(let id, _):
+             .turnComplete(let id, _),
+             .messageUpdated(let id, _):
             return id
         case .sessionsStatus, .homeRevisions:
             // Ephemeral multiplexed broadcasts never advance a session's durable `Last-Event-ID`.
@@ -173,6 +183,15 @@ enum CantripSSEEvent: Equatable, Sendable {
                 sessionID: sessionID,
                 messageID: obj["messageID"] as? String,
                 outcome: obj["outcome"] as? String ?? "completed",
+                isStreaming: obj["isStreaming"] as? Bool ?? false,
+                queuedCount: max(0, (obj["queuedCount"] as? NSNumber)?.intValue ?? 0),
+                historyRevision: obj["historyRevision"] as? String
+            ))
+        case "messageUpdated":
+            guard let messageID = obj["messageID"] as? String else { return nil }
+            return .messageUpdated(id: eventID, MessageUpdated(
+                sessionID: sessionID,
+                messageID: messageID,
                 isStreaming: obj["isStreaming"] as? Bool ?? false,
                 queuedCount: max(0, (obj["queuedCount"] as? NSNumber)?.intValue ?? 0),
                 historyRevision: obj["historyRevision"] as? String

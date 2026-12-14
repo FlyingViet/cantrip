@@ -446,7 +446,8 @@ struct TurnView: View, Equatable {
                     let local = turn.isLocalPrivate == true
                     ChatAssistantText(text: part, images: local ? [] : turn.images ?? [], remote: remote,
                                       messageID: local ? nil : (remoteMessage?.id ?? turn.id.uuidString),
-                                      size: size, secondary: size == .small, loadsImages: !local)
+                                      size: size, secondary: size == .small, loadsImages: !local,
+                                      streaming: turn.streaming)
                 }
             }
         }

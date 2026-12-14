@@ -30,10 +30,11 @@ extension StateStore {
         isHomeRun: Bool = false,
         specialistAgentID: UUID? = nil,
         preserveEarlierMessages: Bool = false,
+        explicitSeq: UInt64? = nil,
         now: Date = Date()
     ) throws -> Int {
         guard !Self.isExcludedSession(sessionID) else { return 0 }
-        let currentSeq = latestSeq(for: sessionID)
+        let rowSeq = explicitSeq ?? 0
         let rows: [MessageRow] = try messages.enumerated().map { index, msg in
             let data = try Self.domainEncoder.encode(msg)
             return MessageRow(
@@ -48,7 +49,7 @@ extension StateStore {
                 createdAt: msg.createdAt,
                 completedAt: msg.completedAt,
                 updatedAt: now,
-                seq: currentSeq,
+                seq: rowSeq,
                 payload: data
             )
         }

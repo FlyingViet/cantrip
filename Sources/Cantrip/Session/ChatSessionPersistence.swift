@@ -77,7 +77,7 @@ extension ChatSession {
         TabDefaults.removeAll(for: id)
     }
 
-    func persistTranscript() {
+    func persistTranscript(modifiedMessageID: UUID? = nil) {
         guard !isPrivate, privateStorageError == nil, !cantripHomeRunDiscarded else { return }
         tabMetadata.save(id: id)
         // Thinking/activities don't persist, so assistant messages whose
@@ -125,17 +125,22 @@ extension ChatSession {
                 createdAt: now,
                 updatedAt: now
             ))
-            if written > 0, !isStreaming, let lastMsg = persistable.last {
+            // Always record durable events & refresh MVCC for explicit post-turn/card updates
+            // even if a queued message has already flipped `isStreaming = true`!
+            let targetMessage: ChatMessage? = modifiedMessageID.flatMap { mid in
+                persistable.last(where: { $0.id == mid })
+            } ?? (!isStreaming ? persistable.last : nil)
+            if written > 0, let targetMsg = targetMessage {
                 let payload = try JSONSerialization.data(
-                    withJSONObject: ["messageID": lastMsg.id.uuidString, "count": persistable.count],
+                    withJSONObject: ["messageID": targetMsg.id.uuidString, "count": persistable.count],
                     options: [.sortedKeys]
                 )
                 _ = try StateStore.shared.appendSessionEvent(
                     sessionID: id,
-                    runID: lastMsg.runID ?? lastJournalRunID ?? id,
+                    runID: targetMsg.runID ?? lastJournalRunID ?? id,
                     kind: "sse_messages_saved",
                     timestamp: now,
-                    messageID: lastMsg.id,
+                    messageID: targetMsg.id,
                     payloadData: payload,
                     flushPendingStream: false
                 )
