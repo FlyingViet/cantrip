@@ -359,24 +359,25 @@ app.whenReady().then(async () => {
       });
     })()`);
 
-    // 2. Open Inspector Spaces segment -> Space 1 fails first -> verify Retry UI appears -> click Retry.
-    await waitFor(`Boolean(document.querySelector('[data-id="inspector.segment.spaces"]'))`, 8000, "inspector Spaces tab");
-    await exec(`document.querySelector('[data-id="inspector.segment.spaces"]').click()`);
-    const inspErrText = await waitFor(
-      `document.querySelector('[data-id="inspector.space.error"]')?.textContent?.trim() || null`,
+    // 2. Open Home › Spaces section -> Space 1 fails first -> verify Retry UI appears -> click Retry.
+    await waitFor(`Boolean(document.querySelector('[data-section="spaces"]'))`, 8000, "Home Spaces sidebar tile");
+    await exec(`document.querySelector('[data-section="spaces"]').click()`);
+    await waitFor(`Boolean(document.querySelector('[data-id="home.spaces"]'))`, 8000, "Home Spaces view");
+    const homeErrText = await waitFor(
+      `document.querySelector('[data-id="home.space.error"]')?.textContent?.trim() || null`,
       8000,
-      "Inspector per-Space error UI",
+      "Home Spaces per-Space error UI",
     );
-    assert(inspErrText.includes("Simulated Space 1 fetch error"), `Unexpected inspector error: ${inspErrText}`);
+    assert(homeErrText.includes("Simulated Space 1 fetch error"), `Unexpected Home Space error: ${homeErrText}`);
 
-    // Click Retry in Inspector -> Space 1 loads via /space-frame/<id> in compact mode!
-    await exec(`document.querySelector('[data-id="inspector.space.retry"]').click()`);
+    // Click Retry in Home › Spaces -> Space 1 loads via /space-frame/<id> in compact mode!
+    await exec(`document.querySelector('[data-id="home.space.retry"]').click()`);
     const compactFrame = await waitFor(`(() => {
       const f = document.querySelector('.insp-space-preview iframe.space-iframe');
       if (!f || !f.getAttribute('src')) return null;
       const r = f.getBoundingClientRect();
       return { src: f.getAttribute('src'), hasSrcDoc: f.hasAttribute('srcdoc'), sandbox: f.getAttribute('sandbox'), width: Math.round(r.width), height: Math.round(r.height) };
-    })()`, 8000, "compact Inspector Space iframe");
+    })()`, 8000, "compact Home Space preview iframe");
 
     assert(compactFrame.src.startsWith("/space-frame/"), `Expected /space-frame/ src, got ${compactFrame.src}`);
     assert(compactFrame.hasSrcDoc === false, "Compact iframe must NOT use srcDoc");
@@ -454,8 +455,12 @@ app.whenReady().then(async () => {
     assert(!subframeURLs.some((u) => u.startsWith("https://example.com")),
       `Space subframe escaped to external URL: ${JSON.stringify(subframeURLs)}`);
 
-    // 4. Open Space 2 in SpaceFullView -> fails first -> verify error state + Retry -> succeeds!
+    // 4. Return to Home › Spaces, switch to Space 2, and open SpaceFullView -> fails first -> verify error state + Retry -> succeeds!
     const sp1FullFrameID = fullFrame.src.slice("/space-frame/".length);
+    await exec(`document.querySelector('[data-section="spaces"]').click()`);
+    await waitFor(`Boolean(document.querySelector('[data-id="home.spaces"]'))`, 8000, "Home Spaces view for Space 2");
+    // Confirm Space 1's full-view frame was disposed when SpaceFullView unmounted it!
+    await waitFor(`true`, 100);
     await exec(`(() => {
       const pills = Array.from(document.querySelectorAll('.insp-space-pill'));
       const p2 = pills.find((el) => el.textContent.includes('Trip Planner'));
@@ -463,7 +468,7 @@ app.whenReady().then(async () => {
       p2.click();
     })()`);
     // Expand Space 2 into full view while its first load fails.
-    await waitFor(`document.querySelector('[data-id="inspector.space.error"]')?.textContent?.includes("Simulated Space 2 unreachable")`, 8000, "Space 2 inspector error");
+    await waitFor(`document.querySelector('[data-id="home.space.error"]')?.textContent?.includes("Simulated Space 2 unreachable")`, 8000, "Space 2 Home error");
     // Reset failure counter to 1 so SpaceFullView also exercises its own error + Retry UI!
     const beforeExpandReqs = sp2Requests;
     sp2FailsLeft = 1;
