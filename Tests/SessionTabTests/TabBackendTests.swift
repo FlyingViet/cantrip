@@ -46,7 +46,7 @@ extension SessionTabTests {
         precondition(chat.tabMetadata.backend == nil && chat.effectiveBackendKind == .copilot && chat.modelSettingsBackend == .copilot)
         let initial = chat.modelSettingsSnapshot
         precondition(initial.backend == "Copilot" && initial.ownBackend == nil && initial.macBackend == "Copilot"
-                     && initial.backends.map(\.id) == ["Copilot", "Claude Code", "Codex", "Antigravity"], "\(initial.backends)")
+                     && initial.backends.map(\.id) == ["Copilot", "Claude Code", "Codex", "Antigravity", "ACP"], "\(initial.backends)")
 
         // Another backend's settings can be shown without saving anything.
         let preview = chat.modelSettingsSnapshot(on: .claudeCode)
@@ -136,7 +136,7 @@ extension SessionTabTests {
         }
         let current = try await request()
         precondition(current.0 == 200 && current.1["backend"] as? String == "Claude Code" && current.1["ownBackend"] as? String == "Claude Code"
-                     && current.1["macBackend"] as? String == "Copilot" && (current.1["backends"] as? [[String: Any]])?.count == 4, "\(current)")
+                     && current.1["macBackend"] as? String == "Copilot" && (current.1["backends"] as? [[String: Any]])?.count == 5, "\(current)")
         let toMac = try await request("POST", body: ["revision": current.1["revision"]!, "backend": NSNull()])
         precondition(toMac.0 == 200 && toMac.1["backend"] as? String == "Copilot" && toMac.1["ownBackend"] == nil
                      && chat.effectiveBackendKind == .copilot, "\(toMac)")

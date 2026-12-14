@@ -3,6 +3,7 @@
 # The CantripGatewayMac scheme stays here as the Debug build and unit-test host.
 PROJECT := CantripGatewayMac.xcodeproj
 SCHEME := CantripGatewayMac
+XCODEGEN := $(shell command -v xcodegen 2>/dev/null || echo /opt/homebrew/bin/xcodegen)
 # build/, or this checkout's folder on $CANTRIP_BUILD_ROOT when that disk is mounted (Scripts/build-dir.sh).
 BUILD_DIR := $(shell Scripts/build-dir.sh)
 # SwiftPM's checkouts.
@@ -12,14 +13,17 @@ XCODEBUILD := GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.bareRepository GIT_CONFIG
 	xcodebuild -project $(PROJECT) -scheme $(SCHEME) -destination 'platform=macOS' \
 	-clonedSourcePackagesDirPath "$(SPM_DIR)"
 
-.PHONY: project build test
+.PHONY: project build build-for-testing test
 
 # The shared Home code is Clients/CantripIOS (module Hermes), referenced by project.yml.
 project:
-	xcodegen generate
+	$(XCODEGEN) generate
 
 build: project
 	$(XCODEBUILD) -derivedDataPath "$(BUILD_DIR)/Debug" build
+
+build-for-testing: project
+	$(XCODEBUILD) -derivedDataPath "$(BUILD_DIR)/Debug" CODE_SIGNING_ALLOWED=NO build-for-testing
 
 test: project
 	$(XCODEBUILD) -derivedDataPath "$(BUILD_DIR)/Debug" -collect-test-diagnostics never test

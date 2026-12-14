@@ -704,14 +704,14 @@ struct SessionTabTests {
         context.exceptionHandler = { _, error in
             fatalError("Prompt JavaScript failed: \(error?.toString() ?? "")")
         }
-        let source = try String(contentsOfFile: "Sources/Cantrip/RemoteControl/RemoteWebApp.swift", encoding: .utf8)
-        let from = source.range(of: "    function promptSlice")!
-        let to = source.range(of: "    function render(session,", range: from.upperBound..<source.endIndex)!
+        let source = RemoteControlServer.webAppTemplate
+        let from = source.range(of: "function promptSlice")!
+        let to = source.range(of: "function render(session,", range: from.upperBound..<source.endIndex)!
         context.evaluateScript("""
         const elements={};
         function node(){return {textContent:"",children:[],append(...items){this.children.push(...items)},
           addEventListener(){},showModal(){},close(){}}}
-        const $=id=>elements[id]||(elements[id]=node()),document={createElement:node};
+        const $=id=>elements[id]||(elements[id]=node()),document={createElement:node,addEventListener(){}};
         \(source[from.lowerBound..<to.lowerBound])
         const longText="x".repeat(1199)+"👩🏽‍💻"+"\\n**plain text**".repeat(100000);
         const parent=node();appendPrompt(parent,longText);

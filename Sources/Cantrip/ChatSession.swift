@@ -66,6 +66,7 @@ final class ChatSession: ObservableObject {
         didSet {
             guard queuePlans != oldValue else { return }
             remoteQueueRevision = UUID()
+            RemoteControlServer.notifySessionMutated(self)
             // A plan may free a handoff to join the turn at its pause (or leave it to auto-fork).
             scheduleDeliveryAtPause()
         }

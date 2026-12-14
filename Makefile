@@ -11,7 +11,7 @@ CERT_NAME = AgentSpotlight Dev
 # Never pollute working trees or child worktrees with Python bytecode during make recipes.
 export PYTHONDONTWRITEBYTECODE := 1
 
-.PHONY: all build home-window check check-formal verify test test-check test-verify test-cli-routing test-mcp-relay test-prune prune-builds test-architectures test-tool-path test-process-runner test-iso-date test-cantrip-paths test-context test-features test-copilot-parser test-package-tracking test-recovery test-run-journal test-state-store test-acp test-message-deletion test-remote-images test-mac-context test-github-auth test-remote-routing test-message-routing test-session-tabs test-settings-manifest test-maintenance test-release-updater test-github-builds test-mcp-on-demand test-cli-routing test-consolidation test-voice-vocabulary test-backend-commands test-web-slash test-storage-upkeep test-build-caches test-simulator-pool test-browser-preview test-browser-preview-live test-rich-cards test-agent-policy test-specialist-agents test-skills test-secrets test-environments test-upcoming cert artwork icon app run clean test-memory-index
+.PHONY: all build home-window check check-formal verify test test-check test-verify test-cli-routing test-mcp-relay test-prune prune-builds test-architectures test-tool-path test-process-runner test-iso-date test-cantrip-paths test-context test-features test-copilot-parser test-package-tracking test-recovery test-run-journal test-state-store test-acp test-message-deletion test-remote-images test-mac-context test-github-auth test-remote-routing test-message-routing test-session-tabs test-settings-manifest test-maintenance test-release-updater test-github-builds test-mcp-on-demand test-cli-routing test-consolidation test-voice-vocabulary test-backend-commands test-web-slash test-storage-upkeep test-build-caches test-simulator-pool test-browser-preview test-browser-preview-live test-rich-cards test-agent-policy test-specialist-agents test-skills test-secrets test-environments test-upcoming test-gateway-mac-build test-ios-release-launch cert artwork icon app run clean test-memory-index
 
 all: app
 
@@ -366,9 +366,16 @@ test-windows-typecheck:
 test-windows:
 	@cd Clients/CantripGatewayMac/windows && node ./node_modules/typescript/bin/tsc -p tsconfig.json --noEmit && node ./node_modules/typescript/bin/tsc -p tsconfig.gateway.json && node ./node_modules/vitest/vitest.mjs run
 
+# Regenerates CantripGatewayMac.xcodeproj from project.yml + current shared sources before build-for-testing
+# so child-tab rebases never fail against a stale worktree .xcodeproj.
+test-gateway-mac-build:
+	@$(MAKE) -C Clients/CantripGatewayMac build-for-testing
+
 # Pre-push iOS/Duo Release (-O) simulator launch check reading bundle ID dynamically from project.yml.
 test-ios-release-launch:
-	@BUNDLE_ID="$$(awk '/PRODUCT_BUNDLE_IDENTIFIER:/ { print $$2; exit }' Clients/CantripIOS/project.yml)"; \
+	@XCODEGEN="$$(command -v xcodegen 2>/dev/null || echo /opt/homebrew/bin/xcodegen)"; \
+	(cd Clients/CantripIOS && "$$XCODEGEN" generate >/dev/null); \
+	BUNDLE_ID="$$(awk '/PRODUCT_BUNDLE_IDENTIFIER:/ { print $$2; exit }' Clients/CantripIOS/project.yml)"; \
 	PYTHONDONTWRITEBYTECODE=1 python3 Scripts/ios-release-launch-check.py \
 		--project Clients/CantripIOS/Hermes.xcodeproj \
 		--scheme Hermes \

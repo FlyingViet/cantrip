@@ -178,17 +178,8 @@
         "Clients/CantripGatewayMac/project.yml",
         "Clients/CantripIOS/Sources/**"
       ],
-      "executable": "xcodebuild",
-      "arguments": [
-        "-project",
-        "Clients/CantripGatewayMac/CantripGatewayMac.xcodeproj",
-        "-scheme",
-        "CantripGatewayMac",
-        "-destination",
-        "platform=macOS",
-        "build-for-testing",
-        "CODE_SIGNING_ALLOWED=NO"
-      ],
+      "executable": "make",
+      "arguments": ["test-gateway-mac-build"],
       "cwd": ".",
       "runner": "swift",
       "timeoutSeconds": 300,
