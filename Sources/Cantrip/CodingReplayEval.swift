@@ -382,7 +382,7 @@ struct CodingReplayCLIExecutor: CodingReplayExecutor {
         case .copilot:
             return try runCopilot(evalCase: evalCase, worktreeURL: worktreeURL, model: model, effort: effort, tier: tierName, options: options)
         case .codex:
-            return try runCodex(evalCase: evalCase, worktreeURL: worktreeURL, model: model, tier: tierName, options: options)
+            return try runCodex(evalCase: evalCase, worktreeURL: worktreeURL, model: model, effort: effort, tier: tierName, options: options)
         case .antigravity:
             return try runAntigravity(evalCase: evalCase, worktreeURL: worktreeURL, model: model, tier: tierName, options: options)
         case .copilotRemote:
@@ -669,25 +669,34 @@ struct CodingReplayCLIExecutor: CodingReplayExecutor {
         evalCase: CodingReplayCase,
         worktreeURL: URL,
         model: String,
+        effort: String,
         tier: String?,
         options: CodingReplayOptions
     ) throws -> CodingReplayExecutionResult {
         guard let executable = ToolLocator.shared.codex(configured: config.codexPath) else {
             throw CodingReplayError.backendUnavailable("Couldn't find the `codex` CLI.")
         }
-        var args = ["exec", "--json", "--sandbox", "workspace-write"]
-        if !model.isEmpty { args += ["-m", model] }
-        // End-of-options separator prevents manifest prompts starting with `--` from injecting flags.
-        args += ["--", evalCase.prompt]
-
         let proc = try runPreparedCLI(
             executable: executable,
-            arguments: args,
+            arguments: Self.codexArguments(prompt: evalCase.prompt, model: model, effort: effort),
             backend: .codex,
             worktreeURL: worktreeURL,
             options: options,
             timeout: evalCase.effectiveTimeout
         )
+        return Self.parseCodexStream(proc, model: model, tier: tier)
+    }
+
+    static func codexArguments(prompt: String, model: String, effort: String, pilot: Bool = false) -> [String] {
+        // --sandbox would override the pilot's stricter named profile (including its read boundary).
+        var args = ["exec", "--json"] + (pilot ? ["--strict-config", "--ephemeral", "-c", "default_permissions=\"pilot\""]
+                                                : ["--sandbox", "workspace-write"])
+        if !model.isEmpty { args += ["-m", model] }
+        if !effort.isEmpty { args += ["-c", "model_reasoning_effort=\"\(effort)\""] }
+        return args + ["--", prompt]
+    }
+
+    static func parseCodexStream(_ proc: ProcessRunner.Result, model: String, tier: String?) -> CodingReplayExecutionResult {
         var turns = 0
         var toolCalls = 0
         var inputTokens: Int?

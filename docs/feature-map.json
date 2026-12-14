@@ -988,9 +988,14 @@
         "Sources/Cantrip/ModelTiers.swift",
         "Sources/Cantrip/ModelTierSettingsView.swift",
         "Clients/CantripIOS/Sources/CantripEfficiencyView.swift",
-        ".cantrip/coding-evals.json"
+        ".cantrip/coding-evals.json",
+        "Scripts/coding-pilot/run.py",
+        "Scripts/coding-pilot/cases.py",
+        "Scripts/coding-pilot/fixtures.py",
+        "Scripts/coding-pilot/report.py",
+        "Tests/DuplexVoiceTests/CodingPilotXCTests.swift"
       ],
-      "navigation": "Run `cantrip eval run --suite coding` (opt-in isolated worktree replay), `cantrip telemetry summary --by tier|model`, toggle Smart tier routing in Settings -> Models, or open Efficiency & Evals across macOS, iOS/Duo, Web, and Windows.",
+      "navigation": "Run `cantrip eval run --suite coding` (opt-in isolated worktree replay), or see `Scripts/coding-pilot/README.md` for the separate paired Codex pilot. Run `cantrip telemetry summary --by tier|model`, toggle Smart tier routing in Settings -> Models, or open Efficiency & Evals across macOS, iOS/Duo, Web, and Windows.",
       "driver": "shell-test",
       "spec": {
         "command": ["swift", "test", "--filter", "HarnessTelemetryAndEvalXCTests"]
