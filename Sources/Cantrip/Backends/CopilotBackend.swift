@@ -449,6 +449,10 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
                        stripped.messagesStripped > 0 {
                         Log.write("copilot: stripped \(stripped.messagesStripped) superseded Home data envelope(s) (\(stripped.bytesSaved) bytes) before resuming \(target.sessionID.prefix(8))")
                     }
+                    if let compacted = try? CopilotSessionHistory.compactStaleToolOutputs(sessionID: target.sessionID),
+                       compacted.compactedOutputs > 0 {
+                        Log.write("copilot: compacted \(compacted.compactedOutputs) stale tool output(s) (\(compacted.bytesSaved) bytes) before resuming \(target.sessionID.prefix(8))")
+                    }
                     command["resumeSessionID"] = target.sessionID
                 }
                 resumeTarget = nil

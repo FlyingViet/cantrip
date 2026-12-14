@@ -45,8 +45,20 @@ enum HomeFTS5Retrieval {
         var maxHandoffsChars: Int = 400
         var messagesLimit: Int = 2
         var maxMessagesChars: Int = 450
-        /// Minimum combined BM25 + term-coverage score required on non-tiny corpora.
-        var minimumScore: Double = 0.55
+        /// Minimum combined BM25 + term-coverage score required on non-tiny corpora (`>= 6` rows).
+        var minimumScore: Double = 1.80
+        /// Minimum raw FTS5 BM25 score (`-bm25(...)`) required on non-tiny corpora so low-IDF hits
+        /// cannot pass solely on coverage padding.
+        var minimumBM25Score: Double = 1.00
+        /// Minimum raw BM25 score for single-current-term matches (scaled adaptively with `log(N)`).
+        var singleTermMinimumBM25: Double = 1.25
+        /// Stricter combined score floor when only 1 current-turn term matches on a 2-term query.
+        var singleTermMinimumScore: Double = 2.40
+        /// Minimum distinct substantive current-turn terms that must match when the current query
+        /// contains 3 or more substantive terms (blocks incidental 1-word hits across unrelated scopes).
+        var minimumMultiTermMatches: Int = 2
+        /// Minimum character length for query tokens (drops 1–2 char noise).
+        var minimumTokenLength: Int = 3
 
         static let `default` = Budget()
 
@@ -62,7 +74,12 @@ enum HomeFTS5Retrieval {
             maxHandoffsChars: 350,
             messagesLimit: 0,
             maxMessagesChars: 0,
-            minimumScore: 0.55
+            minimumScore: 1.80,
+            minimumBM25Score: 1.00,
+            singleTermMinimumBM25: 1.25,
+            singleTermMinimumScore: 2.40,
+            minimumMultiTermMatches: 2,
+            minimumTokenLength: 3
         )
     }
 
@@ -103,6 +120,78 @@ enum HomeFTS5Retrieval {
     private static let recencyHalfLifeSeconds = 7.0 * 86_400.0
     private static let coreMemoryFiles: Set<String> = ["MEMORY.md", "USER.md"]
 
+    /// English stop words plus conversational/UI/meta filler words that otherwise cause false-positive
+    /// FTS5 hits against unrelated records (e.g., old interview or bill records during hardware/UI turns).
+    static let stopWords: Set<String> = [
+        "able", "about", "above", "actually", "add", "after", "again", "against", "all", "already",
+        "also", "although", "always", "and", "another", "any", "anyone", "anything", "anywhere",
+        "are", "arent", "around", "ask", "awesome", "back", "bad", "basically", "because", "been",
+        "before", "being", "below", "best", "better", "between", "big", "bit", "both", "but",
+        "call", "can", "cannot", "cant", "case", "change", "changed", "changes", "check", "checking",
+        "close", "come", "confirm", "cool", "could", "couldnt", "create", "current", "currently",
+        "data", "day", "days", "delete", "detail", "details", "did", "didnt", "does", "doesnt",
+        "doing", "don", "done", "dont", "down", "during", "each", "either", "else", "end", "enough",
+        "even", "ever", "every", "everyone", "everything", "everywhere", "false", "far", "few",
+        "find", "fine", "first", "fix", "for", "from", "get", "getting", "give", "going", "good",
+        "got", "great", "had", "hadnt", "has", "hasnt", "have", "havent", "having", "hello", "help",
+        "her", "here", "hers", "herself", "hey", "him", "himself", "his", "hmm", "hour", "hours",
+        "how", "however", "info", "instead", "into", "isn", "isnt", "issue", "issues", "item",
+        "items", "its", "itself", "just", "keep", "kind", "know", "large", "last", "latest", "less",
+        "let", "lets", "like", "line", "lines", "list", "literally", "little", "long", "look",
+        "looking", "lot", "make", "making", "many", "may", "maybe", "might", "mine", "minute",
+        "minutes", "month", "months", "more", "most", "move", "much", "must", "myself", "name",
+        "need", "needs", "neither", "never", "new", "next", "nice", "nobody", "none", "nope", "not",
+        "note", "notes", "nothing", "now", "nowhere", "off", "often", "okay", "old", "once", "one",
+        "only", "onto", "open", "option", "options", "other", "our", "ours", "ourselves", "out",
+        "over", "own", "part", "perfect", "perhaps", "place", "plan", "please", "point", "pretty",
+        "probably", "problem", "problems", "put", "question", "quick", "quickly", "quite", "rather",
+        "read", "reading", "really", "recent", "recently", "remove", "report", "review", "right",
+        "run", "running", "said", "same", "say", "saying", "says", "see", "seem", "seems", "seen",
+        "self", "send", "set", "several", "she", "should", "shouldnt", "show", "showing", "since",
+        "small", "some", "someone", "something", "sometimes", "soon", "sort", "start", "starting",
+        "status", "still", "stop", "such", "summary", "sure", "take", "tell", "text", "than",
+        "thank", "thanks", "that", "the", "their", "theirs", "them", "themselves", "then", "there",
+        "these", "they", "thing", "things", "think", "this", "those", "though", "through", "time",
+        "times", "today", "too", "top", "toward", "towards", "true", "try", "trying", "turn", "two",
+        "type", "under", "until", "update", "updated", "updates", "updating", "use", "used", "using",
+        "verify", "very", "want", "wants", "was", "wasnt", "way", "ways", "week", "weeks", "well",
+        "were", "werent", "what", "when", "where", "whether", "which", "while", "who", "whom",
+        "whose", "why", "will", "with", "within", "without", "won", "wont", "word", "words", "work",
+        "working", "works", "would", "wouldnt", "write", "writing", "yeah", "year", "years", "yep",
+        "yes", "yet", "you", "your", "yours", "yourself", "zero",
+    ]
+
+    /// Extracts filtered query terms from `query` (weight 1.0) and optionally `previous` (weight 0.5),
+    /// removing stop words, short tokens (`< minimumTokenLength`), and pure numeric tokens.
+    /// Returns `[]` whenever the current message carries no substantive query terms so low-information
+    /// or conversational turns never pull stale hits from `previous` alone.
+    static func filteredTerms(
+        query: String,
+        previous: ConversationTurn? = nil,
+        minimumTokenLength: Int = Budget.default.minimumTokenLength
+    ) -> [MemoryQuery.Term] {
+        let rawTerms = MemoryQuery(message: query, previous: previous).terms
+        guard !rawTerms.isEmpty else { return [] }
+        let minLen = max(2, minimumTokenLength)
+        var filtered: [MemoryQuery.Term] = []
+        var seen = Set<String>()
+        var currentCount = 0
+        for term in rawTerms {
+            let cleaned = term.word
+                .lowercased()
+                .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                .joined()
+            guard cleaned.count >= minLen,
+                  !cleaned.allSatisfy(\.isNumber),
+                  !stopWords.contains(cleaned),
+                  seen.insert(cleaned).inserted else { continue }
+            if term.weight >= 1.0 { currentCount += 1 }
+            filtered.append(MemoryQuery.Term(word: cleaned, weight: term.weight))
+        }
+        guard currentCount > 0 else { return [] }
+        return filtered
+    }
+
     /// Runs incremental plain-file memory sync (when `memoryVault` is provided) followed by
     /// BM25 top-K FTS5 retrieval across `scopes`, strictly clamped to `budget`.
     static func retrieve(
@@ -117,8 +206,14 @@ enum HomeFTS5Retrieval {
         now: Date = Date()
     ) -> Result {
         let started = CFAbsoluteTimeGetCurrent()
-        let terms = MemoryQuery(message: query, previous: previous).terms
-        guard !terms.isEmpty, budget.maxTotalChars > suffixHeader.count + suffixFooter.count + 20 else {
+        let terms = filteredTerms(
+            query: query,
+            previous: previous,
+            minimumTokenLength: budget.minimumTokenLength
+        )
+        let currentTermCount = terms.filter { $0.weight >= 1.0 }.count
+        guard !terms.isEmpty, currentTermCount > 0,
+              budget.maxTotalChars > suffixHeader.count + suffixFooter.count + 20 else {
             return .empty
         }
 
@@ -127,7 +222,7 @@ enum HomeFTS5Retrieval {
             refreshResult = (try? store.refreshMemoryIndex(vault: memoryVault)) ?? .init()
         }
 
-        guard let matchExpr = orMatchExpression(for: terms) else {
+        guard let matchExpr = orMatchExpression(for: terms, minimumTokenLength: budget.minimumTokenLength) else {
             return .empty
         }
 
@@ -143,29 +238,33 @@ enum HomeFTS5Retrieval {
         if scopes.contains(.memory), budget.memoryLimit > 0, budget.maxMemoryChars > 0 {
             memoryCandidates = queryMemoryFTS(
                 store: store, matchExpr: matchExpr, terms: terms,
-                limit: budget.memoryLimit, minimumScore: budget.minimumScore, nowTs: nowTs
+                currentTermCount: currentTermCount,
+                limit: budget.memoryLimit, budget: budget, nowTs: nowTs
             )
         }
         if scopes.contains(.records), budget.recordsLimit > 0, budget.maxRecordsChars > 0 {
             recordCandidates = queryRecordsFTS(
                 store: store, matchExpr: matchExpr, terms: terms,
+                currentTermCount: currentTermCount,
                 excludedTaskIDs: alreadyIncludedTaskIDs,
-                limit: budget.recordsLimit, minimumScore: budget.minimumScore, nowTs: nowTs
+                limit: budget.recordsLimit, budget: budget, nowTs: nowTs
             )
         }
         if scopes.contains(.handoffs), budget.handoffsLimit > 0, budget.maxHandoffsChars > 0 {
             _ = try? store.syncHandoffsFTSIfNeeded(requireMaskingReady: true)
             handoffCandidates = queryHandoffsFTS(
                 store: store, matchExpr: matchExpr, terms: terms,
+                currentTermCount: currentTermCount,
                 blockedSessions: blockedSessions,
-                limit: budget.handoffsLimit, minimumScore: budget.minimumScore, nowTs: nowTs
+                limit: budget.handoffsLimit, budget: budget, nowTs: nowTs
             )
         }
         if scopes.contains(.messages), budget.messagesLimit > 0, budget.maxMessagesChars > 0 {
             messageCandidates = queryMessagesFTS(
                 store: store, matchExpr: matchExpr, terms: terms,
+                currentTermCount: currentTermCount,
                 blockedSessions: blockedSessions,
-                limit: budget.messagesLimit, minimumScore: budget.minimumScore, nowTs: nowTs
+                limit: budget.messagesLimit, budget: budget, nowTs: nowTs
             )
         }
 
@@ -274,17 +373,16 @@ enum HomeFTS5Retrieval {
         store: StateStore,
         matchExpr: String,
         terms: [MemoryQuery.Term],
+        currentTermCount: Int,
         limit: Int,
-        minimumScore: Double,
+        budget: Budget,
         nowTs: Double
     ) -> [Snippet] {
         let corpus = rowCount(store: store, table: "memory_fts")
         guard corpus > 0 else { return [] }
-        let enforceFloor = corpus >= minimumCorpusForFloor
         var bestByPath: [String: Snippet] = [:]
         let candidateLimit = max(limit * 6, 20)
 
-        let hasCurrentTerms = terms.contains { $0.weight >= 1.0 }
         try? store.database.query(
             """
             SELECT path, heading, body, stamp, kind,
@@ -303,12 +401,11 @@ enum HomeFTS5Retrieval {
             let body = StateDatabase.columnText(row, 2)
             let stamp = sqlite3_column_double(row, 3)
             let kindRaw = Int32(StateDatabase.columnInt64(row, 4))
-            let bm25Raw = max(0.01, -sqlite3_column_double(row, 5))
+            let bm25Raw = max(0.0, -sqlite3_column_double(row, 5))
 
             let combinedLower = (heading + "\n" + body).lowercased()
             let cov = termCoverage(in: combinedLower, terms: terms)
-            guard cov.distinct > 0, (!hasCurrentTerms || cov.current > 0) else { return }
-            if enforceFloor && terms.count >= 4 && cov.distinct < 2 { return }
+            guard cov.distinct > 0 else { return }
 
             let kindWeight: Double
             switch MemorySearchIndex.Kind(rawValue: kindRaw) ?? .note {
@@ -318,8 +415,15 @@ enum HomeFTS5Retrieval {
                 let age = max(0, nowTs - stamp)
                 kindWeight = 1.0 + MemorySearchIndex.sessionBoost * exp(-age / recencyHalfLifeSeconds)
             }
-            let score = (bm25Raw + cov.weightedScore * 0.45) * kindWeight * cov.agreementMultiplier
-            if enforceFloor && score < minimumScore { return }
+            let score = (max(0.01, bm25Raw) + cov.weightedScore * 0.45) * kindWeight * cov.agreementMultiplier
+            guard passesRelevanceGate(
+                bm25Raw: bm25Raw,
+                combinedScore: score,
+                coverage: cov,
+                currentTermCount: currentTermCount,
+                corpus: corpus,
+                budget: budget
+            ) else { return }
 
             let label = heading.isEmpty ? path : "\(path) · \(heading)"
             let cleanText = compactText(SecretRedaction.redact(body))
@@ -345,19 +449,18 @@ enum HomeFTS5Retrieval {
         store: StateStore,
         matchExpr: String,
         terms: [MemoryQuery.Term],
+        currentTermCount: Int,
         excludedTaskIDs: Set<UUID>,
         limit: Int,
-        minimumScore: Double,
+        budget: Budget,
         nowTs: Double
     ) -> [Snippet] {
         let corpus = rowCount(store: store, table: "workspace_records_fts")
         guard corpus > 0 else { return [] }
-        let enforceFloor = corpus >= minimumCorpusForFloor
         var hits: [Snippet] = []
         var seenRecordIDs = Set<String>()
         let candidateLimit = max(limit * 6, 20)
 
-        let hasCurrentTerms = terms.contains { $0.weight >= 1.0 }
         try? store.database.query(
             """
             SELECT f.task_id, f.record_id, f.task_title, f.title, f.body, f.updated_at,
@@ -378,17 +481,23 @@ enum HomeFTS5Retrieval {
             let recTitle = StateDatabase.columnText(row, 3)
             let body = StateDatabase.columnText(row, 4)
             let updatedAt = sqlite3_column_double(row, 5)
-            let bm25Raw = max(0.01, -sqlite3_column_double(row, 6))
+            let bm25Raw = max(0.0, -sqlite3_column_double(row, 6))
 
             let combinedLower = (taskTitle + "\n" + recTitle + "\n" + body).lowercased()
             let cov = termCoverage(in: combinedLower, terms: terms)
-            guard cov.distinct > 0, (!hasCurrentTerms || cov.current > 0) else { return }
-            if enforceFloor && terms.count >= 4 && cov.distinct < 2 { return }
+            guard cov.distinct > 0 else { return }
 
             let age = max(0, nowTs - updatedAt)
             let recency = 1.0 + 0.25 * exp(-age / recencyHalfLifeSeconds)
-            let score = (bm25Raw + cov.weightedScore * 0.45) * 1.15 * recency * cov.agreementMultiplier
-            if enforceFloor && score < minimumScore { return }
+            let score = (max(0.01, bm25Raw) + cov.weightedScore * 0.45) * 1.15 * recency * cov.agreementMultiplier
+            guard passesRelevanceGate(
+                bm25Raw: bm25Raw,
+                combinedScore: score,
+                coverage: cov,
+                currentTermCount: currentTermCount,
+                corpus: corpus,
+                budget: budget
+            ) else { return }
 
             let label = recTitle.isEmpty ? taskTitle : "\(taskTitle) · \(recTitle)"
             let cleanText = compactText(SecretRedaction.redact(body))
@@ -412,19 +521,18 @@ enum HomeFTS5Retrieval {
         store: StateStore,
         matchExpr: String,
         terms: [MemoryQuery.Term],
+        currentTermCount: Int,
         blockedSessions: Set<UUID>,
         limit: Int,
-        minimumScore: Double,
+        budget: Budget,
         nowTs: Double
     ) -> [Snippet] {
         let corpus = rowCount(store: store, table: "handoffs_fts")
         guard corpus > 0 else { return [] }
-        let enforceFloor = corpus >= minimumCorpusForFloor
         var hits: [Snippet] = []
         var seenIDs = Set<String>()
         let candidateLimit = max(limit * 6, 16)
 
-        let hasCurrentTerms = terms.contains { $0.weight >= 1.0 }
         try? store.database.query(
             """
             SELECT handoff_id, target_id, child_id, status, source_kind, summary, created_at,
@@ -449,16 +557,22 @@ enum HomeFTS5Retrieval {
             let sourceKind = StateDatabase.columnText(row, 4)
             let summary = StateDatabase.columnText(row, 5)
             let createdAt = sqlite3_column_double(row, 6)
-            let bm25Raw = max(0.01, -sqlite3_column_double(row, 7))
+            let bm25Raw = max(0.0, -sqlite3_column_double(row, 7))
 
             let cov = termCoverage(in: summary.lowercased(), terms: terms)
-            guard cov.distinct > 0, (!hasCurrentTerms || cov.current > 0) else { return }
-            if enforceFloor && terms.count >= 4 && cov.distinct < 2 { return }
+            guard cov.distinct > 0 else { return }
 
             let age = max(0, nowTs - createdAt)
             let recency = 1.0 + 0.45 * exp(-age / recencyHalfLifeSeconds)
-            let score = (bm25Raw + cov.weightedScore * 0.40) * recency * cov.agreementMultiplier
-            if enforceFloor && score < minimumScore { return }
+            let score = (max(0.01, bm25Raw) + cov.weightedScore * 0.40) * recency * cov.agreementMultiplier
+            guard passesRelevanceGate(
+                bm25Raw: bm25Raw,
+                combinedScore: score,
+                coverage: cov,
+                currentTermCount: currentTermCount,
+                corpus: corpus,
+                budget: budget
+            ) else { return }
 
             let cleanText = compactText(SecretRedaction.redact(summary))
             guard !cleanText.isEmpty else { return }
@@ -482,19 +596,18 @@ enum HomeFTS5Retrieval {
         store: StateStore,
         matchExpr: String,
         terms: [MemoryQuery.Term],
+        currentTermCount: Int,
         blockedSessions: Set<UUID>,
         limit: Int,
-        minimumScore: Double,
+        budget: Budget,
         nowTs: Double
     ) -> [Snippet] {
         let corpus = rowCount(store: store, table: "messages_fts")
         guard corpus > 0 else { return [] }
-        let enforceFloor = corpus >= minimumCorpusForFloor
         var hits: [Snippet] = []
         var seenSessions = Set<String>()
         let candidateLimit = max(limit * 8, 24)
 
-        let hasCurrentTerms = terms.contains { $0.weight >= 1.0 }
         try? store.database.query(
             """
             SELECT m.session_id, m.message_id, m.role, m.author, m.body, m.created_at,
@@ -520,16 +633,22 @@ enum HomeFTS5Retrieval {
             let body = StateDatabase.columnText(row, 4)
             let createdAt = sqlite3_column_double(row, 5)
             let tabTitle = StateDatabase.columnText(row, 6)
-            let bm25Raw = max(0.01, -sqlite3_column_double(row, 7))
+            let bm25Raw = max(0.0, -sqlite3_column_double(row, 7))
 
             let cov = termCoverage(in: body.lowercased(), terms: terms)
-            guard cov.distinct > 0, (!hasCurrentTerms || cov.current > 0) else { return }
-            if enforceFloor && terms.count >= 4 && cov.distinct < 2 { return }
+            guard cov.distinct > 0 else { return }
 
             let age = max(0, nowTs - createdAt)
             let recency = 1.0 + 0.35 * exp(-age / recencyHalfLifeSeconds)
-            let score = (bm25Raw + cov.weightedScore * 0.40) * recency * cov.agreementMultiplier
-            if enforceFloor && score < minimumScore { return }
+            let score = (max(0.01, bm25Raw) + cov.weightedScore * 0.40) * recency * cov.agreementMultiplier
+            guard passesRelevanceGate(
+                bm25Raw: bm25Raw,
+                combinedScore: score,
+                coverage: cov,
+                currentTermCount: currentTermCount,
+                corpus: corpus,
+                budget: budget
+            ) else { return }
 
             let cleanText = compactText(SecretRedaction.redact(body))
             guard !cleanText.isEmpty else { return }
@@ -562,7 +681,11 @@ enum HomeFTS5Retrieval {
 
     /// Builds a sanitized FTS5 `OR` expression over weighted `MemoryQuery` terms so conversational
     /// multi-word prompts still match relevant records/notes ranked by BM25.
-    static func orMatchExpression(for terms: [MemoryQuery.Term]) -> String? {
+    static func orMatchExpression(
+        for terms: [MemoryQuery.Term],
+        minimumTokenLength: Int = Budget.default.minimumTokenLength
+    ) -> String? {
+        let minLen = max(2, minimumTokenLength)
         var tokens: [String] = []
         var seen = Set<String>()
         for term in terms {
@@ -570,7 +693,10 @@ enum HomeFTS5Retrieval {
                 .lowercased()
                 .components(separatedBy: CharacterSet.alphanumerics.inverted)
                 .joined()
-            guard cleaned.count >= 2, seen.insert(cleaned).inserted else { continue }
+            guard cleaned.count >= minLen,
+                  !cleaned.allSatisfy(\.isNumber),
+                  !stopWords.contains(cleaned),
+                  seen.insert(cleaned).inserted else { continue }
             tokens.append("\"\(cleaned)\"")
             if tokens.count >= 16 { break }
         }
@@ -585,11 +711,62 @@ enum HomeFTS5Retrieval {
         let agreementMultiplier: Double
     }
 
+    /// Enforces minimum BM25 relevance, combined score, and current-turn term match thresholds
+    /// consistently across all FTS5 scopes.
+    private static func passesRelevanceGate(
+        bm25Raw: Double,
+        combinedScore: Double,
+        coverage: Coverage,
+        currentTermCount: Int,
+        corpus: Int64,
+        budget: Budget
+    ) -> Bool {
+        guard coverage.current > 0 else { return false }
+        guard corpus >= minimumCorpusForFloor else {
+            // Tiny corpora (<6 rows) have near-zero SQLite IDF, so raw BM25 floors cannot apply;
+            // still block weak single-word coincidences on 4+ term queries.
+            if currentTermCount >= 4 && coverage.current < budget.minimumMultiTermMatches && bm25Raw < budget.minimumBM25Score {
+                return false
+            }
+            return true
+        }
+        if currentTermCount >= 3 && coverage.current < budget.minimumMultiTermMatches {
+            return false
+        }
+        guard bm25Raw >= budget.minimumBM25Score else { return false }
+        guard combinedScore >= budget.minimumScore else { return false }
+        if coverage.current == 1 {
+            let adaptiveBM25 = max(budget.singleTermMinimumBM25, log(Double(max(corpus, 2))) * 0.55)
+            guard bm25Raw >= adaptiveBM25 else { return false }
+            if currentTermCount >= 2 {
+                guard combinedScore >= budget.singleTermMinimumScore else { return false }
+            }
+        }
+        return true
+    }
+
+    /// Safe morphological token matcher: exact equality, simple English inflection (`s`, `es`, `d`,
+    /// `ed`, `ing`, `er`), or bounded shared prefix (`>= 5` chars, length delta `<= 3`) — avoiding
+    /// short-prefix false positives such as `"back"` matching `"background"`.
+    static func tokensMatch(queryWord: String, candidateWord: String) -> Bool {
+        if queryWord == candidateWord { return true }
+        guard queryWord.count >= 4, candidateWord.count >= 4 else { return false }
+        guard abs(queryWord.count - candidateWord.count) <= 3 else { return false }
+        for suffix in ["s", "es", "d", "ed", "ing", "er"] {
+            if queryWord + suffix == candidateWord || candidateWord + suffix == queryWord {
+                return true
+            }
+        }
+        guard queryWord.count >= 6, candidateWord.count >= 6 else { return false }
+        let stemLen = max(5, min(queryWord.count, candidateWord.count) - 2)
+        return queryWord.prefix(stemLen) == candidateWord.prefix(stemLen)
+    }
+
     private static func termCoverage(in lowercased: String, terms: [MemoryQuery.Term]) -> Coverage {
         let words = Set(
             lowercased
                 .components(separatedBy: CharacterSet.alphanumerics.inverted)
-                .filter { $0.count >= 2 }
+                .filter { $0.count >= 3 }
         )
         var distinct = 0
         var current = 0
@@ -597,17 +774,7 @@ enum HomeFTS5Retrieval {
         var matchedWeights = Set<Int>()
         for term in terms where !term.word.isEmpty {
             let word = term.word.lowercased()
-            let matched: Bool
-            if words.contains(word) {
-                matched = true
-            } else if word.count >= 5 {
-                let stem = String(word.prefix(max(4, word.count - 2)))
-                matched = words.contains { w in
-                    w.count >= 4 && (w.hasPrefix(stem) || word.hasPrefix(w))
-                }
-            } else {
-                matched = false
-            }
+            let matched = words.contains(word) || words.contains { tokensMatch(queryWord: word, candidateWord: $0) }
             if matched {
                 distinct += 1
                 if term.weight >= 1.0 { current += 1 }

@@ -28,10 +28,15 @@ extension ChatSession {
     func applyRoleMCPScope() {
         guard cantripHomeTask == nil, !isCantripHomeBackground, !isLocalPrivate else { return }
         let role = HomeMCPScope.role(forTabID: id, isSpecialistAgent: isSpecialistAgent)
-        var excluded = HomeMCPScope.excludedServers(for: role, snapshot: MCPServerHub.shared.snapshot)
+        let snapshot = MCPServerHub.shared.snapshot
+        var excluded = HomeMCPScope.excludedServers(for: role, snapshot: snapshot)
         // Always keep cantrip-lsp strictly off in Home, Familiar, Specialist Agents, Private, Muse, and Watch Voice.
         if role != .projectTabs || !isCodingProjectTab {
             excluded.insert(LSPBridge.serverName)
+        }
+        // Keep the lightweight on-demand Home proxy strictly scoped to attended Home/Familiar chat.
+        if role != .homeChat || HomeMCPScope.onDemandServers(for: .homeChat, snapshot: snapshot).isEmpty {
+            excluded.insert(HomeLazyMCP.serverName)
         }
         // Clear any prior turn's temporary privacy exclusions before setting the base role scope.
         applyPrivacyCloudRestriction(nil)
@@ -65,6 +70,7 @@ extension ChatSession {
             )
             var excluded = roleExcluded
             excluded.insert(LSPBridge.serverName)
+            excluded.insert(HomeLazyMCP.serverName)
             if !compiled.allowedMCPServers.isEmpty {
                 let configured = CantripHomeTaskTools.configuredServers()
                 excluded.formUnion(configured.filter {
@@ -160,8 +166,10 @@ extension ChatSession {
             servers = configured.filter { !CantripHomeTaskTools.disabledServers(configured: configured).contains($0) }
         } else {
             let role = HomeMCPScope.role(forTabID: id, isSpecialistAgent: isSpecialistAgent)
-            let roleExcluded = HomeMCPScope.excludedServers(for: role, configured: configured, snapshot: MCPServerHub.shared.snapshot)
-            servers = configured.filter { !roleExcluded.contains($0) }
+            let snapshot = MCPServerHub.shared.snapshot
+            let roleExcluded = HomeMCPScope.excludedServers(for: role, configured: configured, snapshot: snapshot)
+            let onDemand = HomeMCPScope.onDemandServers(for: role, configured: configured, snapshot: snapshot)
+            servers = configured.filter { !roleExcluded.contains($0) || onDemand.contains($0) }
         }
         return PrivacyGateRequest(
             kind: kind, taskID: taskID,

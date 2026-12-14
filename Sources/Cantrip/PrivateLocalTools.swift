@@ -215,7 +215,7 @@ final class PrivateLocalTools: @unchecked Sendable {
     static let shared = PrivateLocalTools()
 
     /// Servers never offered: passwords, browser control, files and forms, builds, runtime capture.
-    static let blockedServers: Set<String> = ["bitwarden", "agent_chrome", "forms", "xcode", "rea", "cantrip-lsp"]
+    static let blockedServers: Set<String> = ["bitwarden", "agent_chrome", "forms", "xcode", "rea", "cantrip-lsp", "cantrip_home_mcp"]
     static let blockedWords = ["password", "keychain", "vault", "1password", "chrome", "browser", "playwright",
                                "puppeteer", "shell", "terminal", "filesystem", "computer"]
     /// A tool whose name has one of these words can change something, run something or cost

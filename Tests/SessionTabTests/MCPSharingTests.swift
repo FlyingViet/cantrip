@@ -395,9 +395,9 @@ extension SessionTabTests {
         let reservedCopilot = MCPBackendConfig.copilot(reserved, relay: relay)["mcpServers"] as? [String: Any] ?? [:]
         let reservedClaude = MCPBackendConfig.claude(reserved, relay: relay)["mcpServers"] as? [String: Any] ?? [:]
         let reservedAgy = MCPBackendConfig.antigravity(existing: nil, snapshot: reserved, managed: [], relay: relay)
-        precondition(reservedCopilot.keys.sorted() == ["agent_chrome", "browser_mcp", "cantrip-lsp"]
-                     && reservedClaude.keys.sorted() == ["agent_chrome", "browser_mcp", "cantrip-lsp"]
-                     && reservedAgy.managed == ["agent_chrome", "browser_mcp", "cantrip-lsp"], "A reserved server name is renamed for every backend")
+        precondition(reservedCopilot.keys.sorted() == ["agent_chrome", "browser_mcp", "cantrip-lsp", "cantrip_home_mcp"]
+                     && reservedClaude.keys.sorted() == ["agent_chrome", "browser_mcp", "cantrip-lsp", "cantrip_home_mcp"]
+                     && reservedAgy.managed == ["agent_chrome", "browser_mcp", "cantrip-lsp", "cantrip_home_mcp"], "A reserved server name is renamed for every backend")
         let reservedCodex = MCPBackendConfig.codexArgs(reserved, relay: relay)
         precondition(reservedCodex.contains("mcp_servers.browser_mcp.command=\"/usr/bin/true\"")
                      && !reservedCodex.contains { $0.hasPrefix("mcp_servers.browser.") }, "Codex never gets a reserved server name")

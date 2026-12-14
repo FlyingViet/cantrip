@@ -308,7 +308,7 @@ enum MCPRegistry {
     /// without credentials in its config wins; the other's credentials are still kept (for
     /// `cantrip mcp restore`).
     static func importConfigs(copilot: [String: Any]?, claude: [String: Any]?) -> Imported {
-        let builtInVirtualNames: Set<String> = [CodeMode.serverName, LSPBridge.serverName]
+        let builtInVirtualNames: Set<String> = [CodeMode.serverName, LSPBridge.serverName, HomeLazyMCP.serverName]
         func servers(_ object: [String: Any]?) -> [String: [String: Any]] {
             let raw = (object?["mcpServers"] ?? object?["servers"]) as? [String: [String: Any]] ?? [:]
             return raw.filter { !builtInVirtualNames.contains($0.key) }

@@ -187,6 +187,14 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
         }
         if shadow?.run.config.recordsTool == true { tools.append(CantripHomeShadowRun.recordsToolSchema) }
         if shadow?.run.config.memoryTools == true { tools += CantripHomeShadowRun.memoryToolSchemas }
+        let pruned = ToolOutputPruner.pruneOpenAIMessages(
+            &history,
+            keepRecentTurns: ToolOutputPruner.activeTurnWindow,
+            thresholdBytes: ToolOutputPruner.staleByteThreshold
+        )
+        if pruned.compactedCount > 0 {
+            Log.write("local run: compacted \(pruned.compactedCount) stale tool output(s) (saved \(pruned.bytesSaved) bytes)")
+        }
         if let budget = contextBudgetTokens {
             let fixed = HomeLocalProfile.estimate(system)
                 + HomeLocalProfile.estimate(String(decoding: (try? JSONSerialization.data(withJSONObject: tools)) ?? Data(), as: UTF8.self))
@@ -450,9 +458,11 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
                         success = false
                     }
                 }
+                let maxBytes = self.shadow?.run.config.resultCharacters ?? 4_000
+                let guarded = ToolOutputPruner.guardrailActiveOutput(output, toolName: call.name, maxBytes: maxBytes)
                 self.history.append(["role": "tool",
                                      "tool_call_id": call.id,
-                                     "content": String(output.prefix(self.shadow?.run.config.resultCharacters ?? 4000))])
+                                     "content": guarded.text])
                 self.onEvent?(.activity(ToolActivityFactory.complete(
                     activity, id: activity.id, success: success, output: output)))
             }

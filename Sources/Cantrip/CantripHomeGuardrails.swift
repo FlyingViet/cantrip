@@ -46,7 +46,7 @@ enum DuplexVoiceToolPolicy {
     /// Heavy / dev / browser / secret / admin MCP servers disabled in voice sessions to keep
     /// prompt tokens small and prevent unapproved mutations or secret exposure.
     static let defaultDisabledMCPServers: Set<String> = [
-        "agent_chrome", "bitwarden", "cantrip_code", "cantrip-lsp", "forms", "mobbin", "n8n",
+        "agent_chrome", "bitwarden", "cantrip_code", "cantrip_home_mcp", "cantrip-lsp", "forms", "mobbin", "n8n",
         "rea", "revenuecat", "sentry", "supabase", "xcode",
     ]
 

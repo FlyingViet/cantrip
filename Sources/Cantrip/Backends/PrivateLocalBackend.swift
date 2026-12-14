@@ -180,6 +180,15 @@ final class PrivateLocalClient: NSObject, URLSessionTaskDelegate {
             if steps == PrivateLocalTools.maxSteps {
                 history.append(["role": "user", "content": "(Tool step limit reached. Answer now with what you found, and say what you couldn't check.)"])
             }
+            let pruned = ToolOutputPruner.pruneOpenAIMessages(
+                &history,
+                keepRecentTurns: ToolOutputPruner.activeTurnWindow,
+                thresholdBytes: ToolOutputPruner.staleByteThreshold,
+                persistSpill: false
+            )
+            if pruned.compactedCount > 0 {
+                Log.write("private local: compacted \(pruned.compactedCount) stale tool output(s) (saved \(pruned.bytesSaved) bytes)")
+            }
             let fixed = HomeLocalProfile.estimate(system)
                 + HomeLocalProfile.estimate(String(decoding: (try? JSONSerialization.data(withJSONObject: offered)) ?? Data(), as: UTF8.self))
             let budget = configuration.contextWindow - HomeLocalProfile.outputReserveTokens - fixed

@@ -35,6 +35,7 @@ final class MCPHost {
             server: { name in
                 if name == CodeMode.serverName { return CodeMode.isEnabled ? CodeMode.virtualServer : nil }
                 if name == LSPBridge.serverName { return LSPBridge.isEnabled ? LSPBridge.virtualServer : nil }
+                if name == HomeLazyMCP.serverName { return HomeLazyMCP.isEnabled ? HomeLazyMCP.virtualServer : nil }
                 return MCPRegistry.load()?.servers.first { $0.name == name }
             },
             refusal: { hello, server in
@@ -60,6 +61,9 @@ final class MCPHost {
                 }
                 if hello.server == LSPBridge.serverName {
                     return LSPMCPUpstream(hello: hello, deliver: deliver)
+                }
+                if hello.server == HomeLazyMCP.serverName {
+                    return HomeLazyMCPUpstream(hello: hello, deliver: deliver)
                 }
                 return nil
             })
@@ -103,13 +107,16 @@ final class MCPHost {
             if server.name == LSPBridge.serverName {
                 return "\(server.name) is only available to coding Project Tabs."
             }
+            if server.name == HomeLazyMCP.serverName {
+                return "\(server.name) is only available to attended Cantrip Home and Familiar chats."
+            }
             guard hello.hostCapability == viewsCapabilityToken else {
                 return "\(server.name) requires an authenticated Cantrip host view context."
             }
             return nil
         }
         guard let tab = hello.tab, let tabUUID = UUID(uuidString: tab) else {
-            if server.name != CodeMode.serverName && !server.disabledRoles.isEmpty {
+            if server.name == HomeLazyMCP.serverName || (server.name != CodeMode.serverName && !server.disabledRoles.isEmpty) {
                 return "\(server.name) requires a valid session tab for role-scoped MCP access."
             }
             return nil
@@ -124,6 +131,9 @@ final class MCPHost {
         }
         if !taskRunTabs.contains(tab.uppercased()), server.name != CodeMode.serverName {
             let role = HomeMCPScope.role(forTabID: tabUUID)
+            if server.name == HomeLazyMCP.serverName && role != .homeChat {
+                return "\(server.name) is only available to attended Cantrip Home and Familiar chats."
+            }
             if !server.isEnabled(for: role) {
                 return "\(server.name) is switched off for \(role.displayName) in Cantrip's MCP Servers settings."
             }

@@ -40,6 +40,17 @@ enum MCPRole: String, Codable, CaseIterable, Identifiable {
 /// Home Spaces and Views invoke their declared read-only MCP tools directly on the host with
 /// backend `"Cantrip views"`, so role scoping for attended chat never breaks Space/View data sources.
 enum HomeMCPScope {
+    /// Per-role loading mode for an MCP server.
+    enum Access: String, Codable, Equatable, Sendable {
+        /// Loaded directly into the session's MCP tool catalog on every turn.
+        case direct
+        /// Kept out of the session's default direct every-turn tool catalog and invoked
+        /// seamlessly on demand through the lightweight `cantrip_home_mcp` proxy.
+        case onDemand
+        /// Disabled for this role (neither loaded directly nor reachable via on-demand proxy).
+        case disabled
+    }
+
     /// Heavy coding/RE/workflow MCP servers excluded from attended Home chat by default unless the
     /// user explicitly turns them on for Home in Settings.
     static let defaultHomeExcludedServers: Set<String> = [
@@ -54,6 +65,16 @@ enum HomeMCPScope {
         "cantrip-lsp",
     ]
 
+    /// Heavy infrequent MCP servers kept out of Home's default direct every-turn schema payload
+    /// and served seamlessly on demand via `cantrip_home_mcp` (unless explicitly overridden in
+    /// Settings). Specialist Agents, Project Tabs, and Home Views/Spaces keep direct access.
+    static let defaultHomeOnDemandServers: Set<String> = [
+        "notion",
+        "agent_chrome",
+        "bitwarden",
+        "forms",
+    ]
+
     static func overrideDefaultsKey(for role: MCPRole) -> String {
         "mcpRoleOverrides.\(role.rawValue)"
     }
@@ -62,25 +83,42 @@ enum HomeMCPScope {
         name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
-    /// Built-in default enablement before user overrides.
-    static func defaultEnabled(serverName: String, for role: MCPRole) -> Bool {
+    /// Built-in default access mode before user overrides.
+    static func defaultAccess(serverName: String, for role: MCPRole) -> Access {
         let key = normalize(serverName)
         switch role {
         case .homeChat:
-            return !defaultHomeExcludedServers.contains(key)
+            if key == HomeLazyMCP.serverName {
+                return HomeLazyMCP.isEnabled ? .direct : .disabled
+            }
+            if defaultHomeExcludedServers.contains(key) { return .disabled }
+            if HomeLazyMCP.isEnabled && defaultHomeOnDemandServers.contains(key) { return .onDemand }
+            return .direct
         case .specialistAgents:
-            return key != LSPBridge.serverName
+            if key == LSPBridge.serverName || key == HomeLazyMCP.serverName { return .disabled }
+            return .direct
         case .projectTabs:
-            return true
+            if key == HomeLazyMCP.serverName { return .disabled }
+            return .direct
         }
     }
 
-    /// Effective enablement for a server entry in `MCPRegistry.Snapshot`.
-    static func isEnabled(server: MCPServer, for role: MCPRole) -> Bool {
+    /// Built-in default enablement before user overrides (true for both `.direct` and `.onDemand`).
+    static func defaultEnabled(serverName: String, for role: MCPRole) -> Bool {
+        defaultAccess(serverName: serverName, for: role) != .disabled
+    }
+
+    /// Effective access mode for a server entry in `MCPRegistry.Snapshot`.
+    static func access(server: MCPServer, for role: MCPRole) -> Access {
         if let explicit = server.roleOverrides[role.rawValue] {
-            return explicit
+            return explicit ? .direct : .disabled
         }
-        return defaultEnabled(serverName: server.name, for: role)
+        return defaultAccess(serverName: server.name, for: role)
+    }
+
+    /// Effective enablement for a server entry in `MCPRegistry.Snapshot` (true for `.direct` and `.onDemand`).
+    static func isEnabled(server: MCPServer, for role: MCPRole) -> Bool {
+        access(server: server, for: role) != .disabled
     }
 
     /// Effective disabled roles for a server entry (for Remote API & Settings UI).
@@ -88,23 +126,33 @@ enum HomeMCPScope {
         MCPRole.allCases.filter { !isEnabled(server: server, for: $0) }.map(\.rawValue)
     }
 
-    /// Effective enablement by server name, consulting the shared registry first, then `UserDefaults`
+    /// Effective access mode by server name, consulting the shared registry first, then `UserDefaults`
     /// fallback overrides (for setups not yet migrated to `MCPRegistry`), then built-in defaults.
+    static func access(
+        serverName: String,
+        for role: MCPRole,
+        snapshot: MCPRegistry.Snapshot? = MCPRegistry.load(),
+        defaults: UserDefaults = .standard
+    ) -> Access {
+        let key = normalize(serverName)
+        if let server = snapshot?.servers.first(where: { normalize($0.name) == key }) {
+            return access(server: server, for: role)
+        }
+        if let overrides = defaults.dictionary(forKey: overrideDefaultsKey(for: role)) as? [String: Bool],
+           let explicit = overrides[key] ?? overrides[serverName] {
+            return explicit ? .direct : .disabled
+        }
+        return defaultAccess(serverName: serverName, for: role)
+    }
+
+    /// Effective enablement by server name (true for both `.direct` and `.onDemand`).
     static func isEnabled(
         serverName: String,
         for role: MCPRole,
         snapshot: MCPRegistry.Snapshot? = MCPRegistry.load(),
         defaults: UserDefaults = .standard
     ) -> Bool {
-        let key = normalize(serverName)
-        if let server = snapshot?.servers.first(where: { normalize($0.name) == key }) {
-            return isEnabled(server: server, for: role)
-        }
-        if let overrides = defaults.dictionary(forKey: overrideDefaultsKey(for: role)) as? [String: Bool],
-           let explicit = overrides[key] ?? overrides[serverName] {
-            return explicit
-        }
-        return defaultEnabled(serverName: serverName, for: role)
+        access(serverName: serverName, for: role, snapshot: snapshot, defaults: defaults) != .disabled
     }
 
     /// Stores a fallback role override in `UserDefaults` (used when `MCPRegistry` does not manage the server).
@@ -120,8 +168,32 @@ enum HomeMCPScope {
         defaults.set(overrides, forKey: defaultsKey)
     }
 
-    /// Exact server names excluded for `role` across both configured Copilot MCP servers and the
-    /// Cantrip shared registry. Never excludes `cantrip_code` unless explicitly disabled.
+    /// Exact server names deferred on demand for `role` (reachable via `cantrip_home_mcp` instead of
+    /// loading their full tool schemas on every turn). Always empty outside `.homeChat`.
+    static func onDemandServers(
+        for role: MCPRole,
+        configured: [String] = CantripHomeTaskTools.configuredServers(),
+        snapshot: MCPRegistry.Snapshot? = MCPRegistry.load(),
+        defaults: UserDefaults = .standard
+    ) -> Set<String> {
+        guard role == .homeChat, HomeLazyMCP.isEnabled else { return [] }
+        let candidates = Set(configured).union((snapshot?.servers ?? []).map(\.name))
+        var deferred = Set<String>()
+        for name in candidates {
+            if let server = snapshot?.servers.first(where: { normalize($0.name) == normalize(name) }),
+               !server.enabled {
+                continue
+            }
+            if access(serverName: name, for: role, snapshot: snapshot, defaults: defaults) == .onDemand {
+                deferred.insert(name)
+            }
+        }
+        return deferred
+    }
+
+    /// Exact server names excluded from direct every-turn loading for `role` across both configured
+    /// Copilot MCP servers and the Cantrip shared registry (includes both `.disabled` and `.onDemand`
+    /// servers). Never excludes `cantrip_code` unless explicitly disabled.
     static func excludedServers(
         for role: MCPRole,
         configured: [String] = CantripHomeTaskTools.configuredServers(),
@@ -131,7 +203,7 @@ enum HomeMCPScope {
         let candidates = Set(configured).union((snapshot?.servers ?? []).map(\.name))
         var excluded = Set<String>()
         for name in candidates {
-            if !isEnabled(serverName: name, for: role, snapshot: snapshot, defaults: defaults) {
+            if access(serverName: name, for: role, snapshot: snapshot, defaults: defaults) != .direct {
                 excluded.insert(name)
             }
         }

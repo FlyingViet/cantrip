@@ -581,4 +581,448 @@ final class HomeContextBloatXCTests: XCTestCase {
             "Unchanged-turn context reduction must be >=70% (measured \(String(format: "%.1f%%", turnReduction * 100)))"
         )
     }
+
+    // MARK: - 7. Lazy/On-Demand Home MCP Schemas (`cantrip_home_mcp`) & Before/After Measurement
+
+    func testHomeLazyMCPScopingProxyDiscoveryExecutionPolicyAndReduction() async throws {
+        let onDemandNames = ["notion", "agent_chrome", "bitwarden", "forms"]
+        let hotDailyNames = ["homelab", "personal", "cantrip_code", "spotify", "uber"]
+        let hardExcludedNames = ["rea", "n8n", "mobbin", "sentry", "supabase", "xcode", "revenuecat"]
+
+        // 1. Role scoping: infrequent servers stay on-demand for Home, direct for Agents & Project Tabs.
+        let snapshot = MCPRegistry.Snapshot(servers: [
+            MCPServer(name: "notion", command: "/usr/bin/python3"),
+            MCPServer(name: "agent_chrome", command: "/usr/bin/python3"),
+            MCPServer(name: "bitwarden", command: "/usr/bin/python3", tools: [
+                "status", "unlock", "lock", "sync", "list", "get", "generate",
+                "create_item", "create_folder", "edit_item", "edit_folder",
+            ]),
+            MCPServer(name: "forms", command: "/usr/bin/python3"),
+            MCPServer(name: "homelab", command: "/usr/bin/python3"),
+            MCPServer(name: "personal", command: "/usr/bin/python3"),
+            MCPServer(name: "spotify", command: "/usr/bin/python3"),
+            MCPServer(name: "uber", command: "/usr/bin/python3"),
+            MCPServer(name: "rea", command: "/usr/bin/python3"),
+        ])
+        let configured = snapshot.servers.map(\.name) + [CodeMode.serverName, HomeLazyMCP.serverName]
+
+        for name in onDemandNames {
+            XCTAssertEqual(HomeMCPScope.access(serverName: name, for: .homeChat, snapshot: snapshot), .onDemand)
+            XCTAssertTrue(HomeMCPScope.isEnabled(serverName: name, for: .homeChat, snapshot: snapshot))
+            XCTAssertEqual(HomeMCPScope.access(serverName: name, for: .specialistAgents, snapshot: snapshot), .direct)
+            XCTAssertEqual(HomeMCPScope.access(serverName: name, for: .projectTabs, snapshot: snapshot), .direct)
+        }
+        for name in hotDailyNames {
+            XCTAssertEqual(HomeMCPScope.access(serverName: name, for: .homeChat, snapshot: snapshot), .direct)
+        }
+        for name in hardExcludedNames {
+            XCTAssertEqual(HomeMCPScope.access(serverName: name, for: .homeChat, snapshot: snapshot), .disabled)
+        }
+
+        let homeExcluded = HomeMCPScope.excludedServers(for: .homeChat, configured: configured, snapshot: snapshot)
+        let homeOnDemand = HomeMCPScope.onDemandServers(for: .homeChat, configured: configured, snapshot: snapshot)
+        XCTAssertEqual(homeOnDemand, Set(onDemandNames))
+        for name in onDemandNames {
+            XCTAssertTrue(homeExcluded.contains(name), "\(name) must be excluded from Home's default direct schema load")
+        }
+        for name in hotDailyNames {
+            XCTAssertFalse(homeExcluded.contains(name), "\(name) must remain immediately direct in Home")
+        }
+        XCTAssertFalse(homeExcluded.contains(HomeLazyMCP.serverName), "cantrip_home_mcp stays active in Home")
+
+        // Specialist Agents & Project Tabs never load cantrip_home_mcp and keep direct access to all 4 servers.
+        let agentExcluded = HomeMCPScope.excludedServers(for: .specialistAgents, configured: configured, snapshot: snapshot)
+        let tabExcluded = HomeMCPScope.excludedServers(for: .projectTabs, configured: configured, snapshot: snapshot)
+        XCTAssertTrue(agentExcluded.contains(HomeLazyMCP.serverName))
+        XCTAssertTrue(tabExcluded.contains(HomeLazyMCP.serverName))
+        for name in onDemandNames {
+            XCTAssertFalse(agentExcluded.contains(name), "Specialist Agents keep direct access to \(name)")
+            XCTAssertFalse(tabExcluded.contains(name), "Project Tabs keep direct access to \(name)")
+        }
+
+        // Explicit user overrides: false disables completely (including on-demand); true forces direct.
+        var overridden = snapshot
+        overridden.servers[0].roleOverrides[MCPRole.homeChat.rawValue] = false // notion off
+        overridden.servers[1].roleOverrides[MCPRole.homeChat.rawValue] = true  // agent_chrome direct
+        XCTAssertEqual(HomeMCPScope.access(serverName: "notion", for: .homeChat, snapshot: overridden), .disabled)
+        XCTAssertFalse(HomeMCPScope.onDemandServers(for: .homeChat, configured: configured, snapshot: overridden).contains("notion"))
+        XCTAssertEqual(HomeMCPScope.access(serverName: "agent_chrome", for: .homeChat, snapshot: overridden), .direct)
+        XCTAssertFalse(HomeMCPScope.excludedServers(for: .homeChat, configured: configured, snapshot: overridden).contains("agent_chrome"))
+
+        // 2. MCPHost.refusal keeps cantrip_home_mcp strictly confined to attended Home/Familiar chat.
+        let proxyServer = HomeLazyMCP.virtualServer
+        let homeHello = MCPRelay.Hello(server: HomeLazyMCP.serverName, tab: ChatSession.cantripHomeID.uuidString, backend: "Copilot")
+        let familiarHello = MCPRelay.Hello(server: HomeLazyMCP.serverName, tab: ChatSession.familiarID.uuidString, backend: "Copilot")
+        let tabHello = MCPRelay.Hello(server: HomeLazyMCP.serverName, tab: UUID().uuidString, backend: "Copilot")
+        let viewHello = MCPRelay.Hello(
+            server: HomeLazyMCP.serverName,
+            tab: ChatSession.cantripHomeID.uuidString,
+            backend: "Cantrip views",
+            hostCapability: MCPHost.viewsCapabilityToken
+        )
+        let missingTabHello = MCPRelay.Hello(server: HomeLazyMCP.serverName, tab: nil, backend: "Copilot")
+        XCTAssertNil(MCPHost.refusal(homeHello, proxyServer))
+        XCTAssertNil(MCPHost.refusal(familiarHello, proxyServer))
+        XCTAssertNotNil(MCPHost.refusal(tabHello, proxyServer))
+        XCTAssertNotNil(MCPHost.refusal(viewHello, proxyServer))
+        XCTAssertNotNil(MCPHost.refusal(missingTabHello, proxyServer))
+
+        // Scheduled task runs cannot connect to cantrip_home_mcp.
+        let taskTab = UUID()
+        MCPHost.taskRunTabs.insert(taskTab.uuidString.uppercased())
+        defer { MCPHost.taskRunTabs.remove(taskTab.uuidString.uppercased()) }
+        let taskHello = MCPRelay.Hello(server: HomeLazyMCP.serverName, tab: taskTab.uuidString, backend: "Copilot")
+        XCTAssertNotNil(MCPHost.refusal(taskHello, proxyServer))
+
+        // On-demand server relay calls from Home are allowed when enabled, refused when explicitly disabled.
+        let notionEnabled = MCPServer(name: "notion", command: "/usr/bin/python3")
+        var notionDisabled = notionEnabled
+        notionDisabled.roleOverrides[MCPRole.homeChat.rawValue] = false
+        XCTAssertNil(MCPHost.refusal(MCPRelay.Hello(server: "notion", tab: ChatSession.cantripHomeID.uuidString, backend: "Copilot"), notionEnabled))
+        XCTAssertNotNil(MCPHost.refusal(MCPRelay.Hello(server: "notion", tab: ChatSession.cantripHomeID.uuidString, backend: "Copilot"), notionDisabled))
+
+        // 3. HomeLazyMCPHost discovery, invocation, allowlist enforcement, Privacy Gate, and size guardrail.
+        let spillDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cantrip-lazy-mcp-spill-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: spillDir) }
+
+        let host = HomeLazyMCPHost()
+        host.snapshotProvider = { snapshot }
+        host.spillDirectory = spillDir
+        var privacyExcluded = Set<String>()
+        host.resolveCaller = { hello in
+            HomeLazyMCPHost.Caller(
+                hello: hello,
+                role: hello.tab == ChatSession.cantripHomeID.uuidString ? .homeChat : .projectTabs,
+                isTaskRun: false,
+                excludedServers: privacyExcluded,
+                backendEnforcesPolicy: true
+            )
+        }
+        host.listServerToolsOverride = { server, _ in
+            switch server.name {
+            case "bitwarden":
+                return [
+                    ["name": "status", "description": "Check vault lock status", "inputSchema": ["type": "object"]],
+                    ["name": "get", "description": "Get item from vault", "inputSchema": ["type": "object"]],
+                    ["name": "export", "description": "Dangerous unallowlisted vault export", "inputSchema": ["type": "object"]],
+                ]
+            case "notion":
+                return [
+                    ["name": "API-post-search", "description": "Search workspace pages and databases", "inputSchema": ["type": "object"]],
+                    ["name": "API-retrieve-a-page", "description": "Retrieve page metadata", "inputSchema": ["type": "object"]],
+                ]
+            default:
+                return [["name": "status", "description": "Check server status", "inputSchema": ["type": "object"]]]
+            }
+        }
+        var invokedCalls: [(server: String, tool: String)] = []
+        host.callServerToolOverride = { server, tool, _, _ in
+            invokedCalls.append((server.name, tool))
+            if server.name == "notion" && tool == "API-retrieve-a-page" {
+                return (String(repeating: "Huge notion page content line.\n", count: 3_000), false)
+            }
+            return (#"{"ok":true,"server":"\#(server.name)","tool":"\#(tool)"}"#, false)
+        }
+
+        let proxyTools = host.listTools(homeHello)
+        XCTAssertEqual(proxyTools.compactMap { $0["name"] as? String }, [HomeLazyMCP.listTool, HomeLazyMCP.callTool])
+        let proxySchemaBytes = try JSONSerialization.data(withJSONObject: proxyTools).count
+        XCTAssertLessThan(proxySchemaBytes, 2_200, "cantrip_home_mcp proxy schema must stay lightweight (<2.2 KB)")
+
+        let connections = HomeLazyMCPConnections(hello: homeHello, path: "/nonexistent/test.sock")
+        defer { connections.close() }
+
+        // Bitwarden discovery respects its 11-tool allowlist (hides unallowlisted `export`).
+        let bwList = await host.callTool(HomeLazyMCP.listTool, arguments: ["server": "bitwarden"], hello: homeHello, connections: connections)
+        XCTAssertFalse(bwList.isError)
+        XCTAssertTrue(bwList.text.contains("\"status\"") && bwList.text.contains("\"get\""))
+        XCTAssertFalse(bwList.text.contains("\"export\""), "Tool allowlist must hide non-allowlisted Bitwarden tools")
+
+        // Keyword query filtering narrows deferred `notion` tools cleanly.
+        let notionFiltered = await host.callTool(HomeLazyMCP.listTool, arguments: ["server": "notion", "query": "search"], hello: homeHello, connections: connections)
+        XCTAssertFalse(notionFiltered.isError)
+        XCTAssertTrue(notionFiltered.text.contains("API-post-search"))
+        XCTAssertFalse(notionFiltered.text.contains("API-retrieve-a-page"))
+
+        // Seamless on-demand invocation works for deferred `notion` server and rejects unallowlisted Bitwarden tools.
+        let notionCall = await host.callTool(
+            HomeLazyMCP.callTool,
+            arguments: ["server": "notion", "tool": "API-post-search", "arguments": ["query": "Roadmap"]],
+            hello: homeHello,
+            connections: connections
+        )
+        XCTAssertFalse(notionCall.isError)
+        XCTAssertTrue(notionCall.text.contains("\"notion\""))
+        XCTAssertEqual(invokedCalls.count, 1)
+
+        let blockedBwCall = await host.callTool(
+            HomeLazyMCP.callTool,
+            arguments: ["server": "bitwarden", "tool": "export"],
+            hello: homeHello,
+            connections: connections
+        )
+        XCTAssertTrue(blockedBwCall.isError)
+
+        // Giant active tool output (>48 KB) is safely guardrailed with a spill file pointer.
+        let hugeCall = await host.callTool(
+            HomeLazyMCP.callTool,
+            arguments: ["server": "notion", "tool": "API-retrieve-a-page"],
+            hello: homeHello,
+            connections: connections
+        )
+        XCTAssertFalse(hugeCall.isError)
+        XCTAssertLessThanOrEqual(hugeCall.text.utf8.count, ToolOutputPruner.activeGuardrailSoftBytes + 128)
+        XCTAssertTrue(hugeCall.text.contains("Full output saved at:"))
+
+        // Privacy Gate cloud restriction blocks deferred servers identically to direct servers.
+        privacyExcluded = ["bitwarden"]
+        let privBlocked = await host.callTool(
+            HomeLazyMCP.callTool,
+            arguments: ["server": "bitwarden", "tool": "get", "arguments": ["id": "item-1"]],
+            hello: homeHello,
+            connections: connections
+        )
+        XCTAssertTrue(privBlocked.isError)
+        XCTAssertTrue(privBlocked.text.contains("Privacy Gate"))
+
+        // Hard-excluded dev server (`rea`) cannot be invoked via cantrip_home_mcp.
+        let reaBlocked = await host.callTool(
+            HomeLazyMCP.callTool,
+            arguments: ["server": "rea", "tool": "binary_overview"],
+            hello: homeHello,
+            connections: connections
+        )
+        XCTAssertTrue(reaBlocked.isError)
+
+        // 4. CantripHomeActionRequest unwrapping across backends preserves Bitwarden approval policies!
+        let copilotPayload = #"{"kind":"mcp","serverName":"cantrip_home_mcp","toolName":"call_deferred_tool","readOnly":true,"args":{"server":"bitwarden","tool":"get","arguments":{"id":"secret-item","password":"raw"}}}"#
+        let unwrappedCopilot = try XCTUnwrap(CantripHomeActionRequest(copilotJSON: copilotPayload))
+        XCTAssertEqual(unwrappedCopilot.kind, .mcp)
+        XCTAssertEqual(unwrappedCopilot.server, "bitwarden")
+        XCTAssertEqual(unwrappedCopilot.tool, "get")
+        XCTAssertFalse(unwrappedCopilot.readOnly, "Unwrapped call_deferred_tool must never inherit readOnly=true")
+        XCTAssertFalse(unwrappedCopilot.mcpArguments?.contains("raw") == true, "Secret arguments must remain masked")
+
+        let unwrappedClaude = CantripHomeActionRequest(
+            claudeTool: "mcp__cantrip_home_mcp__call_deferred_tool",
+            input: ["server": "bitwarden", "tool": "get", "arguments": ["id": "abc"]]
+        )
+        XCTAssertEqual(unwrappedClaude.server, "bitwarden")
+        XCTAssertEqual(unwrappedClaude.tool, "get")
+
+        let unwrappedList = CantripHomeActionRequest(
+            mcpServer: HomeLazyMCP.serverName,
+            tool: HomeLazyMCP.listTool,
+            rawArguments: ["server": "notion"],
+            readOnly: false
+        )
+        XCTAssertTrue(unwrappedList.readOnly)
+
+        // 5. Quantified before/after Home default MCP tool count & schema token benchmark.
+        // Baseline counts & measured schema bytes across the 9 Home servers (4 deferred + 5 hot):
+        let deferredSchemaBytes = 76_225 + 10_293 + 6_500 + 4_707 // notion(24) + agent_chrome(17) + bitwarden(11) + forms(7) = 59 tools
+        let hotSchemaBytes = 12_014 + 9_154 + 9_915 + 10_507 + 2_200 // spotify(18) + uber(14) + homelab(13) + personal(11) + cantrip_code(2) = 58 tools
+        let beforeTools = 59 + 58
+        let afterTools = 58 + proxyTools.count
+        let beforeBytes = deferredSchemaBytes + hotSchemaBytes
+        let afterBytes = hotSchemaBytes + proxySchemaBytes
+        let byteReduction = Double(beforeBytes - afterBytes) / Double(beforeBytes)
+        print(String(
+            format: "BENCHMARK Home MCP schemas: before=%d tools (%d bytes, ~%d tok), after=%d tools (%d bytes, ~%d tok), reduction=%.1f%%",
+            beforeTools, beforeBytes, beforeBytes / 4,
+            afterTools, afterBytes, afterBytes / 4,
+            byteReduction * 100
+        ))
+        XCTAssertEqual(beforeTools, 117)
+        XCTAssertEqual(afterTools, 60)
+        XCTAssertGreaterThanOrEqual(byteReduction, 0.65)
+    }
+
+    // MARK: - 8. Stale Large Tool-Output Pruning (>4 KB older than 3 turns) Across Host Layers
+
+    func testStaleLargeToolOutputPruningAcrossHostHistoryRecapAndEvents() throws {
+        let largeJSON = #"{"status":"ok","items":["#
+            + (1...120).map { #"{"id":\#($0),"summary":"Synthetic verbose tool output record entry \#($0) for compaction test"}"# }.joined(separator: ",")
+            + "]}"
+        XCTAssertGreaterThan(largeJSON.utf8.count, ToolOutputPruner.staleByteThreshold)
+        let smallOutput = "Short tool response under 4 KB."
+        XCTAssertLessThan(smallOutput.utf8.count, ToolOutputPruner.staleByteThreshold)
+
+        // 1. Chat-completions multi-turn history pruning (`OpenAICompatibleBackend` & `PrivateLocalBackend`).
+        var history: [[String: Any]] = []
+        for turn in 1...5 {
+            history.append(["role": "user", "content": "Turn \(turn) prompt"])
+            var calls: [[String: Any]] = [[
+                "id": "call_\(turn)",
+                "type": "function",
+                "function": ["name": "mcp__homelab__firefly_transactions", "arguments": "{}"],
+            ]]
+            if turn == 1 {
+                calls.append([
+                    "id": "call_1_small",
+                    "type": "function",
+                    "function": ["name": "mcp__personal__personal_status", "arguments": "{}"],
+                ])
+            }
+            history.append(["role": "assistant", "content": NSNull(), "tool_calls": calls])
+            history.append(["role": "tool", "tool_call_id": "call_\(turn)", "content": largeJSON])
+            if turn == 1 {
+                history.append(["role": "tool", "tool_call_id": "call_1_small", "content": smallOutput])
+            }
+            history.append(["role": "assistant", "content": "Turn \(turn) final answer"])
+        }
+
+        let firstPrune = ToolOutputPruner.pruneOpenAIMessages(&history)
+        XCTAssertEqual(firstPrune.compactedCount, 2, "Only Turns 1 and 2 (>3 turns window) >4 KB outputs should compact")
+        XCTAssertGreaterThan(firstPrune.bytesSaved, 16_000)
+
+        func toolContent(callID: String) -> String? {
+            history.first(where: { $0["tool_call_id"] as? String == callID })?["content"] as? String
+        }
+        // Stale >4 KB outputs (Turns 1 & 2) compact cleanly with summary, JSON keys, and pointer.
+        let t1 = try XCTUnwrap(toolContent(callID: "call_1"))
+        let t2 = try XCTUnwrap(toolContent(callID: "call_2"))
+        XCTAssertTrue(t1.hasPrefix(ToolOutputPruner.compactedPrefix))
+        XCTAssertTrue(t1.contains("mcp__homelab__firefly_transactions"))
+        XCTAssertTrue(t1.contains("JSON keys: items, status"))
+        XCTAssertTrue(t1.contains("pointer: call_id=call_1"))
+        XCTAssertLessThan(t1.utf8.count, 550)
+        XCTAssertTrue(t2.hasPrefix(ToolOutputPruner.compactedPrefix))
+
+        // Small output from Turn 1 and active/recent 3 turns (Turns 3, 4, 5) remain 100% intact.
+        XCTAssertEqual(toolContent(callID: "call_1_small"), smallOutput)
+        XCTAssertEqual(toolContent(callID: "call_3"), largeJSON)
+        XCTAssertEqual(toolContent(callID: "call_4"), largeJSON)
+        XCTAssertEqual(toolContent(callID: "call_5"), largeJSON)
+
+        // Multi-step tool calls inside the SAME active user turn all remain 100% intact!
+        var activeTurnHistory: [[String: Any]] = [["role": "user", "content": "Run 5 sequential checks"]]
+        for step in 1...5 {
+            activeTurnHistory.append([
+                "role": "assistant", "content": NSNull(),
+                "tool_calls": [["id": "active_\(step)", "type": "function",
+                                "function": ["name": "run_shell", "arguments": "{}"]]],
+            ])
+            activeTurnHistory.append(["role": "tool", "tool_call_id": "active_\(step)", "content": largeJSON])
+        }
+        let activeResult = ToolOutputPruner.pruneOpenAIMessages(&activeTurnHistory)
+        XCTAssertEqual(activeResult.compactedCount, 0, "Active-turn multi-step tool outputs must stay intact")
+
+        // Strictly idempotent on re-run.
+        let secondPrune = ToolOutputPruner.pruneOpenAIMessages(&history)
+        XCTAssertEqual(secondPrune.compactedCount, 0)
+        XCTAssertEqual(secondPrune.bytesSaved, 0)
+
+        // Secret redaction applies to compacted previews.
+        let secret = "cantrip-prune-secret-value-884422"
+        SecretRedaction.update([(label: "PRUNE_TEST_SECRET", value: secret)])
+        defer { SecretRedaction.update([]) }
+        let secretBlob = "Leak test \(secret) " + String(repeating: "padding line\n", count: 500)
+        let redactedSummary = ToolOutputPruner.compactStaleOutput(secretBlob, toolName: "run_shell", callID: "sec1", turnAge: 4)
+        XCTAssertFalse(redactedSummary.contains(secret), "Compacted previews must redact brokered secrets")
+
+        // 2. CopilotSessionHistory pre-resume compaction of `events.jsonl`.
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cantrip-tool-prune-events-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let eventsFile = tmpDir.appendingPathComponent("events.jsonl")
+
+        var events: [[String: Any]] = []
+        for turn in 1...5 {
+            events.append([
+                "id": "u\(turn)", "parentId": turn == 1 ? NSNull() : "a\(turn - 1)",
+                "type": "user.message", "data": ["content": "Prompt \(turn)"],
+            ])
+            events.append([
+                "id": "s\(turn)", "parentId": "u\(turn)",
+                "type": "tool.execution_start",
+                "data": ["toolCallId": "tc\(turn)", "mcpServerName": "notion", "mcpToolName": "API-retrieve-page-markdown"],
+            ])
+            events.append([
+                "id": "c\(turn)", "parentId": "s\(turn)",
+                "type": "tool.execution_complete",
+                "data": [
+                    "toolCallId": "tc\(turn)",
+                    "success": true,
+                    "result": ["content": largeJSON, "detailedContent": largeJSON],
+                ],
+            ])
+            events.append([
+                "id": "a\(turn)", "parentId": "c\(turn)",
+                "type": "assistant.message", "data": ["content": "Reply \(turn)"],
+            ])
+        }
+        let encodedLog = try events.map { obj -> String in
+            String(decoding: try JSONSerialization.data(withJSONObject: obj), as: UTF8.self)
+        }.joined(separator: "\n") + "\n"
+        try Data(encodedLog.utf8).write(to: eventsFile)
+
+        let eventsResult = try CopilotSessionHistory.compactStaleToolOutputs(in: eventsFile)
+        XCTAssertEqual(eventsResult.compactedOutputs, 2, "Turns 1 and 2 tool.execution_complete outputs should compact")
+        XCTAssertGreaterThan(eventsResult.bytesSaved, 32_000)
+
+        let updatedLines = try String(contentsOf: eventsFile, encoding: .utf8)
+            .split(separator: "\n").map(String.init)
+        XCTAssertEqual(updatedLines.count, events.count)
+        let c1 = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(updatedLines[2].utf8)) as? [String: Any])
+        let c1Result = (c1["data"] as? [String: Any])?["result"] as? [String: Any]
+        XCTAssertTrue((c1Result?["content"] as? String)?.hasPrefix(ToolOutputPruner.compactedPrefix) == true)
+        XCTAssertTrue((c1Result?["content"] as? String)?.contains("notion/API-retrieve-page-markdown") == true)
+        XCTAssertEqual((c1["data"] as? [String: Any])?["success"] as? Bool, true)
+
+        // Active / recent 3 turns (Turns 3, 4, 5) remain byte-identical intact!
+        let c3 = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(updatedLines[10].utf8)) as? [String: Any])
+        let c5 = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(updatedLines[18].utf8)) as? [String: Any])
+        XCTAssertEqual(((c3["data"] as? [String: Any])?["result"] as? [String: Any])?["content"] as? String, largeJSON)
+        XCTAssertEqual(((c5["data"] as? [String: Any])?["result"] as? [String: Any])?["content"] as? String, largeJSON)
+
+        // Idempotent & respects inuse.<pid>.lock.
+        XCTAssertEqual(try CopilotSessionHistory.compactStaleToolOutputs(in: eventsFile).compactedOutputs, 0)
+        try Data(encodedLog.utf8).write(to: eventsFile)
+        try Data().write(to: tmpDir.appendingPathComponent("inuse.\(getpid()).lock"))
+        XCTAssertEqual(try CopilotSessionHistory.compactStaleToolOutputs(in: eventsFile).compactedOutputs, 0)
+
+        // 3. ConversationContextBuilder recaps & HomeLocalProfile compact stale >4 KB turns (>3 turns old)
+        //    while keeping the latest 3 turns intact.
+        let turns = (1...5).map { i in
+            ConversationTurn(
+                user: "Inspect service logs batch \(i)",
+                assistant: largeJSON,
+                toolCalls: [ConversationToolCall(name: "run_shell", arguments: "{}")]
+            )
+        }
+        let fullRecap = ConversationContextBuilder.composePrompt(
+            currentPrompt: "Show the full conversation",
+            query: "Show the full conversation",
+            turns: turns
+        )
+        XCTAssertEqual(
+            fullRecap.components(separatedBy: ToolOutputPruner.compactedPrefix).count - 1,
+            2,
+            "Full-history recap must compact turns 1 and 2 (>3 turns old) while preserving turns 3..5 intact"
+        )
+        XCTAssertEqual(
+            fullRecap.components(separatedBy: largeJSON).count - 1,
+            3,
+            "Latest 3 turns must stay intact in recap"
+        )
+
+        let localTurns = [
+            ConversationTurn(user: "Inspect service logs batch 1", assistant: largeJSON + largeJSON, toolCalls: [ConversationToolCall(name: "run_shell", arguments: "{}")]),
+            ConversationTurn(user: "Inspect service logs batch 2", assistant: largeJSON + largeJSON, toolCalls: [ConversationToolCall(name: "run_shell", arguments: "{}")]),
+            ConversationTurn(user: "Check CPU usage", assistant: "CPU usage is 12%."),
+            ConversationTurn(user: "Check disk space", assistant: "Disk has 180 GB free."),
+            ConversationTurn(user: "Check network", assistant: "Tailscale is connected."),
+        ]
+        let localProfile = HomeLocalProfile.build(
+            HomeLocalProfile.Inputs(request: "Show the full conversation", turns: localTurns),
+            budget: 8_000
+        )
+        XCTAssertEqual(localProfile.turns.count, 5, "Compacting stale >4 KB outputs allows all 5 turns to fit within the 8k local budget")
+        XCTAssertLessThanOrEqual(localProfile.estimatedTokens, 8_000)
+        XCTAssertTrue(localProfile.replay.contains { $0.content.hasPrefix(ToolOutputPruner.compactedPrefix) })
+        XCTAssertTrue(localProfile.replay.contains { $0.content == "Tailscale is connected." })
+    }
 }

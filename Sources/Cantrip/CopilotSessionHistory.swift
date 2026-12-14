@@ -39,6 +39,230 @@ enum CopilotSessionHistory {
         var bytesSaved: Int64 = 0
     }
 
+    struct ToolOutputCompactionResult: Equatable {
+        var compactedOutputs = 0
+        var bytesSaved: Int64 = 0
+    }
+
+    /// Compacts stale large tool outputs (`> thresholdBytes` from turns older than the latest
+    /// `keepRecentTurns` user turns) inside a Copilot CLI session's `events.jsonl` before resume.
+    /// Keeps tool outputs from the latest `keepRecentTurns` turns 100% intact, preserves all event
+    /// metadata (`id`, `parentId`, timestamps, `toolCallId`, `success`), skips while any live CLI
+    /// holds `inuse.<pid>.lock`, refuses invalid UTF-8, and writes atomically with `fsync` + inode/mtime check.
+    @discardableResult
+    static func compactStaleToolOutputs(
+        sessionID: String,
+        in folder: URL = folder(),
+        keepRecentTurns: Int = ToolOutputPruner.activeTurnWindow,
+        thresholdBytes: Int = ToolOutputPruner.staleByteThreshold,
+        dryRun: Bool = false
+    ) throws -> ToolOutputCompactionResult {
+        guard !sessionID.isEmpty, !sessionID.contains("/"), sessionID != ".", sessionID != ".." else {
+            return ToolOutputCompactionResult()
+        }
+        let log = folder.appendingPathComponent(sessionID).appendingPathComponent("events.jsonl")
+        guard FileManager.default.fileExists(atPath: log.path) else { return ToolOutputCompactionResult() }
+        return try compactStaleToolOutputs(
+            in: log,
+            keepRecentTurns: keepRecentTurns,
+            thresholdBytes: thresholdBytes,
+            dryRun: dryRun
+        )
+    }
+
+    @discardableResult
+    static func compactStaleToolOutputs(
+        in file: URL,
+        keepRecentTurns: Int = ToolOutputPruner.activeTurnWindow,
+        thresholdBytes: Int = ToolOutputPruner.staleByteThreshold,
+        dryRun: Bool = false
+    ) throws -> ToolOutputCompactionResult {
+        let fm = FileManager.default
+        let parent = file.deletingLastPathComponent()
+        guard !hasLiveRuntimeLock(in: parent) else { return ToolOutputCompactionResult() }
+
+        let attributes = try fm.attributesOfItem(atPath: file.path)
+        let raw = try Data(contentsOf: file)
+        let marker = Data("\"tool.execution_complete\"".utf8)
+        guard raw.range(of: marker) != nil else { return ToolOutputCompactionResult() }
+        guard let text = String(data: raw, encoding: .utf8) else { return ToolOutputCompactionResult() }
+
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        var userTurnCount = 0
+        var lineTurnIndices = [Int](repeating: 0, count: lines.count)
+        var toolNamesByCallID: [String: String] = [:]
+        var candidateIndices: [Int] = []
+
+        for (idx, line) in lines.enumerated() {
+            let isUser = line.contains("\"user.message\"")
+            let isStart = line.contains("\"tool.execution_start\"")
+            let isAssistant = line.contains("\"assistant.message\"")
+            let isComplete = line.contains("\"tool.execution_complete\"")
+            guard isUser || isStart || isAssistant || isComplete else {
+                lineTurnIndices[idx] = max(0, userTurnCount - 1)
+                continue
+            }
+            guard let data = line.data(using: .utf8),
+                  let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let type = obj["type"] as? String else {
+                lineTurnIndices[idx] = max(0, userTurnCount - 1)
+                continue
+            }
+            if type == "user.message" {
+                userTurnCount += 1
+                lineTurnIndices[idx] = userTurnCount - 1
+                continue
+            }
+            lineTurnIndices[idx] = max(0, userTurnCount - 1)
+            let payload = obj["data"] as? [String: Any]
+            if type == "tool.execution_start", let payload, let callID = payload["toolCallId"] as? String {
+                if let server = payload["mcpServerName"] as? String, !server.isEmpty,
+                   let tool = payload["mcpToolName"] as? String, !tool.isEmpty {
+                    toolNamesByCallID[callID] = "\(server)/\(tool)"
+                } else if let name = payload["toolName"] as? String, !name.isEmpty {
+                    toolNamesByCallID[callID] = name
+                }
+            } else if type == "assistant.message", let requests = payload?["toolRequests"] as? [[String: Any]] {
+                for req in requests {
+                    if let callID = req["toolCallId"] as? String,
+                       let name = req["name"] as? String, !name.isEmpty {
+                        toolNamesByCallID[callID] = name
+                    }
+                }
+            } else if type == "tool.execution_complete" {
+                candidateIndices.append(idx)
+            }
+        }
+
+        let keep = max(1, keepRecentTurns)
+        let staleCutoffTurn = userTurnCount - keep
+        guard staleCutoffTurn > 0, !candidateIndices.isEmpty else { return ToolOutputCompactionResult() }
+
+        var result = ToolOutputCompactionResult()
+        var outLines = lines
+        for idx in candidateIndices {
+            let turnIdx = lineTurnIndices[idx]
+            guard turnIdx < staleCutoffTurn else { continue }
+            let line = lines[idx]
+            guard line.utf8.count > thresholdBytes,
+                  let data = line.data(using: .utf8),
+                  var event = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  var payload = event["data"] as? [String: Any] else { continue }
+
+            let callID = payload["toolCallId"] as? String
+            let toolName = (payload["toolName"] as? String)
+                ?? callID.flatMap { toolNamesByCallID[$0] }
+            let turnAge = max(1, userTurnCount - turnIdx)
+            var modified = false
+
+            if var resultDict = payload["result"] as? [String: Any] {
+                for field in ["content", "detailedContent"] {
+                    if let value = resultDict[field] as? String,
+                       value.utf8.count > thresholdBytes,
+                       !ToolOutputPruner.isAlreadyCompacted(value) {
+                        let compacted = ToolOutputPruner.compactStaleOutput(
+                            value,
+                            toolName: toolName,
+                            callID: callID,
+                            turnAge: turnAge,
+                            thresholdBytes: thresholdBytes,
+                            persistSpill: false
+                        )
+                        if compacted.utf8.count < value.utf8.count {
+                            resultDict[field] = compacted
+                            modified = true
+                        }
+                    }
+                }
+                if modified { payload["result"] = resultDict }
+            } else if let resultStr = payload["result"] as? String,
+                      resultStr.utf8.count > thresholdBytes,
+                      !ToolOutputPruner.isAlreadyCompacted(resultStr) {
+                let compacted = ToolOutputPruner.compactStaleOutput(
+                    resultStr,
+                    toolName: toolName,
+                    callID: callID,
+                    turnAge: turnAge,
+                    thresholdBytes: thresholdBytes,
+                    persistSpill: false
+                )
+                if compacted.utf8.count < resultStr.utf8.count {
+                    payload["result"] = compacted
+                    modified = true
+                }
+            }
+
+            guard modified else { continue }
+            event["data"] = payload
+            if let encoded = try? JSONSerialization.data(withJSONObject: event, options: [.withoutEscapingSlashes]),
+               let encodedStr = String(data: encoded, encoding: .utf8),
+               encodedStr.utf8.count < line.utf8.count {
+                result.compactedOutputs += 1
+                result.bytesSaved += Int64(line.utf8.count - encodedStr.utf8.count)
+                outLines[idx] = encodedStr
+            }
+        }
+
+        guard !dryRun, result.compactedOutputs > 0 else { return result }
+        let outData = Data(outLines.joined(separator: "\n").utf8)
+        let replaced = try writeAtomicallyIfUnchanged(
+            outData,
+            to: file,
+            parent: parent,
+            originalAttributes: attributes
+        )
+        return replaced ? result : ToolOutputCompactionResult()
+    }
+
+    private static func writeAtomicallyIfUnchanged(
+        _ outData: Data,
+        to file: URL,
+        parent: URL,
+        originalAttributes attributes: [FileAttributeKey: Any]
+    ) throws -> Bool {
+        let fm = FileManager.default
+        let folderDate = try? parent.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        let partial = parent.appendingPathComponent(".events.jsonl.compact-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: partial) }
+        let mode: mode_t = (attributes[.posixPermissions] as? NSNumber).map { mode_t($0.uint16Value) } ?? 0o600
+        let fd = open(partial.path, O_WRONLY | O_CREAT | O_EXCL, mode)
+        guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
+        do {
+            try outData.withUnsafeBytes { rawBuffer in
+                guard let base = rawBuffer.baseAddress else { return }
+                var written = 0
+                while written < outData.count {
+                    let n = write(fd, base.advanced(by: written), outData.count - written)
+                    if n <= 0 { throw CocoaError(.fileWriteUnknown) }
+                    written += n
+                }
+            }
+            guard fsync(fd) == 0 else { throw CocoaError(.fileWriteUnknown) }
+            close(fd)
+        } catch {
+            close(fd)
+            throw error
+        }
+        guard !hasLiveRuntimeLock(in: parent) else { return false }
+        let current = try fm.attributesOfItem(atPath: file.path)
+        guard (current[.systemFileNumber] as? NSNumber) == (attributes[.systemFileNumber] as? NSNumber),
+              (current[.size] as? NSNumber) == (attributes[.size] as? NSNumber),
+              (current[.modificationDate] as? Date) == (attributes[.modificationDate] as? Date) else {
+            return false
+        }
+        guard rename(partial.path, file.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
+        let dirFD = open(parent.path, O_RDONLY)
+        if dirFD >= 0 {
+            _ = fsync(dirFD)
+            close(dirFD)
+        }
+        if let date = attributes[.modificationDate] as? Date {
+            try? fm.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+        }
+        if let folderDate { try? fm.setAttributes([.modificationDate: folderDate], ofItemAtPath: parent.path) }
+        return true
+    }
+
     /// Strips superseded `(CANTRIP HOME — data for this message ...)` and injected memory envelopes
     /// from older `user.message` events in a Copilot CLI session's `events.jsonl` before resume.
     /// Keeps each older turn's actual user text and event metadata (`id`, `parentId`, timestamps)

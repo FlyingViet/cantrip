@@ -31,6 +31,8 @@ struct ConversationContextSelection: Equatable {
 enum ConversationContextBuilder {
     static let recentTurnCount = 3
     static let relatedTurnCount = 2
+    static let staleLargeOutputThresholdBytes = 4_096
+    static let compactedStaleOutputPrefix = "[Compacted stale tool output:"
     static let retrievalQueryLimit = 4_000
     static let retrievalTermLimit = 32
 
@@ -134,6 +136,54 @@ enum ConversationContextBuilder {
         return ConversationTurn(user: cleanUser, assistant: turn.assistant, toolCalls: turn.toolCalls)
     }
 
+    /// Compacts oversized (`> 4 KB`) stale payloads (such as large pasted command/tool outputs) in
+    /// turns strictly older than `recentTurnCount` (3 turns) while preserving active/recent turns
+    /// and any short conversational text intact.
+    static func compactStaleLargePayload(
+        _ text: String,
+        turnAge: Int,
+        label: String = "earlier turn output",
+        thresholdBytes: Int = staleLargeOutputThresholdBytes
+    ) -> String {
+        guard turnAge >= recentTurnCount else { return text }
+        guard !text.hasPrefix(compactedStaleOutputPrefix),
+              text.utf8.count > thresholdBytes else { return text }
+        let bytes = text.utf8.count
+        let lines = text.reduce(into: 1) { count, ch in
+            if ch == "\n" { count += 1 }
+        }
+        let sizeText = bytes >= 1_048_576
+            ? String(format: "%.1f MB", Double(bytes) / 1_048_576.0)
+            : String(format: "%.1f KB", Double(bytes) / 1_024.0)
+        let preview = oneLine(text, limit: 160).replacingOccurrences(of: "\"", with: "'")
+        return "\(compactedStaleOutputPrefix) \(label) · \(sizeText) (\(lines) lines) · \(turnAge) turns ago · preview: \"\(preview)\" · pointer: re-run tool or read full transcript if needed]"
+    }
+
+    /// Applies stale large-output compaction to turns older than `recentTurnCount` (latest 3 turns
+    /// remain completely untouched).
+    static func compactingStaleTurns(
+        _ turns: [ConversationTurn],
+        keepRecentTurns: Int = recentTurnCount,
+        thresholdBytes: Int = staleLargeOutputThresholdBytes
+    ) -> [ConversationTurn] {
+        let keep = max(1, keepRecentTurns)
+        let cutoff = max(0, turns.count - keep)
+        guard cutoff > 0 else { return turns }
+        return turns.enumerated().map { index, turn in
+            guard index < cutoff else { return turn }
+            let age = turns.count - index
+            let toolLabel = turn.toolCalls.first.map { "\($0.name) output" } ?? "earlier turn output"
+            let user = turn.user.utf8.count > thresholdBytes
+                ? compactStaleLargePayload(turn.user, turnAge: age, label: "earlier user paste", thresholdBytes: thresholdBytes)
+                : turn.user
+            let assistant = turn.assistant.utf8.count > thresholdBytes
+                ? compactStaleLargePayload(turn.assistant, turnAge: age, label: toolLabel, thresholdBytes: thresholdBytes)
+                : turn.assistant
+            if user == turn.user && assistant == turn.assistant { return turn }
+            return ConversationTurn(user: user, assistant: assistant, toolCalls: turn.toolCalls)
+        }
+    }
+
     static func terms(from query: String) -> [String] {
         // Retrieval is a hint, not the prompt itself. Repeated words in a paste
         // must not multiply the cost of scanning every memory file.
@@ -208,12 +258,14 @@ enum ConversationContextBuilder {
             if $0.score != $1.score { return $0.score > $1.score }
             return $0.index > $1.index
         }
+        let compactedAll = compactingStaleTurns(cleanTurns)
+        let compactedOlder = Array(compactedAll.dropLast(recentCount))
         let relatedTurns = ranked.prefix(relatedTurnCount)
             .sorted { $0.index < $1.index }
-            .map { $0.turn }
+            .map { compactedOlder[$0.index] }
 
         return ConversationContextSelection(
-            summary: compactSummary(of: olderTurns),
+            summary: compactSummary(of: compactedOlder),
             relatedTurns: relatedTurns,
             recentTurns: recentTurns,
             fullHistoryTurns: nil
@@ -380,16 +432,18 @@ enum ConversationContextBuilder {
     private static func boundedFullHistory(
         _ turns: [ConversationTurn]
     ) -> [ConversationTurn] {
-        let total = turns.reduce(0) { $0 + $1.user.count + $1.assistant.count }
-        guard total > fullHistoryLimit else { return turns }
+        let pruned = compactingStaleTurns(turns)
+        let total = pruned.reduce(0) { $0 + $1.user.count + $1.assistant.count }
+        guard total > fullHistoryLimit else { return pruned }
 
-        let perTurn = max(400, fullHistoryLimit / turns.count)
+        let perTurn = max(400, fullHistoryLimit / pruned.count)
         let userLimit = max(160, perTurn / 3)
         let assistantLimit = max(240, perTurn - userLimit)
-        return turns.map {
+        return pruned.map {
             ConversationTurn(
                 user: clip($0.user, to: userLimit),
-                assistant: clip($0.assistant, to: assistantLimit)
+                assistant: clip($0.assistant, to: assistantLimit),
+                toolCalls: $0.toolCalls
             )
         }
     }

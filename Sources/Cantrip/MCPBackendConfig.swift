@@ -65,6 +65,12 @@ enum MCPBackendConfig {
         if LSPBridge.isEnabled, !excluded.contains(LSPBridge.serverName), !servers.contains(where: { $0.name == LSPBridge.serverName }) {
             servers.append(LSPBridge.virtualServer)
         }
+        if HomeLazyMCP.isEnabled,
+           !excluded.contains(HomeLazyMCP.serverName),
+           !servers.contains(where: { $0.name == HomeLazyMCP.serverName }),
+           snapshot.servers.contains(where: { $0.isEnabled(for: backend.rawValue) && HomeMCPScope.access(server: $0, for: .homeChat) == .onDemand }) {
+            servers.append(HomeLazyMCP.virtualServer)
+        }
         return servers
     }
 
@@ -105,7 +111,7 @@ enum MCPBackendConfig {
         for server in included(snapshot, backend: .claudeCode, excluded: excluded) {
             var entry = command(server, backend: .claudeCode, relay: relay)
             // The config is this tab's own: built-in host MCPs learn the tab from it, not only from the environment.
-            if (server.name == CodeMode.serverName || server.name == LSPBridge.serverName),
+            if (server.name == CodeMode.serverName || server.name == LSPBridge.serverName || server.name == HomeLazyMCP.serverName),
                let tab, var args = entry["args"] as? [String] {
                 args += ["--tab", tab.uuidString]
                 entry["args"] = args

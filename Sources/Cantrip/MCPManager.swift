@@ -173,7 +173,9 @@ final class MCPServerConnection {
             if let t = item["text"] as? String { text += t + "\n" }
         }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (trimmed.isEmpty ? "(empty result)" : String(trimmed.prefix(6000)), !isError)
+        guard !trimmed.isEmpty else { return ("(empty result)", !isError) }
+        let guarded = ToolOutputPruner.guardrailActiveOutput(trimmed, toolName: "\(name)/\(toolName)", maxBytes: 6_000)
+        return (guarded.text, !isError)
     }
 
     func stop() {

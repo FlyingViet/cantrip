@@ -772,4 +772,153 @@ final class HomeFTS5RetrievalXCTests: XCTestCase {
         XCTAssertFalse(famBackend.recordedPrompts[0].contains("CodingTabUniqueMarker441"),
                        "Familiar must never pull coding project tab messages into its FTS5 suffix")
     }
+
+    // MARK: - 6. Relevance Cutoff, Stop-Word/Short-Token Filtering & Unrelated Query Rejection
+
+    func testRelevanceThresholdStopWordsAndHardwareUIRejection() throws {
+        let (root, vault, store) = try makeSandbox()
+        defer { store.close(); try? FileManager.default.removeItem(at: root) }
+
+        // Populate a realistic non-tiny corpus (>= 8 notes, >= 8 records, >= 7 handoffs, >= 8 messages)
+        // including old interview/bill records that share incidental words ("screen", "rate", "call").
+        try "# Studio Metal Shader Pipeline\nMetal shader compilation cache stall occurs when preload shards exceed 32k objects.\n".write(
+            to: vault.appendingPathComponent("studio-shader.md"), atomically: true, encoding: .utf8
+        )
+        try "# Electric Utility Bill Notes\nPG&E electric utility bill autopay rate tier settles on the 15th of each month.\n".write(
+            to: vault.appendingPathComponent("utility-bill.md"), atomically: true, encoding: .utf8
+        )
+        try "# Interview Prep Checklist\nPrepare system design talking points before the recruiter phone screen call.\n".write(
+            to: vault.appendingPathComponent("interview-prep.md"), atomically: true, encoding: .utf8
+        )
+        for i in 1...6 {
+            try "# General Archive Note \(i)\nRoutine weekly checklist entry about household errands and groceries number \(i).\n".write(
+                to: vault.appendingPathComponent("archive-note-\(i).md"), atomically: true, encoding: .utf8
+            )
+        }
+
+        let tasks = [
+            makeTask(title: "Interview Tracker", records: [
+                ("Rillmont Phone Screen", "Initial technical phone screen scheduled with engineering manager."),
+                ("Deltrove Recruiter Call", "Introductory recruiter screen call about backend platform role."),
+                ("Northstar Onsite Loop", "System design and architecture interview loop."),
+            ]),
+            makeTask(title: "Bills Monitor", records: [
+                ("PG&E Electric Bill", "Monthly electric utility rate statement due 2026-12-15 for $142."),
+                ("Fiber Internet Bill", "Monthly fiber internet flat rate $70 autopay."),
+                ("Auto Insurance Renewal", "Six month auto policy rate adjustment notice."),
+            ]),
+            makeTask(title: "GPU Incidents", records: [
+                ("Studio Shader Cache Stall", "Metal shader compilation cache stalled above 32k preload shards."),
+                ("Display Calibration", "Color profile reference check."),
+            ]),
+        ]
+        try store.saveTasks(tasks)
+
+        let tabA = UUID()
+        let tabB = UUID()
+        let now = Date()
+        var handoffs: [HandoffRecord] = [
+            try makeHandoff(
+                targetID: tabA,
+                targetTitle: "GPU Runtime",
+                summary: "Fixed Studio Metal shader cache compilation stall by capping preload shards",
+                createdAt: now.addingTimeInterval(-600),
+                finishedAt: now.addingTimeInterval(-300)
+            ),
+        ]
+        for i in 1...6 {
+            handoffs.append(try makeHandoff(
+                targetID: tabB,
+                targetTitle: "Personal Tasks",
+                summary: "Reviewed monthly bill rate and phone screen calendar status \(i)",
+                createdAt: now.addingTimeInterval(Double(-i * 3600)),
+                finishedAt: now.addingTimeInterval(Double(-i * 3500))
+            ))
+        }
+        try store.saveHandoffs(handoffs)
+
+        try store.saveMessages(sessionID: tabA, messages: [
+            ChatMessage(role: .assistant, text: "Studio Metal shader cache stall reproduced when preload shards hit 32k.")
+        ], sessionTitle: "GPU Runtime")
+        try store.saveMessages(sessionID: tabB, messages: (1...7).map { i in
+            ChatMessage(role: .assistant, text: "Unrelated monthly bill rate and phone screen reminder entry \(i).")
+        }, sessionTitle: "Personal Notes")
+
+        // 1. Hardware/UI question sharing incidental words ("screen", "rate") must NOT pull old
+        //    interview or bill records (returns ZERO hits!).
+        let hwQuery = HomeFTS5Retrieval.retrieve(
+            query: "Why is my external monitor refresh rate flickering on the settings screen?",
+            store: store,
+            memoryVault: vault,
+            now: now
+        )
+        XCTAssertTrue(
+            hwQuery.snippets.isEmpty && hwQuery.formattedSuffix.isEmpty,
+            "Hardware/UI query with incidental words must not inject interview/bill records: \(hwQuery.snippets)"
+        )
+
+        // 2. Conversational stop-word-only turn with a previous turn about bills must return ZERO hits.
+        let prevBillTurn = ConversationTurn(
+            user: "Check my PG&E electric bill",
+            assistant: "PG&E electric bill is $142 due on the 15th."
+        )
+        let fillerTurn = HomeFTS5Retrieval.retrieve(
+            query: "Hey can you check how things are looking today?",
+            previous: prevBillTurn,
+            store: store,
+            memoryVault: vault,
+            now: now
+        )
+        XCTAssertTrue(
+            fillerTurn.snippets.isEmpty && fillerTurn.formattedSuffix.isEmpty,
+            "Stop-word-only conversational turn must return zero hits even with previous turn: \(fillerTurn.snippets)"
+        )
+
+        // 3. Short-token and pure-numeric noise produces zero query terms and zero hits.
+        let shortNoise = HomeFTS5Retrieval.retrieve(
+            query: "ui ok go 2026 142 15",
+            store: store,
+            memoryVault: vault,
+            now: now
+        )
+        XCTAssertEqual(shortNoise.queryTermCount, 0)
+        XCTAssertTrue(shortNoise.snippets.isEmpty)
+
+        // 4. Safe morphological matcher rejects short-prefix false positives ("back" vs "background")
+        //    while preserving genuine inflections ("shader" vs "shaders").
+        XCTAssertFalse(HomeFTS5Retrieval.tokensMatch(queryWord: "background", candidateWord: "back"))
+        XCTAssertFalse(HomeFTS5Retrieval.tokensMatch(queryWord: "interviewing", candidateWord: "inter"))
+        XCTAssertTrue(HomeFTS5Retrieval.tokensMatch(queryWord: "shaders", candidateWord: "shader"))
+        XCTAssertTrue(HomeFTS5Retrieval.tokensMatch(queryWord: "compiled", candidateWord: "compile"))
+
+        // 5. Relevant multi-term queries still retrieve the exact top matches cleanly.
+        let relevantShader = HomeFTS5Retrieval.retrieve(
+            query: "How did we fix the Studio Metal shader cache stall?",
+            store: store,
+            memoryVault: vault,
+            now: now
+        )
+        XCTAssertTrue(relevantShader.snippets.contains(where: { $0.scope == .memory && $0.sourceID == "studio-shader.md" }))
+        XCTAssertTrue(relevantShader.snippets.contains(where: { $0.scope == .records && $0.label.contains("GPU Incidents") }))
+        XCTAssertFalse(relevantShader.snippets.contains(where: { $0.label.contains("Interview") || $0.label.contains("Bills") }))
+
+        let relevantBill = HomeFTS5Retrieval.retrieve(
+            query: "When does the PG&E electric utility bill autopay settle?",
+            store: store,
+            memoryVault: vault,
+            now: now
+        )
+        XCTAssertTrue(relevantBill.snippets.contains(where: { $0.scope == .memory && $0.sourceID == "utility-bill.md" }))
+        XCTAssertTrue(relevantBill.snippets.contains(where: { $0.scope == .records && $0.label.contains("PG&E Electric Bill") }))
+
+        // 6. Single distinctive entity query still finds its unique record cleanly.
+        let entityHit = HomeFTS5Retrieval.retrieve(
+            query: "Rillmont",
+            store: store,
+            memoryVault: vault,
+            now: now
+        )
+        XCTAssertTrue(entityHit.snippets.contains(where: { $0.scope == .records && $0.label.contains("Rillmont") }),
+                      "Distinctive single-entity query should still match high-IDF record")
+    }
 }

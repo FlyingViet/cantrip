@@ -687,9 +687,8 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
             let tool = (meta["tool_name"] ?? meta["toolName"]) as? String
                 ?? Self.quotedTool(in: params["message"] as? String ?? "") ?? "a tool"
             let rawArgs = meta["arguments"] ?? meta["args"] ?? meta["tool_input"] ?? params["arguments"] ?? params["args"]
-            action = CantripHomeActionRequest(kind: .mcp, server: serverName, tool: tool,
-                                              mcpArguments: CantripHomeActionRequest.formatMCPArguments(rawArgs))
-            label = "use \(serverName) (\(tool))"
+            action = CantripHomeActionRequest(mcpServer: serverName, tool: tool, rawArguments: rawArgs)
+            label = "use \(action.server ?? serverName) (\(action.tool ?? tool))"
             accept = ["action": "accept", "content": [String: Any]()]; decline = ["action": "decline"]
         case "item/permissions/requestApproval":
             action = CantripHomeActionRequest(kind: .other, command: "more permissions")

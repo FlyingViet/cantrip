@@ -86,11 +86,83 @@ struct CantripHomeActionRequest: Equatable {
         return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 
+    /// Built-in Home on-demand MCP proxy identifiers (kept self-contained for standalone policy tests).
+    private static let homeLazyMCPServer = "cantrip_home_mcp"
+    private static let homeLazyMCPCallTool = "call_deferred_tool"
+    private static let homeLazyMCPListTool = "list_deferred_tools"
+
+    /// Unwraps `cantrip_home_mcp.call_deferred_tool(server, tool, arguments)` into the target MCP
+    /// server/tool so Agent Policy rules (such as Bitwarden `askEveryTime` approvals and Privacy
+    /// Gate restrictions) evaluate identically to direct MCP calls.
+    init(mcpServer rawServer: String?, tool rawTool: String?, rawArguments: Any?, readOnly: Bool = false) {
+        let trimmedServer = rawServer?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedTool = rawTool?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedServer?.lowercased() == Self.homeLazyMCPServer {
+            if trimmedTool == Self.homeLazyMCPListTool {
+                self.init(
+                    kind: .mcp,
+                    server: trimmedServer,
+                    tool: trimmedTool,
+                    mcpArguments: Self.formatMCPArguments(rawArguments),
+                    readOnly: true
+                )
+                return
+            }
+            if trimmedTool == Self.homeLazyMCPCallTool,
+               let dict = Self.decodeMCPArgumentDictionary(rawArguments),
+               let targetServer = (dict["server"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !targetServer.isEmpty,
+               let targetTool = (dict["tool"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !targetTool.isEmpty {
+                let targetArgs = dict["arguments"] ?? dict["args"]
+                self.init(
+                    kind: .mcp,
+                    server: targetServer,
+                    tool: targetTool,
+                    mcpArguments: Self.formatMCPArguments(targetArgs),
+                    readOnly: false
+                )
+                return
+            }
+        }
+        self.init(
+            kind: .mcp,
+            server: trimmedServer,
+            tool: trimmedTool,
+            mcpArguments: Self.formatMCPArguments(rawArguments),
+            readOnly: readOnly
+        )
+    }
+
+    private static func decodeMCPArgumentDictionary(_ raw: Any?) -> [String: Any]? {
+        if let dict = raw as? [String: Any] { return dict }
+        if let text = raw as? String,
+           let data = text.data(using: .utf8),
+           let dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            return dict
+        }
+        return nil
+    }
+
     /// The bridge's summary of a Copilot SDK permission request.
     init?(copilotJSON text: String) {
         guard let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
               let raw = object["kind"] as? String else { return nil }
         let kind = Kind(rawValue: raw) ?? .other
+        if kind == .mcp {
+            self.init(
+                mcpServer: object["serverName"] as? String,
+                tool: object["toolName"] as? String,
+                rawArguments: object["args"] ?? object["arguments"],
+                readOnly: object["readOnly"] as? Bool ?? false
+            )
+            command = object["fullCommandText"] as? String ?? ""
+            paths = (object["possiblePaths"] as? [String] ?? [])
+                + [object["fileName"] as? String, object["path"] as? String].compactMap { $0 }
+            url = object["url"] as? String
+            writesFiles = object["hasWriteFileRedirection"] as? Bool ?? false
+            return
+        }
         self.init(kind: kind)
         command = object["fullCommandText"] as? String ?? ""
         paths = (object["possiblePaths"] as? [String] ?? [])
@@ -133,9 +205,11 @@ struct CantripHomeActionRequest: Equatable {
             self.init(kind: .read, paths: path.isEmpty ? [] : [path], tool: name, readOnly: true)
         case let tool where tool.hasPrefix("mcp__"):
             let parts = tool.components(separatedBy: "__")
-            self.init(kind: .mcp, server: parts.count > 1 ? parts[1] : nil,
-                      tool: parts.count > 2 ? parts[2...].joined(separator: "__") : tool,
-                      mcpArguments: Self.formatMCPArguments(input))
+            self.init(
+                mcpServer: parts.count > 1 ? parts[1] : nil,
+                tool: parts.count > 2 ? parts[2...].joined(separator: "__") : tool,
+                rawArguments: input
+            )
         default:
             self.init(kind: .other, tool: name)
         }
@@ -165,9 +239,7 @@ struct CantripHomeActionRequest: Equatable {
                       tool: name, readOnly: true)
         case "call_mcp_tool":
             let rawArgs = input["Arguments"] ?? input["arguments"] ?? input["Args"] ?? input["args"]
-            self.init(kind: .mcp, server: input["ServerName"] as? String,
-                      tool: input["ToolName"] as? String,
-                      mcpArguments: Self.formatMCPArguments(rawArgs))
+            self.init(mcpServer: input["ServerName"] as? String, tool: input["ToolName"] as? String, rawArguments: rawArgs)
         case "manage_task" where (input["Action"] as? String)?.lowercased() == "send_input":
             // Input for a background task (a shell started with RunPersistent, say) runs like a command.
             self.init(kind: .shell, command: input["Input"] as? String ?? "")
@@ -177,9 +249,11 @@ struct CantripHomeActionRequest: Equatable {
         case let tool where tool.hasPrefix("mcp__") || tool.hasPrefix("mcp_"):
             let sep = tool.hasPrefix("mcp__") ? "__" : "_"
             let parts = tool.components(separatedBy: sep)
-            self.init(kind: .mcp, server: parts.count > 1 ? parts[1] : nil,
-                      tool: parts.count > 2 ? parts[2...].joined(separator: sep) : tool,
-                      mcpArguments: Self.formatMCPArguments(input))
+            self.init(
+                mcpServer: parts.count > 1 ? parts[1] : nil,
+                tool: parts.count > 2 ? parts[2...].joined(separator: sep) : tool,
+                rawArguments: input
+            )
         default:
             self.init(kind: .other, tool: name)
         }
@@ -219,8 +293,11 @@ struct CantripHomeActionRequest: Equatable {
             if !title.isEmpty {
                 let parts = title.components(separatedBy: "__")
                 if parts.count >= 3, parts[0] == "mcp" {
-                    self.init(kind: .mcp, server: parts[1], tool: parts[2...].joined(separator: "__"),
-                              mcpArguments: Self.formatMCPArguments(raw))
+                    self.init(
+                        mcpServer: parts[1],
+                        tool: parts[2...].joined(separator: "__"),
+                        rawArguments: raw
+                    )
                 } else {
                     self.init(kind: .mcp, tool: title, mcpArguments: Self.formatMCPArguments(raw))
                 }
