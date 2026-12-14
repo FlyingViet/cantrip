@@ -103,6 +103,11 @@ connect to the same live sessions over LAN or Tailscale.
 
 ## Features (macOS & Harness)
 
+The [paired coding pilot](Scripts/coding-pilot/README.md) measures standalone
+Codex against Cantrip's gated Codex execution on 20 synthetic repositories.
+It is separate from `cantrip eval run` and the historical `--suite coding`
+manifest. Live trials require explicit subscription opt-in.
+
 ### Specialist Agents & Orchestration
 
 - **Specialist Agents & Shared Rule Library:** create named domain specialists

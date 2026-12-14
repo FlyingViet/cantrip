@@ -30,6 +30,8 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
     var persistsSession = true
     /// Test seam: the app server to talk to (the default launches `codex app-server`).
     var makeServer: ((_ arguments: [String], _ environment: [String: String], _ workdir: String) throws -> CodexAppServer)?
+    /// XCTest replay only: never replace the fixture's restricted-read profile with workspace-write.
+    var isolatedCodingPilot = false
 
     private let persistKey: String
     private let settings = AppSettings.shared
@@ -267,6 +269,15 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
         let policy = Self.threadPolicy(access, sandboxActive: activeSandboxMode.isActive)
         var params: [String: Any] = ["cwd": workdir, "sandbox": policy.sandbox, "approvalPolicy": policy.approval,
                                      "developerInstructions": developerInstructions(workdir: workdir)]
+        if isolatedCodingPilot {
+            guard CantripPaths.isXCTestHost, !persistsSession, makeServer != nil, !readOnly else {
+                throw CodexAppServer.Failure(message: "A coding pilot requires an isolated test process.")
+            }
+            params.removeValue(forKey: "sandbox")
+            params["ephemeral"] = true
+            // Never permit elevation out of the profile, including after a sandbox failure.
+            params["approvalPolicy"] = "never"
+        }
         if !model.isEmpty { params["model"] = model }
         let savedFolder = UserDefaults.standard.string(forKey: threadFolderKey)
         if let saved = lock.withLock({ threadID }), savedFolder == nil || savedFolder == workdir {
@@ -284,6 +295,16 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
             }
         }
         let result = try await server.request("thread/start", params, timeout: 60)
+        if isolatedCodingPilot {
+            let sandbox = result["sandbox"] as? [String: Any]
+            guard (result["activePermissionProfile"] as? [String: Any])?["id"] as? String == "pilot",
+                  sandbox?["networkAccess"] as? Bool == false,
+                  result["approvalPolicy"] as? String == "never",
+                  result["modelProvider"] as? String == "openai",
+                  result["model"] as? String == model, result["reasoningEffort"] as? String == effort else {
+                throw CodexAppServer.Failure(message: "Coding pilot profile, provider, model or effort mismatch.")
+            }
+        }
         guard let id = (result["thread"] as? [String: Any])?["id"] as? String else {
             throw CodexAppServer.Failure(message: "Codex didn't start a conversation.")
         }

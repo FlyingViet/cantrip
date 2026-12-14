@@ -78,6 +78,12 @@ struct MainTabGateExecutionResult: Equatable, Sendable {
     let effectiveAutoFixEnabled: Bool
     let effectiveMaxAutoFixTurns: Int
     let skippedBecauseClean: Bool
+
+    func shouldAutoFix(attempt: Int, previousSignature: String?) -> Bool {
+        status == .failed && effectiveAutoFixEnabled
+            && attempt < min(effectiveMaxAutoFixTurns, MainTabGateEngine.maxAutoFixCeiling)
+            && (failureSignature == nil || failureSignature != previousSignature)
+    }
 }
 
 // MARK: - Main-Tab Post-Turn Gate Engine
@@ -810,22 +816,11 @@ extension ChatSession {
         }
 
         let previous = MainTabGateRuntimeStore.shared.entry(for: sessionID)
-        var shouldQueueAutoFix = false
-        var nextAttempt = previous.autoFixAttempt
+        let shouldQueueAutoFix = allowAutoFixQueue && !isPrivate && result.shouldAutoFix(
+            attempt: previous.autoFixAttempt, previousSignature: previous.lastFailureSignature
+        )
+        let nextAttempt = previous.autoFixAttempt + (shouldQueueAutoFix ? 1 : 0)
         let clampedMax = min(result.effectiveMaxAutoFixTurns, MainTabGateEngine.maxAutoFixCeiling)
-
-        if result.status == .failed,
-           allowAutoFixQueue,
-           result.effectiveAutoFixEnabled,
-           clampedMax > 0,
-           previous.autoFixAttempt < clampedMax,
-           !isPrivate {
-            let repeatedSameFailure = (result.failureSignature != nil && result.failureSignature == previous.lastFailureSignature)
-            if !repeatedSameFailure {
-                shouldQueueAutoFix = true
-                nextAttempt = previous.autoFixAttempt + 1
-            }
-        }
 
         let finalStatus: MainTabGateStatus = shouldQueueAutoFix ? .fixing : result.status
         MainTabGateRuntimeStore.shared.update(sessionID) { entry in
