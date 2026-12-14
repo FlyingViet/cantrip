@@ -19,6 +19,7 @@ enum CantripReasoningFormat {
     private static let markdownCache: NSCache<NSString, CachedAttributedString> = {
         let cache = NSCache<NSString, CachedAttributedString>()
         cache.countLimit = 400
+        cache.totalCostLimit = 8 * 1024 * 1024
         return cache
     }()
 
@@ -46,12 +47,13 @@ enum CantripReasoningFormat {
             failurePolicy: .returnPartiallyParsedIfPossible
         )
         let parsed = (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
-        markdownCache.setObject(CachedAttributedString(parsed), forKey: key)
+        markdownCache.setObject(CachedAttributedString(parsed), forKey: key, cost: max(1, text.utf8.count))
         return parsed
     }
 
-    /// Parses all step headings and bodies off the main thread and warms `markdownCache`, so
-    /// SwiftUI `body` evaluation renders pre-parsed `AttributedString`s with zero main-thread stalls.
+    /// Parses all step headings and bodies off the main thread and warms `markdownCache` (including
+    /// paragraph chunks for oversized steps), so SwiftUI `body` evaluation renders pre-parsed
+    /// `AttributedString`s with zero main-thread stalls.
     static func prepareRenderedSteps(_ steps: [CantripRemoteReasoningStep]) async -> [CantripRenderedReasoningStep] {
         await Task.detached(priority: .userInitiated) {
             steps.enumerated().map { idx, step in
@@ -59,13 +61,25 @@ enum CantripReasoningFormat {
                 let title = step.title.trimmingCharacters(in: .whitespacesAndNewlines)
                 let bodyText = step.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 let showHeading = !title.isEmpty && !(steps.count == 1 && title.lowercased() == "reasoning" && !bodyText.isEmpty)
+                let chunks = Self.bodyParagraphs(of: bodyText)
+                let bodyAttr: AttributedString
+                if chunks.count > 1 {
+                    for chunk in chunks {
+                        _ = Self.markdown(chunk)
+                    }
+                    // Oversized steps render per-paragraph chunks from `markdownCache`, so avoid
+                    // duplicating a monolithic multi-hundred-KB AttributedString in memory.
+                    bodyAttr = AttributedString()
+                } else {
+                    bodyAttr = bodyText.isEmpty ? AttributedString() : Self.markdown(bodyText)
+                }
                 return CantripRenderedReasoningStep(
                     number: num,
                     rawTitle: title,
                     rawBody: bodyText,
                     showHeading: showHeading,
                     title: showHeading ? Self.markdown(title) : AttributedString(),
-                    body: bodyText.isEmpty ? AttributedString() : Self.markdown(bodyText)
+                    body: bodyAttr
                 )
             }
         }.value
@@ -131,6 +145,54 @@ enum CantripReasoningFormat {
             return byNumber[step.number ?? index + 1] ?? step
         }
         return merged.count >= loaded.count ? merged : loaded
+    }
+
+    /// Splits very large reasoning bodies into bounded paragraph chunks so no single SwiftUI `Text`
+    /// ever allocates a giant untiled CoreAnimation/IOSurface backing layer on iOS.
+    static func bodyParagraphs(of text: String, maxChunkChars: Int = 3_000) -> [String] {
+        guard !text.isEmpty else { return [] }
+        guard text.count > maxChunkChars else { return [text] }
+        let paragraphs = text.components(separatedBy: "\n\n")
+        var chunks: [String] = []
+        var buffer = ""
+        func flushBuffer() {
+            if !buffer.isEmpty {
+                chunks.append(buffer)
+                buffer = ""
+            }
+        }
+        for paragraph in paragraphs {
+            if paragraph.count > maxChunkChars {
+                flushBuffer()
+                var start = paragraph.startIndex
+                while start < paragraph.endIndex {
+                    let hardEnd = paragraph.index(start, offsetBy: maxChunkChars, limitedBy: paragraph.endIndex) ?? paragraph.endIndex
+                    let splitEnd: String.Index
+                    if hardEnd < paragraph.endIndex,
+                       let newline = paragraph[start..<hardEnd].lastIndex(of: "\n") {
+                        splitEnd = paragraph.index(after: newline)
+                    } else if hardEnd < paragraph.endIndex,
+                              let space = paragraph[start..<hardEnd].lastIndex(of: " "),
+                              paragraph.distance(from: start, to: space) > maxChunkChars / 2 {
+                        splitEnd = paragraph.index(after: space)
+                    } else {
+                        splitEnd = hardEnd
+                    }
+                    let slice = String(paragraph[start..<splitEnd]).trimmingCharacters(in: .newlines)
+                    if !slice.isEmpty { chunks.append(slice) }
+                    start = splitEnd
+                }
+            } else if buffer.isEmpty {
+                buffer = paragraph
+            } else if buffer.count + 2 + paragraph.count <= maxChunkChars {
+                buffer += "\n\n" + paragraph
+            } else {
+                flushBuffer()
+                buffer = paragraph
+            }
+        }
+        flushBuffer()
+        return chunks
     }
 
     /// Host steps, or the whole reasoning as one step from Mac hosts that don't split it.
@@ -300,7 +362,12 @@ struct CantripReasoningSteps: View {
     private func scheduleLoad(force: Bool) {
         guard expanded, let load else { return }
         if !force, loaded != nil, !streaming { return }
-        coalescer.schedule(messageID: "inline-steps", revision: revisionKey, force: force) {
+        coalescer.schedule(
+            messageID: "inline-steps",
+            revision: revisionKey,
+            force: force,
+            minInterval: streaming ? .milliseconds(300) : .zero
+        ) {
             loading = true
             failure = nil
             defer { loading = false }
@@ -331,16 +398,22 @@ struct CantripReasoningStepList: View {
     var expandAllDetails = true
     var renderedSteps: [CantripRenderedReasoningStep]? = nil
 
-    /// Rows keep their identity by step number as older subagent steps scroll out.
-    private var numbered: [(index: Int, number: Int, step: CantripRemoteReasoningStep)] {
-        steps.enumerated().map { ($0, $1.number ?? $0 + 1, $1) }
+    /// Rows keep stable, guaranteed-unique identity even if live streaming updates transiently
+    /// report duplicate or unnumbered steps.
+    private var numbered: [(id: String, index: Int, number: Int, step: CantripRemoteReasoningStep)] {
+        var seen: Set<Int> = []
+        return steps.enumerated().map { idx, step in
+            let num = step.number ?? (idx + 1)
+            let uid = seen.insert(num).inserted ? "\(num)" : "\(num)#\(idx)"
+            return (uid, idx, num, step)
+        }
     }
 
     var body: some View {
         let items = numbered
-        let lastNumber = items.last?.number
+        let lastID = items.last?.id
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(items, id: \.number) { item in
+            ForEach(items, id: \.id) { item in
                 let preRendered: CantripRenderedReasoningStep? = {
                     guard let renderedSteps, item.index < renderedSteps.count else { return nil }
                     let candidate = renderedSteps[item.index]
@@ -351,7 +424,7 @@ struct CantripReasoningStepList: View {
                 CantripReasoningStepRow(
                     step: item.step,
                     number: item.number,
-                    isCurrent: streaming && item.number == lastNumber,
+                    isCurrent: streaming && item.id == lastID,
                     initiallyExpanded: expandAllDetails,
                     preRendered: preRendered
                 )
@@ -401,11 +474,6 @@ private struct CantripReasoningStepRow: View, Equatable {
         return CantripReasoningFormat.cachedMarkdown(title) ?? CantripReasoningFormat.markdown(title)
     }
 
-    private var renderedBody: AttributedString {
-        if let preRendered, !preRendered.body.characters.isEmpty { return preRendered.body }
-        return CantripReasoningFormat.cachedMarkdown(step.text) ?? CantripReasoningFormat.markdown(step.text)
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             if hasDetails {
@@ -424,13 +492,14 @@ private struct CantripReasoningStepRow: View, Equatable {
                     .accessibilityLabel(accessibilityLabel)
             }
             if expanded, hasDetails {
-                Text(renderedBody)
-                    .font(.caption)
-                    .lineSpacing(2.5)
-                    .foregroundStyle(CantripReasoningFormat.secondaryText)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, 24)
+                CantripReasoningBodyText(
+                    rawText: step.text,
+                    preRendered: preRendered.flatMap { $0.body.characters.isEmpty ? nil : $0.body },
+                    font: .caption,
+                    lineSpacing: 2.5,
+                    color: CantripReasoningFormat.secondaryText
+                )
+                .padding(.leading, 24)
             }
         }
         .padding(.horizontal, 10)
@@ -477,9 +546,51 @@ private struct CantripReasoningStepRow: View, Equatable {
     }
 }
 
+/// Renders reasoning body text safely across arbitrary lengths: short/normal steps render
+/// directly from the pre-parsed `AttributedString`, while oversized single-step blocks split into
+/// bounded paragraph chunks so iOS never allocates a giant untiled CoreAnimation backing layer.
+struct CantripReasoningBodyText: View {
+    let rawText: String
+    let preRendered: AttributedString?
+    let font: Font
+    let lineSpacing: CGFloat
+    let color: Color
+
+    var body: some View {
+        let chunks = CantripReasoningFormat.bodyParagraphs(of: rawText)
+        if chunks.count <= 1 {
+            let rendered = preRendered
+                ?? CantripReasoningFormat.cachedMarkdown(rawText)
+                ?? AttributedString(rawText)
+            Text(rendered)
+                .font(font)
+                .lineSpacing(lineSpacing)
+                .foregroundStyle(color)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            LazyVStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(chunks.enumerated()), id: \.offset) { _, chunk in
+                    let rendered = CantripReasoningFormat.cachedMarkdown(chunk)
+                        ?? AttributedString(chunk)
+                    Text(rendered)
+                        .font(font)
+                        .lineSpacing(lineSpacing)
+                        .foregroundStyle(color)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+    }
+}
+
 /// Monospaced block for tool commands, inputs, outputs, and unified diffs (`+`/`-`/`@@` highlighted).
-/// Caps very tall logs cleanly with a one-tap `"Show full output"` expansion so long builds remain readable.
-struct CantripDiffCodeBlockView: View {
+/// Caps very tall logs cleanly with bounded collapsed previews and virtualized chunked expansion
+/// so large outputs (100–500 KB+) never allocate gigabyte untiled `IOSurface` bitmaps on iOS.
+struct CantripDiffCodeBlockView: View, Equatable {
     let text: String
     var label: String? = nil
     var collapsedMaxHeight: CGFloat = 240
@@ -487,8 +598,44 @@ struct CantripDiffCodeBlockView: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var showAll = false
 
+    static let collapsedPreviewMaxLines = 24
+    static let collapsedPreviewMaxChars = 3_200
+    static let expandedLinesPerChunk = 30
+    static let maxVisualLineChars = 320
+
+    private static var expandedMaxHeight: CGFloat {
+        #if os(macOS)
+        return 560
+        #else
+        return 460
+        #endif
+    }
+
+    private final class CachedAttributedDiff {
+        let value: AttributedString
+        init(_ value: AttributedString) { self.value = value }
+    }
+
+    private static let diffCache: NSCache<NSString, CachedAttributedDiff> = {
+        let cache = NSCache<NSString, CachedAttributedDiff>()
+        cache.countLimit = 200
+        cache.totalCostLimit = 4 * 1024 * 1024
+        return cache
+    }()
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.text == rhs.text && lhs.label == rhs.label && lhs.collapsedMaxHeight == rhs.collapsedMaxHeight
+    }
+
     private var isUnifiedDiff: Bool {
-        text.contains("\n@@ ") || text.hasPrefix("diff --git") || text.hasPrefix("--- ") || text.contains("\n+++ ")
+        Self.detectUnifiedDiff(text)
+    }
+
+    static func detectUnifiedDiff(_ text: String) -> Bool {
+        // Inspect the leading 8 KB so very large outputs avoid scanning hundreds of kilobytes per render.
+        let sampleEnd = text.utf8.index(text.startIndex, offsetBy: min(text.utf8.count, 8_192))
+        let sample = text[..<sampleEnd]
+        return sample.contains("\n@@ ") || sample.hasPrefix("diff --git") || sample.hasPrefix("--- ") || sample.contains("\n+++ ")
     }
 
     private var lineCount: Int {
@@ -510,6 +657,9 @@ struct CantripDiffCodeBlockView: View {
     }
 
     var body: some View {
+        let lines = lineCount
+        let long = lines > 18 || text.utf8.count > 1_800
+        let diff = isUnifiedDiff
         VStack(alignment: .leading, spacing: 4) {
             if let label, !label.isEmpty {
                 HStack(spacing: 6) {
@@ -518,8 +668,8 @@ struct CantripDiffCodeBlockView: View {
                         .tracking(0.4)
                         .foregroundStyle(.secondary)
                     Spacer(minLength: 4)
-                    if isLong {
-                        Button(showAll ? "Collapse" : "Show all (\(lineCount) lines)") {
+                    if long {
+                        Button(showAll ? "Collapse" : "Show all (\(lines) lines)") {
                             withAnimation(.easeOut(duration: 0.16)) { showAll.toggle() }
                         }
                         .font(.caption.weight(.semibold))
@@ -533,15 +683,36 @@ struct CantripDiffCodeBlockView: View {
                 }
             }
             Group {
-                if showAll || !isLong {
-                    ScrollView(.horizontal, showsIndicators: true) {
-                        codeContent
+                if !long {
+                    let preview = Self.collapsedPreview(
+                        of: text,
+                        maxLines: 24,
+                        maxChars: 2_400,
+                        maxLineLength: Self.maxVisualLineChars
+                    )
+                    chunkTextView(preview.text, isDiff: diff)
+                } else if !showAll {
+                    let preview = Self.collapsedPreview(of: text, maxLines: 14, maxChars: 2_000)
+                    VStack(alignment: .leading, spacing: 6) {
+                        chunkTextView(preview.text, isDiff: diff)
+                        if preview.truncated {
+                            Text("Previewing first \(preview.shownLines) of \(lines) lines — tap \"Show all\" for full output")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
-                    ScrollView([.horizontal, .vertical], showsIndicators: true) {
-                        codeContent
+                    let chunks = Self.displayChunks(of: text)
+                    ScrollView(.vertical, showsIndicators: true) {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(chunks.enumerated()), id: \.offset) { _, chunk in
+                                chunkTextView(chunk, isDiff: diff)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .frame(maxHeight: collapsedMaxHeight)
+                    .frame(maxHeight: Self.expandedMaxHeight)
                 }
             }
             .padding(8)
@@ -551,10 +722,10 @@ struct CantripDiffCodeBlockView: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(boxBorder, lineWidth: 0.75)
             )
-            if label == nil, isLong {
+            if label == nil, long {
                 HStack {
                     Spacer()
-                    Button(showAll ? "Collapse output" : "Show full output (\(lineCount) lines)") {
+                    Button(showAll ? "Collapse output" : "Show full output (\(lines) lines)") {
                         withAnimation(.easeOut(duration: 0.16)) { showAll.toggle() }
                     }
                     .font(.caption.weight(.semibold))
@@ -570,15 +741,15 @@ struct CantripDiffCodeBlockView: View {
     }
 
     @ViewBuilder
-    private var codeContent: some View {
-        if isUnifiedDiff {
-            Text(Self.attributedDiff(text, dark: colorScheme == .dark))
+    private func chunkTextView(_ chunk: String, isDiff: Bool) -> some View {
+        if isDiff {
+            Text(Self.attributedDiff(chunk, dark: colorScheme == .dark))
                 .font(.caption.monospaced())
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            Text(text)
+            Text(chunk)
                 .font(.caption.monospaced())
                 .foregroundStyle(.primary.opacity(colorScheme == .dark ? 0.88 : 0.86))
                 .textSelection(.enabled)
@@ -587,26 +758,145 @@ struct CantripDiffCodeBlockView: View {
         }
     }
 
+    /// Produces a bounded preview window for collapsed code/diff blocks so SwiftUI never creates
+    /// gigabyte backing bitmaps for off-screen lines.
+    static func collapsedPreview(
+        of text: String,
+        maxLines: Int = collapsedPreviewMaxLines,
+        maxChars: Int = collapsedPreviewMaxChars,
+        maxLineLength: Int = maxVisualLineChars
+    ) -> (text: String, shownLines: Int, truncated: Bool) {
+        guard !text.isEmpty else { return ("", 0, false) }
+        var out = ""
+        out.reserveCapacity(min(text.count, maxChars + 32))
+        var shownLines = 0
+        var truncated = false
+        var cursor = text.startIndex
+        while cursor < text.endIndex {
+            if shownLines >= maxLines || out.count >= maxChars {
+                truncated = true
+                break
+            }
+            let newline = text[cursor...].firstIndex(of: "\n")
+            let rawLineEnd = newline ?? text.endIndex
+            let remainingBudget = max(1, maxChars - out.count)
+            let lineBudget = min(maxLineLength, remainingBudget)
+            let clampedEnd = text.index(cursor, offsetBy: lineBudget, limitedBy: rawLineEnd) ?? rawLineEnd
+            if shownLines > 0 { out.append("\n") }
+            out.append(contentsOf: text[cursor..<clampedEnd])
+            if clampedEnd < rawLineEnd {
+                out.append("…")
+                truncated = true
+            }
+            shownLines += 1
+            if let newline {
+                cursor = text.index(after: newline)
+                if cursor < text.endIndex, shownLines >= maxLines || out.count >= maxChars {
+                    truncated = true
+                    break
+                }
+            } else {
+                break
+            }
+        }
+        return (out, shownLines, truncated)
+    }
+
+    /// Splits arbitrarily large logs or minified single-line payloads into bounded visual chunks
+    /// safe for virtualized `LazyVStack` rendering on iOS.
+    static func displayChunks(
+        of text: String,
+        linesPerChunk: Int = expandedLinesPerChunk,
+        maxLineLength: Int = maxVisualLineChars
+    ) -> [String] {
+        guard !text.isEmpty else { return [] }
+        let safeLinesPerChunk = max(1, linesPerChunk)
+        let safeMaxLine = max(40, maxLineLength)
+        var chunks: [String] = []
+        var currentLines: [String] = []
+        currentLines.reserveCapacity(safeLinesPerChunk)
+
+        func pushVisualLine(_ line: String) {
+            currentLines.append(line)
+            if currentLines.count >= safeLinesPerChunk {
+                chunks.append(currentLines.joined(separator: "\n"))
+                currentLines.removeAll(keepingCapacity: true)
+            }
+        }
+
+        var cursor = text.startIndex
+        while cursor < text.endIndex {
+            let newline = text[cursor...].firstIndex(of: "\n")
+            let lineEnd = newline ?? text.endIndex
+            let line = text[cursor..<lineEnd]
+            if line.count <= safeMaxLine {
+                pushVisualLine(String(line))
+            } else {
+                var sliceStart = cursor
+                while sliceStart < lineEnd {
+                    let sliceEnd = text.index(sliceStart, offsetBy: safeMaxLine, limitedBy: lineEnd) ?? lineEnd
+                    pushVisualLine(String(text[sliceStart..<sliceEnd]))
+                    sliceStart = sliceEnd
+                }
+            }
+            if let newline {
+                cursor = text.index(after: newline)
+            } else {
+                break
+            }
+        }
+        if !currentLines.isEmpty {
+            chunks.append(currentLines.joined(separator: "\n"))
+        }
+        return chunks
+    }
+
     static func attributedDiff(_ diff: String, dark: Bool) -> AttributedString {
+        guard !diff.isEmpty else { return AttributedString() }
+        let cacheable = diff.utf8.count <= 16_384
+        let cacheKey: NSString? = cacheable ? "\(dark ? "D" : "L"):\(diff.utf8.count):\(diff)" as NSString : nil
+        if let cacheKey, let hit = diffCache.object(forKey: cacheKey) {
+            return hit.value
+        }
+
         let addedColor: Color = dark ? Color(red: 0.36, green: 0.90, blue: 0.60) : Color(red: 0.05, green: 0.48, blue: 0.22)
         let removedColor: Color = dark ? Color(red: 1.0, green: 0.48, blue: 0.48) : Color(red: 0.76, green: 0.11, blue: 0.11)
         let hunkColor: Color = dark ? Color(red: 0.48, green: 0.76, blue: 1.0) : Color(red: 0.05, green: 0.37, blue: 0.80)
         let normalColor: Color = dark ? Color.white.opacity(0.84) : Color.black.opacity(0.82)
 
-        var out = AttributedString()
-        let lines = diff.split(separator: "\n", omittingEmptySubsequences: false)
-        for (idx, line) in lines.enumerated() {
-            var segment = AttributedString(idx + 1 < lines.count ? "\(line)\n" : String(line))
-            if line.hasPrefix("@@") {
-                segment.foregroundColor = hunkColor
-            } else if line.hasPrefix("+") && !line.hasPrefix("+++") {
-                segment.foregroundColor = addedColor
-            } else if line.hasPrefix("-") && !line.hasPrefix("---") {
-                segment.foregroundColor = removedColor
-            } else {
-                segment.foregroundColor = normalColor
+        var out = AttributedString(diff)
+        out.foregroundColor = normalColor
+        let chars = out.characters
+        var lineStart = chars.startIndex
+        while lineStart < chars.endIndex {
+            let nl = chars[lineStart...].firstIndex(of: "\n")
+            let lineEnd = nl.map { chars.index(after: $0) } ?? chars.endIndex
+            let first = chars[lineStart]
+            if first == "@" {
+                let next = chars.index(after: lineStart)
+                if next < lineEnd, chars[next] == "@" {
+                    out[lineStart..<lineEnd].foregroundColor = hunkColor
+                }
+            } else if first == "+" {
+                let s1 = chars.index(after: lineStart)
+                let s2 = s1 < lineEnd ? chars.index(after: s1) : lineEnd
+                let isHeader = s2 < lineEnd && chars[s1] == "+" && chars[s2] == "+"
+                if !isHeader {
+                    out[lineStart..<lineEnd].foregroundColor = addedColor
+                }
+            } else if first == "-" {
+                let s1 = chars.index(after: lineStart)
+                let s2 = s1 < lineEnd ? chars.index(after: s1) : lineEnd
+                let isHeader = s2 < lineEnd && chars[s1] == "-" && chars[s2] == "-"
+                if !isHeader {
+                    out[lineStart..<lineEnd].foregroundColor = removedColor
+                }
             }
-            out.append(segment)
+            lineStart = lineEnd
+        }
+
+        if let cacheKey {
+            diffCache.setObject(CachedAttributedDiff(out), forKey: cacheKey, cost: max(1, diff.utf8.count))
         }
         return out
     }
