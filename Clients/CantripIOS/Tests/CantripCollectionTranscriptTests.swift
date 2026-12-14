@@ -787,4 +787,137 @@ final class CantripCollectionTranscriptTests: XCTestCase {
         let finalCV = try await settle(controller, ms: 160)
         assertAtBottom(finalCV)
     }
+
+    func testBottomFollowStateReengagesAfterScrollUpAndBackDownWithRubberBandAndSingleGesture() {
+        let minY: CGFloat = 0
+        let maxY: CGFloat = 1_000
+
+        // 1. Scroll up slightly (80pt) -> disengages; scroll back down with bottom rubber-band overscroll
+        //    rebound (maxY + 35 -> maxY + 12 -> maxY) -> MUST re-engage and NOT re-latch upward!
+        var state = CantripTranscriptBottomFollowState()
+        XCTAssertTrue(state.followsBottom)
+
+        state.beginUserDrag()
+        _ = state.handleScrollTick(previousOffsetY: 1_000, currentOffsetY: 920, minOffsetY: minY, maxOffsetY: maxY, isUserActive: true)
+        XCTAssertFalse(state.followsBottom, "Scrolling up 80pt must disengage follow and show Latest")
+        state.finishUserScroll(currentOffsetY: 920, minOffsetY: minY, maxOffsetY: maxY)
+        XCTAssertFalse(state.followsBottom, "Settling 80pt above bottom after upward drag stays disengaged")
+
+        // Drag/flick downward all the way to bottom and overshoot by +35pt into rubber-band bounce.
+        state.beginUserDrag()
+        _ = state.handleScrollTick(previousOffsetY: 920, currentOffsetY: 985, minOffsetY: minY, maxOffsetY: maxY, isUserActive: true)
+        XCTAssertTrue(state.followsBottom, "Scrolling down within 24pt of bottom re-engages live")
+        _ = state.handleScrollTick(previousOffsetY: 985, currentOffsetY: 1_035, minOffsetY: minY, maxOffsetY: maxY, isUserActive: true)
+        XCTAssertTrue(state.followsBottom)
+        // Spring rebounds back from 1035 -> 1012 -> 1000 (currentY < prevY, but rebounding from bottom overscroll!).
+        let rebound1 = state.handleScrollTick(previousOffsetY: 1_035, currentOffsetY: 1_012, minOffsetY: minY, maxOffsetY: maxY, isUserActive: true)
+        let rebound2 = state.handleScrollTick(previousOffsetY: 1_012, currentOffsetY: 1_000, minOffsetY: minY, maxOffsetY: maxY, isUserActive: true)
+        XCTAssertFalse(rebound1, "Bottom rubber-band rebound must NOT be classified as upward scroll")
+        XCTAssertFalse(rebound2, "Final bottom rubber-band rebound frame must NOT be classified as upward scroll")
+        XCTAssertTrue(state.followsBottom)
+        state.finishUserScroll(currentOffsetY: 1_000, minOffsetY: minY, maxOffsetY: maxY)
+        XCTAssertTrue(state.followsBottom, "Settling at bottom after rubber-band bounce must keep followsBottom=true")
+
+        // 2. Single continuous gesture: scroll up 120pt then right back down to bottom without lifting finger.
+        state.beginUserDrag()
+        _ = state.handleScrollTick(previousOffsetY: 1_000, currentOffsetY: 880, minOffsetY: minY, maxOffsetY: maxY, isUserActive: true)
+        XCTAssertFalse(state.followsBottom)
+        _ = state.handleScrollTick(previousOffsetY: 880, currentOffsetY: 998, minOffsetY: minY, maxOffsetY: maxY, isUserActive: true)
+        XCTAssertTrue(state.followsBottom, "Reversing downward to bottom in same gesture clears upward latch")
+        state.finishUserScroll(currentOffsetY: 998, minOffsetY: minY, maxOffsetY: maxY)
+        XCTAssertTrue(state.followsBottom)
+
+        // 3. Soft downward deceleration landing 28pt from bottom (<= 36pt settled threshold) re-engages.
+        state.beginUserDrag()
+        _ = state.handleScrollTick(previousOffsetY: 1_000, currentOffsetY: 700, minOffsetY: minY, maxOffsetY: maxY, isUserActive: true)
+        state.finishUserScroll(currentOffsetY: 700, minOffsetY: minY, maxOffsetY: maxY)
+        XCTAssertFalse(state.followsBottom)
+
+        state.beginUserDrag()
+        _ = state.handleScrollTick(previousOffsetY: 700, currentOffsetY: 972, minOffsetY: minY, maxOffsetY: maxY, isUserActive: true)
+        state.finishUserScroll(currentOffsetY: 972, minOffsetY: minY, maxOffsetY: maxY)
+        XCTAssertTrue(state.followsBottom, "Scrolling down to rest within 36pt of bottom must hide Latest")
+
+        // 4. Modest upward scroll (10pt above bottom) during streaming stays disengaged at rest.
+        state.beginUserDrag()
+        _ = state.handleScrollTick(previousOffsetY: 1_000, currentOffsetY: 990, minOffsetY: minY, maxOffsetY: maxY, isUserActive: true)
+        XCTAssertFalse(state.followsBottom)
+        state.finishUserScroll(currentOffsetY: 990, minOffsetY: minY, maxOffsetY: maxY)
+        XCTAssertFalse(state.followsBottom, "Intentional upward nudge of 10pt must stay disengaged so streaming won't yank")
+
+        // 5. Prefetch policy also ignores bottom rubber-band rebound.
+        XCTAssertFalse(CantripTranscriptPrefetchPolicy.isReadingHistory(
+            was: false, previousOffsetY: 1_030, currentOffsetY: 1_000, topInset: 0, distanceFromBottom: 0, userDriven: true
+        ))
+    }
+
+    func testScrollUpSlightlyThenBackDownWithRubberBandHidesLatestAndResumesFollow() async throws {
+        final class FollowTrackingModel: ObservableObject {
+            @Published var items: [CollectionHarnessModel.RowItem] = (0..<12).map { i in
+                .init(id: "row-\(i)", height: 140, estimate: 140, label: "Message \(i)")
+            }
+            var followStates: [Bool] = []
+        }
+        struct FollowTrackingHarness: View {
+            @ObservedObject var state: FollowTrackingModel
+            var body: some View {
+                CantripTranscriptCollectionView(
+                    rows: state.items.map { item in
+                        CantripTranscriptRow(
+                            id: AnyHashable(item.id),
+                            revision: item.revision,
+                            estimatedHeight: item.estimate
+                        ) {
+                            Text(item.label)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .frame(height: item.height)
+                        }
+                    },
+                    onFollowStateChanged: { following in
+                        state.followStates.append(following)
+                    }
+                )
+                .frame(width: 393, height: 500)
+            }
+        }
+
+        let state = FollowTrackingModel()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let controller = UIHostingController(rootView: FollowTrackingHarness(state: state))
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 560)
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+
+        let cv = try await settle(controller, ms: 220)
+        assertAtBottom(cv)
+        let bottomY = maxOffsetY(of: cv)
+
+        // 1. Scroll up a little bit (90pt) -> Latest button appears (`following == false`).
+        cv.delegate?.scrollViewWillBeginDragging?(cv)
+        cv.setContentOffset(CGPoint(x: 0, y: bottomY - 90), animated: false)
+        cv.delegate?.scrollViewDidScroll?(cv)
+        cv.delegate?.scrollViewDidEndDragging?(cv, willDecelerate: false)
+        _ = try await settle(controller, ms: 120)
+        XCTAssertEqual(state.followStates.last, false, "Scrolling up slightly must show Latest button")
+
+        // 2. Scroll all the way back down with realistic rubber-band overscroll (+32pt) and rebound to bottom!
+        cv.delegate?.scrollViewWillBeginDragging?(cv)
+        cv.setContentOffset(CGPoint(x: 0, y: bottomY + 32), animated: false)
+        cv.delegate?.scrollViewDidScroll?(cv)
+        cv.setContentOffset(CGPoint(x: 0, y: bottomY + 12), animated: false)
+        cv.delegate?.scrollViewDidScroll?(cv)
+        cv.setContentOffset(CGPoint(x: 0, y: bottomY), animated: false)
+        cv.delegate?.scrollViewDidScroll?(cv)
+        cv.delegate?.scrollViewDidEndDragging?(cv, willDecelerate: true)
+        cv.delegate?.scrollViewDidEndDecelerating?(cv)
+        _ = try await settle(controller, ms: 120)
+        XCTAssertEqual(state.followStates.last, true, "Scrolling all the way back down with rubber-band rebound must hide Latest button")
+
+        // 3. Subsequent streaming growth automatically follows the bottom again!
+        state.items[11].height = 280
+        state.items[11].revision += 1
+        assertAtBottom(try await settle(controller, ms: 160))
+    }
 }

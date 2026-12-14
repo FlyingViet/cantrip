@@ -177,6 +177,30 @@ final class CantripStreamingSmoothnessUITests: XCTestCase {
             0,
             "Must observe 0 unexpected programmatic scroll reversals while user is scrolling"
         )
+
+        // Phase D — Scroll up slightly (Latest button must appear and be hittable), then scroll
+        // all the way back down to the bottom (Latest button must automatically disappear).
+        let latestBtn = app.buttons["Scroll to latest message"]
+        let nudgeUpFrom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.36))
+        let nudgeUpTo = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62))
+        nudgeUpFrom.press(forDuration: 0.04, thenDragTo: nudgeUpTo, withVelocity: .slow, thenHoldForDuration: 0.04)
+        let latestShown = waitUntil(timeout: 5) { latestBtn.exists && latestBtn.isHittable }
+        XCTAssertTrue(
+            latestShown,
+            "Scrolling up slightly from the bottom must show the hittable Latest button"
+        )
+
+        let backDownFrom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.68))
+        let backDownTo = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.24))
+        for _ in 0..<2 where latestBtn.exists && latestBtn.isHittable {
+            backDownFrom.press(forDuration: 0.04, thenDragTo: backDownTo, withVelocity: .slow, thenHoldForDuration: 0.04)
+            Thread.sleep(forTimeInterval: 0.35)
+        }
+        let latestDismissed = waitUntil(timeout: 5) { !latestBtn.exists || !latestBtn.isHittable }
+        XCTAssertTrue(
+            latestDismissed,
+            "Scrolling all the way back down to the bottom must automatically hide the Latest button"
+        )
     }
 
     // MARK: - Helpers

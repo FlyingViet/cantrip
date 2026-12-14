@@ -286,6 +286,104 @@ enum CantripTranscriptLatestButtonStyle {
     case familiar
 }
 
+/// Pure bottom-follow and "Latest" button state machine for `CantripTranscriptCollectionView`.
+/// Disengages immediately on any genuine upward scroll above the bottom stop (so live streaming
+/// never fights the reader's finger), ignores bottom rubber-band overscroll rebounds, and
+/// reliably re-engages bottom-follow when the reader scrolls back down to the latest message.
+struct CantripTranscriptBottomFollowState: Equatable {
+    enum Direction: Equatable {
+        case none
+        case up
+        case down
+    }
+
+    static let movementDeadband: CGFloat = 0.5
+    static let bottomEdgeTolerance: CGFloat = 2.0
+    static let liveDownwardReengageDistance: CGFloat = 24.0
+    static let settledReengageDistance: CGFloat = 36.0
+    static let farFromBottomDistance: CGFloat = 72.0
+
+    var followsBottom: Bool = true
+    var lastUserDirection: Direction = .none
+
+    mutating func beginUserDrag() {
+        lastUserDirection = .none
+    }
+
+    mutating func handleScrollTick(
+        previousOffsetY: CGFloat,
+        currentOffsetY: CGFloat,
+        minOffsetY: CGFloat,
+        maxOffsetY: CGFloat,
+        isUserActive: Bool
+    ) -> Bool {
+        let contentFits = (maxOffsetY - minOffsetY) <= 1.0
+        if contentFits {
+            lastUserDirection = .none
+            followsBottom = true
+            return false
+        }
+        guard isUserActive else { return false }
+
+        let distBottom = max(0, maxOffsetY - currentOffsetY)
+        let isAtOrPastBottom = currentOffsetY >= maxOffsetY - 1.0
+        let isReboundingFromBottomOverscroll = previousOffsetY > maxOffsetY + Self.movementDeadband
+            && currentOffsetY >= maxOffsetY - Self.bottomEdgeTolerance
+
+        // Genuine upward movement above the bottom resting stop disengages auto-follow immediately.
+        let movedUp = currentOffsetY < previousOffsetY - Self.movementDeadband
+            && !isAtOrPastBottom
+            && !isReboundingFromBottomOverscroll
+        if movedUp {
+            lastUserDirection = .up
+            followsBottom = false
+            return true
+        }
+
+        // Downward movement, reaching the bottom stop, or rebounding from bottom rubber-band
+        // overscroll counts as downward/bottom-bound intent and clears any earlier upward latch.
+        let movedDownOrAtBottom = currentOffsetY > previousOffsetY + Self.movementDeadband
+            || isAtOrPastBottom
+            || isReboundingFromBottomOverscroll
+        if movedDownOrAtBottom {
+            lastUserDirection = .down
+            if distBottom <= Self.liveDownwardReengageDistance || isAtOrPastBottom {
+                followsBottom = true
+            } else if distBottom >= Self.farFromBottomDistance {
+                followsBottom = false
+            }
+            return false
+        }
+
+        if distBottom >= Self.farFromBottomDistance {
+            followsBottom = false
+        }
+        return false
+    }
+
+    mutating func finishUserScroll(
+        currentOffsetY: CGFloat,
+        minOffsetY: CGFloat,
+        maxOffsetY: CGFloat
+    ) {
+        let endedDirection = lastUserDirection
+        lastUserDirection = .none
+        let contentFits = (maxOffsetY - minOffsetY) <= 1.0
+        if contentFits {
+            followsBottom = true
+            return
+        }
+        let distBottom = max(0, maxOffsetY - currentOffsetY)
+        if distBottom <= Self.bottomEdgeTolerance {
+            followsBottom = true
+        } else if endedDirection == .up {
+            followsBottom = false
+        } else {
+            followsBottom = distBottom <= Self.settledReengageDistance
+        }
+    }
+}
+
 /// Early upward history prefetch policy (~2.5–3x viewport height) so older pages download and
 /// pre-parse off the main thread long before the reader approaches the top edge.
 enum CantripTranscriptPrefetchPolicy {
@@ -306,7 +404,8 @@ enum CantripTranscriptPrefetchPolicy {
         userDriven: Bool
     ) -> Bool {
         if userDriven {
-            if currentOffsetY < previousOffsetY - 0.5 { return true }
+            // Rebounding back from bottom rubber-band overscroll is not scrolling up into history.
+            if currentOffsetY < previousOffsetY - 0.5, distanceFromBottom > 1.0 { return true }
             // Springing back from the top rubber-band bounce is not a downward scroll.
             if currentOffsetY > previousOffsetY + 0.5, previousOffsetY >= -topInset {
                 return false

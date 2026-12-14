@@ -572,6 +572,7 @@ struct CantripTranscriptCollectionView: View {
     var latestButtonStyle: CantripTranscriptLatestButtonStyle = .cantrip
     var dismissKeyboard: () -> Void = {}
     var loadOlder: () -> Void = {}
+    var onFollowStateChanged: ((Bool) -> Void)? = nil
 
     @State private var showLatestButton = false
     @State private var manualLatestNonce = 0
@@ -600,6 +601,7 @@ struct CantripTranscriptCollectionView: View {
                 if showLatestButton != shouldShow {
                     showLatestButton = shouldShow
                 }
+                onFollowStateChanged?(following)
             }
         )
         .ignoresSafeArea(.container, edges: .top)
@@ -614,7 +616,6 @@ struct CantripTranscriptCollectionView: View {
                 .opacity(showLatestButton ? 1 : 0)
                 .scaleEffect(showLatestButton ? 1 : 0.92)
                 .allowsHitTesting(showLatestButton)
-                .accessibilityHidden(!showLatestButton)
         }
         .animation(.easeOut(duration: 0.16), value: showLatestButton)
     }
@@ -627,8 +628,10 @@ struct CantripTranscriptCollectionView: View {
                 Label("Latest", systemImage: "arrow.down")
             }
             .buttonStyle(.borderedProminent)
-            .padding()
+            .disabled(!showLatestButton)
             .accessibilityLabel("Scroll to latest message")
+            .accessibilityHidden(!showLatestButton)
+            .padding()
         case .familiar:
             Button { manualLatestNonce += 1 } label: {
                 Label("Latest", systemImage: "arrow.down")
@@ -640,9 +643,11 @@ struct CantripTranscriptCollectionView: View {
                     .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
             }
             .buttonStyle(.plain)
-            .padding(14)
+            .disabled(!showLatestButton)
             .accessibilityLabel("Scroll to latest message")
             .accessibilityIdentifier("familiar.chat.latest")
+            .accessibilityHidden(!showLatestButton)
+            .padding(14)
             .transition(.opacity.combined(with: .scale(scale: 0.92)))
         }
     }
@@ -763,18 +768,36 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
         private var envSignature: Int = 0
         private var pendingWidthChangeAnchor: VisibleAnchor?
 
-        private var followsBottom = true {
-            didSet {
-                if followsBottom != oldValue {
-                    let value = followsBottom
-                    DispatchQueue.main.async { [weak self] in
-                        self?.onFollowStateChange(value)
-                    }
+        private var bottomFollow = CantripTranscriptBottomFollowState()
+        private var lastNotifiedFollowsBottom = true
+        private var pendingFollowNotification = false
+
+        private var followsBottom: Bool {
+            get { bottomFollow.followsBottom }
+            set {
+                let old = bottomFollow.followsBottom
+                bottomFollow.followsBottom = newValue
+                if newValue != old {
+                    scheduleFollowStateNotification()
                 }
             }
         }
+
+        private func scheduleFollowStateNotification() {
+            guard !pendingFollowNotification else { return }
+            pendingFollowNotification = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.pendingFollowNotification = false
+                let current = self.bottomFollow.followsBottom
+                if current != self.lastNotifiedFollowsBottom {
+                    self.lastNotifiedFollowsBottom = current
+                    self.onFollowStateChange(current)
+                }
+            }
+        }
+
         private var userIsScrolling = false
-        private var scrolledUpInCurrentGesture = false
         private var userInteracted = false
         private var readingHistory = false
         private var isProgrammaticScroll = false
@@ -1100,6 +1123,10 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
 
             if !isFrozenSlide && followsBottom && !isUserActivelyScrolling(cv) && !sendStage.isHoldingPromptAtTop {
                 pinToBottomSynchronously(in: cv)
+            } else if !followsBottom && !isUserActivelyScrolling(cv) && (maxOffsetY(in: cv) - minOffsetY(in: cv)) <= 1.0 {
+                // Entire transcript now fits in the viewport: clear any stranded "Latest" button.
+                followsBottom = true
+                readingHistory = false
             }
         }
 
@@ -1787,7 +1814,7 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
             }
             #endif
             userIsScrolling = true
-            scrolledUpInCurrentGesture = false
+            bottomFollow.beginUserDrag()
             userInteracted = true
             isProgrammaticScroll = false
             pendingSendAnchorID = nil
@@ -1800,37 +1827,39 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
             let prevY = lastOffsetY ?? currentY
             lastOffsetY = currentY
 
-            let distBottom = distanceFromBottom(in: cv)
+            let minY = minOffsetY(in: cv)
+            let maxY = maxOffsetY(in: cv)
+            let distBottom = max(0, maxY - currentY)
             let topInset = cv.adjustedContentInset.top
             let vpHeight = viewportHeight(in: cv)
             let activeScroll = isUserActivelyScrolling(cv)
 
             let userDriven = activeScroll
-                || (!isProgrammaticScroll && currentY < prevY - 0.5)
+                || (!isProgrammaticScroll && currentY < prevY - 0.5 && distBottom > 1.0)
 
             if activeScroll {
-                let movedUp = currentY < prevY - 0.5
-                if movedUp {
-                    scrolledUpInCurrentGesture = true
-                    // Disengage auto-follow immediately on ANY upward scroll so incoming streaming
-                    // tokens append cleanly downward instead of pushing visible text upward.
-                    if followsBottom { followsBottom = false }
-                    if sendStage.isActive && !sendStage.userScrolledAway {
-                        let visibleMaxY = currentY + cv.bounds.height - cv.adjustedContentInset.bottom
-                        var nextStage = sendStage
-                        nextStage.handleUserScroll(visibleMaxY: visibleMaxY, realContentHeight: layout.realContentHeight)
-                        // Defer any spacerHeight collapse until `finishUserScroll` so contentSize
-                        // never shocks mid-drag.
-                        sendStage = nextStage
-                    }
-                } else if distBottom >= TranscriptFollowPolicy.farFromBottomDistance {
-                    if followsBottom { followsBottom = false }
-                    if sendStage.isActive && !sendStage.userScrolledAway {
-                        let visibleMaxY = currentY + cv.bounds.height - cv.adjustedContentInset.bottom
-                        var nextStage = sendStage
-                        nextStage.handleUserScroll(visibleMaxY: visibleMaxY, realContentHeight: layout.realContentHeight)
-                        sendStage = nextStage
-                    }
+                let oldFollow = bottomFollow.followsBottom
+                let movedUp = bottomFollow.handleScrollTick(
+                    previousOffsetY: prevY,
+                    currentOffsetY: currentY,
+                    minOffsetY: minY,
+                    maxOffsetY: maxY,
+                    isUserActive: true
+                )
+                if bottomFollow.followsBottom != oldFollow {
+                    scheduleFollowStateNotification()
+                }
+                if bottomFollow.followsBottom {
+                    readingHistory = false
+                }
+                if (movedUp || distBottom >= TranscriptFollowPolicy.farFromBottomDistance),
+                   sendStage.isActive && !sendStage.userScrolledAway {
+                    let visibleMaxY = currentY + cv.bounds.height - cv.adjustedContentInset.bottom
+                    var nextStage = sendStage
+                    nextStage.handleUserScroll(visibleMaxY: visibleMaxY, realContentHeight: layout.realContentHeight)
+                    // Defer any spacerHeight collapse until `finishUserScroll` so contentSize
+                    // never shocks mid-drag.
+                    sendStage = nextStage
                 }
             }
 
@@ -1916,10 +1945,7 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
 
         private func finishUserScroll(_ scrollView: UIScrollView) {
             userIsScrolling = false
-            let endedUpward = scrolledUpInCurrentGesture
-            scrolledUpInCurrentGesture = false
             guard let cv = collectionView, let layout else { return }
-            let distBottom = distanceFromBottom(in: cv)
             if sendStage.userScrolledAway {
                 let visibleMaxY = cv.contentOffset.y + cv.bounds.height - cv.adjustedContentInset.bottom
                 var nextStage = sendStage
@@ -1934,10 +1960,16 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
                     layout.invalidateLayout()
                 }
             }
-            // Only re-engage bottom follow when the reader intentionally scrolled down to rest
-            // right at the bottom edge (never after an upward scroll or while parked mid-message).
-            followsBottom = !endedUpward && distBottom <= 12
-            if followsBottom {
+            let oldFollow = bottomFollow.followsBottom
+            bottomFollow.finishUserScroll(
+                currentOffsetY: cv.contentOffset.y,
+                minOffsetY: minOffsetY(in: cv),
+                maxOffsetY: maxOffsetY(in: cv)
+            )
+            if bottomFollow.followsBottom != oldFollow {
+                scheduleFollowStateNotification()
+            }
+            if bottomFollow.followsBottom {
                 readingHistory = false
             }
         }
