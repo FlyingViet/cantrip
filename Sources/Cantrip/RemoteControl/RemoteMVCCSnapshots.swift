@@ -1066,94 +1066,52 @@ extension RemoteControlServer {
             let replyCounts = ThreadTags.replyCountsObject(in: messages, sessionID: sessionID)
             result["threadReplies"] = replyCounts
 
-            // 1. Optional `?afterSeq=` delta sync via SQLite WAL reader.
-            if let afterSeq, end == messages.endIndex, !session.isLocalPrivate, afterSeq <= currentSeq {
-                let maxEvents = 256
-                let stored = (try? StateStore.shared.sessionEvents(
-                    sessionID: sessionID, afterSeq: afterSeq, limit: maxEvents
-                )) ?? []
-                let hasReset = stored.contains { $0.kind == "conversation_reset" || $0.kind == "sse_message_deleted" }
-                if stored.count < maxEvents && !hasReset {
-                    let eventObjects: [[String: Any]] = stored.map { ev in
-                        var obj: [String: Any] = [
-                            "seq": ev.seq,
-                            "kind": ev.kind,
-                            "timestamp": ev.timestamp.timeIntervalSince1970,
-                        ]
-                        if let mid = ev.messageID { obj["messageID"] = mid.uuidString }
-                        if let sseEvent = ev.sseEvent { obj["sseEvent"] = sseEvent }
-                        return obj
-                    }
-                    let deltaStart: Int
-                    if afterSeq == currentSeq {
-                        deltaStart = end
-                    } else {
-                        var touched = Set(stored.compactMap(\.messageID))
-                        if let live { touched.insert(live) }
-                        deltaStart = messages[..<end].firstIndex { touched.contains($0.id) } ?? end
-                    }
-                    if end - deltaStart <= RemoteHistory.pageSize {
-                        let tags = ThreadTags.tags(in: messages, range: deltaStart..<end, sessionID: sessionID)
-                        let deltaMessages = messages[deltaStart..<end].map {
-                            self.messageSnapshot($0, sessionID: sessionID, liveReplyID: live,
-                                                 home: session.homeReplyView, thread: tags[$0.id],
-                                                 stepSummaries: summaries, reasoningSummaries: reasoningSummaries)
-                        }
-                        let deltaBytes = try deltaMessages.reduce(0) {
-                            try $0 + JSONSerialization.data(withJSONObject: $1).count
-                        }
-                        if deltaMessages.count <= 1 || deltaBytes <= RemoteHistory.recentPageBytes {
-                            result["messages"] = deltaMessages
-                            result["isDelta"] = true
-                            result["afterSeq"] = afterSeq
-                            result["latestSeq"] = currentSeq
-                            result["events"] = eventObjects
-                            if deltaStart < end {
-                                result["deltaAnchorID"] = messages[deltaStart].id.uuidString
-                            } else if let last = messages.last {
-                                result["deltaAnchorID"] = last.id.uuidString
-                            }
-                            result["historyStartID"] = historyStartID
-                            result["hasOlderMessages"] = deltaStart > 0
-                            if deltaStart > 0 {
-                                result["previousMessageID"] = messages[deltaStart - 1].id.uuidString
-                            }
-                            result["queued"] = queuedSnapshot
-                            return try JSONSerialization.data(withJSONObject: ["session": result], options: [.sortedKeys])
-                        }
-                    }
+            // 1 & 2. Unified `?afterSeq=` / `?afterMessageID=` delta resolution (reconciled so
+            // empty deltas never emit `deltaAnchorID` and missing tails always self-heal).
+            if let plan = RemoteHistory.resolveDeltaWindow(
+                messages: messages,
+                end: end,
+                liveReplyID: live,
+                afterMessageID: afterMessageID,
+                afterSeq: afterSeq,
+                currentSeq: currentSeq,
+                isPrivateOrLocalPrivate: session.isLocalPrivate,
+                fetchEvents: { cursor, limit in
+                    (try? StateStore.shared.sessionEvents(sessionID: sessionID, afterSeq: cursor, limit: limit)) ?? []
+                },
+                fetchMessageIDsAfterSeq: { cursor in
+                    StateStore.shared.messageIDsModifiedAfterSeq(sessionID: sessionID, afterSeq: cursor)
                 }
-            }
-
-            // 2. Optional `?afterMessageID=` backward-compatible delta anchor.
-            if let afterMessageID, end == messages.endIndex,
-               let anchorIndex = messages[..<end].lastIndex(where: { $0.id == afterMessageID }) {
-                var deltaStart = anchorIndex
-                if let live, let liveIdx = messages[..<end].lastIndex(where: { $0.id == live }), liveIdx < deltaStart {
-                    deltaStart = liveIdx
+            ) {
+                let tags = ThreadTags.tags(in: messages, range: plan.start..<end, sessionID: sessionID)
+                let deltaMessages = messages[plan.start..<end].map {
+                    self.messageSnapshot($0, sessionID: sessionID, liveReplyID: live,
+                                         home: session.homeReplyView, thread: tags[$0.id],
+                                         stepSummaries: summaries, reasoningSummaries: reasoningSummaries)
                 }
-                if end - deltaStart <= RemoteHistory.pageSize {
-                    let tags = ThreadTags.tags(in: messages, range: deltaStart..<end, sessionID: sessionID)
-                    let deltaMessages = messages[deltaStart..<end].map {
-                        self.messageSnapshot($0, sessionID: sessionID, liveReplyID: live,
-                                             home: session.homeReplyView, thread: tags[$0.id],
-                                             stepSummaries: summaries, reasoningSummaries: reasoningSummaries)
+                let deltaBytes = try deltaMessages.reduce(0) {
+                    try $0 + JSONSerialization.data(withJSONObject: $1).count
+                }
+                if deltaMessages.count <= 1 || deltaBytes <= RemoteHistory.recentPageBytes {
+                    result["messages"] = deltaMessages
+                    result["isDelta"] = true
+                    if let seq = plan.afterSeq {
+                        result["afterSeq"] = seq
+                        result["latestSeq"] = plan.latestSeq
                     }
-                    let deltaBytes = try deltaMessages.reduce(0) {
-                        try $0 + JSONSerialization.data(withJSONObject: $1).count
+                    if let events = plan.events {
+                        result["events"] = events
                     }
-                    if deltaMessages.count == 1 || deltaBytes <= RemoteHistory.recentPageBytes {
-                        result["messages"] = deltaMessages
-                        result["isDelta"] = true
-                        result["deltaAnchorID"] = afterMessageID.uuidString
-                        result["historyStartID"] = historyStartID
-                        result["hasOlderMessages"] = deltaStart > 0
-                        if deltaStart > 0 {
-                            result["previousMessageID"] = messages[deltaStart - 1].id.uuidString
-                        }
-                        result["queued"] = queuedSnapshot
-                        return try JSONSerialization.data(withJSONObject: ["session": result], options: [.sortedKeys])
+                    if let anchorID = plan.deltaAnchorID {
+                        result["deltaAnchorID"] = anchorID.uuidString
                     }
+                    result["historyStartID"] = historyStartID
+                    result["hasOlderMessages"] = plan.start > 0
+                    if let prevID = plan.previousMessageID {
+                        result["previousMessageID"] = prevID.uuidString
+                    }
+                    result["queued"] = queuedSnapshot
+                    return try JSONSerialization.data(withJSONObject: ["session": result], options: [.sortedKeys])
                 }
             }
 

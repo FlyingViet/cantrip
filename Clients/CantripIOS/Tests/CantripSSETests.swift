@@ -146,6 +146,53 @@ final class CantripSSETests: XCTestCase {
         XCTAssertEqual(stitched.latestSeq, 42)
         XCTAssertNil(stitched.isDelta)
         XCTAssertNil(stitched.afterSeq)
+
+        // Regression (disappearing response after ~1s): even if an older/unpatched host sends
+        // `messages: []` WITH `deltaAnchorID == assistantID`, `apply()` must keep `assistantID`
+        // instead of slicing `prior.prefix(index(assistantID))`.
+        let buggyHostEmptyDeltaJSON = Data("""
+        {"session":{"id":"\(sessionID)","title":"Seq Tab","workdir":"/tmp","isStreaming":false,"canResume":false,"councilMode":false,"queuedCount":0,"supportsPagedHistory":true,"supportsSSE":true,"supportsSeqSync":true,"latestSeq":42,"afterSeq":42,"isDelta":true,"deltaAnchorID":"\(assistantID)","previousMessageID":"\(assistantID)","historyRevision":"r2","historyStartID":"\(userID)","hasOlderMessages":false,"messages":[]}}
+        """.utf8)
+        let buggyDelta = try JSONDecoder().decode(CantripSessionResponse.self, from: buggyHostEmptyDeltaJSON).session
+        model.apply(buggyDelta)
+        XCTAssertEqual(model.selectedSession?.transcript.map(\.id), [userID, assistantID],
+                       "Empty delta carrying deltaAnchorID must NEVER drop the latest assistant response")
+
+        // Regression: an out-of-order stale HTTP snapshot (`latestSeq: 30 < 42`) carrying only `[userID]`
+        // must be rejected so a slower earlier poll cannot erase a newer response.
+        let staleSnapshotJSON = Data("""
+        {"session":{"id":"\(sessionID)","title":"Seq Tab","workdir":"/tmp","isStreaming":false,"canResume":false,"councilMode":false,"queuedCount":0,"supportsPagedHistory":true,"supportsSSE":true,"supportsSeqSync":true,"latestSeq":30,"historyRevision":"r0","historyStartID":"\(userID)","hasOlderMessages":false,"messages":[{"id":"\(userID)","role":"user","text":"Hi","thinking":"","activities":[]}]}}
+        """.utf8)
+        let staleSnapshot = try JSONDecoder().decode(CantripSessionResponse.self, from: staleSnapshotJSON).session
+        model.apply(staleSnapshot)
+        XCTAssertEqual(model.selectedSession?.transcript.map(\.id), [userID, assistantID],
+                       "Stale lower-seq HTTP response must never overwrite newer messages")
+        XCTAssertEqual(model.selectedSession?.latestSeq, 42)
+
+        // Regression: an unstitchable delta (`!stitched`) must preserve BOTH `messages` AND prior
+        // `latestSeq` (42, not 55) and force a full resync (nil `deltaAfterSeq`/`deltaAnchorMessageID`) next.
+        let missingAnchor = "44444444-4444-4444-4444-444444444445"
+        let orphanReply = "55555555-5555-5555-5555-555555555556"
+        let unstitchableDeltaJSON = Data("""
+        {"session":{"id":"\(sessionID)","title":"Seq Tab","workdir":"/tmp","isStreaming":false,"canResume":false,"councilMode":false,"queuedCount":0,"supportsPagedHistory":true,"supportsSSE":true,"supportsSeqSync":true,"latestSeq":55,"afterSeq":42,"isDelta":true,"deltaAnchorID":"\(orphanReply)","previousMessageID":"\(missingAnchor)","historyRevision":"r3","historyStartID":"\(userID)","hasOlderMessages":false,"messages":[{"id":"\(orphanReply)","role":"assistant","text":"Later","thinking":"","activities":[]}]}}
+        """.utf8)
+        let unstitchable = try JSONDecoder().decode(CantripSessionResponse.self, from: unstitchableDeltaJSON).session
+        model.apply(unstitchable)
+        XCTAssertEqual(model.selectedSession?.transcript.map(\.id), [userID, assistantID])
+        XCTAssertEqual(model.selectedSession?.latestSeq, 42, "Failed delta stitch must not advance latestSeq")
+        XCTAssertNil(model.selectedSession?.historyRevision)
+        XCTAssertNil(model.deltaAfterSeq(for: sessionID), "Failed delta stitch must force full resync without afterSeq")
+        XCTAssertNil(model.deltaAnchorMessageID(for: sessionID), "Failed delta stitch must force full resync without afterMessageID")
+
+        // Full resync clears the force-full flag cleanly and restores normal delta cursors.
+        let fullRecoveryJSON = Data("""
+        {"session":{"id":"\(sessionID)","title":"Seq Tab","workdir":"/tmp","isStreaming":false,"canResume":false,"councilMode":false,"queuedCount":0,"supportsPagedHistory":true,"supportsSSE":true,"supportsSeqSync":true,"latestSeq":55,"historyRevision":"r3","historyStartID":"\(userID)","hasOlderMessages":false,"messages":[{"id":"\(userID)","role":"user","text":"Hi","thinking":"","activities":[]},{"id":"\(assistantID)","role":"assistant","text":"Hello","thinking":"","activities":[]},{"id":"\(missingAnchor)","role":"user","text":"Follow up","thinking":"","activities":[]},{"id":"\(orphanReply)","role":"assistant","text":"Later","thinking":"","activities":[]}]}}
+        """.utf8)
+        let fullRecovery = try JSONDecoder().decode(CantripSessionResponse.self, from: fullRecoveryJSON).session
+        model.apply(fullRecovery)
+        XCTAssertEqual(model.selectedSession?.transcript.map(\.id), [userID, assistantID, missingAnchor, orphanReply])
+        XCTAssertEqual(model.deltaAfterSeq(for: sessionID), 55)
+        XCTAssertEqual(model.deltaAnchorMessageID(for: sessionID), orphanReply)
     }
 
     func testHomeSectionRevisionGatingSkipsUnchangedAndOffScreenPolls() async throws {

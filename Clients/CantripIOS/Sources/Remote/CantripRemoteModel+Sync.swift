@@ -110,7 +110,9 @@ extension CantripRemoteModel {
                 selectedSession = chosenID.flatMap { detailCache[$0] }
                 transcriptRevision += 1
             }
-            if let chosenID, selectingSessionID == chosenID {
+            if let chosenID,
+               selectingSessionID == chosenID
+                || (isHomeSelected && homeLoadsInFlight > 0) {
                 if isHomeSelected {
                     await refreshHomeData()
                 } else if homeInspectorViewers > 0 {
@@ -295,6 +297,7 @@ extension CantripRemoteModel {
     /// (never while showing a cold-launch SavedCopy, which must fetch full recent exchanges).
     func deltaAnchorMessageID(for sessionID: String) -> String? {
         guard !showsSavedCopy,
+              !forceFullResyncSessionIDs.contains(sessionID),
               let cached = detailCache[sessionID],
               cached.supportsPagedHistory == true,
               let lastID = cached.transcript.last?.id,
@@ -308,6 +311,7 @@ extension CantripRemoteModel {
     /// `supportsSeqSync == true` and we hold a live-synced transcript.
     func deltaAfterSeq(for sessionID: String) -> UInt64? {
         guard !showsSavedCopy,
+              !forceFullResyncSessionIDs.contains(sessionID),
               let cached = detailCache[sessionID],
               cached.supportsSeqSync == true,
               let seq = cached.latestSeq,
@@ -324,6 +328,25 @@ extension CantripRemoteModel {
         session.deltaAnchorID = nil
         session.afterSeq = nil
         let previous = detailCache[session.id]
+
+        // Out-of-order stale HTTP response guard: if a slower earlier HTTP response finishes after
+        // a newer snapshot (strictly lower `latestSeq` on the same transcript history with no new
+        // message IDs or longer tail text), drop it instead of rolling the chat backward.
+        if mergeHistory, let previous, !previous.transcript.isEmpty,
+           previous.historyStartID == session.historyStartID,
+           previous.deletedMessageIDs == session.deletedMessageIDs,
+           let prevSeq = previous.latestSeq, let nextSeq = session.latestSeq,
+           prevSeq > 0, nextSeq > 0, nextSeq < prevSeq {
+            let prevByID = Dictionary(previous.transcript.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+            let introducesNewerContent = session.transcript.contains { msg in
+                guard let old = prevByID[msg.id] else { return true }
+                return msg.text.count > old.text.count || msg.activities.count > old.activities.count
+            }
+            if !introducesNewerContent {
+                return
+            }
+        }
+
         let startChanged = previous != nil && previous?.historyStartID != session.historyStartID
         if startChanged {
             olderHistoryFailures.removeValue(forKey: session.id)
@@ -352,12 +375,21 @@ extension CantripRemoteModel {
                        let overlap = prior.firstIndex(where: { $0.id == first }) {
                         return overlap
                     }
-                    if let anchorID = incoming.deltaAnchorID,
+                    // Only treat `deltaAnchorID` as the first replaced index when `session.transcript`
+                    // actually carries replacement messages; on empty caught-up deltas, `previousMessageID`
+                    // (or `deltaAnchorID` from an older host) names the last KEPT message (`anchor + 1`).
+                    if !session.transcript.isEmpty,
+                       let anchorID = incoming.deltaAnchorID,
                        let anchor = prior.firstIndex(where: { $0.id == anchorID }) {
                         return anchor
                     }
                     if let prevID = session.previousMessageID,
                        let anchor = prior.lastIndex(where: { $0.id == prevID }) {
+                        return anchor + 1
+                    }
+                    if session.transcript.isEmpty,
+                       let anchorID = incoming.deltaAnchorID,
+                       let anchor = prior.lastIndex(where: { $0.id == anchorID }) {
                         return anchor + 1
                     }
                     return nil
@@ -373,14 +405,18 @@ extension CantripRemoteModel {
         }
         if incomingWasDelta && !stitched {
             // Defensive safety: if an incremental delta ever arrives without a stitchable cached
-            // prefix (e.g. cache evicted concurrently), never replace a full transcript with a
-            // partial fragment — preserve any existing transcript and force a clean full resync
-            // on the next poll by clearing historyRevision.
+            // prefix (e.g. cache evicted concurrently or missed anchor), never replace a full
+            // transcript with a partial/empty fragment AND never advance `latestSeq` past unmerged
+            // messages — preserve prior messages + `latestSeq` and force a clean full resync next.
             if let previous, !previous.transcript.isEmpty {
                 session.messages = previous.messages
                 session.hasOlderMessages = previous.hasOlderMessages
+                session.latestSeq = previous.latestSeq
             }
             session.historyRevision = nil
+            forceFullResyncSessionIDs.insert(session.id)
+        } else {
+            forceFullResyncSessionIDs.remove(session.id)
         }
         if startChanged && !stitched {
             expandedHistory.remove(session.id)
@@ -425,6 +461,7 @@ extension CantripRemoteModel {
             let removed = cacheOrder.removeFirst()
             detailCache.removeValue(forKey: removed)
             expandedHistory.remove(removed)
+            forceFullResyncSessionIDs.remove(removed)
             olderHistoryFailures.removeValue(forKey: removed)
         }
         if selectedSession != session {
@@ -591,6 +628,7 @@ extension CantripRemoteModel {
         reasoningCache.removeAll()
         cacheOrder.removeAll()
         expandedHistory.removeAll()
+        forceFullResyncSessionIDs.removeAll()
         olderHistoryFailures.removeAll()
         unlistedSessionID = nil
         detailError = nil

@@ -241,6 +241,8 @@ final class CantripRemoteModel: ObservableObject {
     var regularSelectedSessionID: String?
     var cacheOrder: [String] = []
     var expandedHistory: Set<String> = []
+    /// Sessions whose last delta failed to stitch cleanly and must request a full recent page next.
+    var forceFullResyncSessionIDs: Set<String> = []
     /// Tabs whose last older-history page failed. Automatic loading pauses until a manual retry.
     @Published var olderHistoryFailures: [String: String] = [:]
     var canAutomaticallyLoadHistory: Bool {
@@ -1476,6 +1478,7 @@ final class CantripRemoteModel: ObservableObject {
             guard selectedSessionID == id, selection == selectionRevision,
                   revision == mutationRevision else { return }
             if let detail {
+                cancelDetailRefresh()
                 apply(detail)
             } else {
                 confirmSaved(Self.savedPart(forSession: id))
@@ -1717,6 +1720,7 @@ final class CantripRemoteModel: ObservableObject {
             guard isFamiliarSelected, selection == selectionRevision,
                   revision == mutationRevision else { return }
             if let detail {
+                cancelDetailRefresh()
                 selectedSessionID = detail.id
                 apply(detail)
             } else {

@@ -139,6 +139,7 @@ extension ChatSession {
                     payloadData: payload,
                     flushPendingStream: false
                 )
+                RemoteControlServer.notifySessionMutated(self)
             }
         } catch {
             reportJournalFailure(error)

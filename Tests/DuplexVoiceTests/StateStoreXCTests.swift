@@ -355,14 +355,41 @@ final class StateStoreXCTests: XCTestCase {
         XCTAssertTrue(seqMsgs.contains { ($0["id"] as? String) == m4.id.uuidString })
         XCTAssertFalse(seqMsgs.contains { ($0["id"] as? String) == m1.id.uuidString }, "Delta must omit unchanged earlier messages")
 
-        // 4b. ?afterSeq=afterNewSeq (caught up) returns empty delta messages cleanly.
-        let caughtUpResp = try await getJSON("/api/v1/sessions/\(syncChat.id.uuidString)?history=recent&afterSeq=\(afterNewSeq)")
+        // 4b. ?afterSeq=afterNewSeq (caught up) returns empty delta messages cleanly WITHOUT deltaAnchorID
+        // (regression: emitting deltaAnchorID on an empty delta caused installed clients to slice off m4).
+        let caughtUpResp = try await getJSON("/api/v1/sessions/\(syncChat.id.uuidString)?history=recent&afterSeq=\(afterNewSeq)&afterMessageID=\(m4.id.uuidString)")
         let caughtUpSession = try XCTUnwrap(caughtUpResp["session"] as? [String: Any])
         XCTAssertEqual(caughtUpSession["isDelta"] as? Bool, true)
         XCTAssertEqual((caughtUpSession["messages"] as? [[String: Any]])?.count, 0)
+        XCTAssertNil(caughtUpSession["deltaAnchorID"], "Empty caught-up delta must NEVER emit deltaAnchorID")
         XCTAssertEqual(caughtUpSession["previousMessageID"] as? String, m4.id.uuidString)
 
-        // 4c. Backward compatibility: ?afterMessageID=m2.id (without afterSeq) continues working identically.
+        // 4b2. Self-healing: if a client is caught up on seq (`afterSeq == afterNewSeq`) but its
+        // `afterMessageID` is behind the tail (`m3`, missing `m4`), host MUST return [m3, m4] so the
+        // dropped response immediately reappears instead of looping on empty deltas.
+        let healResp = try await getJSON("/api/v1/sessions/\(syncChat.id.uuidString)?history=recent&afterSeq=\(afterNewSeq)&afterMessageID=\(m3.id.uuidString)")
+        let healSession = try XCTUnwrap(healResp["session"] as? [String: Any])
+        XCTAssertEqual(healSession["isDelta"] as? Bool, true)
+        let healIDs = (healSession["messages"] as? [[String: Any]])?.compactMap { $0["id"] as? String } ?? []
+        XCTAssertEqual(healIDs, [m3.id.uuidString, m4.id.uuidString], "Behind-tail afterMessageID must self-heal even when afterSeq == currentSeq")
+        XCTAssertEqual(healSession["deltaAnchorID"] as? String, m3.id.uuidString)
+        XCTAssertEqual(healSession["previousMessageID"] as? String, m2.id.uuidString)
+
+        // 4b3. Unrecorded user prompt (`m3` had no session_events row, only `m4` did): combining
+        // `afterSeq=cursorSeq&afterMessageID=m2` MUST include `m2`, `m3`, and `m4` (never skipping `m3`).
+        let combinedResp = try await getJSON("/api/v1/sessions/\(syncChat.id.uuidString)?history=recent&afterSeq=\(cursorSeq)&afterMessageID=\(m2.id.uuidString)")
+        let combinedSession = try XCTUnwrap(combinedResp["session"] as? [String: Any])
+        XCTAssertEqual(combinedSession["isDelta"] as? Bool, true)
+        let combinedIDs = (combinedSession["messages"] as? [[String: Any]])?.compactMap { $0["id"] as? String } ?? []
+        XCTAssertEqual(combinedIDs, [m2.id.uuidString, m3.id.uuidString, m4.id.uuidString])
+
+        // 4b4. Unknown/deleted `afterMessageID` paired with valid `afterSeq` falls back to full recent page.
+        let badAnchorResp = try await getJSON("/api/v1/sessions/\(syncChat.id.uuidString)?history=recent&afterSeq=\(afterNewSeq)&afterMessageID=\(UUID().uuidString)")
+        let badAnchorSession = try XCTUnwrap(badAnchorResp["session"] as? [String: Any])
+        XCTAssertNil(badAnchorSession["isDelta"], "Unknown afterMessageID must force full page fallback")
+        XCTAssertEqual((badAnchorSession["messages"] as? [[String: Any]])?.count, 4)
+
+        // 4c. Backward compatibility: ?afterMessageID=m2.id (without afterSeq, e.g. TestFlight 100308) continues working identically.
         let legacyResp = try await getJSON("/api/v1/sessions/\(syncChat.id.uuidString)?history=recent&afterMessageID=\(m2.id.uuidString)")
         let legacySession = try XCTUnwrap(legacyResp["session"] as? [String: Any])
         XCTAssertEqual(legacySession["isDelta"] as? Bool, true)

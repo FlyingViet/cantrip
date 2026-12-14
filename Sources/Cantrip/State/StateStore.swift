@@ -732,6 +732,22 @@ final class StateStore: @unchecked Sendable {
 
     // MARK: - Messages (Incremental Upsert + FTS5 Sync)
 
+    /// Returns message IDs whose persisted row `seq` exceeds `afterSeq` (uses `idx_messages_session_seq`),
+    /// ensuring `?afterSeq=` delta sync never skips newly saved prompts/handoffs that had no `sse_*` event.
+    func messageIDsModifiedAfterSeq(sessionID: UUID, afterSeq: UInt64) -> Set<UUID> {
+        guard !Self.isExcludedSession(sessionID) else { return [] }
+        var ids: Set<UUID> = []
+        try? database.query(
+            "SELECT id FROM messages WHERE session_id = ? AND seq > ?",
+            [.text(sessionID.uuidString), .uint64(afterSeq)]
+        ) { row in
+            if let id = UUID(uuidString: StateDatabase.columnText(row, 0)) {
+                ids.insert(id)
+            }
+        }
+        return ids
+    }
+
     func loadMessageRows(sessionID: UUID, limit: Int? = nil) throws -> [MessageRow] {
         guard !Self.isExcludedSession(sessionID) else { return [] }
         var rows: [MessageRow] = []

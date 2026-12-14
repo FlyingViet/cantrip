@@ -23,6 +23,7 @@ extension CantripRemoteModel {
             }
             guard isHomeSelected, selection == selectionRevision,
                   revision == mutationRevision else { await lists; return }
+            cancelDetailRefresh()
             selectedSessionID = detail.id
             apply(detail)
             await lists

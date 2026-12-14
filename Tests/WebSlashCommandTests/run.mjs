@@ -441,9 +441,9 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
 
 // Paged history cacheSession: moving a child-tab card to the end with the same ID must drop the stale earlier copy.
 {
-    const historyCache = new Map(), expandedHistory = new Set(), historyPaused = new Set();
+    const historyCache = new Map(), expandedHistory = new Set(), historyPaused = new Set(), forceFullResync = new Set();
     const context = vm.createContext({
-        historyCache, expandedHistory, historyPaused,
+        historyCache, expandedHistory, historyPaused, forceFullResync,
         initialHistoryGroups: 10, sidebarLayout: false,
         historySuffix: messages => messages,
     });
@@ -970,6 +970,49 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
     same(privCanvas.dataset.localPrivate, "true", "Private Local thinking mascot marks localPrivate=true");
     same(vectorCalls[1].showsBackground, false, "Private Local thinking mascot also renders transparently");
     same(vectorCalls[1].pack, null, "Private Local thinking mascot never leaks custom host mascot pack");
+
+    // Web cacheSession delta stitching: empty delta with deltaAnchorID, unstitchable delta recovery, and stale-seq rejection.
+    const cacheCtx = vm.createContext({
+        sidebarLayout: false,
+        selected: "tab-1",
+        historyCache: new Map(),
+        expandedHistory: new Set(),
+        historyPaused: new Map(),
+        forceFullResync: new Set(),
+        initialHistoryGroups: 11,
+        maximumShownMessages: 150,
+        historySuffix: (msgs, _g) => msgs,
+    });
+    vm.runInContext(templateSlice("    function cacheSession(", "    function scheduleRefresh("), cacheCtx);
+    const baseSess = {
+        id: "tab-1", historyStartID: "u1", hasOlderMessages: false, supportsPagedHistory: true,
+        supportsSeqSync: true, latestSeq: 42, historyRevision: "r1",
+        messages: [{ id: "u1", role: "user", text: "Hi" }, { id: "a1", role: "assistant", text: "Hello" }],
+    };
+    cacheCtx.cacheSession(baseSess);
+    const afterEmptyWithAnchor = cacheCtx.cacheSession({
+        ...baseSess, isDelta: true, afterSeq: 42, deltaAnchorID: "a1", previousMessageID: "a1",
+        historyRevision: "r2", messages: [],
+    });
+    same(afterEmptyWithAnchor.messages.map(m => m.id), ["u1", "a1"],
+        "Web cacheSession preserves latest response on empty delta even when deltaAnchorID is set");
+    const afterStaleSeq = cacheCtx.cacheSession({
+        ...baseSess, latestSeq: 30, historyRevision: "r0",
+        messages: [{ id: "u1", role: "user", text: "Hi" }],
+    });
+    same(afterStaleSeq.messages.map(m => m.id), ["u1", "a1"],
+        "Web cacheSession rejects stale lower-seq snapshot");
+    const afterUnstitchable = cacheCtx.cacheSession({
+        ...baseSess, isDelta: true, afterSeq: 42, latestSeq: 55,
+        deltaAnchorID: "a2", previousMessageID: "u2", historyRevision: "r3",
+        messages: [{ id: "a2", role: "assistant", text: "Orphan" }],
+    });
+    same(afterUnstitchable.messages.map(m => m.id), ["u1", "a1"],
+        "Web cacheSession preserves prior transcript on unstitchable delta");
+    same(afterUnstitchable.latestSeq, 42,
+        "Web cacheSession preserves prior latestSeq on unstitchable delta");
+    same(cacheCtx.forceFullResync.has("tab-1"), true,
+        "Web cacheSession schedules full resync after unstitchable delta");
 }
 
 console.log(failures === 0 ? `Web slash command tests passed (${passes})` : `${failures} web slash command tests failed`);

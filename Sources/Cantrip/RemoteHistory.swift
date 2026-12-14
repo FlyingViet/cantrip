@@ -233,6 +233,132 @@ enum RemoteHistory {
         case .cancelled: return "cancelled"
         }
     }
+
+    // MARK: - Unified Delta Window Resolution (`?afterSeq=` & `?afterMessageID=`)
+
+    /// Authoritative delta slice shared by both lock-free MVCC (`RemoteMVCCSnapshots`) and
+    /// `@MainActor` (`RemoteSessionSnapshots`) session detail endpoints.
+    ///
+    /// Wire contract invariants (compatible with TestFlight 100308, 100309, macOS, Familiar, Web):
+    /// - When `deltaStart == end` (empty `messages: []` caught-up delta), `deltaAnchorID` MUST be `nil`
+    ///   and `previousMessageID` MUST name `messages[end - 1].id` so clients slice `prefix(anchor + 1)`
+    ///   and never drop the latest response.
+    /// - When `afterMessageID` is provided and missing from `messages`, returns `nil` (full recent page).
+    /// - When `afterMessageID` is behind `messages.last` (`anchorIndex < end - 1`), `deltaStart` is
+    ///   clamped `<= anchorIndex` even if `afterSeq == currentSeq` or `session_events` omitted a prompt,
+    ///   preventing dropped messages and self-healing already-desynced clients immediately.
+    struct DeltaPlan {
+        let start: Int
+        let deltaAnchorID: UUID?
+        let previousMessageID: UUID?
+        let afterSeq: UInt64?
+        let latestSeq: UInt64
+        let events: [[String: Any]]?
+    }
+
+    static func resolveDeltaWindow(
+        messages: [ChatMessage],
+        end: Int,
+        liveReplyID: UUID?,
+        afterMessageID: UUID?,
+        afterSeq: UInt64?,
+        currentSeq: UInt64,
+        isPrivateOrLocalPrivate: Bool,
+        fetchEvents: (_ afterSeq: UInt64, _ limit: Int) -> [StateStore.StoredSessionEvent],
+        fetchMessageIDsAfterSeq: (_ afterSeq: UInt64) -> Set<UUID>
+    ) -> DeltaPlan? {
+        guard end == messages.endIndex, !messages.isEmpty else { return nil }
+        guard afterSeq != nil || afterMessageID != nil else { return nil }
+
+        // If the client supplied `afterMessageID`, it MUST still exist in `messages`; otherwise
+        // fall back cleanly to the normal recent-exchanges page so deleted/compacted anchors heal.
+        let anchorIndex: Int?
+        if let afterMessageID {
+            guard let found = messages[..<end].lastIndex(where: { $0.id == afterMessageID }) else {
+                return nil
+            }
+            anchorIndex = found
+        } else {
+            anchorIndex = nil
+        }
+
+        // 1. Unified durable sequence delta (`?afterSeq=`), reconciled against `afterMessageID`.
+        if let afterSeq, !isPrivateOrLocalPrivate, afterSeq <= currentSeq {
+            let maxEvents = 256
+            let stored = fetchEvents(afterSeq, maxEvents)
+            let hasReset = stored.contains {
+                $0.kind == "conversation_reset" || $0.kind == "sse_message_deleted"
+            }
+            if stored.count < maxEvents && !hasReset {
+                let eventObjects: [[String: Any]] = stored.map { ev in
+                    var obj: [String: Any] = [
+                        "seq": ev.seq,
+                        "kind": ev.kind,
+                        "timestamp": ev.timestamp.timeIntervalSince1970,
+                    ]
+                    if let mid = ev.messageID { obj["messageID"] = mid.uuidString }
+                    if let sseEvent = ev.sseEvent { obj["sseEvent"] = sseEvent }
+                    return obj
+                }
+                var deltaStart = end
+                if afterSeq < currentSeq {
+                    var touched = Set(stored.compactMap(\.messageID))
+                    touched.formUnion(fetchMessageIDsAfterSeq(afterSeq))
+                    if let liveReplyID { touched.insert(liveReplyID) }
+                    if let earliest = messages[..<end].firstIndex(where: { touched.contains($0.id) }) {
+                        deltaStart = min(deltaStart, earliest)
+                    }
+                }
+                if let anchorIndex {
+                    // If the client is missing messages after `anchorIndex` (unflushed WAL, user/handoff
+                    // message without SSE event, or previously truncated tail), include from `anchorIndex`.
+                    if anchorIndex < end - 1 {
+                        deltaStart = min(deltaStart, anchorIndex)
+                    } else if let liveReplyID, messages[anchorIndex].id == liveReplyID {
+                        deltaStart = min(deltaStart, anchorIndex)
+                    }
+                } else if let liveReplyID,
+                          let liveIdx = messages[..<end].lastIndex(where: { $0.id == liveReplyID }) {
+                    deltaStart = min(deltaStart, liveIdx)
+                }
+
+                if end - deltaStart <= pageSize {
+                    // Never emit `deltaAnchorID` on an empty delta (`deltaStart == end`); older clients
+                    // treat `deltaAnchorID` as the first replaced index and would slice off the last reply.
+                    let anchorID: UUID? = deltaStart < end ? messages[deltaStart].id : nil
+                    let prevID: UUID? = deltaStart > 0 ? messages[deltaStart - 1].id : nil
+                    return DeltaPlan(
+                        start: deltaStart,
+                        deltaAnchorID: anchorID,
+                        previousMessageID: prevID,
+                        afterSeq: afterSeq,
+                        latestSeq: currentSeq,
+                        events: eventObjects
+                    )
+                }
+            }
+            // If `?afterSeq=` overflowed or saw a reset/deletion, fall back to a full recent page.
+            return nil
+        }
+
+        // 2. Backward-compatible `?afterMessageID=` delta (e.g. TestFlight 100308 omitting `afterSeq`).
+        guard let anchorIndex else { return nil }
+        var deltaStart = anchorIndex
+        if let liveReplyID,
+           let liveIdx = messages[..<end].lastIndex(where: { $0.id == liveReplyID }),
+           liveIdx < deltaStart {
+            deltaStart = liveIdx
+        }
+        guard end - deltaStart <= pageSize else { return nil }
+        return DeltaPlan(
+            start: deltaStart,
+            deltaAnchorID: messages[deltaStart].id,
+            previousMessageID: deltaStart > 0 ? messages[deltaStart - 1].id : nil,
+            afterSeq: nil,
+            latestSeq: currentSeq,
+            events: nil
+        )
+    }
 }
 
 extension ChatSession {

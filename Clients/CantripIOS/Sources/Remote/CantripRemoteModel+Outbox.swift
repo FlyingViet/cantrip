@@ -656,19 +656,28 @@ extension CantripRemoteModel {
         let wasDelta = incoming.isDelta == true
         session.isDelta = nil
         session.deltaAnchorID = nil
-        if wasDelta, let previous = detailCache[session.id], !previous.transcript.isEmpty {
+        session.afterSeq = nil
+        let previous = detailCache[session.id]
+        var stitched = false
+        if wasDelta, let previous, !previous.transcript.isEmpty {
             let prior = previous.transcript
             let cut: Int? = {
                 if let first = session.transcript.first?.id,
                    let overlap = prior.firstIndex(where: { $0.id == first }) {
                     return overlap
                 }
-                if let anchorID = incoming.deltaAnchorID,
+                if !session.transcript.isEmpty,
+                   let anchorID = incoming.deltaAnchorID,
                    let anchor = prior.firstIndex(where: { $0.id == anchorID }) {
                     return anchor
                 }
                 if let prevID = session.previousMessageID,
                    let anchor = prior.lastIndex(where: { $0.id == prevID }) {
+                    return anchor + 1
+                }
+                if session.transcript.isEmpty,
+                   let anchorID = incoming.deltaAnchorID,
+                   let anchor = prior.lastIndex(where: { $0.id == anchorID }) {
                     return anchor + 1
                 }
                 return nil
@@ -678,7 +687,19 @@ extension CantripRemoteModel {
                 let prefix = prior.prefix(cut).filter { !incomingIDs.contains($0.id) }
                 session.messages = prefix + session.transcript
                 session.hasOlderMessages = previous.hasOlderMessages
+                stitched = true
             }
+        }
+        if wasDelta && !stitched {
+            if let previous, !previous.transcript.isEmpty {
+                session.messages = previous.messages
+                session.hasOlderMessages = previous.hasOlderMessages
+                session.latestSeq = previous.latestSeq
+            }
+            session.historyRevision = nil
+            forceFullResyncSessionIDs.insert(session.id)
+        } else {
+            forceFullResyncSessionIDs.remove(session.id)
         }
         CantripDeleteMessage.dropDeleted(from: &session)
         detailCache[session.id] = session
