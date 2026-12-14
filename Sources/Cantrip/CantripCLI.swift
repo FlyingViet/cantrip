@@ -112,6 +112,12 @@ enum CantripCLI {
                                   The pool's upkeep now (Cantrip runs it every 5 minutes): shut down simulators idle
                                   for simulatorPoolIdleMinutes, delete members the pool no longer keeps once free,
                                   and old temporary copies; prints the space freed
+      cantrip sim watch --udid UDID --out DIR [options] -- COMMAND...
+                                  Record 60fps H.264 video of a leased simulator while running COMMAND, analyze
+                                  frames for A->B->A flicker (<250ms), vertical scroll jumps/reversals, and blank/
+                                  frozen frames, and emit report.json + a labeled 4x3 contact-sheet.png (keeps MP4)
+      cantrip sim watch start --udid UDID --out DIR | stop --out DIR | analyze [--video MP4] --out DIR
+                                  Start/stop background simulator recording or analyze an existing MP4 recording
       cantrip build-queue         Builds running and waiting for a slot (buildQueueEnabled, buildQueueSlots)
       cantrip fleet status|pick|run|fanout   Capability-based multi-device fleet load balancer (workers.json)
       cantrip goal list|show|create|pause|resume|cancel|evaluate|advance
@@ -987,8 +993,12 @@ enum CantripCLI {
         case list(json: Bool)
         case adopt(udid: String)
         case tidy(dryRun: Bool)
+        case watch(arguments: [String])
 
         static func parse(_ arguments: [String]) throws -> SimCommand {
+            if arguments.first == "watch" {
+                return .watch(arguments: Array(arguments.dropFirst()))
+            }
             var words: [String] = []
             var device: String?, os: String?, hours: Double?, wait: Double?
             var json = false, all = false, exact = false, dryRun = false
@@ -1025,7 +1035,7 @@ enum CantripCLI {
                 }
                 index += 1
             }
-            let usage = "Usage: cantrip sim acquire --device NAME [--os VERSION] [--exact] | release [LEASE|UDID|--all] | list | adopt UDID | tidy [--dry-run] (see `cantrip help`)."
+            let usage = "Usage: cantrip sim acquire --device NAME [--os VERSION] [--exact] | release [LEASE|UDID|--all] | list | adopt UDID | tidy [--dry-run] | watch [--udid UDID --out DIR -- CMD... | start | stop | analyze] (see `cantrip help`)."
             switch words.first {
             case "acquire":
                 guard words.count == 1, let device, !device.isEmpty else {
@@ -1118,6 +1128,8 @@ enum CantripCLI {
         case .adopt(let udid):
             let member = try SimulatorPool.adopt(udid)
             print("\(member.udid) is now the pool's \(SimulatorPool.describe(member.key)).")
+        case .watch(let watchArgs):
+            return try SimulatorWatch.run(arguments: watchArgs)
         case .tidy(let dryRun):
             guard let report = SimulatorPool.tidy(dryRun: dryRun, log: { print($0) }) else {
                 print("The pool is empty: nothing to tidy.")

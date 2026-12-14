@@ -617,9 +617,19 @@ enum CantripRichText {
         let value: Table?
     }
 
+    private struct PrefixKey: Hashable {
+        let messageID: String
+        let style: Style
+        let isDark: Bool
+    }
+
     private static let attributedLRU = BoundedLRU<CacheKey, CachedEntry<NSAttributedString>>(
         maxEntries: 400,
         maxBytes: 12 * 1024 * 1024
+    )
+    private static let prefixLRU = BoundedLRU<PrefixKey, CachedEntry<NSAttributedString>>(
+        maxEntries: 64,
+        maxBytes: 2 * 1024 * 1024
     )
     private static let segmentLRU = BoundedLRU<SegmentCacheKey, CachedEntry<[Segment]>>(
         maxEntries: 320,
@@ -636,6 +646,7 @@ enum CantripRichText {
 
     static func clearCaches() {
         attributedLRU.removeAll()
+        prefixLRU.removeAll()
         segmentLRU.removeAll()
         tableLRU.removeAll()
         inFlightLock.lock()
@@ -680,6 +691,26 @@ enum CantripRichText {
         return nil
     }
 
+    /// Returns the most recently rendered rich Markdown prefix for a streaming message ID so
+    /// incoming SSE chunks never fall back to synchronous main-thread parsing or `plainFallback`
+    /// even if SwiftUI cancels `.task(id:)` mid-stream.
+    static func cachedPrefixAttributed(
+        _ markdown: String,
+        style: Style,
+        isDark: Bool = false,
+        messageID: String?
+    ) -> (source: String, value: NSAttributedString)? {
+        guard let messageID, !messageID.isEmpty else { return nil }
+        let pKey = PrefixKey(messageID: messageID, style: style, isDark: isDark)
+        guard let hit = prefixLRU.get(pKey),
+              !hit.source.isEmpty,
+              markdown.count >= hit.source.count,
+              markdown.hasPrefix(hit.source) else {
+            return nil
+        }
+        return (hit.source, hit.value)
+    }
+
     /// Lightweight plain-styled fallback drawn for frame 0 while a large uncached Markdown chunk
     /// parses asynchronously off the main thread.
     static func plainFallback(_ markdown: String, style: Style) -> NSAttributedString {
@@ -718,7 +749,11 @@ enum CantripRichText {
         if let hit = attributedLRU.get(key), hit.source == markdown { return hit.value }
         let result = render(markdown, style: style)
         let cost = max(128, markdown.utf8.count * 4 + result.length * 4)
-        attributedLRU.set(CachedEntry(source: markdown, value: result), forKey: key, cost: cost)
+        let entry = CachedEntry(source: markdown, value: result)
+        attributedLRU.set(entry, forKey: key, cost: cost)
+        if let messageID, !messageID.isEmpty {
+            prefixLRU.set(entry, forKey: PrefixKey(messageID: messageID, style: style, isDark: isDark), cost: cost)
+        }
         return result
     }
 
@@ -1523,7 +1558,13 @@ struct CantripMarkdownText: View {
             let tail = String(markdown.dropFirst(prev.source.count))
             return CantripRichText.appendingPlainTail(tail, to: prev.value, style: style)
         }
-        if markdown.utf8.count < CantripRichText.asyncParseThresholdBytes {
+        if let prefix = CantripRichText.cachedPrefixAttributed(
+            markdown, style: style, isDark: isDark, messageID: messageID
+        ) {
+            let tail = String(markdown.dropFirst(prefix.source.count))
+            return CantripRichText.appendingPlainTail(tail, to: prefix.value, style: style)
+        }
+        if markdown.utf8.count < 160 {
             return CantripRichText.attributed(markdown, style: style, isDark: isDark, messageID: messageID)
         }
         return CantripRichText.plainFallback(markdown, style: style)
@@ -1540,6 +1581,27 @@ struct CantripMarkdownText: View {
                         asyncRendered = (key: key, source: markdown, style: style, isDark: isDark, messageID: messageID, value: hit)
                     }
                     return
+                }
+                // During rapid live SSE streaming, coalesce mid-stream Markdown reparses lightly
+                // (160ms / 180 bytes) so bullets and headings format incrementally without a sudden
+                // multi-paragraph shrink bounce or redundant 20ms-later double layouts.
+                let prefixLen: Int? = {
+                    if let prev = asyncRendered,
+                       prev.style == style,
+                       prev.isDark == isDark,
+                       prev.messageID == messageID,
+                       !prev.source.isEmpty,
+                       markdown.hasPrefix(prev.source) {
+                        return prev.source.count
+                    }
+                    return CantripRichText.cachedPrefixAttributed(
+                        markdown, style: style, isDark: isDark, messageID: messageID
+                    )?.source.count
+                }()
+                if let prefixLen, (markdown.count - prefixLen) < 180 {
+                    // check:allow-timer: bounded 160ms debounce for smooth incremental Markdown reparse
+                    try? await Task.sleep(nanoseconds: 160_000_000)
+                    guard !Task.isCancelled else { return }
                 }
                 let parsed = await CantripRichText.prepareAttributed(
                     markdown, style: style, isDark: isDark, messageID: messageID

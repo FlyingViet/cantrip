@@ -13,7 +13,7 @@ cd "$(dirname "$0")/.."
 DEST="${1:?usage: Scripts/assemble-app.sh <path to Cantrip.app>}"
 BIN_DIR="${BUILD_DIR:?set BUILD_DIR to swift build --show-bin-path}"
 APP_NAME="${APP_NAME:-Cantrip}"
-SCRIPTS=(cantrip cantrip-mcp mcp-on-demand messages-send mail-refresh)
+SCRIPTS=(cantrip cantrip-mcp mcp-on-demand messages-send mail-refresh sim-watch.py)
 
 rm -rf "$DEST"
 mkdir -p "$DEST/Contents/MacOS" "$DEST/Contents/Resources/bin"

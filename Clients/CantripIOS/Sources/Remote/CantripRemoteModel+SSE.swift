@@ -11,10 +11,15 @@ extension CantripRemoteModel {
     }
 
     func stopSSEStream(clearUnsupported: Bool = false) {
+        flushPendingSSETextPublish()
         sseTask?.cancel()
         sseTask = nil
+        sseTextFlushTask?.cancel()
+        sseTextFlushTask = nil
+        ssePendingTextSessionID = nil
         sseTargetSessionID = nil
         sseConnectedSessionID = nil
+        liveStreamingText.clear()
         if clearUnsupported {
             sseUnsupportedForPairing = false
             sseLastEventIDBySession.removeAll()
@@ -131,10 +136,16 @@ extension CantripRemoteModel {
     func applySSEEvent(_ event: CantripSSEEvent, expectedSessionID: String) {
         switch event {
         case .textDelta(_, let payload):
+            #if DEBUG && os(iOS)
+            if CantripSmoothnessProbe.isEnabled {
+                CantripSmoothnessProbe.shared.setStreamingActive(true)
+            }
+            #endif
             guard payload.sessionID == expectedSessionID else { return }
             guard var session = detailCache[expectedSessionID] ?? selectedSession,
                   session.id == expectedSessionID else { return }
             var messages = session.transcript
+            let previousMessageCount = messages.count
             if let idx = messages.lastIndex(where: { $0.id == payload.messageID }) {
                 switch CantripSSETextMerge.apply(existing: messages[idx].text, delta: payload.delta, offset: payload.offset) {
                 case .applied(let updated):
@@ -164,7 +175,16 @@ extension CantripRemoteModel {
             unreconciledSSEMessageIDsBySession[expectedSessionID, default: []].insert(payload.messageID)
             session.messages = messages
             session.isStreaming = true
-            commitSSEMutation(session)
+            let isPureInPlaceAppend = messages.count == previousMessageCount
+                && payload.offset > 0
+                && selectedSessionID == session.id
+                && selectedSession?.id == session.id
+                && selectedSession?.isStreaming == true
+            commitSSETextMutation(
+                session,
+                immediate: messages.count != previousMessageCount || payload.offset == 0,
+                pureInPlaceAppend: isPureInPlaceAppend
+            )
 
         case .thinkingSummary(_, let payload):
             guard payload.sessionID == expectedSessionID else { return }
@@ -260,6 +280,11 @@ extension CantripRemoteModel {
             }
 
         case .turnComplete(_, let payload):
+            #if DEBUG && os(iOS)
+            if CantripSmoothnessProbe.isEnabled {
+                CantripSmoothnessProbe.shared.setStreamingActive(false)
+            }
+            #endif
             guard payload.sessionID == expectedSessionID else { return }
             if let mid = payload.messageID {
                 unreconciledSSEMessageIDsBySession[expectedSessionID, default: []].insert(mid)
@@ -418,14 +443,92 @@ extension CantripRemoteModel {
         }
     }
 
+    private static let sseTextPublishInterval: TimeInterval = 0.10
+
+    /// Updates `detailCache` synchronously for exact offset/gap tracking while routing pure
+    /// in-place streaming token bursts into `liveStreamingText` (`@Observable`) at ~10 Hz so
+    /// only the single streaming `TurnView` cell redraws (`0 ms` in `ChatView.body`).
+    private func commitSSETextMutation(_ session: CantripRemoteSession, immediate: Bool, pureInPlaceAppend: Bool) {
+        detailCache[session.id] = session
+        let now = ProcessInfo.processInfo.systemUptime
+        if immediate || (now - lastSSETextPublishTime) >= Self.sseTextPublishInterval {
+            sseTextFlushTask?.cancel()
+            sseTextFlushTask = nil
+            ssePendingTextSessionID = nil
+            lastSSETextPublishTime = now
+            if pureInPlaceAppend, let lastMsg = session.transcript.last {
+                liveStreamingText.set(lastMsg.presentedText, for: lastMsg.id)
+            } else {
+                if let lastMsg = session.transcript.last {
+                    liveStreamingText.clear(messageID: lastMsg.id)
+                }
+                commitSSEMutation(session)
+            }
+            return
+        }
+        ssePendingTextSessionID = session.id
+        guard sseTextFlushTask == nil else { return }
+        let waitSec = max(0.01, Self.sseTextPublishInterval - (now - lastSSETextPublishTime))
+        sseTextFlushTask = Task { @MainActor [weak self] in
+            // check:allow-timer: bounded 100ms SSE token UI coalescer to keep 60/120Hz scrolling hitch-free
+            try? await Task.sleep(nanoseconds: UInt64(waitSec * 1_000_000_000))
+            guard let self, !Task.isCancelled else { return }
+            self.sseTextFlushTask = nil
+            self.flushPendingSSETextPublish(allowFastPath: true)
+        }
+    }
+
+    private func flushPendingSSETextPublish(allowFastPath: Bool = false) {
+        guard let pendingID = ssePendingTextSessionID else { return }
+        ssePendingTextSessionID = nil
+        sseTextFlushTask?.cancel()
+        sseTextFlushTask = nil
+        guard let cached = detailCache[pendingID] else { return }
+        lastSSETextPublishTime = ProcessInfo.processInfo.systemUptime
+        if allowFastPath,
+           selectedSessionID == cached.id,
+           selectedSession?.id == cached.id,
+           selectedSession?.isStreaming == true,
+           selectedSession?.transcript.count == cached.transcript.count,
+           let lastMsg = cached.transcript.last {
+            liveStreamingText.set(lastMsg.presentedText, for: lastMsg.id)
+        } else {
+            if let lastMsg = cached.transcript.last {
+                liveStreamingText.clear(messageID: lastMsg.id)
+            }
+            commitSSEMutation(cached)
+        }
+    }
+
     private func commitSSEMutation(_ session: CantripRemoteSession) {
+        if ssePendingTextSessionID == session.id {
+            ssePendingTextSessionID = nil
+            sseTextFlushTask?.cancel()
+            sseTextFlushTask = nil
+        }
+        if !session.isStreaming {
+            liveStreamingText.clear()
+        } else if let lastID = session.transcript.last?.id {
+            liveStreamingText.clear(messageID: lastID)
+        }
         detailCache[session.id] = session
         if selectedSessionID == session.id, selectedSession != session {
             selectedSession = session
             transcriptRevision += 1
+            onTranscriptRevisionDidChange?()
         }
         if let idx = sessions.firstIndex(where: { $0.id == session.id }) {
-            sessions[idx] = session
+            let existing = sessions[idx]
+            let sidebarChanged = existing.isStreaming != session.isStreaming
+                || existing.queuedCount != session.queuedCount
+                || existing.status != session.status
+                || existing.title != session.title
+                || existing.pendingInputCount != session.pendingInputCount
+                || existing.isWaiting != session.isWaiting
+                || existing.activeWaitCount != session.activeWaitCount
+            if sidebarChanged {
+                sessions[idx] = session
+            }
         }
     }
 }

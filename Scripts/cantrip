@@ -16,7 +16,7 @@ Usage:
   cantrip daemon start|stop|restart|run|logs   (headless background service)
   cantrip pair | status | config | doctor | cleanup  (see `cantrip help`)
   cantrip secret list | sync | run NAME... -- cmd     (secrets broker)
-  cantrip privacy report|test · muse feeds|log|requests · handoffs · sim acquire|release
+  cantrip privacy report|test · muse feeds|log|requests · handoffs · sim acquire|release|watch
           · goal list|create|pause|resume · lease acquire|release|list|status|gate
           · api · weather [PLACE] · build-queue · fleet status|pick|run|fanout · seed-worktree PATH   (see `cantrip help`)
   cantrip schedule add|wait|describe|list|cancel|resume   (Home's Upcoming: steps for later)
@@ -321,7 +321,7 @@ COMMAND_ACTIONS = {
     "mascot": {"list", "status", "name", "use", "select", "generate", "import", "install", "delete", "remove", "help"},
     "privacy": {"report", "test", "help"},
     "muse": {"feeds", "log", "requests", "send", "status", "help"},
-    "sim": {"acquire", "release", "list", "adopt", "tidy", "help"},
+    "sim": {"acquire", "release", "list", "adopt", "tidy", "watch", "help"},
     "goal": {"list", "show", "create", "pause", "resume", "cancel", "evaluate", "advance", "decisions", "decide", "telemetry", "gate-check", "record-failure", "help"},
     "lease": {"acquire", "release", "renew", "list", "status", "gate", "help"},
     "hooks": {"list", "test", "trust", "enable", "disable", "logs", "help"},

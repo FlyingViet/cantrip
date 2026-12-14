@@ -5,10 +5,10 @@ import SwiftUI
 // single function stack frame (which can exceed iOS's 1 MB main-thread stack in Release builds).
 
 struct ChatViewHomeSheetsModifier<InspectorPanel: View>: ViewModifier {
-    @ObservedObject var env: HermesEnv
-    @ObservedObject var remote: CantripRemoteModel
-    @ObservedObject var voice: VoiceController
-    @ObservedObject var vm: ChatViewModel
+    let env: HermesEnv
+    let remote: CantripRemoteModel
+    let voice: VoiceController
+    let vm: ChatViewModel
     let effectiveTraits: ChatDisplayTraits
     let usesInlineInspector: Bool
     @Binding var showSettings: Bool
@@ -157,7 +157,7 @@ struct ChatViewRemoteSheetsModifier: ViewModifier {
 }
 
 struct ChatViewAgentSheetsModifier: ViewModifier {
-    @ObservedObject var remote: CantripRemoteModel
+    let remote: CantripRemoteModel
     @Binding var editingAgent: CantripSpecialistAgent?
     @Binding var showingAgentCreator: Bool
     @Binding var showingRuleLibrary: Bool
@@ -206,8 +206,8 @@ struct ChatViewAgentSheetsModifier: ViewModifier {
 }
 
 struct ChatViewAlertsAndVoiceModifier: ViewModifier {
-    @ObservedObject var remote: CantripRemoteModel
-    @ObservedObject var voice: VoiceController
+    let remote: CantripRemoteModel
+    let voice: VoiceController
     @ObservedObject var vm: ChatViewModel
     @Binding var showRenameLocalTab: Bool
     @Binding var tabName: String

@@ -80,6 +80,22 @@
       "cacheable": false
     },
     {
+      "id": "sim-watch-unit",
+      "label": "Simulator watch & UI smoothness gate unit tests (<5s)",
+      "paths": [
+        "Scripts/sim-watch.py",
+        "Scripts/ios-ui-smoothness-gate.py",
+        "Sources/Cantrip/SimulatorWatch.swift",
+        "Tests/SimWatchTests/**"
+      ],
+      "executable": "make",
+      "arguments": ["test-sim-watch"],
+      "cwd": ".",
+      "runner": "generic",
+      "timeoutSeconds": 30,
+      "cacheable": false
+    },
+    {
       "id": "host-context-fast",
       "label": "Fast host ConversationContext unit suite (<3s)",
       "paths": [
@@ -196,6 +212,22 @@
       "cwd": ".",
       "runner": "generic",
       "timeoutSeconds": 420,
+      "cacheable": true
+    },
+    {
+      "id": "ios-ui-smoothness-ship",
+      "label": "Cantrip iOS / Duo live SSE streaming smoothness & sim watch UI gate",
+      "paths": [
+        "Clients/CantripIOS/**",
+        "Scripts/sim-watch.py",
+        "Scripts/ui-smoothness-fixture-host.py",
+        "Scripts/ios-ui-smoothness-gate.py"
+      ],
+      "executable": "make",
+      "arguments": ["test-ios-ui-smoothness"],
+      "cwd": ".",
+      "runner": "generic",
+      "timeoutSeconds": 600,
       "cacheable": true
     }
   ],

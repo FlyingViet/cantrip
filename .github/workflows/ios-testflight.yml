@@ -147,6 +147,16 @@ jobs:
             --device "iPhone Duo" \
             --audit-archive "$RUNNER_TEMP/Hermes.xcarchive"
 
+      - name: UI smoothness & live SSE streaming gate
+        run: |
+          BUNDLE_ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$RUNNER_TEMP/Hermes.xcarchive/Products/Applications/Hermes.app/Info.plist")
+          /usr/bin/python3 ../../Scripts/ios-ui-smoothness-gate.py \
+            --device "iPhone Duo" \
+            --bundle-id "$BUNDLE_ID" \
+            --skip-xcodegen \
+            --derived-data "$RUNNER_TEMP/SmoothnessDerivedData" \
+            --out "$RUNNER_TEMP/ui-smoothness"
+
       - name: Export & upload to TestFlight
         run: |
           xcodebuild -exportArchive \

@@ -1,0 +1,279 @@
+import Foundation
+import XCTest
+
+/// End-to-end live SSE streaming smoothness, scroll-anchor stability, pagination, and post-turn
+/// protocol/smart-card reconciliation UI test driven against `Scripts/ui-smoothness-fixture-host.py`.
+///
+/// Requires:
+///   TEST_RUNNER_CANTRIP_UITEST_REMOTE_URL=http://127.0.0.1:<port>
+///   TEST_RUNNER_CANTRIP_UITEST_REMOTE_TOKEN=smoothness-qa-token
+final class CantripStreamingSmoothnessUITests: XCTestCase {
+    private struct SmoothnessMetrics: Decodable {
+        let totalFrames: Int
+        let elapsedSeconds: Double
+        let totalHitchMs: Double
+        let hitchTimeRatioMsPerSec: Double
+        let streamingElapsedSeconds: Double
+        let streamingHitchTimeRatioMsPerSec: Double
+        let droppedFrames8ms: Int
+        let droppedFrames16ms: Int
+        let maxMainThreadStallMs: Double
+        let streamingSamples: Int
+        let maxStreamingAnchorDriftPt: Double
+        let prependSamples: Int
+        let maxPrependAnchorDriftPt: Double
+        let unexpectedScrollReversals: Int
+    }
+
+    func testLiveSSEStreamingSmoothnessScrollStabilityAndCardReconciliation() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let urlStr = env["CANTRIP_UITEST_REMOTE_URL"], !urlStr.isEmpty else {
+            throw XCTSkip("Start Scripts/ui-smoothness-fixture-host.py and set CANTRIP_UITEST_REMOTE_URL")
+        }
+        let token = env["CANTRIP_UITEST_REMOTE_TOKEN"] ?? "smoothness-qa-token"
+        let baseURL = try XCTUnwrap(URL(string: urlStr))
+
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-CantripUITestRemoteURL", urlStr,
+            "-CantripUITestRemoteToken", token,
+            "-CantripUITestLane", "home",
+            "-CantripUITestSmoothnessProbe", "YES",
+        ]
+        if let outputPath = env["CANTRIP_UITEST_SMOOTHNESS_OUTPUT"], !outputPath.isEmpty {
+            app.launchArguments += ["-CantripUITestSmoothnessOutput", outputPath]
+        }
+        app.launch()
+        dismissSystemAlerts()
+
+        // 1. Confirm Home transcript opened cleanly at latest exchange (Prompt 20).
+        let prompt20 = app.staticTexts["Prompt 20: verify transcript scroll step 20"]
+        XCTAssertTrue(prompt20.waitForExistence(timeout: 30), "Home transcript must open at Prompt 20")
+
+        let transcript = transcriptElement(in: app)
+        XCTAssertTrue(transcript.waitForExistence(timeout: 10), "Native UICollectionView transcript must exist")
+
+        // Wait until the app's SSE stream is connected to the fixture host so tokens stream over real SSE.
+        let sseConnected = waitUntil(timeout: 12) {
+            (self.fetchQAStatus(baseURL: baseURL)?["sse_clients"] as? Int ?? 0) >= 1
+        }
+        XCTAssertTrue(sseConnected, "App must connect live SSE stream before starting streaming phase")
+
+        // Ensure transcript is pinned to latest before starting Phase A so live SSE tokens stream
+        // directly on screen in full view of `sim-watch`.
+        let preLatestButton = app.buttons["Scroll to latest message"]
+        if preLatestButton.exists && preLatestButton.isHittable {
+            preLatestButton.tap()
+            Thread.sleep(forTimeInterval: 0.35)
+        }
+
+        // Phase A — Pure live SSE streaming + post-turn protocol strip & card mount.
+        try postEndpoint(baseURL: baseURL, path: "api/v1/qa/start-stream")
+        let finished = waitUntil(timeout: 25) {
+            self.fetchQAStatus(baseURL: baseURL)?["stream_finished"] as? Bool == true
+        }
+        XCTAssertTrue(finished, "Loopback SSE fixture stream 1 must finish cleanly")
+        Thread.sleep(forTimeInterval: 0.9)
+
+        // Phase B — Second live SSE stream with real mid-stream finger drag, parked anchor check,
+        // and human-paced upward drags triggering `?before=` older-message pagination prepend.
+        try postEndpoint(baseURL: baseURL, path: "api/v1/qa/start-stream-2")
+        Thread.sleep(forTimeInterval: 0.65)
+        let dragFrom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.36))
+        let dragTo = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62))
+        dragFrom.press(forDuration: 0.04, thenDragTo: dragTo, withVelocity: .default, thenHoldForDuration: 0.02)
+
+        let finished2 = waitUntil(timeout: 20) {
+            self.fetchQAStatus(baseURL: baseURL)?["stream2_finished"] as? Bool == true
+        }
+        XCTAssertTrue(finished2, "Loopback SSE fixture stream 2 must finish cleanly")
+        Thread.sleep(forTimeInterval: 0.4)
+
+        let pageDragStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.30))
+        let pageDragEnd = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
+        for _ in 0..<6 {
+            if ((fetchQAStatus(baseURL: baseURL)?["older_pages_served"] as? Int) ?? 0) >= 1 {
+                break
+            }
+            pageDragStart.press(forDuration: 0.04, thenDragTo: pageDragEnd, withVelocity: .default, thenHoldForDuration: 0.02)
+            Thread.sleep(forTimeInterval: 0.3)
+        }
+        let olderServed = (fetchQAStatus(baseURL: baseURL)?["older_pages_served"] as? Int) ?? 0
+        XCTAssertGreaterThanOrEqual(olderServed, 1, "Scrolling upward must prefetch and splice older message page")
+        Thread.sleep(forTimeInterval: 0.5)
+
+        // Phase C — Scroll smoothly back down to bottom and verify post-turn clean text, rendered
+        // structured smart card / handoff card, and ZERO leaked raw protocol/card JSON.
+        let downFrom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.66))
+        let downTo = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.30))
+        let finalMarker = app.textViews
+            .matching(NSPredicate(format: "value CONTAINS 'Streamed reply complete' OR label CONTAINS 'Streamed reply complete'"))
+            .firstMatch
+        for _ in 0..<3 where !finalMarker.exists {
+            downFrom.press(forDuration: 0.04, thenDragTo: downTo, withVelocity: .slow, thenHoldForDuration: 0.04)
+            Thread.sleep(forTimeInterval: 0.30)
+        }
+        Thread.sleep(forTimeInterval: 0.35)
+
+        XCTAssertTrue(
+            finalMarker.waitForExistence(timeout: 10),
+            "Post-turn stripped final text must render after SSE turnComplete"
+        )
+        let cardRendered = app.staticTexts
+            .matching(NSPredicate(format: "label CONTAINS 'Smoothness check card' OR label CONTAINS 'Option A UIKit smoothness check'"))
+            .firstMatch
+        XCTAssertTrue(
+            cardRendered.waitForExistence(timeout: 6),
+            "Structured smart card or handoff card must render after turn completion"
+        )
+        // Inspect the rendered text view value directly to confirm zero leaked protocol/card JSON
+        // without triggering two extra full-window XCTAutomationSupport AX tree walks.
+        let renderedProse = (finalMarker.value as? String) ?? finalMarker.label
+        XCTAssertFalse(
+            renderedProse.contains("cantrip-delegate") || renderedProse.contains("\"tabID\""),
+            "Raw cantrip-delegate/card protocol JSON leaked into rendered reply text"
+        )
+        XCTAssertFalse(
+            app.staticTexts["cantrip-delegate"].exists,
+            "Raw cantrip-delegate block leaked into StaticText"
+        )
+
+        // Verify the in-app accessibility telemetry readout is mounted and readable, then enforce
+        // strict full-run CADisplayLink + RunLoop hitch, anchor-drift, and zero-reversal thresholds
+        // directly from the single genuine `smoothness-probe.json` written by the app itself.
+        let metricsElement = app.otherElements["cantrip.qa.smoothnessMetrics"]
+        XCTAssertTrue(metricsElement.waitForExistence(timeout: 5), "In-app smoothness probe readout must exist")
+        let (metrics, rawJSON) = try readProbeFromFileOrAX(env: env, app: app)
+        let attachment = XCTAttachment(string: rawJSON)
+        attachment.name = "smoothness-probe-metrics.json"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+
+        XCTAssertGreaterThan(metrics.totalFrames, 30, "CADisplayLink probe must sample real rendered frames")
+        XCTAssertGreaterThan(metrics.streamingElapsedSeconds, 2.0, "Probe must measure >= 2s of active streaming & scrolling")
+        XCTAssertLessThanOrEqual(
+            metrics.streamingHitchTimeRatioMsPerSec,
+            10.0,
+            "Active streaming + scrolling hitch time ratio must stay <= 10 ms/s (observed \(metrics.streamingHitchTimeRatioMsPerSec) ms/s, fullRun=\(metrics.hitchTimeRatioMsPerSec) ms/s, maxStall=\(metrics.maxMainThreadStallMs) ms)"
+        )
+        XCTAssertLessThanOrEqual(
+            metrics.hitchTimeRatioMsPerSec,
+            60.0,
+            "Full-run hitch time ratio (including XCUITest AX queries) must stay <= 60 ms/s (observed \(metrics.hitchTimeRatioMsPerSec) ms/s)"
+        )
+        XCTAssertLessThanOrEqual(
+            metrics.maxStreamingAnchorDriftPt,
+            2.0,
+            "Streaming anchor drift must stay <= 2 pt (observed \(metrics.maxStreamingAnchorDriftPt) pt across \(metrics.streamingSamples) samples)"
+        )
+        XCTAssertLessThanOrEqual(
+            metrics.maxPrependAnchorDriftPt,
+            2.0,
+            "Pagination prepend anchor drift must stay <= 2 pt (observed \(metrics.maxPrependAnchorDriftPt) pt across \(metrics.prependSamples) samples)"
+        )
+        XCTAssertEqual(
+            metrics.unexpectedScrollReversals,
+            0,
+            "Must observe 0 unexpected programmatic scroll reversals while user is scrolling"
+        )
+    }
+
+    // MARK: - Helpers
+
+    private func transcriptElement(in app: XCUIApplication) -> XCUIElement {
+        let collection = app.collectionViews["cantrip.transcript"]
+        if collection.exists { return collection }
+        return app.collectionViews.firstMatch.exists ? app.collectionViews.firstMatch : app.scrollViews.firstMatch
+    }
+
+    private func visiblePromptLabel(in app: XCUIApplication) -> String? {
+        let screen = app.windows.firstMatch.frame
+        let prompts = app.staticTexts
+            .matching(NSPredicate(format: "label BEGINSWITH 'Prompt '"))
+            .allElementsBoundByIndex
+        return prompts.first { $0.frame.minY > screen.minY + 120 && $0.frame.maxY < screen.maxY - 180 }?.label
+    }
+
+    private func assertNoLeakedProtocolJSON(in app: XCUIApplication, stage: String) {
+        let leakedTextView = app.textViews
+            .matching(NSPredicate(
+                format: "value CONTAINS 'cantrip-delegate' OR value CONTAINS '\"tabID\"' OR label CONTAINS 'cantrip-delegate'"
+            ))
+            .firstMatch
+        XCTAssertFalse(
+            leakedTextView.exists,
+            "Raw cantrip-delegate/card protocol JSON leaked into UITextView during \(stage)"
+        )
+        let leakedStatic = app.staticTexts
+            .matching(NSPredicate(
+                format: "label CONTAINS 'cantrip-delegate' OR label CONTAINS '\"tabID\"'"
+            ))
+            .firstMatch
+        XCTAssertFalse(
+            leakedStatic.exists,
+            "Raw cantrip-delegate/card protocol JSON leaked into StaticText during \(stage)"
+        )
+    }
+
+    private func dismissSystemAlerts() {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        for _ in 0..<3 {
+            let deny = springboard.buttons["Don’t Allow"]
+            guard deny.waitForExistence(timeout: 2) else { return }
+            deny.tap()
+        }
+    }
+
+    private func readProbeFromFileOrAX(env: [String: String], app: XCUIApplication) throws -> (SmoothnessMetrics, String) {
+        if let outputPath = env["CANTRIP_UITEST_SMOOTHNESS_OUTPUT"],
+           !outputPath.isEmpty,
+           let fileData = try? Data(contentsOf: URL(fileURLWithPath: outputPath)),
+           let decoded = try? JSONDecoder().decode(SmoothnessMetrics.self, from: fileData) {
+            return (decoded, String(decoding: fileData, as: UTF8.self))
+        }
+        let metricsElement = app.otherElements["cantrip.qa.smoothnessMetrics"]
+        XCTAssertTrue(metricsElement.waitForExistence(timeout: 5), "In-app smoothness probe readout must exist")
+        let text = try XCTUnwrap(metricsElement.value as? String, "Smoothness probe must expose JSON accessibilityValue")
+        return (try JSONDecoder().decode(SmoothnessMetrics.self, from: Data(text.utf8)), text)
+    }
+
+    private func postEndpoint(baseURL: URL, path: String) throws {
+        var req = URLRequest(url: baseURL.appendingPathComponent(path))
+        req.httpMethod = "POST"
+        req.httpBody = Data("{}".utf8)
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let sem = DispatchSemaphore(value: 0)
+        var statusCode = 0
+        URLSession.shared.dataTask(with: req) { _, resp, _ in
+            statusCode = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            sem.signal()
+        }.resume()
+        _ = sem.wait(timeout: .now() + 5)
+        XCTAssertEqual(statusCode, 200, "POST /\(path) must return HTTP 200")
+    }
+
+    private func fetchQAStatus(baseURL: URL) -> [String: Any]? {
+        let req = URLRequest(url: baseURL.appendingPathComponent("api/v1/qa/status"))
+        let sem = DispatchSemaphore(value: 0)
+        var result: [String: Any]?
+        URLSession.shared.dataTask(with: req) { data, _, _ in
+            if let data,
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                result = obj
+            }
+            sem.signal()
+        }.resume()
+        _ = sem.wait(timeout: .now() + 3)
+        return result
+    }
+
+    private func waitUntil(timeout: TimeInterval, _ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return true }
+            Thread.sleep(forTimeInterval: 0.15)
+        }
+        return condition()
+    }
+}

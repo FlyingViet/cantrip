@@ -70,6 +70,7 @@ final class ChatViewModel: ObservableObject {
     var observationGeneration = 0
     var remoteSessionID: String?
     var remoteMessageIDs: [String: UUID] = [:]
+    private var lastSyncedKey: (revision: Int, sessionID: String?, prependRevision: Int, lane: ExecutionLane, count: Int, streaming: Bool, status: String?, historyRev: String?)?
     /// Handoffs whose result card is in the transcript; their reply cards are hidden.
     var reportedHandoffIDs: Set<String> = []
     var remoteSpeechBaseline: Set<String> = []
@@ -110,6 +111,9 @@ final class ChatViewModel: ObservableObject {
         }
         voice.onFinalTranscript = { [weak self] text in self?.send(text, spoken: true) }
         voice.polishContext = { [weak self] in self?.dictationContext() ?? DictationPolishContext() }
+        remote.onTranscriptRevisionDidChange = { [weak self] in
+            self?.syncRemoteTranscript()
+        }
         Task { [weak self] in
             guard let self else { return }
             if self.activeLane.usesCantripRemote {
@@ -355,7 +359,8 @@ final class ChatViewModel: ObservableObject {
     }
 
     func remoteMessage(for turnID: UUID) -> CantripRemoteMessage? {
-        remote.selectedSession?.transcript.last { remoteMessageIDs[$0.id] == turnID }
+        let activeSession = remote.selectedSessionID.flatMap { remote.detailCache[$0] } ?? remote.selectedSession
+        return activeSession?.transcript.last { remoteMessageIDs[$0.id] == turnID }
             .map { CantripHandoffCards.visible($0, reported: reportedHandoffIDs) }
     }
 
@@ -368,8 +373,38 @@ final class ChatViewModel: ObservableObject {
     }
 
     func syncRemoteTranscript() {
+        #if DEBUG && os(iOS)
+        let _probeStart = CantripSmoothnessProbe.isEnabled ? CACurrentMediaTime() : 0
+        defer {
+            if _probeStart > 0 {
+                CantripSmoothnessProbe.shared.recordPhase("syncTurns", ms: (CACurrentMediaTime() - _probeStart) * 1000)
+            }
+        }
+        #endif
         guard activeLane.usesCantripRemote else { return }
         let session = remote.selectedSession
+        let syncKey = (
+            revision: remote.transcriptRevision,
+            sessionID: session?.id,
+            prependRevision: remote.historyPrependRevision,
+            lane: activeLane,
+            count: session?.transcript.count ?? 0,
+            streaming: session?.isStreaming == true,
+            status: session?.status,
+            historyRev: session?.historyRevision
+        )
+        if let prev = lastSyncedKey,
+           prev.revision == syncKey.revision,
+           prev.sessionID == syncKey.sessionID,
+           prev.prependRevision == syncKey.prependRevision,
+           prev.lane == syncKey.lane,
+           prev.count == syncKey.count,
+           prev.streaming == syncKey.streaming,
+           prev.status == syncKey.status,
+           prev.historyRev == syncKey.historyRev {
+            return
+        }
+        lastSyncedKey = syncKey
         if remoteSessionID != session?.id {
             let changedExistingSession = remoteSessionID != nil
             remoteSessionID = session?.id
@@ -423,13 +458,17 @@ final class ChatViewModel: ObservableObject {
             )
         }
         // Publish prepends with the mapped turns, not a frame before their layout.
-        historyPrependRevision = remote.historyPrependRevision
+        if historyPrependRevision != remote.historyPrependRevision {
+            historyPrependRevision = remote.historyPrependRevision
+        }
 
-        remoteIsStreaming = session?.isStreaming ?? false
-        if remoteIsStreaming {
-            runStatusText = session?.status ?? "Cantrip is working…"
-        } else {
-            runStatusText = nil
+        let nextStreaming = session?.isStreaming ?? false
+        if remoteIsStreaming != nextStreaming {
+            remoteIsStreaming = nextStreaming
+        }
+        let nextStatus = nextStreaming ? (session?.status ?? "Cantrip is working…") : nil
+        if runStatusText != nextStatus {
+            runStatusText = nextStatus
         }
 
         guard remoteSpeechActive else { return }

@@ -211,8 +211,12 @@ struct TurnView: View, Equatable {
                             .foregroundStyle(.secondary)
                     }
                 }
+                let liveText: String = {
+                    guard turn.streaming, let messageID = remoteMessage?.id else { return turn.text }
+                    return remote.liveStreamingText.text(for: messageID) ?? turn.text
+                }()
                 let fold = turn.isLocalPrivate == true ? nil
-                    : CantripWorkFold.make(text: turn.text, work: remoteMessage?.work, streaming: turn.streaming)
+                    : CantripWorkFold.make(text: liveText, work: remoteMessage?.work, streaming: turn.streaming)
                 let placed = CantripReplyBlocks.placed(cantripSubagents)
                 let activityModel: CantripTurnActivityModel? = {
                     guard turn.executionLane?.usesCantripRemote == true, let message = remoteMessage else { return nil }
@@ -277,7 +281,7 @@ struct TurnView: View, Equatable {
                         replyParts(fold.answer, placed: split.answer)
                     }
                 } else {
-                    replyParts(turn.text, placed: activityModel != nil ? [] : placed)
+                    replyParts(liveText, placed: activityModel != nil ? [] : placed)
                 }
                 if let message = remoteMessage,
                    turn.executionLane?.usesCantripRemote == true,
@@ -374,7 +378,7 @@ struct TurnView: View, Equatable {
                         in: RoundedRectangle(cornerRadius: 10)
                     )
                 }
-                if turn.streaming && turn.text.isEmpty && !showsWork && cantripApps.isEmpty && cantripSubagents.isEmpty {
+                if turn.streaming && liveText.isEmpty && !showsWork && cantripApps.isEmpty && cantripSubagents.isEmpty {
                     ThinkingView(size: 22, color: .gray, isLocalPrivate: turn.isLocalPrivate == true)
                 }
                 if let err = turn.error {

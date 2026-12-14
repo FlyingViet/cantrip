@@ -1263,14 +1263,14 @@ struct ChatView: View {
     /// Pictures Home as it is on screen right now, unless the keyboard or tab drawer covers it (the
     /// snapshot also skips sheets and menus). The latest picture is what a tab's back swipe reveals.
     func captureHomeSnapshot(keyboardShown: Bool, drawerShown: Bool) {
-        guard vm.activeLane == .home, !keyboardShown, !drawerShown, !backTransition.isBusy,
+        guard vm.activeLane == .home, !vm.isWorking, !keyboardShown, !drawerShown, !backTransition.isBusy,
               Date() >= homeSnapshotsAllowedFrom else { return }
         backTransition.keepHomeSnapshot(CantripScreenSnapshot.capture(colorScheme: colorScheme))
     }
 
     /// Refreshes Home's picture once it has been still for a moment (replies stream in bursts).
     func scheduleHomeSnapshot(after delay: Duration = .milliseconds(700)) {
-        guard vm.activeLane == .home else { return }
+        guard vm.activeLane == .home, !vm.isWorking else { return }
         homeSnapshotTask?.cancel()
         let untilSplashGone = min(3, max(0, homeSnapshotsAllowedFrom.timeIntervalSinceNow))
         homeSnapshotTask = Task { @MainActor in

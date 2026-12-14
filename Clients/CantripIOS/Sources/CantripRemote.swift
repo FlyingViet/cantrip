@@ -33,6 +33,35 @@ enum CantripServerSwitchDestination {
     case familiar
 }
 
+/// Fine-grained `@Observable` side-channel for live SSE streaming token appends.
+/// Only the single actively streaming `TurnView` cell (`turn.streaming == true`) reads this store,
+/// preventing 10–15 Hz token bursts from triggering full `ChatView.body` + presentation-modifier
+/// re-evaluations across the entire app shell.
+@MainActor
+@Observable
+final class CantripLiveStreamingTextStore {
+    var textByMessageID: [String: String] = [:]
+
+    func text(for messageID: String?) -> String? {
+        guard let messageID else { return nil }
+        return textByMessageID[messageID]
+    }
+
+    func set(_ text: String, for messageID: String) {
+        if textByMessageID[messageID] != text {
+            textByMessageID[messageID] = text
+        }
+    }
+
+    func clear(messageID: String? = nil) {
+        if let messageID {
+            textByMessageID.removeValue(forKey: messageID)
+        } else if !textByMessageID.isEmpty {
+            textByMessageID.removeAll()
+        }
+    }
+}
+
 @MainActor
 final class CantripRemoteModel: ObservableObject {
     let privateMascot = CantripPrivateMascotStore()
@@ -217,6 +246,9 @@ final class CantripRemoteModel: ObservableObject {
     var outboxRetryTask: Task<Void, Never>?
     /// Live SSE subscription state for the currently active tab (automatic fallback to delta polling).
     var sseTask: Task<Void, Never>?
+    var sseTextFlushTask: Task<Void, Never>?
+    var ssePendingTextSessionID: String?
+    var lastSSETextPublishTime: TimeInterval = 0
     var sseTargetSessionID: String?
     var sseConnectedSessionID: String?
     var sseUnsupportedForPairing = false
@@ -271,6 +303,11 @@ final class CantripRemoteModel: ObservableObject {
     var selectingSessionID: String?
     var mutationRevision = 0
     @Published var transcriptRevision = 0
+    /// Optional synchronous hook so `ChatViewModel` updates `turns` inside the exact same
+    /// RunLoop turn as `selectedSession` / `transcriptRevision`, avoiding a second SwiftUI pass.
+    var onTranscriptRevisionDidChange: (() -> Void)?
+    /// Per-message `@Observable` text buffer observed strictly by the active streaming `TurnView`.
+    let liveStreamingText = CantripLiveStreamingTextStore()
     @Published var isLocalNetworkAvailable = false
     @Published var tailscaleOnly: Bool
     @Published var usageIdentity = UUID()

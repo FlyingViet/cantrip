@@ -155,14 +155,20 @@ private final class CantripTranscriptHostingCell: UICollectionViewCell {
     private(set) var boundItemID: AnyHashable?
     private(set) var boundEffectiveRevision: Int?
     private(set) var boundEnvSignature: Int?
+    private var boundExactCachedHeight: CGFloat?
+    private var boundExactCachedWidth: CGFloat?
+    private var needsLayoutBeforeMeasure = true
 
     func bind(
         row: CantripTranscriptRow,
         effectiveRevision: Int,
         env: CantripTranscriptEnvironmentSnapshot,
-        envSignature: Int
+        envSignature: Int,
+        exactCachedHeight: CGFloat? = nil,
+        exactCachedWidth: CGFloat? = nil
     ) {
-        let sameContent = boundItemID == row.id
+        let sameItem = boundItemID == row.id
+        let sameContent = sameItem
             && boundEffectiveRevision == effectiveRevision
             && boundEnvSignature == envSignature
         if !configuredHost {
@@ -175,7 +181,12 @@ private final class CantripTranscriptHostingCell: UICollectionViewCell {
             .margins(.all, 0)
             .background(.clear)
         }
+        boundExactCachedHeight = exactCachedHeight
+        boundExactCachedWidth = exactCachedWidth
         guard !sameContent else { return }
+        if !sameItem {
+            needsLayoutBeforeMeasure = true
+        }
         boundItemID = row.id
         boundEffectiveRevision = effectiveRevision
         boundEnvSignature = envSignature
@@ -188,9 +199,26 @@ private final class CantripTranscriptHostingCell: UICollectionViewCell {
         )
     }
 
+    override func invalidateIntrinsicContentSize() {
+        boundExactCachedHeight = nil
+        boundExactCachedWidth = nil
+        super.invalidateIntrinsicContentSize()
+    }
+
     func measureHeight(forWidth targetWidth: CGFloat) -> CGFloat? {
+        #if DEBUG
+        let _probeStart = CantripSmoothnessProbe.isEnabled ? CACurrentMediaTime() : 0
+        defer {
+            if _probeStart > 0 {
+                CantripSmoothnessProbe.shared.recordPhase("cellMeasure", ms: (CACurrentMediaTime() - _probeStart) * 1000)
+            }
+        }
+        #endif
         let safeWidth = max(1, targetWidth)
-        contentView.layoutIfNeeded()
+        if needsLayoutBeforeMeasure {
+            needsLayoutBeforeMeasure = false
+            contentView.layoutIfNeeded()
+        }
         let fitted = contentView.systemLayoutSizeFitting(
             CGSize(width: safeWidth, height: UIView.layoutFittingCompressedSize.height),
             withHorizontalFittingPriority: .required,
@@ -205,6 +233,17 @@ private final class CantripTranscriptHostingCell: UICollectionViewCell {
     ) -> UICollectionViewLayoutAttributes {
         let targetWidth = max(1, layoutAttributes.frame.width)
         let copy = (layoutAttributes.copy() as? UICollectionViewLayoutAttributes) ?? layoutAttributes
+        if let cached = boundExactCachedHeight,
+           let cachedW = boundExactCachedWidth,
+           abs(cachedW - targetWidth) <= 0.5 {
+            copy.frame = CGRect(
+                x: layoutAttributes.frame.origin.x,
+                y: layoutAttributes.frame.origin.y,
+                width: targetWidth,
+                height: cached
+            )
+            return copy
+        }
         if let measured = measureHeight(forWidth: targetWidth) {
             copy.frame = CGRect(
                 x: layoutAttributes.frame.origin.x,
@@ -318,6 +357,15 @@ private final class CantripTranscriptCollectionLayout: UICollectionViewLayout {
         heights[index] = rounded
         rebuildFramesFrom(index)
         return delta
+    }
+
+    func exactCachedHeight(for id: AnyHashable, revision: Int) -> (height: CGFloat, width: CGFloat)? {
+        guard contentWidth > 1,
+              let cached = heightCache.height(for: id, width: contentWidth, revision: revision),
+              cached.exact else {
+            return nil
+        }
+        return (cached.height, contentWidth)
     }
 
     func index(of id: AnyHashable) -> Int? {
@@ -562,9 +610,11 @@ struct CantripTranscriptCollectionView: View {
             }
         }
         .overlay(alignment: .bottomTrailing) {
-            if showLatestButton {
-                latestButton
-            }
+            latestButton
+                .opacity(showLatestButton ? 1 : 0)
+                .scaleEffect(showLatestButton ? 1 : 0.92)
+                .allowsHitTesting(showLatestButton)
+                .accessibilityHidden(!showLatestButton)
         }
         .animation(.easeOut(duration: 0.16), value: showLatestButton)
     }
@@ -797,6 +847,11 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
                     wasAlreadyMeasured: wasAlreadyMeasured
                 ) ?? 0
             }
+            #if DEBUG
+            if CantripSmoothnessProbe.isEnabled {
+                CantripSmoothnessProbe.shared.resetForTranscriptMount()
+            }
+            #endif
         }
 
         /// Runs BEFORE `super.layoutSubviews()` so:
@@ -923,6 +978,11 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
         private func performProgrammaticOffset(_ y: CGFloat, in cv: UICollectionView, animated: Bool = false) {
             let clamped = min(max(minOffsetY(in: cv), y), maxOffsetY(in: cv))
             guard abs(clamped - cv.contentOffset.y) > 0.25 else { return }
+            #if DEBUG
+            if CantripSmoothnessProbe.isEnabled && isUserActivelyScrolling(cv) && abs(clamped - cv.contentOffset.y) > 1.5 {
+                CantripSmoothnessProbe.shared.recordUnexpectedScrollReversal()
+            }
+            #endif
             isProgrammaticScroll = true
             defer {
                 if !animated { isProgrammaticScroll = false }
@@ -1059,13 +1119,24 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
             // only strictly-above or newly-dequeued unmeasured top-edge rows compensate offset.
             if activelyScrolling {
                 let visibleTopY = cv.contentOffset.y + cv.adjustedContentInset.top
+                let adj: CGFloat
                 if oldFrame.maxY <= visibleTopY + 1 {
-                    return heightDelta
+                    adj = heightDelta
+                } else if !wasAlreadyMeasured && readingHistory && oldFrame.minY < visibleTopY && oldFrame.maxY <= visibleTopY + 160 {
+                    adj = heightDelta
+                } else {
+                    adj = 0
                 }
-                if !wasAlreadyMeasured && readingHistory && oldFrame.minY < visibleTopY && oldFrame.maxY <= visibleTopY + 160 {
-                    return heightDelta
+                #if DEBUG
+                // For already-measured visible cells growing below the top edge, any non-zero
+                // offset shift would visibly push text under the reader's finger. (Unmeasured
+                // off-screen history cells straddling the top edge intentionally shift offset by
+                // `heightDelta` so the visible rows below them have 0 pt on-screen drift.)
+                if CantripSmoothnessProbe.isEnabled && (wasAlreadyMeasured || oldFrame.minY >= visibleTopY - 1) && oldFrame.maxY > visibleTopY + 1 {
+                    CantripSmoothnessProbe.shared.recordStreamingAnchorSample(offsetDriftPt: adj)
                 }
-                return 0
+                #endif
+                return adj
             }
 
             if sendStage.isActive {
@@ -1095,6 +1166,11 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
             if oldFrame.maxY <= visibleTopY + 1 {
                 return heightDelta
             }
+            #if DEBUG
+            if CantripSmoothnessProbe.isEnabled {
+                CantripSmoothnessProbe.shared.recordStreamingAnchorSample(offsetDriftPt: 0)
+            }
+            #endif
             return 0
         }
 
@@ -1137,7 +1213,8 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
         private func remeasureVisibleCells(
             in cv: UICollectionView,
             layout: CantripTranscriptCollectionLayout,
-            adjustForAnchor: VisibleAnchor?
+            adjustForAnchor: VisibleAnchor?,
+            skipExactCached: Bool = false
         ) {
             var anyChanged = false
             var aboveAnchorDelta: CGFloat = 0
@@ -1146,6 +1223,12 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
             for path in visiblePaths {
                 guard path.item < rows.count,
                       let cell = cv.cellForItem(at: path) as? CantripTranscriptHostingCell else { continue }
+                if skipExactCached {
+                    let effRev = path.item < effectiveRevisions.count ? effectiveRevisions[path.item] : rows[path.item].revision
+                    if layout.exactCachedHeight(for: rows[path.item].id, revision: effRev) != nil {
+                        continue
+                    }
+                }
                 if let measured = cell.measureHeight(forWidth: layout.contentWidth) {
                     let delta = layout.updateMeasuredHeight(measured, at: path.item)
                     if abs(delta) > 0.5 {
@@ -1336,15 +1419,22 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
             }
             guard !changedIndices.isEmpty else { return }
 
-            // Rebind only the changed visible cells and let UIKit's coalesced self-sizing pass
-            // (`selfSizingInvalidation = .enabledIncludingConstraints`) measure once AFTER SwiftUI
-            // flushes the updated `@Observable` view tree — eliminating pre-flush stale height
-            // measurements, double layouts per token, and `setContentOffset` scroll fighting.
+            // Rebind only the changed visible cells and let `UIHostingConfiguration` + UIKit's
+            // `selfSizingInvalidation = .enabledIncludingConstraints` measure ONCE after SwiftUI
+            // flushes the updated `@Observable` view tree (calling `invalidateIntrinsicContentSize`
+            // manually before flush forces a redundant second pre-flush measurement pass).
             for idx in changedIndices {
                 let path = IndexPath(item: idx, section: 0)
                 guard let cell = cv.cellForItem(at: path) as? CantripTranscriptHostingCell else { continue }
+                #if DEBUG
+                let _bindStart = CantripSmoothnessProbe.isEnabled ? CACurrentMediaTime() : 0
+                #endif
                 cell.bind(row: newRows[idx], effectiveRevision: newRevs[idx], env: env, envSignature: envSignature)
-                cell.invalidateIntrinsicContentSize()
+                #if DEBUG
+                if _bindStart > 0 {
+                    CantripSmoothnessProbe.shared.recordPhase("cellBind", ms: (CACurrentMediaTime() - _bindStart) * 1000)
+                }
+                #endif
             }
             if forceRebind {
                 CATransaction.begin()
@@ -1418,6 +1508,15 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
                             in: cv
                         )
                     }
+                    #if DEBUG
+                    if CantripSmoothnessProbe.isEnabled {
+                        let afterScreenY = settledFrame.minY - cv.contentOffset.y
+                        CantripSmoothnessProbe.shared.recordPrependAnchorSample(
+                            beforeScreenY: anchor.visualY,
+                            afterScreenY: afterScreenY
+                        )
+                    }
+                    #endif
                 }
             }
             CATransaction.commit()
@@ -1477,9 +1576,9 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
                 layout.invalidateLayout()
                 cv.layoutIfNeeded()
 
-                // Measure newly visible appended cells synchronously so bottom-pinning lands on
-                // exact real height without a delayed second hop.
-                remeasureVisibleCells(in: cv, layout: layout, adjustForAnchor: nil)
+                // Measure newly visible appended cells synchronously (skipping unchanged cached rows)
+                // so bottom-pinning lands on exact real height without a delayed second hop.
+                remeasureVisibleCells(in: cv, layout: layout, adjustForAnchor: nil, skipExactCached: true)
                 if sendStage.isActive {
                     updateSendStageForCurrentLayout(in: cv, layout: layout)
                     layout.invalidateLayout()
@@ -1662,14 +1761,18 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
                 for: indexPath
             ) as! CantripTranscriptHostingCell
             if indexPath.item < rows.count, let env = envSnapshot {
+                let row = rows[indexPath.item]
                 let effRev = indexPath.item < effectiveRevisions.count
                     ? effectiveRevisions[indexPath.item]
-                    : rows[indexPath.item].revision
+                    : row.revision
+                let exactCache = layout?.exactCachedHeight(for: row.id, revision: effRev)
                 cell.bind(
-                    row: rows[indexPath.item],
+                    row: row,
                     effectiveRevision: effRev,
                     env: env,
-                    envSignature: envSignature
+                    envSignature: envSignature,
+                    exactCachedHeight: exactCache?.height,
+                    exactCachedWidth: exactCache?.width
                 )
             }
             return cell
@@ -1678,6 +1781,11 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
         // MARK: - UIScrollViewDelegate
 
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+            #if DEBUG
+            if CantripSmoothnessProbe.isEnabled {
+                CantripSmoothnessProbe.shared.setScrollingActive(true)
+            }
+            #endif
             userIsScrolling = true
             scrolledUpInCurrentGesture = false
             userInteracted = true
@@ -1751,11 +1859,21 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
         func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
             if !decelerate {
                 finishUserScroll(scrollView)
+                #if DEBUG
+                if CantripSmoothnessProbe.isEnabled {
+                    CantripSmoothnessProbe.shared.setScrollingActive(false)
+                }
+                #endif
             }
         }
 
         func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
             finishUserScroll(scrollView)
+            #if DEBUG
+            if CantripSmoothnessProbe.isEnabled {
+                CantripSmoothnessProbe.shared.setScrollingActive(false)
+            }
+            #endif
         }
 
         func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {

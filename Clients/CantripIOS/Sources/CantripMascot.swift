@@ -350,7 +350,7 @@ struct CantripMascotView: View {
             let time = frameTime ?? (animates ? timeline.date.timeIntervalSinceReferenceDate : 1)
             let celeb = celebrationProgress ?? celebration(at: timeline.date)
             let hasMotion = animates || frameTime != nil
-            Canvas { context, canvasSize in
+            Canvas(rendersAsynchronously: true) { context, canvasSize in
                 if let previewSprite = resolvedPreviewSprite {
                     CantripSpriteMascotRenderer(
                         sprite: previewSprite,

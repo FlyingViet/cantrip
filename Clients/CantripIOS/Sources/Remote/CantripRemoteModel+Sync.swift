@@ -193,6 +193,33 @@ extension CantripRemoteModel {
                                       revision == self.mutationRevision, selection == self.selectionRevision,
                                       self.selectedSessionID == chosenID else { return }
                                 if let detail {
+                                    // Pre-parse newly finalized large assistant Markdown off the main thread
+                                    // before committing to UI so turn-complete card/text reconciliation
+                                    // hits CantripRichText's cache with zero main-thread hitch.
+                                    if !detail.isStreaming,
+                                       detail.isLocalPrivate != true,
+                                       !CantripPrivateLocalIdentity.isPrivateLocal(chosenID),
+                                       let latestAssistant = detail.transcript.last(where: {
+                                           $0.role == "assistant"
+                                               && $0.text.utf8.count >= CantripRichText.asyncParseThresholdBytes
+                                       }),
+                                       CantripRichText.cachedAttributed(
+                                           latestAssistant.text,
+                                           style: CantripRichText.Style(size: CantripRichText.currentBodyPointSize),
+                                           isDark: CantripRichText.currentAppearanceIsDark,
+                                           messageID: latestAssistant.id
+                                       ) == nil {
+                                        await CantripRichText.prepareMessage(
+                                            latestAssistant.text,
+                                            messageID: latestAssistant.id,
+                                            style: CantripRichText.Style(size: CantripRichText.currentBodyPointSize),
+                                            tableStyle: CantripRichText.Style(size: CantripRichText.currentTablePointSize),
+                                            isDark: CantripRichText.currentAppearanceIsDark
+                                        )
+                                        guard !Task.isCancelled, generation == self.configurationGeneration,
+                                              revision == self.mutationRevision, selection == self.selectionRevision,
+                                              self.selectedSessionID == chosenID else { return }
+                                    }
                                     self.clearPostAckSyncFailures(forSession: chosenID)
                                     self.apply(detail)
                                 }
@@ -517,9 +544,15 @@ extension CantripRemoteModel {
             unreconciledSSEMessageIDsBySession.removeValue(forKey: removed)
             olderHistoryFailures.removeValue(forKey: removed)
         }
+        if !session.isStreaming {
+            liveStreamingText.clear()
+        } else if let lastID = session.transcript.last?.id {
+            liveStreamingText.clear(messageID: lastID)
+        }
         if selectedSession != session {
             selectedSession = session
             transcriptRevision += 1
+            onTranscriptRevisionDidChange?()
         }
         if let index = sessions.firstIndex(where: { $0.id == session.id }) {
             sessions[index] = session
