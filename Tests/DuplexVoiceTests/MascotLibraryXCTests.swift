@@ -685,15 +685,24 @@ final class MascotLibraryXCTests: XCTestCase {
 
     func testRemoteWebThinkingMascotIndicatorInWKWebView() async throws {
         final class NavWaiter: NSObject, WKNavigationDelegate {
-            var onFinish: (() -> Void)?
+            var finished = false
+            var error: Error?
             func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-                onFinish?()
+                finished = true
+            }
+            func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+                self.error = error
+            }
+            func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+                self.error = error
             }
         }
 
+        _ = NSApplication.shared
         let html = RemoteControlServer.webApp
         for sidebar in [false, true] {
             let config = WKWebViewConfiguration()
+            config.websiteDataStore = .nonPersistent()
             if sidebar {
                 let script = WKUserScript(
                     source: "window.cantripGateway = { sidebarLayout: true };",
@@ -702,58 +711,101 @@ final class MascotLibraryXCTests: XCTestCase {
                 )
                 config.userContentController.addUserScript(script)
             }
-            let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 900, height: 640), configuration: config)
+            let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 640), configuration: config)
             let delegate = NavWaiter()
             webView.navigationDelegate = delegate
-            await withCheckedContinuation { continuation in
-                delegate.onFinish = { continuation.resume() }
-                webView.loadHTMLString(html, baseURL: URL(string: "http://127.0.0.1:8765/")!)
+            let window = NSWindow(
+                contentRect: webView.frame,
+                styleMask: .borderless,
+                backing: .buffered,
+                defer: false
+            )
+            window.isReleasedWhenClosed = false
+            window.contentView = webView
+            defer {
+                webView.navigationDelegate = nil
+                webView.stopLoading()
+                window.close()
             }
-            try await Task.sleep(for: .milliseconds(80))
 
-            _ = try await webView.callAsyncJavaScript("""
-            const check=(cond,msg)=>{if(!cond)throw new Error(msg)};
-            const settle=()=>new Promise(r=>setTimeout(r,40));
-            const canvasAlpha=(c,x,y)=>c.getContext("2d").getImageData(x,y,1,1).data[3];
-            const hasVisible=c=>{const d=c.getContext("2d").getImageData(0,0,c.width,c.height).data;for(let i=3;i<d.length;i+=4)if(d[i]>24)return true;return false};
-            const running={id:"working",title:"Active project",isStreaming:true,status:"Thinking…",queuedCount:1,messages:[
-              {id:"p1",role:"user",text:"Hi"},{id:"r1",role:"assistant",text:"",thinking:"",activities:[]}
-            ]};
-            const priv={id:"priv",title:"Private Local",isLocalPrivate:true,isStreaming:true,status:"Thinking…",queuedCount:0,messages:[]};
-            const ready={id:"ready",title:"Idle tab",isStreaming:false,queuedCount:0,messages:[]};
-            selected=running.id;connection(true);renderSessions([running,priv,ready]);render(running);await settle();
-            check(!document.querySelector(".brain-indicator"),"No legacy brain indicator SVG may remain");
-            if(!sidebarLayout){
-              const m=$("messages").querySelector(".run-status .mascot-thinking-indicator");
-              check(m&&m.tagName==="CANVAS"&&m.getAttribute("aria-hidden")==="true","Browser shows decorative thinking mascot canvas");
-              check(canvasAlpha(m,0,0)===0&&canvasAlpha(m,m.width-1,m.height-1)===0&&hasVisible(m),"Browser thinking mascot has transparent corners and visible pixels");
-            }else{
-              const nav=$("sessions"),progress=$("sessionProgress");
-              const button=nav.children[0].children[0],mascot=button.querySelector(".mascot-thinking-indicator");
-              const pinned=progress.querySelector(".mascot-thinking-indicator");
-              check(mascot&&mascot.tagName==="CANVAS"&&mascot.getAttribute("aria-hidden")==="true","Sidebar thinking mascot is a decorative canvas");
-              check(canvasAlpha(mascot,0,0)===0&&canvasAlpha(mascot,mascot.width-1,mascot.height-1)===0&&hasVisible(mascot),"Sidebar mascot has transparent corners and visible artwork");
-              check(getComputedStyle(pinned).visibility==="visible"&&canvasAlpha(pinned,0,0)===0&&hasVisible(pinned),"Pinned progress mascot is visible and transparent");
-              const reduced=matchMedia("(prefers-reduced-motion: reduce)").matches;
-              check(getComputedStyle(mascot).animationName===(reduced?"none":"cantrip-think-bob"),"Active mascot animates unless Reduce Motion is set");
-              for(let i=0;i<5;i++){renderSessions([{...running},{...priv},{...ready}]);render({...running})}
-              check(mascot===nav.children[0].children[0].querySelector(".mascot-thinking-indicator"),"Polling preserves thinking mascot DOM node");
-              connection(false);
-              check(getComputedStyle(mascot).animationName==="none"&&getComputedStyle(pinned).animationName==="none","Disconnect pauses mascot animation");
-              connection(true);
-              hostMascotActivePack={id:"custom-crimson",builtIn:false,kind:"vector",palette:{bgTop:"#000000",bgBottom:"#000000",primary:"#FF0000",secondary:"#FF0000",accent:"#FF0000",eye:"#FF0000",cheek:"#FF0000",ink:"#FF0000"},vectorSpec:{archetype:"spiritFox",earStyle:"tallFox",eyeStyle:"luminous",tailStyle:"waveFox",markStyle:"diamondRune",accessory:"none"}};
-              selected=priv.id;renderSessions([running,priv,ready]);render(priv);repaintThinkingMascots();
-              const normalC=nav.children[0].children[0].querySelector(".mascot-thinking-indicator");
-              const privC=nav.children[1].children[0].querySelector(".mascot-thinking-indicator");
-              const normalPx=Array.from(normalC.getContext("2d").getImageData(0,0,normalC.width,normalC.height).data);
-              const privPx=Array.from(privC.getContext("2d").getImageData(0,0,privC.width,privC.height).data);
-              check(privC.dataset.localPrivate==="true"&&pinned.dataset.localPrivate==="true","Private Local marks thinking mascot isolated");
-              check(normalPx.join(",")!==privPx.join(","),"Custom host mascot must not leak into Private Local");
-              const done={...running,isStreaming:false,status:null,queuedCount:0};
-              selected=done.id;renderSessions([done,ready]);render(done);
-              check(getComputedStyle(mascot).visibility==="hidden"&&getComputedStyle(mascot).animationName==="none","Finished work hides and stops mascot animation");
+            webView.loadHTMLString(html, baseURL: URL(string: "http://127.0.0.1:8765/")!)
+            for _ in 0..<200 {
+                if delegate.finished || delegate.error != nil { break }
+                try await Task.sleep(nanoseconds: 50_000_000)
             }
-            """, arguments: [:], in: nil, contentWorld: .page)
+            if let error = delegate.error { throw error }
+            XCTAssertTrue(delegate.finished, "Remote web client failed to load within 10s (sidebar=\(sidebar))")
+
+            _ = try await webView.evaluateJavaScript("""
+            (() => {
+              window.__thinkCheck = (cond, msg) => { if (!cond) throw new Error(msg); };
+              const running = {
+                id: "working", title: "Active project", isStreaming: true, status: "Thinking…", queuedCount: 1,
+                messages: [
+                  { id: "p1", role: "user", text: "Hi" },
+                  { id: "r1", role: "assistant", text: "", thinking: "", activities: [] }
+                ]
+              };
+              const priv = { id: "priv", title: "Private Local", isLocalPrivate: true, isStreaming: true, status: "Thinking…", queuedCount: 0, messages: [] };
+              const ready = { id: "ready", title: "Idle tab", isStreaming: false, queuedCount: 0, messages: [] };
+              window.__thinkFixtures = { running, priv, ready };
+              selected = running.id;
+              connection(true);
+              renderSessions([running, priv, ready]);
+              render(running);
+              return "rendered";
+            })();
+            """)
+            try await Task.sleep(for: .milliseconds(60))
+
+            _ = try await webView.evaluateJavaScript("""
+            (() => {
+              const check = window.__thinkCheck;
+              const { running, priv, ready } = window.__thinkFixtures;
+              const canvasAlpha = (c, x, y) => c.getContext("2d").getImageData(x, y, 1, 1).data[3];
+              const hasVisible = c => {
+                const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+                for (let i = 3; i < d.length; i += 4) if (d[i] > 24) return true;
+                return false;
+              };
+              check(!document.querySelector(".brain-indicator"), "No legacy brain indicator SVG may remain");
+              if (!sidebarLayout) {
+                const m = $("messages").querySelector(".run-status .mascot-thinking-indicator");
+                check(m && m.tagName === "CANVAS" && m.getAttribute("aria-hidden") === "true", "Browser shows decorative thinking mascot canvas");
+                check(canvasAlpha(m, 0, 0) === 0 && canvasAlpha(m, m.width - 1, m.height - 1) === 0 && hasVisible(m), "Browser thinking mascot has transparent corners and visible pixels");
+              } else {
+                const nav = $("sessions"), progress = $("sessionProgress");
+                const button = nav.children[0].children[0], mascot = button.querySelector(".mascot-thinking-indicator");
+                const pinned = progress.querySelector(".mascot-thinking-indicator");
+                check(mascot && mascot.tagName === "CANVAS" && mascot.getAttribute("aria-hidden") === "true", "Sidebar thinking mascot is a decorative canvas");
+                check(canvasAlpha(mascot, 0, 0) === 0 && canvasAlpha(mascot, mascot.width - 1, mascot.height - 1) === 0 && hasVisible(mascot), "Sidebar mascot has transparent corners and visible artwork");
+                check(getComputedStyle(pinned).visibility === "visible" && canvasAlpha(pinned, 0, 0) === 0 && hasVisible(pinned), "Pinned progress mascot is visible and transparent");
+                const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+                check(getComputedStyle(mascot).animationName === (reduced ? "none" : "cantrip-think-bob"), "Active mascot animates unless Reduce Motion is set");
+                for (let i = 0; i < 5; i++) { renderSessions([{ ...running }, { ...priv }, { ...ready }]); render({ ...running }); }
+                check(mascot === nav.children[0].children[0].querySelector(".mascot-thinking-indicator"), "Polling preserves thinking mascot DOM node");
+                connection(false);
+                check(getComputedStyle(mascot).animationName === "none" && getComputedStyle(pinned).animationName === "none", "Disconnect pauses mascot animation");
+                connection(true);
+                hostMascotActivePack = {
+                  id: "custom-crimson", builtIn: false, kind: "vector",
+                  palette: { bgTop: "#000000", bgBottom: "#000000", primary: "#FF0000", secondary: "#FF0000", accent: "#FF0000", eye: "#FF0000", cheek: "#FF0000", ink: "#FF0000" },
+                  vectorSpec: { archetype: "spiritFox", earStyle: "tallFox", eyeStyle: "luminous", tailStyle: "waveFox", markStyle: "diamondRune", accessory: "none" }
+                };
+                selected = priv.id; renderSessions([running, priv, ready]); render(priv); repaintThinkingMascots();
+                const normalC = nav.children[0].children[0].querySelector(".mascot-thinking-indicator");
+                const privC = nav.children[1].children[0].querySelector(".mascot-thinking-indicator");
+                const normalPx = Array.from(normalC.getContext("2d").getImageData(0, 0, normalC.width, normalC.height).data);
+                const privPx = Array.from(privC.getContext("2d").getImageData(0, 0, privC.width, privC.height).data);
+                check(privC.dataset.localPrivate === "true" && pinned.dataset.localPrivate === "true", "Private Local marks thinking mascot isolated");
+                check(normalPx.join(",") !== privPx.join(","), "Custom host mascot must not leak into Private Local");
+                const done = { ...running, isStreaming: false, status: null, queuedCount: 0 };
+                selected = done.id; renderSessions([done, ready]); render(done);
+                check(getComputedStyle(mascot).visibility === "hidden" && getComputedStyle(mascot).animationName === "none", "Finished work hides and stops mascot animation");
+              }
+              return "ok";
+            })();
+            """)
         }
     }
 }
