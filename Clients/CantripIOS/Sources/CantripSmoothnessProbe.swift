@@ -118,6 +118,9 @@ final class CantripSmoothnessProbe: ObservableObject {
 
     func resetForTranscriptMount() {
         guard Self.isEnabled else { return }
+        // Only clear pre-mount cold-launch noise once; switching tabs mid-session must preserve
+        // already-recorded streaming & scroll telemetry across the whole run.
+        guard !snapshot.interactiveWindowStarted else { return }
         snapshot = Snapshot()
         previousTimestamp = nil
         firstTimestamp = nil

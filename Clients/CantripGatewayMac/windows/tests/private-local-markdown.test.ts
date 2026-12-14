@@ -26,7 +26,7 @@ vi.mock("../src/gateway/bridge", () => ({
 }));
 
 import type { RemoteMessage, RemoteSessionSummary } from "../src/gateway/api/types";
-import { MessageRow } from "../src/gateway/ui/transcript/Message";
+import { MessageRow, ThinkingIndicator } from "../src/gateway/ui/transcript/Message";
 
 // MARK: A small VNode walker (no DOM), as in privacy-badge.test.ts.
 
@@ -91,5 +91,18 @@ describe("Private Local replies", () => {
     expect(nodes.some((node) => node.tag === "img")).toBe(false);
     expect(text(nodes.filter((node) => node.props.class === "image-unavailable"))).toBe("Image not loaded: Chart");
     expect(elements(rowFor(false)).some((node) => node.tag === "img" && node.props.src === "https://example.com/chart.png")).toBe(true);
+  });
+
+  it("does not render a duplicate inline thinking mascot while streaming (WorkStatus renders the single bottom mascot)", () => {
+    const session = { id: SESSION, title: "Cantrip", isStreaming: true, isLocalPrivate: false } as unknown as RemoteSessionSummary;
+    const emptyStreaming: RemoteMessage = { id: "A-empty", role: "assistant", text: "", thinking: "", activities: [], isLocalPrivate: false };
+    const nodes = elements(render(MessageRow({ message: emptyStreaming, session, lane: "tab", streaming: true, reported: new Set() })));
+    expect(nodes.some((node) => String(node.props.class ?? "").includes("thinking"))).toBe(false);
+    const bottomMascot = ThinkingIndicator({ class: "accent", isLocalPrivate: false }) as unknown as VNode;
+    expect(bottomMascot.type).toBe("span");
+    expect(String(bottomMascot.props.class ?? "")).toContain("thinking");
+    const pipChild = bottomMascot.props.children as VNode;
+    expect((pipChild.type as { name?: string }).name).toBe("Pip");
+    expect(pipChild.props.mood).toBe("thinking");
   });
 });

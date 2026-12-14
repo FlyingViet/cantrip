@@ -840,6 +840,7 @@ def run_gate(args: argparse.Namespace) -> int:
             test_env["TEST_RUNNER_CANTRIP_UITEST_REMOTE_URL"] = fixture_info["url"]
             test_env["TEST_RUNNER_CANTRIP_UITEST_REMOTE_TOKEN"] = fixture_info["token"]
             test_env["TEST_RUNNER_CANTRIP_UITEST_SMOOTHNESS_OUTPUT"] = str(probe_path)
+            test_env["TEST_RUNNER_CANTRIP_UITEST_THINKING_SCREENSHOT"] = str(out_dir / "thinking-single-mascot.png")
 
             watch_python = _resolve_watch_python(env)
             watch_cmd = [

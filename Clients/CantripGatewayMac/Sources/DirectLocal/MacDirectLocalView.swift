@@ -65,7 +65,8 @@ struct MacDirectLocalView: View {
             if chat.messages.isEmpty { emptyState }
             ForEach(chat.messages) { message in
                 TurnView(turn: Self.turn(for: message, awaitingApproval: chat.awaitingApproval), remote: remote,
-                         onApproval: { choice in respond(choice, in: message) })
+                         onApproval: { choice in respond(choice, in: message) },
+                         showsInlineThinkingIndicator: true)
                     .id(message.id)
             }
             if let status = chat.status {

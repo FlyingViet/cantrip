@@ -65,6 +65,53 @@ def _build_initial_exchanges(total: int = 20) -> list[dict[str, Any]]:
     return messages
 
 
+def _build_tab_exchanges(total: int = 18) -> list[dict[str, Any]]:
+    base_ts = time.time() - 7200
+    messages: list[dict[str, Any]] = []
+    for i in range(1, total + 1):
+        t0 = base_ts + i * 90
+        messages.append(
+            {
+                "id": _msg_id(3, i),
+                "role": "user",
+                "text": f"Tab prompt {i}: inspect cold scroll stability {i}",
+                "thinking": "",
+                "activities": [],
+                "createdAt": t0,
+            }
+        )
+        # Alternate tall multi-paragraph replies and compact 1-line replies so cold height
+        # estimates differ sharply from actual measured UIHostingConfiguration cell heights.
+        if i % 2 == 0:
+            reply_text = (
+                f"### Tab Reply {i}: Detailed Cold-Cache Height Variance Check\n\n"
+                f"Verifying that opening a project tab and **immediately scrolling upward** through "
+                f"previously unmeasured cells produces zero snap-to-bottom or back-and-forth jumps.\n\n"
+                f"- Row {i} intentionally spans multiple paragraphs, bullets, and `inline_code` blocks\n"
+                f"- Measured height exceeds the rough initial placeholder estimate by >200 pt\n"
+                f"- Self-sizing compensation absorbs the delta upward while keeping lower rows locked\n\n"
+                f"```swift\n"
+                f"let step = {i}\n"
+                f"// Cold self-sizing must never flip followsBottom back to true mid-drag.\n"
+                f"```\n\n"
+                f"Summary paragraph for tab exchange {i}: continuous 120Hz scrolling preserved."
+            )
+        else:
+            reply_text = f"Tab reply {i}: OK."
+        messages.append(
+            {
+                "id": _msg_id(4, i),
+                "role": "assistant",
+                "text": reply_text,
+                "thinking": "",
+                "activities": [],
+                "createdAt": t0 + 2,
+                "completedAt": t0 + 6,
+            }
+        )
+    return messages
+
+
 def _stream_chunks() -> tuple[list[str], str]:
     clean_body = (
         "## Live Streaming Rollout Verification\n\n"
@@ -105,6 +152,10 @@ class FixtureState:
         self.chunk_delay_s = chunk_delay_s
         self.lock = threading.Lock()
         self.all_messages = _build_initial_exchanges(20)
+        self.tab_messages = _build_tab_exchanges(18)
+        self.tab_is_streaming = False
+        self.tab_rev_counter = 1
+        self.tab_seq = 10
         self.recent_start_index = len(self.all_messages) - 10  # Exchanges 16..20 initially
         self.seq = 10
         self.rev_counter = 1
@@ -173,7 +224,7 @@ class FixtureState:
             "id": TAB_ID,
             "title": "Cantrip",
             "workdir": "/tmp/cantrip",
-            "isStreaming": False,
+            "isStreaming": self.tab_is_streaming,
             "canResume": False,
             "councilMode": False,
             "queuedCount": 0,
@@ -182,9 +233,69 @@ class FixtureState:
             "supportsSSE": True,
             "supportsPagedHistory": True,
             "supportsSeqSync": True,
-            "historyRevision": "tab-rev-1",
-            "latestSeq": 1,
+            "historyRevision": f"tab-rev-{self.tab_rev_counter}",
+            "historyStartID": self.tab_messages[0]["id"],
+            "latestSeq": self.tab_seq,
+            "status": "Sending to Cantrip…" if self.tab_is_streaming else None,
         }
+
+    def tab_detail_locked(self) -> dict[str, Any]:
+        summary = self.tab_summary_locked()
+        summary["messages"] = self.tab_messages
+        summary["hasOlderMessages"] = False
+        return {"session": summary}
+
+    def set_tab_thinking(self, active: bool) -> None:
+        with self.lock:
+            now = time.time()
+            self.tab_is_streaming = active
+            self.tab_rev_counter += 1
+            self.tab_seq += 1
+            thinking_id = "30000000-0000-0000-0000-000000000002"
+            if active:
+                if not any(m["id"] == thinking_id for m in self.tab_messages):
+                    self.tab_messages.append(
+                        {
+                            "id": "30000000-0000-0000-0000-000000000001",
+                            "role": "user",
+                            "text": "Verify single bottom thinking mascot",
+                            "thinking": "",
+                            "activities": [],
+                            "createdAt": now,
+                        }
+                    )
+                    self.tab_messages.append(
+                        {
+                            "id": thinking_id,
+                            "role": "assistant",
+                            "text": "",
+                            "thinking": "",
+                            "activities": [],
+                            "createdAt": now + 0.05,
+                        }
+                    )
+            else:
+                for m in self.tab_messages:
+                    if m["id"] == thinking_id:
+                        m["text"] = "Single bottom mascot verified."
+                        m["completedAt"] = now
+            self.broadcast_locked(
+                "status" if active else "turnComplete",
+                {
+                    "sessionID": TAB_ID,
+                    "messageID": thinking_id,
+                    "latestMessageID": thinking_id,
+                    "latestTextLength": 0 if active else len("Single bottom mascot verified."),
+                    "outcome": "completed",
+                    "isStreaming": active,
+                    "status": "Sending to Cantrip…" if active else None,
+                    "queuedCount": 0,
+                    "historyRevision": f"tab-rev-{self.tab_rev_counter}",
+                    "seq": self.tab_seq,
+                    "latestSeq": self.tab_seq,
+                },
+                event_id=self.tab_seq,
+            )
 
     def session_detail_locked(
         self,
@@ -346,6 +457,18 @@ class FixtureState:
         with self.lock:
             msg = self.all_messages[-1]
             msg["completedAt"] = time.time()
+            msg["delegations"] = [
+                {
+                    "id": "A0336753",
+                    "tabID": TAB_ID,
+                    "tabTitle": "Cantrip",
+                    "summary": "Tab-entry cold scroll verification",
+                    "prompt": "Verify tab-entry immediate upward scroll smoothness",
+                    "status": "queued",
+                    "startedAt": time.time(),
+                    "needsInput": False,
+                }
+            ]
             self.is_streaming = False
             self.stream2_finished = True
             self._next_rev_locked()
@@ -477,6 +600,14 @@ def make_handler(state: FixtureState):
                 started = state.start_stream_2()
                 self._send_json({"ok": True, "started": started})
                 return
+            if parsed.path == "/api/v1/qa/start-tab-thinking":
+                state.set_tab_thinking(True)
+                self._send_json({"ok": True})
+                return
+            if parsed.path == "/api/v1/qa/finish-tab-thinking":
+                state.set_tab_thinking(False)
+                self._send_json({"ok": True})
+                return
             if not self._authorized():
                 self._send_json({"error": "unauthorized"}, status=401)
                 return
@@ -509,7 +640,7 @@ def make_handler(state: FixtureState):
                 self._send_json({"error": "unauthorized"}, status=401)
                 return
 
-            if path in ("/api/v1/home/events", f"/api/v1/sessions/{HOME_ID}/events"):
+            if path in ("/api/v1/home/events", f"/api/v1/sessions/{HOME_ID}/events", f"/api/v1/sessions/{TAB_ID}/events"):
                 self._serve_sse()
                 return
 
@@ -531,6 +662,17 @@ def make_handler(state: FixtureState):
                             "liveCardsRevision": "lc1",
                         }
                     )
+                return
+
+            if path == f"/api/v1/sessions/{TAB_ID}":
+                rev = (qs.get("revision") or [None])[0]
+                with state.lock:
+                    cur_rev = f"tab-rev-{state.tab_rev_counter}"
+                    if rev and rev == cur_rev:
+                        self._send_json({"unchanged": True})
+                        return
+                    payload = state.tab_detail_locked()
+                self._send_json(payload)
                 return
 
             if path in ("/api/v1/home", f"/api/v1/sessions/{HOME_ID}"):

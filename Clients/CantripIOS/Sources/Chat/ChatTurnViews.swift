@@ -33,6 +33,9 @@ struct TurnView: View, Equatable {
     var threadLine: CantripThreadLine? = nil
     /// True when this is the newest assistant reply that used browser tools (shows `Inspect Page` after streaming ends).
     var isLatestBrowserReply: Bool = false
+    /// Only true for hostless standalone surfaces (such as Mac Direct Local) that have no bottom
+    /// activity bar mascot; Cantrip Chat & Mac Home show a single mascot in the bottom status row.
+    var showsInlineThinkingIndicator: Bool = false
     /// Reopens Agent Chrome on demand in interactive inspector mode.
     var onInspectPage: (() -> Void)? = nil
     /// Attaches a picked DOM element and/or scrubbed browser errors to the chat composer.
@@ -378,8 +381,16 @@ struct TurnView: View, Equatable {
                         in: RoundedRectangle(cornerRadius: 10)
                     )
                 }
-                if turn.streaming && liveText.isEmpty && !showsWork && cantripApps.isEmpty && cantripSubagents.isEmpty {
+                if Self.shouldShowInlineThinkingIndicator(
+                    turn: turn,
+                    liveText: liveText,
+                    showsWork: showsWork,
+                    hasApps: !cantripApps.isEmpty,
+                    hasSubagents: !cantripSubagents.isEmpty,
+                    allowsInlineIndicator: showsInlineThinkingIndicator
+                ) {
                     ThinkingView(size: 22, color: .gray, isLocalPrivate: turn.isLocalPrivate == true)
+                        .accessibilityIdentifier("cantrip.turn.inlineThinkingMascot")
                 }
                 if let err = turn.error {
                     Label(err, systemImage: "exclamationmark.triangle")
@@ -457,6 +468,22 @@ struct TurnView: View, Equatable {
         }
     }
 
+    static func shouldShowInlineThinkingIndicator(
+        turn: ChatTurn,
+        liveText: String,
+        showsWork: Bool,
+        hasApps: Bool,
+        hasSubagents: Bool,
+        allowsInlineIndicator: Bool
+    ) -> Bool {
+        allowsInlineIndicator
+            && turn.streaming
+            && liveText.isEmpty
+            && !showsWork
+            && !hasApps
+            && !hasSubagents
+    }
+
     var hasIntermediateSteps: Bool {
         !(turn.thinking?.isEmpty ?? true) || !turn.tools.isEmpty
     }
@@ -470,6 +497,7 @@ struct TurnView: View, Equatable {
             && lhs.isActivityInspected == rhs.isActivityInspected
             && lhs.isReasoningInspected == rhs.isReasoningInspected
             && lhs.isLatestBrowserReply == rhs.isLatestBrowserReply
+            && lhs.showsInlineThinkingIndicator == rhs.showsInlineThinkingIndicator
             && (lhs.onInspectPage == nil) == (rhs.onInspectPage == nil)
             && (lhs.onAttachBrowserContext == nil) == (rhs.onAttachBrowserContext == nil)
             && (lhs.onReply == nil) == (rhs.onReply == nil)

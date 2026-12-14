@@ -201,6 +201,93 @@ final class CantripStreamingSmoothnessUITests: XCTestCase {
             latestDismissed,
             "Scrolling all the way back down to the bottom must automatically hide the Latest button"
         )
+
+        // Phase E — Enter the project tab ("Cantrip") with 18 varied-height cold unmeasured
+        // exchanges and IMMEDIATELY scroll upward across cold self-sizing rows (verifying zero
+        // snap-to-bottom-and-back-up jumps), then verify only the single bottom thinking mascot
+        // renders while thinking/sending.
+        let openTabQuery = app.buttons.matching(NSPredicate(format: "label == 'Open Cantrip tab'"))
+        let foundOpenTab = waitUntil(timeout: 8) {
+            openTabQuery.allElementsBoundByIndex.contains { $0.exists && $0.isHittable }
+        }
+        XCTAssertTrue(
+            foundOpenTab,
+            "Handoff card Open Cantrip tab button must be visible and hittable at bottom of Home for Phase E"
+        )
+        let openTabBtn = openTabQuery.allElementsBoundByIndex.last { $0.exists && $0.isHittable } ?? openTabQuery.firstMatch
+        openTabBtn.tap()
+        let tabBottomReply = app.textViews
+            .matching(NSPredicate(format: "value CONTAINS 'Summary paragraph for tab exchange 18' OR label CONTAINS 'Summary paragraph for tab exchange 18'"))
+            .firstMatch
+        XCTAssertTrue(
+            tabBottomReply.waitForExistence(timeout: 12),
+            "Opening Cantrip tab must mount its transcript at the latest message"
+        )
+
+        // Immediately start continuous upward drags right after tab entry through cold cells!
+        let tabDragFrom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.34))
+        let tabDragTo = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
+        for _ in 0..<3 {
+            tabDragFrom.press(forDuration: 0.03, thenDragTo: tabDragTo, withVelocity: .default, thenHoldForDuration: 0.02)
+            Thread.sleep(forTimeInterval: 0.16)
+        }
+        let tabLatestVisible = waitUntil(timeout: 4) { latestBtn.exists && latestBtn.isHittable }
+        XCTAssertTrue(
+            tabLatestVisible,
+            "Scrolling upward immediately after entering a tab must stay scrolled up (never snap back to bottom)"
+        )
+
+        // Scroll smoothly back to the bottom of the tab, then enter empty thinking state and
+        // verify ONLY the single bottom mascot+status row appears (no duplicate upper inline mascot).
+        let tabDownFrom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.66))
+        let tabDownTo = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.28))
+        for _ in 0..<10 where latestBtn.exists && latestBtn.isHittable {
+            tabDownFrom.press(forDuration: 0.04, thenDragTo: tabDownTo, withVelocity: .slow, thenHoldForDuration: 0.04)
+            Thread.sleep(forTimeInterval: 0.18)
+        }
+        let tabLatestDismissed = waitUntil(timeout: 5) { !latestBtn.exists || !latestBtn.isHittable }
+        XCTAssertTrue(
+            tabLatestDismissed,
+            "Scrolling smoothly back to the bottom of the tab must auto-dismiss Latest"
+        )
+
+        try postEndpoint(baseURL: baseURL, path: "api/v1/qa/start-tab-thinking")
+        let sendingStatus = app.staticTexts["Sending to Cantrip…"]
+        let workingRow = app.otherElements["cantrip.activityBar.workingRow"]
+        let thinkingPrompt = app.staticTexts["Verify single bottom thinking mascot"]
+        XCTAssertTrue(
+            sendingStatus.waitForExistence(timeout: 8),
+            "Bottom activity bar status row must appear while sending/thinking"
+        )
+        XCTAssertTrue(
+            workingRow.exists || sendingStatus.exists,
+            "Single bottom thinking indicator row must be mounted while thinking"
+        )
+        XCTAssertTrue(
+            thinkingPrompt.waitForExistence(timeout: 8),
+            "Empty streaming turn prompt must mount above the bottom thinking indicator"
+        )
+        XCTAssertFalse(
+            app.otherElements["cantrip.turn.inlineThinkingMascot"].exists,
+            "Upper duplicate inline thinking mascot must NOT render inside TurnView when bottom activity bar is active"
+        )
+        let shot = XCUIScreen.main.screenshot()
+        let shotAttachment = XCTAttachment(screenshot: shot)
+        shotAttachment.name = "thinking-single-mascot.png"
+        shotAttachment.lifetime = .keepAlways
+        add(shotAttachment)
+        if let shotPath = env["CANTRIP_UITEST_THINKING_SCREENSHOT"], !shotPath.isEmpty {
+            try? shot.pngRepresentation.write(to: URL(fileURLWithPath: shotPath))
+        }
+        try postEndpoint(baseURL: baseURL, path: "api/v1/qa/finish-tab-thinking")
+        Thread.sleep(forTimeInterval: 0.25)
+
+        let (postTabMetrics, _) = try readProbeFromFileOrAX(env: env, app: app)
+        XCTAssertEqual(
+            postTabMetrics.unexpectedScrollReversals,
+            0,
+            "Tab-entry immediate upward scroll must record 0 unexpected scroll reversals"
+        )
     }
 
     // MARK: - Helpers

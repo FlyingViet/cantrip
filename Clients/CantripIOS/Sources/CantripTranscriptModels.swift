@@ -541,3 +541,82 @@ enum CantripTranscriptPrependMath {
     }
 }
 
+/// Pure offset-compensation policy for self-sizing cell height changes in
+/// `CantripTranscriptCollectionView`.
+///
+/// Guarantees:
+/// - Cells strictly above the viewport always compensate so visible content stays pixel-locked.
+/// - Cold/unmeasured cells entering from the top while scrolling upward grow/shrink upward into
+///   above-viewport space (regardless of cell height) so already-visible messages below never snap
+///   downward or bounce back and forth.
+/// - Live streaming tail cells (`!hasMeasuredContentBelow`) always expand downward with `0 pt`
+///   viewport shift whenever the user is touching, scrolling, or reading history.
+enum CantripTranscriptSelfSizingPolicy {
+    static func clampOffsetAdjustment(
+        _ delta: CGFloat,
+        currentOffsetY: CGFloat,
+        minOffsetY: CGFloat
+    ) -> CGFloat {
+        guard delta.isFinite, currentOffsetY.isFinite, minOffsetY.isFinite else { return 0 }
+        let targetY = currentOffsetY + delta
+        if targetY < minOffsetY {
+            return minOffsetY - currentOffsetY
+        }
+        return delta
+    }
+
+    static func offsetAdjustment(
+        oldFrame: CGRect,
+        heightDelta: CGFloat,
+        currentOffsetY: CGFloat,
+        minOffsetY: CGFloat,
+        maxOffsetYAfterResize: CGFloat,
+        visibleTopY: CGFloat,
+        isUserActivelyScrolling: Bool,
+        followsBottom: Bool,
+        isHoldingPromptAtTop: Bool,
+        isScrollingUpward: Bool,
+        wasAlreadyMeasured: Bool,
+        hasMeasuredContentBelow: Bool
+    ) -> CGFloat {
+        guard heightDelta.isFinite, abs(heightDelta) > 0.5 else { return 0 }
+
+        // 1. Cells strictly above the visible viewport always compensate so on-screen text never shifts.
+        if oldFrame.maxY <= visibleTopY + 1.0 {
+            return clampOffsetAdjustment(heightDelta, currentOffsetY: currentOffsetY, minOffsetY: minOffsetY)
+        }
+
+        // 2. While the user is touching, dragging, or decelerating, NEVER auto-pin to bottom.
+        //    When scrolling upward into unmeasured history cells above already-measured rows,
+        //    absorb their height delta upward so messages under the reader's finger stay locked.
+        if isUserActivelyScrolling {
+            let shouldAnchorBottomEdge = isScrollingUpward
+                && hasMeasuredContentBelow
+                && (!wasAlreadyMeasured || oldFrame.minY < visibleTopY)
+            if shouldAnchorBottomEdge {
+                return clampOffsetAdjustment(heightDelta, currentOffsetY: currentOffsetY, minOffsetY: minOffsetY)
+            }
+            return 0
+        }
+
+        // 3. Gemini-style send stage holds the prompt near the top while reply grows downward.
+        if isHoldingPromptAtTop {
+            return 0
+        }
+
+        // 4. Idle and pinned to bottom: keep the latest message resting cleanly at the bottom edge.
+        if followsBottom {
+            let clampedTarget = max(minOffsetY, maxOffsetYAfterResize)
+            return clampedTarget - currentOffsetY
+        }
+
+        // 5. Parked scrolled up reading history: compensate newly measured top-straddling cells
+        //    above already-measured content so late async layout settles upward without shoving
+        //    visible text down; streaming tail cells (`!hasMeasuredContentBelow`) still grow downward.
+        if !wasAlreadyMeasured && hasMeasuredContentBelow && oldFrame.minY < visibleTopY {
+            return clampOffsetAdjustment(heightDelta, currentOffsetY: currentOffsetY, minOffsetY: minOffsetY)
+        }
+        return 0
+    }
+}
+

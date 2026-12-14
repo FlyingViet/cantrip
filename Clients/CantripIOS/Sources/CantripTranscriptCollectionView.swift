@@ -171,19 +171,9 @@ private final class CantripTranscriptHostingCell: UICollectionViewCell {
         let sameContent = sameItem
             && boundEffectiveRevision == effectiveRevision
             && boundEnvSignature == envSignature
-        if !configuredHost {
-            configuredHost = true
-            backgroundColor = .clear
-            contentView.backgroundColor = .clear
-            contentConfiguration = UIHostingConfiguration {
-                CantripTranscriptCellHostView(box: box)
-            }
-            .margins(.all, 0)
-            .background(.clear)
-        }
         boundExactCachedHeight = exactCachedHeight
         boundExactCachedWidth = exactCachedWidth
-        guard !sameContent else { return }
+        if configuredHost && sameContent { return }
         if !sameItem {
             needsLayoutBeforeMeasure = true
         }
@@ -197,6 +187,20 @@ private final class CantripTranscriptHostingCell: UICollectionViewCell {
             env: env,
             content: row.makeView()
         )
+        // Reconfigure UIHostingConfiguration when first mounting OR recycling to a different row ID
+        // so synchronous `preferredLayoutAttributesFitting` immediately measures the new row
+        // instead of the recycled row's stale height. In-place streaming updates (`sameItem == true`)
+        // stay on the zero-reconfiguration `@Observable` fast path.
+        if !configuredHost || !sameItem {
+            configuredHost = true
+            backgroundColor = .clear
+            contentView.backgroundColor = .clear
+            contentConfiguration = UIHostingConfiguration {
+                CantripTranscriptCellHostView(box: box)
+            }
+            .margins(.all, 0)
+            .background(.clear)
+        }
     }
 
     override func invalidateIntrinsicContentSize() {
@@ -295,6 +299,21 @@ private final class CantripTranscriptCollectionLayout: UICollectionViewLayout {
         _ newRealContentHeight: CGFloat,
         _ wasAlreadyMeasured: Bool
     ) -> CGFloat)?
+
+    /// Coordinator hook notified right before UIKit applies a layout `contentOffsetAdjustment`
+    /// so `scrollViewDidScroll` can strip the layout-compensation shift from user-scroll direction.
+    var onWillApplyLayoutOffsetAdjustment: ((CGFloat) -> Void)?
+
+    func hasMeasuredNonChromeItem(after index: Int) -> Bool {
+        let next = index + 1
+        guard next >= 0, next < items.count else { return false }
+        for i in next..<items.count where !items[i].isChrome {
+            if measuredIDsAtCurrentWidth.contains(items[i].id) {
+                return true
+            }
+        }
+        return false
+    }
 
     func applyItems(_ rows: [CantripTranscriptRow], revisions: [Int], boundsWidth: CGFloat) {
         items = zip(rows, revisions).map { row, rev in
@@ -515,6 +534,7 @@ private final class CantripTranscriptCollectionLayout: UICollectionViewLayout {
 
         let adjY = offsetAdjustmentForPreferredResize?(idx, oldFrame, delta, realContentHeight, wasAlreadyMeasured) ?? 0
         if abs(adjY) > 0.25 {
+            onWillApplyLayoutOffsetAdjustment?(adjY)
             context.contentOffsetAdjustment = CGPoint(x: 0, y: adjY)
         }
         let totalDelta = totalContentHeight - oldTotalHeight
@@ -534,6 +554,7 @@ private final class CantripTranscriptCollectionLayout: UICollectionViewLayout {
 
 private final class CantripTranscriptUIKitCollectionView: UICollectionView {
     var onBeforeLayoutSubviews: (() -> Void)?
+    var onAfterLayoutSubviews: (() -> Void)?
     var onBoundsOrInsetDidChange: (() -> Void)?
     private var lastReportedBounds: CGRect = .zero
     private var lastReportedInsets: UIEdgeInsets = .zero
@@ -541,6 +562,7 @@ private final class CantripTranscriptUIKitCollectionView: UICollectionView {
     override func layoutSubviews() {
         onBeforeLayoutSubviews?()
         super.layoutSubviews()
+        onAfterLayoutSubviews?()
         if abs(bounds.size.width - lastReportedBounds.size.width) > 0.5
             || abs(bounds.size.height - lastReportedBounds.size.height) > 0.5
             || adjustedContentInset != lastReportedInsets {
@@ -803,6 +825,7 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
         private var isProgrammaticScroll = false
         private var hasCompletedInitialBottomAnchor = false
         private var lastOffsetY: CGFloat?
+        private var pendingLayoutOffsetAdjustmentY: CGFloat = 0
 
         private var sendStage = TranscriptSendStageState()
         private var pendingSendAnchorID: AnyHashable?
@@ -858,9 +881,13 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
             collectionView.onBeforeLayoutSubviews = { [weak self] in
                 self?.prepareInitialBottomOffsetBeforeLayout()
             }
+            collectionView.onAfterLayoutSubviews = { [weak self] in
+                self?.pendingLayoutOffsetAdjustmentY = 0
+            }
             collectionView.onBoundsOrInsetDidChange = { [weak self] in
                 self?.handleBoundsOrInsetChange()
             }
+            collectionView.panGestureRecognizer.addTarget(self, action: #selector(handlePanGesture(_:)))
             layout.offsetAdjustmentForPreferredResize = { [weak self] idx, oldFrame, delta, newRealHeight, wasAlreadyMeasured in
                 self?.offsetAdjustmentForSelfSizing(
                     index: idx,
@@ -869,6 +896,9 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
                     newRealContentHeight: newRealHeight,
                     wasAlreadyMeasured: wasAlreadyMeasured
                 ) ?? 0
+            }
+            layout.onWillApplyLayoutOffsetAdjustment = { [weak self] adjY in
+                self?.pendingLayoutOffsetAdjustmentY += adjY
             }
             #if DEBUG
             if CantripSmoothnessProbe.isEnabled {
@@ -896,6 +926,7 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
                   !rows.isEmpty,
                   followsBottom,
                   !userInteracted,
+                  !isUserActivelyScrolling(cv),
                   !sendStage.isActive else { return }
             lastKnownViewportWidth = cv.bounds.width
             layout.recomputeMetrics(forBoundsWidth: cv.bounds.width)
@@ -1141,32 +1172,7 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
             let vpHeight = viewportHeight(in: cv)
             let activelyScrolling = isUserActivelyScrolling(cv)
 
-            // While the user is touching, dragging, or decelerating, NEVER auto-scroll to bottom
-            // or push visible streaming text upward: streamed tokens append cleanly downward while
-            // only strictly-above or newly-dequeued unmeasured top-edge rows compensate offset.
-            if activelyScrolling {
-                let visibleTopY = cv.contentOffset.y + cv.adjustedContentInset.top
-                let adj: CGFloat
-                if oldFrame.maxY <= visibleTopY + 1 {
-                    adj = heightDelta
-                } else if !wasAlreadyMeasured && readingHistory && oldFrame.minY < visibleTopY && oldFrame.maxY <= visibleTopY + 160 {
-                    adj = heightDelta
-                } else {
-                    adj = 0
-                }
-                #if DEBUG
-                // For already-measured visible cells growing below the top edge, any non-zero
-                // offset shift would visibly push text under the reader's finger. (Unmeasured
-                // off-screen history cells straddling the top edge intentionally shift offset by
-                // `heightDelta` so the visible rows below them have 0 pt on-screen drift.)
-                if CantripSmoothnessProbe.isEnabled && (wasAlreadyMeasured || oldFrame.minY >= visibleTopY - 1) && oldFrame.maxY > visibleTopY + 1 {
-                    CantripSmoothnessProbe.shared.recordStreamingAnchorSample(offsetDriftPt: adj)
-                }
-                #endif
-                return adj
-            }
-
-            if sendStage.isActive {
+            if !activelyScrolling && sendStage.isActive {
                 let visibleMaxY = cv.contentOffset.y + cv.bounds.height - cv.adjustedContentInset.bottom
                 var nextStage = sendStage
                 nextStage.updateLayout(
@@ -1176,29 +1182,44 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
                 )
                 sendStage = nextStage
                 layout.setSendStageSpacerHeight(nextStage.spacerHeight)
-                if nextStage.isHoldingPromptAtTop {
-                    return 0
-                }
             }
 
-            if followsBottom {
-                let target = maxOffsetY(in: cv, contentHeight: layout.totalContentHeight)
-                return target - cv.contentOffset.y
-            }
-
-            // Reader is parked scrolled up: compensate ONLY when a cell strictly above the
-            // visible viewport changes height; streaming cells at/below the viewport append
-            // purely downward with 0.0 pt viewport shift.
             let visibleTopY = cv.contentOffset.y + cv.adjustedContentInset.top
-            if oldFrame.maxY <= visibleTopY + 1 {
-                return heightDelta
-            }
+            let hasMeasuredContentBelow = layout.hasMeasuredNonChromeItem(after: index)
+            let isScrollingUpward = readingHistory || bottomFollow.lastUserDirection == .up
+            let adj = CantripTranscriptSelfSizingPolicy.offsetAdjustment(
+                oldFrame: oldFrame,
+                heightDelta: heightDelta,
+                currentOffsetY: cv.contentOffset.y,
+                minOffsetY: minOffsetY(in: cv),
+                maxOffsetYAfterResize: maxOffsetY(in: cv, contentHeight: layout.totalContentHeight),
+                visibleTopY: visibleTopY,
+                isUserActivelyScrolling: activelyScrolling,
+                followsBottom: followsBottom,
+                isHoldingPromptAtTop: sendStage.isHoldingPromptAtTop,
+                isScrollingUpward: isScrollingUpward,
+                wasAlreadyMeasured: wasAlreadyMeasured,
+                hasMeasuredContentBelow: hasMeasuredContentBelow
+            )
+
             #if DEBUG
             if CantripSmoothnessProbe.isEnabled {
-                CantripSmoothnessProbe.shared.recordStreamingAnchorSample(offsetDriftPt: 0)
+                if activelyScrolling {
+                    // For streaming tail cells (`!hasMeasuredContentBelow`) or already-measured
+                    // visible cells starting at/below the top edge, any non-zero offset shift
+                    // would visibly push text under the reader's finger. (Top-straddling cells
+                    // with measured content below intentionally shift offset by `heightDelta`
+                    // during upward scroll so lower rows stay pixel-locked at 0 pt drift.)
+                    let isTailOrVisibleBelowTop = !hasMeasuredContentBelow || oldFrame.minY >= visibleTopY - 1
+                    if isTailOrVisibleBelowTop && (wasAlreadyMeasured || !hasMeasuredContentBelow) && oldFrame.maxY > visibleTopY + 1 {
+                        CantripSmoothnessProbe.shared.recordStreamingAnchorSample(offsetDriftPt: adj)
+                    }
+                } else if !followsBottom && !sendStage.isHoldingPromptAtTop && !hasMeasuredContentBelow && oldFrame.maxY > visibleTopY + 1 {
+                    CantripSmoothnessProbe.shared.recordStreamingAnchorSample(offsetDriftPt: adj)
+                }
             }
             #endif
-            return 0
+            return adj
         }
 
         // MARK: - SwiftUI Update Reconciliation
@@ -1386,7 +1407,7 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
                     applyGeneralReload(
                         newRows: newRows,
                         newRevs: newRevs,
-                        anchor: followsBottom ? nil : visibleAnchor,
+                        anchor: (followsBottom && !isUserActivelyScrolling(cv)) ? nil : visibleAnchor,
                         in: cv,
                         layout: layout
                     )
@@ -1394,7 +1415,7 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
             }
 
             // Handle pending send-prompt scroll once the new prompt row is laid out.
-            if let anchor = pendingSendAnchorID, sendStage.isActive, !sendStage.userScrolledAway, !userIsScrolling {
+            if let anchor = pendingSendAnchorID, sendStage.isActive, !sendStage.userScrolledAway, !isUserActivelyScrolling(cv) {
                 if layout.frame(for: anchor) != nil || newRows.isEmpty {
                     let animated = pendingSendAnimated
                     pendingSendAnchorID = nil
@@ -1423,7 +1444,7 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
             // Familiar tab switch / Space close settle-if-following request.
             if settleIfFollowingRequest != lastSettleRequest {
                 lastSettleRequest = settleIfFollowingRequest
-                if followsBottom && !userIsScrolling && !sendStage.isHoldingPromptAtTop {
+                if followsBottom && !isUserActivelyScrolling(cv) && !sendStage.isHoldingPromptAtTop {
                     pinToBottomSynchronously(in: cv)
                 }
             }
@@ -1625,6 +1646,14 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
             in cv: UICollectionView,
             layout: CantripTranscriptCollectionLayout
         ) {
+            let wasDragging = cv.isDragging
+            let wasDecelerating = cv.isDecelerating
+            let activelyScrolling = isUserActivelyScrolling(cv)
+            let shouldPinToBottom = followsBottom
+                && !activelyScrolling
+                && !sendStage.isHoldingPromptAtTop
+                && pendingSendAnchorID == nil
+
             self.rows = newRows
             self.effectiveRevisions = newRevs
             CATransaction.begin()
@@ -1635,8 +1664,7 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
                     updateSendStageForCurrentLayout(in: cv, layout: layout)
                 }
                 cv.reloadData()
-                if followsBottom && !userIsScrolling && !sendStage.isHoldingPromptAtTop && pendingSendAnchorID == nil,
-                   cv.bounds.height > 1, !newRows.isEmpty {
+                if shouldPinToBottom, cv.bounds.height > 1, !newRows.isEmpty {
                     // Position viewport at the bottom BEFORE layoutIfNeeded so empty->loaded tab
                     // opens never wastefully instantiate off-screen top rows.
                     let bottomY = maxOffsetY(in: cv, contentHeight: layout.totalContentHeight)
@@ -1646,20 +1674,47 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
                     cv.bounds = b
                     lastOffsetY = cv.contentOffset.y
                     isProgrammaticScroll = false
+                } else if let anchor, let preFrame = layout.frame(for: anchor.id), cv.bounds.height > 1 {
+                    // Position viewport at the preserved reading anchor BEFORE layoutIfNeeded while
+                    // preserving finger pan tracking and 120Hz deceleration momentum.
+                    let preTarget = CantripTranscriptPrependMath.anchoredOffsetY(
+                        anchorVisualY: anchor.visualY,
+                        newAnchorMinY: preFrame.minY,
+                        minOffsetY: minOffsetY(in: cv),
+                        maxOffsetY: maxOffsetY(in: cv, contentHeight: layout.totalContentHeight)
+                    )
+                    shiftOffsetPreservingMomentum(
+                        to: preTarget,
+                        deltaY: preTarget - cv.contentOffset.y,
+                        wasDragging: wasDragging,
+                        wasDecelerating: wasDecelerating,
+                        in: cv
+                    )
                 }
                 cv.layoutIfNeeded()
-                remeasureVisibleCells(in: cv, layout: layout, adjustForAnchor: anchor)
-                if followsBottom && !userIsScrolling && !sendStage.isHoldingPromptAtTop && pendingSendAnchorID == nil {
+                if shouldPinToBottom {
+                    remeasureVisibleCells(in: cv, layout: layout, adjustForAnchor: nil, skipExactCached: true)
                     pinToBottomSynchronously(in: cv)
                     hasCompletedInitialBottomAnchor = hasCompletedInitialBottomAnchor || !newRows.isEmpty
-                } else if let anchor, !followsBottom, let newFrame = layout.frame(for: anchor.id) {
-                    let target = CantripTranscriptPrependMath.anchoredOffsetY(
-                        anchorVisualY: anchor.visualY,
-                        newAnchorMinY: newFrame.minY,
-                        minOffsetY: minOffsetY(in: cv),
-                        maxOffsetY: maxOffsetY(in: cv)
-                    )
-                    performProgrammaticOffset(target, in: cv, animated: false)
+                } else if let anchor {
+                    remeasureVisibleCells(in: cv, layout: layout, adjustForAnchor: nil, skipExactCached: true)
+                    if let newFrame = layout.frame(for: anchor.id) {
+                        let target = CantripTranscriptPrependMath.anchoredOffsetY(
+                            anchorVisualY: anchor.visualY,
+                            newAnchorMinY: newFrame.minY,
+                            minOffsetY: minOffsetY(in: cv),
+                            maxOffsetY: maxOffsetY(in: cv, contentHeight: layout.totalContentHeight)
+                        )
+                        if abs(target - cv.contentOffset.y) > 0.5 {
+                            shiftOffsetPreservingMomentum(
+                                to: target,
+                                deltaY: target - cv.contentOffset.y,
+                                wasDragging: wasDragging,
+                                wasDecelerating: wasDecelerating,
+                                in: cv
+                            )
+                        }
+                    }
                 }
             }
             CATransaction.commit()
@@ -1807,6 +1862,14 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
 
         // MARK: - UIScrollViewDelegate
 
+        @objc func handlePanGesture(_ gesture: UIPanGestureRecognizer) {
+            if gesture.state == .began {
+                userInteracted = true
+                hasCompletedInitialBottomAnchor = true
+                pendingSendAnchorID = nil
+            }
+        }
+
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
             #if DEBUG
             if CantripSmoothnessProbe.isEnabled {
@@ -1816,16 +1879,26 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
             userIsScrolling = true
             bottomFollow.beginUserDrag()
             userInteracted = true
+            hasCompletedInitialBottomAnchor = true
             isProgrammaticScroll = false
             pendingSendAnchorID = nil
+            pendingLayoutOffsetAdjustmentY = 0
             lastOffsetY = scrollView.contentOffset.y
         }
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
             guard let cv = collectionView, let layout else { return }
             let currentY = scrollView.contentOffset.y
-            let prevY = lastOffsetY ?? currentY
+            var prevY = lastOffsetY ?? currentY
+            if abs(pendingLayoutOffsetAdjustmentY) > 0.001 {
+                // Strip layout-driven self-sizing offset compensation so UIKit shifting
+                // `contentOffset.y` to keep visible text anchored is never misclassified as
+                // a downward/upward user gesture.
+                prevY += pendingLayoutOffsetAdjustmentY
+                pendingLayoutOffsetAdjustmentY = 0
+            }
             lastOffsetY = currentY
+            if isProgrammaticScroll { return }
 
             let minY = minOffsetY(in: cv)
             let maxY = maxOffsetY(in: cv)
@@ -1835,7 +1908,7 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
             let activeScroll = isUserActivelyScrolling(cv)
 
             let userDriven = activeScroll
-                || (!isProgrammaticScroll && currentY < prevY - 0.5 && distBottom > 1.0)
+                || (currentY < prevY - 0.5 && distBottom > 1.0)
 
             if activeScroll {
                 let oldFollow = bottomFollow.followsBottom

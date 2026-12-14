@@ -149,7 +149,8 @@ enum CantripRichText {
     /// `watch`, `overlay`, `shared-context`) blocks — including unclosed trailing blocks while
     /// streaming — without touching ordinary user code fences (`swift`, `json`, `bash`, etc.).
     static func strippingHiddenProtocolFences(_ markdown: String, streaming: Bool = false) -> String {
-        guard markdown.contains("```") || markdown.contains("~~~") else { return markdown }
+        let hasTrailingFenceStart = streaming && (markdown.hasSuffix("`") || markdown.hasSuffix("~"))
+        guard markdown.contains("```") || markdown.contains("~~~") || hasTrailingFenceStart else { return markdown }
         let lines = markdown.components(separatedBy: "\n")
         var kept: [String] = []
         kept.reserveCapacity(lines.count)
@@ -172,6 +173,12 @@ enum CantripRichText {
             if let first = trimmed.first, first == "`" || first == "~" {
                 let count = trimmed.prefix(while: { $0 == first }).count
                 let info = String(trimmed.dropFirst(count)).trimmingCharacters(in: .whitespaces)
+                if streaming, index == lines.count - 1, count >= 1, count < 3, info.isEmpty {
+                    // Hold back a 1- or 2-char opening fence on its own trailing line while
+                    // streaming so a hidden protocol block never flashes a stray dot and bounces 1 line.
+                    modified = true
+                    continue
+                }
                 if count >= 3, !(first == "`" && info.contains("`")) {
                     if isHiddenProtocolFenceInfo(info) {
                         openFence = (first, count, true)

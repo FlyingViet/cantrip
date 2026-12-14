@@ -920,4 +920,290 @@ final class CantripCollectionTranscriptTests: XCTestCase {
         state.items[11].revision += 1
         assertAtBottom(try await settle(controller, ms: 160))
     }
+
+    func testTurnViewSuppressesInlineThinkingMascotByDefaultAndAllowsStandaloneDirectLocal() throws {
+        let remote = CantripRemoteModel(urlSession: URLSession(configuration: .ephemeral))
+        let streamingEmpty = ChatTurn(role: .assistant, text: "", streaming: true, executionLane: .cantrip)
+
+        XCTAssertFalse(
+            TurnView.shouldShowInlineThinkingIndicator(
+                turn: streamingEmpty,
+                liveText: "",
+                showsWork: false,
+                hasApps: false,
+                hasSubagents: false,
+                allowsInlineIndicator: false
+            ),
+            "ChatView and MacHomeChatView already show the single bottom activity-bar mascot"
+        )
+        XCTAssertTrue(
+            TurnView.shouldShowInlineThinkingIndicator(
+                turn: streamingEmpty,
+                liveText: "",
+                showsWork: false,
+                hasApps: false,
+                hasSubagents: false,
+                allowsInlineIndicator: true
+            ),
+            "Standalone surfaces without a bottom mascot bar (Mac Direct Local) keep the inline mascot"
+        )
+
+        let defaultTurn = TurnView(turn: streamingEmpty, remote: remote, cantripSessionID: "tab-1")
+        let standaloneTurn = TurnView(
+            turn: streamingEmpty,
+            remote: remote,
+            cantripSessionID: "tab-1",
+            showsInlineThinkingIndicator: true
+        )
+        XCTAssertNotEqual(defaultTurn, standaloneTurn)
+
+        let defaultHost = UIHostingController(rootView: defaultTurn)
+        let standaloneHost = UIHostingController(rootView: standaloneTurn)
+        let defaultHeight = defaultHost.sizeThatFits(in: CGSize(width: 393, height: CGFloat.greatestFiniteMagnitude)).height
+        let standaloneHeight = standaloneHost.sizeThatFits(in: CGSize(width: 393, height: CGFloat.greatestFiniteMagnitude)).height
+        XCTAssertGreaterThan(
+            standaloneHeight - defaultHeight,
+            16,
+            "Default TurnView must omit the duplicate 22pt upper ThinkingView while standalone Direct Local renders it"
+        )
+    }
+
+    func testSelfSizingPolicyCompensatesColdTopCellsAboveMeasuredContentWithoutHeightCap() {
+        // 1. Cold unmeasured cell entering from top while scrolling upward with measured rows below:
+        //    even when oldFrame.maxY is 320pt below visibleTopY (far past old 160pt cap), MUST compensate upward!
+        let largeTopAdj = CantripTranscriptSelfSizingPolicy.offsetAdjustment(
+            oldFrame: CGRect(x: 16, y: 900, width: 361, height: 420),
+            heightDelta: 260,
+            currentOffsetY: 1_000,
+            minOffsetY: 0,
+            maxOffsetYAfterResize: 1_660,
+            visibleTopY: 1_000,
+            isUserActivelyScrolling: true,
+            followsBottom: false,
+            isHoldingPromptAtTop: false,
+            isScrollingUpward: true,
+            wasAlreadyMeasured: false,
+            hasMeasuredContentBelow: true
+        )
+        XCTAssertEqual(largeTopAdj, 260, accuracy: 0.5)
+
+        // 2. Cold unmeasured cell that jumped wholly into top half during a fast upward flick:
+        //    because measured content sits below it, still compensates upward so lower rows stay locked!
+        let fastFlickTopAdj = CantripTranscriptSelfSizingPolicy.offsetAdjustment(
+            oldFrame: CGRect(x: 16, y: 1_020, width: 361, height: 120),
+            heightDelta: 240,
+            currentOffsetY: 1_000,
+            minOffsetY: 0,
+            maxOffsetYAfterResize: 1_640,
+            visibleTopY: 1_000,
+            isUserActivelyScrolling: true,
+            followsBottom: false,
+            isHoldingPromptAtTop: false,
+            isScrollingUpward: true,
+            wasAlreadyMeasured: false,
+            hasMeasuredContentBelow: true
+        )
+        XCTAssertEqual(fastFlickTopAdj, 240, accuracy: 0.5)
+
+        // 3. Live streaming tail cell (`hasMeasuredContentBelow == false`) while dragging or parked:
+        //    MUST return 0 so streaming text appends cleanly downward with 0pt viewport drift.
+        let streamingTailAdj = CantripTranscriptSelfSizingPolicy.offsetAdjustment(
+            oldFrame: CGRect(x: 16, y: 1_200, width: 361, height: 220),
+            heightDelta: 180,
+            currentOffsetY: 1_000,
+            minOffsetY: 0,
+            maxOffsetYAfterResize: 1_580,
+            visibleTopY: 1_000,
+            isUserActivelyScrolling: true,
+            followsBottom: false,
+            isHoldingPromptAtTop: false,
+            isScrollingUpward: true,
+            wasAlreadyMeasured: true,
+            hasMeasuredContentBelow: false
+        )
+        XCTAssertEqual(streamingTailAdj, 0, accuracy: 0.01)
+
+        // 4. Downward scroll (`isScrollingUpward == false`): bottom-entering cell grows purely downward.
+        let downwardAdj = CantripTranscriptSelfSizingPolicy.offsetAdjustment(
+            oldFrame: CGRect(x: 16, y: 1_300, width: 361, height: 120),
+            heightDelta: 200,
+            currentOffsetY: 1_000,
+            minOffsetY: 0,
+            maxOffsetYAfterResize: 1_600,
+            visibleTopY: 1_000,
+            isUserActivelyScrolling: true,
+            followsBottom: false,
+            isHoldingPromptAtTop: false,
+            isScrollingUpward: false,
+            wasAlreadyMeasured: false,
+            hasMeasuredContentBelow: true
+        )
+        XCTAssertEqual(downwardAdj, 0, accuracy: 0.01)
+
+        // 5. Shrinking cell near top clamps so offset never goes below minOffsetY.
+        let clampedShrink = CantripTranscriptSelfSizingPolicy.offsetAdjustment(
+            oldFrame: CGRect(x: 16, y: 10, width: 361, height: 300),
+            heightDelta: -220,
+            currentOffsetY: 80,
+            minOffsetY: 0,
+            maxOffsetYAfterResize: 800,
+            visibleTopY: 80,
+            isUserActivelyScrolling: true,
+            followsBottom: false,
+            isHoldingPromptAtTop: false,
+            isScrollingUpward: true,
+            wasAlreadyMeasured: false,
+            hasMeasuredContentBelow: true
+        )
+        XCTAssertEqual(clampedShrink, -80, accuracy: 0.5)
+    }
+
+    func testTabEntryImmediateUpwardScrollThroughColdVariableHeightCellsNeverSnapsBackToBottom() async throws {
+        final class ColdTabModel: ObservableObject {
+            @Published var items: [CollectionHarnessModel.RowItem] = (0..<24).map { i in
+                // Wildly mismatched cold estimates vs real heights (tall 340pt & short 65pt alternating)
+                // reproducing real Markdown / card transcripts on fresh tab entry.
+                let realHeight: CGFloat = (i % 2 == 0) ? 340 : 65
+                let estimate: CGFloat = (i % 2 == 0) ? 105 : 210
+                return .init(id: "cold-\(i)", height: realHeight, estimate: estimate, label: "Cold row \(i)")
+            }
+            var followStates: [Bool] = []
+        }
+        struct ColdTabHarness: View {
+            @ObservedObject var state: ColdTabModel
+            var body: some View {
+                CantripTranscriptCollectionView(
+                    rows: state.items.map { item in
+                        CantripTranscriptRow(
+                            id: AnyHashable(item.id),
+                            revision: item.revision,
+                            estimatedHeight: item.estimate
+                        ) {
+                            Text(item.label)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .frame(height: item.height)
+                        }
+                    },
+                    onFollowStateChanged: { following in
+                        state.followStates.append(following)
+                    }
+                )
+                .frame(width: 393, height: 500)
+            }
+        }
+
+        let state = ColdTabModel()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let controller = UIHostingController(rootView: ColdTabHarness(state: state))
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 560)
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+
+        let cv = try await settle(controller, ms: 200)
+        assertAtBottom(cv)
+
+        // Immediately start dragging upward just 18pt from the bottom (inside the old 24pt trap!)
+        // and continue scrolling upward through cold unmeasured cells.
+        cv.delegate?.scrollViewWillBeginDragging?(cv)
+        let initialBottomY = maxOffsetY(of: cv)
+        cv.setContentOffset(CGPoint(x: 0, y: initialBottomY - 18), animated: false)
+        cv.delegate?.scrollViewDidScroll?(cv)
+        cv.layoutIfNeeded()
+
+        for step in 1...8 {
+            let currentMax = maxOffsetY(of: cv)
+            let distBefore = currentMax - cv.contentOffset.y
+            // Pick the bottom-most currently visible row as our reference: as new unmeasured rows
+            // enter above and self-size, this row's screen Y must shift purely by our upward drag
+            // (never snapping downward toward the bottom!).
+            let stepDelta: CGFloat = 110
+            let nextY = max(0, cv.contentOffset.y - stepDelta)
+            cv.setContentOffset(CGPoint(x: 0, y: nextY), animated: false)
+            cv.delegate?.scrollViewDidScroll?(cv)
+            cv.layoutIfNeeded()
+            let distAfter = maxOffsetY(of: cv) - cv.contentOffset.y
+            XCTAssertGreaterThanOrEqual(
+                distAfter, distBefore + stepDelta - 6.0,
+                "Step \(step): scrolling upward into cold unmeasured cells must progress monotonically away from bottom without snapping back"
+            )
+        }
+        cv.delegate?.scrollViewDidEndDragging?(cv, willDecelerate: false)
+        _ = try await settle(controller, ms: 160)
+
+        XCTAssertEqual(
+            state.followStates.last, false,
+            "After scrolling up from tab entry through cold cells, follow state must stay false (never flipped back by layout compensation)"
+        )
+        XCTAssertGreaterThan(
+            maxOffsetY(of: cv) - cv.contentOffset.y, 700,
+            "Viewport must stay scrolled up after finger lifts and never snap back to the bottom message"
+        )
+    }
+
+    func testTabEntryCachedToLiveGeneralReloadDuringActiveUpwardDragPreservesAnchorAndNeverSnapsToBottom() async throws {
+        let model = CollectionHarnessModel()
+        model.viewportHeight = 500
+        model.items = (10..<22).map { i in
+            .init(id: "msg-\(i)", height: 150, estimate: 150, label: "Cached \(i)")
+        }
+        let (window, controller) = try host(model)
+        defer { window.isHidden = true }
+
+        let cv = try await settle(controller, ms: 200)
+        assertAtBottom(cv)
+
+        // Immediately start scrolling upward right after entering the tab (finger still down).
+        cv.delegate?.scrollViewWillBeginDragging?(cv)
+        let targetStart = max(0, maxOffsetY(of: cv) - 420)
+        cv.setContentOffset(CGPoint(x: 0, y: targetStart), animated: false)
+        cv.delegate?.scrollViewDidScroll?(cv)
+        _ = try await settle(controller, ms: 60)
+
+        let visibleTop = cv.contentOffset.y + cv.adjustedContentInset.top
+        let anchorPath = try XCTUnwrap(
+            cv.indexPathsForVisibleItems
+                .sorted { $0.item < $1.item }
+                .first { (cv.layoutAttributesForItem(at: $0)?.frame.maxY ?? 0) > visibleTop + 1 }
+        )
+        let anchorID = model.items[anchorPath.item].id
+        let beforeFrame = try XCTUnwrap(cv.layoutAttributesForItem(at: anchorPath)?.frame)
+        let beforeScreenY = beforeFrame.minY - cv.contentOffset.y
+
+        // Live HTTP hydration lands mid-drag with a non-prepend, non-tail-append structural diff
+        // (inserts `chrome.history` at top AND replaces tail outbox row with confirmed server row)
+        // which routes directly through `applyGeneralReload`.
+        var hydrated = model.items
+        hydrated.insert(.init(id: "chrome.history", height: 32, estimate: 32, isChrome: true, label: "Load older"), at: 0)
+        hydrated.removeLast()
+        hydrated.append(.init(id: "msg-21-server", height: 260, estimate: 160, label: "Hydrated tail"))
+        model.items = hydrated
+
+        let afterReload = try await settle(controller, ms: 160)
+        let newAnchorIdx = try XCTUnwrap(model.items.firstIndex { $0.id == anchorID })
+        let afterFrame = try XCTUnwrap(afterReload.layoutAttributesForItem(at: IndexPath(item: newAnchorIdx, section: 0))?.frame)
+        let afterScreenY = afterFrame.minY - afterReload.contentOffset.y
+
+        XCTAssertEqual(
+            afterScreenY, beforeScreenY, accuracy: 2.0,
+            "Cached-to-live general reload mid-drag right after tab entry must keep the visible anchor locked and never snap to bottom"
+        )
+        cv.delegate?.scrollViewDidEndDragging?(afterReload, willDecelerate: false)
+    }
+
+    func testRichTextHoldsBackTrailingPartialFenceLineWhileStreamingOnly() {
+        for partial in ["`", "``", "~", "~~"] {
+            XCTAssertEqual(
+                CantripRichText.strippingHiddenProtocolFences("Working on it.\n\n\(partial)", streaming: true),
+                "Working on it.",
+                "Trailing \(partial) opening fence line must be held back while streaming"
+            )
+            XCTAssertEqual(
+                CantripRichText.strippingHiddenProtocolFences("Working on it.\n\n\(partial)", streaming: false),
+                "Working on it.\n\n\(partial)",
+                "Non-streaming text ending in \(partial) must remain intact"
+            )
+        }
+    }
 }

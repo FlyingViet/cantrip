@@ -638,6 +638,18 @@ final class RemoteSSEStreamingXCTests: XCTestCase {
             CantripRichText.strippingHiddenProtocolFences("Working on it.\n\n```cantrip-del", streaming: true),
             "Working on it."
         )
+        for partial in ["`", "``", "~", "~~"] {
+            XCTAssertEqual(
+                CantripRichText.strippingHiddenProtocolFences("Working on it.\n\n\(partial)", streaming: true),
+                "Working on it.",
+                "Trailing 1-2 char opening fence \(partial) must be held back while streaming"
+            )
+            XCTAssertEqual(
+                CantripRichText.strippingHiddenProtocolFences("Working on it.\n\n\(partial)", streaming: false),
+                "Working on it.\n\n\(partial)",
+                "Non-streaming text ending in \(partial) must be preserved verbatim"
+            )
+        }
 
         // 2. Host SQLite seq monotonicity + SSE `messageUpdated` + delta resolution when async card
         //    attaches to M1 while queued turn M2 is already streaming.

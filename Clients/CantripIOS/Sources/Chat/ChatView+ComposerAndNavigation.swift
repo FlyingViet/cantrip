@@ -1541,6 +1541,8 @@ extension ChatView {
                     .lineLimit(compactActivity ? 1 : nil)
                 Spacer(minLength: 0)
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("cantrip.activityBar.workingRow")
         }
     }
 

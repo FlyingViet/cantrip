@@ -864,7 +864,6 @@ export function MessageRow(props: {
   const nonBuildCards = Array.isArray(message.cards)
     ? message.cards.filter((c) => c.type !== "build" && c.type !== "transfer")
     : [];
-  const thinking = props.streaming && !text && !steps.length && !apps.length && !subagents.length && !hasActivityStrip;
   const canReply = Boolean(onReply && !isError && !props.streaming && text.trim());
   const triggerReply = canReply ? () => {
     const rowNode = typeof document !== "undefined"
@@ -935,7 +934,6 @@ export function MessageRow(props: {
             </>
           )}
           {handoffs.length ? <div class="handoff-stack">{handoffs.map((handoff) => <HandoffCard key={handoff.id} handoff={plainMentionsDeep(handoff)} />)}</div> : null}
-          {thinking ? <ThinkingIndicator class="muted" isLocalPrivate={Boolean(session.isLocalPrivate || message.isLocalPrivate)} /> : null}
           {triggerReply ? (
             <button type="button" class="btn plain reply-action" title="Reply to this response (select text first to quote a specific part)" onClick={triggerReply}>
               <Icon name="arrow.uturn.backward" size={12} />Reply
