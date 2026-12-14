@@ -910,6 +910,66 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
     ]);
     expect(batched.includes("1. `Sources/A.swift:5` — Use let") && batched.includes("2. `Sources/B.swift:20` — Guard nil") && batched.includes("```diff"),
         "Web inline review comment batcher sorts by file:line and embeds diff hunks");
+
+    // Transparent Web thinking mascot indicator & Private Local isolation (runs deterministically on CI + local).
+    const fullHTML = swiftUnescape(expandTemplateInterpolations(
+        swift.slice(swift.indexOf('static let webAppTemplate = """') + 'static let webAppTemplate = """'.length,
+                    swift.indexOf('\n    """', swift.indexOf('static let webAppTemplate = """')))
+    ));
+    expect(!fullHTML.includes("brain-indicator"), "Web Remote template has no legacy brain-indicator remnants");
+    const vectorCalls = [];
+    const clearCalls = [];
+    const drawImageCalls = [];
+    const makeCanvasNode = tag => {
+        const n = makeNode(tag);
+        n.width = 0;
+        n.height = 0;
+        n.getContext = kind => kind !== "2d" ? null : ({
+            setTransform() {},
+            clearRect(x, y, w, h) { clearCalls.push([x, y, w, h]); },
+            save() {},
+            restore() {},
+            scale() {},
+            translate() {},
+            beginPath() {},
+            moveTo() {},
+            lineTo() {},
+            closePath() {},
+            fill() {},
+            drawImage(img, x, y, w, h) { drawImageCalls.push({ img, x, y, w, h }); },
+        });
+        return n;
+    };
+    const mascotCtx = vm.createContext({
+        devicePixelRatio: 2,
+        mascotThinkingReady: true,
+        personalEnabled: true,
+        personalState: { pack: null },
+        hostMascotProfile: { activeMascotID: "custom-crimson" },
+        hostMascotActivePack: { id: "custom-crimson", builtIn: false, kind: "vector" },
+        paintVectorMascot(_ctx, pack, pose, pixels, showsBackground) {
+            vectorCalls.push({ pack, pose, pixels, showsBackground });
+        },
+        document: {
+            createElement: makeCanvasNode,
+            querySelectorAll: () => [],
+        },
+    });
+    vm.runInContext(templateSlice("    function thinkingMascotIndicator(", "    function setText("), mascotCtx);
+    vm.runInContext(templateSlice("    function paintThinkingMascot(", "    async function loadPersonalMascot("), mascotCtx);
+    const normalCanvas = mascotCtx.thinkingMascotIndicator(false);
+    same(normalCanvas.tagName, "canvas", "Web thinking indicator renders a canvas element");
+    same(normalCanvas.className, "mascot-thinking-indicator", "Web thinking indicator uses mascot-thinking-indicator class");
+    same(normalCanvas.attributes["aria-hidden"], "true", "Web thinking indicator is decorative aria-hidden=true");
+    same(normalCanvas.dataset.localPrivate, "false", "Normal tab thinking mascot marks localPrivate=false");
+    expect(clearCalls.length >= 1 && clearCalls[0][2] === 36 && clearCalls[0][3] === 36, "Web thinking mascot clears canvas transparently at HiDPI size");
+    same(vectorCalls[0].showsBackground, false, "Web thinking mascot renders with showsBackground=false (transparent)");
+    same(vectorCalls[0].pack?.id, "custom-crimson", "Normal tab uses active custom host mascot pack");
+
+    const privCanvas = mascotCtx.thinkingMascotIndicator(true);
+    same(privCanvas.dataset.localPrivate, "true", "Private Local thinking mascot marks localPrivate=true");
+    same(vectorCalls[1].showsBackground, false, "Private Local thinking mascot also renders transparently");
+    same(vectorCalls[1].pack, null, "Private Local thinking mascot never leaks custom host mascot pack");
 }
 
 console.log(failures === 0 ? `Web slash command tests passed (${passes})` : `${failures} web slash command tests failed`);
