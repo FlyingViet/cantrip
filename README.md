@@ -109,8 +109,9 @@ It is separate from `cantrip eval run` and the historical `--suite coding`
 manifest. Live trials require explicit subscription opt-in.
 
 **[Adaptive prompts](docs/prompt-efficiency.md)** are experimental and off by default.
-The Mac host's **Efficiency & Evals** panel can enable or undo them without
-changing the selected model. `cantrip telemetry prompts --days 7` compares
+Use **Settings → Models → Prompt efficiency** on iOS or Mac, or the switch
+below **Backend** in the legacy Mac panel. All clients use the same Mac
+preference without changing the selected model. `cantrip telemetry prompts --days 7` compares
 measured cache reuse, latency and uncached input per verified outcome by
 backend, version, effort, task and profile.
 

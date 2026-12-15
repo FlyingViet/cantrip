@@ -609,6 +609,9 @@ final class AppSettings: ObservableObject {
     @Published var smartTierRoutingEnabled: Bool {
         didSet { d.set(smartTierRoutingEnabled, forKey: "smartTierRoutingEnabled") }
     }
+    @Published var adaptivePromptConstruction: Bool {
+        didSet { d.set(adaptivePromptConstruction, forKey: AdaptivePrompt.preference) }
+    }
 
     /// Known backends only, in the order given, without repeating a backend and model.
     static func fallbackEntries(_ raw: [FallbackEntry]) -> [FallbackEntry] {
@@ -1000,6 +1003,7 @@ final class AppSettings: ObservableObject {
             "agyAuxiliaryRouting": agyAuxiliaryRouting,
             "agyMemoryConsolidation": agyMemoryConsolidation,
             "smartTierRoutingEnabled": smartTierRoutingEnabled,
+            AdaptivePrompt.preference: adaptivePromptConstruction,
             "interfaceMode": interfaceMode.rawValue,
             "childTabsAutoFork": childTabsAutoFork,
             "museEnabled": museEnabled,
@@ -1155,6 +1159,7 @@ final class AppSettings: ObservableObject {
         bool("agyAuxiliaryRouting") { self.agyAuxiliaryRouting = $0 }
         bool("agyMemoryConsolidation") { self.agyMemoryConsolidation = $0 }
         bool("smartTierRoutingEnabled") { self.smartTierRoutingEnabled = $0 }
+        bool(AdaptivePrompt.preference) { self.adaptivePromptConstruction = $0 }
         if let raw = dict["interfaceMode"] as? String, let mode = InterfaceMode(rawValue: raw) {
             interfaceMode = mode
             applied.append("interfaceMode")
@@ -1493,6 +1498,7 @@ final class AppSettings: ObservableObject {
         agyAuxiliaryRouting = d.bool(forKey: "agyAuxiliaryRouting")
         agyMemoryConsolidation = d.bool(forKey: "agyMemoryConsolidation")
         smartTierRoutingEnabled = d.bool(forKey: "smartTierRoutingEnabled")
+        adaptivePromptConstruction = d.bool(forKey: AdaptivePrompt.preference)
         agyModelNames = (d.dictionary(forKey: "agyModelNames") as? [String: String]) ?? Self.agyDefaultModelNames
         localBaseURL = d.string(forKey: "localBaseURL") ?? "http://localhost:8000/v1"
         localModel = d.string(forKey: "localModel") ?? "hermes"

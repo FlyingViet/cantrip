@@ -11,11 +11,13 @@ extension SessionTabTests {
         precondition(RemoteTokenFile.url.path.hasPrefix(home + "/"), "Token changes stay in the test home, never the Keychain")
         try RemoteTokenFile.store("settings-test-token")
         let settings = AppSettings.shared
+        let originalPrompts = settings.adaptivePromptConstruction
         let saved = (settings.cantripHomeParallelRuns, settings.childTabsAutoFork, settings.remoteLANPort, settings.claudeEffort,
                      settings.panelOpacity, settings.claudePath, settings.localAPIKey, settings.copilotIdleReleaseMinutes,
                      settings.cantripHomeEnabled, settings.remoteControlPort)
         let savedSeconds = SettingsManifest.revertSeconds
         defer {
+            settings.adaptivePromptConstruction = originalPrompts
             (settings.cantripHomeParallelRuns, settings.childTabsAutoFork, settings.remoteLANPort, settings.claudeEffort,
              settings.panelOpacity, settings.claudePath, settings.localAPIKey, settings.copilotIdleReleaseMinutes,
              settings.cantripHomeEnabled, settings.remoteControlPort) = saved
@@ -88,6 +90,24 @@ extension SessionTabTests {
         let listing = try await call(path: "/api/v1/sessions")
         precondition(listing.1["settingsRevision"] as? String == revision && listing.1["supportsSettings"] as? Bool == true,
                      "The tab list carries the revision so open Settings screens refresh")
+
+        let key = AdaptivePrompt.preference
+        precondition(!originalPrompts && remoteFields[key]?["value"] as? Bool == false)
+        let enabled = try await call("POST", ["revision": revision, "changes": [key: true]])
+        let fromWindow = try await call(local: true)
+        precondition(enabled.0 == 200 && settings.adaptivePromptConstruction && CantripPaths.defaults.bool(forKey: key))
+        precondition(fields(fromWindow.1)[key]?["value"] as? Bool == true && fromWindow.1["revision"] as? String != revision)
+        let enabledRevision = fromWindow.1["revision"] as! String
+        let invalid = try await call("POST", ["revision": enabledRevision, "changes": [key: 0]])
+        precondition(invalid.0 == 422 && settings.adaptivePromptConstruction)
+        settings.adaptivePromptConstruction = false
+        let afterPanel = try await call(path: "/api/v1/sessions")
+        let refreshed = try await call()
+        revision = refreshed.1["revision"] as! String
+        precondition(revision != enabledRevision && afterPanel.1["settingsRevision"] as? String == revision)
+        precondition(fields(refreshed.1)[key]?["value"] as? Bool == false && !CantripPaths.defaults.bool(forKey: key))
+        let conflict = try await call("POST", ["revision": enabledRevision, "changes": [key: true]])
+        precondition(conflict.0 == 409 && !settings.adaptivePromptConstruction, "A stale client cannot undo a Mac edit")
 
         let saved1 = try await call("POST", ["revision": revision, "changes": ["cantripHomeParallelRuns": 2, "childTabsAutoFork": false,
                                                                               "copilotIdleReleaseMinutes": 60]])

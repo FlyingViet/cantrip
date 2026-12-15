@@ -419,7 +419,20 @@ extension CantripRemoteModel {
     /// through (`lastSettingsError` says why, in the Mac's words for a refusal).
     func updateSettings(_ change: CantripSettingsChange) async -> CantripSettingsReply? {
         lastSettingsError = nil
-        let outcome: Result<CantripSettingsReply, CantripRemoteError>? = await mutate(prepare: { _ in try change.body }, { api, body in
+        let outcome: Result<CantripSettingsReply, CantripRemoteError>? = await mutate(prepare: { api in
+            let key = CantripSettingsManifest.adaptivePromptsKey
+            if case .set(let changes, _) = change, changes[key] != nil {
+                let manifest = try await api.settings()
+                guard let field = manifest.field(key), field.type == .toggle, field.value?.bool != nil,
+                      manifest.isVisible(field) else {
+                    throw CantripRemoteError.rejected("Update Cantrip on your Mac to use Adaptive Prompts.")
+                }
+                guard !field.isReadOnly else {
+                    throw CantripRemoteError.rejected(field.readOnlyReason ?? "Adaptive Prompts is read-only on this Mac.")
+                }
+            }
+            return try change.body
+        }, { api, body in
             do {
                 return .success(try await api.updateSettings(body: body))
             } catch CantripRemoteError.http(let status, let message) where (400..<500).contains(status) && status != 401 {

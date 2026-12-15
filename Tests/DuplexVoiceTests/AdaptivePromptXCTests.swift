@@ -39,10 +39,16 @@ final class AdaptivePromptXCTests: XCTestCase {
     }
 
     @MainActor
-    func testDispatchPreservesManualSelectionVerbatimScopeAndRollback() throws {
+    func testDispatchPreservesManualSelectionVerbatimScopeAndRollback() async throws {
         let defaults = CantripPaths.defaults
+        let settings = AppSettings.shared
         let previous = defaults.object(forKey: AdaptivePrompt.preference)
-        defer { defaults.set(previous, forKey: AdaptivePrompt.preference) }
+        let saved = settings.adaptivePromptConstruction
+        let routing = settings.smartTierRoutingEnabled
+        defer {
+            settings.adaptivePromptConstruction = saved
+            defaults.set(previous, forKey: AdaptivePrompt.preference)
+        }
         let tab = ChatSession()
         let before = tab.modelSelection
         let text = try CantripHomeHandoffBrief(
@@ -52,12 +58,20 @@ final class AdaptivePromptXCTests: XCTestCase {
         ).composed(origin: .home(request: "Do not publish"))
         let request = BackendRequest(prompt: text, userMessage: text, previousTurns: [])
         for enabled in [false, true, false] {
-            defaults.set(enabled, forKey: AdaptivePrompt.preference)
+            if enabled {
+                _ = try await SettingsManifest.handle([
+                    "revision": SettingsManifest.revision(), "changes": [AdaptivePrompt.preference: true]
+                ], local: false)
+            } else {
+                settings.adaptivePromptConstruction = false
+            }
+            XCTAssertEqual(SettingsManifest.values(settings)[AdaptivePrompt.preference], .bool(enabled))
+            XCTAssertEqual(defaults.bool(forKey: AdaptivePrompt.preference), enabled)
+            XCTAssertEqual(settings.smartTierRoutingEnabled, routing)
             let output = tab.preparedDispatch(request, route: sonnet, materials: .init())
             XCTAssertEqual(output.userMessage, text)
             XCTAssertEqual(tab.modelSelection, before)
             if enabled {
-                XCTAssertTrue(defaults.bool(forKey: AdaptivePrompt.preference))
                 XCTAssertEqual(AdaptivePrompt.Job.classify(request, project: true, automated: false), .handoff)
                 XCTAssertLessThan(output.prompt.count, text.count, text)
                 XCTAssertEqual(CantripHomeDoneWhen.criteria(in: output.prompt), "A matched regression passes")

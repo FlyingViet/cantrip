@@ -10,7 +10,7 @@ struct SettingsModelsPage: View {
     var canChangeGateway = true
     @Binding var fallback: CantripUsageFallback?
     var focus: SettingsNavigationFocus? = nil
-    @Environment(\.cantripSettings) private var macSettings
+    @ObservedObject var macSettings: CantripSettingsStore
     @State private var tiers: CantripModelTiers?
     @State private var tiersError: String?
     @State private var tierBackend = ""
@@ -24,12 +24,14 @@ struct SettingsModelsPage: View {
     init(
         env: HermesEnv,
         remote: CantripRemoteModel,
+        macSettings: CantripSettingsStore,
         canChangeGateway: Bool = true,
         fallback: Binding<CantripUsageFallback?>,
         focus: SettingsNavigationFocus? = nil
     ) {
         self.env = env
         self.remote = remote
+        self.macSettings = macSettings
         self.canChangeGateway = canChangeGateway
         _fallback = fallback
         self.focus = focus
@@ -37,7 +39,7 @@ struct SettingsModelsPage: View {
     }
 
     private var projectedModelsBucket: SettingsProjection.ProjectedDestination {
-        SettingsProjection.project(macSettings?.manifest)[.models]
+        SettingsProjection.project(macSettings.manifest)[.models]
             ?? SettingsProjection.ProjectedDestination(destination: .models, primary: [], advanced: [])
     }
 
@@ -76,6 +78,24 @@ struct SettingsModelsPage: View {
                 .accessibilityIdentifier("settings.usageLimits")
             } footer: {
                 Text("How much of each backend's plan is used, and when it resets.")
+            }
+
+            if remote.isConfigured, macSettings.unsupported ||
+                (macSettings.manifest != nil && macSettings.manifest?.field(CantripSettingsManifest.adaptivePromptsKey) == nil) {
+                Section {
+                    Label("Update Cantrip on your Mac to use Adaptive Prompts.", systemImage: "arrow.down.circle")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("settings.adaptivePrompts.updateMac")
+                } header: {
+                    Text("Prompt efficiency")
+                }
+            }
+            if macSettings.manifest != nil, let error = macSettings.loadError {
+                Section {
+                    Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    Button("Retry") { Task { await macSettings.load(force: true) } }
+                        .disabled(macSettings.isLoading)
+                }
             }
 
             // Active default backend + Ready/Needs-Sign-In backend model configurations.
@@ -143,8 +163,8 @@ struct SettingsModelsPage: View {
             CantripUsageFallbackSection(model: remote, fallback: $fallback)
 
             // Low-frequency power controls: ACP Profiles (stdio JSON-RPC 2.0 CLI agents) tucked under Advanced.
-            let hostSupportsACP = macSettings?.manifest == nil
-                || (macSettings?.manifest?.pages.contains { page in
+            let hostSupportsACP = macSettings.manifest == nil
+                || (macSettings.manifest?.pages.contains { page in
                     page.id == "models" && page.sections.contains { $0.id == "acp" }
                 } ?? false)
             SettingsAdvancedGroup(
@@ -201,7 +221,10 @@ struct SettingsModelsPage: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
         .task { await backends.poll() }
-        .refreshable { await load() }
+        .refreshable {
+            await macSettings.load(force: true)
+            await load()
+        }
         .onChange(of: remote.settingsRevision) { _, _ in
             Task { await load() }
         }

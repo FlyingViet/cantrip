@@ -88,7 +88,7 @@ struct SettingsView: View {
         .cantripHostMascot(remote.hostMascot)
         .task {
             macSettings.attach(remote)
-            await macSettings.load()
+            await macSettings.load(force: true)
         }
         .task {
             fallback = await CantripUsageFallbackSection.load(remote)
@@ -103,6 +103,9 @@ struct SettingsView: View {
         }
         .onChange(of: remote.usageIdentity) { _, _ in
             Task { await macSettings.refresh(revision: nil) }
+        }
+        .onChange(of: remote.isConnected) { _, connected in
+            if connected { Task { await macSettings.refresh(revision: remote.settingsRevision, reconnected: true) } }
         }
         .sheet(item: $macSettings.shownResult) { SettingsActionResultSheet(shown: $0) }
         // Clear any pending search focus when the user backs out to the root list or switches destinations manually.
@@ -418,6 +421,7 @@ struct SettingsView: View {
             SettingsModelsPage(
                 env: env,
                 remote: remote,
+                macSettings: macSettings,
                 canChangeGateway: canChangeGateway,
                 fallback: $fallback,
                 focus: activeFocus

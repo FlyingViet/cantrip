@@ -1,8 +1,22 @@
 import SwiftUI
 
+struct AdaptivePromptControl: View {
+    @ObservedObject var settings: AppSettings
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Toggle(AdaptivePrompt.settingLabel, isOn: $settings.adaptivePromptConstruction)
+                .accessibilityHint(AdaptivePrompt.settingHelp)
+                .accessibilityIdentifier("settings.field.\(AdaptivePrompt.preference)")
+            Text(AdaptivePrompt.settingHelp)
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
 struct HarnessProfileSection: View {
     let summary: HarnessTelemetrySummary
-    @AppStorage(AdaptivePrompt.preference, store: CantripPaths.defaults) private var adaptive = false
 
     private static let fields = [
         ("queueMS", "Queue"), ("contextMS", "Preparation"), ("firstTokenMS", "First token"),
@@ -21,9 +35,8 @@ struct HarnessProfileSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Toggle("Adaptive prompts (experimental)", isOn: $adaptive)
-                .help("Off restores baseline construction for the next request. No provider or model change.")
-            Text("Applies to eligible new requests. Turn off to use baseline prompts. ≈ marks estimates; components can overlap. Cache reuse is measured for the whole input, not individual sections.")
+            AdaptivePromptControl(settings: .shared)
+            Text("≈ marks estimates; components can overlap. Cache reuse is measured for the whole input, not individual sections.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let groups = summary.promptComparisons, !groups.isEmpty {
                 DisclosureGroup("Prompt efficiency by model and task") {

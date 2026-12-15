@@ -568,7 +568,8 @@ final class SettingsMapTests: XCTestCase {
         var fallback: CantripUsageFallback? = nil
         let pages: [(String, AnyView)] = [
             ("General", AnyView(general)),
-            ("Models", AnyView(SettingsModelsPage(env: env, remote: remote, fallback: Binding(get: { fallback }, set: { fallback = $0 })))),
+            ("Models", AnyView(SettingsModelsPage(env: env, remote: remote, macSettings: CantripSettingsStore(),
+                                                 fallback: Binding(get: { fallback }, set: { fallback = $0 })))),
             ("Workspace & Memory", AnyView(SettingsWorkspaceMemoryPage(remote: remote))),
             ("Tools & Integrations", AnyView(SettingsToolsPage(remote: remote))),
             ("Voice & Alerts", AnyView(voicePage)),

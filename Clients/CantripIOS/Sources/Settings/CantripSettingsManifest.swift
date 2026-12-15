@@ -54,6 +54,8 @@ enum CantripSettingValue: Codable, Hashable {
 /// `GET /api/v1/settings`: the Mac's own settings as pages of fields, drawn the same way on every
 /// client (`SettingsManifestSections`). Keys are the Mac's `cantrip config` names.
 struct CantripSettingsManifest: Decodable, Equatable {
+    static let adaptivePromptsKey = "adaptivePromptConstruction"
+
     struct Choice: Decodable, Equatable, Hashable {
         let value: CantripSettingValue
         let label: String
@@ -270,6 +272,7 @@ final class CantripSettingsStore: ObservableObject {
 
     private(set) var remote: CantripRemoteModel?
     private var loadedFor: UUID?
+    private var loadGeneration = 0
 
     /// Settings' Mac connection; set when Settings opens.
     func attach(_ remote: CantripRemoteModel) {
@@ -277,49 +280,68 @@ final class CantripSettingsStore: ObservableObject {
     }
 
     func load(force: Bool = false) async {
-        guard let remote, remote.isConfigured else {
+        if loadedFor != remote?.usageIdentity || remote?.isConfigured != true {
+            loadedFor = nil
             manifest = nil
-            return
-        }
-        let identity = remote.usageIdentity
-        if !force, loadedFor == identity, manifest != nil { return }
-        isLoading = true
-        defer { isLoading = false }
-        do {
-            let loaded = try await remote.settingsManifest()
-            guard identity == remote.usageIdentity else { return }
-            apply(loaded)
-            loadedFor = identity
+            pendingDeadline = nil
             unsupported = false
             loadError = nil
+            errors.removeAll()
+            notes.removeAll()
+        }
+        guard let remote, remote.isConfigured else { return }
+        let identity = remote.usageIdentity
+        if !force, loadedFor == identity, manifest != nil { return }
+        loadGeneration += 1
+        let generation = loadGeneration
+        isLoading = true
+        defer { if generation == loadGeneration { isLoading = false } }
+        do {
+            let loaded = try await remote.settingsManifest()
+            guard generation == loadGeneration, identity == remote.usageIdentity else { return }
+            apply(loaded)
+            loadedFor = identity
         } catch CantripRemoteError.settingsUnsupported {
+            guard generation == loadGeneration, identity == remote.usageIdentity else { return }
             manifest = nil
+            loadedFor = identity
             unsupported = true
+            loadError = nil
         } catch is CancellationError {
         } catch {
+            guard generation == loadGeneration, identity == remote.usageIdentity else { return }
+            unsupported = false
             loadError = error.localizedDescription
         }
     }
 
     /// Another device (or the Mac) changed a setting, or the Mac in use changed.
-    func refresh(revision: String?) async {
+    func refresh(revision: String?, reconnected: Bool = false) async {
         guard let remote else { return }
-        if loadedFor != remote.usageIdentity {
-            manifest = nil
-            await load(force: true)
-        } else if let revision, let manifest, revision != manifest.revision, savingKeys.isEmpty {
+        if loadedFor != remote.usageIdentity || reconnected || (revision != nil && revision != manifest?.revision) {
             await load(force: true)
         }
     }
 
     func set(_ field: CantripSettingsManifest.Field, _ value: CantripSettingValue) async {
-        guard let remote, let manifest else { return }
+        guard let remote, remote.isConfigured, let manifest, loadedFor == remote.usageIdentity,
+              manifest.field(field.key) == field, manifest.isVisible(field), !field.isReadOnly else {
+            errors[field.key] = "This setting changed or is unavailable. Refresh Settings and try again."
+            return
+        }
+        guard !savingKeys.contains(field.key) else { return }
+        let identity = remote.usageIdentity
         if field.type != .secret, let current = field.value, current.matches(value) { return }
         errors[field.key] = nil
         savingKeys.insert(field.key)
         defer { savingKeys.remove(field.key) }
-        if let reply = await remote.updateSettings(.set([field.key: value], revision: manifest.revision)) {
+        let reply = await remote.updateSettings(.set([field.key: value], revision: manifest.revision))
+        guard identity == remote.usageIdentity else { return }
+        if let reply {
             apply(reply.manifest)
+            if field.type == .toggle, reply.manifest.field(field.key)?.value != value {
+                errors[field.key] = "The Mac didn’t confirm this change. Check the setting and try again."
+            }
         } else {
             errors[field.key] = remote.lastSettingsError ?? "Not saved."
             // A stale revision (another device saved first): show what the Mac has now.
@@ -371,6 +393,11 @@ final class CantripSettingsStore: ObservableObject {
     }
 
     private func apply(_ manifest: CantripSettingsManifest) {
+        // A GET started before a confirmed write must not roll its value back.
+        loadGeneration += 1
+        isLoading = false
+        unsupported = false
+        loadError = nil
         self.manifest = manifest
         pendingDeadline = manifest.pending.map { Date().addingTimeInterval(TimeInterval($0.secondsLeft)) }
     }

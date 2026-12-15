@@ -58,7 +58,7 @@ enum SettingsDestination: String, CaseIterable, Identifiable, Hashable {
     var summary: String {
         switch self {
         case .general: return "Interface, mascot, startup, CLI and updates"
-        case .models: return "Active backend, models, tiers, quotas and backups"
+        case .models: return "Backend, adaptive prompts, tiers, quotas and backups"
         case .workspace: return "Cantrip Home, tabs, memory vault, Muse and build resources"
         case .tools: return "MCP servers, Skills, Hooks, GitHub and OpenAI API"
         case .voice: return "Full-Duplex Voice, speech, dictation, replies and alerts"

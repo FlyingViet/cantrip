@@ -582,6 +582,7 @@ struct SettingsManifestFieldRow: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityHidden(field.type == .toggle)
             }
             if field.isReadOnly, let reason = field.readOnlyReason {
                 Label(reason, systemImage: "lock")
@@ -617,6 +618,7 @@ private struct SettingsManifestControl: View {
                 get: { field.value?.bool ?? false },
                 set: { value in Task { await store.set(field, .bool(value)) } }
             ))
+            .accessibilityHint(field.help ?? "")
         case .choice:
             Picker(field.label, selection: Binding(
                 get: { field.value ?? .string("") },

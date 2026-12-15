@@ -83,6 +83,11 @@ you tap **Pair**, then adds and connects to the server like **Add Server**.
 
 Send a short prompt to confirm. The work runs on the Mac, not the phone.
 
+**Settings › Models › Prompt efficiency › Adaptive Prompts (experimental)** adjusts
+context for eligible requests without selecting another model. It's off by default
+and shared by the Mac and its paired clients. Update Cantrip on the Mac if the
+switch is unavailable. [How adaptive prompts work](../../docs/prompt-efficiency.md).
+
 Optional, on the Mac:
 
 - **Push alerts** for finished tabs and questions need an APNs key in

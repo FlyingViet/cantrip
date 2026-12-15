@@ -1,8 +1,16 @@
 # Adaptive prompts and measurement
 
-**Default: baseline.** Enable **Adaptive prompts (experimental)** under the
-macOS host's Efficiency & Evals panel. Turn it off to restore baseline on the
-next request. This is independent of Smart Tier routing. It neither picks a
+**Default: baseline.** In Cantrip Agent on iPhone or Duo and in the Mac Settings
+window (⌘,), choose **Models → Prompt efficiency → Adaptive Prompts (experimental)**.
+You can also search Settings for “adaptive prompts”. In the legacy Mac panel,
+look below **Backend** or open **Efficiency & Evals**. All switches use the same
+Mac preference, `adaptivePromptConstruction`. The paired client reads the
+authenticated settings manifest and saves with its revision. If the Mac
+doesn't advertise the field, update Cantrip on the Mac. A rejected write shows
+the error and reloads the host value; there is no device-local fallback.
+
+Turn it off to restore baseline on the next request. This is independent
+of Smart Tier routing. It neither picks a
 provider nor changes permissions, tools, verification requirements or the
 stored transcript. It applies at the Mac host, including requests from paired
 clients. It is not a new setting on independent Windows hosts.

@@ -1,5 +1,9 @@
 import Foundation
 import XCTest
+#if os(iOS) && DEBUG
+import SwiftUI
+import UIKit
+#endif
 @testable import Hermes
 
 private final class SettingsRequestProtocol: URLProtocol {
@@ -128,6 +132,172 @@ final class CantripSettingsManifestTests: XCTestCase {
         }
         return client
     }
+
+    private func settingsStore() throws -> CantripSettingsStore {
+        let suite = "SettingsManifestTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        var credentials: [String: String] = [:]
+        let servers = ServerProfiles(kind: .cantrip, defaults: defaults, credentials: ServerCredentialStore(
+            read: { credentials[$0] }, write: { credentials[$0] = $1 }, remove: { credentials[$0] = nil }
+        ))
+        let server = try servers.add(ServerDraft(name: "Studio", url: "https://studio.example",
+                                                 credential: "settings-test-token", tailscaleOnly: true))
+        try servers.select(server)
+        let store = CantripSettingsStore()
+        store.attach(CantripRemoteModel(urlSession: client(), servers: servers,
+                                        networkMonitor: CantripNetworkMonitor(startMonitoring: false)))
+        return store
+    }
+
+    private static func prompts(_ enabled: Bool, revision: String) -> Data {
+        Data("""
+        {"version":1,"revision":"\(revision)","mac":"Studio","local":false,
+         "pages":[{"id":"models","title":"Models","sections":[
+           {"id":"promptEfficiency","title":"Prompt efficiency","fields":[
+             {"key":"adaptivePromptConstruction","type":"toggle","label":"Adaptive Prompts (experimental)",
+              "help":"Adapts context to the selected model for eligible requests on this Mac, including requests from paired clients.",
+              "value":\(enabled)}]},
+           {"id":"defaults","title":"New tabs","fields":[{"key":"backend","type":"choice","label":"Backend",
+            "value":"Copilot","choices":[{"value":"Copilot","label":"Copilot"}]}]}
+         ]}]}
+        """.utf8)
+    }
+
+    func testAdaptivePromptsFollowTheHostAndRecoverFromRefusedWritesAndReconnects() async throws {
+        let store = try settingsStore()
+        let key = CantripSettingsManifest.adaptivePromptsKey
+        var response = Self.prompts(false, revision: "initial")
+        var requests: [String] = []
+        SettingsRequestProtocol.handler = { request in
+            XCTAssertEqual(request.url?.path, "/api/v1/settings")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer settings-test-token")
+            requests.append(request.httpMethod ?? "")
+            if request.httpMethod == "POST" {
+                if requests.filter({ $0 == "POST" }).count == 1 {
+                    response = Self.prompts(true, revision: "saved")
+                } else {
+                    return (409, Data(#"{"error":"Settings changed on the Mac."}"#.utf8))
+                }
+            }
+            return (200, response)
+        }
+        await store.load()
+        let field = try XCTUnwrap(store.manifest?.field(key))
+        for isMac in [true, false] {
+            let hits = SettingsSearchIndex.search(query: "adaptive prompts", manifest: store.manifest,
+                                                  macName: "Studio", isMacOS: isMac)
+            XCTAssertEqual(hits.filter { $0.fieldKey == key && !$0.isAdvanced }.map(\.destination), [.models])
+        }
+        await store.set(field, .bool(true))
+        XCTAssertEqual(requests, ["GET", "GET", "POST"])
+        XCTAssertEqual(store.manifest?.field(key)?.value, .bool(true))
+        response = Self.prompts(false, revision: "panel")
+        await store.refresh(revision: "panel")
+        XCTAssertEqual(store.manifest?.field(key)?.value, .bool(false))
+        await store.set(try XCTUnwrap(store.manifest?.field(key)), .bool(true))
+        XCTAssertTrue(store.errors[key]?.contains("Settings changed") == true)
+        XCTAssertEqual(store.manifest?.field(key)?.value, .bool(false))
+        response = Self.prompts(true, revision: "reconnected")
+        await store.refresh(revision: nil, reconnected: true)
+        XCTAssertEqual(store.manifest?.field(key)?.value, .bool(true))
+        XCTAssertEqual(requests.filter { $0 == "POST" }.count, 2, "A refused change is never replayed")
+    }
+
+    func testOlderOrReadOnlyHostCannotReceiveAnAdaptiveWrite() async throws {
+        let store = try settingsStore()
+        let key = CantripSettingsManifest.adaptivePromptsKey
+        var reply = (200, Self.prompts(false, revision: "initial"))
+        SettingsRequestProtocol.handler = { request in
+            XCTAssertEqual(request.httpMethod, "GET")
+            return reply
+        }
+        await store.load()
+        let field = try XCTUnwrap(store.manifest?.field(key))
+        reply = (200, Data(Self.payload.utf8))
+        await store.set(field, .bool(true))
+        XCTAssertNil(store.manifest?.field(key))
+        XCTAssertTrue(store.errors[key]?.contains("Update Cantrip") == true)
+        reply = (404, Data(#"{"error":"not found"}"#.utf8))
+        await store.refresh(revision: nil, reconnected: true)
+        XCTAssertTrue(store.unsupported)
+        XCTAssertNil(store.manifest)
+        reply = (200, Data(String(decoding: Self.prompts(true, revision: "locked"), as: UTF8.self)
+            .replacingOccurrences(of: #""type":"toggle""#, with: #""type":"toggle","readOnly":true"#).utf8))
+        await store.refresh(revision: nil, reconnected: true)
+        XCTAssertFalse(store.unsupported)
+        await store.set(try XCTUnwrap(store.manifest?.field(key)), .bool(false))
+        XCTAssertNotNil(store.errors[key])
+        XCTAssertEqual(store.manifest?.field(key)?.value, .bool(true))
+    }
+
+    func testUnconfirmedAdaptiveWriteDoesNotShowSuccessOrCarryAcrossHosts() async throws {
+        let store = try settingsStore()
+        let key = CantripSettingsManifest.adaptivePromptsKey
+        SettingsRequestProtocol.handler = { _ in (200, Self.prompts(false, revision: "same")) }
+        await store.load()
+        let field = try XCTUnwrap(store.manifest?.field(key))
+        await store.set(field, .bool(true))
+        XCTAssertNotNil(store.errors[key])
+        XCTAssertEqual(store.manifest?.field(key)?.value, .bool(false))
+        let remote = try XCTUnwrap(store.remote)
+        remote.usageIdentity = UUID()
+        SettingsRequestProtocol.handler = { request in
+            XCTAssertEqual(request.httpMethod, "GET")
+            return (200, Self.prompts(true, revision: "same"))
+        }
+        await store.set(field, .bool(true))
+        await store.refresh(revision: "same")
+        XCTAssertNil(store.errors[key])
+        XCTAssertEqual(store.manifest?.field(key)?.value, .bool(true))
+    }
+
+    #if os(iOS) && DEBUG
+    func testModelsScreenReflectsAdaptivePromptsWithoutReopening() async throws {
+        let store = try settingsStore()
+        var enabled = false
+        SettingsRequestProtocol.handler = { request in
+            switch request.url?.path {
+            case "/api/v1/settings": return (200, Self.prompts(enabled, revision: enabled ? "on" : "off"))
+            case "/api/v1/backends": return (200, Data(#"{"backends":[]}"#.utf8))
+            case "/api/v1/model-tiers": return (200, Data(#"{"tiers":[],"backends":[],"revision":"tiers"}"#.utf8))
+            default: return (404, Data(#"{"error":"not found"}"#.utf8))
+            }
+        }
+        let remote = try XCTUnwrap(store.remote)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let env = HermesEnv()
+        let host = UIHostingController(rootView: NavigationStack {
+            SettingsModelsPage(env: env, remote: remote, macSettings: store, fallback: .constant(nil))
+        }.environment(\.cantripSettings, store))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+        func switches(_ view: UIView) -> [UISwitch] {
+            if let control = view as? UISwitch { return [control] }
+            return view.subviews.flatMap(switches)
+        }
+        await store.load()
+        for state in [false, true] {
+            enabled = state
+            await store.refresh(revision: state ? "on" : "off")
+            let rendered = await CantripUITestFixtures.waitUntil(attempts: 40) {
+                host.view.layoutIfNeeded()
+                return switches(host.view).contains { $0.isOn == state }
+            }
+            XCTAssertTrue(rendered, "The visible switch follows the host while Models stays open")
+            await CantripUITestFixtures.settle(seconds: 0.5)
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let shot = XCTAttachment(image: image)
+            shot.name = state ? "adaptive-on" : "adaptive-off"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+    }
+    #endif
 
     func testTheAPIReadsSavesAndSaysWhenTheMacIsOlder() async throws {
         let session = client()

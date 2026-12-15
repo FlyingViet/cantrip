@@ -299,6 +299,33 @@
       }
     },
     {
+      "id": "ios-adaptive-prompts",
+      "platform": "ios",
+      "title": "Adaptive Prompts in shared Models settings",
+      "ownerPaths": [
+        "Sources/Cantrip/SettingsManifest.swift",
+        "Sources/Cantrip/Launcher/LauncherSettingsView.swift",
+        "Clients/CantripIOS/Sources/Settings/CantripSettingsManifest.swift",
+        "Clients/CantripIOS/Sources/Settings/SettingsModelsPage.swift",
+        "Clients/CantripIOS/Tests/CantripSettingsManifestTests.swift"
+      ],
+      "navigation": "Settings -> Models -> Prompt efficiency -> Adaptive Prompts (experimental). In the legacy Mac panel, open Settings and look below Backend.",
+      "driver": "xcuitest",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "Hermes",
+        "onlyTesting": ["HermesTests/CantripSettingsManifestTests", "HermesTests/SettingsMapTests"]
+      },
+      "proof": {
+        "assertions": [
+          "The Models switch follows the paired host, including after a reconnect; rejected writes and older hosts never create a local preference.",
+          "The rendered page follows off and on without reopening; settings search finds the primary field on Mac and iOS."
+        ]
+      }
+    },
+    {
       "id": "ios-mascot",
       "platform": "ios",
       "title": "Cantrip Agent iOS Mascot Reactivity & Customization",

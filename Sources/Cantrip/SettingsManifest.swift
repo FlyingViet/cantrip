@@ -255,6 +255,7 @@ enum SettingsManifest {
             "agyPermissionMode": .string(s.agyPermissionMode),
             "agyAuxiliaryRouting": .bool(s.agyAuxiliaryRouting),
             "smartTierRoutingEnabled": .bool(s.smartTierRoutingEnabled),
+            AdaptivePrompt.preference: .bool(s.adaptivePromptConstruction),
             "localBaseURL": .string(s.localBaseURL),
             "localModel": .string(s.localModel),
             "localAPIKey": .bool(!s.localAPIKey.isEmpty),
@@ -717,6 +718,9 @@ enum SettingsManifest {
                 SettingsSection(id: "watch", title: "Apple Watch", fields: [watch]),
             ]),
             SettingsPageSpec(id: "models", title: "Models", sections: [
+                SettingsSection(id: "promptEfficiency", title: "Prompt efficiency",
+                                fields: [field(AdaptivePrompt.preference, .toggle, AdaptivePrompt.settingLabel,
+                                               help: AdaptivePrompt.settingHelp)]),
                 SettingsSection(id: "defaults", title: "New tabs",
                                 footer: "What a tab runs until you pick its own model. Each backend's model is below.",
                                 fields: [backend, actions]),

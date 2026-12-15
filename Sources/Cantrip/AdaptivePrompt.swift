@@ -3,6 +3,8 @@ import Foundation
 /// A request policy, not a model router. No capability or cache state follows a provider switch.
 enum AdaptivePrompt {
     static let preference = "adaptivePromptConstruction"
+    static let settingLabel = "Adaptive Prompts (experimental)"
+    static let settingHelp = "Adapts context to the selected model for eligible requests on this Mac, including requests from paired clients."
 
     enum Style: String, Codable, Sendable {
         case baseline, stable, concise, guided, local

@@ -91,6 +91,11 @@ struct SettingsView: View {
                 }
                 .labelsHidden()
             }
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Prompt efficiency").foregroundStyle(.secondary)
+                AdaptivePromptControl(settings: settings).toggleStyle(.checkbox)
+            }
+            .font(.caption)
             Divider().opacity(0.3)
             switch settings.backend {
             case .claudeCode:
