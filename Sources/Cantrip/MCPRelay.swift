@@ -44,6 +44,7 @@ final class MCPRelay: @unchecked Sendable {
         var sandboxToolPolicyRefusal: (Hello, MCPServer, String, [String: Any], String) -> String? = { _, _, _, _, _ in nil }
         /// When true (production `MCPHost`), peer UID + kernel `LOCAL_PEERPID` identity is enforced.
         var verifyPeerIdentity: Bool = false
+        var allowStatusPreview: (Hello) -> Bool = { _ in false }
         var secrets: MCPSecrets.Store = .keychain
         var signIns: MCPSignIns = .shared
         var transport: MCPOAuth.Transport = MCPOAuth.defaultTransport
@@ -283,6 +284,7 @@ final class MCPRelay: @unchecked Sendable {
         private var allowedTools: Set<String>?
         /// IDs of the client's `tools/list` requests, whose replies get filtered.
         private var toolListIDs = Set<String>()
+        private var statusRequests: [String: String] = [:]
         private let lock = NSLock()
         private let writeQueue = DispatchQueue(label: "cantrip.mcp-relay.write", qos: .userInitiated)
         private var readSource: DispatchSourceRead?
@@ -424,6 +426,13 @@ final class MCPRelay: @unchecked Sendable {
                         return
                     }
                 }
+                // A Code Mode program (and any in-process caller) needs the full object.
+                if let id, peerPID > 0, peerPID != getpid(), !sandboxedPeer, hello.server == "homelab",
+                   ModelToolResult.statusTools.contains(name), relay?.environment.allowStatusPreview(hello) == true {
+                    lock.withLock {
+                        if statusRequests.count < 64 { statusRequests[String(reflecting: id)] = name }
+                    }
+                }
             }
             if allowedTools != nil, object?["method"] as? String == "tools/list", let id {
                 lock.withLock { _ = toolListIDs.insert("\(id)") }
@@ -495,12 +504,19 @@ final class MCPRelay: @unchecked Sendable {
         }
 
         private func fromUpstream(_ message: Data) {
-            guard let allowedTools,
+            guard allowedTools != nil || lock.withLock({ !statusRequests.isEmpty }),
                   let object = (try? JSONSerialization.jsonObject(with: message)) as? [String: Any],
-                  let id = object["id"], lock.withLock({ toolListIDs.remove("\(id)") }) != nil else {
+                  let id = object["id"], object["method"] == nil else {
                 return send(message)
             }
-            send(MCPRelay.filterTools(message, allowed: allowedTools))
+            if let allowedTools, lock.withLock({ toolListIDs.remove("\(id)") }) != nil {
+                send(MCPRelay.filterTools(message, allowed: allowedTools))
+            } else if let tool = lock.withLock({ statusRequests.removeValue(forKey: String(reflecting: id)) }),
+                      let hello, relay?.environment.allowStatusPreview(hello) == true {
+                send(ModelToolResult.statusReply(message, tool: tool))
+            } else {
+                send(message)
+            }
         }
 
         private func upstreamEnded(_ reason: String) {

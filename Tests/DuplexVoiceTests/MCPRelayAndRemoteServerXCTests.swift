@@ -4,6 +4,56 @@ import XCTest
 @testable import Cantrip
 
 final class MCPRelayAndRemoteServerXCTests: XCTestCase {
+    func testHomeStatusPreviewReachesExternalToolConsumerOnly() throws {
+        final class Status: Upstream {
+            let deliver: (Data) -> Void
+            let text: String
+            init(_ deliver: @escaping (Data) -> Void, text: String) {
+                self.deliver = deliver
+                self.text = text
+            }
+            func send(_ message: Data, id: Any?) {
+                guard let id else { return }
+                let reply: [String: Any] = ["jsonrpc": "2.0", "id": id, "result": ["content": [["type": "text", "text": text]]]]
+                deliver(try! JSONSerialization.data(withJSONObject: reply))
+            }
+            func finishInput() {}
+            func stop() {}
+        }
+        let path = "/tmp/cantrip-status-\(UUID().uuidString).sock"
+        let rows = Array(repeating: ["name": "sample", "status": "healthy"], count: 480)
+        let text = String(decoding: try JSONSerialization.data(withJSONObject: rows), as: UTF8.self)
+        let relay = MCPRelay(environment: .init(
+            server: { MCPServer(name: $0, command: "fixture") },
+            allowStatusPreview: { $0.backend == "eligible" },
+            builtIn: { _, send in Status(send, text: text) }), path: path)
+        relay.start()
+        defer { relay.stop() }
+        // A distinct peer PID, as with a provider's stdio relay, rather than Code Mode.
+        let consumer = """
+        import socket, sys, json
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(5)
+            s.connect(sys.argv[1])
+            f = s.makefile("r")
+            def send(obj): s.sendall((json.dumps(obj)+"\\n").encode())
+            send({"server":"homelab","backend":sys.argv[2]})
+            send({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"crazygame_status"}})
+            print(json.loads(f.readline())["result"]["content"][0]["text"])
+        """
+        for scope in ["eligible", "excluded"] {
+            let result = try ProcessRunner.run("/usr/bin/python3", ["-c", consumer, path, scope],
+                                               errorOutput: .merge, timeout: 10)
+            XCTAssertTrue(result.succeeded, result.text)
+            if scope == "eligible" {
+                XCTAssertTrue(result.text.contains("omittedRoutineRows"))
+                XCTAssertLessThan(result.text.utf8.count, 1_000)
+            } else {
+                XCTAssertEqual(result.text, text)
+            }
+        }
+    }
+
     private static func connectUnixSocket(path: String) throws -> Int32 {
         let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { throw POSIXError(.EIO) }

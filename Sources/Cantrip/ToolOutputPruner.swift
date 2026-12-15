@@ -46,7 +46,7 @@ enum ToolOutputPruner {
 
     /// Operate on the outgoing copy after fitting, never on saved history. Re-read the source
     /// on every call; only identical read results in this very request may be shared.
-    static func foldRepeatedReads(_ messages: inout [[String: Any]]) -> Int {
+    static func foldRepeatedReads(_ messages: inout [[String: Any]], successful: Set<String>? = nil) -> Int {
         var calls: [String: String] = [:]
         var latest: [String: (content: String, id: String)] = [:]
         var saved = 0
@@ -58,9 +58,13 @@ enum ToolOutputPruner {
                           let fn = entry["function"] as? [String: Any],
                           let name = fn["name"] as? String, let args = fn["arguments"] as? String else { continue }
                     let tool = name.components(separatedBy: "__").last ?? name
-                    if ["view", "read", "read_file", "readFile"].contains(tool) {
+                    let shellRead = tool == "run_shell" && successful?.contains(id) == true
+                        && isFileRead(arguments: args)
+                    if (["view", "read", "read_file", "readFile"].contains(tool) || shellRead),
+                       successful?.contains(id) != false {
                         calls[id] = name + "\n" + args
                     } else {
+                        calls.removeAll(keepingCapacity: true)
                         latest.removeAll(keepingCapacity: true)
                     }
                 }
@@ -78,6 +82,13 @@ enum ToolOutputPruner {
             }
         }
         return saved
+    }
+
+    static func isFileRead(arguments: String) -> Bool {
+        guard let parsed = (try? JSONSerialization.jsonObject(with: Data(arguments.utf8))) as? [String: Any],
+              let command = parsed["command"] as? String else { return false }
+        return command.range(of: #"^(cat|head|tail) (?:-- )?[a-zA-Z0-9_./][a-zA-Z0-9_./-]*\z"#,
+                             options: .regularExpression) != nil
     }
 
     /// Collapses a stale tool output (`> thresholdBytes`) into a compact summary + pointer.
@@ -275,7 +286,7 @@ enum ToolOutputPruner {
         return String(collapsed.prefix(previewCharacterLimit - 1)) + "…"
     }
 
-    private static func writeSpillFile(
+    static func writeSpillFile(
         _ text: String,
         toolName: String?,
         callID: String?,
@@ -300,7 +311,7 @@ enum ToolOutputPruner {
         }
     }
 
-    private static func utf8Prefix(_ text: String, maxBytes: Int) -> String {
+    static func utf8Prefix(_ text: String, maxBytes: Int) -> String {
         guard text.utf8.count > maxBytes else { return text }
         var used = 0
         var end = text.startIndex
@@ -314,7 +325,7 @@ enum ToolOutputPruner {
         return String(text[..<end])
     }
 
-    private static func utf8Suffix(_ text: String, maxBytes: Int) -> String {
+    static func utf8Suffix(_ text: String, maxBytes: Int) -> String {
         guard text.utf8.count > maxBytes else { return text }
         var used = 0
         var start = text.endIndex

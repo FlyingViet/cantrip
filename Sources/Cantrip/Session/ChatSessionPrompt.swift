@@ -79,6 +79,9 @@ extension ChatSession {
                                                homeSnapshot: homeRepeated.conversation.map { ($0, request.prompt) })
             }
         }
+        built.request.reduceToolResults = route.backend == .localModel && !route.restricted
+            && CantripPaths.defaults.bool(forKey: ModelToolResult.preference)
+            && (job == .question || job == .project) && ModelToolResult.allowsPreview(input.userMessage)
         promptRoute = route
         let typed: Int?
         if AdaptivePrompt.Job.isHandoff(input.userMessage) || isCantripHomeBackground || MainTabGateEngine.isAutoFixPrompt(input.userMessage)

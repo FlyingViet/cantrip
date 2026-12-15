@@ -22,6 +22,8 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
     /// Earlier-turn messages at the start of `history` (the budget may drop them).
     private var replayedMessages = 0
     private var foldReads = false
+    private var previewQuery: String?
+    private var successfulCalls = Set<String>()
     private var usageReported = false
     /// Read-only instance (council advisors): no tool loop, regardless
     /// of global autonomy.
@@ -77,6 +79,8 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
         self.onEvent = onEvent
         self.currentWorkdir = workdir
         foldReads = request.compactReplay
+        previewQuery = request.reduceToolResults && shadow == nil && !voiceReadOnlyMCPTools ? request.userMessage : nil
+        successfulCalls.removeAll()
         iterations = 0
         shadowReplyText = ""
         guardrailLock.withLock { approvedScopes = [] }
@@ -214,7 +218,9 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
             }
         }
         messages += history
-        if foldReads { _ = ToolOutputPruner.foldRepeatedReads(&messages) }
+        if foldReads || previewQuery != nil {
+            _ = ToolOutputPruner.foldRepeatedReads(&messages, successful: successfulCalls)
+        }
         let resultBytes = messages.filter { $0["role"] as? String == "tool" }
             .reduce(0) { $0 + (($1["content"] as? String)?.utf8.count ?? 0) }
         let schemaBytes = try? JSONSerialization.data(withJSONObject: tools).count
@@ -405,6 +411,7 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
 
                 let output: String
                 let success: Bool
+                var modelOutput: String?
                 if let shadow = self.shadow {
                     // Only the shadow run's read-only tools; nothing else, not even the shell.
                     let args = (try? JSONSerialization.jsonObject(
@@ -445,7 +452,9 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
                         output = check.additionalContext.map { "\(lspText)\n\n[Cantrip hook]\n\($0)" } ?? lspText
                         success = !isError
                     } else if call.name == "run_shell", let effectiveCmd = check.updatedCommand ?? command, !effectiveCmd.isEmpty {
-                        let (rawOut, ok) = Self.runShell(effectiveCmd, cwd: self.currentWorkdir, tabID: self.tabID, sandboxMode: sandboxMode)
+                        var execution: ProcessRunner.Result?
+                        let (rawOut, ok) = Self.runShell(effectiveCmd, cwd: self.currentWorkdir, tabID: self.tabID,
+                                                       sandboxMode: sandboxMode) { execution = $0 }
                         var combined = check.additionalContext.map { "\(rawOut)\n\n[Cantrip hook]\n\($0)" } ?? rawOut
                         if ok, CopilotBackend.enablesPostEditDiagnostics(
                             allowTools: true,
@@ -468,6 +477,15 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
                         }
                         output = combined
                         success = ok
+                        if let query = self.previewQuery, !sandboxMode.isActive, let execution {
+                            let cap = execution.output.count >= 1_000_000 ? "[Process capture limit reached; result may be incomplete.]\n" : ""
+                            modelOutput = cap + ModelToolResult.shell(rawOut, command: effectiveCmd, exit: execution.status, query: query)
+                                + combined.dropFirst(rawOut.count)
+                            if ok, cap.isEmpty, check.updatedCommand == nil, check.additionalContext == nil,
+                               combined == rawOut, ToolOutputPruner.isFileRead(arguments: call.arguments) {
+                                self.successfulCalls.insert(call.id)
+                            }
+                        }
                     } else if call.name.hasPrefix("mcp__") {
                         let args = (try? JSONSerialization.jsonObject(
                             with: Data(call.arguments.utf8)) as? [String: Any]) ?? [:]
@@ -480,10 +498,12 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
                     }
                 }
                 let maxBytes = self.shadow?.run.config.resultCharacters ?? 4_000
-                let guarded = ToolOutputPruner.guardrailActiveOutput(output, toolName: call.name, maxBytes: maxBytes)
+                let content = modelOutput ?? ToolOutputPruner.guardrailActiveOutput(
+                    output, toolName: call.name, maxBytes: maxBytes).text
+                if success && content == output && call.name != "run_shell" { self.successfulCalls.insert(call.id) }
                 self.history.append(["role": "tool",
                                      "tool_call_id": call.id,
-                                     "content": guarded.text])
+                                     "content": content])
                 self.onEvent?(.activity(ToolActivityFactory.complete(
                     activity, id: activity.id, success: success, output: output)))
             }
@@ -581,7 +601,8 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
         _ command: String,
         cwd: String,
         tabID: UUID? = nil,
-        sandboxMode: WorkspaceSandboxMode = .off
+        sandboxMode: WorkspaceSandboxMode = .off,
+        completed: ((ProcessRunner.Result) -> Void)? = nil
     ) -> (String, Bool) {
         Log.write("hermes tool: \(command.prefix(120)) [sandbox=\(sandboxMode.rawValue)]")
         let result: ProcessRunner.Result
@@ -630,6 +651,7 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
            ) {
             WorkspaceSandboxRuntimeRegistry.shared.recordViolation(tabID: tabID, violation)
         }
+        completed?(result)
         let trimmed = result.text
         return (trimmed.isEmpty ? "(no output, exit \(result.status))" : trimmed, result.status == 0)
     }

@@ -633,6 +633,7 @@ struct BackendRequest {
     var compactReplay = false
     /// Runtime restarts can strip old Home envelopes even when resuming the same session ID.
     var homeSnapshot: (session: String, prompt: String)? = nil
+    var reduceToolResults = false
 
     func forCopilotSession(_ liveSession: String?) -> Self {
         guard let homeSnapshot, homeSnapshot.session != liveSession else { return self }

@@ -51,6 +51,18 @@ final class MCPHost {
                 )
             },
             verifyPeerIdentity: true,
+            allowStatusPreview: { hello in
+                guard CantripPaths.defaults.bool(forKey: ModelToolResult.preference),
+                      let id = hello.tab.flatMap(UUID.init(uuidString:)), id == ChatSession.cantripHomeID else { return false }
+                return CodeModeHost.onMain {
+                    guard let session = CodeModeHost.manager?.managedSession(id: id),
+                          session.isStreaming, !session.isPrivate, !session.isLocalPrivate,
+                          session.cantripHomeShadow == nil, session.privacyRoutedBackend == nil,
+                          session.privacyAddedExclusions.servers.isEmpty,
+                          let query = session.currentRunPrompt else { return false }
+                    return ModelToolResult.allowsPreview(query)
+                }
+            },
             bitwardenCoordinator: bitwardenCoordinator,
             onSignInProblem: { name, message in
                 DispatchQueue.main.async { MainActor.assumeIsolated { MCPServerHub.shared.reportProblem(name, message) } }

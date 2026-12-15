@@ -4,6 +4,82 @@ import XCTest
 
 @MainActor
 final class HomeContextBloatXCTests: XCTestCase {
+    func testModelFacingStatusProjectsOnlyRoutineRowsAndPreservesFullSource() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let rows = (0..<800).map { i in ["name": "node-\(i)", "status": i == 460 ? "degraded" : "healthy"] }
+        let raw = try JSONSerialization.data(withJSONObject: ["timestamp": "09:01", "nodes": rows,
+            "diagnostics": ["blocked": "approval required"]] as [String: Any])
+        let text = String(decoding: raw, as: UTF8.self)
+        func rpc(_ flags: [String: Any] = [:]) throws -> Data {
+            var result = flags
+            result["content"] = [["type": "text", "text": text]]
+            return try JSONSerialization.data(withJSONObject: ["id": 42, "jsonrpc": "2.0", "result": result])
+        }
+        let wire = try rpc()
+        let output = ModelToolResult.statusReply(wire, tool: "homelab_ops_status", directory: dir)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: output) as? [String: Any])
+        XCTAssertEqual(object["id"] as? Int, 42)
+        let content = try XCTUnwrap((object["result"] as? [String: Any])?["content"] as? [[String: String]])
+        let preview = try XCTUnwrap(content.first?["text"])
+        XCTAssertLessThan(output.count, wire.count / 3)
+        for item in ["09:01", "node-460", "approval required", "omittedRoutineRows", "homelab_ops_status", "truncated"] {
+            XCTAssertTrue(preview.contains(item), item)
+        }
+        let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+        let file = try XCTUnwrap(files.first)
+        XCTAssertEqual(files.count, 1)
+        let pointer = try XCTUnwrap(preview.components(separatedBy: "Full result: ").last?.components(separatedBy: "]\n").first)
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: pointer)), raw)
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int, 0o600)
+        for original in [try rpc(["isError": true]), try rpc(["structuredContent": ["required": true]])] {
+            XCTAssertEqual(ModelToolResult.statusReply(original, tool: "homelab_ops_status", directory: dir), original)
+        }
+        XCTAssertEqual(ModelToolResult.statusReply(wire, tool: "unknown", directory: dir), wire)
+        XCTAssertFalse(ModelToolResult.allowsPreview("Show the full JSON"))
+    }
+
+    func testShellWireKeepsFailuresExitAndRelevantMiddleSearchHits() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let log = String(repeating: "[3/4] Compiling Example Library.swift\n", count: 120)
+        let error = "Library.swift:201: error: unknown case\n    originalLine()\n    ^\nwarning: approval required"
+        let summary = ModelToolResult.shell(log + error + "\n" + log, command: "swift test", exit: 65,
+                                             query: "build status", directory: dir)
+        XCTAssertTrue(summary.contains("exit 65") && summary.contains(error) && summary.contains("Full result:"))
+        XCTAssertLessThan(summary.utf8.count, 1_200)
+        let hits = String(repeating: "Other.swift:112: unrelated result\n", count: 300)
+        let preview = ModelToolResult.shell(hits + "Queue.swift:82: juniper watermark\nAccess denied\n" + hits,
+                                            command: "rg watermark", exit: 0, query: "juniper watermark", directory: dir)
+        XCTAssertTrue(preview.contains("Queue.swift:82: juniper watermark") && preview.contains("Access denied"))
+        XCTAssertLessThan(preview.utf8.count, 3_300)
+        let other = ModelToolResult.shell(String(repeating: "é", count: 4_000), command: "print", exit: 0,
+                                          query: "status", directory: dir)
+        XCTAssertLessThan(other.utf8.count, 3_000)
+        XCTAssertFalse(other.contains("\u{fffd}"))
+    }
+
+    func testOnlyIdenticalSuccessfulReadOutputsInTheFittedRequestAreFolded() {
+        let text = String(repeating: "data", count: 230)
+        func pair(_ id: String, _ body: String, _ command: String = "cat Queue.swift") -> [[String: Any]] {
+            let fn = ["name": "run_shell", "arguments": #"{"command":"\#(command)"}"#]
+            return [["role": "assistant", "tool_calls": [["id": id, "function": fn] as [String: Any]]],
+                    ["role": "tool", "tool_call_id": id, "content": body]]
+        }
+        let original = pair("a", text) + pair("b", text) + pair("c", text) + pair("d", text)
+        var messages = original
+        _ = ToolOutputPruner.foldRepeatedReads(&messages, successful: ["a", "b", "d"])
+        XCTAssertTrue((messages[3]["content"] as? String)?.contains("tool_call_id=a") == true)
+        XCTAssertEqual(messages[5]["content"] as? String, text)
+        XCTAssertEqual(messages[7]["content"] as? String, text)
+        var afterFit = Array(original.dropFirst(2))
+        _ = ToolOutputPruner.foldRepeatedReads(&afterFit, successful: ["b", "c", "d"])
+        XCTAssertEqual(afterFit[1]["content"] as? String, text)
+        XCTAssertTrue((afterFit[3]["content"] as? String)?.contains("tool_call_id=b") == true)
+        var changed = pair("a", text) + pair("b", text, "echo changed") + pair("c", text)
+        XCTAssertEqual(ToolOutputPruner.foldRepeatedReads(&changed, successful: ["a","b","c"]), 0)
+    }
+
 
     // MARK: - 1. Complete HomeRepeatedData Delta-Dedupe & Tabs/Handoffs Split
 
