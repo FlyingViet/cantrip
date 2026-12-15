@@ -41,7 +41,8 @@ security find-identity -v -p codesigning | grep -q "\"$SIGN_IDENTITY" \
     || { echo "No \"$SIGN_IDENTITY\" signing certificate in the keychain." >&2; exit 1; }
 
 say "Building Cantrip $VERSION (Universal) and the Home window"
-make build icon home-window
+# Never inherit a developer's alternate Home window checkout for a release.
+make HOME_WINDOW_SOURCE=Clients/CantripGatewayMac build icon home-window
 [ -d .build/home-window/CantripHomeWindow.bundle ] \
     || { echo "The Home window didn't build (see .build/home-window/build.log); releases include it." >&2; exit 1; }
 rm -rf "$OUT"
