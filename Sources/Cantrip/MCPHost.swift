@@ -57,7 +57,8 @@ final class MCPHost {
                 return CodeModeHost.onMain {
                     guard let session = CodeModeHost.manager?.managedSession(id: id),
                           session.isStreaming, !session.isPrivate, !session.isLocalPrivate,
-                          session.cantripHomeShadow == nil, session.privacyRoutedBackend == nil,
+                          let route = session.promptRoute, route.tools, !route.restricted,
+                          route.backend.rawValue == hello.backend,
                           session.privacyAddedExclusions.servers.isEmpty,
                           let query = session.currentRunPrompt else { return false }
                     return ModelToolResult.allowsPreview(query)

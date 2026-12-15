@@ -11,6 +11,13 @@ enum ModelToolResult {
                         options: [.regularExpression, .caseInsensitive]) == nil
     }
 
+    private static let constraint = try! NSRegularExpression(
+        pattern: #"(?i)\b(confirm\w*|approv\w*|consent|authori[sz]\w*|must|never|do not|don['’]t|cannot|stop until|ask (?:me|first)|no (?:writes?|changes?|publishing|deploy\w*|uploads?)|read.only|requires? (?:owner|user)|done when)\b"#)
+
+    static func hasConstraint(_ text: String) -> Bool {
+        constraint.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+    }
+
     // An ambiguous or failed result is more important than the preview budget.
     private static let diagnostic = try! NSRegularExpression(
         pattern: #"(?i)\b(error|fail(?:ed|ure)?|fatal|panic|exception|warning|denied|forbidden|unauthorized|permission|security|unsafe|blocked|refused|reject(?:ed)?|invalid|timeout|expired|stale|unhealthy|degraded|offline|crash|critical|violation|vulnerab\w*|cancelled|approval|sandbox|quarantine|unverified|incomplete|not found|timed out|not permitted)\b"#)
@@ -30,11 +37,15 @@ enum ModelToolResult {
         var skipped = 0
         let kept = rows.enumerated().compactMap { index, row -> [String: Any]? in
             guard index >= 2, index < rows.count - 2,
+                  (row["status"] == nil) != (row["state"] == nil),
                   let state = (row["status"] ?? row["state"]) as? String,
                   ["ok", "healthy", "passed", "success", "completed"].contains(state.lowercased()),
                   row.keys.allSatisfy({ ["id", "name", "status", "state", "duration", "time", "timestamp",
                                           "startedAt", "finishedAt", "updatedAt", "version", "path"].contains($0) }),
-                  row.values.allSatisfy({ $0 is NSNumber || ($0 is String && !important(String(describing: $0))) })
+                  row.values.allSatisfy({ value in
+                      if let string = value as? String { return !important(string) && !hasConstraint(string) }
+                      return value is NSNumber
+                  })
             else { return row }
             skipped += 1
             return nil
@@ -51,7 +62,8 @@ enum ModelToolResult {
             Log.write("tool preview: full output unavailable; retaining the original result")
             return nil
         }
-        return "[Cantrip \(source) preview; truncated from \(bytes) bytes. Full result: \(path)]\n" + body
+        let pointer = (path as NSString).abbreviatingWithTildeInPath
+        return "[Cantrip \(source) preview; truncated from \(bytes) bytes. Full result: \(pointer)]\n" + body
     }
 
     static func statusReply(_ message: Data, tool: String, directory: URL = ToolOutputPruner.spillDirectory) -> Data {
@@ -79,7 +91,7 @@ enum ModelToolResult {
     static func shell(_ text: String, command: String, exit: Int32, query: String,
                       directory: URL = ToolOutputPruner.spillDirectory) -> String {
         let status = "[run_shell exit \(exit)]\n"
-        guard text.utf8.count > 2_048 else { return status + text }
+        guard text.utf8.count > 2_048, !hasConstraint(text), allowsPreview(query) else { return status + text }
         let lines = text.components(separatedBy: "\n")
         let cmd = command.trimmingCharacters(in: .whitespacesAndNewlines)
         let body: String

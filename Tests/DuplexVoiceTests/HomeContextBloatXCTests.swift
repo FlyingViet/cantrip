@@ -90,7 +90,7 @@ final class HomeContextBloatXCTests: XCTestCase {
         let file = try XCTUnwrap(files.first)
         XCTAssertEqual(files.count, 1)
         let pointer = try XCTUnwrap(preview.components(separatedBy: "Full result: ").last?.components(separatedBy: "]\n").first)
-        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: pointer)), raw)
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: (pointer as NSString).expandingTildeInPath)), raw)
         XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int, 0o600)
         for original in [try rpc(["isError": true]), try rpc(["structuredContent": ["required": true]])] {
             XCTAssertEqual(ModelToolResult.statusReply(original, tool: "homelab_ops_status", directory: dir), original)
@@ -103,7 +103,7 @@ final class HomeContextBloatXCTests: XCTestCase {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let log = String(repeating: "[3/4] Compiling Example Library.swift\n", count: 120)
-        let error = "Library.swift:201: error: unknown case\n    originalLine()\n    ^\nwarning: approval required"
+        let error = "Library.swift:201: error: unknown case\n    originalLine()\n    ^\nwarning: sandbox violation"
         let summary = ModelToolResult.shell(log + error + "\n" + log, command: "swift test", exit: 65,
                                              query: "build status", directory: dir)
         XCTAssertTrue(summary.contains("exit 65") && summary.contains(error) && summary.contains("Full result:"))
@@ -117,6 +117,12 @@ final class HomeContextBloatXCTests: XCTestCase {
                                           query: "status", directory: dir)
         XCTAssertLessThan(other.utf8.count, 3_000)
         XCTAssertFalse(other.contains("\u{fffd}"))
+        let controls = "Confirm before publishing.\nDo not publish.\nStop until the owner approves."
+        for command in ["rg watermark", "cat build.txt", "swift test"] {
+            let value = ModelToolResult.shell(hits + controls + "\n" + hits, command: command,
+                                              exit: 0, query: "summarize", directory: dir)
+            XCTAssertTrue(value.contains(controls), command)
+        }
     }
 
     func testOnlyIdenticalSuccessfulReadOutputsInTheFittedRequestAreFolded() {
@@ -138,6 +144,10 @@ final class HomeContextBloatXCTests: XCTestCase {
         XCTAssertTrue((afterFit[3]["content"] as? String)?.contains("tool_call_id=b") == true)
         var changed = pair("a", text) + pair("b", text, "echo changed") + pair("c", text)
         XCTAssertEqual(ToolOutputPruner.foldRepeatedReads(&changed, successful: ["a","b","c"]), 0)
+        var acrossTurns = pair("a", text) + [["role": "user", "content": "Next"]] + pair("b", text)
+        XCTAssertEqual(ToolOutputPruner.foldRepeatedReads(&acrossTurns, successful: ["a", "b"]), 0)
+        var repeatedID = pair("a", text) + pair("a", text)
+        XCTAssertEqual(ToolOutputPruner.foldRepeatedReads(&repeatedID, successful: ["a"]), 0)
     }
 
 

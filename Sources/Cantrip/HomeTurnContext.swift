@@ -78,7 +78,7 @@ struct HomeTurnContext {
             let selected = lines.dropFirst().filter { line in
                 line.hasPrefix("- ") && (focus.matches(line) || required.contains(HomeRepeatedData.itemKey(for: line))
                     || line.contains("waiting for the user") || line.contains("Done when NOT confirmed")
-                    || line.contains("Done when waiting") || line.contains("approval required"))
+                    || line.contains("Done when waiting") || ModelToolResult.hasConstraint(line))
             }
             guard !selected.isEmpty else { return "" }
             return ([lines[0]] + selected).joined(separator: "\n")
@@ -88,8 +88,10 @@ struct HomeTurnContext {
             guard owners.count <= 1, focus.intent != .followUp || owners.count + matchedTasks.count == 1 else { return nil }
             var result = self
             let ids = Set(matchedTasks.map(\.uuidString))
-            result.tasks = tasks.components(separatedBy: "\n").filter {
-                focus.matches($0) || ids.contains(HomeRepeatedData.itemKey(for: $0))
+            let taskRows = tasks.components(separatedBy: "\n")
+            guard tasks.isEmpty || taskRows.allSatisfy({ $0.hasPrefix("- ") }) else { return nil }
+            result.tasks = taskRows.filter {
+                focus.matches($0) || ids.contains(HomeRepeatedData.itemKey(for: $0)) || ModelToolResult.hasConstraint($0)
             }.joined(separator: "\n")
             result.tabs = subset(tabs, focus: focus, required: owners)
             result.handoffs = subset(handoffs, focus: focus, required: owners)
@@ -99,7 +101,7 @@ struct HomeTurnContext {
             result.suggestions = subset(suggestions, focus: focus)
             // Never tell the model that a missing slice means no such task or owner exists.
             guard owners.allSatisfy({ result.tabs.contains($0) }),
-                  !ids.isEmpty || !owners.isEmpty || !result.tasks.isEmpty ||
+                  !ids.isEmpty || !owners.isEmpty || taskRows.contains(where: focus.matches) ||
                   [result.tabs, result.handoffs, result.background, result.spaces, result.views]
                     .contains(where: { $0.components(separatedBy: "\n").dropFirst().contains(where: focus.matches) }) ||
                   schemas.contains("`weather`") else { return nil }
@@ -113,8 +115,8 @@ struct HomeTurnContext {
                 var chosen = Set<Int>()
                 for i in indices {
                     let row = lines[i]
-                    guard chosen.isEmpty || row.count <= room || row.contains("Done when") ||
-                            row.contains("waiting") || row.contains("approval") || row.contains(", high]") else { continue }
+                    guard chosen.isEmpty || row.count <= room || ModelToolResult.hasConstraint(row) ||
+                            row.contains("waiting") || row.contains(", high]") else { continue }
                     chosen.insert(i)
                     room -= row.count + 1
                 }

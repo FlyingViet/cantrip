@@ -49,14 +49,24 @@ enum ToolOutputPruner {
     static func foldRepeatedReads(_ messages: inout [[String: Any]], successful: Set<String>? = nil) -> Int {
         var calls: [String: String] = [:]
         var latest: [String: (content: String, id: String)] = [:]
+        var seen = Set<String>()
         var saved = 0
         for i in messages.indices {
+            if messages[i]["role"] as? String == "user" {
+                calls.removeAll(keepingCapacity: true)
+                latest.removeAll(keepingCapacity: true)
+            }
             if let entries = messages[i]["tool_calls"] as? [[String: Any]] {
                 for entry in entries {
                     guard let id = entry["id"] as? String, !id.isEmpty, id.utf8.count <= 128,
+                          seen.insert(id).inserted,
                           id.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }),
                           let fn = entry["function"] as? [String: Any],
-                          let name = fn["name"] as? String, let args = fn["arguments"] as? String else { continue }
+                          let name = fn["name"] as? String, let args = fn["arguments"] as? String else {
+                        calls.removeAll(keepingCapacity: true)
+                        latest.removeAll(keepingCapacity: true)
+                        continue
+                    }
                     let tool = name.components(separatedBy: "__").last ?? name
                     let shellRead = tool == "run_shell" && successful?.contains(id) == true
                         && isFileRead(arguments: args)
