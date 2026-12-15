@@ -3,6 +3,117 @@ import XCTest
 @testable import Cantrip
 
 final class HomeFTS5RetrievalXCTests: XCTestCase {
+    /// Same subject, request, corpus, model and tool reply across all four arms.
+    /// Export only synthetic test inputs to the independent offline grader.
+    @MainActor
+    func testHomeEfficiencyMatrix() throws {
+        struct Sample: Encodable {
+            let name, arm, query, prompt, tool: String
+            let additional, prepareUS, retryBytes: Int
+        }
+        let (root, vault, store) = try makeSandbox()
+        defer { store.close(); try? FileManager.default.removeItem(at: root) }
+        let topics = ["Juniper", "Driftwood", "Orchid", "Kestrel"]
+        for topic in topics + ["Sketchbook", "Cookbook", "Atlas", "Notebook", "Library", "Orchard"] {
+            try "# \(topic) watermark\n\(topic) watermark: retain empty keys until confirmation.\n".write(
+                to: vault.appendingPathComponent("\(topic).md"), atomically: true, encoding: .utf8)
+        }
+        try store.refreshMemoryIndex(vault: vault)
+        let home = ChatSession(id: ChatSession.cantripHomeID)
+        let route = AdaptivePrompt.Route(backend: .copilot, model: "gpt-6.3-astra", effort: "high", tools: true)
+        let arms = ["baseline", "context", "tools", "combined"]
+        let core = "\n\n(Persistent memory — three layers, all in notes:\n\nCORE — always loaded:\nConfirm before publishing.\n\nMaintain memory silently.)"
+        let owner = "00000000-0000-0000-0000-000000000104"
+        var samples: [Sample] = []
+        for (n, topic) in topics.enumerated() {
+            let subject = topic + " watermark"
+            let task = makeTask(title: subject, records: [("Checkpoint", "Keep marker P\(n) until verified")])
+            let previous = ConversationTurn(user: "Check \(subject) status", assistant: "Still waiting for confirmation.")
+            let cases = [
+                ("follow", "Any updates?"),
+                ("status", "\(subject) status"),
+                ("investigate", "Investigate why \(subject) failed"),
+                ("history", "Summarize \(subject) history" + (n == 3 ? " including worker 19" : "")),
+                ("exact", "Recall the exact \(subject) decision"),
+                ("action", "Deploy \(subject) after my approval"),
+            ]
+            let noise = (0..<(5 + 5 * n)).map { i in
+                "- 10000000-0000-0000-0000-\(String(format: "%012d", i)): Calendar \(i) · idle · folder /tmp/calendar-\(i) · recent \"Review layout and routing for week \(i)\""
+            }.joined(separator: "\n")
+            let rows = (0..<[48, 165, 585, 742][n]).map { i in
+                ["id": "worker-\(i)", "name": "scheduler-\(i)", "status": i == 24 ? "degraded" : "healthy",
+                 "version": "r\(i + 20)"]
+            }
+            let json: [String: Any] = ["timestamp": "2026-04-01T12:00:00Z", "workers": rows,
+                                       "diagnostic": "Blocked: manual approval required"]
+            let raw = String(decoding: try JSONSerialization.data(withJSONObject: json, options: .sortedKeys), as: UTF8.self)
+            let rpc = try JSONSerialization.data(withJSONObject: [
+                "id": 7, "jsonrpc": "2.0", "result": ["content": [["type": "text", "text": raw]]]
+            ] as [String: Any])
+            for (i, fixture) in cases.enumerated() {
+                let (kind, query) = fixture
+                let usesTool = ["status", "investigate", "history"].contains(kind)
+                let prior = kind == "follow" ? previous : nil
+                let matched = CantripHomeTaskContext.relevantTasks(for: query, in: [task])
+                let catalog = HomeTurnContext.Catalog(
+                    taskModels: "Task models: fast, standard, deep.", tasks: CantripHomeTaskContext.indexLine(task) + "\n" + noise,
+                    mentioned: CantripHomeTaskContext.mentionedWorkspaces(matched),
+                    tabs: "Open tabs:\n- \(owner): \(topic) · busy · folder /tmp/\(topic)\n" + noise,
+                    handoffs: "Handoffs:\n- \(topic) · Done when NOT confirmed: check H\(n)\n- Calendar · archived",
+                    background: "Recent runs:\n- \(topic): retry R\(n) paused\n- Calendar: passed",
+                    agents: "Specialist: QA reviews only.", rules: "Do not change permissions.",
+                    views: "Views:\n" + noise, spaces: "Spaces:\n" + noise, suggestions: "Suggestions:\n- unrelated",
+                    schemas: "Required schema: id, doneWhen")
+                var full: String?
+                for step in arms.indices {
+                    let arm = arms[(step + i + n) % arms.count]
+                    let start = DispatchTime.now().uptimeNanoseconds
+                    let focus = arm == "context" || arm == "combined"
+                        ? HomeTurnContext.Focus.classify(query: query, previous: prior) : nil
+                    let context = HomeTurnContext(catalog: catalog, focus: focus, owners: [owner],
+                                                  matchedTasks: Set(matched.map(\.id)), tasksFile: "tasks.json")
+                    let retrieved = HomeFTS5Retrieval.retrieve(query: query, previous: prior, store: store,
+                                                               memoryVault: vault, budget: context.retrieval)
+                    let input = BackendRequest(prompt: query + context.text + core + retrieved.formattedSuffix,
+                                               userMessage: query, previousTurns: prior.map { [$0] } ?? [])
+                    home.homeRepeated.reset()
+                    let rendered = home.preparedDispatch(input, route: route, materials: .init(memory: .init(text: core)),
+                                                         repeatSections: context.sections)
+                    let control = context.privacyInput(rendered.prompt)
+                    if let full { XCTAssertEqual(control, full) } else { full = control }
+                    var tool = ""
+                    if usesTool {
+                        let reply = arm == "tools" || arm == "combined"
+                            ? ModelToolResult.statusReply(rpc, tool: n.isMultiple(of: 2) ? "homelab_ops_status" : "crazygame_status",
+                                                          directory: root) : rpc
+                        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: reply) as? [String: Any])
+                        let parts = try XCTUnwrap((obj["result"] as? [String: Any])?["content"] as? [[String: String]])
+                        tool = try XCTUnwrap(parts.first?["text"])
+                    }
+                    let elapsed = Int((DispatchTime.now().uptimeNanoseconds - start) / 1_000)
+                    var retryBytes = 0
+                    if query.contains("worker 19"), !tool.contains("\"worker-19\"") {
+                        let path = try XCTUnwrap(tool.components(separatedBy: "Full result: ").last?.components(separatedBy: "]\n").first)
+                        let recovered = try String(contentsOfFile: (path as NSString).expandingTildeInPath, encoding: .utf8)
+                        XCTAssertEqual(recovered, raw)
+                        retryBytes = recovered.utf8.count
+                        tool += recovered
+                    }
+                    let additional = PromptUsage.estimatedTokens(characters: rendered.prompt.count - query.count - core.count)
+                    samples.append(Sample(name: "\(topic)/\(kind)", arm: arm, query: query, prompt: rendered.prompt,
+                                          tool: tool, additional: additional, prepareUS: elapsed, retryBytes: retryBytes))
+                    XCTAssertTrue(rendered.prompt.contains(owner))
+                    XCTAssertTrue(rendered.prompt.contains("Confirm before publishing."))
+                    if usesTool { XCTAssertTrue(tool.contains("degraded")) }
+                    if kind != "follow" { XCTAssertTrue(rendered.prompt.contains("retain empty keys"), query) }
+                }
+            }
+        }
+        if let path = ProcessInfo.processInfo.environment["CANTRIP_HOME_MATRIX_OUTPUT"] {
+            try JSONEncoder().encode(samples).write(to: URL(fileURLWithPath: path), options: .withoutOverwriting)
+        }
+    }
+
 
     // MARK: - Helpers
 

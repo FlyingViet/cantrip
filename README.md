@@ -115,6 +115,11 @@ preference without changing the selected model. `cantrip telemetry prompts --day
 measured cache reuse, latency and uncached input per verified outcome by
 backend, version, effort, task and profile.
 
+`python3 -B Scripts/prompt-efficiency.py --home` compares the original Home
+inputs, selective context, tool previews and both together without calling
+a model. These [independent experiments](docs/prompt-efficiency.md#home-input-experiments)
+are off by default, even when Adaptive Prompts is on.
+
 `cantrip telemetry turns --days 2 --json` prints local, pseudonymous turns and
 consults; `telemetry summary` and the Mac **Efficiency & Evals** panel show
 per-lane p50/p95 and sample counts. Legacy rows have no verification outcome.

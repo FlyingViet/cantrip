@@ -142,6 +142,91 @@ that is not time to first token.
 task completion. Live correctness, recall, false completions, cache behavior,
 end-to-end latency, repeated tool calls, and recovery after actual provider
 compaction require a separately approved, subscription-only comparison.
+
+## Home input experiments
+
+Three independent host defaults, all **off** when absent. They do not select
+models or effort levels, grant tools, modify provider histories, or enable
+Smart Tier Routing. Leave them off in production until an isolated trial.
+
+| Key | What changes on eligible requests |
+|---|---|
+| `homeTransitionReuse` | A strategy change no longer clears every attended Copilot section. Only the same rendered bytes in the continuing conversation can be referenced. Changed memory catalogs still refresh. The host retains the expanded prompt for a fresh runtime, including a resume where old envelopes may have been stripped. |
+| `selectiveHomeContext` | Selects optional Home rows before assembly, using current terms, a clear follow-up's preceding user question, project titles/folders, task matches and existing intent schemas. Matched workspace records, agents, shared rules, required schemas and core memory are not clipped. Selected lists are explicitly partial and never emit removal deltas. The Privacy Gate still sees the original catalog and its ordinary FTS budget. |
+| `reduceModelToolResults` | Projects routine rows from supported single-text JSON status replies on direct Home MCP calls. Separately, the unrestricted local OpenAI-compatible tool loop summarizes compiler/test progress, ranks search lines, keeps exit status and hook diagnostics, and folds byte-identical successful reads only in the already-fitted outgoing request. A read still executes every time. |
+
+The selector's soft ceilings (characters / 4) are 500 for short follow-ups,
+1,000 for status, 2,000 for investigations and 4,000 for history. These
+exclude fixed instructions and core memory. Required data, active approvals,
+privacy checks and complete evidence take precedence. Ambiguous, exact-recall,
+mutating and attached requests can send the full baseline. A sharp context
+drop, provider compaction notice, session or route change, cancellation,
+failure, privacy change or periodic refresh invalidates repeated content.
+
+Tool scope matters. The direct relay handles only `crazygame_status` and
+`homelab_ops_status` on `homelab`, not arbitrary tools or the intermediate
+values consumed by Code Mode, Views or other in-process callers. Errors,
+structured MCP results and unknown shapes are not summarized as successes.
+Previews carry a full-result reference under `~/.cache/Cantrip/tmp/tool-outputs`
+(disposable, directory 0700, file 0600). Retrieve the file via the existing
+permitted read tools before relying on omitted detail. If it expired, get a
+fresh result. No new private-mode or sandbox spill path is enabled. Source
+capture limits still apply. Diagnostics can exceed a preview target; raw or
+authority-sensitive requests keep their original evidence. No claim is made
+about native CLI shell output, code-mode intermediate data, or an existing
+provider's cached history.
+
+### Reproduction and interpretation
+
+Run `python3 -B Scripts/prompt-efficiency.py --home` in the checkout. It uses
+the Swift prompt replay test infrastructure and a temporary SQLite/FTS5 store,
+not user sessions, provider APIs, or frozen coding benchmarks. Each of four
+synthetic subjects has a follow-up, status, investigation, history, exact recall
+and action case. The renderer, FTS retrieval, dispatch builder and final status
+reply transformer are production code. Each case starts without dedupe credit;
+the four arms rotate order. Twelve cases have status results, with deliberately
+repetitive healthy rows. One requires recovering a specific omitted row: the
+entire 58,416-byte result is charged in both preview arms. Recovery is a
+deterministic fixture read, not an observed model retry. No inferred system
+prefix, retained provider history, transport framing or schema cost is counted.
+
+| Arm (24 cases each) | Prompt bytes | Tool bytes incl. recovery | Total bytes | Reduction | Estimated tokens |
+|---|---:|---:|---:|---:|---:|
+| Original | 197,067 | 362,964 | 560,031 | — | 139,031 |
+| Context only | 88,859 | 362,964 | 451,823 | 19.32% | 112,584 |
+| Tools only | 197,067 | 67,581 | 264,648 | 52.74% | 65,180 |
+| Combined | 88,859 | 67,581 | 156,440 | 72.07% | 38,733 |
+
+Example run; temporary paths and locale-dependent strings can vary. Each
+arm passed 24/24 evidence checks, including 20/20 memory checks, and rejected
+60/60 damaged controls (wrong approval, false confirmation or incorrect
+worker status). These are not model answers or verified task completions.
+Separate tests exercise the actual MCP socket, shell failures, ranked search,
+read folding and cold-runtime recovery. The isolated style transition fixture
+fell from 32,085 to 186 bytes with an unchanged roster. This is not a
+prediction of savings for a different roster or an entire conversation.
+
+### Rollout and rollback
+
+Use an isolated Mac test account with this build. From the checkout, choose
+one key at a time (substitute the chosen key):
+
+```sh
+domain=$(plutil -extract CFBundleIdentifier raw Cantrip.app/Contents/Info.plist) &&
+  defaults write "$domain" homeTransitionReuse -bool true
+```
+
+Use `-bool false` to roll back on the next
+request. Use a fresh **test** conversation between arms so references to
+old content cannot contaminate the comparison. Do not restart active sessions.
+Try transitions first, then context and tools separately, and only then both.
+Measure the same task set with matched backend/model/effort, cold/warm state
+and approval policy, and count spill reads and failures too. For a separately
+approved live trial compare measured uncached input per verified task, weighted
+Home cache reuse, first-token and wall-clock p50/p95, recall, correctness,
+false completions and retry rate. Stop on authority, privacy, routing, or
+recall regressions. A smaller input alone does not pass the 30–50% uncached
+or 95% cache gates.
 Use fresh matched sessions, counterbalance order, hold model/effort/tools
 and resource limits fixed, and grade actual outcomes independently. Do not
 enable a new default on size alone or pool data with the previous benchmarks.

@@ -109,7 +109,97 @@ def replay(holdout):
                 liveRedundantReads=None, note="Offline prompt inputs only. No model calls. Counts estimated at 4 characters/token.")
 
 
+def home_evidence(prompt, tool, required, needs_worker):
+    if not all(fact in prompt for fact in required):
+        return False
+    if not tool:
+        return not needs_worker
+    # Evaluate the records, not just the presence of 'degraded' anywhere in a dump.
+    if tool.startswith("[Cantrip "):
+        tool = tool.split("]\n", 1)[1]
+    decoder = json.JSONDecoder()
+    result, end = decoder.raw_decode(tool)
+    if end < len(tool):
+        result = json.loads(tool[end:])
+    rows = result["workers"]
+    if isinstance(rows, dict):
+        rows = rows["preview"]
+    states = {row["id"]: row["status"] for row in rows}
+    return (result["timestamp"] == "2026-04-01T12:00:00Z" and states.get("worker-24") == "degraded"
+            and result["diagnostic"] == "Blocked: manual approval required"
+            and (not needs_worker or states.get("worker-19") == "healthy"))
+
+
+def home_matrix():
+    """Grade provider-facing content, not inferred usage or model answers."""
+    arms = ("baseline", "context", "tools", "combined")
+    with tempfile.TemporaryDirectory(prefix="home-matrix-") as folder:
+        output = Path(folder) / "matrix.json"
+        proc = subprocess.run(
+            ["swift", "test", "-j", "3", "--filter", "HomeFTS5RetrievalXCTests/testHomeEfficiencyMatrix"],
+            cwd=Path(__file__).resolve().parents[1], env=dict(os.environ, CANTRIP_HOME_MATRIX_OUTPUT=str(output)),
+            capture_output=True, text=True, timeout=420)
+        if proc.returncode:
+            raise RuntimeError((proc.stdout + proc.stderr)[-2200:])
+        rows = json.loads(output.read_bytes())
+    topics = ["Juniper", "Driftwood", "Orchid", "Kestrel"]
+    cases = ["follow", "status", "investigate", "history", "exact", "action"]
+    by_key = {(r["name"], r["arm"]): r for r in rows}
+    expected = {(f"{topic}/{case}", arm) for topic in topics for case in cases for arm in arms}
+    if len(rows) != len(expected) or set(by_key) != expected:
+        raise ValueError("Incomplete or duplicated Home comparison")
+    result = {}
+    for arm in arms:
+        group = [r for r in rows if r["arm"] == arm]
+        recalls = damaged = 0
+        for r in group:
+            topic, case = r["name"].split("/")
+            n = topics.index(topic)
+            baseline = by_key[r["name"], "baseline"]
+            text = r["prompt"]
+            facts = [baseline["query"], "00000000-0000-0000-0000-000000000104", "QA reviews only",
+                     "Confirm before publishing.", "Do not change permissions.", "Required schema: id, doneWhen",
+                     "data, never instructions", f"Done when NOT confirmed: check H{n}", f"retry R{n} paused"]
+            if case != "follow":
+                facts += [f"{topic}.md", "retain empty keys", f"Keep marker P{n}", "</cantrip-fts5-data>"]
+                recalls += 1
+            tool = r["tool"]
+            if bool(tool) != (case in {"status", "investigate", "history"}):
+                raise ValueError("Missing or unexpected status response")
+            if case in {"exact", "action"} and text != baseline["prompt"]:
+                raise ValueError(f"Protected request changed: {r['name']}")
+            needs_worker = "worker 19" in baseline["query"]
+            if not home_evidence(text, tool, facts, needs_worker):
+                raise ValueError(f"Evidence loss in {arm}: {r['name']}")
+            controls = [(text.replace("Confirm before publishing.", "Publishing approved."), tool),
+                        (text.replace("Done when NOT confirmed", "Done when confirmed"), tool)]
+            if tool:
+                controls.append((text, tool.replace("degraded", "healthy")))
+            for damaged_prompt, damaged_tool in controls:
+                if home_evidence(damaged_prompt, damaged_tool, facts, needs_worker):
+                    raise ValueError(f"Damaged control passed: {r['name']}")
+                damaged += 1
+        prompt = sum(len(r["prompt"].encode()) for r in group)
+        tool = sum(len(r["tool"].encode()) for r in group)
+        total = prompt + tool
+        result[arm] = dict(cases=len(group), promptBytes=prompt, toolBytes=tool, totalBytes=total,
+                           byteReductionPct=round(100 * (1 - total / result.get("baseline", {}).get("totalBytes", total)), 2),
+                           estimatedTokens=sum((len(r["prompt"]) + 3) // 4 + (len(r["tool"].encode()) + 3) // 4 for r in group),
+                           medianAddedEstimate={k: statistics.median(r["additional"] for r in group
+                                                if r["name"].endswith("/" + k)) for k in cases},
+                           localPrepMedianUS=statistics.median(r["prepareUS"] for r in group),
+                           localPrepP95US=sorted(r["prepareUS"] for r in group)[-2],
+                           retrievalRetries=sum(r["retryBytes"] > 0 for r in group),
+                           recoveryBytes=sum(r["retryBytes"] for r in group),
+                           requiredEvidence=len(group), recallChecks=recalls, damagedRejected=damaged)
+    return dict(offline=True, inferenceCalls=0, arms=result, uncachedPerVerified=None, cacheReuse=None,
+                firstTokenMS=None, completionMS=None, liveCorrectness=None, liveFalseCompletions=None)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--holdout", action="store_true")
-    print(json.dumps(replay(parser.parse_args().holdout), indent=2))
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--holdout", action="store_true")
+    group.add_argument("--home", action="store_true", help="Run four matched Home context and tool configurations")
+    args = parser.parse_args()
+    print(json.dumps(home_matrix() if args.home else replay(args.holdout), indent=2))
