@@ -439,7 +439,8 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
             }
             if newRuntime || agentSessionID == nil {
                 command["initialPrompt"] = ConversationContextBuilder.composePrompt(
-                    currentPrompt: request.prompt, query: request.userMessage, turns: request.previousTurns
+                    currentPrompt: request.prompt, query: request.userMessage, turns: request.previousTurns,
+                    compactReplay: request.compactReplay
                 )
             }
             if newRuntime {
@@ -659,7 +660,7 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
         guard !missed.isEmpty else { return nil }
         Log.write("copilot: carrying \(missed.count) earlier turn(s) into the session")
         return ConversationContextBuilder.composePrompt(
-            currentPrompt: request.prompt, query: request.userMessage, turns: Array(missed)
+            currentPrompt: request.prompt, query: request.userMessage, turns: Array(missed), compactReplay: request.compactReplay
         )
     }
 
@@ -1035,6 +1036,10 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
                     if let id = object["id"] as? String { inputRequests.removeValue(forKey: id)?.cancel() }
                 case "started":
                     ready = true
+                    if let attempt, let replay = object["replayCharacters"] as? Int {
+                        onEvent?(.context(BackendContextUsage(projectRuleCharacters: attempt.config.folderRules?.count,
+                                                             replayCharacters: replay)))
+                    }
                     if let pid = object["runtimePID"] as? Int { runtimePID = pid_t(pid) }
                     if attempt?.newRuntime == true, let process { recordRuntimeBaseline(process) }
                     if let session = object["sessionID"] as? String {

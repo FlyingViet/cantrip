@@ -99,7 +99,7 @@ enum HomeLocalProfile {
     """
 
     /// The prompt for this message, within `budget` tokens (system, earlier turns and message).
-    static func build(_ inputs: Inputs, budget: Int = defaultBudgetTokens) -> Prompt {
+    static func build(_ inputs: Inputs, budget: Int = defaultBudgetTokens, prioritizeMatches: Bool = false) -> Prompt {
         var trimmed: [String] = []
         var taskIndex = inputs.taskIndex
         var tabs = inputs.tabs
@@ -131,6 +131,17 @@ enum HomeLocalProfile {
             return messages
         }
         func total() -> Int { estimate(system) + estimate(message()) + estimate(replay()) }
+        if prioritizeMatches, total() > budget {
+            let terms = Set(HomeFTS5Retrieval.filteredTerms(query: inputs.request).map(\.word))
+            func ranked(_ lines: [String]) -> [String] {
+                let scored = lines.enumerated().map { i, line in
+                    (i, terms.intersection(ConversationContextBuilder.terms(from: line)).count)
+                }
+                return scored.sorted { a, b in a.1 == b.1 ? a.0 < b.0 : a.1 > b.1 }.map { lines[$0.0] }
+            }
+            tabs = ranked(tabs)
+            taskIndex = ranked(taskIndex)
+        }
         /// Older turns down to the latest three (no summary or related turns), then one at a time.
         func fewerTurns(keeping minimum: Int) -> Bool {
             guard turns.count > minimum else { return false }

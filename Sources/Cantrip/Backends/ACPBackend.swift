@@ -729,10 +729,11 @@ final class ACPBackend: Backend, CantripHomeGuardedBackend, CantripHomeProtocolC
             prompt = ConversationContextBuilder.composePrompt(
                 currentPrompt: prompt,
                 query: request.userMessage,
-                turns: Array(missed)
+                turns: Array(missed), compactReplay: request.compactReplay
             )
         }
 
+        emit(.context(BackendContextUsage(replayCharacters: max(0, prompt.count - request.prompt.count))))
         let needsGuidance = queue.sync { () -> Bool in
             guard sentInitialGuidanceForSession != sessionID else { return false }
             sentInitialGuidanceForSession = sessionID

@@ -411,6 +411,12 @@ final class TabAskChild {
         self.backend = backend
         if current.kind != .localModel { UsageTracker.shared.recordQuery(backend: current.kind) }
         let request = BackendRequest(prompt: savedPrompt, userMessage: savedQuestion, previousTurns: savedTurns)
+        let route = AdaptivePrompt.Route(backend: current.kind, model: effectiveModel, restricted: true)
+        let choice = AdaptivePrompt.Choice(style: .baseline, reason: .restricted, job: .question)
+        let built = AdaptivePrompt.build(request, materials: .init(), choice: choice)
+        profiler?.promptEfficiency.record(built, route: route, choice: choice, specialistCharacters: nil,
+                                         userCharacters: savedPrompt.contains(savedQuestion) ? savedQuestion.count : nil,
+                                         store: .shared)
         profiler?.dispatch()
         backend.send(request, workdir: current.workdir) { [weak self] event in
             DispatchQueue.main.async {
@@ -466,6 +472,8 @@ final class TabAskChild {
         switch event {
         case .usage(let usage):
             profiler?.usage(usage)
+        case .context(let context):
+            profiler?.context(context)
         case .textDelta(let delta):
             if !delta.isEmpty { profiler?.token() }
             armInactivityTimer()

@@ -75,6 +75,7 @@ struct HarnessTurnProfile: Codable, Equatable, Sendable {
     var repairTurns: Int = 0
     var required: [HarnessProof] = []
     var observed: [HarnessProof] = []
+    var prompt: PromptEfficiency?
 }
 
 /// One event sweep: parallel calls count once; explicit waits take precedence over tool execution.
@@ -87,7 +88,8 @@ final class HarnessTurnProfiler {
     private var verification: Date?
     private var tools = Set<String>()
     private var seen = Set<String>()
-    private var reads = Set<Int>()
+    private var reads: [Int: Int] = [:]
+    private var pendingReads: [String: Int] = [:]
     private var repeats = 0
     private var toolTime: TimeInterval = 0
     private var waiting: TimeInterval = 0
@@ -110,6 +112,10 @@ final class HarnessTurnProfiler {
     private var missingCache = false
     private var missingInput = false
     private var missingOutput = false
+    private var promptContext: BackendContextUsage?
+    private var resultsSinceCall: Int?
+    private var finishedOutputs = Set<String>()
+    var promptEfficiency = PromptEfficiency()
     var toolCount: Int? { dispatched == nil ? nil : seen.count }
 
     init(
@@ -142,6 +148,8 @@ final class HarnessTurnProfiler {
 
     func dispatch(at now: Date = Date()) {
         advance(now)
+        promptContext = nil
+        resultsSinceCall = nil
         if dispatched == nil { dispatched = now }
         paused = false
         backendCompleted = false
@@ -154,6 +162,12 @@ final class HarnessTurnProfiler {
     }
 
     func usage(_ usage: BackendUsage) {
+        if usage.modelCalls == 1 && (usage.backend.lowercased() == "copilot" || usage.backend == BackendKind.localModel.rawValue) {
+            invocation(BackendCallUsage(input: usage.reportsInput ? usage.inputTokens : nil,
+                                        cached: usage.reportsCached ? usage.cachedInputTokens : nil,
+                                        output: usage.reportsOutput ? usage.outputTokens : nil,
+                                        subagent: usage.subagent, firstTokenMS: usage.firstTokenMS))
+        }
         if !usage.reportsInput { missingInput = true }
         if !usage.reportsOutput { missingOutput = true }
         input = missingInput ? nil : (input ?? 0) + usage.inputTokens
@@ -161,6 +175,29 @@ final class HarnessTurnProfiler {
         if !usage.reportsCached { missingCache = true }
         cached = missingCache ? nil : (cached ?? 0) + usage.cachedInputTokens
         profile.modelCalls = (profile.modelCalls ?? 0) + usage.modelCalls
+    }
+
+    func context(_ context: BackendContextUsage) {
+        promptEfficiency.context(context)
+        if context.toolTokens != nil || context.conversationTokens != nil || context.schemaBytes != nil {
+            promptContext = context
+        }
+        if let call = context.invocation { invocation(call) }
+    }
+
+    private func invocation(_ usage: BackendCallUsage) {
+        var call = usage
+        call.uncachedInput = PromptUsage.uncached(input: call.input, cached: call.cached)
+        if call.subagent != true {
+            call.system = promptContext?.systemTokens
+            call.schemas = promptContext?.toolTokens
+            call.conversation = promptContext?.conversationTokens
+            call.estimatedSchemaTokens = promptContext?.schemaBytes.map { ($0 + 3) / 4 }
+            call.estimatedResultTokens = promptContext?.toolResultBytes.map { ($0 + 3) / 4 } ?? resultsSinceCall
+            promptContext = nil
+            resultsSinceCall = nil
+        }
+        promptEfficiency.append(call)
     }
 }
 
@@ -202,7 +239,17 @@ struct HarnessProfileTrend: Codable, Equatable, Sendable {
 extension HarnessTelemetryRecord {
     var measurements: [String: Int] {
         [
-            "wallMS": wallClockMS, "input": inputTokens, "cached": cachedTokens, "output": outputTokens,
+            "wallMS": wallClockMS, "input": inputTokens, "cached": cachedTokens, "uncached": uncachedInput, "output": outputTokens,
+            "estimatedUser": profile?.prompt?.total(\.estimatedUser), "estimatedAdded": profile?.prompt?.total(\.estimatedAdded),
+            "estimatedRules": profile?.prompt?.total(\.estimatedProjectRules),
+            "estimatedMemory": profile?.prompt?.total(\.estimatedMemory),
+            "estimatedRetrieval": profile?.prompt?.total(\.estimatedRetrieval),
+            "estimatedReplay": profile?.prompt?.total(\.estimatedReplay),
+            "estimatedHandoff": profile?.prompt?.total(\.estimatedHandoff),
+            "estimatedSpecialists": profile?.prompt?.total(\.estimatedSpecialists),
+            "estimatedResults": profile?.prompt?.observedToolResultTokens,
+            "schemaTokens": profile?.prompt?.measuredSchemaTokens,
+            "estimatedSchemas": profile?.prompt?.estimatedSchemaTokens,
             "tools": toolCallCount, "queueMS": profile?.queueMS, "contextMS": profile?.contextMS,
             "firstTokenMS": profile?.firstTokenMS, "backendMS": profile?.backendMS,
             "generationEstimateMS": profile?.generationEstimateMS, "toolMS": profile?.toolMS,
@@ -222,10 +269,13 @@ extension HarnessTurnProfiler {
             if !step.fileChanges.isEmpty || LSPPostEditDiagnostics.isEditToolName(name) {
                 edited = true
                 reads.removeAll(keepingCapacity: true)
-            } else if ["read", "view", "read_file", "readfile"].contains(name), let input = step.input,
-                !input.isEmpty, !reads.insert(input.hashValue).inserted
-            {
-                repeats += 1
+                pendingReads.removeAll(keepingCapacity: true)
+            } else if ["read", "view", "read_file", "readfile"].contains(name),
+                      let input = step.input, !input.isEmpty {
+                pendingReads[step.id] = input.hashValue
+            } else if let command = step.terminalCommand, CodexBackend.isKnownRead(command),
+                      ["cat ", "head ", "tail ", "sed ", "rg "].contains(where: command.hasPrefix) {
+                pendingReads[step.id] = command.hashValue
             }
         }
         if step.state == .running {
@@ -234,6 +284,19 @@ extension HarnessTurnProfiler {
             tools.insert(step.id)
         } else {
             advance(now)
+            if let output = step.output, finishedOutputs.insert(step.id).inserted {
+                let tokens = PromptUsage.estimatedTokens(characters: output.count)
+                resultsSinceCall = (resultsSinceCall ?? 0) + tokens
+                promptEfficiency.observedToolResultTokens = (promptEfficiency.observedToolResultTokens ?? 0) + tokens
+            }
+            if let key = pendingReads.removeValue(forKey: step.id) {
+                if step.state == .succeeded, let output = step.output {
+                    let digest = output.hashValue
+                    if reads.updateValue(digest, forKey: key) == digest { repeats += 1 }
+                } else {
+                    reads[key] = nil
+                }
+            }
             if tools.remove(step.id) == nil && isNew { missingToolStart = true }
             if !step.fileChanges.isEmpty {
                 edited = true
@@ -252,6 +315,10 @@ extension HarnessTurnProfiler {
     }
     func interrupt(at now: Date = Date()) {
         advance(now)
+        promptContext = nil
+        resultsSinceCall = nil
+        reads.removeAll()
+        pendingReads.removeAll()
         paused = true
         tools.removeAll()
         waitingForBackground = false
@@ -286,6 +353,7 @@ extension HarnessTurnProfiler {
         profile.verificationMS = verification.map { Self.ms(now.timeIntervalSince($0)) }
         profile.repairMS = repairStart.map { Self.ms(now.timeIntervalSince($0)) } ?? 0
         profile.required = HarnessProof.allCases.filter(required.contains)
+        profile.prompt = promptEfficiency
         profile.observed = HarnessProof.allCases.filter(observed.contains)
         let acceptance = HarnessProof.outcome(
             required: required, observed: observed, executed: success,

@@ -275,7 +275,8 @@ enum ConversationContextBuilder {
     static func composePrompt(
         currentPrompt: String,
         query: String,
-        turns: [ConversationTurn]
+        turns: [ConversationTurn],
+        compactReplay: Bool = false
     ) -> String {
         let selection = select(for: query, from: turns)
         if let fullHistory = selection.fullHistoryTurns {
@@ -307,13 +308,42 @@ enum ConversationContextBuilder {
             }.joined(separator: "\n"))
         }
         if !selection.recentTurns.isEmpty {
-            sections.append("Most recent turns:\n" + selection.recentTurns.map {
-                "User: \(clipMiddle($0.user, to: recentTurnLimit))\n" +
-                    "Assistant: \(clipMiddle($0.assistant, to: recentTurnLimit))"
-            }.joined(separator: "\n"))
+            var checkpoint = ReplayCheckpoint()
+            let recent = selection.recentTurns.enumerated().map { index, turn in
+                let answer = clipMiddle(turn.assistant, to: recentTurnLimit)
+                let body = compactReplay ? checkpoint.fold(answer, turn: index + 1) : answer
+                return "User: \(clipMiddle(turn.user, to: recentTurnLimit))\nAssistant: \(body)"
+            }
+            sections.append("Most recent turns:\n" + recent.joined(separator: "\n"))
         }
         sections.append("New message:\n\(currentPrompt)")
         return sections.joined(separator: "\n\n")
+    }
+
+    /// A checkpoint lives for exactly one rendered window. A pointer can only name an earlier
+    /// verbatim paragraph still present in this request, never an assumed provider-side cache.
+    private struct ReplayCheckpoint {
+        var sources: [Data: (turn: Int, paragraph: Int)] = [:]
+        mutating func fold(_ answer: String, turn: Int) -> String {
+            guard !answer.contains("```"), !answer.contains("~~~"), answer.utf8.count >= 384 else { return answer }
+            let paragraphs = answer.components(separatedBy: "\n\n")
+            var result: [String] = []
+            for (index, paragraph) in paragraphs.enumerated() {
+                guard paragraph.utf8.count >= 384, !paragraph.contains("[clipped]"),
+                      !paragraph.contains(compactedStaleOutputPrefix) else {
+                    result.append(paragraph)
+                    continue
+                }
+                let bytes = Data(paragraph.utf8)
+                if let source = sources[bytes], source.turn < turn {
+                    result.append("[Unchanged: recent assistant \(source.turn), paragraph \(source.paragraph) above.]")
+                } else {
+                    if sources.count < 48 { sources[bytes] = (turn, index + 1) }
+                    result.append(paragraph)
+                }
+            }
+            return result.joined(separator: "\n\n")
+        }
     }
 
     static func chatMessages(

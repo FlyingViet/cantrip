@@ -7,6 +7,7 @@ extension CantripCLI {
     Usage:
       cantrip telemetry summary [--days N] [--by model|tier|tab|hook] [--json]
       cantrip telemetry turns [--days N] [--json]
+      cantrip telemetry prompts [--days N] [--json]
     """
 
     static let evalUsage = """
@@ -28,7 +29,7 @@ extension CantripCLI {
             print(telemetryUsage)
             return 0
         }
-        guard first == "summary" || first == "turns" || first.hasPrefix("--") else {
+        guard ["summary", "turns", "prompts"].contains(first) || first.hasPrefix("--") else {
             throw Failure(message: "Unknown telemetry action \(first).\n\(telemetryUsage)", code: 2)
         }
         let rest = first.hasPrefix("--") ? arguments : Array(arguments.dropFirst())
@@ -71,11 +72,30 @@ extension CantripCLI {
                 for row in turns {
                     let metrics = row.measurements.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }
                     print("\(row.timestamp.ISO8601Format()) \(row.tabKind?.rawValue ?? "unknown") \(row.runKey ?? "legacy") \(row.acceptance?.label ?? "n/a") \(metrics.joined(separator: " "))")
+                    if let p = row.profile?.prompt {
+                        for plan in p.dispatches {
+                            print("  \(plan.backend)/\(plan.model)/\(plan.effort) \(plan.choice.job.rawValue) · \(plan.choice.style.rawValue): \(plan.choice.reason.label)")
+                        }
+                        if !p.calls.isEmpty { print("  \(p.calls.count) calls sampled, \(p.omittedCalls) omitted; --json for numeric call details") }
+                    }
                 }
             }
             return 0
         }
         let summary = HarnessTelemetryStore.shared.summary(days: days, groupBy: groupBy)
+        if first == "prompts" {
+            let groups = summary.promptComparisons ?? []
+            if json {
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                print(String(decoding: try encoder.encode(groups), as: UTF8.self))
+            } else {
+                print("Prompt efficiency · \(days)d · provider counts; n/a means insufficient coverage")
+                if groups.isEmpty { print("No profiled requests in this period.") }
+                for group in groups { print("\(group.id): \(group.detail)") }
+            }
+            return 0
+        }
         if json {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -278,6 +298,9 @@ extension CantripCLI {
 
         if let n = s.backendReportedCount, n > 0, let completed = s.backendCompletionCount {
             lines.append("  Backend completed: \(completed)/\(n) measured turns")
+        }
+        if let prompts = s.promptComparisons, !prompts.isEmpty {
+            lines.append("  Prompt comparisons: \(prompts.count) · cantrip telemetry prompts --days \(s.days)")
         }
         for (label, counts) in [("Turns", s.acceptanceCounts), ("Handoffs", s.handoffAcceptanceCounts)] {
             if let counts, !counts.isEmpty {

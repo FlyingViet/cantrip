@@ -17,8 +17,30 @@ final class MemoryStore {
     private var dirURL: URL { directory ?? URL(fileURLWithPath: AppSettings.shared.memoryPath) }
     var sessionsURL: URL { dirURL.appendingPathComponent("sessions") }
 
+    struct NoteLabel {
+        let name: String
+        let title: String
+        var stale = false
+
+        func label(includeTitle: Bool) -> String {
+            name + (includeTitle && !title.isEmpty ? " (\(title))" : "") + (stale ? " [stale?]" : "")
+        }
+    }
+
+    struct Prepared {
+        var text = ""
+        var labels: [NoteLabel] = []
+        var retrievedCharacters = 0
+    }
+
     static func contextBlock(query: String, path: String, isPrivate: Bool, isLocal: Bool,
                              searchIndex: Bool = false, previous: ConversationTurn? = nil) async -> String {
+        await preparedBlock(query: query, path: path, isPrivate: isPrivate, isLocal: isLocal,
+                            searchIndex: searchIndex, previous: previous).text
+    }
+
+    static func preparedBlock(query: String, path: String, isPrivate: Bool, isLocal: Bool,
+                              searchIndex: Bool = false, previous: ConversationTurn? = nil) async -> Prepared {
         await withCheckedContinuation { continuation in
             preparationQueue.async {
                 let store = MemoryStore(directory: URL(fileURLWithPath: path))
@@ -28,6 +50,7 @@ final class MemoryStore {
                     "\n\nRETRIEVED — memory snippets auto-matched to this query (verify before relying on them):\n\($0)"
                 } ?? ""
                 let result: String
+                let labels = isLocal ? [] : store.noteLabels(stable: false)
                 if isLocal {
                     result = "\n\n(Memory from previous sessions:\n\(store.coreMemoryBlock())\(retrieved))"
                 } else {
@@ -39,7 +62,7 @@ final class MemoryStore {
                     CORE — always loaded, maintain within caps:
                     \(store.coreMemoryBlock())
 
-                    NOTES — procedures that worked; read relevant ones BEFORE acting: \(store.indexLine())
+                    NOTES — procedures that worked; read relevant ones BEFORE acting: \(index(labels))
 
                     SESSIONS — past conversations logged in \(path)/sessions/ as daily markdown; grep them when I reference something from before.\(retrieved)
 
@@ -48,7 +71,7 @@ final class MemoryStore {
                         : "Maintain memory silently as you work: new environment facts/conventions → edit MEMORY.md; new facts or preferences about me → edit USER.md; both must stay under their caps, so consolidate rather than append. After a task that took trial-and-error, write/update a concise procedure note. Don't mention the vault unless asked."))
                     """
                 }
-                continuation.resume(returning: result)
+                continuation.resume(returning: Prepared(text: result, labels: labels, retrievedCharacters: retrieved.count))
             }
         }
     }
@@ -57,11 +80,16 @@ final class MemoryStore {
     /// without per-turn `RETRIEVED` snippets, so Home prompts keep their prefix 100% cache-stable
     /// while dynamic FTS5 retrieval goes strictly in the per-turn suffix.
     static func stableContextBlock(path: String, isPrivate: Bool, isLocal: Bool) async -> String {
+        await stableBlock(path: path, isPrivate: isPrivate, isLocal: isLocal).text
+    }
+
+    static func stableBlock(path: String, isPrivate: Bool, isLocal: Bool) async -> Prepared {
         await withCheckedContinuation { continuation in
             preparationQueue.async {
                 let store = MemoryStore(directory: URL(fileURLWithPath: path))
                 if !isPrivate { store.ensureVault() }
                 let result: String
+                let labels = isLocal ? [] : store.noteLabels(stable: true)
                 if isLocal {
                     result = "\n\n(Memory from previous sessions:\n\(store.coreMemoryBlock()))"
                 } else {
@@ -73,7 +101,7 @@ final class MemoryStore {
                     CORE — always loaded, maintain within caps:
                     \(store.coreMemoryBlock())
 
-                    NOTES — procedures that worked; read relevant ones BEFORE acting: \(store.stableIndexLine())
+                    NOTES — procedures that worked; read relevant ones BEFORE acting: \(index(labels))
 
                     SESSIONS — past conversations logged in \(path)/sessions/ as daily markdown; grep them when I reference something from before.
 
@@ -82,7 +110,7 @@ final class MemoryStore {
                         : "Maintain memory silently as you work: new environment facts/conventions → edit MEMORY.md; new facts or preferences about me → edit USER.md; both must stay under their caps, so consolidate rather than append. After a task that took trial-and-error, write/update a concise procedure note. Don't mention the vault unless asked."))
                     """
                 }
-                continuation.resume(returning: result)
+                continuation.resume(returning: Prepared(text: result, labels: labels))
             }
         }
     }
@@ -321,23 +349,22 @@ final class MemoryStore {
     /// Deterministic alphabetical one-line notes index for cache-stable prefixes (never reorders on
     /// per-turn retrieval usage so provider prompt caching and `HomeRepeatedData.memory` stay 100% stable).
     func stableIndexLine() -> String {
-        let files = noteFiles().sorted { $0.lastPathComponent < $1.lastPathComponent }
-        guard !files.isEmpty else { return "none yet" }
-        return files.prefix(50).map { url in
-            let name = url.lastPathComponent
-            let firstLine = readVerifiedVaultFile(url, maxBytes: 16_384)?
-                .split(separator: "\n", omittingEmptySubsequences: true).first
-                .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "# ")) } ?? nil
-            return (firstLine?.isEmpty == false) ? "\(name) (\(firstLine!))" : name
-        }.joined(separator: ", ")
+        Self.index(noteLabels(stable: true))
     }
 
     /// One-line index: recently-used notes first, stale ones flagged.
     func indexLine() -> String {
-        let usage = UserDefaults.standard.dictionary(forKey: Self.usageKey)
-            as? [String: [String: Any]] ?? [:]
+        Self.index(noteLabels(stable: false))
+    }
+
+    static func index(_ labels: [NoteLabel]) -> String {
+        labels.isEmpty ? "none yet" : labels.map { $0.label(includeTitle: true) }.joined(separator: ", ")
+    }
+
+    private func noteLabels(stable: Bool) -> [NoteLabel] {
+        let usage = stable ? [:] : (UserDefaults.standard.dictionary(forKey: Self.usageKey)
+            as? [String: [String: Any]] ?? [:])
         let files = noteFiles()
-        guard !files.isEmpty else { return "none yet" }
         let now = Date().timeIntervalSince1970
         let sorted = files.sorted { a, b in
             let la = (usage[a.lastPathComponent]?["last"] as? Double) ?? 0
@@ -350,13 +377,12 @@ final class MemoryStore {
             let firstLine = readVerifiedVaultFile(url, maxBytes: 16_384)?
                 .split(separator: "\n", omittingEmptySubsequences: true).first
                 .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "# ")) } ?? nil
-            var label = (firstLine?.isEmpty == false) ? "\(name) (\(firstLine!))" : name
+            if stable { return NoteLabel(name: name, title: firstLine ?? "") }
             let lastUsed = (usage[name]?["last"] as? Double) ?? 0
             let mtime = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate]
                 as? Date)?.timeIntervalSince1970 ?? 0
-            if now - max(lastUsed, mtime) > 30 * 86400 { label += " [stale?]" }
-            return label
-        }.joined(separator: ", ")
+            return NoteLabel(name: name, title: firstLine ?? "", stale: now - max(lastUsed, mtime) > 30 * 86400)
+        }
     }
 
     // MARK: - Retrieval (keyword-based, app-side)

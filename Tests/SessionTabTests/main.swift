@@ -222,6 +222,21 @@ struct SessionTabTests {
             try await testRunWatchdog()
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "prompt-efficiency" {
+            try await testPromptPreparation()
+            try await testPromptUsage()
+            try testHomeLocalProfile()
+            try testHomeRepeatedData()
+            try await testMemoryFollowUpQueries()
+            try await testClaudeBackendParity()
+            try await testCodexBackend()
+            try await testCopilotRuntimeRecovery()
+            try await testUsageLimitFallback()
+            try await testPrivacyGate()
+            try await testPrivacyContentRouting()
+            print("Prompt efficiency: preparation, usage, memory, backend continuity, fallback and privacy passed")
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "home-tokens" {
             try testHomeLocalProfile()
             try testHomeRepeatedData()

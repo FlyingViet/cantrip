@@ -108,6 +108,12 @@ Codex against Cantrip's gated Codex execution on 20 synthetic repositories.
 It is separate from `cantrip eval run` and the historical `--suite coding`
 manifest. Live trials require explicit subscription opt-in.
 
+**[Adaptive prompts](docs/prompt-efficiency.md)** are experimental and off by default.
+The Mac host's **Efficiency & Evals** panel can enable or undo them without
+changing the selected model. `cantrip telemetry prompts --days 7` compares
+measured cache reuse, latency and uncached input per verified outcome by
+backend, version, effort, task and profile.
+
 `cantrip telemetry turns --days 2 --json` prints local, pseudonymous turns and
 consults; `telemetry summary` and the Mac **Efficiency & Evals** panel show
 per-lane p50/p95 and sample counts. Legacy rows have no verification outcome.

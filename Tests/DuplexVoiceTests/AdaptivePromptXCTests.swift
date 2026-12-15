@@ -1,0 +1,246 @@
+import Foundation
+import SwiftUI
+import XCTest
+
+@testable import Cantrip
+
+final class AdaptivePromptXCTests: XCTestCase {
+    private let sonnet = AdaptivePrompt.Route(
+        backend: .claudeCode, model: "claude-sonnet-5-5", effort: "medium", tools: true)
+    private let luna = AdaptivePrompt.Route(backend: .codex, model: "gpt-6-luna", effort: "medium", tools: true)
+    private let copilot = AdaptivePrompt.Route(backend: .copilot, model: "gpt-6.3-astra", effort: "high", tools: true)
+
+    func testProfileIsBoundToRouteTaskAndObservedCache() {
+        let warm = AdaptivePrompt.Observation(route: copilot, reuse: 0.91, contextLimit: 64_000)
+        XCTAssertEqual(AdaptivePrompt.select(copilot, job: .project, enabled: true, previous: warm).style, .stable)
+        XCTAssertEqual(AdaptivePrompt.select(copilot, job: .project, enabled: true).style, .baseline)
+        let switched = AdaptivePrompt.Route(backend: .copilot, model: "gemini-4-neon", effort: "high", tools: true)
+        XCTAssertEqual(AdaptivePrompt.select(switched, job: .project, enabled: true, previous: warm).style, .baseline)
+        XCTAssertEqual(AdaptivePrompt.select(sonnet, job: .project, enabled: true, previous: warm).style, .concise)
+        XCTAssertFalse(AdaptivePrompt.select(sonnet, job: .project, enabled: true, previous: warm).stablePrefix)
+        XCTAssertEqual(AdaptivePrompt.select(luna, job: .project, enabled: true).style, .guided)
+        var other = sonnet
+        other.effort = "low"
+        XCTAssertEqual(AdaptivePrompt.select(other, job: .project, enabled: true).style, .baseline)
+        other = sonnet
+        other.tools = false
+        XCTAssertEqual(AdaptivePrompt.select(other, job: .project, enabled: true).style, .baseline)
+        other = sonnet
+        other.restricted = true
+        XCTAssertEqual(AdaptivePrompt.select(other, job: .project, enabled: true).style, .baseline)
+        for name in ["default", "claude-sonnet-5-5-custom", "claude-sonnet-5-6"] {
+            let route = AdaptivePrompt.Route(
+                backend: .claudeCode, model: name, effort: "medium", window: 1_000_000, tools: true)
+            XCTAssertEqual(AdaptivePrompt.select(route, job: .project, enabled: true).style, .baseline)
+        }
+        for job in [AdaptivePrompt.Job.structured, .attachment, .command, .recall] {
+            XCTAssertEqual(AdaptivePrompt.select(sonnet, job: job, enabled: true).style, .baseline)
+        }
+    }
+
+    @MainActor
+    func testDispatchPreservesManualSelectionVerbatimScopeAndRollback() throws {
+        let defaults = CantripPaths.defaults
+        let previous = defaults.object(forKey: AdaptivePrompt.preference)
+        defer { defaults.set(previous, forKey: AdaptivePrompt.preference) }
+        let tab = ChatSession()
+        let before = tab.modelSelection
+        let text = try CantripHomeHandoffBrief(
+            goal: "Fix the report generator",
+            context: ["src/Report.swift", "src/Report.swift", "ID 8841"], constraints: ["No external calls"],
+            doneWhen: "A matched regression passes", dependsOn: "case-91"
+        ).composed(origin: .home(request: "Do not publish"))
+        let request = BackendRequest(prompt: text, userMessage: text, previousTurns: [])
+        for enabled in [false, true, false] {
+            defaults.set(enabled, forKey: AdaptivePrompt.preference)
+            let output = tab.preparedDispatch(request, route: sonnet, materials: .init())
+            XCTAssertEqual(output.userMessage, text)
+            XCTAssertEqual(tab.modelSelection, before)
+            if enabled {
+                XCTAssertTrue(defaults.bool(forKey: AdaptivePrompt.preference))
+                XCTAssertEqual(AdaptivePrompt.Job.classify(request, project: true, automated: false), .handoff)
+                XCTAssertLessThan(output.prompt.count, text.count, text)
+                XCTAssertEqual(CantripHomeDoneWhen.criteria(in: output.prompt), "A matched regression passes")
+                for item in [
+                    "ID 8841", "src/Report.swift", "Depends on: case-91", "No external calls", "> Do not publish",
+                ] {
+                    XCTAssertTrue(output.prompt.contains(item), item)
+                }
+            } else {
+                XCTAssertEqual(output.prompt, text)
+            }
+        }
+    }
+
+    func testReplayDoesNotRestoreCompactedDataWhenSwitchingProviders() {
+        let old = ConversationTurn(
+            user: "Review queue migration",
+            assistant:
+                String(repeating: "old output\n", count: 500) + "Decision: private/unshared/queue.log")
+        let recent = ConversationTurn(user: "Verify", assistant: "Approved for local testing only.")
+        let turns = [old, recent, recent, recent]
+        for compact in [false, true] {
+            let rendered = ConversationContextBuilder.composePrompt(
+                currentPrompt: "Check queue migration",
+                query: "Review queue migration", turns: turns, compactReplay: compact)
+            XCTAssertFalse(rendered.contains("private/unshared"))
+            XCTAssertTrue(rendered.contains("read full transcript"))
+        }
+    }
+
+    @MainActor
+    func testWarmHomeReusesOnlyTheDeliveredCatalogAndRefreshesOnRollback() throws {
+        let defaults = CantripPaths.defaults
+        let previous = defaults.object(forKey: AdaptivePrompt.preference)
+        defer { defaults.set(previous, forKey: AdaptivePrompt.preference) }
+        let home = ChatSession(id: ChatSession.cantripHomeID)
+        let label = MemoryStore.NoteLabel(name: "archive.md", title: "Annual archiving conventions")
+        let stable =
+            "\n\n(Persistent memory — three layers, all in notes:\n\n" + String(repeating: "CORE ", count: 100)
+            + "\n\nNOTES — procedures that worked; read relevant ones BEFORE acting: \(MemoryStore.index([label]))"
+            + "\n\nSESSIONS — in notes/sessions\n\nMaintain memory silently.)"
+        let materials = AdaptivePrompt.Materials(memory: .init(text: stable, labels: [label]))
+        home.promptObservation = .init(route: copilot, reuse: 0.93)
+        home.homeRepeated.observe(session: "fixture")
+        func send(_ text: String) -> String {
+            let input = BackendRequest(
+                prompt: text + "\n\n" + HomeRepeatedData.dataMarker + ")" + stable,
+                userMessage: text, previousTurns: [])
+            return home.preparedDispatch(input, route: copilot, materials: materials, repeatSections: []).prompt
+        }
+        defaults.set(true, forKey: AdaptivePrompt.preference)
+        let cold = send("List current reminders")
+        XCTAssertTrue(cold.contains("archive.md"))
+        XCTAssertFalse(cold.contains(label.title))
+        XCTAssertTrue(send("Show reminders due tomorrow").contains("re-read MEMORY.md"))
+        home.homeRepeated.observe(contextTokens: 8000)
+        home.homeRepeated.observe(contextTokens: 1500)
+        XCTAssertTrue(send("Check active reminders").contains("archive.md"))
+        defaults.set(false, forKey: AdaptivePrompt.preference)
+        XCTAssertTrue(send("List active reminders").contains(label.title))
+    }
+
+    func testCallLedgerNeverDividesOrDoublesTotals() throws {
+        let p = HarnessTurnProfiler(prompt: "unreported-private-text")
+        let request = BackendRequest(prompt: "secret-file-name", userMessage: "secret-file-name", previousTurns: [])
+        let choice = AdaptivePrompt.select(sonnet, job: .project, enabled: true)
+        let built = AdaptivePrompt.build(request, materials: .init(), choice: choice)
+        p.promptEfficiency.record(
+            built, route: sonnet, choice: choice, specialistCharacters: 0, userCharacters: 16, store: .shared)
+        p.dispatch()
+        p.context(.init(tokens: 1000, systemTokens: 40, toolTokens: 70, conversationTokens: 890))
+        p.usage(
+            .init(
+                backend: "copilot", costUSD: 0, inputTokens: 13, outputTokens: 2,
+                cachedInputTokens: 0, reportsCached: true, subagent: true))
+        p.usage(
+            .init(
+                backend: "copilot", costUSD: 0, inputTokens: 1000, outputTokens: 20,
+                cachedInputTokens: 900, reportsCached: true))
+        let calls = p.promptEfficiency.calls
+        XCTAssertEqual(calls.count, 2)
+        XCTAssertNil(calls[0].schemas)
+        XCTAssertEqual(calls[1].schemas, 70)
+        XCTAssertEqual(calls[1].uncachedInput, 100)
+        XCTAssertEqual(calls[0].uncachedInput, 13)
+        XCTAssertEqual(p.input, 1013)
+        XCTAssertEqual(p.cached, 900)
+        let claude = HarnessTurnProfiler(prompt: "hidden")
+        claude.context(
+            ClaudeCodeBackend.callContext(
+                [
+                    "input_tokens": 50, "cache_read_input_tokens": 100,
+                    "cache_creation_input_tokens": 25,
+                ], subagent: false))
+        claude.usage(
+            .init(
+                backend: "Claude Code", costUSD: 0, inputTokens: 300, outputTokens: 40,
+                cachedInputTokens: 120, modelCalls: 2, reportsCached: true))
+        XCTAssertEqual(claude.input, 300)
+        XCTAssertEqual(claude.promptEfficiency.calls.count, 1)
+        XCTAssertEqual(claude.promptEfficiency.calls.first?.uncachedInput, 75)
+        XCTAssertNil(claude.promptEfficiency.calls.first?.output)
+        for _ in 0..<90 { p.context(.init(invocation: .init(input: 80))) }
+        XCTAssertEqual(p.promptEfficiency.calls.count, 64)
+        XCTAssertEqual(p.promptEfficiency.omittedCalls, 28)
+        let data = try JSONEncoder().encode(p.finish(success: true).0)
+        let serialized = String(decoding: data, as: UTF8.self)
+        XCTAssertFalse(serialized.contains("secret-file-name"))
+        XCTAssertFalse(serialized.contains("unreported-private-text"))
+        XCTAssertEqual(try JSONDecoder().decode(HarnessTurnProfile.self, from: data).prompt?.calls.count, 64)
+    }
+
+    func testUncachedPerVerifiedCountsFailuresAndRejectsIncompleteData() throws {
+        func row(_ input: Int, _ cached: Int?, _ acceptance: HarnessAcceptance) -> HarnessTelemetryRecord {
+            var prompt = PromptEfficiency()
+            let request = BackendRequest(prompt: "test", userMessage: "test", previousTurns: [])
+            let choice = AdaptivePrompt.select(luna, job: .project, enabled: true)
+            prompt.record(
+                AdaptivePrompt.build(request, materials: .init(), choice: choice),
+                route: luna, choice: choice, specialistCharacters: nil, userCharacters: 4, store: .shared)
+            return HarnessTelemetryRecord(
+                schemaVersion: 2, kind: .turn, timestamp: Date(), inputTokens: input,
+                cachedTokens: cached, profile: .init(firstTokenMS: 200, prompt: prompt),
+                acceptance: acceptance)
+        }
+        let measured = [row(1000, 700, .verified), row(500, 0, .unverified), row(100, 50, .notRequired)]
+        let group = try XCTUnwrap(PromptComparison.aggregate(measured).first)
+        XCTAssertEqual(group.uncachedPerVerified, 800)
+        XCTAssertEqual(group.cacheReuse ?? -1, 750.0 / 1600, accuracy: 0.0001)
+        let partial = try XCTUnwrap(PromptComparison.aggregate(measured + [row(150, nil, .unverified)]).first)
+        XCTAssertNil(partial.uncachedPerVerified)
+        XCTAssertEqual(partial.cacheReuse, group.cacheReuse)
+        XCTAssertNil(row(12, 15, .verified).uncachedInput)
+        var mixed = measured[0]
+        mixed.fallbackCount = 1
+        XCTAssertTrue(PromptComparison.aggregate([mixed]).isEmpty)
+    }
+
+    func testReadPointersExpireWhenResultChangesAndNeverCrossRequests() throws {
+        let body = String(repeating: "return 4\n", count: 150)
+        let changed = body.replacingOccurrences(of: "4", with: "5")
+        func history(_ results: [String]) -> [[String: Any]] {
+            results.enumerated().flatMap { i, content -> [[String: Any]] in
+                let call =
+                    ["id": "read-\(i)", "function": ["name": "read_file", "arguments": "same-path"]] as [String: Any]
+                return [
+                    ["role": "assistant", "tool_calls": [call]],
+                    ["role": "tool", "tool_call_id": "read-\(i)", "content": content],
+                ]
+            }
+        }
+        var messages = history([body, body, changed, body])
+        XCTAssertGreaterThan(ToolOutputPruner.foldRepeatedReads(&messages), 0)
+        XCTAssertEqual(messages[1]["content"] as? String, body)
+        XCTAssertTrue((messages[3]["content"] as? String)?.contains("read-0") == true)
+        XCTAssertEqual(messages[5]["content"] as? String, changed)
+        XCTAssertEqual(messages[7]["content"] as? String, body)
+        var next = history([body])
+        XCTAssertEqual(ToolOutputPruner.foldRepeatedReads(&next), 0)
+        let p = HarnessTurnProfiler(prompt: "review")
+        p.dispatch()
+        for (i, content) in [body, changed, changed].enumerated() {
+            p.activity(
+                ToolActivity(
+                    id: String(i), title: "Read", toolName: "view", state: .succeeded,
+                    input: "same-path", output: content, fileChanges: []))
+        }
+        XCTAssertEqual(p.finish(success: true).0.repeatedReads, 1)
+    }
+
+    func testLocalReserveAndNamedTaskSurvivePressure() {
+        let route = AdaptivePrompt.Route(
+            backend: .localModel, model: "local-test", window: 8192,
+            restricted: true, boundedLocal: true)
+        let choice = AdaptivePrompt.select(route, job: .question, enabled: true)
+        XCTAssertEqual(choice.budget, 4096)
+        let lines = (0..<110).map { "- \($0): " + String(repeating: "inventory ", count: 16) }
+        let inputs = HomeLocalProfile.Inputs(
+            request: "Locate cobalt archives reminder",
+            taskIndex: lines + ["- pin-42: cobalt archives reminder"])
+        let focused = HomeLocalProfile.build(inputs, budget: 4096, prioritizeMatches: true)
+        XCTAssertLessThanOrEqual(focused.estimatedTokens, 4096)
+        XCTAssertTrue(focused.message.contains("pin-42"))
+        XCTAssertTrue(focused.system.contains("no tools"))
+    }
+}

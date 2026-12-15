@@ -332,6 +332,11 @@ extension ChatSession {
             String(prepared[..<$0.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
         } ?? ""
         let window = (try? privateLocalConfiguration().contextWindow) ?? PrivateLocalConfiguration().contextWindow
+        let localChoice = AdaptivePrompt.select(
+            .init(backend: .localModel, model: privateLocalModel.configuration.model, window: window,
+                  restricted: true, boundedLocal: !isPrivate && !isLocalPrivate),
+            job: .classify(request, project: false, automated: false),
+            enabled: CantripPaths.defaults.bool(forKey: AdaptivePrompt.preference))
         let profile = HomeLocalProfile.build(HomeLocalProfile.Inputs(
             request: gate.request, notes: String(notes.prefix(1_500)),
             taskIndex: store.tasks.prefix(30).map(CantripHomeTaskContext.indexLine),
@@ -342,7 +347,7 @@ extension ChatSession {
             memoryCore: HomeLocalProfile.memoryCore(in: prepared),
             retrieved: PrivacyRules.split(message: prepared).retrieved,
             turns: request.previousTurns
-        ), budget: HomeLocalProfile.budget(window: window))
+        ), budget: HomeLocalProfile.budget(window: window), prioritizeMatches: localChoice.style == .local)
         privateLocalModel.configuration.systemPrompt = profile.system
         Log.write("privacy: local Home message ~\(profile.estimatedTokens) tokens (\(profile.breakdown))"
                   + (profile.trimmed.isEmpty ? "" : ", shortened: \(profile.trimmed.joined(separator: ", "))"))
@@ -511,14 +516,16 @@ extension ChatSession {
                 return
             }
             var block = ""
+            var memory = MemoryStore.Prepared()
             var parts = (stable: "", retrieved: "")
             var ftsResult: HomeFTS5Retrieval.Result?
             if usesHomeFTS5 {
-                let stableMemory = memoryEnabled
-                    ? await MemoryStore.stableContextBlock(
+                memory = memoryEnabled
+                    ? await MemoryStore.stableBlock(
                         path: path, isPrivate: privacy, isLocal: backendKind == .localModel && taskHead == nil
                     )
-                    : ""
+                    : MemoryStore.Prepared()
+                let stableMemory = memory.text
                 let retrieved = await Task.detached(priority: .userInitiated) {
                     HomeFTS5Retrieval.retrieve(
                         query: query,
@@ -543,10 +550,11 @@ extension ChatSession {
                 parts = await MemoryStore.contextParts(query: query, path: path, searchIndex: searchIndex,
                                                        previous: previous)
             } else if memoryEnabled {
-                block = await MemoryStore.contextBlock(
+                memory = await MemoryStore.preparedBlock(
                     query: query, path: path, isPrivate: privacy, isLocal: backendKind == .localModel,
                     searchIndex: searchIndex, previous: previous
                 )
+                block = memory.text
             }
             guard !Task.isCancelled, self.streamGeneration == generation,
                   self.isStreaming else { return }
@@ -558,6 +566,13 @@ extension ChatSession {
                 self.cancel(keepQueue: true)
                 self.deliveryStatus = "Preparation cancelled because session settings changed. Send again to use the new settings."
                 return
+            }
+            if backendKind != nil, !self.isPrivate, !self.isLocalPrivate {
+                if let ftsResult {
+                    memory.retrievedCharacters = ftsResult.formattedSuffix.count
+                    self.promptMaterials.retrievedSources = Set(ftsResult.snippets.filter { $0.scope == .memory }.map(\.sourceID))
+                }
+                self.promptMaterials.memory = memory
             }
             if let ftsResult {
                 self.updatePromptUsage { usage, _ in
@@ -590,6 +605,7 @@ extension ChatSession {
                                 includesHomeInstructions: Bool = true,
                                 compactHome: Bool = false) -> String {
         if isLocalPrivate { return prompt }
+        promptMaterials = AdaptivePrompt.Materials()
         var backendPrompt = prompt
         if includesHomeInstructions, isSpecialistAgent {
             let compiled = SpecialistAgentStore.shared.compiledPolicy(for: specialistAgentID!)
@@ -606,6 +622,7 @@ extension ChatSession {
         } else if includesHomeInstructions, isCodingProjectTab {
             let specialists = CantripHomeDelegations.shared.codingProjectSpecialistsContext()
             if !specialists.isEmpty {
+                promptMaterials.specialistCharacters = specialists.count
                 backendPrompt += "\n\n" + specialists
             }
         }

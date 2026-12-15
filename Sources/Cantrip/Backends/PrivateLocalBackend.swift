@@ -122,6 +122,11 @@ final class PrivateLocalClient: NSObject, URLSessionTaskDelegate {
         messages += (input.replay ?? ConversationContextBuilder.chatMessages(for: input.userMessage, turns: input.previousTurns))
             .map { ["role": $0.role, "content": $0.content] }
         messages.append(["role": "user", "content": input.prompt])
+        if let replay = input.replay {
+            onEvent(.context(BackendContextUsage(limit: configuration.contextWindow,
+                                                replayCharacters: replay.reduce(0) { $0 + $1.content.count },
+                                                schemaBytes: 0, toolResultBytes: 0)))
+        }
         var body: [String: Any] = ["model": configuration.model, "messages": messages, "stream": true]
         // The context window has no portable OpenAI field; those servers set it themselves.
         if api == .ollama { body["options"] = ["num_ctx": configuration.contextWindow] }

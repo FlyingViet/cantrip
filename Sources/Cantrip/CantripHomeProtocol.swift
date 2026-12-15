@@ -600,6 +600,12 @@ struct CantripHomeHandoffBrief: Equatable {
     var dependsOn: String?
 
     static let homeHeader = "(Handed off by Cantrip Home."
+    static func homeIntroduction(agent: Bool) -> String {
+        homeHeader + " This \(agent ? "agent" : "tab") can't see the Home conversation, so this "
+            + "message carries everything needed.)"
+    }
+    static let homeClosing = "When you finish, end your final reply with the outcome in one or two sentences; "
+        + "Cantrip Home reads it to report back."
     static let familiarHeader = "(Handed off by Familiar."
     static let backgroundHeader = "(Handed off by a Cantrip Home background run"
     static let dependsOnLabel = "Depends on: "
@@ -647,10 +653,7 @@ struct CantripHomeHandoffBrief: Equatable {
         var sections: [String] = []
         switch origin {
         case .home:
-            sections.append(
-                Self.homeHeader + " This \(isSpecialistAgent ? "agent" : "tab") can't see the Home conversation, so this "
-                    + "message carries everything needed.)"
-            )
+            sections.append(Self.homeIntroduction(agent: isSpecialistAgent))
         case .familiar:
             sections.append(
                 Self.familiarHeader + " This agent can't see the Main Feed conversation, so this "
@@ -684,8 +687,7 @@ struct CantripHomeHandoffBrief: Equatable {
         }
         let closing = isSpecialistAgent
             ? SpecialistAgentReportBack.closingInstruction(originName: originName)
-            : "When you finish, end your final reply with the outcome in one or two sentences; "
-                + "Cantrip Home reads it to report back."
+            : Self.homeClosing
         var body = sections.joined(separator: "\n\n")
         let verbatimRequest: (request: String, sourceLabel: String)? = switch origin {
         case .home(let request):

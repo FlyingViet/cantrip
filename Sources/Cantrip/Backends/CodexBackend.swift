@@ -141,7 +141,7 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
 
     /// What the system message carries: reply visibility, images, simulators, Home's protocol and
     /// the rules Cantrip keeps for `workdir`.
-    func developerInstructions(workdir: String) -> String {
+    func developerInstructions(workdir: String, reportRules: Bool = false) -> String {
         if let systemPromptOverride, !systemPromptOverride.isEmpty { return systemPromptOverride }
         var parts = [RemoteGeneratedImages.agentGuidance(sessionFilesFolder: false), ReplyVisibility.guidance,
                      CardComposer.richCardGuidance(command: TabInsight.command)]
@@ -154,7 +154,10 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
         }
         if let homeProtocol { parts.append(homeProtocol) }
         if !SpecialistAgentRuntimeRegistry.isSpecialistAgentSession(tabID),
-           let rules = FolderInstructions().guidance(for: workdir) { parts.append(rules) }
+           let rules = FolderInstructions().guidance(for: workdir) {
+            parts.append(rules)
+            if reportRules { emit(.context(BackendContextUsage(projectRuleCharacters: rules.count))) }
+        }
         return parts.joined(separator: "\n\n")
     }
 
@@ -251,7 +254,10 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
         do {
             let server = try await ensureServer(workdir: workdir)
             let thread = try await ensureThread(server, workdir: workdir)
-            var input: [[String: Any]] = [["type": "text", "text": Self.textWithoutImages(promptWithMissedTurns(request))]]
+            let composed = promptWithMissedTurns(request)
+            emit(.context(BackendContextUsage(messageCharacters: composed.count,
+                                              replayCharacters: max(0, composed.count - request.prompt.count))))
+            var input: [[String: Any]] = [["type": "text", "text": Self.textWithoutImages(composed)]]
             for path in Self.imagePaths(in: request.prompt) { input.append(["type": "localImage", "path": path]) }
             var params: [String: Any] = ["threadId": thread, "input": input]
             if !model.isEmpty { params["model"] = model }
@@ -268,7 +274,7 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
     private func ensureThread(_ server: CodexAppServer, workdir: String) async throws -> String {
         let policy = Self.threadPolicy(access, sandboxActive: activeSandboxMode.isActive)
         var params: [String: Any] = ["cwd": workdir, "sandbox": policy.sandbox, "approvalPolicy": policy.approval,
-                                     "developerInstructions": developerInstructions(workdir: workdir)]
+                                     "developerInstructions": developerInstructions(workdir: workdir, reportRules: true)]
         if isolatedCodingPilot {
             guard CantripPaths.isXCTestHost, !persistsSession, makeServer != nil, !readOnly else {
                 throw CodexAppServer.Failure(message: "A coding pilot requires an isolated test process.")
@@ -329,7 +335,7 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
         guard !missed.isEmpty else { return request.prompt }
         Log.write("codex: carrying \(missed.count) earlier turn(s) into the thread")
         return ConversationContextBuilder.composePrompt(currentPrompt: request.prompt, query: request.userMessage,
-                                                        turns: Array(missed))
+                                                        turns: Array(missed), compactReplay: request.compactReplay)
     }
 
     private func ensureServer(workdir: String) async throws -> CodexAppServer {
@@ -500,9 +506,10 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
                 turnUsage.hasCache = turnUsage.hasCache && last["cachedInputTokens"] is NSNumber
                 turnUsage.hasOutput = turnUsage.hasOutput && last["outputTokens"] is NSNumber
             }
-            if let window = (usage["modelContextWindow"] as? NSNumber)?.intValue {
-                emit(.context(BackendContextUsage(tokens: int("inputTokens") + int("outputTokens"), limit: window)))
-            }
+            let call = BackendCallUsage(input: last["inputTokens"] as? Int, cached: last["cachedInputTokens"] as? Int,
+                                        output: last["outputTokens"] as? Int)
+            emit(.context(BackendContextUsage(tokens: call.input.map { $0 + (call.output ?? 0) },
+                                              limit: usage["modelContextWindow"] as? Int, invocation: call)))
         case "account/rateLimits/updated":
             if let limits = params["rateLimits"] as? [String: Any] {
                 lock.withLock { lastLimit = limits }

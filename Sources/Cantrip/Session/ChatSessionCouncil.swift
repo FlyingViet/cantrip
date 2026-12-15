@@ -922,6 +922,7 @@ extension ChatSession {
             recordUsage(usage)
             updatePromptUsage { promptUsage, _ in promptUsage.apply(usage) }
         case .context(let context):
+            turnProfiler?.context(context)
             updatePromptUsage { $0.apply(context, typedCharacters: $1) }
             if isAttendedHomeOrFamiliar, let tokens = context.tokens { homeRepeated.observe(contextTokens: tokens) }
         case .approval(let approval):

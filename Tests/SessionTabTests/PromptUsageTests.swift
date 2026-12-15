@@ -60,11 +60,11 @@ extension SessionTabTests {
         backend.sink?(.context(BackendContextUsage(tokens: 38_210, limit: 200_000, systemTokens: 12_000,
                                                    toolTokens: 11_118, conversationTokens: 15_092)))
         backend.sink?(.usage(BackendUsage(backend: "copilot", costUSD: 0, inputTokens: 38_000, outputTokens: 900,
-                                          cachedInputTokens: 30_000)))
+                                          cachedInputTokens: 30_000, reportsCached: true)))
         backend.sink?(.context(BackendContextUsage(tokens: 41_500, limit: 200_000, systemTokens: 12_000,
                                                    toolTokens: 11_118, conversationTokens: 18_382)))
         backend.sink?(.usage(BackendUsage(backend: "copilot", costUSD: 0, inputTokens: 41_400, outputTokens: 300,
-                                          cachedInputTokens: 38_000)))
+                                          cachedInputTokens: 38_000, reportsCached: true)))
         // A message sent into the running turn doesn't replace the prompt's size.
         backend.sink?(.context(BackendContextUsage(messageCharacters: 40)))
         try await waitForJournalTest { chat.messages.first?.promptUsage?.modelCalls == 2 }
@@ -81,6 +81,15 @@ extension SessionTabTests {
                      "only the prompt carries usage")
         backend.sink?(.done)
         try await waitForJournalTest { !chat.isStreaming }
+
+        let telemetry = HarnessTelemetryStore.shared
+        let key = telemetry.anonymizedID(chat.id.uuidString, prefix: "tab")
+        let turn = try requireUsage(telemetry.loadRecords(since: .distantPast).last { $0.kind == .turn && $0.tabKey == key })
+        precondition(turn.uncachedInput == 11_400)
+        precondition(turn.profile?.prompt?.calls.map(\.uncachedInput) == [8000, 3400])
+        precondition(turn.profile?.prompt?.calls.map(\.schemas) == [11_118, 11_118])
+        precondition(turn.profile?.prompt?.latest?.estimatedUser == 6)
+        precondition(turn.profile?.prompt?.latest?.choice.style == .baseline)
 
         let restored = ChatSession(id: chat.id, copilotBackend: PromptUsageBackendFixture())
         precondition(restored.messages.first { $0.role == .user }?.promptUsage == usage,

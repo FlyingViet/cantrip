@@ -542,11 +542,10 @@ enum CopilotSessionBridge {
           // A resumed or reused session already holds the conversation: it gets only the turns
           // it missed (carryPrompt). A new one needs the recap.
           hasSentTurn = true;
-          const messageID = await session.send({
-            prompt: fresh && !resumed ? (command.initialPrompt ?? command.prompt) : (command.carryPrompt ?? command.prompt),
-            mode: 'enqueue'
-          });
-          emit({ kind: 'started', runID, messageID, sessionID: session.sessionId, resumed, runtimePID });
+          const prompt = fresh && !resumed ? (command.initialPrompt ?? command.prompt) : (command.carryPrompt ?? command.prompt);
+          const messageID = await session.send({ prompt, mode: 'enqueue' });
+          const replayCharacters = Math.max(0, prompt.length - command.prompt.length);
+          emit({ kind: 'started', runID, messageID, sessionID: session.sessionId, resumed, runtimePID, replayCharacters });
         } finally {
           sending--;
           finishIfIdle();

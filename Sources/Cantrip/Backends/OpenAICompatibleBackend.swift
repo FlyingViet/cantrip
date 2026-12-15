@@ -21,6 +21,8 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
     var contextBudgetTokens: Int?
     /// Earlier-turn messages at the start of `history` (the budget may drop them).
     private var replayedMessages = 0
+    private var foldReads = false
+    private var usageReported = false
     /// Read-only instance (council advisors): no tool loop, regardless
     /// of global autonomy.
     var readOnly = false
@@ -74,14 +76,15 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
         cancel()
         self.onEvent = onEvent
         self.currentWorkdir = workdir
+        foldReads = request.compactReplay
         iterations = 0
         shadowReplyText = ""
         guardrailLock.withLock { approvedScopes = [] }
         if !preservesHistoryAcrossTurns || history.isEmpty {
-            history = ConversationContextBuilder.chatMessages(
+            history = (request.replay ?? ConversationContextBuilder.chatMessages(
                 for: request.userMessage,
                 turns: request.previousTurns
-            ).map {
+            )).map {
                 ["role": $0.role, "content": $0.content]
             }
             replayedMessages = history.count
@@ -140,6 +143,7 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
     }
 
     private func startRequest() {
+        usageReported = false
         assistantAccumulator = ""
         sseBuffer = ""
         finishReason = nil
@@ -210,6 +214,13 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
             }
         }
         messages += history
+        if foldReads { _ = ToolOutputPruner.foldRepeatedReads(&messages) }
+        let resultBytes = messages.filter { $0["role"] as? String == "tool" }
+            .reduce(0) { $0 + (($1["content"] as? String)?.utf8.count ?? 0) }
+        let schemaBytes = try? JSONSerialization.data(withJSONObject: tools).count
+        onEvent?(.context(BackendContextUsage(
+            replayCharacters: history.dropLast().reduce(0) { $0 + (($1["content"] as? String)?.count ?? 0) },
+            schemaBytes: tools.isEmpty ? 0 : schemaBytes, toolResultBytes: resultBytes)))
 
         var body: [String: Any] = [
             "model": modelOverride ?? settings.localModel,
@@ -272,8 +283,18 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
         if payload == "[DONE]" { return }
         guard let data = payload.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
-        if let usage = obj["usage"] as? [String: Any], let shadow {
-            shadow.run.noteUsage(prompt: usage["prompt_tokens"] as? Int ?? 0, completion: usage["completion_tokens"] as? Int ?? 0)
+        if let usage = obj["usage"] as? [String: Any], !usageReported {
+            let input = usage["prompt_tokens"] as? Int
+            let output = usage["completion_tokens"] as? Int
+            let cached = (usage["prompt_tokens_details"] as? [String: Any])?["cached_tokens"] as? Int
+            if input != nil || output != nil {
+                usageReported = true
+                shadow?.run.noteUsage(prompt: input ?? 0, completion: output ?? 0)
+                onEvent?(.usage(BackendUsage(backend: BackendKind.localModel.rawValue, costUSD: 0,
+                                             inputTokens: input ?? 0, outputTokens: output ?? 0,
+                                             cachedInputTokens: cached ?? 0, reportsInput: input != nil,
+                                             reportsOutput: output != nil, reportsCached: cached != nil)))
+            }
         }
         guard let choices = obj["choices"] as? [[String: Any]], let first = choices.first else { return }
         if let reason = first["finish_reason"] as? String { finishReason = reason }

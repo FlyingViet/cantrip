@@ -26,6 +26,14 @@ struct CopilotJSONStreamParser {
     private let canCancelSubagents: Bool
     /// The runtime reports the root context window (`session.usage_info`).
     private var contextReported = false
+    private var callStarted: Date?
+    private var callFirstTokenMS: Int?
+
+    private mutating func observedToken() {
+        if callFirstTokenMS == nil, let callStarted {
+            callFirstTokenMS = max(0, Int(Date().timeIntervalSince(callStarted) * 1000))
+        }
+    }
     /// Root commands whose call returned while they kept running in a background shell; their
     /// output still streams, so their step counters keep updating.
     private var backgroundCommands: [String: ToolActivity] = [:]
@@ -152,6 +160,7 @@ struct CopilotJSONStreamParser {
             answer += delta
             lastMessageID = messageID
             streamedMessageIDs.insert(messageID)
+            if !delta.isEmpty { observedToken() }
             return [.textDelta(delta)]
 
         case "assistant.reasoning_delta", "assistant.reasoning":
@@ -199,6 +208,7 @@ struct CopilotJSONStreamParser {
                 reasoningBreakPending = false
             }
             reasoningEmitted = true
+            if !text.isEmpty { observedToken() }
             events.append(.thinkingDelta(text))
             return events
 
@@ -265,8 +275,11 @@ struct CopilotJSONStreamParser {
                 cachedInputTokens: eventData?["cacheReadTokens"] as? Int ?? 0,
                 reportsInput: eventData?["inputTokens"] is Int,
                 reportsOutput: eventData?["outputTokens"] is Int,
-                reportsCached: eventData?["cacheReadTokens"] is Int
+                reportsCached: eventData?["cacheReadTokens"] is Int,
+                subagent: object["agentId"] is String,
+                firstTokenMS: object["agentId"] == nil ? callFirstTokenMS : nil
             ))]
+            if object["agentId"] == nil { callStarted = nil; callFirstTokenMS = nil }
             if let agentID = object["agentId"] as? String {
                 events += updateSubagent(agentID: agentID) { $0.tokens += input + output }
             } else if !contextReported {
@@ -298,7 +311,11 @@ struct CopilotJSONStreamParser {
 
         case "assistant.turn_start":
             // A waiting multi-turn agent picked up a new message.
-            guard let agentID = object["agentId"] as? String else { return [] }
+            guard let agentID = object["agentId"] as? String else {
+                callStarted = Date()
+                callFirstTokenMS = nil
+                return []
+            }
             return updateSubagent(agentID: agentID) { if $0.status == .idle { $0.status = .running } }
 
         case "session.idle":

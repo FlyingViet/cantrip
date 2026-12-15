@@ -453,6 +453,24 @@ struct BackendUsage {
     var reportsInput = true
     var reportsOutput = true
     var reportsCached = false
+    var subagent = false
+    var firstTokenMS: Int?
+}
+
+/// Provider counters for one invocation, never inferred by dividing a multi-call total.
+struct BackendCallUsage: Codable, Equatable, Sendable {
+    var input: Int?
+    var cached: Int?
+    var output: Int?
+    var subagent: Bool?
+    var system: Int?
+    var schemas: Int?
+    var conversation: Int?
+    var firstTokenMS: Int?
+    var uncachedInput: Int?
+    var estimatedResultTokens: Int?
+    var estimatedSchemaTokens: Int?
+    var dispatchIndex: Int?
 }
 
 /// What the model had in its context window for the prompt being answered.
@@ -466,6 +484,11 @@ struct BackendContextUsage: Equatable {
     var conversationTokens: Int?
     /// Characters of the message actually sent for this prompt, including context Cantrip added.
     var messageCharacters: Int?
+    var projectRuleCharacters: Int?
+    var replayCharacters: Int?
+    var schemaBytes: Int?
+    var toolResultBytes: Int?
+    var invocation: BackendCallUsage?
 }
 
 struct BackendApproval {
@@ -607,6 +630,7 @@ struct BackendRequest {
     let previousTurns: [ConversationTurn]
     /// The earlier-turn messages already chosen for a stateless backend; nil lets it choose.
     var replay: [ConversationContextMessage]? = nil
+    var compactReplay = false
 }
 
 enum MidTurnDelivery {

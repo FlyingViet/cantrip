@@ -147,7 +147,8 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
             self.countedRootMessages.removeAll()
             let prompt = self.promptWithMissedTurns(request)
             self.writeUserMessage(prompt)
-            onEvent(.context(BackendContextUsage(limit: self.contextLimit, messageCharacters: prompt.count)))
+            onEvent(.context(BackendContextUsage(limit: self.contextLimit, messageCharacters: prompt.count,
+                                                  replayCharacters: max(0, prompt.count - request.prompt.count))))
         }
     }
 
@@ -176,7 +177,7 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
         guard !missed.isEmpty else { return request.prompt }
         Log.write("claude: carrying \(missed.count) earlier turn(s) into the session")
         return ConversationContextBuilder.composePrompt(
-            currentPrompt: request.prompt, query: request.userMessage, turns: Array(missed)
+            currentPrompt: request.prompt, query: request.userMessage, turns: Array(missed), compactReplay: request.compactReplay
         )
     }
 
@@ -869,6 +870,16 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
         for request in requests { request.cancel() }
     }
 
+    static func callContext(_ usage: [String: Any], subagent: Bool) -> BackendContextUsage {
+        let cached = usage["cache_read_input_tokens"] as? Int
+        let input = (usage["input_tokens"] as? Int).map {
+            $0 + (usage["cache_creation_input_tokens"] as? Int ?? 0) + (cached ?? 0)
+        }
+        // The first content block is not a final output count. Keep the result-level total separate.
+        return BackendContextUsage(tokens: subagent ? nil : input,
+                                   invocation: BackendCallUsage(input: input, cached: cached, subagent: subagent))
+    }
+
     private func resolveClaudePath() -> String? {
         ToolLocator.shared.claude(configured: settings.claudePath)
     }
@@ -931,7 +942,10 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
             // Rules for this folder kept in Cantrip; their CLAUDE.md mirrors (for Claude in a terminal) are skipped.
             if !SpecialistAgentRuntimeRegistry.isSpecialistAgentSession(tabID) {
                 let folderRules = FolderInstructions()
-                if let rules = folderRules.guidance(for: workdir) { guidance += "\n\n" + rules }
+                if let rules = folderRules.guidance(for: workdir) {
+                    guidance += "\n\n" + rules
+                    currentOnEvent?(.context(BackendContextUsage(projectRuleCharacters: rules.count)))
+                }
                 if let settings = folderRules.claudeSettings(for: workdir) { args += ["--settings", settings] }
             }
             args += ["--append-system-prompt", guidance]
@@ -1214,6 +1228,7 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
                 let messageID = message["id"] as? String
                 let firstReport = messageID.map { countedSubagentMessages.insert($0).inserted } ?? true
                 let usage = firstReport ? message["usage"] as? [String: Any] : nil
+                if let usage { onEvent(.context(Self.callContext(usage, subagent: true))) }
                 parent.subagent?.tokens += (usage?["input_tokens"] as? Int ?? 0)
                     + (usage?["cache_creation_input_tokens"] as? Int ?? 0)
                     + (usage?["cache_read_input_tokens"] as? Int ?? 0)
@@ -1229,9 +1244,7 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
                       countedRootMessages.insert(messageID).inserted,
                       let usage = message["usage"] as? [String: Any] {
                 // Each root model call's full prompt: the context at that point in the turn.
-                onEvent(.context(BackendContextUsage(tokens: (usage["input_tokens"] as? Int ?? 0)
-                    + (usage["cache_creation_input_tokens"] as? Int ?? 0)
-                    + (usage["cache_read_input_tokens"] as? Int ?? 0))))
+                onEvent(.context(Self.callContext(usage, subagent: false)))
             }
             for block in content {
                 switch block["type"] as? String {

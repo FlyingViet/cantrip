@@ -44,6 +44,42 @@ enum ToolOutputPruner {
         text.hasPrefix(compactedPrefix)
     }
 
+    /// Operate on the outgoing copy after fitting, never on saved history. Re-read the source
+    /// on every call; only identical read results in this very request may be shared.
+    static func foldRepeatedReads(_ messages: inout [[String: Any]]) -> Int {
+        var calls: [String: String] = [:]
+        var latest: [String: (content: String, id: String)] = [:]
+        var saved = 0
+        for i in messages.indices {
+            if let entries = messages[i]["tool_calls"] as? [[String: Any]] {
+                for entry in entries {
+                    guard let id = entry["id"] as? String, !id.isEmpty, id.utf8.count <= 128,
+                          id.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }),
+                          let fn = entry["function"] as? [String: Any],
+                          let name = fn["name"] as? String, let args = fn["arguments"] as? String else { continue }
+                    let tool = name.components(separatedBy: "__").last ?? name
+                    if ["view", "read", "read_file", "readFile"].contains(tool) {
+                        calls[id] = name + "\n" + args
+                    } else {
+                        latest.removeAll(keepingCapacity: true)
+                    }
+                }
+            }
+            guard messages[i]["role"] as? String == "tool", let id = messages[i]["tool_call_id"] as? String,
+                  let key = calls.removeValue(forKey: id), let content = messages[i]["content"] as? String else { continue }
+            if let prior = latest[key], content.utf8.count > 512,
+               content.utf8.elementsEqual(prior.content.utf8), !isAlreadyCompacted(content) {
+                let note = "[Read result identical to tool_call_id=\(prior.id) above.]"
+                guard note.utf8.count < content.utf8.count else { continue }
+                messages[i]["content"] = note
+                saved += content.utf8.count - note.utf8.count
+            } else {
+                latest[key] = (content, id)
+            }
+        }
+        return saved
+    }
+
     /// Collapses a stale tool output (`> thresholdBytes`) into a compact summary + pointer.
     /// Returns `text` unchanged when at or below `thresholdBytes` or already compacted.
     static func compactStaleOutput(

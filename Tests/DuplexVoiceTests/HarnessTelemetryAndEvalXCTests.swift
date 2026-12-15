@@ -45,16 +45,26 @@ final class HarnessTelemetryAndEvalXCTests: XCTestCase {
     @MainActor
     func testProfilePanelRendersAtMinimumWindowWidth() throws {
         let store = HarnessTelemetryStore(fileURL: tempRoot.appendingPathComponent("turns"), keyURL: tempRoot.appendingPathComponent("key"))
+        let route = AdaptivePrompt.Route(backend: .codex, model: "gpt-6-luna", effort: "medium", tools: true)
+        let choice = AdaptivePrompt.select(route, job: .project, enabled: false)
+        let request = BackendRequest(prompt: "Check the fixture", userMessage: "Check the fixture", previousTurns: [])
+        var prompt = PromptEfficiency()
+        prompt.record(AdaptivePrompt.build(request, materials: .init(), choice: choice), route: route,
+                      choice: choice, specialistCharacters: nil, userCharacters: 17, store: store)
         store.recordTurn(tabID: UUID(), tabKind: .project, backend: "codex", model: nil, inputTokens: 100,
                          cachedTokens: nil, outputTokens: 10, costUSD: nil, wallClockMS: 2000, toolCallCount: 2,
                          fallbackCount: 0, sandboxMode: .off, sandboxViolationCount: 0, succeeded: true,
-                         profile: HarnessTurnProfile(contextMS: 15, firstTokenMS: 150, toolMS: 500),
+                         profile: HarnessTurnProfile(contextMS: 15, firstTokenMS: 150, toolMS: 500, prompt: prompt),
                          backendCompleted: true, acceptance: .partiallyVerified)
         let content = HarnessProfileSection(summary: store.summary()).padding(18).frame(width: 660)
             .background(Color(nsColor: .windowBackgroundColor))
         let image = try XCTUnwrap(ImageRenderer(content: content).cgImage)
         XCTAssertEqual(image.width, 660)
         XCTAssertGreaterThan(image.height, 100)
+        if let file = ProcessInfo.processInfo.environment["CANTRIP_PROFILE_RENDER"] {
+            let png = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+            try png.write(to: URL(fileURLWithPath: file), options: .withoutOverwriting)
+        }
         let shot = XCTAttachment(image: NSImage(cgImage: image, size: .zero))
         shot.name = "Efficiency profile"
         shot.lifetime = .keepAlways

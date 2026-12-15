@@ -460,6 +460,12 @@ below. When a fix teaches something new, add it to section 4 with its commit.
 
 ## 9. Known gaps in current backends
 
+See [prompt measurement coverage](docs/prompt-efficiency.md). Emit a call sample
+only for an identifiable provider invocation. Do not divide aggregate usage
+by call count, infer cache misses from edited text, or classify an uncalibrated
+model alias as its current provider default. CLI-owned history and tool schemas
+are not necessarily visible to the host.
+
 Checked against `main` on 2026-10-31; Copilot SDK compatibility updated for 1.0.113 on
 2026-11-17. Fix these when working on the backend, and update the table when you do.
 

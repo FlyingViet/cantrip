@@ -583,6 +583,10 @@ final class ChatSession: ObservableObject {
     var incomingWaitNotice: WaitNotice?
     var homeDataSections: [HomeRepeatedData.Section] = []
     var homeRepeated = HomeRepeatedData()
+    var promptMaterials = AdaptivePrompt.Materials()
+    var promptObservation: AdaptivePrompt.Observation?
+    var promptRoute: AdaptivePrompt.Route?
+    var homePromptStyle: AdaptivePrompt.Style?
     var homeAmbientContext = ""
     var councilInstances: [String: Backend] = [:]
     var shellProcess: Process?
@@ -1906,28 +1910,19 @@ final class ChatSession: ObservableObject {
     func dispatchRun(_ request: BackendRequest, backend: Backend, generation: Int) {
         postToolHookFiredIDs.removeAll()
         (backend as? CantripHomeGuardedBackend)?.guardrailLabel = notificationTitle
-        var request = request
-        if isAttendedHomeOrFamiliar, backend is CopilotBackend {
-            // Data the conversation already holds goes as a short note (HomeRepeatedData).
-            let memory = HomeRepeatedData.memory(in: request.prompt, vault: settings.memoryPath)
-            let compacted = homeRepeated.compact(request.prompt, sections: (memory.map { [$0] } ?? []) + homeDataSections)
-            if compacted.saved > 0 {
-                Log.write("home: \(compacted.saved) characters of unchanged data sent as short notes")
-                updatePromptUsage { usage, _ in
-                    var metrics = usage.retrieval ?? PromptUsage.RetrievalMetrics()
-                    metrics.compactedSavedCharacters += compacted.saved
-                    usage.retrieval = metrics
-                }
-                request = BackendRequest(prompt: compacted.message, userMessage: request.userMessage,
-                                         previousTurns: request.previousTurns, replay: request.replay)
-            }
-        }
+        let route = resolvedPromptRoute(backend)
+        if let previous = promptObservation, previous.route != route { homeRepeated.reset() }
+        let repeatSections = isAttendedHomeOrFamiliar && backend is CopilotBackend ? homeDataSections : nil
         homeDataSections = []
+        let materials = promptMaterials
+        promptMaterials = AdaptivePrompt.Materials()
 
         let startBackend: (BackendRequest) -> Void = { [weak self] finalRequest in
             guard let self, self.streamGeneration == generation else { return }
+            let outgoing = self.preparedDispatch(finalRequest, route: route, materials: materials,
+                                                 repeatSections: repeatSections)
             self.turnProfiler?.dispatch()
-            backend.send(finalRequest, workdir: self.workdir) { [weak self] event in
+            backend.send(outgoing, workdir: self.workdir) { [weak self] event in
                 DispatchQueue.main.async {
                     guard let self, self.streamGeneration == generation else {
                         if case .inputRequired(let request) = event { request.cancel() }

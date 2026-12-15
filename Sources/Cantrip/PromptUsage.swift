@@ -55,6 +55,11 @@ struct PromptUsage: Codable, Equatable {
     /// Tokenizers vary; about four characters per token for English text and code.
     static func estimatedTokens(characters: Int) -> Int { (max(0, characters) + 3) / 4 }
 
+    static func uncached(input: Int?, cached: Int?) -> Int? {
+        guard let input, let cached, cached >= 0, input >= cached else { return nil }
+        return input - cached
+    }
+
     mutating func apply(_ context: BackendContextUsage, typedCharacters: Int) {
         if let tokens = context.tokens {
             if contextTokens == nil {

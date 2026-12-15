@@ -212,6 +212,7 @@ struct HarnessTelemetrySummary: Codable, Equatable, Sendable {
     var backendReportedCount: Int?
     var profiledTurnCount: Int?
     var recentTurns: [HarnessTelemetryRecord]?
+    var promptComparisons: [PromptComparison]?
 }
 
 // MARK: - Store
@@ -288,6 +289,7 @@ final class HarnessTelemetryStore: @unchecked Sendable {
     func sanitizeModel(_ raw: String?) -> String {
         let trimmed = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "default" }
+        if trimmed == "claude-sonnet-5-5" { return trimmed }
         let range = NSRange(trimmed.startIndex..., in: trimmed)
         // Only exact canonical public provider model slugs pass through; ANY custom/fine-tuned
         // model name (even if it contains "claude", "fast", or "auto") is HMAC-anonymized.
@@ -318,6 +320,8 @@ final class HarnessTelemetryStore: @unchecked Sendable {
         if lower.contains("codex") { return "codex" }
         if lower.contains("antigravity") || lower == "agy" { return "antigravity" }
         if lower.contains("local") || lower.contains("ollama") { return "local" }
+        if lower == "acp" { return "acp" }
+        if lower == "copilot remote" { return "copilot-remote" }
         if lower.contains("copilot") { return "copilot" }
         return "other"
     }
@@ -646,10 +650,7 @@ final class HarnessTelemetryStore: @unchecked Sendable {
         let totalIn: Int? = turnsWithInput.isEmpty ? nil : turnsWithInput.reduce(0, +)
         let totalCached: Int? = turnsWithCached.isEmpty ? nil : turnsWithCached.reduce(0, +)
         let totalOut: Int? = turnsWithOutput.isEmpty ? nil : turnsWithOutput.reduce(0, +)
-        let cacheHitRate: Double? = {
-            guard let tin = totalIn, let tc = totalCached, tin > 0 else { return nil }
-            return min(1.0, Double(tc) / Double(tin))
-        }()
+        let cacheHitRate = PromptComparison.reuse(turns)
 
         let judgedTurns = turns.filter { $0.succeeded != nil }
         let succeededTurns = judgedTurns.filter { $0.succeeded == true }.count
@@ -703,7 +704,7 @@ final class HarnessTelemetryStore: @unchecked Sendable {
             let sumIn: Int? = ins.isEmpty ? nil : ins.reduce(0, +)
             let sumCached: Int? = cch.isEmpty ? nil : cch.reduce(0, +)
             let sumOut: Int? = outs.isEmpty ? nil : outs.reduce(0, +)
-            let hit: Double? = (sumIn != nil && sumCached != nil && sumIn! > 0) ? min(1.0, Double(sumCached!) / Double(sumIn!)) : nil
+            let hit = PromptComparison.reuse(rows)
             let walls = rows.compactMap(\.wallClockMS).sorted()
             let judged = rows.filter { $0.succeeded != nil }
             let passed = judged.filter { $0.succeeded == true }.count
@@ -736,7 +737,7 @@ final class HarnessTelemetryStore: @unchecked Sendable {
             let sumIn: Int? = ins.isEmpty ? nil : ins.reduce(0, +)
             let sumCached: Int? = cch.isEmpty ? nil : cch.reduce(0, +)
             let sumOut: Int? = outs.isEmpty ? nil : outs.reduce(0, +)
-            let hit: Double? = (sumIn != nil && sumCached != nil && sumIn! > 0) ? min(1.0, Double(sumCached!) / Double(sumIn!)) : nil
+            let hit = PromptComparison.reuse(rows)
             let walls = rows.compactMap(\.wallClockMS).sorted()
             let judged = rows.filter { $0.succeeded != nil }
             let passed = judged.filter { $0.succeeded == true }.count
@@ -862,7 +863,8 @@ final class HarnessTelemetryStore: @unchecked Sendable {
             backendCompletionCount: turns.filter { $0.backendCompleted == true }.count,
             backendReportedCount: turns.filter { $0.backendCompleted != nil }.count,
             profiledTurnCount: turns.filter { $0.profile != nil }.count,
-            recentTurns: Array((turns + consults.filter { $0.profile != nil }).sorted { $0.timestamp > $1.timestamp }.prefix(20))
+            recentTurns: Array((turns + consults.filter { $0.profile != nil }).sorted { $0.timestamp > $1.timestamp }.prefix(20)),
+            promptComparisons: PromptComparison.aggregate(turns)
         )
         lock.withLock {
             cachedSummary = (clampedDays, groupBy, now, result)

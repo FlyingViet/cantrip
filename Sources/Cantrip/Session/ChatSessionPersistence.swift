@@ -980,13 +980,25 @@ extension ChatSession {
     private func recordHarnessTurn(_ runID: UUID, status: String, at now: Date) {
         if !isPrivate && !isLocalPrivate {
             let snapshot = turnProfiler?.finish(success: status == "succeeded", at: now)
+            if let route = promptRoute, let profiler = turnProfiler, status == "succeeded",
+               profiler.promptEfficiency.dispatches.count == 1, !route.restricted {
+                let reuse: Double?
+                if let total = profiler.input, total > 0, let cached = profiler.cached, cached >= 0, cached <= total {
+                    reuse = Double(cached) / Double(total)
+                } else {
+                    reuse = nil
+                }
+                promptObservation = .init(route: route, reuse: reuse, contextLimit: profiler.promptEfficiency.lastContextLimit)
+            } else {
+                promptObservation = nil
+            }
             let tabKind: HarnessTabKind = isCantripHomeRun || isCantripHomeBackground ? .background
                 : isSpecialistAgent ? .specialist
                 : isAttendedHomeOrFamiliar ? .home
                 : ChildTabStore.shared.isActiveChild(id) ? .child
                 : .project
-            let backendKind = runningBackendKind ?? effectiveBackendKind
-            let effectiveRunModel = runModel(for: backendKind)
+            let backendKind = promptRoute?.backend ?? runningBackendKind ?? effectiveBackendKind
+            let effectiveRunModel = promptRoute?.model ?? runModel(for: backendKind)
             let modelName = effectiveRunModel.isEmpty
                 ? (currentRunFallback?.model ?? modelSelection.model)
                 : effectiveRunModel
@@ -1081,6 +1093,8 @@ extension ChatSession {
         currentRunID = nil
         currentRunStartedAt = nil
         turnProfiler = nil
+        promptMaterials = .init()
+        promptRoute = nil
         currentRunMode = nil
         currentRunBackend = nil
         currentRunFallback = nil
