@@ -24,6 +24,7 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
     var allowToolsOverride: Bool?
     /// Receives each CLI session ID this backend runs on (called on the backend queue).
     var onAgentSession: ((String) -> Void)?
+    var onHomeContextLoss: (() -> Void)?
     private let settings = AppSettings.shared
     private let queue = DispatchQueue(label: "copilot-backend")
     private var process: Process?
@@ -420,11 +421,13 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
         parser = CopilotJSONStreamParser(canCancelSubagents: true)
         if let carried { parser.adopt(carried) }
         do {
+            let request = request.forCopilotSession(process == nil ? nil : agentSessionID)
             var command: [String: Any] = [
                 "kind": "start", "runID": id, "config": config.json, "prompt": request.prompt,
                 "userMessage": request.userMessage
             ]
             let newRuntime = process == nil
+            if newRuntime, resumeTarget != nil { onHomeContextLoss?() }
             if newRuntime, let target = resumeTarget, target.config == config,
                let size = CopilotSessionHistory.tooLargeToResume(target.sessionID) {
                 // A resumed runtime would hold about 6.5 times the history in memory (CopilotSessionHistory).
@@ -994,6 +997,10 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
                     } else {
                         completion(.failure(CocoaError(.coderReadCorrupt)))
                     }
+                    continue
+                }
+                if kind == "homeContextLoss" {
+                    onHomeContextLoss?()
                     continue
                 }
                 guard let current = runID, object["runID"] as? String == current else { continue }

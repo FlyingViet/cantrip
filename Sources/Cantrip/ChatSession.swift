@@ -386,6 +386,7 @@ final class ChatSession: ObservableObject {
     /// vault becomes read-only for the agent.
     @Published var isPrivate = false {
         didSet {
+            if oldValue != isPrivate { homeRepeated.reset() }
             if isLocalPrivate, isPrivate {
                 isPrivate = false
                 tabActionError = "Private Local saves its conversation and uses only your configured self-hosted model server."
@@ -553,6 +554,9 @@ final class ChatSession: ObservableObject {
         // Remember which agent files folders this session used (Home runs hand them to the log).
         if let copilot = copilotBackend as? CopilotBackend {
             updateCopilotSessionStorage()
+            copilot.onHomeContextLoss = { [weak self] in
+                DispatchQueue.main.async { self?.homeRepeated.reset(keepingConversation: true) }
+            }
             copilot.onAgentSession = { [weak self] cliSessionID in
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
@@ -587,6 +591,7 @@ final class ChatSession: ObservableObject {
     var promptObservation: AdaptivePrompt.Observation?
     var promptRoute: AdaptivePrompt.Route?
     var homePromptStyle: AdaptivePrompt.Style?
+    var homeRepeatRoute: AdaptivePrompt.Route?
     var homeAmbientContext = ""
     var councilInstances: [String: Backend] = [:]
     var shellProcess: Process?
@@ -1911,7 +1916,6 @@ final class ChatSession: ObservableObject {
         postToolHookFiredIDs.removeAll()
         (backend as? CantripHomeGuardedBackend)?.guardrailLabel = notificationTitle
         let route = resolvedPromptRoute(backend)
-        if let previous = promptObservation, previous.route != route { homeRepeated.reset() }
         let repeatSections = isAttendedHomeOrFamiliar && backend is CopilotBackend ? homeDataSections : nil
         homeDataSections = []
         let materials = promptMaterials

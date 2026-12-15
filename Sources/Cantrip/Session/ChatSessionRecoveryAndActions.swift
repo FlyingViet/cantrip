@@ -1353,6 +1353,9 @@ extension ChatSession {
     }
 
     func resetBackendConversations() {
+        homeRepeated.reset()
+        homeRepeatRoute = nil
+        homePromptStyle = nil
         claudeCode.reset()
         copilot.reset()
         copilotRemote.reset()

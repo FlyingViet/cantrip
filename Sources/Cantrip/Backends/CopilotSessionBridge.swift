@@ -238,6 +238,9 @@ enum CopilotSessionBridge {
       pending.resolve(ctx ? { additionalContext: ctx } : undefined);
     }
     function onEvent(event) {
+      if (!event.agentId && event.type === 'session.compaction_complete') {
+        emit({ kind: 'homeContextLoss' });
+      }
       if (!runID || stopping) return;
       // A running command's output so far: Cantrip only reads the build queue's lines, its newest [n/m] step counter or
       // transfer progress (sizes such as 1.2 GB/4.7 GB, a percentage, curl's meter).

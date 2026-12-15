@@ -7,6 +7,7 @@ import Foundation
 /// conversation may no longer hold that copy: a different backend session, a drop in context
 /// size (compaction), or every `refreshMessages` messages.
 struct HomeRepeatedData {
+    static let transitionPreference = "homeTransitionReuse"
     struct LineDelta: Equatable {
         /// Header printed above only the added/changed/removed lines.
         var changedHeader: String
@@ -60,9 +61,10 @@ struct HomeRepeatedData {
         let start = result.distance(from: result.startIndex, to: data.lowerBound)
         for section in sections where !section.text.isEmpty {
             let from = result.index(result.startIndex, offsetBy: start)
-            guard let range = result.range(of: section.text, range: from..<result.endIndex) else { continue }
+            guard let range = result.range(of: section.text, options: .literal, range: from..<result.endIndex) else { continue }
             let currentRoster = section.lineDelta.map { Self.parseRoster(section.text, itemPrefix: $0.itemPrefix) }
-            if conversation != nil, sent[section.name] == section.text, section.text.count > section.note.count {
+            if conversation != nil, sent[section.name]?.utf8.elementsEqual(section.text.utf8) == true,
+               section.text.count > section.note.count {
                 result.replaceSubrange(range, with: section.note)
                 saved += section.text.count - section.note.count
             } else if conversation != nil,
@@ -77,7 +79,7 @@ struct HomeRepeatedData {
                 sentRosters[section.name] = current
             } else {
                 sent[section.name] = section.text
-                if let currentRoster { sentRosters[section.name] = currentRoster }
+                sentRosters[section.name] = currentRoster
             }
         }
         return (result, saved)
@@ -85,6 +87,7 @@ struct HomeRepeatedData {
 
     /// The backend reported the session this message ran in; a different one hasn't seen the copies.
     mutating func observe(session: String) {
+        guard !session.isEmpty else { reset(); return }
         guard session != conversation else { return }
         if conversation != nil { reset() }
         conversation = session
@@ -145,7 +148,9 @@ struct HomeRepeatedData {
         current: RosterSnapshot,
         delta: LineDelta
     ) -> String? {
-        guard !previous.items.isEmpty, !current.items.isEmpty else { return nil }
+        guard !previous.items.isEmpty, !current.items.isEmpty,
+              Set(previous.items.map(\.key)).count == previous.items.count,
+              Set(current.items.map(\.key)).count == current.items.count else { return nil }
         var prevByKey: [String: String] = [:]
         for item in previous.items { prevByKey[item.key] = item.line }
         let currentKeys = Set(current.items.map(\.key))

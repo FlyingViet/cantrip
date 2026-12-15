@@ -48,9 +48,17 @@ extension ChatSession {
                                            enabled: CantripPaths.defaults.bool(forKey: AdaptivePrompt.preference),
                                            previous: promptObservation)
         var built = AdaptivePrompt.build(input, materials: route.restricted ? .init() : materials, choice: choice)
-        if let repeatSections {
-            // Compare only what this session actually received, not the pre-optimization catalog.
-            if let homePromptStyle, homePromptStyle != choice.style { homeRepeated.reset(keepingConversation: true) }
+        if homeRepeatRoute.map({ $0 != route }) == true || route.restricted || job == .command {
+            homeRepeated.reset()
+        }
+        homeRepeatRoute = route
+        if let repeatSections, route.backend == .copilot, !route.restricted, job != .command,
+           !input.userMessage.contains(HomeRepeatedData.dataMarker) {
+            // Compare the rendered sections, not the strategy that produced them.
+            if let homePromptStyle, homePromptStyle != choice.style,
+               !CantripPaths.defaults.bool(forKey: HomeRepeatedData.transitionPreference) {
+                homeRepeated.reset(keepingConversation: true)
+            }
             homePromptStyle = choice.style
             let request = built.request
             let memory = HomeRepeatedData.memory(in: request.prompt, vault: settings.memoryPath)
@@ -67,7 +75,8 @@ extension ChatSession {
                 }
                 built.request = BackendRequest(prompt: compacted.message, userMessage: request.userMessage,
                                                previousTurns: request.previousTurns, replay: request.replay,
-                                               compactReplay: request.compactReplay)
+                                               compactReplay: request.compactReplay,
+                                               homeSnapshot: homeRepeated.conversation.map { ($0, request.prompt) })
             }
         }
         promptRoute = route

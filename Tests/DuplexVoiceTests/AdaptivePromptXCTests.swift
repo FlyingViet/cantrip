@@ -103,10 +103,65 @@ final class AdaptivePromptXCTests: XCTestCase {
     }
 
     @MainActor
+    func testStyleTransitionReusesOnlyRenderedSections() {
+        let defaults = CantripPaths.defaults
+        let flags = [AdaptivePrompt.preference, "homeTransitionReuse"]
+        let old = flags.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(flags, old) { defaults.set(value, forKey: key) } }
+        let home = ChatSession(id: ChatSession.cantripHomeID)
+        let data = "Open project tabs:\n" + String(repeating: "- Example data for the current project.\n", count: 800)
+        let user = "Show the project status"
+        let input = BackendRequest(prompt: user + "\n\n" + HomeRepeatedData.dataMarker + "\n" + data + ")",
+                                   userMessage: user, previousTurns: [])
+        func send(warm: Bool, route: AdaptivePrompt.Route? = nil) -> String {
+            home.promptObservation = warm ? .init(route: copilot, reuse: 0.93) : nil
+            return home.preparedDispatch(input, route: route ?? copilot, materials: .init(),
+                                         repeatSections: [HomeRepeatedData.tabs(data)]).prompt
+        }
+        defaults.set(true, forKey: AdaptivePrompt.preference)
+        defaults.set(false, forKey: flags[1])
+        home.homeRepeated.observe(session: "one")
+        XCTAssertEqual(send(warm: false), input.prompt)
+        let before = send(warm: true)
+        XCTAssertEqual(before, input.prompt)
+        defaults.set(true, forKey: flags[1])
+        home.homeRepeated.observe(session: "two")
+        XCTAssertEqual(send(warm: false), input.prompt)
+        let after = send(warm: true)
+        print("Home transition before=\(before.utf8.count) after=\(after.utf8.count) bytes")
+        XCTAssertTrue(after.contains("unchanged since"))
+        XCTAssertLessThan(after.utf8.count, 500)
+        let warm = home.preparedDispatch(input, route: copilot, materials: .init(),
+                                         repeatSections: [HomeRepeatedData.tabs(data)])
+        XCTAssertEqual(warm.forCopilotSession("two").prompt, after)
+        XCTAssertEqual(warm.forCopilotSession(nil).prompt, input.prompt)
+        XCTAssertEqual(warm.forCopilotSession("new").prompt, input.prompt)
+        XCTAssertTrue(send(warm: false).contains("unchanged since"))
+        home.homeRepeated.observe(contextTokens: 50_000)
+        home.homeRepeated.observe(contextTokens: 5_000)
+        XCTAssertEqual(send(warm: true), input.prompt)
+        home.homeRepeated.observe(session: "three")
+        XCTAssertEqual(send(warm: true), input.prompt)
+        var restricted = copilot
+        restricted.restricted = true
+        XCTAssertEqual(send(warm: true, route: restricted), input.prompt)
+        XCTAssertEqual(send(warm: true), input.prompt)
+        _ = send(warm: false, route: sonnet)
+        XCTAssertEqual(send(warm: true), input.prompt)
+        home.resetBackendConversations()
+        XCTAssertEqual(send(warm: true), input.prompt)
+    }
+
+    @MainActor
     func testWarmHomeReusesOnlyTheDeliveredCatalogAndRefreshesOnRollback() throws {
         let defaults = CantripPaths.defaults
         let previous = defaults.object(forKey: AdaptivePrompt.preference)
-        defer { defaults.set(previous, forKey: AdaptivePrompt.preference) }
+        let transition = defaults.object(forKey: HomeRepeatedData.transitionPreference)
+        defaults.set(true, forKey: HomeRepeatedData.transitionPreference)
+        defer {
+            defaults.set(previous, forKey: AdaptivePrompt.preference)
+            defaults.set(transition, forKey: HomeRepeatedData.transitionPreference)
+        }
         let home = ChatSession(id: ChatSession.cantripHomeID)
         let label = MemoryStore.NoteLabel(name: "archive.md", title: "Annual archiving conventions")
         let stable =

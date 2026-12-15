@@ -631,6 +631,14 @@ struct BackendRequest {
     /// The earlier-turn messages already chosen for a stateless backend; nil lets it choose.
     var replay: [ConversationContextMessage]? = nil
     var compactReplay = false
+    /// Runtime restarts can strip old Home envelopes even when resuming the same session ID.
+    var homeSnapshot: (session: String, prompt: String)? = nil
+
+    func forCopilotSession(_ liveSession: String?) -> Self {
+        guard let homeSnapshot, homeSnapshot.session != liveSession else { return self }
+        return Self(prompt: homeSnapshot.prompt, userMessage: userMessage, previousTurns: previousTurns,
+                    replay: replay, compactReplay: compactReplay)
+    }
 }
 
 enum MidTurnDelivery {
