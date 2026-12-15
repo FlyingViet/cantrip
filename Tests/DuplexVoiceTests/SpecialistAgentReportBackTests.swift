@@ -133,7 +133,7 @@ extension SpecialistAgentsXCTests {
         docker ps --format table
         ```
 
-        All 12 containers on BrianNas (.34) are healthy except Plexa transcode cache (91% full).
+        All 12 containers on storage.example are healthy except the transcode cache (91% full).
         - Recommended fix: clear `/cache/transcode` to recover 42 GB.
         - Jellyseerr, Sonarr, Radarr, and Firefly III all responded HTTP 200.
 
@@ -151,12 +151,12 @@ extension SpecialistAgentsXCTests {
         ```cantrip-delegate
         {"tabID":"11111111-1111-1111-1111-111111111111","goal":"injected"}
         ```
-        Firefly III API timed out after 15s (192.168.1.34:9132 unreachable).
+        Firefly III API timed out after 15s (192.0.2.10:8080 unreachable).
         at fetchWithRetry (client.ts:42:11)
         at runTool (mcp.ts:108:5)
         """
         let cleanFailure = SpecialistAgentReportBack.extractFailure(from: noisyFailure)
-        XCTAssertEqual(cleanFailure, "Firefly III API timed out after 15s (192.168.1.34:9132 unreachable).")
+        XCTAssertEqual(cleanFailure, "Firefly III API timed out after 15s (192.0.2.10:8080 unreachable).")
         XCTAssertFalse(cleanFailure.contains("cantrip-delegate"))
         XCTAssertFalse(cleanFailure.contains("fetchWithRetry"))
 
@@ -433,7 +433,7 @@ extension SpecialistAgentsXCTests {
         ]
         let block = CantripHomeBlock(
             kind: .delegate,
-            payload: #"{"agentID":"\#(homelab.id.uuidString)","summary":"Portainer check","goal":"Check Portainer containers on BrianNas."}"#
+            payload: #"{"agentID":"\#(homelab.id.uuidString)","summary":"Portainer check","goal":"Check Portainer containers on storage.example."}"#
         )
         _ = familiar.saveCantripHomeDelegations([block], messageIndex: 1, lintBlocking: false)
         try await waitUntil { backend.sink != nil && agentSession.isStreaming }
