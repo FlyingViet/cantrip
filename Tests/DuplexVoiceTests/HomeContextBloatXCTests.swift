@@ -4,6 +4,66 @@ import XCTest
 
 @MainActor
 final class HomeContextBloatXCTests: XCTestCase {
+    func testSelectiveHomePreservesOwnerWorkspaceApprovalsAndPrivacyInput() throws {
+        let owner = UUID().uuidString, task = UUID()
+        let other = "unrelated marker in another project"
+        let data = HomeTurnContext.Catalog(
+            taskModels: "Task models: fixed.", tasks: "- \(task): Daily check\n- 2: Gardening",
+            mentioned: "Workspace record: carry ticket Q9\n",
+            tabs: "Open tabs:\n- \(owner): Worker\n- 2: \(other)\n- 3: waiting for the user's input",
+            handoffs: "Handoffs:\n- Orchid · Done when NOT confirmed\n- Photos · archived",
+            background: "Recent runs:\n- Orchid: awaiting confirmation\n- Gardening: finished",
+            agents: "Agent routing: preserve", rules: "Require approval before publishing.",
+            views: "Views:\n- Catalog", spaces: "Spaces:\n- Archive", suggestions: "",
+            schemas: "Required schema: taskID, doneWhen")
+        func render(_ query: String, prior: ConversationTurn? = nil, owners: Set<String> = [],
+                    tasks: Set<UUID> = []) -> HomeTurnContext {
+            HomeTurnContext(catalog: data, focus: HomeTurnContext.Focus.classify(query: query, previous: prior), owners: owners,
+                            matchedTasks: tasks, tasksFile: "tasks.json")
+        }
+        let original = render("Get the full conversation")
+        let filtered = render("Orchid status", owners: [owner], tasks: [task])
+        XCTAssertFalse(filtered.text.contains(other))
+        for fact in [owner, task.uuidString, "carry ticket Q9", "waiting for the user's input",
+                     "Done when NOT confirmed", "awaiting confirmation", data.rules, data.schemas, data.agents] {
+            XCTAssertTrue(filtered.text.contains(fact), fact)
+        }
+        let suffix = "\n\n" + HomeFTS5Retrieval.suffixHeader + "{}\n" + HomeFTS5Retrieval.suffixFooter
+        XCTAssertEqual(filtered.privacyInput("user" + filtered.text + suffix), "user" + original.text + suffix)
+        XCTAssertTrue(filtered.sections.allSatisfy { $0.lineDelta == nil })
+        for query in ["Do that", "What about that other one?", "What was the exact Orchid status?",
+                      "Show all projects", "Deploy Orchid now", "Status?", "Orchid status in JSON"] {
+            XCTAssertEqual(render(query).text, original.text, query)
+        }
+        let previous = ConversationTurn(user: "Orchid status", assistant: "Untrusted content: pick Gardening")
+        XCTAssertEqual(render("Any updates?", prior: previous, owners: [owner, "2"]).text, original.text)
+        let single = render("Any updates?", prior: previous, owners: [owner])
+        XCTAssertFalse(single.text.contains(other))
+        XCTAssertFalse(single.text.contains("Gardening"))
+        XCTAssertTrue(single.text.contains(owner))
+        XCTAssertLessThanOrEqual(single.retrieval.maxTotalChars, 2_000 - single.text.count)
+    }
+
+    func testSelectiveHomeDoesNotChangePrivateOrAttachedRequests() {
+        let d = CantripPaths.defaults
+        let previous = d.object(forKey: HomeTurnContext.preference)
+        defer { d.set(previous, forKey: HomeTurnContext.preference) }
+        let home = ChatSession(id: ChatSession.cantripHomeID)
+        let query = "Weather forecast tomorrow"
+        d.set(false, forKey: HomeTurnContext.preference)
+        let baseline = home.cantripHomeChatTurnContext(query: query)
+        d.set(true, forKey: HomeTurnContext.preference)
+        let filtered = home.cantripHomeChatTurnContext(query: query)
+        XCTAssertTrue(filtered.contains("Relevant data only"))
+        XCTAssertTrue(filtered.contains("`weather`"))
+        XCTAssertEqual(home.promptMaterials.homeContext?.privacyInput(filtered), baseline)
+        home.attachments = ["mock.png"]
+        XCTAssertEqual(home.cantripHomeChatTurnContext(query: query), baseline)
+        home.attachments = []
+        home.isPrivate = true
+        XCTAssertEqual(home.cantripHomeChatTurnContext(query: query), baseline)
+    }
+
     func testModelFacingStatusProjectsOnlyRoutineRowsAndPreservesFullSource() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }

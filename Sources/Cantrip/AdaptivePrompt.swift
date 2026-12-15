@@ -118,6 +118,7 @@ enum AdaptivePrompt {
         var memory = MemoryStore.Prepared()
         var specialistCharacters: Int?
         var retrievedSources = Set<String>()
+        var homeContext: HomeTurnContext?
     }
 
     struct Built {

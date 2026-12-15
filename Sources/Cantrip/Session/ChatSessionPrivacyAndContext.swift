@@ -175,7 +175,7 @@ extension ChatSession {
             kind: kind, taskID: taskID,
             taskTitle: taskID.flatMap { id in CantripHomeStore.shared.tasks.first { $0.id == id }?.title },
             conversationKey: taskID.map { "task:\($0.uuidString)" } ?? privacyConversationKey,
-            request: prompt, earlier: earlier, message: prepared, workdir: workdir,
+            request: prompt, earlier: earlier, message: promptMaterials.homeContext?.privacyInput(prepared) ?? prepared, workdir: workdir,
             backend: backendKind.rawValue, mcpServers: servers,
             classifierEarlier: PrivacyGate.classifierConversation(Array(turns)))
     }
@@ -499,7 +499,13 @@ extension ChatSession {
             var s: Set<HomeFTS5Retrieval.Scope> = [.records, .handoffs, .messages]
             if memoryEnabled { s.insert(.memory) }
             retrievalScopes = s
-            retrievalBudget = .default
+            // Never narrow the evidence evaluated by a gate (including an observing gate).
+            if isCantripHome, !query.isEmpty, let context = promptMaterials.homeContext,
+               !PrivacyGate.shared.settings.applies(to: .homeChat) {
+                retrievalBudget = context.retrieval
+            } else {
+                retrievalBudget = .default
+            }
         }
         let memoryVaultURL: URL? = memoryEnabled && !path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? URL(fileURLWithPath: path)
@@ -603,7 +609,7 @@ extension ChatSession {
                                 includesAmbientContext: Bool = true,
                                 consumesStagedContext: Bool = true,
                                 includesHomeInstructions: Bool = true,
-                                compactHome: Bool = false) -> String {
+                                compactHome: Bool = false, previous: ConversationTurn? = nil) -> String {
         if isLocalPrivate { return prompt }
         promptMaterials = AdaptivePrompt.Materials()
         var backendPrompt = prompt
@@ -617,7 +623,7 @@ extension ChatSession {
             backendPrompt += isCantripHomeBackground && cantripHomeTask != nil
                 ? cantripHomeTaskStaticInstructions
                 : compactHome
-                    ? (isFamiliar ? familiarChatTurnContext(query: query) : cantripHomeChatTurnContext(query: query))
+                    ? (isFamiliar ? familiarChatTurnContext(query: query) : cantripHomeChatTurnContext(query: query, previous: previous))
                     : cantripHomeInstructions(for: query)
         } else if includesHomeInstructions, isCodingProjectTab {
             let specialists = CantripHomeDelegations.shared.codingProjectSpecialistsContext()

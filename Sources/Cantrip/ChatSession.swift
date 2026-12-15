@@ -1782,7 +1782,7 @@ final class ChatSession: ObservableObject {
                                            backendKind: backendKind,
                                            includesAmbientContext: includesAmbientContext,
                                            consumesStagedContext: consumesStagedContext,
-                                           compactHome: homeCarrier != nil)
+                                           compactHome: homeCarrier != nil, previous: previousTurns.last)
         }
 
         UsageTracker.shared.recordQuery(backend: backendKind, tier: runningTier(on: backendKind))

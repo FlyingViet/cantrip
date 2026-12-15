@@ -1724,6 +1724,15 @@ final class CantripHomeDelegations {
         """
     }
 
+    func homeOwners(for focus: HomeTurnContext.Focus) -> Set<String> {
+        guard let manager else { return [] }
+        let owners = Self.eligibleTabs(in: manager).filter { tab in
+            focus.subject.localizedCaseInsensitiveContains(tab.id.uuidString) ||
+                focus.matches(tab.title) || projects(in: tab).contains(where: focus.matches)
+        }
+        return Set(owners.map { $0.id.uuidString })
+    }
+
     /// Volatile recent handoff status lines (kept separate from the open tabs roster so status
     /// updates never bust the open-tabs hash).
     var homeRecentHandoffsData: String {
