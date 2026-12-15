@@ -25,6 +25,8 @@ The lesson common to all of them: **a feature built for one backend doesn't reac
 unless someone checks.** Section 5 is that check.
 
 User-facing setup for existing backends is in [docs/backends.md](docs/backends.md).
+For the T3 Code comparison, subscription boundaries and proposed experiments,
+see the [provider architecture study](docs/provider-architecture.md).
 
 ## 1. Investigate the CLI before writing code
 
