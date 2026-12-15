@@ -1,6 +1,6 @@
 cask "cantrip" do
-  version "1.1.33"
-  sha256 "ffa16aeaeff48e6a7e27c09278329e438061ce7f47956f8fdf5cda23e9d806aa"
+  version "1.1.34"
+  sha256 "1060973ac8a06851d4b40294b76442039631e09c8a9b10b00b2d2702679c6ec5"
 
   url "https://github.com/FlyingViet/cantrip/releases/download/v#{version}/Cantrip-#{version}.dmg"
   name "Cantrip"
