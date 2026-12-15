@@ -1,5 +1,9 @@
 # Benchmark V2
 
+The [Claude Code follow-up](claude/README.md) has a separate opt-in protocol,
+binary directory, 75-attempt checkpoint and report. It never substitutes for
+missing Codex comparisons.
+
 This is a new experiment, not an extension of the pilot scores. Do not run live
 in CI. Use only synthetic work and the signed-in Codex subscription; no other
 provider, purchased credits or overages. Never feed private grader results to

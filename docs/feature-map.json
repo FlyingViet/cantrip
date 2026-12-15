@@ -999,6 +999,9 @@
         "Scripts/coding-pilot/report.py",
         "Scripts/coding-pilot/v2/benchmark.py",
         "Scripts/coding-pilot/v2/analysis.py",
+        "Scripts/coding-pilot/v2/claude/matched.py",
+        "Scripts/coding-pilot/v2/claude/results.py",
+        "Tests/DuplexVoiceTests/ClaudeMatchedXCTests.swift",
         "Tests/DuplexVoiceTests/BenchmarkV2XCTests.swift",
         "Tests/DuplexVoiceTests/CodingPilotXCTests.swift"
       ],
