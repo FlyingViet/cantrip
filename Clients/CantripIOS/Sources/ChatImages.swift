@@ -204,16 +204,22 @@ struct ChatAssistantText: View {
         let markdown = ChatMarkdownImages.separatingBlocks(
             CantripTabMentions.markdown(cleanText) { mentionLinks?.canOpen($0) == true }
         )
+        let segments = CantripRichText.displaySegments(markdown, messageID: messageID)
+        // Canonical snapshots and turnComplete must flush even when another turn is queued
+        // and the session itself is still marked streaming.
+        let pacing = streaming && (messageID == nil || remote.liveStreamingText.text(for: messageID) != nil)
         VStack(alignment: .leading, spacing: size == .body ? 12 : 8) {
-            ForEach(Array(CantripRichText.displaySegments(markdown, messageID: messageID).enumerated()), id: \.offset) { _, segment in
+            ForEach(Array(segments.enumerated()), id: \.offset) { index, segment in
+                let live = pacing && index == segments.count - 1
                 switch segment {
                 case .prose(let prose):
-                    CantripMarkdownText(markdown: prose, size: size, secondary: secondary, messageID: messageID) { url in
+                    CantripMarkdownText(markdown: prose, size: size, secondary: secondary,
+                                        messageID: messageID, streaming: live) { url in
                         _ = open(url)
                     }
                     .frame(maxWidth: proseMaxWidth ?? .infinity, alignment: .leading)
                 case .code(let code, _):
-                    CantripCodeBlockText(code: code, size: size, secondary: secondary)
+                    CantripCodeBlockText(code: code, size: size, secondary: secondary, streaming: live)
                 case .table(let table):
                     CantripMarkdownTable(markdown: table, size: size, secondary: secondary, messageID: messageID) { url in
                         _ = open(url)

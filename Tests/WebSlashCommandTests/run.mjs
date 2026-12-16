@@ -11,6 +11,7 @@ const repliesSwift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWe
 const queueSwift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp+Queue.swift`, "utf8");
 const activitySwift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp+Activity.swift`, "utf8");
 const checkpointsSwift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp+Checkpoints.swift`, "utf8");
+const streamingSwift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp+Streaming.swift`, "utf8");
 let failures = 0, passes = 0;
 function expect(condition, message) {
     if (condition) passes++;
@@ -48,6 +49,7 @@ function extractSwiftMultilineLiteral(source, declaration) {
     return source.slice(bodyStart, bodyEnd);
 }
 const templateInterpolations = {
+    "RemoteControlServer.webAppStreamingScript": extractSwiftMultilineLiteral(streamingSwift, "static let webAppStreamingScript"),
     "RemoteControlServer.webAppReplyStyles": extractSwiftMultilineLiteral(repliesSwift, "static let webAppReplyStyles"),
     "RemoteControlServer.webAppReplyScript": extractSwiftMultilineLiteral(repliesSwift, "static let webAppReplyScript"),
     "RemoteControlServer.webAppQueueStyles": extractSwiftMultilineLiteral(queueSwift, "static let webAppQueueStyles"),
@@ -58,7 +60,7 @@ const templateInterpolations = {
     "RemoteControlServer.webAppActivityScript": extractSwiftMultilineLiteral(activitySwift, "static let webAppActivityScript"),
 };
 function expandTemplateInterpolations(text) {
-    return text.replace(/\\\(RemoteControlServer\.(webAppReplyStyles|webAppReplyScript|webAppQueueStyles|webAppQueueScript|webAppActivityStyles|webAppActivityScript|webAppCheckpointStyles|webAppCheckpointScript)\)/g, (_, name) =>
+    return text.replace(/\\\(RemoteControlServer\.(webAppReplyStyles|webAppReplyScript|webAppQueueStyles|webAppQueueScript|webAppActivityStyles|webAppActivityScript|webAppCheckpointStyles|webAppCheckpointScript|webAppStreamingScript)\)/g, (_, name) =>
         templateInterpolations[`RemoteControlServer.${name}`]
     );
 }
@@ -1091,6 +1093,74 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
     same(settleCtx.followOutput, false, "settleConversationPosition must never re-enable followOutput after user scrolled up");
     same(scrollRoot.scrollTop, 900, "settleConversationPosition must not yank scrollTop down after user scrolled up");
     void settlePromise;
+}
+
+// Drive the real SSE handler with a mounted reply and a deterministic display clock.
+{
+    let now = 0, redraws = 0, scrolls = 0, refreshes = 0;
+    const frames = new Map(), motion = { matches: false, addEventListener(_, cb) { this.change = cb; } };
+    function body(text = "") {
+        const node = {
+            isConnected: true, childNodes: [], querySelector: () => null,
+            get lastChild() { return this.childNodes.at(-1); },
+            append(...items) {
+                for (const item of items) {
+                    item.parentElement = this;
+                    item.remove = () => this.childNodes.splice(this.childNodes.indexOf(item), 1);
+                    this.childNodes.push(item);
+                }
+            },
+            closest: () => null,
+        };
+        if (text) node.append({ data: text, contains(t) { return t === this; }, isEqualNode(t) { return t.data === this.data; } });
+        return node;
+    }
+    const historyCache = new Map([["s", { id: "s", messages: [] }]]);
+    const context = vm.createContext({
+        selected: "s", historyCache, performance: { now: () => now }, matchMedia: () => motion,
+        document: { createElement: () => body(), documentElement: { scrollHeight: 100 } },
+        requestAnimationFrame(cb) { frames.set(cb, cb); return cb; },
+        cancelAnimationFrame: cb => frames.delete(cb), markUnreconciledSSE() {}, refresh() { refreshes++; },
+        followOutput: false, touchScrolling: false, suppressScroll: false, positionConversation() { scrolls++; },
+        render(session) { redraws++; context.mounted = body(session.messages.at(-1).text); }
+    });
+    vm.runInContext(swiftUnescape(templateInterpolations["RemoteControlServer.webAppStreamingScript"]), context);
+    vm.runInContext(templateSlice("    let sseAbort=", "    function syncWebSSE("), context);
+    const delta = (offset, value) => context.applyWebSSEEvent("s", "textDelta", { sessionID: "s", messageID: "a", offset, delta: value });
+    const tick = t => {
+        now = t;
+        const callbacks = [...frames.values()];
+        frames.clear();
+        for (const cb of callbacks) cb();
+    };
+    const prefix = "Hi 🇨🇦", burst = " 👨‍👩‍👧‍👦 e\u0301 hello there and welcome", target = prefix + burst;
+    delta(0, prefix);
+    same(context.mounted.lastChild.data, prefix, "First text renders without a frame");
+    vm.runInContext(`liveWebReply={body:mounted,id:"a",sessionID:"s",window:90,deadline:0,lastPaint:0,lastParse:0,
+        draw(parent,message){parent.append({...mounted.lastChild,data:message.text})}}`, context);
+    delta(4, burst);
+    delta(4, burst);
+    same(historyCache.get("s").messages[0].text, target, "Canonical Unicode offsets ignore reconnect duplicates before paint");
+    same(frames.size, 1, "A replay cannot schedule a second display clock");
+    tick(85);
+    const intermediate = context.mounted.lastChild.data;
+    expect(intermediate.length > prefix.length && intermediate.length < target.length && target.startsWith(intermediate),
+        "A burst produces an intermediate prefix");
+    same(new Intl.Segmenter().segment(target).containing(intermediate.length).index, intermediate.length,
+        "Reveal stops at an extended grapheme boundary");
+    tick(121); tick(155); tick(190);
+    same(context.mounted.lastChild.data, target, "Paced tail drains when the stream stalls");
+    same([redraws, scrolls, frames.size], [1, 0, 0], "No transcript rebuild, parked-reader scroll or idle clock");
+    const count = Array.from(new Intl.Segmenter().segment(target)).length;
+    delta(count + 1, "missing");
+    same(refreshes, 1, "A gap requests canonical reconciliation");
+    delta(count - 2, "me back again");
+    motion.matches = true;
+    motion.change();
+    same(context.mounted.lastChild.data, target + " back again", "Reduce Motion flushes an overlapping append immediately");
+    delta(count + 11, "!");
+    context.stopWebSSE();
+    same([context.mounted.lastChild.data, frames.size], [target + " back again!", 0], "Disconnect commits pending text and cancels its frame");
 }
 
 console.log(failures === 0 ? `Web slash command tests passed (${passes})` : `${failures} web slash command tests failed`);

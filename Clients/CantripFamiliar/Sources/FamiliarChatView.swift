@@ -1007,9 +1007,11 @@ private struct FamiliarMessageRow: View {
     }
 
     private var assistantBody: some View {
+        let liveText = isLive ? remote.liveStreamingText.text(for: message.id) ?? message.presentedText
+            : message.presentedText
         let fold = message.isLocalPrivate == true
             ? nil
-            : CantripWorkFold.make(text: message.presentedText, work: message.work, streaming: isLive)
+            : CantripWorkFold.make(text: liveText, work: message.work, streaming: isLive)
         let placed = CantripReplyBlocks.placed(finishedSubagents)
         let apps = message.apps ?? []
 
@@ -1060,7 +1062,7 @@ private struct FamiliarMessageRow: View {
                 }
                 replyParts(fold.answer, placed: split.answer)
             } else {
-                replyParts(message.presentedText, placed: placed)
+                replyParts(liveText, placed: placed)
             }
 
             if !mentionedSpaces.isEmpty {

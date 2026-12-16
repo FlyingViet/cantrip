@@ -33,32 +33,23 @@ enum CantripServerSwitchDestination {
     case familiar
 }
 
-/// Fine-grained `@Observable` side-channel for live SSE streaming token appends.
-/// Only the single actively streaming `TurnView` cell (`turn.streaming == true`) reads this store,
-/// preventing 10–15 Hz token bursts from triggering full `ChatView.body` + presentation-modifier
-/// re-evaluations across the entire app shell.
+/// Only the mounted live reply reads this side channel. The authoritative transcript
+/// stays in detailCache; transient text never invalidates the whole chat shell.
 @MainActor
 @Observable
 final class CantripLiveStreamingTextStore {
-    var textByMessageID: [String: String] = [:]
+    private var current: (id: String, text: String)?
 
     func text(for messageID: String?) -> String? {
-        guard let messageID else { return nil }
-        return textByMessageID[messageID]
+        current?.id == messageID ? current?.text : nil
     }
 
     func set(_ text: String, for messageID: String) {
-        if textByMessageID[messageID] != text {
-            textByMessageID[messageID] = text
-        }
+        current = (messageID, text)
     }
 
-    func clear(messageID: String? = nil) {
-        if let messageID {
-            textByMessageID.removeValue(forKey: messageID)
-        } else if !textByMessageID.isEmpty {
-            textByMessageID.removeAll()
-        }
+    func clear() {
+        if current != nil { current = nil }
     }
 }
 

@@ -733,7 +733,8 @@ final class CantripCollectionTranscriptTests: XCTestCase {
                             CantripMarkdownText(
                                 markdown: state.markdown,
                                 size: .body,
-                                messageID: "a-live"
+                                messageID: "a-live",
+                                streaming: true
                             )
                             .frame(maxWidth: .infinity, alignment: .leading)
                         },

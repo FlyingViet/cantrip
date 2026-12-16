@@ -544,11 +544,7 @@ extension CantripRemoteModel {
             unreconciledSSEMessageIDsBySession.removeValue(forKey: removed)
             olderHistoryFailures.removeValue(forKey: removed)
         }
-        if !session.isStreaming {
-            liveStreamingText.clear()
-        } else if let lastID = session.transcript.last?.id {
-            liveStreamingText.clear(messageID: lastID)
-        }
+        liveStreamingText.clear()
         if selectedSession != session {
             selectedSession = session
             transcriptRevision += 1

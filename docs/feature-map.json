@@ -275,6 +275,39 @@
       }
     },
     {
+      "id": "ios-streaming-replies",
+      "platform": "ios",
+      "title": "Live SSE Reply Pacing and Transcript Scrolling",
+      "ownerPaths": [
+        "Clients/CantripIOS/Sources/CantripRichText.swift",
+        "Clients/CantripIOS/Sources/ChatImages.swift",
+        "Clients/CantripIOS/Sources/Remote/CantripRemoteModel+SSE.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarChatView.swift",
+        "Sources/Cantrip/CantripRichText.swift",
+        "Sources/Cantrip/RemoteControl/RemoteWebApp+Streaming.swift"
+      ],
+      "navigation": "Send a chat prompt, read the streaming answer, scroll up to pause following and tap Latest to resume.",
+      "driver": "xcuitest",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "Hermes",
+        "onlyTesting": [
+          "HermesTests/CantripSSETests",
+          "HermesTests/CantripCollectionTranscriptTests/testStreamingFollowUnfollowJumpAndSendToTopWorkCleanlyInCollectionView",
+          "HermesTests/CantripCollectionTranscriptTests/testUnfoldedDuoWidthSlideAndReasoningDisclosureStayStableDuringStreaming",
+          "HermesTests/CantripCollectionTranscriptTests/testStreamingMarkdownPast512BytesAppendsDownwardWithoutPushUpOrBounceWhileDraggingAndParked",
+          "HermesTests/CantripCollectionTranscriptTests/testScrollUpSlightlyThenBackDownWithRubberBandHidesLatestAndResumesFollow"
+        ]
+      },
+      "proof": {
+        "assertions": [
+          "SSE replay, bounded grapheme-safe presentation, final reconciliation, send-to-top, Latest and parked transcript tests pass"
+        ]
+      }
+    },
+    {
       "id": "ios-duplex-voice",
       "platform": "ios",
       "title": "Cantrip Agent iOS Full-Duplex Audio & Interruption Recovery",

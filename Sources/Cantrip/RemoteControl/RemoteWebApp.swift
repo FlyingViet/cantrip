@@ -702,7 +702,7 @@ extension RemoteControlServer {
       const sseLive=sseConnectedID&&sseConnectedID===selected&&!$("historyError").textContent&&document.documentElement.dataset.cantripConnected==="true";
       timer=setTimeout(refresh,sseLive?45000:(busy?1500:5000))}
     let sseAbort=null,sseTargetKey=null,sseConnectedID=null,sseUnsupported=false,sseRetryTimer=null,webHomeRevisions=null;const sseLastIDs=new Map();
-    function stopWebSSE(resetUnsupported=false){if(sseRetryTimer){clearTimeout(sseRetryTimer);sseRetryTimer=null}if(sseAbort){sseAbort.abort();sseAbort=null}sseTargetKey=null;sseConnectedID=null;if(resetUnsupported){sseUnsupported=false;sseLastIDs.clear();webHomeRevisions=null}}
+    function stopWebSSE(resetUnsupported=false){finishWebReply();if(sseRetryTimer){clearTimeout(sseRetryTimer);sseRetryTimer=null}if(sseAbort){sseAbort.abort();sseAbort=null}sseTargetKey=null;sseConnectedID=null;if(resetUnsupported){sseUnsupported=false;sseLastIDs.clear();webHomeRevisions=null}}
     function applyWebSSEEvent(sessionID,eventName,payload){if(!payload)return;
       if(eventName==="sessionsStatus"){const incoming=Array.isArray(payload.sessions)?payload.sessions:[];
         const byID=new Map();if(payload.home?.id)byID.set(payload.home.id,payload.home);for(const item of incoming)if(item?.id)byID.set(item.id,item);
@@ -719,10 +719,11 @@ extension RemoteControlServer {
         return}
       if(payload.sessionID!==sessionID)return;const cached=historyCache.get(sessionID);if(!cached)return;
       if(eventName==="textDelta"){const msgs=[...(cached.messages||[])];let idx=msgs.findLastIndex(m=>m.id===payload.messageID);const delta=String(payload.delta||""),offset=Number(payload.offset)||0;
-        if(idx>=0){const cur=String(msgs[idx].text||"");if(offset===cur.length)msgs[idx]={...msgs[idx],text:cur+delta};else if(offset<cur.length){const ov=cur.length-offset;if(ov>=delta.length)return;msgs[idx]={...msgs[idx],text:cur+delta.slice(ov)}}else{markUnreconciledSSE(sessionID,payload.messageID);refresh();return}}
-        else if(offset===0){msgs.push({id:payload.messageID,role:"assistant",text:delta,thinking:"",activities:[]})}else{markUnreconciledSSE(sessionID,payload.messageID);refresh();return}
+        const previous=msgs[idx];
+        if(idx>=0){const next=mergeWebText(previous,delta,offset);if(next===null){markUnreconciledSSE(sessionID,payload.messageID);refresh();return}if(next===previous)return;msgs[idx]=next}
+        else if(offset===0){idx=msgs.length;msgs.push({id:payload.messageID,role:"assistant",text:delta,thinking:"",activities:[]})}else{markUnreconciledSSE(sessionID,payload.messageID);refresh();return}
         markUnreconciledSSE(sessionID,payload.messageID);
-        const next={...cached,messages:msgs,isStreaming:true};historyCache.set(sessionID,next);if(selected===sessionID)render(next);return}
+        const next={...cached,messages:msgs,isStreaming:true};historyCache.set(sessionID,next);if(selected===sessionID)queueWebReply(next,msgs[idx],previous);return}
       if(eventName==="thinkingSummary"){const msgs=[...(cached.messages||[])];const idx=msgs.findLastIndex(m=>m.id===payload.messageID);if(idx<0)return;
         const steps=[...(msgs[idx].reasoning||[])],num=Math.max(1,Number(payload.stepNumber)||1),si=steps.findIndex(s=>s.number===num);
         if(si>=0)steps[si]={...steps[si],title:payload.title||steps[si].title};else steps.push({number:num,title:payload.title||"Thinking…",text:""});
@@ -734,7 +735,7 @@ extension RemoteControlServer {
         else acts.push({id:payload.id,title:payload.title||"",toolName:payload.toolName||"",state:payload.state||"running"});
         msgs[idx]={...msgs[idx],activities:acts};const next={...cached,messages:msgs,isStreaming:true,status:payload.state==="running"&&payload.title?payload.title:cached.status};
         historyCache.set(sessionID,next);if(selected===sessionID)render(next);return}
-      if(eventName==="status"){const next={...cached,isStreaming:Boolean(payload.isStreaming),status:payload.status??cached.status,queuedCount:Number(payload.queuedCount)||0};historyCache.set(sessionID,next);if(selected===sessionID)render(next);if(payload.latestMessageID){const last=(cached.messages||[])[(cached.messages||[]).length-1];if(last?.id!==payload.latestMessageID||(typeof payload.latestTextLength==="number"&&payload.latestTextLength!==String(last?.text||"").length)){markUnreconciledSSE(sessionID,payload.latestMessageID);refresh()}}return}
+      if(eventName==="status"){const next={...cached,isStreaming:Boolean(payload.isStreaming),status:payload.status??cached.status,queuedCount:Number(payload.queuedCount)||0};historyCache.set(sessionID,next);if(selected===sessionID)render(next);if(payload.latestMessageID){const last=(cached.messages||[])[(cached.messages||[]).length-1];if(last?.id!==payload.latestMessageID||(typeof payload.latestTextLength==="number"&&payload.latestTextLength!==webTextLength(String(last?.text||"")))){markUnreconciledSSE(sessionID,payload.latestMessageID);refresh()}}return}
       if(eventName==="turnComplete"||eventName==="messageUpdated"){if(payload.messageID)markUnreconciledSSE(sessionID,payload.messageID);const next={...cached,isStreaming:Boolean(payload.isStreaming),queuedCount:Number(payload.queuedCount)||0,status:eventName==="turnComplete"&&!payload.isStreaming?null:cached.status};historyCache.set(sessionID,next);if(selected===sessionID)render(next);refresh()}}
     function syncWebSSE(sessionID,summary){if(!token||document.hidden||uiNavigating||sseUnsupported||!sessionID||summary?.supportsSSE!==true){stopWebSSE();return}
       const key=`${token}:${sessionID}`;if(sseTargetKey===key&&sseAbort)return;stopWebSSE();sseTargetKey=key;
@@ -749,7 +750,7 @@ extension RemoteControlServer {
             if(!line){if(data.length){try{if(evID&&ev!=="sessionsStatus"&&ev!=="homeRevisions")sseLastIDs.set(sessionID,evID);applyWebSSEEvent(sessionID,ev,JSON.parse(data.join("\\n")))}catch{}}ev="message";evID=null;data=[];continue}
             if(line.startsWith(":"))continue;const c=line.indexOf(":");const f=c>=0?line.slice(0,c):line;let v=c>=0?line.slice(c+1):"";if(v.startsWith(" "))v=v.slice(1);
             if(f==="event")ev=v;else if(f==="id")evID=v;else if(f==="data")data.push(v)}}}catch{}
-        if(sseAbort===ctrl){sseAbort=null;sseConnectedID=null;scheduleRefresh();if(token&&!document.hidden&&!sseUnsupported&&selected===sessionID){sseRetryTimer=setTimeout(()=>{sseTargetKey=null;syncWebSSE(sessionID,summary)},3000)}}})()}
+        if(sseAbort===ctrl){finishWebReply();sseAbort=null;sseConnectedID=null;scheduleRefresh();if(token&&!document.hidden&&!sseUnsupported&&selected===sessionID){sseRetryTimer=setTimeout(()=>{sseTargetKey=null;syncWebSSE(sessionID,summary)},3000)}}})()}
     function refresh(){refreshRequested=true;if(refreshTask)return refreshTask;
       refreshTask=(async()=>{while(refreshRequested&&token){refreshRequested=false;const requestedID=selected,requestToken=token,orderRevision=tabOrderRevision,mascotEpoch=personalConnectionEpoch;
         let listedSuccessfully=false,requestSelection=requestedID;
@@ -835,7 +836,7 @@ extension RemoteControlServer {
       finally{loadingHistory=false;updateHistoryControls(historyCache.get(selected));if(loaded)continueHistoryReading(current.id)}}
     $("olderMessages").onclick=()=>loadOlderMessages();
     $("olderHistoryReader").onclick=()=>loadOlderMessages();$("olderHistoryReader").onfocus=()=>loadOlderMessages(true);
-    document.addEventListener("visibilitychange",()=>{if(document.hidden){if(timer)clearTimeout(timer);timer=null}else if(token)refresh()});
+    document.addEventListener("visibilitychange",()=>{if(document.hidden){finishWebReply();if(timer)clearTimeout(timer);timer=null}else if(token)refresh()});
     function renderSessions(items){const nav=$("sessions"),previousLeft=nav.scrollLeft,previousTop=nav.scrollTop,selectionChanged=nav.dataset.selected!==(selected||"");
       if(draggedTabID||draggedSectionID||movingTab)return;sessionItems=items;
       // Keep existing controls mounted so polling does not interrupt scrolling or keyboard focus.
@@ -1988,7 +1989,7 @@ extension RemoteControlServer {
       // Refit when the card changes size (a rotated phone, a resized window) until the user moves the map.
       if(window.ResizeObserver){let last=0;new ResizeObserver(()=>{if(!wrap.isConnected||wrap.clientWidth===last)return;last=wrap.clientWidth;drawMap()}).observe(wrap)}
       return wrap}
-    function appendReply(row,message,settled,session,activityModel){const images=message.images||[],text=(images.length&&message.displayText)||message.text||"";inlineImages=images.length&&!session.isLocalPrivate?{sessionID:session.id,images:new Map(images.map(image=>[image.id,image]))}:null;textOnlyImages=Boolean(session.isLocalPrivate);try{appendReplyText(row,message,text,settled,session,activityModel)}finally{inlineImages=null;textOnlyImages=false}if(webHasReasoning(message)){const chip=renderWebReasoningChip(message,Boolean(activityModel?.isLive));row.append(chip)}if(activityModel&&activityModel.hasActivity){const strip=renderWebActivityStrip(activityModel);strip.dataset.messageId=message.id;row.append(strip)}if(message.checkpoint&&message.checkpoint.fileCount>0&&!session.isLocalPrivate){row.append(renderWebCheckpointPill(session,message.checkpoint))}const nonBuildCards=(!session.isLocalPrivate&&Array.isArray(message.cards))?message.cards.filter(c=>c.type!=="build"&&c.type!=="transfer"):[];if(nonBuildCards.length)appendCards(row,nonBuildCards,message.id)}
+    \(RemoteControlServer.webAppStreamingScript)
     // Notes a reply wrote between tool calls (`work.noteBlocks` blocks) live in Inspector -> Activity; main chat shows the answer cleanly.
     function appendReplyText(row,message,text,settled,session,activityModel){const work=message.work,live=Boolean(session.isStreaming)&&session.messages?.findLast?.(isAssistantReply)?.id===message.id;
       if(work&&work.noteBlocks>0&&!session.isLocalPrivate&&(live||work.hasAnswer)){const starts=replyBlockStarts(text),cut=work.noteBlocks<starts.length?starts[work.noteBlocks]:text.length,notes=text.slice(0,cut).replace(/\\s+$/,""),answer=text.slice(cut);
@@ -2224,6 +2225,8 @@ extension RemoteControlServer {
       if(session?.isCantripHome){personalHome=session;renderPersonalMascot()}
       $("inputBanner").classList.toggle("hidden",!session?.pendingInputs?.some(r=>r.kind==="secret"));$("inputBanner").textContent="Enter password securely";
       renderProgress(session);updateHistoryControls(session);const liveBox=$("messages"),box=document.createElement("div"),payload=JSON.stringify(session);if(sessionID===renderedSession&&payload===renderedPayload)return;
+      if(liveWebReply?.frame!=null)cancelAnimationFrame(liveWebReply.frame);
+      liveWebReply=null;
       const scrollRevision=++renderScrollRevision;renderedSession=sessionID;renderedPayload=payload;suppressScroll=true;historyScrollIntent=false;if(!sameSession)historyReading=false;$("resume").classList.toggle("hidden",!session?.canResume||Boolean(session?.continuableMessageIDs?.length));$("stop").classList.toggle("hidden",!session?.isStreaming);
       const pinned=[];if(!session){const empty=document.createElement("div");empty.className="empty";empty.textContent="No open sessions.";box.append(empty)}
       else{if(session.isLocalPrivate){const notice=document.createElement("p");notice.className="muted";notice.textContent="Private Local - saved on the Mac and available remotely. Self-hosted models; no cloud fallback. Configure the server in the tab menu.";box.append(notice)}
@@ -2242,7 +2245,7 @@ extension RemoteControlServer {
           if(message.role==="error"&&session.supportsStartFresh&&message.id===session.repeatedErrorMessageID)appendErrorRecovery(row,session);
           if(message.role==="error"&&session.continuableMessageIDs?.includes(message.id))appendContinue(row,session,message.id);
           appendMessageTools(row,session,message,isLiveMsg);
-          if(handoffs.length){const stack=document.createElement("div");stack.className="handoffs";for(const handoff of handoffs)stack.append(handoffCard(handoff));row.append(stack)}if(!actModel||!actModel.hasActivity)appendActivities(row.querySelector(":scope>.work-notes>.work-notes-body")||row,activities,message.id,session.id);
+          if(handoffs.length){const stack=document.createElement("div");stack.className="handoffs";for(const handoff of handoffs)stack.append(handoffCard(handoff));row.append(stack)}if(!actModel||!actModel.hasActivity)appendActivities(row.querySelector(".work-notes>.work-notes-body")||row,activities,message.id,session.id);
           if(message.isPreview){const button=document.createElement("button");button.className="control quiet";button.textContent="Load full message and details";button.onclick=async()=>{
             const requestToken=token;button.disabled=true;try{const data=await api(`/api/v1/sessions/${session.id}/messages/${message.id}`);if(token!==requestToken||selected!==session.id)return;
               const full=data.message,parts=[full.text];if(full.thinking)parts.push("Reasoning\\n"+full.thinking);for(const step of full.activities||[])parts.push([step.title,step.input,step.output].filter(Boolean).join("\\n"));readPrompt(parts.join("\\n\\n"));$("promptTitle").textContent="Message details"}

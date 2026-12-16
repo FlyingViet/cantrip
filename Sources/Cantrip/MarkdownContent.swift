@@ -13,19 +13,21 @@ struct MarkdownContent: View {
     /// False shows each image's description instead of loading it, and previews no mentioned image
     /// files (Private Local loads nothing).
     var loadsImages = true
+    var streaming = false
     @Environment(\.openURL) private var openURL
 
     var body: some View {
         let cleanText = CantripRichText.strippingHiddenProtocolFences(text, streaming: true)
         let segments = CantripRichText.displaySegments(Self.separatingImages(cleanText))
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
+            ForEach(Array(segments.enumerated()), id: \.offset) { index, segment in
+                let live = streaming && index == segments.count - 1
                 switch segment {
                 case .prose(let prose):
                     CantripMarkdownText(markdown: TabMentions.markdown(prose), size: size,
-                                        secondary: secondary) { openURL($0) }
+                                        secondary: secondary, streaming: live) { openURL($0) }
                 case .code(let code, _):
-                    CodeBlockView(code: code)
+                    CodeBlockView(code: code, streaming: live)
                 case .table(let table):
                     CantripMarkdownTable(markdown: TabMentions.markdown(table), size: size,
                                          secondary: secondary) { openURL($0) }
@@ -135,11 +137,20 @@ struct MarkdownContent: View {
 /// Monospaced code box with a copy button (checkmark feedback on click).
 private struct CodeBlockView: View {
     let code: String
+    let streaming: Bool
     @State private var copied = false
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
-            Text(code)
+            Group {
+                if streaming {
+                    CantripStreamReveal(text: code) { length in
+                        Text(code[..<String.Index(utf16Offset: length, in: code)])
+                    }
+                } else {
+                    Text(code)
+                }
+            }
                 .font(.system(size: 12, design: .monospaced))
                 .textSelection(.enabled)
                 .padding(8)

@@ -166,7 +166,8 @@ struct MessageRow: View {
                 }
                 if !part.isEmpty {
                     // Private Local renders Markdown like other tabs but never loads an image.
-                    MarkdownContent(text: part, size: size, secondary: size == .small, loadsImages: !localOnly)
+                    MarkdownContent(text: part, size: size, secondary: size == .small, loadsImages: !localOnly,
+                                    streaming: streaming && index == parts.count - 1)
                 }
             }
         }

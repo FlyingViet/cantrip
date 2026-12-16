@@ -4,6 +4,9 @@ Cantrip Home as a native macOS window: the same Home as the Cantrip Agent iPhone
 (Chat, Tasks, Spaces, Artifacts, Background, Specialist Agents, and every project tab),
 sized for macOS and embedded directly inside **Cantrip.app** (`CantripHomeWindow.bundle`).
 
+Live replies share Cantrip Agent's adaptive text pacing. Only the growing segment
+animates, and Reduce Motion or VoiceOver shows updates without animation.
+
 ## Install
 
 > **Standalone DMG retired:** `Cantrip.app` on macOS 26+ embeds this Home Window directly

@@ -73,6 +73,51 @@ final class CantripSSETests: XCTestCase {
         )
     }
 
+    func testStreamPaceStartsImmediatelyAndDrainsBurstsAtGraphemeBoundaries() throws {
+        var pace = CantripStreamPace()
+        var text = "Hello"
+        pace.receive(from: "", to: text, at: 0)
+        XCTAssertEqual(pace.visible, text.utf16.count)
+        XCTAssertFalse(pace.pending)
+
+        for (time, delta) in [(0.085, " 👩🏽‍💻 🇨🇦 e\u{301} 你好 "), (0.10, "more words"), (0.12, " and more")] {
+            let prior = text
+            text += delta
+            pace.receive(from: prior, to: text, at: time)
+            let oldEnd = pace.visible
+            pace.advance(at: time + 0.012)
+            XCTAssertGreaterThan(pace.visible, oldEnd)
+            XCTAssertLessThan(pace.visible, text.utf16.count)
+            XCTAssertNotNil(Range(NSRange(location: 0, length: pace.visible), in: text))
+        }
+        pace.advance(at: 0.18)
+        XCTAssertEqual(pace.visible, text.utf16.count, "New arrivals must not postpone the first burst's deadline")
+        XCTAssertFalse(pace.pending)
+
+        pace.receive(from: text, to: text + "!", at: 1)
+        XCTAssertFalse(pace.pending, "A single slow grapheme needs no clock")
+        let long = text + "!" + String(repeating: "👨‍👨‍👧‍👦", count: 600)
+        pace.receive(from: text + "!", to: long, at: 1.1)
+        let prefix = try XCTUnwrap(Range(NSRange(location: 0, length: pace.visible), in: long))
+        XCTAssertLessThanOrEqual(long[prefix.upperBound...].count, 96)
+        pace.receive(from: long, to: "Corrected", at: 1.11)
+        pace.advance(at: 2)
+        XCTAssertEqual(pace.visible, "Corrected".utf16.count)
+        XCTAssertFalse(pace.pending)
+    }
+
+    func testStreamPaceNeverSplitsAnExtendedLastCharacterOrReplaysLongCode() {
+        var pace = CantripStreamPace()
+        pace.receive(from: "", to: "Cafe", at: 0)
+        let composed = "Cafe\u{301} and tea"
+        pace.receive(from: "Cafe", to: composed, at: 0.05)
+        XCTAssertEqual(pace.visible, composed.utf16.count)
+        let longCode = composed + "\n```swift\n" + String(repeating: "let x = 1\n", count: 3_000) + "```"
+        pace.receive(from: composed, to: longCode, at: 0.06)
+        XCTAssertEqual(pace.visible, longCode.utf16.count)
+        XCTAssertFalse(pace.pending)
+    }
+
     func testRemoteModelAppliesLiveSSEEventsWithoutDuplicates() async throws {
         let suite = "CantripSSETests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -98,6 +143,10 @@ final class CantripSSETests: XCTestCase {
         model.applySSEEvent(.textDelta(id: "1", .init(sessionID: sessionID, messageID: assistantID, delta: "Hel", offset: 0)), expectedSessionID: sessionID)
         model.applySSEEvent(.textDelta(id: "2", .init(sessionID: sessionID, messageID: assistantID, delta: "Hel", offset: 0)), expectedSessionID: sessionID)
         model.applySSEEvent(.textDelta(id: "3", .init(sessionID: sessionID, messageID: assistantID, delta: "lo SSE!", offset: 3)), expectedSessionID: sessionID)
+        XCTAssertEqual(model.detailCache[sessionID]?.transcript.last?.text, "Hello SSE!")
+        model.stopSSEStream()
+        XCTAssertEqual(model.selectedSession?.transcript.last?.text, "Hello SSE!")
+        model.applySSEEvent(.textDelta(id: "3", .init(sessionID: sessionID, messageID: assistantID, delta: "lo SSE!", offset: 3)), expectedSessionID: sessionID)
         model.applySSEEvent(.thinkingSummary(id: "4", .init(sessionID: sessionID, messageID: assistantID, stepNumber: 1, title: "Drafting reply", reasoningBytes: 512)), expectedSessionID: sessionID)
         model.applySSEEvent(.stepDelta(id: "5", .init(sessionID: sessionID, messageID: assistantID, id: "step-1", title: "Running check", toolName: "bash", state: "running")), expectedSessionID: sessionID)
         model.applySSEEvent(.stepDelta(id: "6", .init(sessionID: sessionID, messageID: assistantID, id: "step-1", title: "Running check", toolName: "bash", state: "succeeded")), expectedSessionID: sessionID)
@@ -111,6 +160,17 @@ final class CantripSSETests: XCTestCase {
         XCTAssertEqual(reply.reasoningBytes, 512)
         XCTAssertEqual(reply.activities.first?.state, "succeeded")
         XCTAssertFalse(updated.isStreaming)
+        XCTAssertNil(model.liveStreamingText.text(for: assistantID))
+
+        // Disconnect after the side channel was published, with no pending coalescer.
+        model.apply(initial)
+        model.applySSEEvent(.textDelta(id: "8", .init(sessionID: sessionID, messageID: assistantID, delta: "A", offset: 0)), expectedSessionID: sessionID)
+        model.lastSSETextPublishTime = 0
+        model.applySSEEvent(.textDelta(id: "9", .init(sessionID: sessionID, messageID: assistantID, delta: " 👋🏽", offset: 1)), expectedSessionID: sessionID)
+        XCTAssertEqual(model.liveStreamingText.text(for: assistantID), "A 👋🏽")
+        model.stopSSEStream()
+        XCTAssertEqual(model.selectedSession?.transcript.last?.text, "A 👋🏽")
+        XCTAssertNil(model.liveStreamingText.text(for: assistantID))
     }
 
     func testSeqSyncCursorDecodingAndEmptyDeltaStitching() throws {

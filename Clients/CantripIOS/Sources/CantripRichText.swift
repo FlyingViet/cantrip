@@ -1518,6 +1518,115 @@ extension CantripRichText {
 
 // MARK: - Views
 
+/// A cursor over the *rendered* string. Keep at most a short suffix of grapheme ends, in
+/// TextKit coordinates. No Markdown, transcript mutations or timers on the display clock.
+struct CantripStreamPace {
+    private(set) var visible = 0
+    private var ends: [(offset: Int, space: Bool)] = []
+    private var lastArrival: TimeInterval?
+    private var lastFrame: TimeInterval = 0
+    private var deadline: TimeInterval = 0
+    private var window: TimeInterval = 0.09
+
+    var pending: Bool { !ends.isEmpty }
+
+    mutating func receive(from previous: String, to text: String, at now: TimeInterval) {
+        let length = text.utf16.count
+        defer { lastArrival = now }
+        guard !previous.isEmpty, length <= 16_384, length > previous.utf16.count,
+              text.hasPrefix(previous), text.utf8.starts(with: previous.utf8) else {
+            // First paint, a revised Markdown span, or a very large unbroken code block.
+            ends.removeAll()
+            visible = length
+            return
+        }
+        if let lastArrival {
+            window = min(0.13, max(0.055, 0.6 * window + 0.4 * min(now - lastArrival, 0.18)))
+        }
+        if !pending || now >= deadline {
+            visible = previous.utf16.count
+            lastFrame = now
+            deadline = now + window
+        }
+        // A burst can move the lower bound forward but never extend an outstanding deadline.
+        ends.removeAll(keepingCapacity: true)
+        var index = text.endIndex
+        var offset = length
+        while offset > visible && ends.count < 96 {
+            text.formIndex(before: &index)
+            let character = text[index]
+            ends.append((offset, character.isWhitespace))
+            offset -= character.utf16.count
+        }
+        visible = offset
+        if ends.count == 1 { advance(at: deadline) }
+    }
+
+    mutating func advance(at now: TimeInterval) {
+        guard pending, now > lastFrame else { return }
+        let fraction = now >= deadline ? 1 : (now - lastFrame) / (deadline - lastFrame)
+        var count = max(1, Int(ceil(Double(ends.count) * fraction)))
+        // Prefer the next word boundary if it is close; long words and CJK still progress.
+        for step in count...min(count + 2, ends.count) where ends[ends.count - step].space {
+            count = step
+            break
+        }
+        visible = ends[ends.count - count].offset
+        ends.removeLast(count)
+        lastFrame = now
+    }
+}
+
+/// Only the live segment mounts a display clock, and only while there is text to reveal.
+struct CantripStreamReveal<Content: View>: View {
+    let text: String
+    @ViewBuilder let content: (Int) -> Content
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @State private var pace = CantripStreamPace()
+    @State private var received = ""
+
+    var body: some View {
+        let enabled = !reduceMotion && !voiceOver && text.utf16.count <= 16_384
+        // Keep the old prefix until onChange accepts the new target, never flash the entire
+        // burst first. A replacement (including a combining mark extending the tail) wins now.
+        let canPace = enabled && !received.isEmpty && (pace.pending || text != received)
+            && text.hasPrefix(received) && Range(NSRange(location: 0, length: pace.visible), in: text) != nil
+        content(canPace ? pace.visible : text.utf16.count)
+            .onChange(of: enabled ? text : "", initial: true) { _, next in
+                pace.receive(from: received, to: next, at: ProcessInfo.processInfo.systemUptime)
+                received = next
+            }
+            .background {
+                if canPace && pace.pending {
+                    TimelineView(.animation(minimumInterval: 1.0 / 30)) { frame in
+                        Color.clear.onChange(of: frame.date) {
+                            pace.advance(at: ProcessInfo.processInfo.systemUptime)
+                        }
+                    }
+                }
+            }
+    }
+}
+
+private struct CantripReplyText: View {
+    let text: NSAttributedString
+    let streaming: Bool
+    var onOpenURL: (URL) -> Void = { _ in }
+
+    var body: some View {
+        if streaming {
+            CantripStreamReveal(text: text.string) { length in
+                let prefix = length == text.length ? text
+                    : text.attributedSubstring(from: NSRange(location: 0, length: length))
+                CantripSelectableText(text: prefix, onOpenURL: onOpenURL)
+            }
+        } else {
+            CantripSelectableText(text: text, onOpenURL: onOpenURL)
+        }
+    }
+}
+
 /// Prose markdown (no code fences or image lines; see `CantripRichText.segments`) as one
 /// selectable text view at the body or small text size. Uses the bounded off-main-thread Markdown
 /// LRU cache so scrolling long transcripts never hitches SwiftUI `body` evaluation.
@@ -1526,6 +1635,7 @@ struct CantripMarkdownText: View {
     var size: CantripRichText.Size = .body
     var secondary = false
     var messageID: String? = nil
+    var streaming = false
     var onOpenURL: (URL) -> Void = { _ in }
     #if canImport(UIKit)
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -1579,7 +1689,7 @@ struct CantripMarkdownText: View {
 
     var body: some View {
         let key = cacheKey
-        CantripSelectableText(text: displayedText, onOpenURL: onOpenURL)
+        CantripReplyText(text: displayedText, streaming: streaming, onOpenURL: onOpenURL)
             .task(id: key) {
                 if let hit = CantripRichText.cachedAttributed(
                     markdown, style: style, isDark: isDark, messageID: messageID
@@ -1643,6 +1753,7 @@ struct CantripCodeBlockText: View {
     let code: String
     var size: CantripRichText.Size = .body
     var secondary = false
+    var streaming = false
     #if canImport(UIKit)
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private var points: CGFloat { CantripMarkdownText.pointSize(size, dynamicTypeSize: dynamicTypeSize) }
@@ -1651,8 +1762,8 @@ struct CantripCodeBlockText: View {
     #endif
 
     var body: some View {
-        CantripSelectableText(text: CantripRichText.attributedCode(
-            code, style: CantripRichText.Style(size: points, secondary: secondary)))
+        CantripReplyText(text: CantripRichText.attributedCode(
+            code, style: CantripRichText.Style(size: points, secondary: secondary)), streaming: streaming)
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)

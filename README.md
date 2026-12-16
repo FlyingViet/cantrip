@@ -177,6 +177,9 @@ Only proof categories and counts enter telemetry, never script output.
 
 ### Sessions, Child Tabs & Background Execution
 
+- **Live replies:** The Mac, browser, Cantrip Agent and Familiar show the first text
+  immediately, then smooth uneven bursts in the active reply. Finishing or stopping
+  a reply skips the animation. Reduce Motion disables pacing.
 - **AI workspace & crash recovery:** streaming answers, image/video/file
   attachments, quote-reply to any message, and renameable, lockable, grouped
   session tabs, each with its own terminal. Runs survive crashes and relaunches;

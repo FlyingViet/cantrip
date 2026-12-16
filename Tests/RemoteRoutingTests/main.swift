@@ -564,6 +564,7 @@ private func runTests() async throws {
           classList:{toggle(){},add(){},remove(){},contains(){return false}}});return elements.get(id)};
         function api(path){return new Promise((resolve,reject)=>pending.push({path,resolve,reject}))}
         function renderSessions(items){}
+        function finishWebReply(){}
         function render(session){if(session)rendered.push(session.id)}
         function connection(active){connections.push(active)}
         function pair(show){}

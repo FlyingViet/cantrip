@@ -432,7 +432,9 @@ class FixtureState:
             "visible prompt bubble under the user's finger or reversing scroll momentum.\n\n"
             "Second turn complete with zero scroll anchor drift."
         )
-        chunk_size = 32
+        # Keep growing the visible reply through the drag and the parked-reader sample.
+        # At 32 characters per event the whole turn could finish before touch-down.
+        chunk_size = 8
         chunks = [text[i : i + chunk_size] for i in range(0, len(text), chunk_size)]
         offset = 0
         for chunk in chunks:

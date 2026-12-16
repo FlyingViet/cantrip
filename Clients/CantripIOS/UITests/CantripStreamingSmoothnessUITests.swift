@@ -81,8 +81,9 @@ final class CantripStreamingSmoothnessUITests: XCTestCase {
         try postEndpoint(baseURL: baseURL, path: "api/v1/qa/start-stream-2")
         Thread.sleep(forTimeInterval: 0.65)
         let dragFrom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.36))
-        let dragTo = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62))
-        dragFrom.press(forDuration: 0.04, thenDragTo: dragTo, withVelocity: .default, thenHoldForDuration: 0.02)
+        // Leave the growing tail on screen and avoid flinging it out of the reuse window.
+        let dragTo = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+        dragFrom.press(forDuration: 0.04, thenDragTo: dragTo, withVelocity: .slow, thenHoldForDuration: 0.35)
 
         let finished2 = waitUntil(timeout: 20) {
             self.fetchQAStatus(baseURL: baseURL)?["stream2_finished"] as? Bool == true
@@ -111,8 +112,15 @@ final class CantripStreamingSmoothnessUITests: XCTestCase {
             .matching(NSPredicate(format: "value CONTAINS 'Streamed reply complete' OR label CONTAINS 'Streamed reply complete'"))
             .firstMatch
         for _ in 0..<3 where !finalMarker.exists {
+            if !preLatestButton.exists { break }
             downFrom.press(forDuration: 0.04, thenDragTo: downTo, withVelocity: .slow, thenHoldForDuration: 0.04)
             Thread.sleep(forTimeInterval: 0.30)
+        }
+        // A folded viewport can fit the second turn but not the first turn's footer.
+        if !finalMarker.exists && !preLatestButton.exists {
+            for _ in 0..<3 where !finalMarker.exists {
+                downTo.press(forDuration: 0.04, thenDragTo: downFrom, withVelocity: .slow, thenHoldForDuration: 0.15)
+            }
         }
         Thread.sleep(forTimeInterval: 0.35)
 
@@ -162,6 +170,7 @@ final class CantripStreamingSmoothnessUITests: XCTestCase {
             60.0,
             "Full-run hitch time ratio (including XCUITest AX queries) must stay <= 60 ms/s (observed \(metrics.hitchTimeRatioMsPerSec) ms/s)"
         )
+        XCTAssertGreaterThan(metrics.streamingSamples, 0, "Measure a live resize while dragging or parked")
         XCTAssertLessThanOrEqual(
             metrics.maxStreamingAnchorDriftPt,
             2.0,
@@ -181,6 +190,10 @@ final class CantripStreamingSmoothnessUITests: XCTestCase {
         // Phase D — Scroll up slightly (Latest button must appear and be hittable), then scroll
         // all the way back down to the bottom (Latest button must automatically disappear).
         let latestBtn = app.buttons["Scroll to latest message"]
+        if latestBtn.exists && latestBtn.isHittable {
+            latestBtn.tap()
+            XCTAssertTrue(waitUntil(timeout: 5) { !latestBtn.exists || !latestBtn.isHittable })
+        }
         let nudgeUpFrom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.36))
         let nudgeUpTo = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62))
         nudgeUpFrom.press(forDuration: 0.04, thenDragTo: nudgeUpTo, withVelocity: .slow, thenHoldForDuration: 0.04)

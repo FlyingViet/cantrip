@@ -18,6 +18,8 @@ corners or transparent padding to the iOS asset; the system applies the mask.
   **Artifacts**, **Builds** and background runs
 - 📡 **Every project tab** on your Mac in Home's drawer, with the same chat, dictation,
   hands-free voice and spoken replies; queues, sections and child tabs included
+- **Live replies** show the first text immediately and spread bursts across display
+  frames in the active reply only. Reduce Motion and VoiceOver bypass pacing.
 - 💬 **Work stays on the Mac** — closing or suspending the app never stops a run; reopen it
   to catch up on status and replies
 - 🎙️ **Voice** — on-device Parakeet dictation plus a full-screen, hands-free
