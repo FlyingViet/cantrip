@@ -409,6 +409,7 @@ struct SettingsToolsPage: View {
             embedded: true,
             leading: {
                 Section { SettingsScopeLabel.allTabs(on: remote.macName) }
+                Section { ConnectorsLink(remote: remote, tabID: nil) }
                 SettingsGitHubSection(remote: remote, backends: backends, onOpenHome: onOpenHome)
                 Section {
                     NavigationLink {

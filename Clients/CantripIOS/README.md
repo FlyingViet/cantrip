@@ -255,6 +255,23 @@ Tabs drawer.
 
 ### Settings
 
+**Tools & Integrations › Connectors** lets you search the Mac’s directory locally, discover
+recommended apps and add accounts. Load the MCP Registry or Composio explicitly. Set up
+Composio’s key in **Launcher Settings › Connectors** on the Mac, never in a message or
+connector URL. Custom connectors require a trusted public HTTPS endpoint. With MCP sharing on,
+review the service, name the account, choose read-only where available, and select Home,
+project tabs or individual agents. Agent tool policies still apply. For Composio, Cantrip
+enforces read-only based on the catalog; the provider may grant broader access. Finish sign-in
+and review requested permissions in your Mac browser. Under **Connected**, manage access,
+reconnect after changing access mode, or
+disconnect a single account. **Advanced · MCP Servers** retains individual backend switches.
+Older Macs can keep using their existing MCP controls.
+
+Sending a draft about Linear issues opens a local review before sending. The message and
+attachments stay in the composer while you connect. Choose **Send Original Message** once
+ready, explicitly send without connecting, or cancel to keep editing. Signing in never sends
+the draft automatically.
+
 Settings opens on a status card (the Mac in use and how this device reaches it, what new
 tabs run on, and the usage-limit backups) with the **Pause Agent** switch under it: while
 it's on, this device sends nothing, on any tab, and chat shows **Agent paused** with

@@ -6,6 +6,7 @@ import vm from "node:vm";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const swift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp.swift`, "utf8");
+const connectorsSwift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp+Connectors.swift`, "utf8");
 const repliesSwift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp+Replies.swift`, "utf8");
 const queueSwift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp+Queue.swift`, "utf8");
 const activitySwift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp+Activity.swift`, "utf8");
@@ -73,7 +74,8 @@ function templateSlice(startMarker, endMarker) {
 // stops every function in the browser Remote from being defined.
 {
     const template = swift.slice(swift.indexOf('static let webAppTemplate = """') + 'static let webAppTemplate = """'.length);
-    const html = swiftUnescape(expandTemplateInterpolations(template.slice(0, template.indexOf('\n    """'))));
+    const html = swiftUnescape(expandTemplateInterpolations(template.slice(0, template.indexOf('\n    """')))
+        .replace("__CONNECTOR_SCRIPT__", () => extractSwiftMultilineLiteral(connectorsSwift, "static let connectorWebScript")));
     const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map(match => match[1]);
     expect(scripts.length > 0, "the page has a script");
     for (const script of scripts) {

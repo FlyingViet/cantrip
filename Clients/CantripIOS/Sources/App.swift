@@ -29,7 +29,9 @@ struct HermesApp: App {
     var body: some Scene {
         WindowGroup {
             #if DEBUG
-            if CantripUITestFixtures.showsImageViewer {
+            if let screen = UserDefaults.standard.string(forKey: "CantripUITestConnectors") {
+                ConnectorPreviewScreen(screen: screen).preferredColorScheme(.dark)
+            } else if CantripUITestFixtures.showsImageViewer {
                 CantripImageViewerFixtureView().preferredColorScheme(.dark)
             } else if let agentsMode = CantripAgentsFixtureMode.current {
                 CantripAgentsFixtureScreen(mode: agentsMode, remote: remoteModel)

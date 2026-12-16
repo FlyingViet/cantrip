@@ -57,7 +57,7 @@ extension RemoteControlServer {
       {id:"native.backends",title:"Agent Backends & Sign-ins",subtitle:"Ready backends and Add another backend setup",destination:"models",scope:"allTabs",keywords:["backends","claude","copilot","codex","sign in"],action:"backends"},
       {id:"native.acpProfiles",title:"ACP Profiles",subtitle:"Agent Client Protocol stdio CLI profiles",destination:"models",scope:"allTabs",isAdvanced:true,keywords:["acp","profiles","agents","opencode","gemini","cursor","kiro","advanced"]},
       {id:"native.buildResources",title:"Build Resources",subtitle:"Heavy build queue, build root, and resource limits",destination:"workspace",scope:"allTabs",isAdvanced:true,keywords:["build","builds","resources","queue","slots","advanced"]},
-      {id:"native.mcp",title:"MCP Servers",subtitle:"Manage shared Model Context Protocol servers",destination:"tools",scope:"allTabs",keywords:["mcp","servers","integrations"],action:"mcp"},
+      {id:"native.mcp",title:"Connectors",subtitle:"Discover apps and manage connected accounts",destination:"tools",scope:"allTabs",keywords:["mcp","servers","integrations","connectors"],action:"mcp"},
       {id:"native.skills",title:"Skills & Rules",subtitle:"Shared skills synced across all backends",destination:"tools",scope:"allTabs",keywords:["skills","rules","library"],action:"skills"},
       {id:"native.hooks",title:"Cantrip Hooks",subtitle:"Deterministic lifecycle hooks and repo trust",destination:"tools",scope:"allTabs",isAdvanced:true,keywords:["hooks","trust","automation","advanced"]},
       {id:"native.policy",title:"Agent Policy & Privacy Gate",subtitle:"Allow/ask/deny guardrails and Privacy Gate routing",destination:"privacy",scope:"allTabs",keywords:["policy","privacy","gate","enforce","observe","rules"],action:"policy"},
@@ -463,7 +463,7 @@ extension RemoteControlServer {
       }
       const shortcuts=[];
       if(destMeta.id==="models")shortcuts.push(["Backends & Sign-ins","backends"]);
-      if(destMeta.id==="tools")shortcuts.push(["MCP Servers","mcp"],["Skills & Rules","skills"]);
+      if(destMeta.id==="tools")shortcuts.push(["Connectors","mcp"],["Skills & Rules","skills"]);
       if(destMeta.id==="devices")shortcuts.push(["View Mac & Permissions","desktop"]);
       if(destMeta.id==="privacy")shortcuts.push(["Agent Policy & Privacy Gate","policy"],["Secrets Broker","secrets"]);
       if(destMeta.id==="privacy"){

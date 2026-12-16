@@ -324,7 +324,8 @@ final class PrivateLocalTools: @unchecked Sendable {
     /// Every enabled server and its read-only tools, listed through the relay (cached). Callers
     /// that arrive while a listing runs share it, `refresh` included.
     func catalog(refresh: Bool = false) async -> [Server] {
-        let servers = registry().filter(\.enabled)
+        // Code mode and Private Local must not enumerate hosted account tools outside their grant.
+        let servers = registry().filter { $0.enabled && $0.connector == nil }
         let key = servers.map { "\($0.name)|\($0.url ?? $0.command ?? "")|\($0.tools ?? [])" }.joined(separator: ";")
         let path = socketPath(), timeout = listTimeout, lifetime = cacheLifetime
         enum Lookup { case cached([Server]), listing(Task<[Server], Never>) }

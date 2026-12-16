@@ -426,6 +426,9 @@ enum SettingsSearchIndex {
                     destination: .workspace, scope: .allTabs, isAdvanced: true, iOSOnly: false, macOnly: false, requiresManifestPage: nil),
 
         // Tools & Integrations
+        NativeEntry(id: "native.connectors", title: "Connectors", subtitle: "Discover apps, connect accounts and review agent access",
+                    keywords: ["connectors", "directory", "custom", "linear", "composio", "registry", "integrations", "permissions"],
+                    destination: .tools, scope: .allTabs, isAdvanced: false, iOSOnly: false, macOnly: false, requiresManifestPage: nil),
         NativeEntry(id: "native.mcp", title: "MCP Servers", subtitle: "Shared Model Context Protocol servers and credentials",
                     keywords: ["mcp", "servers", "integrations", "tools", "oauth", "bitwarden", "homelab"],
                     destination: .tools, scope: .allTabs, isAdvanced: false, iOSOnly: false, macOnly: false, requiresManifestPage: nil),

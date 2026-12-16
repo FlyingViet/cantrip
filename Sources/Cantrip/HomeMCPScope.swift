@@ -177,7 +177,7 @@ enum HomeMCPScope {
         defaults: UserDefaults = .standard
     ) -> Set<String> {
         guard role == .homeChat, HomeLazyMCP.isEnabled else { return [] }
-        let candidates = Set(configured).union((snapshot?.servers ?? []).map(\.name))
+        let candidates = Set(configured).union((snapshot?.servers ?? []).filter { $0.connector == nil }.map(\.name))
         var deferred = Set<String>()
         for name in candidates {
             if let server = snapshot?.servers.first(where: { normalize($0.name) == normalize(name) }),
@@ -200,7 +200,7 @@ enum HomeMCPScope {
         snapshot: MCPRegistry.Snapshot? = MCPRegistry.load(),
         defaults: UserDefaults = .standard
     ) -> Set<String> {
-        let candidates = Set(configured).union((snapshot?.servers ?? []).map(\.name))
+        let candidates = Set(configured).union((snapshot?.servers ?? []).filter { $0.connector == nil }.map(\.name))
         var excluded = Set<String>()
         for name in candidates {
             if access(serverName: name, for: role, snapshot: snapshot, defaults: defaults) != .direct {

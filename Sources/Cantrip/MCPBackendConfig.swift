@@ -58,7 +58,12 @@ enum MCPBackendConfig {
 
     /// The servers a backend gets, minus `excluded` (a tab's switches or a scheduled task's limits).
     static func included(_ snapshot: MCPRegistry.Snapshot, backend: BackendKind, excluded: Set<String> = []) -> [MCPServer] {
-        var servers = snapshot.servers.filter { $0.isEnabled(for: backend.rawValue) && !excluded.contains($0.name) }
+        var servers = snapshot.servers.filter { $0.connector == nil && $0.isEnabled(for: backend.rawValue) && !excluded.contains($0.name) }
+        // Present before the first connection, so an existing session can discover new grants.
+        if snapshot.importedAt != nil, !excluded.contains(ConnectorTools.name),
+           !servers.contains(where: { $0.name == ConnectorTools.name }) {
+            servers.append(ConnectorTools.virtualServer)
+        }
         if CodeMode.isEnabled, !excluded.contains(CodeMode.serverName), !servers.contains(where: { $0.name == CodeMode.serverName }) {
             servers.append(CodeMode.virtualServer)
         }
@@ -111,7 +116,7 @@ enum MCPBackendConfig {
         for server in included(snapshot, backend: .claudeCode, excluded: excluded) {
             var entry = command(server, backend: .claudeCode, relay: relay)
             // The config is this tab's own: built-in host MCPs learn the tab from it, not only from the environment.
-            if (server.name == CodeMode.serverName || server.name == LSPBridge.serverName || server.name == HomeLazyMCP.serverName),
+            if (server.name == CodeMode.serverName || server.name == LSPBridge.serverName || server.name == HomeLazyMCP.serverName || server.name == ConnectorTools.name),
                let tab, var args = entry["args"] as? [String] {
                 args += ["--tab", tab.uuidString]
                 entry["args"] = args

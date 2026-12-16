@@ -74,7 +74,7 @@ extension ChatSession {
             if !compiled.allowedMCPServers.isEmpty {
                 let configured = CantripHomeTaskTools.configuredServers()
                 excluded.formUnion(configured.filter {
-                    !compiled.allowedMCPServers.contains(DuplexVoiceToolPolicy.normalizeServerName($0))
+                    $0 != ConnectorTools.name && !compiled.allowedMCPServers.contains(DuplexVoiceToolPolicy.normalizeServerName($0))
                 })
             }
             if let copilotBackend = copilot as? CopilotBackend {

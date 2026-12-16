@@ -30,6 +30,21 @@ struct CantripHomeActionRequest: Equatable {
         "restaurant", "destination", "expected_max_total", "expected_max_price", "confirm", "url", "ref",
     ]
 
+    static func sanitizedMCPValue(_ value: Any, depth: Int = 0) -> Any {
+        guard depth < 32 else { return "[nested data omitted]" }
+        if let object = value as? [String: Any] {
+            var sanitized = [String: Any]()
+            for (key, child) in object {
+                let name = key.lowercased().replacingOccurrences(of: "-", with: "_")
+                sanitized[key] = secretArgumentKeys.contains(where: name.contains)
+                    ? "••••" : sanitizedMCPValue(child, depth: depth + 1)
+            }
+            return sanitized
+        }
+        if let children = value as? [Any] { return children.map { sanitizedMCPValue($0, depth: depth + 1) } }
+        return value
+    }
+
     /// Formats MCP tool arguments for approval cards, keeping high-signal fields first and masking secrets.
     static func formatMCPArguments(_ raw: Any?) -> String? {
         let dict: [String: Any]
@@ -68,7 +83,7 @@ struct CantripHomeActionRequest: Equatable {
                     formatted = number.stringValue
                 }
             } else if JSONSerialization.isValidJSONObject(rawValue),
-                      let data = try? JSONSerialization.data(withJSONObject: rawValue, options: [.sortedKeys]) {
+                      let data = try? JSONSerialization.data(withJSONObject: sanitizedMCPValue(rawValue), options: [.sortedKeys]) {
                 let text = String(decoding: data, as: UTF8.self)
                 formatted = text.count > 400 ? String(text.prefix(400)) + "…" : text
             } else {
@@ -97,7 +112,7 @@ struct CantripHomeActionRequest: Equatable {
     init(mcpServer rawServer: String?, tool rawTool: String?, rawArguments: Any?, readOnly: Bool = false) {
         let trimmedServer = rawServer?.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedTool = rawTool?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmedServer?.lowercased() == Self.homeLazyMCPServer {
+        if trimmedServer?.lowercased() == Self.homeLazyMCPServer || trimmedServer?.lowercased() == "cantrip_connectors" {
             if trimmedTool == Self.homeLazyMCPListTool {
                 self.init(
                     kind: .mcp,
@@ -246,6 +261,8 @@ struct CantripHomeActionRequest: Equatable {
             taskInput = true
         case "invoke_subagent":
             self.init(kind: .other, tool: name)
+        case let tool where tool.hasPrefix("mcp_cantrip_connectors_"):
+            self.init(mcpServer: "cantrip_connectors", tool: String(tool.dropFirst("mcp_cantrip_connectors_".count)), rawArguments: input)
         case let tool where tool.hasPrefix("mcp__") || tool.hasPrefix("mcp_"):
             let sep = tool.hasPrefix("mcp__") ? "__" : "_"
             let parts = tool.components(separatedBy: sep)

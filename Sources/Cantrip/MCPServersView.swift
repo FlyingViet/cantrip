@@ -7,6 +7,7 @@ struct MCPServersView: View {
     @ObservedObject var hub: MCPServerHub
     @State private var preview: String?
     @State private var error: String?
+    @State private var directoryOpen = false
     private static let backends: [BackendKind] = [.copilot, .claudeCode, .codex, .antigravity]
 
     init(hub: MCPServerHub? = nil) {
@@ -15,7 +16,10 @@ struct MCPServersView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("MCP Servers").font(.caption.weight(.semibold))
+            Button { directoryOpen = true } label: {
+                Label("Connectors", systemImage: "square.grid.2x2")
+            }
+            .sheet(isPresented: $directoryOpen) { ConnectorBrowser(hub: hub) }
             if hub.snapshot.importedAt == nil {
                 Text("Copilot and Claude Code each keep their own MCP servers, and remote ones sign in separately. Cantrip can keep one list for every backend, sign in itself and hold credentials only in the keychain.")
                     .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -30,8 +34,10 @@ struct MCPServersView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let error { Text(error).font(.caption2).foregroundStyle(.orange) }
-            ForEach(hub.snapshot.servers) { server in
-                MCPServerRow(server: server, state: hub.states[server.name], backends: Self.backends, hub: hub)
+            DisclosureGroup("Advanced · MCP Servers") {
+                ForEach(hub.snapshot.servers.filter { $0.connector == nil }) { server in
+                    MCPServerRow(server: server, state: hub.states[server.name], backends: Self.backends, hub: hub)
+                }
             }
         }
         .task { await hub.refreshStates() }
@@ -141,7 +147,7 @@ struct MCPServerRow: View {
                 if let index = snapshot.servers.firstIndex(where: { $0.name == server.name }) { snapshot.servers[index].enabled = on }
             }
         })) {
-            Text(server.name).font(.caption.weight(.medium)).lineLimit(1).truncationMode(.middle)
+            Text(server.connector?.listing.title ?? server.name).font(.caption.weight(.medium)).lineLimit(1).truncationMode(.middle)
         }
         .toggleStyle(.checkbox)
     }

@@ -334,7 +334,8 @@ struct AgentCompiledPolicy: Equatable, Sendable {
         // 3. Per-agent MCP allowlist & read-only MCP guardrails.
         if request.kind == .mcp {
             let normalizedServer = DuplexVoiceToolPolicy.normalizeServerName(request.server ?? "")
-            if !allowedMCPServers.isEmpty, !normalizedServer.isEmpty, !allowedMCPServers.contains(normalizedServer) {
+            let connectorSearch = request.server == ConnectorTools.name && request.tool == HomeLazyMCP.listTool
+            if !connectorSearch, !allowedMCPServers.isEmpty, !normalizedServer.isEmpty, !allowedMCPServers.contains(normalizedServer) {
                 return .deny(
                     reason: "Blocked by \(agentName)'s tool scope: MCP server '\(request.server ?? normalizedServer)' is not enabled for this agent.",
                     by: "Agent Tool Scope (\(agentName))"
@@ -342,7 +343,7 @@ struct AgentCompiledPolicy: Equatable, Sendable {
             }
             let enforcesReadOnlyHere = readOnlyMCPAll
                 || (!normalizedServer.isEmpty && readOnlyMCPServers.contains(normalizedServer))
-            if enforcesReadOnlyHere, !AgentConsultPolicy.isReadOnlyMCPTool(server: request.server, tool: request.tool) {
+            if !connectorSearch, enforcesReadOnlyHere, !AgentConsultPolicy.isReadOnlyMCPTool(server: request.server, tool: request.tool) {
                 return .deny(
                     reason: "Blocked by \(agentName)'s read-only MCP guardrail: mutating MCP tool '\(request.server ?? "mcp")/\(request.tool ?? "tool")' is not permitted.",
                     by: "Agent Guardrail (\(agentName))"

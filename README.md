@@ -232,6 +232,10 @@ Only proof categories and counts enter telemetry, never script output.
 
 ### Launcher, Cards, Backends & Shared Resources
 
+- **[Connectors](docs/extensions-and-skills.md#connect-an-app):** find apps, review access and
+  choose accounts on Mac, iPhone, Duo or the browser Remote. The Mac keeps sign-ins in
+  Keychain and searches connected apps locally. Only two discovery and invocation tools
+  are advertised, regardless of how many accounts you connect through the directory.
 - **Launcher & 3-column Home Window:** press `⌥Space` to open apps, search
   Spotlight, calculate, convert units, and run shell commands, or work inside
   the native 3-column **Home Window** with collapsible sections, Specialist

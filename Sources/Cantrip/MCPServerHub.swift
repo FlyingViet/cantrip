@@ -190,6 +190,13 @@ final class MCPServerHub: ObservableObject {
 
     @Published private(set) var snapshot: MCPRegistry.Snapshot
     @Published private(set) var states: [String: State] = [:]
+    @Published var directory = ConnectorDirectory.recommendations
+    var directoryCursor: String?
+    var refreshingDirectory = false
+    var changingConnectors = Set<String>()
+    let composio: ComposioConnector
+    private(set) lazy var connectorIndex = ConnectorIndex(snapshot.servers)
+    private(set) var connectorAuthorizations = [String: UUID]()
     /// Bumps when anything a client shows changes.
     @Published private(set) var revision = UUID()
     /// A sign-in needs your OK (approve or log in), for push alerts.
@@ -204,9 +211,11 @@ final class MCPServerHub: ObservableObject {
     var accessProbe: (URL, [String: String]) async -> MCPOAuth.Access = { await MCPOAuth.detectAccess(server: $0, headers: $1) }
     /// Syncs backend configs after registry writes; tests may inject failures to verify atomic rollback.
     var backendSync: (MCPRegistry.Snapshot) throws -> Void = { try MCPMigration.sync($0) }
+    var registrySave: (MCPRegistry.Snapshot) throws -> Void = { try MCPRegistry.save($0) }
 
-    init(signIns: MCPSignIns = .shared, snapshot: MCPRegistry.Snapshot? = nil) {
+    init(signIns: MCPSignIns = .shared, snapshot: MCPRegistry.Snapshot? = nil, composio: ComposioConnector = .init()) {
         self.signIns = signIns
+        self.composio = composio
         self.snapshot = snapshot ?? MCPRegistry.load() ?? MCPRegistry.Snapshot()
     }
 
@@ -219,7 +228,7 @@ final class MCPServerHub: ObservableObject {
     func update(_ change: (inout MCPRegistry.Snapshot) -> Void) throws {
         var copy = snapshot
         change(&copy)
-        try MCPRegistry.save(copy)
+        try registrySave(copy)
         apply(copy)
         do { try backendSync(copy) } catch { Log.write("mcp: couldn't update backend configs: \(error.localizedDescription)") }
     }
@@ -231,13 +240,13 @@ final class MCPServerHub: ObservableObject {
         let prior = snapshot
         var copy = snapshot
         change(&copy)
-        try MCPRegistry.save(copy)
+        try registrySave(copy)
         do {
             try backendSync(copy)
         } catch let syncError {
             var restoreErrors: [String] = []
             do {
-                try MCPRegistry.save(prior)
+                try registrySave(prior)
             } catch {
                 restoreErrors.append("registry-restore: \(error.localizedDescription)")
             }
@@ -262,17 +271,24 @@ final class MCPServerHub: ObservableObject {
     private func apply(_ new: MCPRegistry.Snapshot) {
         let old = snapshot
         snapshot = new
+        connectorIndex = ConnectorIndex(new.servers)
         revision = UUID()
-        for name in Set(old.servers.map(\.name)).union(new.servers.map(\.name)) {
-            let before = old.servers.first { $0.name == name }
-            let after = new.servers.first { $0.name == name }
+        HomeLazyMCPHost.shared.clearCache()
+        let previous = Dictionary(old.servers.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+        let current = Dictionary(new.servers.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+        for name in Set(previous.keys).union(current.keys) where previous[name] != current[name] {
+            let before = previous[name], after = current[name]
             if HomeRelayPool.fingerprint(for: before) != HomeRelayPool.fingerprint(for: after) {
                 HomeRelayPool.shared.invalidate(server: name)
             }
         }
         var recheck = false
         for name in Set(states.keys).union(flows.keys) {
-            let before = old.servers.first { $0.name == name }, after = new.servers.first { $0.name == name }
+            let before = previous[name], after = current[name]
+            if before?.connector != nil && before != after {
+                connectorAuthorizations[name] = after?.enabled == true && states[name]?.phase == .ready
+                    && before?.url == after?.url && before?.oauth == after?.oauth ? UUID() : nil
+            }
             guard before?.oauth != after?.oauth || before?.url != after?.url else { continue }
             // A sign-in started for the old setting has nothing left to finish.
             cancel(name)
@@ -304,8 +320,16 @@ final class MCPServerHub: ObservableObject {
         }
     }
 
-    private func set(_ name: String, _ state: State) {
+    func set(_ name: String, _ state: State) {
         states[name] = state
+        if server(name)?.connector != nil {
+            if state.phase == .ready {
+                if connectorAuthorizations[name] == nil { connectorAuthorizations[name] = UUID() }
+            } else {
+                connectorAuthorizations[name] = nil
+                HomeLazyMCPHost.shared.clearCache()
+            }
+        }
         revision = UUID()
         if ![.awaitingApproval, .needsLogin, .needsSignIn, .locked].contains(state.phase) { MCPHost.shared.resolveAlert(name) }
     }
@@ -313,14 +337,26 @@ final class MCPServerHub: ObservableObject {
     /// Reads each OAuth server's sign-in from the Keychain.
     func refreshStates() async {
         for server in snapshot.servers {
+            if server.connector?.isManaged == true {
+                guard flows[server.name] == nil, !changingConnectors.contains(server.name) else { continue }
+                do {
+                    let ready = try composio.configured && composio.connected(server: server.name)
+                    set(server.name, State(phase: ready ? .ready : .needsSignIn))
+                } catch {
+                    set(server.name, State(phase: .locked, message: "Check Composio in Connectors on your Mac."))
+                }
+                continue
+            }
             guard server.oauth else {
                 // Sign-in phases belong to OAuth servers; only a keychain problem the relay reported stays.
                 if ![.ready, .locked].contains(states[server.name]?.phase) { set(server.name, State(phase: .ready)) }
                 continue
             }
-            if flows[server.name] != nil { continue }
+            if flows[server.name] != nil || changingConnectors.contains(server.name) { continue }
             do {
-                if let credential = try await signIns.credential(server.name) {
+                let credential = try await signIns.credential(server.name)
+                guard self.server(server.name) == server, flows[server.name] == nil, !changingConnectors.contains(server.name) else { continue }
+                if let credential {
                     set(server.name, State(phase: .ready, expiresAt: credential.expiresAt))
                 } else {
                     set(server.name, State(phase: .needsSignIn, message: "Not signed in."))
@@ -337,7 +373,8 @@ final class MCPServerHub: ObservableObject {
         let locked = message.contains("keychain")
         // A server without sign-in can only have a keychain problem (its credential header).
         guard locked || server(name)?.oauth != false else { return }
-        set(name, State(phase: locked ? .locked : .needsSignIn, message: message))
+        let safe = server(name)?.connector == nil ? message : "Check your Mac Keychain and reconnect this account."
+        set(name, State(phase: locked ? .locked : .needsSignIn, message: safe))
         onNeedsAttention?(name, locked ? .locked : .needsSignIn)
     }
 
@@ -345,7 +382,21 @@ final class MCPServerHub: ObservableObject {
 
     func connect(_ name: String) {
         guard let server = server(name), server.oauth, let address = server.url.flatMap(URL.init(string:)),
-              flows[name] == nil else { return }
+              flows[name] == nil, !changingConnectors.contains(name) else { return }
+        if let grant = server.connector, grant.isManaged {
+            set(name, State(phase: .connecting, message: "Finish connecting \(grant.listing.title) in the browser on your Mac."))
+            flows[name] = Task {
+                defer { flows[name] = nil }
+                do {
+                    try await composio.connect(server: name, listing: grant.listing, open: openInDefaultBrowser)
+                    try Task.checkCancellation()
+                    set(name, State(phase: .ready))
+                } catch {
+                    set(name, State(phase: .failed, message: Task.isCancelled ? "Sign-in cancelled." : "Could not connect. Check Composio on your Mac and retry."))
+                }
+            }
+            return
+        }
         set(name, State(phase: .connecting, message: "Finding where \(name) signs in…"))
         flows[name] = Task { [weak self] in
             guard let self else { return }
@@ -373,7 +424,8 @@ final class MCPServerHub: ObservableObject {
                 // sign-in, not a failure with Swift's CancellationError text.
                 let cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled
                 let failure = cancelled ? MCPOAuth.Failure(kind: .denied, message: "Sign-in was cancelled.") : error as? MCPOAuth.Failure
-                let message = failure?.message ?? error.localizedDescription
+                let message = server.connector == nil ? (failure?.message ?? error.localizedDescription)
+                    : (cancelled ? "Sign-in cancelled." : "Sign-in didn’t finish. Check the service in your Mac browser and retry.")
                 if self.signsIn(name, at: server.url) {
                     self.set(name, State(phase: failure?.kind == .keychain ? .locked : (failure?.kind == .denied ? .needsSignIn : .failed),
                                          message: message))
@@ -401,12 +453,37 @@ final class MCPServerHub: ObservableObject {
     }
 
     func signOut(_ name: String) async {
-        try? await signIns.signOut(name)
-        set(name, State(phase: .needsSignIn, message: "Signed out."))
+        guard changingConnectors.insert(name).inserted else { return }
+        defer { changingConnectors.remove(name) }
+        if server(name)?.connector != nil { set(name, State(phase: .needsSignIn, message: "Signing out…")) }
+        do {
+            try await revokeCredentials(name)
+            set(name, State(phase: .needsSignIn, message: "Signed out."))
+        } catch {
+            set(name, State(phase: .failed, message: "Could not sign out. Check the Keychain or provider and retry."))
+        }
+    }
+
+    func revokeCredentials(_ name: String) async throws {
+        cancel(name)
+        await waitForSignIn(name)
+        if server(name)?.connector?.isManaged == true {
+            try await composio.disconnect(server: name)
+        } else {
+            try await signIns.signOut(name)
+            if server(name)?.connector != nil { try await signIns.forgetClient(name) }
+        }
+
+    }
+
+    func waitForSignIn(_ name: String) async {
+        await flows[name]?.value
     }
 
     private func signIn(_ name: String, address: URL) async throws {
-        let endpoints = try await MCPOAuth.discover(server: address)
+        let isConnector = server(name)?.connector != nil
+        var endpoints = try await MCPOAuth.discover(server: address, transport: isConnector ? MCPOAuth.connectorTransport : MCPOAuth.defaultTransport)
+        if isConnector { try endpoints.prepareConnectorConsent() }
         // Listen where the saved registration redirects, so it can be reused.
         let reusePort = (try? await signIns.registeredClient(name))?.port
         let callback: MCPOAuth.Callback
@@ -444,6 +521,15 @@ final class MCPServerHub: ObservableObject {
     /// Opens the consent page in agent Chrome and walks it with you; falls back to the Mac's
     /// default browser when agent Chrome isn't running. Returns the redirect's query fields.
     private func authorize(_ name: String, url: URL, callback: MCPOAuth.Callback, redirect: String) async throws -> [String: String] {
+        if let grant = server(name)?.connector {
+            try Task.checkCancellation()
+            openInDefaultBrowser(url)
+            set(name, State(phase: .needsLogin, message: "Review permissions for \(grant.listing.title) and finish signing in on your Mac."))
+            onNeedsAttention?(name, .needsLogin)
+            return try await withTaskCancellationHandler {
+                try await callback.wait(timeout: 15 * 60)
+            } onCancel: { callback.cancel() }
+        }
         guard await chrome.isRunning(), let tab = try? await chrome.open(url) else {
             openInDefaultBrowser(url)
             set(name, State(phase: .needsLogin, message: "Agent Chrome isn't running, so the sign-in opened in the Mac's browser. Finish it there."))
@@ -511,14 +597,31 @@ final class MCPServerHub: ObservableObject {
                     + server.args.map { ($0 as NSString).lastPathComponent }).joined(separator: " "),
             ]
             if let tools = server.tools { item["tools"] = tools }
+            if let grant = server.connector { item["connector"] = connectorJSON(grant) }
             if var state = states[server.name] {
                 if !includeScreenshots { state.screenshot = nil }
+                if server.connector != nil {
+                    state.page?.url = ""
+                    state.page?.text = ""
+                    state.screenshot = nil
+                }
                 if let data = try? encoder.encode(state), let object = try? JSONSerialization.jsonObject(with: data) {
                     item["state"] = object
                 }
             }
             return item
         }
-        return ["servers": servers, "revision": revision.uuidString, "supportsApproval": true]
+        return ["servers": servers, "revision": revision.uuidString, "supportsApproval": true,
+                "supportsConnectors": true, "directory": connectorJSON(directory),
+                "sharingEnabled": snapshot.importedAt != nil, "composioConfigured": composio.configured,
+                "connectorAgents": SpecialistAgentStore.shared.agents.map { ["name": $0.name, "id": $0.id.uuidString] }]
+    }
+
+    private func connectorJSON(_ value: some Encodable) -> Any {
+        do { return try JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) }
+        catch {
+            Log.write("connectors: unable to encode directory or grant")
+            return NSNull()
+        }
     }
 }

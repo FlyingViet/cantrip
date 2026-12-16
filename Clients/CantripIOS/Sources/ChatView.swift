@@ -67,6 +67,7 @@ struct ChatView: View {
     @State var imageImportID: UUID?
     @State var composerPaste: ComposerPasteRequest?
     @State var submittingRemote = false
+    @State var connectorPrompt: ConnectorPrompt?
     @State var imageSendError: String?
     @State var composerRevision = UUID()
     @State var chatAvailableHeight: CGFloat = 600
@@ -207,6 +208,7 @@ struct ChatView: View {
         } duoSpaceOverlay: { _ in
             duoSpaceOverlayContent
         }
+        .sheet(item: $connectorPrompt) { reviewLinear($0) }
         .modifier(ChatViewHomeSheetsModifier(
             env: env,
             remote: remote,

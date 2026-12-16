@@ -71,6 +71,7 @@ final class HomeLazyMCPHost: @unchecked Sendable {
     /// Test seams for deterministic unit tests without launching real external MCP processes.
     var listServerToolsOverride: ((MCPServer, Caller) async throws -> [[String: Any]])?
     var callServerToolOverride: ((MCPServer, String, [String: Any], Caller) async throws -> (text: String, isError: Bool))?
+    var connectorAccess: @MainActor (Caller) -> ConnectorAccess? = { ConnectorAccess.current($0) }
 
     private let cacheLock = NSLock()
     private var catalogCache: [String: CachedCatalog] = [:]
@@ -142,6 +143,7 @@ final class HomeLazyMCPHost: @unchecked Sendable {
     // MARK: - MCP JSON-RPC Handlers
 
     func listTools(_ hello: MCPRelay.Hello) -> [[String: Any]] {
+        if hello.server == ConnectorTools.name { return ConnectorTools.schemas }
         let caller = resolveCaller(hello)
         let servers = availableServers(for: caller)
         let serverNames = servers.map(\.name)
@@ -222,6 +224,9 @@ final class HomeLazyMCPHost: @unchecked Sendable {
         connections: HomeLazyMCPConnections
     ) async -> (text: String, isError: Bool) {
         let caller = resolveCaller(hello)
+        if hello.server == ConnectorTools.name {
+            return await connectorCall(name, arguments: arguments, caller: caller, connections: connections)
+        }
         guard caller.role == .homeChat, !caller.isTaskRun else {
             return ("cantrip_home_mcp is only available to attended Cantrip Home and Familiar chats.", true)
         }
@@ -418,12 +423,13 @@ final class HomeLazyMCPHost: @unchecked Sendable {
         }
     }
 
-    private func discoverTools(
+    func discoverTools(
         for server: MCPServer,
         caller: Caller,
-        connections: HomeLazyMCPConnections
+        connections: HomeLazyMCPConnections,
+        authorization: UUID? = nil
     ) async throws -> [[String: Any]] {
-        let fingerprint = HomeRelayPool.fingerprint(for: server)
+        let fingerprint = HomeRelayPool.fingerprint(for: server) + (authorization?.uuidString ?? "")
         let now = Date()
         if let cached = cacheLock.withLock({ catalogCache[server.name] }),
            cached.fingerprint == fingerprint,
@@ -434,8 +440,10 @@ final class HomeLazyMCPHost: @unchecked Sendable {
         let rawTools: [[String: Any]]
         if let override = listServerToolsOverride {
             rawTools = try await override(server, caller)
+        } else if let grant = server.connector, grant.isManaged {
+            rawTools = try await ComposioConnector().tools(server: server.name, listing: grant.listing, readOnly: grant.readOnly)
         } else {
-            let client = try await connections.client(server.name)
+            let client = try await connections.client(server.name, authorization: authorization)
             rawTools = try await client.listTools()
         }
 
@@ -493,6 +501,8 @@ final class HomeLazyMCPConnections: @unchecked Sendable {
     private let path: String
     private let lock = NSLock()
     private var clients: [String: MCPRelayClient] = [:]
+    private var authorizations = [String: UUID]()
+    let connectorResults = ConnectorResults()
     private var closed = false
 
     init(hello: MCPRelay.Hello, path: String) {
@@ -500,7 +510,15 @@ final class HomeLazyMCPConnections: @unchecked Sendable {
         self.path = path
     }
 
-    func client(_ server: String) async throws -> MCPRelayClient {
+    func client(_ server: String, authorization: UUID? = nil) async throws -> MCPRelayClient {
+        if let authorization {
+            let old = lock.withLock { () -> MCPRelayClient? in
+                guard authorizations[server] != authorization else { return nil }
+                authorizations[server] = authorization
+                return clients.removeValue(forKey: server)
+            }
+            old?.close()
+        }
         if let existing = lock.withLock({ clients[server] }), !existing.isClosed {
             return existing
         }
@@ -508,7 +526,8 @@ final class HomeLazyMCPConnections: @unchecked Sendable {
             server: server,
             tab: hello.tab.flatMap(UUID.init(uuidString:)),
             backend: hello.backend ?? "",
-            path: path
+            path: path,
+            hostCapability: hello.server == ConnectorTools.name ? MCPHost.connectorCapability : nil
         )
         do {
             try await client.open()
@@ -517,7 +536,7 @@ final class HomeLazyMCPConnections: @unchecked Sendable {
             throw error
         }
         let (chosen, duplicate): (MCPRelayClient?, MCPRelayClient?) = lock.withLock {
-            if closed { return (nil, client) }
+            if closed || authorization != authorizations[server] { return (nil, client) }
             if let existing = clients[server], !existing.isClosed { return (existing, client) }
             let stale = clients[server]
             clients[server] = client
@@ -574,7 +593,7 @@ final class HomeLazyMCPUpstream: Upstream, @unchecked Sendable {
             reply(id, [
                 "protocolVersion": params["protocolVersion"] as? String ?? "2025-03-26",
                 "capabilities": ["tools": [String: Any]()],
-                "serverInfo": ["name": HomeLazyMCP.serverName, "version": "1"],
+                "serverInfo": ["name": hello.server, "version": "1"],
             ])
         case "ping":
             reply(id, [:])

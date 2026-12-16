@@ -22,6 +22,10 @@ The iOS app lives next to this folder in [`Clients/CantripIOS`](../CantripIOS/).
 compiles its `Sources/` and `Shared/`
 directly, so pairing, LAN/Tailscale routing, history paging, sending, input requests,
 tasks, artifacts, background runs, MCP Apps and voice all run the exact same code.
+
+**Settings › Tools & Integrations › Connectors** uses the same directory, permission review,
+account management and unsent Linear draft flow as [Cantrip Agent](../CantripIOS/README.md#settings).
+The selected Mac handles sign-in. Existing MCP server and local model tool controls remain available.
 The Swift module even has the iOS app's internal name, `Hermes`, so the shared logic test
 suites run here unchanged.
 

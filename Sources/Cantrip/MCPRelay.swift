@@ -408,6 +408,10 @@ final class MCPRelay: @unchecked Sendable {
 
             let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any]
             let id = object?["id"]
+            if let server = resolvedServer, server.connector != nil,
+               let relay, relay.environment.server(server.name) != server || relay.environment.refusal(hello, server) != nil {
+                refusal = "Connection changed. Search Connectors again."
+            }
             if let refusal {
                 if let id { send(MCPRelay.errorReply(id: id, message: refusal)) }
                 return
@@ -1217,12 +1221,18 @@ final class HTTPUpstream: Upstream, @unchecked Sendable {
         let (session, version) = lock.withLock { (sessionID, protocolVersion) }
         if let session { request.setValue(session, forHTTPHeaderField: "Mcp-Session-Id") }
         if let version { request.setValue(version, forHTTPHeaderField: "MCP-Protocol-Version") }
+        var credentialMask: SecretMasker?
         if server.oauth {
             let token = try await environment.signIns.accessToken(for: server.name, force: !retryAuthorization)
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            if server.connector != nil { credentialMask = SecretMasker([(label: "connector", value: token)], maskAllLengths: true) }
+        }
+        if server.connector != nil {
+            _ = try ConnectorDirectory.endpoint(url.absoluteString, resolveDNS: true)
         }
         let (data, response) = try await environment.transport(request)
-        if response.statusCode == 401, server.oauth, retryAuthorization {
+        if response.statusCode == 401, server.oauth, retryAuthorization,
+           server.connector == nil || ((try? JSONSerialization.jsonObject(with: message)) as? [String: Any])?["method"] as? String != "tools/call" {
             return try await post(message, retryAuthorization: false)
         }
         if let id = response.value(forHTTPHeaderField: "Mcp-Session-Id") { lock.withLock { sessionID = id } }
@@ -1237,7 +1247,8 @@ final class HTTPUpstream: Upstream, @unchecked Sendable {
             throw MCPOAuth.Failure(kind: .exchange, message: "HTTP \(response.statusCode)")
         }
         let type = response.value(forHTTPHeaderField: "Content-Type")?.lowercased() ?? ""
-        let messages = type.contains("text/event-stream") ? Self.events(in: data) : [data]
+        let filtered = credentialMask?.mask(data) ?? data
+        let messages = type.contains("text/event-stream") ? Self.events(in: filtered) : [filtered]
         for message in messages where !message.isEmpty {
             noteVersion(message)
             deliver(message)

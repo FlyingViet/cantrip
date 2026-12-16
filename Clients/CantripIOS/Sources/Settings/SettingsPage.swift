@@ -60,7 +60,7 @@ enum SettingsDestination: String, CaseIterable, Identifiable, Hashable {
         case .general: return "Interface, mascot, startup, CLI and updates"
         case .models: return "Backend, adaptive prompts, tiers, quotas and backups"
         case .workspace: return "Cantrip Home, tabs, memory vault, Muse and build resources"
-        case .tools: return "MCP servers, Skills, Hooks, GitHub and OpenAI API"
+        case .tools: return "Connectors, MCP servers, Skills, Hooks, GitHub and OpenAI API"
         case .voice: return "Full-Duplex Voice, speech, dictation, replies and alerts"
         case .devices: return "Paired Macs, Remote Control, QR pairing, Watch and View Mac"
         case .privacy: return "Location, personal context, Privacy Gate, Policy, Sandbox and Secrets"

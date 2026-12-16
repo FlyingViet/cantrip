@@ -153,6 +153,7 @@ targets:
       - path: ../CantripIOS/Tests/CantripMacContextTests.swift
       - path: ../CantripIOS/Tests/CantripTabBackTransitionTests.swift
       - path: ../CantripIOS/Tests/CantripMCPAppTests.swift
+      - path: ../CantripIOS/Tests/ConnectorTests.swift
       - path: ../CantripIOS/Tests/CantripPromptUsageTests.swift
       - path: ../CantripIOS/Tests/CantripQueueTests.swift
       - path: ../CantripIOS/Tests/CantripAutomatedNoticeTests.swift

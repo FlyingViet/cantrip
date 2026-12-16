@@ -5,6 +5,12 @@ import SwiftUI
 struct CantripMCPSnapshot: Decodable, Equatable {
     var servers: [CantripMCPServer]
     var tabDisabled: [String]?
+    var supportsConnectors: Bool?
+    var directory: [ConnectorListing]?
+    var connectorAgents: [ConnectorAgent]?
+    var composioConfigured: Bool?
+    var sharingEnabled: Bool?
+    var directoryError: String?
 }
 
 struct CantripMCPServer: Decodable, Equatable, Identifiable {
@@ -23,6 +29,7 @@ struct CantripMCPServer: Decodable, Equatable, Identifiable {
     /// before 1.1.13. Never the values themselves.
     var credentials: Bool?
     var state: CantripMCPState?
+    var connector: ConnectorGrant?
 
     func isEnabled(forRole role: String) -> Bool {
         !(disabledRoles ?? []).contains(role)
@@ -96,8 +103,11 @@ struct CantripMCPServersContainerView<Leading: View, Extra: View>: View {
         CantripSheetStack(embedded: embedded) {
             List {
                 leading
+                if !embedded {
+                    Section { ConnectorsLink(remote: remote, tabID: tabID) }
+                }
                 Section {
-                    Text("Every backend on your Mac shares these servers. Sign-ins open in the Mac's agent Chrome; approve them here.")
+                    Text("Every backend on your Mac shares these servers. Review connector sign-ins in your Mac browser. Other MCP sign-ins can be approved here.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 if let error {
@@ -120,12 +130,12 @@ struct CantripMCPServersContainerView<Leading: View, Extra: View>: View {
                             }
                             #if os(macOS)
                             // macOS draws a section footer on one line; in the section it wraps.
-                            Text("Connect signs in on the Mac's agent Chrome; approve it here. The switches choose which backends use each server, the same as on the Mac.")
+                            Text("The switches choose which backends use each server, the same as on the Mac.")
                                 .font(.caption).foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                             #endif
                         } header: {
-                            Text("Servers")
+                            Text("Advanced · MCP Servers")
                         } footer: {
                             #if os(iOS)
                             Text("Tap a server to sign in or out and choose which backends and tabs use it.")
@@ -289,28 +299,35 @@ struct CantripMCPServersContainerView<Leading: View, Extra: View>: View {
 
     @ViewBuilder
     private func signInPage(_ server: CantripMCPServer, _ state: CantripMCPState) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let message = state.message {
-                Text(message).font(.footnote)
-                    .foregroundStyle(["failed", "locked"].contains(state.phase) ? .orange : .secondary)
-            }
-            if let image = state.screenshot.flatMap({ Data(base64Encoded: $0) }).flatMap(UIImage.init(data:)) {
-                Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 320)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .accessibilityLabel("The sign-in page for \(server.name)\(state.page.map { " on \($0.host)" } ?? "")")
-            }
-            if state.phase == "awaitingApproval" {
-                HStack {
-                    Button("Decline", role: .cancel) { act(["action": "decline", "name": server.name]) }
-                        .buttonStyle(.bordered)
-                    Spacer()
-                    Button("Approve") { act(["action": "approve", "name": server.name]) }
-                        .buttonStyle(.borderedProminent)
-                        .accessibilityIdentifier("mcp.approve.\(server.name)")
+        if server.connector != nil {
+            Text(state.isActive ? ConnectorGrant.signInDirections : state.message ?? Self.status(server))
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                if let page = state.page {
+                    Text("\(page.title) · \(page.host)").font(.headline)
+                }
+                if let message = state.message {
+                    Text(message).font(.footnote)
+                        .foregroundStyle(["failed", "locked"].contains(state.phase) ? .orange : .secondary)
+                }
+                if let image = state.screenshot.flatMap({ Data(base64Encoded: $0) }).flatMap(UIImage.init(data:)) {
+                    Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 320)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .accessibilityLabel("The sign-in page for \(server.name)\(state.page.map { " on \($0.host)" } ?? "")")
+                }
+                if state.phase == "awaitingApproval" {
+                    CantripChildFlowLayout(spacing: 12, lineSpacing: 8) {
+                        Button("Decline", role: .cancel) { act(["action": "decline", "name": server.name]) }
+                            .buttonStyle(.bordered)
+                        Button("Approve") { act(["action": "approve", "name": server.name]) }
+                            .buttonStyle(.borderedProminent)
+                            .accessibilityIdentifier("mcp.approve.\(server.name)")
+                    }
                 }
             }
+            .padding(.vertical, 4)
         }
-        .padding(.vertical, 4)
     }
 
     @ViewBuilder
@@ -361,8 +378,8 @@ struct CantripMCPServersContainerView<Leading: View, Extra: View>: View {
         case "ready":
             return server.state?.expiry.map { "Signed in · token until \($0.formatted(date: .omitted, time: .shortened))" } ?? "Signed in"
         case "connecting": return "Signing in…"
-        case "awaitingApproval": return "Waiting for your OK"
-        case "needsLogin": return "Log in to finish"
+        case "awaitingApproval": return server.connector == nil ? "Waiting for your OK" : "Review permissions on Mac"
+        case "needsLogin": return server.connector == nil ? "Log in to finish" : "Finish sign-in on Mac"
         case "locked": return "Mac keychain locked"
         case "failed": return "Sign-in failed"
         default: return "Not signed in"

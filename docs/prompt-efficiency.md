@@ -1,5 +1,49 @@
 # Adaptive prompts and measurement
 
+## Connector context
+
+[Connectors](extensions-and-skills.md#connect-an-app) does not depend on the
+adaptive prompt experiment. `ConnectorXCTests/testScalingAndRouting` compares
+one small eager tool per synthetic account to the relay's two actual `tools/list`
+definitions, both serialized with `MCPManager.openAITool` in a sorted `tools`
+JSON field. Counts exclude messages and unrelated tools. This measures the
+OpenAI-compatible input representation, **not** proprietary CLI wire traffic,
+cache behavior, live model accuracy or billed tokens.
+
+| Accounts | Schemas, eager → routed | Input tokens, eager → routed | Serialization p50 / p95 ms, eager → routed |
+|---:|---:|---:|---:|
+| 10 | 10 → 2 | 485 → 201 | 0.043 / 0.047 → 0.013 / 0.016 |
+| 100 | 100 → 2 | 4,805 → 201 | 0.422 / 0.453 → 0.014 / 0.019 |
+| 1,000 | 1,000 → 2 | 48,005 → 201 | 4.014 / 4.161 → 0.013 / 0.015 |
+
+One local debug run, 31 warm samples per size. Pre-change eager bytes matched
+the paired control. Ten deterministic queries per size matched the expected
+set of authorized accounts, including multiple matches and no match. Median
+time to look up and encode **all ten** was 0.101 / 0.099 / 0.098 ms. The
+eager path had no local router to grade. A cold routed read used three tool
+calls (search, schema, invoke), one schema fetch and one provider action;
+an already-known direct tool needs one invocation. No extra planning model.
+
+To repeat, use Python with `tiktoken` available. The test writes only synthetic
+payloads. `CANTRIP_CONNECTOR_LIVE=1 swift test -j 3 --filter
+ConnectorXCTests/testPublicDocsConnection` separately exercises Microsoft Learn
+in a temporary registry without any account credentials.
+
+```sh
+export CANTRIP_CONNECTOR_BENCH="$(mktemp -d)"
+swift test -j 3 --filter ConnectorXCTests/testScalingAndRouting
+python3 - <<'PY'
+import os, pathlib, tiktoken
+root = pathlib.Path(os.environ["CANTRIP_CONNECTOR_BENCH"])
+enc = tiktoken.get_encoding("o200k_base")
+for size in [10, 100, 1000]:
+    print(size, [len(enc.encode((root / f"{mode}-{size}.json").read_text()))
+                 for mode in ("before", "after")])
+PY
+```
+
+## Adaptive prompts
+
 **Default: baseline.** In Cantrip Agent on iPhone or Duo and in the Mac Settings
 window (⌘,), choose **Models → Prompt efficiency → Adaptive Prompts (experimental)**.
 You can also search Settings for “adaptive prompts”. In the legacy Mac panel,

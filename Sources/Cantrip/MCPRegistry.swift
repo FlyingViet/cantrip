@@ -34,6 +34,7 @@ struct MCPServer: Codable, Equatable, Identifiable {
     var disabledBackends: [String] = []
     /// Per-role overrides (`MCPRole.rawValue` -> enabled), overriding `HomeMCPScope` built-in defaults.
     var roleOverrides: [String: Bool] = [:]
+    var connector: ConnectorGrant?
 
     var isRemote: Bool { url != nil }
     var hasToolLimit: Bool { tools.map { !$0.contains("*") } ?? false }
@@ -85,6 +86,7 @@ struct MCPServer: Codable, Equatable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case name, command, args, env, secretEnv, cwd, url, headers, secretHeaders
         case oauth, tools, source, enabled, disabledBackends, roleOverrides
+        case connector
     }
 
     init(from decoder: Decoder) throws {
@@ -104,6 +106,7 @@ struct MCPServer: Codable, Equatable, Identifiable {
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
         disabledBackends = try c.decodeIfPresent([String].self, forKey: .disabledBackends) ?? []
         roleOverrides = try c.decodeIfPresent([String: Bool].self, forKey: .roleOverrides) ?? [:]
+        connector = try c.decodeIfPresent(ConnectorGrant.self, forKey: .connector)
     }
 }
 
@@ -308,7 +311,7 @@ enum MCPRegistry {
     /// without credentials in its config wins; the other's credentials are still kept (for
     /// `cantrip mcp restore`).
     static func importConfigs(copilot: [String: Any]?, claude: [String: Any]?) -> Imported {
-        let builtInVirtualNames: Set<String> = [CodeMode.serverName, LSPBridge.serverName, HomeLazyMCP.serverName]
+        let builtInVirtualNames: Set<String> = [CodeMode.serverName, LSPBridge.serverName, HomeLazyMCP.serverName, ConnectorTools.name]
         func servers(_ object: [String: Any]?) -> [String: [String: Any]] {
             let raw = (object?["mcpServers"] ?? object?["servers"]) as? [String: [String: Any]] ?? [:]
             return raw.filter { !builtInVirtualNames.contains($0.key) }

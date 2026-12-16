@@ -1547,6 +1547,19 @@ extension ChatView {
     }
 
     func sendText() {
+        guard connectorPrompt == nil else { return }
+        if ConnectorDraft.suggestsLinear(input.trimmingCharacters(in: .whitespacesAndNewlines)),
+           let draft = connectorDraft {
+            guard !paused, !importingImages, !submittingRemote, !vm.sending,
+                  destinationReady, composerAcceptsText, !remote.isMutating else { return }
+            composerFocused = false
+            connectorPrompt = ConnectorPrompt(draft: draft)
+            return
+        }
+        submitComposer()
+    }
+
+    func submitComposer() {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !paused, !importingImages, !submittingRemote, !vm.sending,
               destinationReady, composerAcceptsText, !remote.isMutating,

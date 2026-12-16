@@ -128,6 +128,14 @@ extension RemoteControlServer {
         let hub = MCPServerHub.shared
         switch request.method {
         case "GET":
+            if request.query("summary") == "1" {
+                let names = hub.snapshot.servers.compactMap { server -> String? in
+                    guard server.enabled, hub.states[server.name]?.phase == .ready else { return nil }
+                    return server.connector?.listing.title ?? server.name
+                }
+                sendJSON(["supportsConnectors": true, "connected": names], on: connection)
+                return
+            }
             var payload = hub.remotePayload()
             if let tab = request.query("tab").flatMap(UUID.init(uuidString:)) {
                 payload["tabDisabled"] = MCPBackendConfig.tabDisabled(tab).sorted()
@@ -136,9 +144,26 @@ extension RemoteControlServer {
         case "POST":
             guard request.body.count <= 4096,
                   let body = (try? JSONSerialization.jsonObject(with: request.body)) as? [String: Any],
-                  let action = body["action"] as? String, let name = body["name"] as? String,
-                  hub.server(name) != nil else {
+                  let action = body["action"] as? String, let name = body["name"] as? String else {
                 sendError(400, "Send an action and the name of a server Cantrip knows.", on: connection)
+                return
+            }
+            if ConnectorAction.actions.contains(action) {
+                Task { @MainActor in
+                    do {
+                        let change = try JSONDecoder().decode(ConnectorAction.self, from: request.body)
+                        try await hub.perform(change)
+                        self.sendJSON(hub.remotePayload(), on: connection)
+                    } catch let error as CantripHomeError {
+                        self.sendError(error.status, error.message, on: connection)
+                    } catch {
+                        self.sendError(400, "Could not update Connectors. Check your connection and Mac settings, then retry.", on: connection)
+                    }
+                }
+                return
+            }
+            guard hub.server(name) != nil, !hub.changingConnectors.contains(name) else {
+                sendError(409, "The connection changed. Refresh and try again.", on: connection)
                 return
             }
             let enabled = body["enabled"] as? Bool

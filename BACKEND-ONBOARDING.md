@@ -468,12 +468,19 @@ by call count, infer cache misses from edited text, or classify an uncalibrated
 model alias as its current provider default. CLI-owned history and tool schemas
 are not necessarily visible to the host.
 
+The shared directory exports `cantrip_connectors` through `MCPBackendConfig` for
+Copilot, Claude Code, Codex and Antigravity. It is a host relay, not a list of
+account servers. The Mac rechecks the active tab and backend after fallback.
+`ConnectorXCTests` covers export and scope intersection. Generic ACP, independent
+Windows hosts, Private Local and scheduled runs do not receive directory grants.
+The browser Remote on Windows can manage the Mac's directory.
+
 Checked against `main` on 2026-10-31; Copilot SDK compatibility updated for 1.0.113 on
 2026-11-17. Fix these when working on the backend, and update the table when you do.
 
 | Backend | Missing |
 |---|---|
-| Antigravity | Delete Message leaves agy's own conversation files unchanged (it only starts a new conversation); a system prompt: `ReplyVisibility`, card guidance for `weather` and `card` blocks (Home's protocol has it), `SimulatorPool` and `watch-`/`side-` guidance are missing, and Cantrip's folder rules go ahead of a conversation's first message instead (again when they change); per-tab MCP switches for local servers (agy reads MCP servers only from `~/.gemini/config/mcp_config.json`, which Cantrip writes); `CANTRIP_TAB_ID`; `RemoteAskpass`; `.usageLimit` from a run's error (limits are detected only from the usage read and phrase matching); `.heartbeat`; stopping one subagent; live steering (the CLI has none); build cards get no `[n/m]` steps and transfer cards no streamed progress, and neither is checked live |
+| Antigravity | Delete Message leaves agy's own conversation files unchanged (it only starts a new conversation); a system prompt: `ReplyVisibility`, card guidance for `weather` and `card` blocks (Home's protocol has it), `SimulatorPool` and `watch-`/`side-` guidance are missing, and Cantrip's folder rules go ahead of a conversation's first message instead (again when they change); per-tab MCP switches for local servers (agy reads MCP servers only from `~/.gemini/config/mcp_config.json`, which Cantrip writes); `RemoteAskpass`; `.usageLimit` from a run's error (limits are detected only from the usage read and phrase matching); `.heartbeat`; stopping one subagent; live steering (the CLI has none); build cards get no `[n/m]` steps and transfer cards no streamed progress, and neither is checked live |
 | Claude Code | Stopping one foreground Task subagent (the CLI can stop only background agents); Delete Message scrubs only the tab's current session file, not earlier sessions' files or subagent transcripts; build cards get no `[n/m]` steps and transfer cards move only when the agent reads a background shell (`BashOutput`) or the command ends (stream-json sends no command output until the step ends) |
 | Codex | Delete Message scrubs only the tab's current thread's rollout file; `watch-`/`side-` background agents and wake-up turns (Codex's agents end with the turn); stopping one subagent (no API); Auto routing, queue plans, Done-when checks and memory upkeep (no tool-free one-shot mode wired); idle process release (each tab's app server stays up); shared servers that sign in through Cantrip's relay not yet run live (local `-c` servers were); Windows still runs `codex exec`; build cards not yet checked live |
 | Copilot Remote | Delete Message can't reach the remote server's session; Cantrip only starts a new one |

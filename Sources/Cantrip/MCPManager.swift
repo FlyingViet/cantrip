@@ -71,17 +71,18 @@ final class MCPManager {
         var result: [[String: Any]] = []
         for (server, connection) in currentConnections {
             for tool in connection.tools {
-                result.append([
-                    "type": "function",
-                    "function": [
-                        "name": "mcp__\(server)__\(tool.name)",
-                        "description": String(tool.description.prefix(500)),
-                        "parameters": tool.schema,
-                    ],
-                ])
+                result.append(Self.openAITool(server: server, tool: tool))
             }
         }
         return result
+    }
+
+    static func openAITool(server: String, tool: MCPServerConnection.Tool) -> [String: Any] {
+        ["type": "function", "function": [
+            "name": "mcp__\(server)__\(tool.name)",
+            "description": String(tool.description.prefix(500)),
+            "parameters": tool.schema,
+        ] as [String: Any]]
     }
 
     func call(_ fullName: String, arguments: [String: Any]) -> (String, Bool) {

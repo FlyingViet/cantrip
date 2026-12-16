@@ -350,6 +350,132 @@
       }
     },
     {
+      "id": "macos-connectors",
+      "platform": "macos",
+      "title": "Connectors directory, permission review and authorized discovery",
+      "ownerPaths": [
+        "Sources/Cantrip/Connector.swift",
+        "Sources/Cantrip/ConnectorBrowser.swift",
+        "Sources/Cantrip/ConnectorManagement.swift",
+        "Sources/Cantrip/ConnectorTools.swift",
+        "Sources/Cantrip/ComposioConnector.swift",
+        "Sources/Cantrip/RemoteControl/RemoteWebApp+Connectors.swift",
+        "Tests/DuplexVoiceTests/ConnectorXCTests.swift",
+        "Tests/DuplexVoiceTests/ComposioConnectorXCTests.swift"
+      ],
+      "navigation": "Launcher Settings > Connectors, or browser Settings > Tools & Integrations > Connectors. Review access before adding a service.",
+      "driver": "shell-test",
+      "spec": {
+        "command": ["swift", "test", "-j", "3", "--filter", "ConnectorXCTests|HomeContextBloatXCTests/testHomeLazyMCP"]
+      },
+      "proof": {
+        "assertions": [
+          "The relay rejects unauthorized tools, filters managed accounts and invalidates access on revocation.",
+          "Serialized directory schemas remain identical with 10, 100 and 1000 accounts. Live public documentation access is opt-in."
+        ]
+      }
+    },
+    {
+      "id": "ios-connectors-tests",
+      "platform": "ios",
+      "title": "Connectors · permissions and unsent draft checks",
+      "ownerPaths": [
+        "Clients/CantripIOS/Sources/Remote/ConnectorModels.swift",
+        "Clients/CantripIOS/Sources/Chat/ConnectorDraft.swift",
+        "Clients/CantripIOS/Tests/ConnectorTests.swift"
+      ],
+      "navigation": "Settings > Tools & Integrations > Connectors; compose a Linear issue request and review access before sending.",
+      "driver": "xcuitest",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripIOS", "project": "Hermes.xcodeproj", "scheme": "Hermes",
+        "onlyTesting": ["HermesTests/ConnectorTests", "HermesTests/SettingsMapTests/testToolsPageShowsEachServersStatusAndBackends"]
+      },
+      "proof": {
+        "assertions": [
+          "Verify host compatibility, consent, selected agents, provider-specific read-only and a one-shot draft guarded by the original attachments."
+        ]
+      }
+    },
+    {
+      "id": "ios-connectors",
+      "platform": "ios",
+      "title": "Connectors · Discover and manage accounts",
+      "ownerPaths": [
+        "Clients/CantripIOS/Sources/Settings/ConnectorsView.swift",
+        "Clients/CantripIOS/Sources/Settings/ConnectorReview.swift",
+        "Clients/CantripIOS/Sources/Chat/ConnectorDraft.swift"
+      ],
+      "navigation": "Settings > Tools & Integrations > Connectors > Discover, Connected or Custom Connector. A Linear issue draft also opens review before sending.",
+      "driver": "sim-launch",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripIOS", "project": "Hermes.xcodeproj", "scheme": "Hermes",
+        "sdk": "iphonesimulator", "appProduct": "Hermes.app",
+        "launchArgs": ["-CantripUITestConnectors", "discover"], "settleSeconds": 3
+      },
+      "proof": {
+        "screenshot": true, "minWidth": 600, "minHeight": 900,
+        "assertions": ["Review public recommendations, local search and account navigation in the isolated DEBUG preview."]
+      }
+    },
+    {
+      "id": "ios-connectors-review",
+      "platform": "ios",
+      "title": "Connectors · Linear permission review",
+      "ownerPaths": ["Clients/CantripIOS/Sources/Settings/ConnectorReview.swift"],
+      "navigation": "Settings > Tools & Integrations > Connectors > Linear > Review Connection.",
+      "driver": "sim-launch",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripIOS", "project": "Hermes.xcodeproj", "scheme": "Hermes",
+        "sdk": "iphonesimulator", "appProduct": "Hermes.app",
+        "launchArgs": ["-CantripUITestConnectors", "review"], "settleSeconds": 3
+      },
+      "proof": {
+        "screenshot": true, "minWidth": 600, "minHeight": 900,
+        "assertions": ["Linear shows the public read-only endpoint and prompts for a local account label before consent."]
+      }
+    },
+    {
+      "id": "duo-connectors-folded",
+      "platform": "duo",
+      "title": "Connectors · folded Duo",
+      "ownerPaths": ["Clients/CantripIOS/Sources/Settings/ConnectorsView.swift"],
+      "navigation": "Fold the leased Duo in Device Hub. Settings > Tools & Integrations > Connectors > Discover.",
+      "driver": "sim-launch",
+      "simDevice": "iPhone Duo",
+      "simOS": "27.2",
+      "spec": {
+        "projectDir": "Clients/CantripIOS", "project": "Hermes.xcodeproj", "scheme": "Hermes",
+        "sdk": "iphonesimulator", "appProduct": "Hermes.app", "display": "1",
+        "launchArgs": ["-CantripUITestConnectors", "discover"], "settleSeconds": 8
+      },
+      "proof": {
+        "screenshot": true, "minWidth": 900, "minHeight": 1400,
+        "assertions": ["Inspect the outer display for accessible compact rows and system-bar clearance."]
+      }
+    },
+    {
+      "id": "duo-connectors-unfolded",
+      "platform": "duo",
+      "title": "Connectors · unfolded Duo",
+      "ownerPaths": ["Clients/CantripIOS/Sources/Settings/ConnectorsView.swift"],
+      "navigation": "Open the leased Duo to landscape in Device Hub. Settings > Tools & Integrations > Connectors > Discover.",
+      "driver": "sim-launch",
+      "simDevice": "iPhone Duo",
+      "simOS": "27.2",
+      "spec": {
+        "projectDir": "Clients/CantripIOS", "project": "Hermes.xcodeproj", "scheme": "Hermes",
+        "sdk": "iphonesimulator", "appProduct": "Hermes.app", "display": "3",
+        "launchArgs": ["-CantripUITestConnectors", "discover"], "settleSeconds": 20
+      },
+      "proof": {
+        "screenshot": true, "minWidth": 2400, "minHeight": 1800,
+        "assertions": ["Inspect the inner display for an adaptive recommendations grid and readable search controls."]
+      }
+    },
+    {
       "id": "ios-image-viewer",
       "platform": "ios",
       "title": "Cantrip Agent iOS Full-Screen Image Viewer",

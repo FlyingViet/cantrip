@@ -16,6 +16,7 @@ final class MCPHost {
         }
         return UUID().uuidString + "-" + UUID().uuidString
     }()
+    nonisolated static let connectorCapability = UUID().uuidString
 
     private var relay: MCPRelay?
     private var timer: Timer?
@@ -33,6 +34,7 @@ final class MCPHost {
         hub.onNeedsAttention = { [weak self] name, phase in self?.alert(name, phase) }
         let environment = MCPRelay.Environment(
             server: { name in
+                if name == ConnectorTools.name { return ConnectorTools.virtualServer }
                 if name == CodeMode.serverName { return CodeMode.isEnabled ? CodeMode.virtualServer : nil }
                 if name == LSPBridge.serverName { return LSPBridge.isEnabled ? LSPBridge.virtualServer : nil }
                 if name == HomeLazyMCP.serverName { return HomeLazyMCP.isEnabled ? HomeLazyMCP.virtualServer : nil }
@@ -75,7 +77,7 @@ final class MCPHost {
                 if hello.server == LSPBridge.serverName {
                     return LSPMCPUpstream(hello: hello, deliver: deliver)
                 }
-                if hello.server == HomeLazyMCP.serverName {
+                if hello.server == HomeLazyMCP.serverName || hello.server == ConnectorTools.name {
                     return HomeLazyMCPUpstream(hello: hello, deliver: deliver)
                 }
                 return nil
@@ -101,7 +103,7 @@ final class MCPHost {
 
     func refreshSignIns() async {
         let hub = MCPServerHub.shared
-        let names = hub.snapshot.servers.filter(\.oauth).map(\.name)
+        let names = hub.snapshot.servers.filter { $0.oauth && $0.connector?.isManaged != true }.map(\.name)
         guard !names.isEmpty else { return }
         let problems = await hub.signIns.refreshExpiring(names)
         for (name, message) in problems { hub.reportProblem(name, message) }
@@ -110,6 +112,21 @@ final class MCPHost {
 
     /// Why a tab or backend can't use a server right now (the relay's answer), or nil.
     static func refusal(_ hello: MCPRelay.Hello, _ server: MCPServer) -> String? {
+        if server.connector != nil || server.name == ConnectorTools.name {
+            guard let id = hello.tab.flatMap(UUID.init(uuidString:)),
+                  !taskRunTabs.contains(id.uuidString),
+                  let kind = hello.backend.flatMap(BackendKind.init(rawValue:)),
+                  [.copilot, .claudeCode, .antigravity, .codex].contains(kind) else {
+                return "Connectors require an attended session."
+            }
+            if let grant = server.connector {
+                guard hello.hostCapability == connectorCapability, !grant.isManaged,
+                      grant.endpoint == server.url, MCPServerHub.shared.states[server.name]?.phase == .ready,
+                      !MCPServerHub.shared.changingConnectors.contains(server.name) else {
+                    return "Use Connectors to access a connected account."
+                }
+            }
+        }
         if !server.enabled { return "\(server.name) is switched off in Cantrip's MCP Servers settings." }
         if let backend = hello.backend, server.disabledBackends.contains(backend) {
             return "\(server.name) is switched off for \(backend) in Cantrip's MCP Servers settings."

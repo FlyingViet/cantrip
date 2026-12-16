@@ -49,6 +49,12 @@ enum MCPOAuth {
         return (data, http)
     }
 
+    static let connectorTransport: Transport = { request in
+        guard let url = request.url else { throw URLError(.badURL) }
+        _ = try FamiliarConnectValidation.validateEndpointURL(url.absoluteString)
+        return try await defaultTransport(request)
+    }
+
     /// Where a server signs in, found from the server itself.
     struct Endpoints: Codable, Equatable {
         var resource: String
@@ -57,6 +63,19 @@ enum MCPOAuth {
         var tokenEndpoint: String
         var registrationEndpoint: String?
         var scopes: [String] = []
+
+        /// The advertised set describes what is possible, not what this account consented to.
+        mutating func prepareConnectorConsent() throws {
+            for address in [registrationEndpoint, authorizationEndpoint, tokenEndpoint].compactMap({ $0 }) {
+                let url = try FamiliarConnectValidation.validateEndpointURL(address)
+                guard url.query == nil, url.fragment == nil else {
+                    throw Failure(kind: .discovery, message: "Unexpected sign-in settings.")
+                }
+            }
+            // Let the service present default access in its browser consent page; never request
+            // every supported scope (or infer a permission from an untrusted listing).
+            scopes = []
+        }
     }
 
     /// The client Cantrip registered with a sign-in server (dynamic client registration), stored as
@@ -474,6 +493,10 @@ enum MCPOAuth {
         func wait(timeout: TimeInterval) async throws -> [String: String] {
             try await withCheckedThrowingContinuation { continuation in
                 lock.lock()
+                if Task.isCancelled {
+                    lock.unlock()
+                    return continuation.resume(throwing: CancellationError())
+                }
                 if let received {
                     lock.unlock()
                     return continuation.resume(returning: received)
@@ -527,6 +550,7 @@ actor MCPSignIns {
 
     /// Signing out removes the tokens; the registered client stays for the next sign-in.
     func signOut(_ server: String) throws {
+        refreshing[server]?.cancel()
         try secrets.delete(MCPSecrets.oauthAccount(server))
         HomeRelayPool.shared.invalidate(server: server)
     }
@@ -583,6 +607,7 @@ actor MCPSignIns {
         refreshing[server] = task
         defer { refreshing[server] = nil }
         let fresh = try await task.value
+        guard !task.isCancelled, try credential(server) == stored else { throw CancellationError() }
         try store(fresh, for: server)
         return fresh
     }

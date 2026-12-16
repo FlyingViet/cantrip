@@ -44,6 +44,7 @@ struct MacHomeChatView: View {
     @State private var imageImportID: UUID?
     @State private var composerPaste: ComposerPasteRequest?
     @State private var submittingRemote = false
+    @State private var connectorPrompt: ConnectorPrompt?
     @State private var imageSendError: String?
     @State private var attachmentError: String?
     @State private var composerRevision = UUID()
@@ -100,6 +101,12 @@ struct MacHomeChatView: View {
                     .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 3, dash: [8, 6]))
                     .padding(8)
                     .allowsHitTesting(false)
+            }
+        }
+        .sheet(item: $connectorPrompt) { prompt in
+            LinearPromptView(remote: remote, draft: prompt.draft) {
+                guard ConnectorPrompt.consume(prompt.id, pending: &connectorPrompt, current: connectorDraft) else { return }
+                submitComposer()
             }
         }
         .alert("Message not confirmed", isPresented: Binding(
@@ -1082,7 +1089,28 @@ struct MacHomeChatView: View {
 
     // MARK: Sending
 
+    private var connectorDraft: ConnectorDraft? {
+        guard let sessionID = remote.selectedSessionID else { return nil }
+        let key = remoteDraftKey(sessionID)
+        return .capture(remote: remote, home: !isTab, key: key, sessionID: sessionID,
+                        text: input, images: imageDrafts[key], video: videoDrafts[key], files: fileDrafts[key],
+                        reply: replyDrafts[key], mentions: mentionDrafts[key], macContext: launcher.pendingContext)
+    }
+
     private func sendText() {
+        guard connectorPrompt == nil else { return }
+        if ConnectorDraft.suggestsLinear(input.trimmingCharacters(in: .whitespacesAndNewlines)),
+           let draft = connectorDraft {
+            guard !paused, !importingImages, !submittingRemote, !vm.sending,
+                  destinationReady, composerAcceptsText, !remote.isMutating else { return }
+            composerFocused = false
+            connectorPrompt = ConnectorPrompt(draft: draft)
+            return
+        }
+        submitComposer()
+    }
+
+    private func submitComposer() {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !paused, !importingImages, !submittingRemote, !vm.sending,
               destinationReady, composerAcceptsText, !remote.isMutating,

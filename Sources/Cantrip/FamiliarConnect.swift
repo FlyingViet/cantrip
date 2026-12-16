@@ -257,6 +257,9 @@ enum FamiliarConnectService {
         }
 
         let previous = hub.snapshot.servers.first(where: { $0.name.lowercased() == name })
+        guard previous?.connector == nil, name != ConnectorTools.name else {
+            throw CantripHomeError(409, "Manage this account in Connectors.")
+        }
         let previousAccounts: Set<String> = {
             guard let previous else { return [] }
             var accounts = Set(
@@ -397,6 +400,7 @@ enum FamiliarConnectService {
         guard let existing = hub.snapshot.servers.first(where: { $0.name.lowercased() == name }) else {
             throw CantripHomeError(404, "Connection '\(name)' not found.")
         }
+        guard existing.connector == nil else { throw CantripHomeError(409, "Disconnect this account in Connectors.") }
         // Delete Keychain credentials strictly (surface failures rather than silently leaving orphaned secrets).
         for header in existing.secretHeaders {
             try secrets.delete(MCPSecrets.headerAccount(existing.name, header))

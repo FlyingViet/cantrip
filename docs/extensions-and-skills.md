@@ -192,6 +192,71 @@ The same list (on/off, which backends see each skill, problems and drift) is in 
 Skills & Rules**, and under **Skills & Rules** in the browser Remote, Cantrip Agent and the
 Gateways (`GET`/`POST /api/v1/skills`).
 
+## Connect an app
+
+Open **Connectors** in Settings on your Mac or paired device, or in the browser
+Remote. If sharing is off, use **Preview** in the Mac launcher first, then
+**Share with Every Backend** if you want the Mac to manage the list. Nothing
+is migrated to a hosted service by browsing or enabling sharing.
+
+1. In **Discover**, search by name or purpose. For a first try use **Microsoft
+   Learn**, which needs no sign-in. Load more apps from the official
+   [MCP Registry](https://registry.modelcontextprotocol.io/) or optionally
+   from Composio. Search is local over the loaded pages; neither your search
+   terms nor chat transcript go to those directories.
+2. Check the provider and destination, give the account a label such as
+   **Work**, and choose Home, project tabs or individual agents. An agent's
+   existing tool restrictions still apply. A listing is not an endorsement.
+   Cantrip doesn't download packages, execute install commands or load remote icons.
+3. Review access before connecting. Choose **Read only** where available.
+   Linear has a separate read-only endpoint. Complete sign-in and review the
+   provider's actual permissions in the browser on your Mac. Decline anything
+   unexpected. Credentials stay in the Mac Keychain.
+4. Use **Connected** to check status, switch accounts on or off, adjust
+   permissions, reconnect or disconnect. You can connect a service again
+   with a different account label. Disconnecting blocks new calls in
+   Cantrip; check the provider's authorized apps to revoke any remaining
+   direct OAuth grant. If removal failed, keep access off and retry.
+
+For example, type “Which Linear issues are in the current sprint?” in chat.
+If offered **Connect Linear**, you can connect first. Sign-in never sends
+your draft. Return to the chat, check the draft and send it once.
+
+**Custom Connector** accepts a trusted public HTTPS service address, without
+credentials or query parameters. It must support streamable HTTP and either
+anonymous access or compatible OAuth registration. Keep local tools, personal
+messages, finance and home services under **Advanced · MCP Servers**. Adding a
+hosted connection is separate: the provider receives the arguments of tools
+you use, and results can reach your chosen chat backend.
+
+**Optional Composio.** In the Mac launcher's **Connectors → Discover**, use
+the secure project-key field to save your key in Keychain, not in chat.
+Load the managed catalog, then choose an app and approve its sign-in.
+Cantrip supports managed OAuth2 toolkits and binds execution to the selected
+account. Read-only limits here are enforced by Cantrip; provider consent may
+be broader. To expand permissions, disconnect and connect again. Usage may
+count toward your plan. Disconnect managed accounts before removing the key.
+No additional provider or subscription is required.
+
+### How much context is used?
+
+Accounts created in Connectors share a single `cantrip_connectors` relay with
+two tools: `list_deferred_tools` searches by service or intent, then returns
+schemas for one authorized account; `call_deferred_tool` invokes the selected
+tool. No extra routing model runs. A cold lookup can take three tool calls
+instead of one. Large results have a `reference` and `nextOffset`: ask the
+listing tool for the next page, **not** the original action. The last four
+large results (up to 8 MB each) are held in memory for up to ten minutes on
+that relay connection. Losing permission invalidates access.
+
+The Mac checks the live backend, account, role, tab, agent and policy before
+execution. Changes require confirmation. Scheduled jobs retain their existing
+allowlist, not directory access. Private Local, private chats, restricted
+cloud runs and code-mode programs do not get directory accounts. Existing
+manually configured servers keep their previous loading and approval behavior.
+An already-running backend may need a fresh session to see the relay after
+updating. See [the offline measurement](prompt-efficiency.md#connector-context).
+
 ## Add MCP tools
 
 For most users, prefer a trusted plugin that declares its MCP server.
@@ -203,7 +268,7 @@ connect local models through its own MCP client.
 Cantrip can keep one list of MCP servers for Copilot, Claude Code, Codex and
 Antigravity, and sign in to remote servers itself, so a server you connect
 once works whichever backend a tab uses (including after a usage-limit
-fallback). Turn it on in **Settings > MCP Servers > Share with Every Backend**,
+fallback). Turn it on in **Settings > Connectors > Share with Every Backend**,
 or from Terminal:
 
 ```sh
