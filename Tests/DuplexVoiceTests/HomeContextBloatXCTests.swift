@@ -61,6 +61,8 @@ final class HomeContextBloatXCTests: XCTestCase {
         XCTAssertEqual(home.cantripHomeChatTurnContext(query: query), baseline)
         home.attachments = []
         home.isPrivate = true
+        // Home's fixed ID stays revoked in the shared store even after this fixture is released.
+        defer { home.isPrivate = false }
         XCTAssertEqual(home.cantripHomeChatTurnContext(query: query), baseline)
     }
 
