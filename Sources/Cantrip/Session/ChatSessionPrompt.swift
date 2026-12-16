@@ -48,6 +48,13 @@ extension ChatSession {
                                            enabled: CantripPaths.defaults.bool(forKey: AdaptivePrompt.preference),
                                            previous: promptObservation)
         var built = AdaptivePrompt.build(input, materials: route.restricted ? .init() : materials, choice: choice)
+        let defaults = CantripPaths.defaults
+        let homeOptions = isCantripHome && !route.restricted ? PromptEfficiency.HomeOptions(
+            transitionReuse: defaults.bool(forKey: HomeRepeatedData.transitionPreference),
+            selectiveContext: defaults.bool(forKey: HomeTurnContext.preference),
+            toolPreviews: defaults.bool(forKey: ModelToolResult.preference)) : nil
+        var changedStyle: Bool?
+        var savedCharacters: Int?
         if homeRepeatRoute.map({ $0 != route }) == true || route.restricted || job == .command {
             homeRepeated.reset()
         }
@@ -55,8 +62,8 @@ extension ChatSession {
         if let repeatSections, route.backend == .copilot, !route.restricted, job != .command,
            !input.userMessage.contains(HomeRepeatedData.dataMarker) {
             // Compare the rendered sections, not the strategy that produced them.
-            if let homePromptStyle, homePromptStyle != choice.style,
-               !CantripPaths.defaults.bool(forKey: HomeRepeatedData.transitionPreference) {
+            changedStyle = homePromptStyle.map { $0 != choice.style }
+            if changedStyle == true, !defaults.bool(forKey: HomeRepeatedData.transitionPreference) {
                 homeRepeated.reset(keepingConversation: true)
             }
             homePromptStyle = choice.style
@@ -64,6 +71,7 @@ extension ChatSession {
             let memory = HomeRepeatedData.memory(in: request.prompt, vault: settings.memoryPath)
             let sections = (memory.map { [$0] } ?? []) + repeatSections
             let compacted = homeRepeated.compact(request.prompt, sections: sections)
+            savedCharacters = compacted.saved
             if compacted.saved > 0 {
                 updatePromptUsage { usage, _ in
                     var metrics = usage.retrieval ?? PromptUsage.RetrievalMetrics()
@@ -94,7 +102,9 @@ extension ChatSession {
         }
         turnProfiler?.promptEfficiency.record(built, route: route, choice: choice,
                                               specialistCharacters: materials.specialistCharacters,
-                                              userCharacters: typed, store: .shared)
+                                              userCharacters: typed, store: .shared, homeOptions: homeOptions,
+                                              selectedHomeContext: homeOptions == nil ? nil : materials.homeContext?.isSelected,
+                                              homeStyleChanged: changedStyle, homeRepeatedCharactersSaved: savedCharacters)
         return built.request
     }
 }

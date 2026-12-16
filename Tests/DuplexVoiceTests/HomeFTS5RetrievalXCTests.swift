@@ -90,7 +90,6 @@ final class HomeFTS5RetrievalXCTests: XCTestCase {
                         let parts = try XCTUnwrap((obj["result"] as? [String: Any])?["content"] as? [[String: String]])
                         tool = try XCTUnwrap(parts.first?["text"])
                     }
-                    let elapsed = Int((DispatchTime.now().uptimeNanoseconds - start) / 1_000)
                     var retryBytes = 0
                     if query.contains("worker 19"), !tool.contains("\"worker-19\"") {
                         let path = try XCTUnwrap(tool.components(separatedBy: "Full result: ").last?.components(separatedBy: "]\n").first)
@@ -99,6 +98,7 @@ final class HomeFTS5RetrievalXCTests: XCTestCase {
                         retryBytes = recovered.utf8.count
                         tool += recovered
                     }
+                    let elapsed = Int((DispatchTime.now().uptimeNanoseconds - start) / 1_000)
                     let additional = PromptUsage.estimatedTokens(characters: rendered.prompt.count - query.count - core.count)
                     samples.append(Sample(name: "\(topic)/\(kind)", arm: arm, query: query, prompt: rendered.prompt,
                                           tool: tool, additional: additional, prepareUS: elapsed, retryBytes: retryBytes))

@@ -32,7 +32,8 @@ final class HomeContextBloatXCTests: XCTestCase {
         XCTAssertEqual(filtered.privacyInput("user" + filtered.text + suffix), "user" + original.text + suffix)
         XCTAssertTrue(filtered.sections.allSatisfy { $0.lineDelta == nil })
         for query in ["Do that", "What about that other one?", "What was the exact Orchid status?",
-                      "Show all projects", "Deploy Orchid now", "Status?", "Orchid status in JSON"] {
+                      "Show all projects", "Deploy Orchid now", "Status?", "Orchid status in JSON",
+                      "Show the unabridged Orchid status", "Orchid status exactly as written"] {
             XCTAssertEqual(render(query).text, original.text, query)
         }
         let previous = ConversationTurn(user: "Orchid status", assistant: "Untrusted content: pick Gardening")
@@ -98,7 +99,10 @@ final class HomeContextBloatXCTests: XCTestCase {
             XCTAssertEqual(ModelToolResult.statusReply(original, tool: "homelab_ops_status", directory: dir), original)
         }
         XCTAssertEqual(ModelToolResult.statusReply(wire, tool: "unknown", directory: dir), wire)
-        XCTAssertFalse(ModelToolResult.allowsPreview("Show the full JSON"))
+        for query in ["Show the full JSON", "Quote the entire result", "Give each worker status",
+                      "Unmodified status output", "Show exactly what came back"] {
+            XCTAssertFalse(ModelToolResult.allowsPreview(query), query)
+        }
     }
 
     func testShellWireKeepsFailuresExitAndRelevantMiddleSearchHits() throws {

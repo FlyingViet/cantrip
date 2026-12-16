@@ -2,6 +2,18 @@ import Foundation
 
 /// Only dimensions, locally sanitized model IDs and counts. No text, paths or content digests.
 struct PromptEfficiency: Codable, Equatable, Sendable {
+    struct HomeOptions: Codable, Equatable, Sendable {
+        let transitionReuse: Bool
+        let selectiveContext: Bool
+        let toolPreviews: Bool
+
+        var label: String {
+            let enabled = [transitionReuse ? "reuse" : nil, selectiveContext ? "context" : nil,
+                           toolPreviews ? "tools" : nil].compactMap { $0 }
+            return enabled.isEmpty ? "off" : enabled.joined(separator: "+")
+        }
+    }
+
     struct Dispatch: Codable, Equatable, Sendable {
         let backend: String
         let model: String
@@ -17,6 +29,10 @@ struct PromptEfficiency: Codable, Equatable, Sendable {
         let changedCharacters: Int
         var estimatedProjectRules: Int?
         var estimatedReplay: Int?
+        var homeOptions: HomeOptions?
+        var selectedHomeContext: Bool?
+        var homeStyleChanged: Bool?
+        var homeRepeatedCharactersSaved: Int?
     }
 
     var dispatches: [Dispatch] = []
@@ -28,6 +44,7 @@ struct PromptEfficiency: Codable, Equatable, Sendable {
     var measuredSchemaTokens: Int?
     var estimatedSchemaTokens: Int?
     var estimatedToolHistoryTokens: Int?
+    var statusPreviewBytesSaved: Int?
 
     var latest: Dispatch? { dispatches.last }
 
@@ -42,7 +59,9 @@ struct PromptEfficiency: Codable, Equatable, Sendable {
     }
 
     mutating func record(_ built: AdaptivePrompt.Built, route: AdaptivePrompt.Route, choice: AdaptivePrompt.Choice,
-                         specialistCharacters: Int?, userCharacters: Int?, store: HarnessTelemetryStore) {
+                         specialistCharacters: Int?, userCharacters: Int?, store: HarnessTelemetryStore,
+                         homeOptions: HomeOptions? = nil, selectedHomeContext: Bool? = nil,
+                         homeStyleChanged: Bool? = nil, homeRepeatedCharactersSaved: Int? = nil) {
         guard dispatches.count < 12 else { omittedDispatches += 1; return }
         let estimate = PromptUsage.estimatedTokens(characters:)
         let sent = estimate(built.request.prompt.count)
@@ -55,7 +74,9 @@ struct PromptEfficiency: Codable, Equatable, Sendable {
                                    estimatedRetrieval: built.retrievedCharacters.map(estimate),
                                    estimatedHandoff: built.handoffCharacters.map(estimate),
                                    estimatedSpecialists: specialistCharacters.map(estimate),
-                                   changedCharacters: built.changedCharacters))
+                                   changedCharacters: built.changedCharacters,
+                                   homeOptions: homeOptions, selectedHomeContext: selectedHomeContext,
+                                   homeStyleChanged: homeStyleChanged, homeRepeatedCharactersSaved: homeRepeatedCharactersSaved))
     }
 
     mutating func context(_ context: BackendContextUsage) {
@@ -99,14 +120,28 @@ struct PromptComparison: Codable, Equatable, Identifiable, Sendable {
     let workTurns: Int
     let workSamples: Int
     let uncachedPerVerified: Double?
-    var id: String { [backend, model, effort, style.rawValue, job.rawValue].joined(separator: "/") }
+    var tabKind: HarnessTabKind?
+    var homeOptions: PromptEfficiency.HomeOptions?
+    var wallClockMS: HarnessQuantiles?
+    var estimatedAdded: HarnessQuantiles?
+    var repeatedReads: HarnessQuantiles?
+
+    private static func cohort(_ tab: HarnessTabKind?, _ options: PromptEfficiency.HomeOptions?) -> String {
+        [tab?.rawValue, options?.label].compactMap { $0 }.joined(separator: "/")
+    }
+
+    var id: String {
+        [backend, model, effort, style.rawValue, job.rawValue, Self.cohort(tabKind, homeOptions)]
+            .filter { !$0.isEmpty }.joined(separator: "/")
+    }
 
     var detail: String {
         let rate = cacheReuse.map { String(format: "%.1f%%", $0 * 100) } ?? "n/a"
         let time = firstTokenMS.map { "\($0.p50)/\($0.p95) ms (n=\($0.count))" } ?? "n/a"
         let cost = uncachedPerVerified.map { String(format: "%.0f", $0) } ?? "n/a"
         let input = uncached.map { "\($0.p50)/\($0.p95)" } ?? "n/a"
-        return "Cache \(rate) (\(cacheSamples)/\(turns)) · Uncached p50/p95 \(input) · First token p50/p95 \(time) · Uncached input per verified outcome: \(cost) (\(verified) verified / \(workTurns) work turns · token data \(workSamples)/\(workTurns))"
+        let wall = wallClockMS.map { "\($0.p50)/\($0.p95) ms (n=\($0.count))" } ?? "n/a"
+        return "Cache \(rate) (\(cacheSamples)/\(turns)) · Uncached p50/p95 \(input) · First token p50/p95 \(time) · Wall p50/p95 \(wall) · Uncached input per verified outcome: \(cost) (\(verified) verified / \(workTurns) work turns · token data \(workSamples)/\(workTurns))"
     }
 
     static func reuse(_ rows: [HarnessTelemetryRecord]) -> Double? {
@@ -125,9 +160,11 @@ struct PromptComparison: Codable, Equatable, Identifiable, Sendable {
         for row in records {
             guard let prompt = row.profile?.prompt, let d = prompt.latest,
                   prompt.omittedDispatches == 0, (row.fallbackCount ?? 0) == 0,
-                  prompt.dispatches.allSatisfy({ $0.backend == d.backend && $0.model == d.model && $0.effort == d.effort && $0.choice == d.choice })
+                  prompt.dispatches.allSatisfy({ $0.backend == d.backend && $0.model == d.model && $0.effort == d.effort
+                      && $0.choice == d.choice && $0.homeOptions == d.homeOptions })
             else { continue }
-            let key = [d.backend, d.model, d.effort, d.choice.style.rawValue, d.choice.job.rawValue].joined(separator: "/")
+            let key = [d.backend, d.model, d.effort, d.choice.style.rawValue, d.choice.job.rawValue,
+                       cohort(row.tabKind, d.homeOptions)].joined(separator: "/")
             groups[key, default: []].append(row)
         }
         return groups.compactMap { _, rows -> Self? in
@@ -142,7 +179,11 @@ struct PromptComparison: Codable, Equatable, Identifiable, Sendable {
                         turns: rows.count, cacheSamples: uncached.count, cacheReuse: reuse(rows),
                         uncached: HarnessQuantiles(uncached),
                         firstTokenMS: HarnessQuantiles(rows.compactMap { $0.profile?.firstTokenMS }),
-                        verified: verified, workTurns: work.count, workSamples: tokens.count, uncachedPerVerified: cost)
+                        verified: verified, workTurns: work.count, workSamples: tokens.count, uncachedPerVerified: cost,
+                        tabKind: rows.first?.tabKind, homeOptions: d.homeOptions,
+                        wallClockMS: HarnessQuantiles(rows.compactMap(\.wallClockMS)),
+                        estimatedAdded: HarnessQuantiles(rows.compactMap { $0.profile?.prompt?.total(\.estimatedAdded) }),
+                        repeatedReads: HarnessQuantiles(rows.compactMap { $0.profile?.repeatedReads }))
         }.sorted { $0.id < $1.id }
     }
 }

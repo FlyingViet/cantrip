@@ -23,9 +23,17 @@ final class MCPRelayAndRemoteServerXCTests: XCTestCase {
         let path = "/tmp/cantrip-status-\(UUID().uuidString).sock"
         let rows = Array(repeating: ["name": "sample", "status": "healthy"], count: 480)
         let text = String(decoding: try JSONSerialization.data(withJSONObject: rows), as: UTF8.self)
+        let run = UUID()
+        let reduced = expectation(description: "only the originating run receives preview credit")
+        reduced.assertForOverFulfill = true
         let relay = MCPRelay(environment: .init(
             server: { MCPServer(name: $0, command: "fixture") },
-            allowStatusPreview: { $0.backend == "eligible" },
+            statusPreviewRun: { $0.backend == "changed" ? UUID() : ($0.backend == "eligible" ? run : nil) },
+            didReduceStatus: { id, bytes in
+                XCTAssertEqual(id, run)
+                XCTAssertGreaterThan(bytes, 1_000)
+                reduced.fulfill()
+            },
             builtIn: { _, send in Status(send, text: text) }), path: path)
         relay.start()
         defer { relay.stop() }
@@ -41,7 +49,7 @@ final class MCPRelayAndRemoteServerXCTests: XCTestCase {
             send({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"crazygame_status"}})
             print(json.loads(f.readline())["result"]["content"][0]["text"])
         """
-        for scope in ["eligible", "excluded"] {
+        for scope in ["eligible", "excluded", "changed"] {
             let result = try ProcessRunner.run("/usr/bin/python3", ["-c", consumer, path, scope],
                                                errorOutput: .merge, timeout: 10)
             XCTAssertTrue(result.succeeded, result.text)
@@ -52,6 +60,7 @@ final class MCPRelayAndRemoteServerXCTests: XCTestCase {
                 XCTAssertEqual(result.text, text)
             }
         }
+        wait(for: [reduced], timeout: 1)
     }
 
     private static func connectUnixSocket(path: String) throws -> Int32 {

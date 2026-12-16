@@ -42,7 +42,7 @@ struct HarnessProfileSection: View {
                 DisclosureGroup("Prompt efficiency by model and task") {
                     ForEach(groups) { group in
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("\(group.backend) · \(group.model) · \(group.effort) · \(group.job.rawValue) · \(group.style.rawValue)").bold()
+                            Text(group.id.replacingOccurrences(of: "/", with: " · ")).bold()
                             Text(group.detail).foregroundStyle(.secondary)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)

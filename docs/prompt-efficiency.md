@@ -125,6 +125,22 @@ entire message was billed anew on each model call. Details are bounded at
 12 dispatches and 64 calls; omissions are counted. Turn-level usage totals
 remain independent of that cap.
 
+Groups separate tab kinds and Home options (`off`, `reuse`, `context`, `tools`
+or a combination). Older rows without an options snapshot are **unknown**, not
+`off`. The JSON comparison includes wall time, estimated added tokens and
+observed repeated reads as p50/p95 with sample counts. Mixed-option dispatches
+do not contribute to an arm. These are observational cohorts, not matched trials.
+
+In the turns JSON, `profile.prompt.dispatches[].homeOptions` records the three
+switches at dispatch on unrestricted Mac Home turns. `homeStyleChanged` and
+`homeRepeatedCharactersSaved` describe the assembled Copilot request; a fresh
+runtime may still require the expanded copy. `selectedHomeContext` records an
+actual slice, not just an enabled switch. `profile.prompt.statusPreviewBytesSaved`
+counts the size difference in transformed direct MCP response envelopes for
+the same Home run, before any recovery reads. It excludes native CLI tools,
+local shell previews and billing overhead. Missing fields are not evidence of
+zero usage. No tool arguments, results or run IDs are added to those fields.
+
 * **Measured:** provider-reported usage. Uncached = input including cache
   reads − cached input, only for valid pairs. Weighted cache reuse uses the
   same rows for numerator and denominator. Cost in uncached tokens per
@@ -191,7 +207,7 @@ compaction require a separately approved, subscription-only comparison.
 
 Three independent host defaults, all **off** when absent. They do not select
 models or effort levels, grant tools, modify provider histories, or enable
-Smart Tier Routing. Leave them off in production until an isolated trial.
+Smart Tier Routing. Validate independently before enabling them on a host.
 
 | Key | What changes on eligible requests |
 |---|---|
@@ -260,7 +276,9 @@ domain=$(plutil -extract CFBundleIdentifier raw Cantrip.app/Contents/Info.plist)
   defaults write "$domain" homeTransitionReuse -bool true
 ```
 
-Use `-bool false` to roll back on the next
+Read back each key with `defaults read "$domain" homeTransitionReuse` (substitute
+the chosen key). This checks the stored preference, not whether an eligible
+request used it. Use the turn fields above for that. Use `-bool false` to roll back on the next
 request. Use a fresh **test** conversation between arms so references to
 old content cannot contaminate the comparison. Do not restart active sessions.
 Try transitions first, then context and tools separately, and only then both.

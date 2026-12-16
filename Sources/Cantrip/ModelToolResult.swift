@@ -7,7 +7,7 @@ enum ModelToolResult {
 
     static func allowsPreview(_ query: String) -> Bool {
         !ConversationContextBuilder.explicitlyRequestsFullHistory(query) &&
-            query.range(of: #"\b(all|every|exact|full|verbatim|raw|json|csv|complete output|unfiltered)\b"#,
+            query.range(of: #"\b(all|each|every|everything|entire|whole|exact|exactly|full|verbatim|quote|literal|raw|original|json|csv|yaml|xml|schema|complete|unfiltered|unabridged|uncompressed|unmodified|untruncated)\b"#,
                         options: [.regularExpression, .caseInsensitive]) == nil
     }
 

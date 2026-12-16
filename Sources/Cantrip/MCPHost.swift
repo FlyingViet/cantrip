@@ -53,17 +53,25 @@ final class MCPHost {
                 )
             },
             verifyPeerIdentity: true,
-            allowStatusPreview: { hello in
+            statusPreviewRun: { hello in
                 guard CantripPaths.defaults.bool(forKey: ModelToolResult.preference),
-                      let id = hello.tab.flatMap(UUID.init(uuidString:)), id == ChatSession.cantripHomeID else { return false }
+                      let id = hello.tab.flatMap(UUID.init(uuidString:)), id == ChatSession.cantripHomeID else { return nil }
                 return CodeModeHost.onMain {
                     guard let session = CodeModeHost.manager?.managedSession(id: id),
                           session.isStreaming, !session.isPrivate, !session.isLocalPrivate,
                           let route = session.promptRoute, route.tools, !route.restricted,
                           route.backend.rawValue == hello.backend,
                           session.privacyAddedExclusions.servers.isEmpty,
-                          let query = session.currentRunPrompt else { return false }
-                    return ModelToolResult.allowsPreview(query)
+                          let query = session.currentRunPrompt, ModelToolResult.allowsPreview(query) else { return nil }
+                    return session.currentRunID
+                }
+            },
+            didReduceStatus: { run, bytes in
+                DispatchQueue.main.async {
+                    guard let home = CodeModeHost.manager?.managedSession(id: ChatSession.cantripHomeID),
+                          home.currentRunID == run, !home.isPrivate, !home.isLocalPrivate,
+                          let profiler = home.turnProfiler else { return }
+                    profiler.promptEfficiency.statusPreviewBytesSaved = (profiler.promptEfficiency.statusPreviewBytesSaved ?? 0) + bytes
                 }
             },
             bitwardenCoordinator: bitwardenCoordinator,

@@ -44,7 +44,8 @@ final class MCPRelay: @unchecked Sendable {
         var sandboxToolPolicyRefusal: (Hello, MCPServer, String, [String: Any], String) -> String? = { _, _, _, _, _ in nil }
         /// When true (production `MCPHost`), peer UID + kernel `LOCAL_PEERPID` identity is enforced.
         var verifyPeerIdentity: Bool = false
-        var allowStatusPreview: (Hello) -> Bool = { _ in false }
+        var statusPreviewRun: (Hello) -> UUID? = { _ in nil }
+        var didReduceStatus: (UUID, Int) -> Void = { _, _ in }
         var secrets: MCPSecrets.Store = .keychain
         var signIns: MCPSignIns = .shared
         var transport: MCPOAuth.Transport = MCPOAuth.defaultTransport
@@ -284,7 +285,7 @@ final class MCPRelay: @unchecked Sendable {
         private var allowedTools: Set<String>?
         /// IDs of the client's `tools/list` requests, whose replies get filtered.
         private var toolListIDs = Set<String>()
-        private var statusRequests: [String: String] = [:]
+        private var statusRequests: [String: (tool: String, run: UUID)] = [:]
         private let lock = NSLock()
         private let writeQueue = DispatchQueue(label: "cantrip.mcp-relay.write", qos: .userInitiated)
         private var readSource: DispatchSourceRead?
@@ -432,9 +433,9 @@ final class MCPRelay: @unchecked Sendable {
                 }
                 // A Code Mode program (and any in-process caller) needs the full object.
                 if let id, peerPID > 0, peerPID != getpid(), !sandboxedPeer, hello.server == "homelab",
-                   ModelToolResult.statusTools.contains(name), relay?.environment.allowStatusPreview(hello) == true {
+                   ModelToolResult.statusTools.contains(name), let run = relay?.environment.statusPreviewRun(hello) {
                     lock.withLock {
-                        if statusRequests.count < 64 { statusRequests[String(reflecting: id)] = name }
+                        if statusRequests.count < 64 { statusRequests[String(reflecting: id)] = (name, run) }
                     }
                 }
             }
@@ -515,9 +516,11 @@ final class MCPRelay: @unchecked Sendable {
             }
             if let allowedTools, lock.withLock({ toolListIDs.remove("\(id)") }) != nil {
                 send(MCPRelay.filterTools(message, allowed: allowedTools))
-            } else if let tool = lock.withLock({ statusRequests.removeValue(forKey: String(reflecting: id)) }),
-                      let hello, relay?.environment.allowStatusPreview(hello) == true {
-                send(ModelToolResult.statusReply(message, tool: tool))
+            } else if let request = lock.withLock({ statusRequests.removeValue(forKey: String(reflecting: id)) }),
+                      let hello, let relay, relay.environment.statusPreviewRun(hello) == request.run {
+                let result = ModelToolResult.statusReply(message, tool: request.tool)
+                if result.count < message.count { relay.environment.didReduceStatus(request.run, message.count - result.count) }
+                send(result)
             } else {
                 send(message)
             }

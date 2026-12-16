@@ -126,8 +126,13 @@ final class AdaptivePromptXCTests: XCTestCase {
         XCTAssertEqual(before, input.prompt)
         defaults.set(true, forKey: flags[1])
         home.homeRepeated.observe(session: "two")
+        home.turnProfiler = HarnessTurnProfiler(prompt: user)
         XCTAssertEqual(send(warm: false), input.prompt)
         let after = send(warm: true)
+        let dispatch = home.turnProfiler?.promptEfficiency.latest
+        XCTAssertEqual(dispatch?.homeOptions?.transitionReuse, true)
+        XCTAssertEqual(dispatch?.homeStyleChanged, true)
+        XCTAssertEqual(dispatch?.homeRepeatedCharactersSaved, before.count - after.count)
         print("Home transition before=\(before.utf8.count) after=\(after.utf8.count) bytes")
         XCTAssertTrue(after.contains("unchanged since"))
         XCTAssertLessThan(after.utf8.count, 500)
@@ -263,6 +268,27 @@ final class AdaptivePromptXCTests: XCTestCase {
         var mixed = measured[0]
         mixed.fallbackCount = 1
         XCTAssertTrue(PromptComparison.aggregate([mixed]).isEmpty)
+
+        let options = PromptEfficiency.HomeOptions(transitionReuse: true, selectiveContext: false, toolPreviews: false)
+        var home = measured[0]
+        home.tabKind = .home
+        home.wallClockMS = 900
+        home.profile?.repeatedReads = 2
+        let legacy = home
+        home.profile?.prompt?.dispatches[0].homeOptions = options
+        var tools = home
+        tools.profile?.prompt?.dispatches[0].homeOptions = .init(transitionReuse: true, selectiveContext: false, toolPreviews: true)
+        tools.acceptance = .unverified
+        let cohorts = PromptComparison.aggregate(measured + [legacy, home, tools])
+        XCTAssertEqual(Set(cohorts.map(\.id)).count, 4)
+        let reuse = try XCTUnwrap(cohorts.first { $0.homeOptions == options })
+        XCTAssertEqual(reuse.uncachedPerVerified, 300)
+        XCTAssertEqual(reuse.wallClockMS?.p50, 900)
+        XCTAssertEqual(reuse.repeatedReads?.p95, 2)
+        XCTAssertNil(cohorts.first { $0.homeOptions?.toolPreviews == true }?.uncachedPerVerified)
+        let changed = try XCTUnwrap(tools.profile?.prompt?.latest)
+        home.profile?.prompt?.dispatches.append(changed)
+        XCTAssertTrue(PromptComparison.aggregate([home]).isEmpty)
     }
 
     func testReadPointersExpireWhenResultChangesAndNeverCrossRequests() throws {

@@ -113,12 +113,13 @@ Use **Settings → Models → Prompt efficiency** on iOS or Mac, or the switch
 below **Backend** in the legacy Mac panel. All clients use the same Mac
 preference without changing the selected model. `cantrip telemetry prompts --days 7` compares
 measured cache reuse, latency and uncached input per verified outcome by
-backend, version, effort, task and profile.
+backend, version, effort, task, profile, tab kind and Home optimization settings.
 
 `python3 -B Scripts/prompt-efficiency.py --home` compares the original Home
 inputs, selective context, tool previews and both together without calling
 a model. These [independent experiments](docs/prompt-efficiency.md#home-input-experiments)
-are off by default, even when Adaptive Prompts is on.
+are off by default, even when Adaptive Prompts is on. The turn report distinguishes
+the requested settings from sections actually reused and status previews generated.
 
 `cantrip telemetry turns --days 2 --json` prints local, pseudonymous turns and
 consults; `telemetry summary` and the Mac **Efficiency & Evals** panel show

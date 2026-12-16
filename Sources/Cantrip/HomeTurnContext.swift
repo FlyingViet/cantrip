@@ -17,8 +17,8 @@ struct HomeTurnContext {
         static func classify(query: String, previous: ConversationTurn?) -> Self? {
             let text = query.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty, text.count <= 480, !text.contains("\n"), !text.hasPrefix("/"),
-                  !text.contains("```"), !ConversationContextBuilder.explicitlyRequestsFullHistory(text),
-                  text.range(of: #"\b(exact|verbatim|quote|recall|remember|all|each|every|everything|entire|full|raw|original|json|csv|yaml|schema|attach\w*|first|second|former|latter|instead|other|those|these|both|compare all)\b"#,
+                  !text.contains("```"), ModelToolResult.allowsPreview(text),
+                  text.range(of: #"\b(recall|remember|attach\w*|first|second|former|latter|instead|other|those|these|both)\b"#,
                              options: .regularExpression) == nil else { return nil }
             let intent: Intent
             let subject: String
@@ -131,6 +131,7 @@ struct HomeTurnContext {
     let sections: [HomeRepeatedData.Section]
     let retrieval: HomeFTS5Retrieval.Budget
     private let fullText: String?
+    var isSelected: Bool { fullText != nil }
 
     /// A relevance slice must not hide a detector hit in context the gate normally examines.
     func privacyInput(_ prepared: String) -> String {
