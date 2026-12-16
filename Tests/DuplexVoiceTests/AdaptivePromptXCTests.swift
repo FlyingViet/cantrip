@@ -194,6 +194,38 @@ final class AdaptivePromptXCTests: XCTestCase {
         XCTAssertTrue(send("List active reminders").contains(label.title))
     }
 
+    @MainActor
+    func testResumeKeepsHandoffRequirementsAndCountsRepeatedStepLabels() throws {
+        let brief = try CantripHomeHandoffBrief(
+            goal: "Repair import", context: [String(repeating: "Context ", count: 275)],
+            constraints: ["Never publish without approval"],
+            doneWhen: "Empty inputs are rejected.\n\nValid inputs still import."
+        ).composed(origin: .home(request: "Do not upload the report."))
+        let chat = ChatSession()
+        let run = UUID()
+        var reply = ChatMessage(role: .assistant, text: "In progress")
+        reply.runID = run
+        reply.activities = (0..<2_439).map { i in
+            ToolActivity(id: "\(i)", title: i < 2409 ? "older" : "Read queue.swift", toolName: "Read",
+                         state: i == 2437 ? .failed : .succeeded, input: nil, output: "not for replay", fileChanges: [])
+        }
+        var steering = ChatMessage(role: .user, text: "Also verify duplicates")
+        steering.runID = run
+        var original = ChatMessage(role: .user, text: brief)
+        original.runID = run
+        chat.messages = [original, reply, steering]
+        let resume = chat.resumePreamble(original: brief, runs: [run])
+        XCTAssertTrue(resume.contains(brief))
+        XCTAssertTrue(resume.contains(steering.text))
+        let steps = try XCTUnwrap(chat.interruptedStepSummary(runs: [run]))
+        XCTAssertFalse(steps.contains("older"))
+        XCTAssertFalse(steps.contains("not for replay"))
+        XCTAssertTrue(steps.contains("28 steps"))
+        XCTAssertTrue(steps.contains("[interrupted] Read: Read queue.swift\n- [done] Read: Read queue.swift"))
+        XCTAssertEqual(steps.split(separator: "\n").count, 3)
+        XCTAssertNil(chat.interruptedStepSummary(runs: [UUID()]))
+    }
+
     func testCallLedgerNeverDividesOrDoublesTotals() throws {
         let p = HarnessTurnProfiler(prompt: "unreported-private-text")
         let request = BackendRequest(prompt: "secret-file-name", userMessage: "secret-file-name", previousTurns: [])

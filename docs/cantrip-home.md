@@ -177,6 +177,12 @@ small model call per later turn. Handoffs checked by an older version of
 Cantrip are never re-checked. The first check reads only the handoff's own
 turn, so a request the tab took up right after it doesn't count as its result.
 
+When a handoff resumes after making progress, it keeps the whole original
+brief, including constraints and acceptance criteria. The work log reads only
+the last 30 steps of the interrupted run chain. Consecutive identical successful
+step labels show a count; they do not imply identical results. This never
+skips an action, limits run length or changes when a task resumes.
+
 When replies from different threads interleave (a background agent finishing
 while you've moved on, or a handoff's result card), Home draws them like inline
 replies in Messages: each reply from another thread quotes the prompt it

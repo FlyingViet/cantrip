@@ -638,9 +638,8 @@ extension ChatSession {
 
     func resumePreamble(original: String, runs: [UUID]) -> String {
         let steps = interruptedStepSummary(runs: runs)
-        // Preserve full prompt (up to 16 KB) when the interrupted attempt made zero progress so
-        // long handoff briefs don't get truncated on startup failover.
-        let limit = steps == nil ? 16_000 : 2_000
+        // A handoff's constraints and acceptance checks can follow a long context section.
+        let limit = steps == nil || Self.extractHandoffHeader(from: original) != nil ? 16_000 : 2_000
         var preamble = "(My previous request was interrupted mid-run and cancelled."
             + " Original request: \"\(original.prefix(limit))\""
         if let steps {
@@ -687,13 +686,25 @@ extension ChatSession {
         // Only the interrupted turn itself (and the failed runs it continues) — an earlier
         // turn's steps would misrepresent what "was already done" for this task.
         let runs = runs ?? currentRunID.map { [$0] } ?? []
-        let activities = messages.filter {
-            $0.runID.map(runs.contains) == true && $0.role == .assistant
-        }.flatMap(\.activities)
-        let lines = activities.suffix(30).map { activity in
-            "- [\(stateLabel(activity.state))] \(activity.toolName): \(activity.title)"
+        guard !runs.isEmpty else { return nil }
+        var recent: [ToolActivity] = []
+        for message in messages.reversed() where message.role == .assistant && message.runID.map(runs.contains) == true {
+            recent.append(contentsOf: message.activities.reversed().prefix(30 - recent.count))
+            if recent.count == 30 { break }
         }
-        return lines.isEmpty ? nil : lines.joined(separator: "\n")
+        // Identical labels can describe distinct reads or edits. Count the steps, not duplicate results.
+        var groups: [(label: String, count: Int)] = []
+        for activity in recent.reversed() {
+            let label = "- [\(stateLabel(activity.state))] \(activity.toolName): \(activity.title)"
+            if activity.state == .succeeded, let last = groups.indices.last,
+               groups[last].label.utf8.elementsEqual(label.utf8) {
+                groups[last].count += 1
+            } else {
+                groups.append((label, 1))
+            }
+        }
+        guard !groups.isEmpty else { return nil }
+        return groups.map { $0.count == 1 ? $0.label : "\($0.label) (\($0.count) steps)" }.joined(separator: "\n")
     }
 
     func interruptedUserContext(runs: [UUID]? = nil) -> String? {
