@@ -118,13 +118,23 @@ enum CantripHomeDoneWhen {
 
     /// The "Done when:" criteria in a composed handoff prompt (see CantripHomeHandoffBrief).
     static func criteria(in prompt: String) -> String? {
-        for section in prompt.components(separatedBy: "\n\n") {
-            let trimmed = section.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard trimmed.hasPrefix("Done when:") else { continue }
-            let value = trimmed.dropFirst("Done when:".count).trimmingCharacters(in: .whitespacesAndNewlines)
-            return value.isEmpty ? nil : String(value.prefix(1_500))
-        }
-        return nil
+        let sections = prompt.components(separatedBy: "\n\n")
+        guard let start = sections.firstIndex(where: {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("Done when:")
+        }) else { return nil }
+        // A structured brief is already bounded. Keep every paragraph of the criteria, but
+        // never make the broader user quote or reporting instructions part of the finish line.
+        let end = sections.indices.dropFirst(start + 1).first { i in
+            let section = sections[i]
+            return section.hasPrefix(CantripHomeHandoffBrief.dependsOnLabel)
+                || section.hasPrefix("The user's message in ") || section.hasPrefix("When you finish, end your final reply")
+                || section == CantripHomeHandoffBrief.homeClosing || section == CantripHomeHandoffBrief.conciseClosing
+                || section == CantripHomeHandoffBrief.guidedClosing
+                || section.hasPrefix("Context:\n") || section.hasPrefix("Constraints:\n")
+        } ?? sections.endIndex
+        let value = sections[start..<end].joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            .dropFirst("Done when:".count).trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
     }
 
     static func goal(in prompt: String) -> String? {
@@ -159,10 +169,18 @@ enum CantripHomeDoneWhen {
 
     static func input(prompt: String, replies: [String]) -> Input? {
         guard let doneWhen = criteria(in: prompt) else { return nil }
-        let kept = replies.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-            .suffix(3).map { String($0.suffix(3_000)) }
+        let recent = Array(replies.reversed().lazy.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }.prefix(3))
+        // Retain the same three tails; spend unused space on earlier evidence in the newest reply first.
+        var spare = 9_000 - recent.reduce(0) { $0 + min(3_000, $1.count) }
+        var kept: [String] = []
+        for reply in recent {
+            let tail = reply.suffix(3_000 + spare)
+            spare -= max(0, tail.count - 3_000)
+            kept.append(String(tail))
+        }
         guard !kept.isEmpty else { return nil }
-        return Input(doneWhen: doneWhen, goal: goal(in: prompt), replies: Array(kept))
+        return Input(doneWhen: doneWhen, goal: goal(in: prompt), replies: kept.reversed())
     }
 
     static let instructions = """
@@ -175,7 +193,10 @@ enum CantripHomeDoneWhen {
     claim or build success. A bug needs reproduction and a passing regression; a feature needs
     behavior and boundary checks; UI needs a rendered check; speed claims need matched before
     and after measurements; deployment needs the running version, not just an upload. Require only
-    applicable checks. Informational answers need no build or tests. Missing evidence means not met.
+    applicable checks. Match each item to evidence for this task and revision. Honor explicit
+    alternatives and authorization limits: a blocker satisfies only a criterion that expressly
+    accepts it instead of the result. Do not add unrelated CI, approvals or deployment to scope.
+    Informational answers need no build or tests. Missing evidence means not met.
     Return ONLY one JSON object:
     {"met":true,"missing":"","needsUser":false,"waitingFor":"","confidence":0.0}
     met: every DONE WHEN criterion is met.
@@ -191,7 +212,12 @@ enum CantripHomeDoneWhen {
     /// The decision for one check; `sendBacks` counts messages already sent back for this handoff.
     /// A re-check (`canSendBack` false) never sends work back: the handoff has already finished.
     static func outcome(of verdict: Verdict, sendBacks: Int, canSendBack: Bool = true) -> Outcome {
-        if verdict.met { return .met }
+        if verdict.met {
+            guard !verdict.needsUser, verdict.waitingFor == nil, cleaned(verdict.missing).isEmpty else {
+                return .unchecked("The check reported both success and an outstanding requirement.")
+            }
+            return .met
+        }
         let missing = cleaned(verdict.missing).isEmpty ? "Not every Done when criterion is shown as met." : cleaned(verdict.missing)
         if let waiting = verdict.waitingFor ?? (verdict.needsUser ? .user : nil) { return .waiting(waiting, missing) }
         guard verdict.confidence >= sendBackConfidence else { return .unchecked("Not sure it's met: \(missing)") }
@@ -205,7 +231,7 @@ enum CantripHomeDoneWhen {
 
         Keep going until this is true. Done when: \(doneWhen)
 
-        When you finish, end your final reply with the outcome in one or two sentences; Cantrip Home reads it to report back.
+        \(CantripHomeHandoffBrief.homeClosing)
         """
     }
 

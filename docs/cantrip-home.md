@@ -155,7 +155,11 @@ with the same name instead of opening a second one. Background runs and
 scheduled tasks hand work to open tabs only.
 
 When a handoff's brief has a "Done when:" line, Cantrip checks the tab's
-finished work against it before posting the result. Work the tab can still do
+finished work against it before posting the result. Name the expected behavior,
+the check for each item, and what requires later authorization or deployment.
+The tab reports observed results or blockers before its short outcome. An
+external blocker is not proof of an outcome unless the brief explicitly allows
+that alternative. Work the tab can still do
 goes back to it as a queued message, at most twice; the card is posted only
 once the check passes or the send-backs run out. The card then says whether
 Done when was met, and names what's still missing or what needs the user. If
@@ -176,6 +180,12 @@ checked again at most three times, and only after a new reply, so it costs one
 small model call per later turn. Handoffs checked by an older version of
 Cantrip are never re-checked. The first check reads only the handoff's own
 turn, so a request the tab took up right after it doesn't count as its result.
+The checker keeps the last three nonempty replies, sharing 9,000 characters
+between them with priority for each ending. It excludes replies tagged to
+unrelated runs or threads. An archived single-request child's summary counts
+as source material alongside its replies; a shared archive with no attributable
+reply remains unconfirmed. A successful repair retains the original missing
+evidence in the handoff's check history, and is not a first-pass success.
 
 When a handoff resumes after making progress, it keeps the whole original
 brief, including constraints and acceptance criteria. The work log reads only

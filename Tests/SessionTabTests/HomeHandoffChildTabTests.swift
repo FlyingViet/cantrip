@@ -529,6 +529,14 @@ extension SessionTabTests {
         merged.baseBranch = "main"
         merged.summary = "Typing @ in the composer suggests tabs."
         merged.replies = ["Added the @ suggestions.", "Tests pass."]
+        precondition(CantripHomeDelegations.archivedReplies(running, child: merged)
+                     == ["Added the @ suggestions.\n\nTests pass.\n\nTyping @ in the composer suggests tabs."])
+        var summaryOnly = merged
+        summaryOnly.replies = []
+        precondition(CantripHomeDelegations.archivedReplies(running, child: summaryOnly) == [merged.summary])
+        summaryOnly.followUps = ["another task"]
+        precondition(CantripHomeDelegations.archivedReplies(running, child: summaryOnly).isEmpty,
+                     "a shared archive cannot prove which request passed")
         merged.files = [.init(path: "Sources/Composer.swift", added: 40, removed: 2)]
         let now = created.addingTimeInterval(600)
         let done = CantripHomeDelegations.evaluateInChild(running, child: merged, target: nil, now: now)

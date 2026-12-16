@@ -14,7 +14,7 @@ extension CantripHomeDelegations {
                 }
             }
         }
-        let replies = indices.map { messages[$0] }.filter { $0.role == .assistant }
+        let replies = scopedReplies(in: messages, indices: indices)
         guard !replies.isEmpty, replies.allSatisfy({ $0.runID != nil }) else { return nil }
         return Set(replies.compactMap(\.runID))
     }

@@ -226,6 +226,38 @@ final class AdaptivePromptXCTests: XCTestCase {
         XCTAssertNil(chat.interruptedStepSummary(runs: [UUID()]))
     }
 
+    @MainActor
+    func testHandoffCheckRetainsProofAndRejectsUnrelatedOrContradictorySuccess() throws {
+        typealias Check = CantripHomeDoneWhen
+        let criteria = "Verify the empty input.\n\n" + String(repeating: "Check each record. ", count: 85)
+            + "Do not upload anything."
+        let brief = try CantripHomeHandoffBrief(goal: "Repair import", doneWhen: criteria, dependsOn: "upstream")
+            .composed(origin: .home(request: "Another project also needs changes."))
+        let proof = "Empty input rejected (ImportTests.empty).\n" + String(repeating: "detail ", count: 600)
+            + "\nNo upload performed."
+        let input = try XCTUnwrap(Check.input(prompt: brief, replies: [proof]))
+        XCTAssertEqual(input.doneWhen, criteria)
+        XCTAssertEqual(input.replies, [proof])
+        let long = try XCTUnwrap(Check.input(prompt: brief, replies: [proof, proof, proof, proof]))
+        XCTAssertLessThanOrEqual(long.replies.map(\.count).reduce(0, +), 9_000)
+        XCTAssertTrue(long.replies.allSatisfy { $0.hasSuffix("No upload performed.") })
+        XCTAssertNotEqual(Check.outcome(of: .init(met: true, missing: "Upload still pending"), sendBacks: 0), .met)
+        XCTAssertNotEqual(Check.outcome(of: .init(met: true, waitingFor: .user), sendBacks: 0), .met)
+
+        let run = UUID()
+        var user = ChatMessage(role: .user, text: brief)
+        user.runID = run
+        var own = ChatMessage(role: .assistant, text: "Failed: empty input accepted")
+        own.runID = run
+        var other = ChatMessage(role: .assistant, text: "Other import passed")
+        other.runID = UUID()
+        var task = CantripHomeDelegation(tabID: UUID(), tabTitle: "A", summary: "", prompt: brief, createdAt: Date())
+        task.tabMessageID = user.id
+        let messages = [user, own, other]
+        XCTAssertEqual(CantripHomeDelegations.handoffReplies(task, in: messages), [own.text])
+        XCTAssertEqual(CantripHomeDelegations.measuredRuns(task, messages: messages, others: []), [run])
+    }
+
     func testCallLedgerNeverDividesOrDoublesTotals() throws {
         let p = HarnessTurnProfiler(prompt: "unreported-private-text")
         let request = BackendRequest(prompt: "secret-file-name", userMessage: "secret-file-name", previousTurns: [])

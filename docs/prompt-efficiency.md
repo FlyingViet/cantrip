@@ -96,17 +96,17 @@ Context:
 - Patch src/Queue.swift
 - Revision R-147
 - Patch src/Queue.swift
-When you finish, end your final reply with the outcome in one or two sentences; Cantrip Home reads it to report back.
+Show the check and result or blocker per item. End with a 1–2 sentence outcome. Cantrip Home reads it to report back.
 
 Concise:
 (Handed off by Cantrip Home. Standalone; no inherited chat.)
 Context:
 - Patch src/Queue.swift
 - Revision R-147
-End with the outcome and proof or blocker in 1–2 sentences for Home.
+Show each check and result or blocker. End with a 1–2 sentence outcome for Home.
 
 Guided ending instead:
-Check each criterion, including a boundary. End with 1–2 sentences for Home: outcome, proof or blocker.
+Show each check (including a boundary) and result or blocker. End with a 1–2 sentence outcome for Home.
 ```
 
 Both keep `Goal: Fix the Juniper queue for empty keys`, the constraints

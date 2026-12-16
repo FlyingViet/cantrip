@@ -213,9 +213,7 @@ enum AdaptivePrompt {
             var seen = Set<Data>()
             sections[i] = items.filter { seen.insert(Data($0.utf8)).inserted }.joined(separator: "\n")
         }
-        sections[sections.count - 1] = guided
-            ? "Check each criterion, including a boundary. End with 1–2 sentences for Home: outcome, proof or blocker."
-            : "End with the outcome and proof or blocker in 1–2 sentences for Home."
+        sections[sections.count - 1] = guided ? CantripHomeHandoffBrief.guidedClosing : CantripHomeHandoffBrief.conciseClosing
         return sections.joined(separator: "\n\n")
     }
 }

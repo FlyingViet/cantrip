@@ -122,6 +122,9 @@ extension SessionTabTests {
         try await waitForJournalTest { current()?.status == .completed }
         let done = try requireDoneWhen(current())
         precondition(done.doneWhenState == .met && done.outcome == "Sorting fixed, tests pass, pushed a1b2c3d.", "\(done)")
+        precondition(done.doneWhenHistory?.map(\.state) == ["notMet", "met"]
+                     && done.doneWhenHistory?.first?.note == "The change isn't pushed yet.",
+                     "a successful repair must not erase the first check's missing evidence")
         precondition(asked.count == 2 && asked[1].replies.last?.contains("Pushed a1b2c3d") == true,
                      "the second check reads the work after the send-back")
         let card = try requireDoneWhen(homeChat.messages.compactMap(\.handoffResult).first { $0.delegationID == handoff.id })

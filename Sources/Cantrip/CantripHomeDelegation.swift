@@ -1128,16 +1128,31 @@ final class CantripHomeDelegations {
     /// Handoffs whose Done when check is running.
     private var doneWhenChecks: Set<UUID> = []
 
+    /// Archived cards store the summary separately from the supporting paragraphs.
+    /// An archive with multiple requests has no per-request attribution.
+    static func archivedReplies(_ handoff: CantripHomeDelegation, child: ChildTab) -> [String] {
+        guard child.id == handoff.tabID, startedChild(handoff, child), child.followUps?.isEmpty != false else { return [] }
+        return [(child.replies + [child.summary]).joined(separator: "\n\n")]
+    }
+
     /// A handoff that just completed in a prompt with "Done when:" stays running while one
     /// tool-free check reads the tab's replies (an archived child tab's, from its record);
     /// `applyDoneWhen` then completes it or sends it back.
     private func startDoneWhenCheck(_ next: CantripHomeDelegation, target: ChatSession?,
                                     child: ChildTab? = nil, waitsForAnswer: Bool) -> CantripHomeDelegation {
         guard next.status == .completed, next.doneWhenState == nil,
-              let replies = target.map({ Self.handoffReplies(next, in: $0.messages, waitsForAnswer: waitsForAnswer) })
-                ?? child?.replies,
-              let input = CantripHomeDoneWhen.input(prompt: next.prompt, replies: replies)
-        else { return next }
+              CantripHomeDoneWhen.criteria(in: next.prompt) != nil else { return next }
+        let replies = target.map { Self.handoffReplies(next, in: $0.messages, waitsForAnswer: waitsForAnswer) }
+            ?? child.map { Self.archivedReplies(next, child: $0) } ?? []
+        guard let input = CantripHomeDoneWhen.input(prompt: next.prompt, replies: replies) else {
+            var unchecked = next
+            unchecked.doneWhenState = .unchecked
+            unchecked.doneWhenNote = "No reply could be attributed to this handoff."
+            unchecked.doneWhenHistory = CantripHomeDoneWhen.appending(
+                .init(at: next.finishedAt ?? Date(), state: "unchecked", note: unchecked.doneWhenNote, recheck: false),
+                to: next.doneWhenHistory)
+            return unchecked
+        }
         var checking = next
         checking.status = .running
         checking.finishedAt = nil
@@ -1246,13 +1261,28 @@ final class CantripHomeDelegations {
         return next
     }
 
+    /// A late reply from a different thread can arrive between two messages of this handoff.
+    /// Keep the positional fallback for older transcripts without run or thread tags.
+    static func scopedReplies(in messages: [ChatMessage], indices: IndexSet) -> [ChatMessage] {
+        let prompts = indices.lazy.map { messages[$0] }.filter { $0.role == .user }
+        let runs = Set(prompts.compactMap(\.runID))
+        let threads = Set(prompts.map { $0.threadID ?? $0.id })
+        return indices.compactMap { i in
+            let reply = messages[i]
+            guard reply.role == .assistant else { return nil }
+            if let run = reply.runID, !runs.isEmpty, !runs.contains(run) { return nil }
+            if let thread = reply.threadID, !threads.contains(thread) { return nil }
+            return reply
+        }
+    }
+
     /// The assistant replies of a handoff's run(s) in its tab, oldest first: its own span only, so
     /// a queued request the tab took up right after it isn't read as this one's result.
     static func handoffReplies(_ handoff: CantripHomeDelegation, in messages: [ChatMessage],
                                waitsForAnswer: Bool = true) -> [String] {
         guard handoff.tabMessageID != nil, let span = span(of: handoff, in: messages, waitsForAnswer: waitsForAnswer)
         else { return [] }
-        return messages[(span.start + 1)..<span.end].filter { $0.role == .assistant }.map(\.text)
+        return scopedReplies(in: messages, indices: IndexSet(integersIn: span.start..<span.end)).map(\.text)
     }
 
     /// The tab's replies after a finished handoff's span, leaving out other handoffs' runs (`others`
@@ -1267,12 +1297,12 @@ final class CantripHomeDelegations {
                   range.start >= span.end else { continue }
             excluded.insert(integersIn: range.start..<range.end)
         }
-        let later = messages.indices.dropFirst(span.end).filter {
-            !excluded.contains($0) && messages[$0].role == .assistant
-                && !messages[$0].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let included = IndexSet(integersIn: span.end..<messages.endIndex).subtracting(excluded)
+        let later = scopedReplies(in: messages, indices: included).filter {
+            !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
         guard let last = later.last else { return nil }
-        return (later.map { messages[$0].text }, messages[last].id)
+        return (later.map(\.text), last.id)
     }
 
     private func applyDoneWhen(_ id: UUID, input: CantripHomeDoneWhen.Input,
@@ -1317,6 +1347,9 @@ final class CantripHomeDelegations {
                 next.doneWhenSendBacks = sendBacks + 1
                 next.doneWhenState = nil
                 next.doneWhenNote = missing
+                next.doneWhenHistory = CantripHomeDoneWhen.appending(
+                    .init(at: now, state: CantripHomeDoneWhen.State.notMet.rawValue, note: missing, recheck: false),
+                    to: next.doneWhenHistory)
                 next.latestStatus = "Sent back: \(missing)"
                 target.submitRemote(CantripHomeDoneWhen.sendBack(missing: missing, doneWhen: input.doneWhen,
                                                                  attempt: sendBacks + 1), mode: .queue)
@@ -1587,9 +1620,12 @@ final class CantripHomeDelegations {
         "goal":"the outcome the user wants from that tab",
         "context":["each relevant fact from this conversation: names, paths, IDs, errors, findings, decisions"],
         "constraints":["limits the user stated or that clearly apply"],
-        "doneWhen":"what finished and verified looks like",
+        "doneWhen":"each required outcome with its observable check and expected result",
         "dependsOn":"the queued or running work it must wait for, or null","prompt":"extra instructions or null",
         "childTab":true only to start it now in a child tab of a busy tab (independent work), else null}
+        Scope checks to this task and revision. Name the behavior and boundary to verify, not just
+        a build. Distinguish in-turn proof from later installs, CI or consent. Keep required
+        external outcomes pending until proven; never replace them with a status report.
         Specialist Agents — each active Specialist Agent listed below owns a domain or review
         specialty. Automatically route matching requests to the matching Specialist Agent(s) with
         `cantrip-delegate` using `"agentID":"agent UUID from the Active Specialist Agents list"`
