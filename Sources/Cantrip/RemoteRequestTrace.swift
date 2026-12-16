@@ -282,8 +282,8 @@ final class RemoteRequestConnection {
 
     /// Closes an idle or shutting-down socket immediately without logging a request error.
     func closeImmediately() {
-        queue.async { [weak self] in
-            guard let self else { return }
+        // A peer EOF can release the last receive callback before this queued close runs.
+        queue.async { [self] in
             self.closeRequested = true
             self.keepAliveLock.withLock { self._allowsKeepAlive = false }
             self.onKeepAliveCycleComplete = nil
@@ -561,5 +561,7 @@ final class RemoteRequestConnection {
         drainTimer?.cancel()
         idleTimer?.cancel()
         requestReadTimer?.cancel()
+        // Detached SSE/WebSocket sockets have a new owner; all others must be cancelled.
+        if state != .closed { socket.cancel() }
     }
 }

@@ -367,6 +367,41 @@ final class Phase2StateAndServerXCTests: XCTestCase {
 
     // MARK: - Pillar 2: Bounded HTTP/1.1 Keep-Alive (Loopback + TLS-PSK LAN)
 
+    func testImmediateCloseSurvivesLastOwnerRelease() {
+        let queue = DispatchQueue(label: "cantrip.test.remote-close")
+        let socket = NWConnection(host: "127.0.0.1", port: 9, using: .tcp)
+        defer { socket.cancel() }
+        let closed = expectation(description: "Remote socket closure completes")
+
+        queue.sync {
+            var request: RemoteRequestConnection? = RemoteRequestConnection(
+                socket: socket, queue: queue, log: { _ in }
+            )
+            request?.onClosed = { closed.fulfill() }
+            request?.closeImmediately()
+            request = nil
+        }
+
+        wait(for: [closed], timeout: 2)
+    }
+
+    func testAbandonedActiveConnectionCancelsSocket() {
+        let queue = DispatchQueue(label: "cantrip.test.remote-abandoned")
+        let socket = NWConnection(host: "127.0.0.1", port: 9, using: .tcp)
+        defer { socket.cancel() }
+        let cancelled = expectation(description: "Abandoned remote socket is cancelled")
+        socket.stateUpdateHandler = { state in
+            if case .cancelled = state { cancelled.fulfill() }
+        }
+
+        queue.sync {
+            socket.start(queue: queue)
+            _ = RemoteRequestConnection(socket: socket, queue: queue, log: { _ in })
+        }
+
+        wait(for: [cancelled], timeout: 2)
+    }
+
     @MainActor
     func testHTTP11KeepAliveSequentialPipelinedMaxAndIdleClose() async throws {
         let manager = SessionManager()

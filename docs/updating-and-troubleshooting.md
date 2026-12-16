@@ -141,6 +141,17 @@ Cantrip keeps the CLIs up to date by itself and shows each one's last update in
 Settings › Backends, with **Update now** for a CLI that says it's too old (see
 [Keeping the CLIs up to date](remote-control.md#keeping-the-clis-up-to-date)).
 
+## Copilot could not start: Bad file descriptor
+
+On Mac, an older long-running Cantrip host can retain disconnected Remote
+sockets until new backend processes fail with **Bad file descriptor**. This
+can affect other backends too, even when their CLIs work in Terminal.
+
+Update Cantrip, then restart it after important work finishes and retry the
+failed message. The updated host releases disconnected sockets; restarting
+also clears those retained by the old process. Signing out, deleting
+conversation history, or resetting macOS permissions is not needed.
+
 ## macOS 26 and 27 support
 
 Cantrip's deployment target is **macOS 14.0 or later**, not macOS 14 only.
