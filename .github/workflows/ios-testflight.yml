@@ -17,6 +17,10 @@ on:
         description: "Build notes (for your reference only — not sent to Apple)"
         required: false
         default: ""
+      reserve_only:
+        description: "Reserve a build number for a local archive. Do not sign or upload on the runner."
+        type: boolean
+        default: false
 
 env:
   SCHEME: Hermes
@@ -33,7 +37,16 @@ env:
   GIT_CONFIG_VALUE_0: all
 
 jobs:
+  reserve:
+    if: inputs.reserve_only
+    runs-on: [self-hosted, macOS]
+    permissions: {}
+    steps:
+      - name: Record local build number and source
+        run: echo "Reserved $(( BUILD_NUMBER_BASE + GITHUB_RUN_NUMBER )) at $GITHUB_SHA for local export only"
+
   testflight:
+    if: ${{ !inputs.reserve_only }}
     # Self-hosted Apple Silicon Mac with Xcode 27.2 (Duo SDK).
     # Requiring the `xcode-27.2` runner label prevents Xcode-27.1-only runners
     # from claiming TestFlight jobs and failing toolchain selection.

@@ -1569,7 +1569,14 @@ TestFlight builds come from the
 [`ios-testflight.yml`](../../.github/workflows/ios-testflight.yml) GitHub Actions workflow,
 which numbers each build itself (App Store Connect never accepts the same build number
 twice). Its triggers and the signing and App Store Connect secrets it needs are in that
-file. To install a build without TestFlight, publish it to the Mac's over-the-air page and
+file. If the runner lacks the required SDK, dispatch with `-f reserve_only=true`
+to record a build number and SHA without running the signing or upload job.
+Use that clean revision and number locally, run the same Release launch, archive
+and smoothness checks, and set `testFlightInternalTestingOnly` to `true` in
+the export options for an internal-only upload. Never dispatch a second upload
+for the same archive.
+
+To install a build without TestFlight, publish it to the Mac's over-the-air page and
 install it from Home's [Builds](#cantrip-home) tab.
 
 ## Local speech recognition
