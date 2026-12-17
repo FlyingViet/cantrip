@@ -25,7 +25,7 @@ extension SessionTabTests {
             _ = try Check.Verdict.parse(#"{"met":"maybe"}"#)
             preconditionFailure("an invalid verdict is rejected")
         } catch {}
-        precondition(Check.outcome(of: .init(met: true), sendBacks: 0) == .met)
+        precondition(Check.outcome(of: .init(met: true), sendBacks: 0) != .met)
         precondition(Check.outcome(of: .init(met: false, missing: "Not pushed yet.", confidence: 0.9), sendBacks: 0)
                      == .sendBack("Not pushed yet."))
         precondition(Check.outcome(of: .init(met: false, missing: "Not pushed yet.", confidence: 0.9), sendBacks: 2)
@@ -64,8 +64,8 @@ extension SessionTabTests {
             (settings.backend, settings.memoryEnabled, settings.attachScreen) = saved
             Check.check = savedCheck
         }
-        var verdicts: [Check.Verdict] = [.init(met: false, missing: "The change isn't pushed yet.", confidence: 0.9),
-                                         .init(met: true)]
+        var verdicts: [Check.Verdict] = [.init(met: false, missing: "No push receipt.", confidence: 0.9, issue: .missingEvidence),
+                                         .init(met: true, evidence: ["Headliners now sort first", "lineup tests pass", "Pushed a1b2c3d"])]
         var asked: [Check.Input] = []
         Check.check = { input, _ in
             asked.append(input)
@@ -116,14 +116,14 @@ extension SessionTabTests {
                      "a handoff sent back has no card yet")
         try await waitForJournalTest { tab.messages.contains { $0.role == .user && $0.text.hasPrefix(Check.sendBackPrefix) } }
         // The send-back is queued: it shows in the tab before the backend gets it.
-        try await waitForJournalTest { tabFixture.lastPrompt?.contains("The change isn't pushed yet.") == true }
+        try await waitForJournalTest { tabFixture.lastPrompt?.contains("Missing evidence: No push receipt.") == true }
         try await finishTab("Pushed a1b2c3d.\n\nOutcome: sorting fixed, tests pass, pushed a1b2c3d.")
         delegations.refresh()
         try await waitForJournalTest { current()?.status == .completed }
         let done = try requireDoneWhen(current())
         precondition(done.doneWhenState == .met && done.outcome == "Sorting fixed, tests pass, pushed a1b2c3d.", "\(done)")
-        precondition(done.doneWhenHistory?.map(\.state) == ["notMet", "met"]
-                     && done.doneWhenHistory?.first?.note == "The change isn't pushed yet.",
+        precondition(done.doneWhenHistory?.map(\.state) == ["missingEvidence", "met"]
+                     && done.doneWhenHistory?.first?.note == "Missing evidence: No push receipt.",
                      "a successful repair must not erase the first check's missing evidence")
         precondition(asked.count == 2 && asked[1].replies.last?.contains("Pushed a1b2c3d") == true,
                      "the second check reads the work after the send-back")

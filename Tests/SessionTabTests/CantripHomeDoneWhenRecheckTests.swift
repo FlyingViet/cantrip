@@ -22,8 +22,8 @@ extension SessionTabTests {
             #"{"met":false,"missing":"Proofs run after the install.","waitingFor":"install","confidence":0.9}"#)
         precondition(parsed.waitingFor == .install, "\(parsed)")
         let none = try Check.Verdict.parse(#"{"met":false,"waitingFor":"","confidence":0.9}"#)
-        let unknown = try Check.Verdict.parse(#"{"met":false,"waitingFor":"later","confidence":0.9}"#)
-        precondition(none.waitingFor == nil && unknown.waitingFor == nil, "an empty or unknown reason is no reason")
+        let unknown = try? Check.Verdict.parse(#"{"met":false,"waitingFor":"later","confidence":0.9}"#)
+        precondition(none.waitingFor == nil && unknown == nil, "unknown waiting states cannot be sent back as failures")
         let cases: [(Check.Waiting, String, String)] = [
             (.install, "waitingInstall", "Done when waits for an install. Proofs run after the install."),
             (.schedule, "waitingSchedule", "Done when waits for a scheduled run. Proofs run after the install."),
@@ -85,7 +85,7 @@ extension SessionTabTests {
         let fixture = try DoneWhenFixture()
         defer { fixture.close() }
         fixture.verdicts = [.init(met: false, missing: "The proofs run after the install.", confidence: 0.9, waitingFor: .install),
-                            .init(met: true)]
+                            .init(met: true, evidence: ["Every proof passes on v2."])]
         let handoff = try fixture.handOff("Ship the relay")
         try await fixture.finishTab("Built and staged v2.\n\nOutcome: staged; the proofs run after the install.")
         fixture.delegations.refresh()

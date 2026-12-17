@@ -603,9 +603,7 @@ final class AppSettings: ObservableObject {
     @Published var modelTiers = ModelTierMap() {
         didSet { d.set(try? JSONEncoder().encode(modelTiers), forKey: "modelTiers") }
     }
-    /// Opt-in telemetry-aware smart tier routing: routes mechanical coding turns (gate auto-fix,
-    /// follow-up lint/test-fix retries, quick status summaries) to `fast` tier while preserving
-    /// `standard`/`deep` for first-pass architecture, debugging, and complex implementation.
+    /// Opt-in Smart tier routing reserves automatic Fast downgrades for bounded lookups.
     @Published var smartTierRoutingEnabled: Bool {
         didSet { d.set(smartTierRoutingEnabled, forKey: "smartTierRoutingEnabled") }
     }

@@ -223,6 +223,10 @@ struct SessionTabTests {
             return
         }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "prompt-efficiency" {
+            try await testModelTiers()
+            try await testCantripHomeDoneWhen()
+            try await testCantripHomeDoneWhenRechecks()
+            try await testWaitingTabSnapshotAndHomeSummary()
             try await testPromptPreparation()
             try await testPromptUsage()
             try testHomeLocalProfile()

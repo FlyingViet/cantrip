@@ -105,6 +105,34 @@ final class HomeContextBloatXCTests: XCTestCase {
         }
     }
 
+    func testStatusPreviewsProtectVerifiedRunsDeadlinesAndConflictingSources() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var rows = (0..<110).map { ["id": "run-\($0)", "status": "completed"] }
+        rows[0]["name"] = "historical series 9.95 FPS"
+        rows[33]["name"] = "verified baseline B45a 10.69 FPS"
+        rows[51]["name"] = "monitoring deadline 8:55 PM; no completion marker"
+        func render(_ fields: [String: Any] = [:]) throws -> String {
+            var body = fields
+            body["rows"] = rows
+            let raw = String(decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self)
+            let rpc = try JSONSerialization.data(withJSONObject: ["result": ["content": [["type": "text", "text": raw]]]])
+            let output = ModelToolResult.statusReply(rpc, tool: "crazygame_status", directory: dir)
+            let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: output) as? [String: Any])
+            let parts = try XCTUnwrap((obj["result"] as? [String: Any])?["content"] as? [[String: String]])
+            return try XCTUnwrap(parts.first?["text"])
+        }
+        let preview = try render()
+        XCTAssertTrue(preview.contains("omittedRoutineRows"))
+        XCTAssertTrue(preview.contains("verified baseline B45a 10.69 FPS"))
+        XCTAssertTrue(preview.contains("monitoring deadline 8:55 PM; no completion marker"))
+        for flag in ["stale", "partial", "truncated", "hasMore"] {
+            XCTAssertTrue(try render([flag: true]).contains("run-65"))
+        }
+        rows[66] = ["id": "run-65", "status": "failed"]
+        XCTAssertFalse(try render().contains("omittedRoutineRows"))
+    }
+
     func testShellWireKeepsFailuresExitAndRelevantMiddleSearchHits() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }

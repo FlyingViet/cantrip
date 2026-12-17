@@ -5,31 +5,26 @@ import Foundation
 /// Coarse, privacy-safe classification of a coding/assistant turn used by opt-in smart tier
 /// routing (`AppSettings.smartTierRoutingEnabled`). Never stores or emits free-form prompt text.
 enum SmartTierTurnKind: String, Codable, CaseIterable, Sendable {
-    /// Automated pre-merge / verification gate fix turn (attempt 1 routes to `fast`; retries >= 2 escalate).
+    /// Automated pre-merge / verification gate fix turn.
     case gateAutoFix = "gate_auto_fix"
     /// Follow-up lint, formatting, compiler-warning, or narrow test-fix retry turn.
     case lintTestRetry = "lint_test_retry"
-    /// Short read-only status, progress, diff, or recap request.
+    case simpleLookup = "simple_lookup"
+    /// Status, progress, diff, or recap requiring current evidence.
     case statusSummary = "status_summary"
+    case evidenceReview = "evidence_review"
     /// First-pass architecture, debugging, design, security, or multi-file implementation turn.
     case complexImplementation = "complex_implementation"
-    /// Ordinary turn — keeps the tab's configured tier untouched.
+    /// Ordinary turn without evidence or lookup cues.
     case standardTurn = "standard_turn"
-
-    var isMechanical: Bool {
-        switch self {
-        case .gateAutoFix, .lintTestRetry, .statusSummary:
-            return true
-        case .complexImplementation, .standardTurn:
-            return false
-        }
-    }
 
     var shortLabel: String {
         switch self {
         case .gateAutoFix: return "gate auto-fix"
         case .lintTestRetry: return "lint/test retry"
-        case .statusSummary: return "quick status summary"
+        case .simpleLookup: return "simple lookup"
+        case .statusSummary: return "status review"
+        case .evidenceReview: return "context and evidence review"
         case .complexImplementation: return "complex implementation"
         case .standardTurn: return "standard turn"
         }
@@ -59,9 +54,8 @@ struct SmartTierRoutingDecision: Equatable, Sendable {
     let telemetryCostPerSolvedTurnUSD: Double?
 }
 
-/// Deterministic, zero-LLM classifier distinguishing mechanical turns (gate auto-fix, follow-up
-/// lint/test-fix retries, quick status summaries) from first-pass architecture, debugging, and
-/// complex implementation turns.
+/// Fast requires a whole, self-contained request. A short prompt or a status keyword
+/// alone says nothing about how many sources must be reconciled.
 enum SmartTierClassifier {
     private static let gateAutoFixPrefix = "(Cantrip pre-merge gate \""
     private static let gateAttemptRegex = try! NSRegularExpression(
@@ -87,21 +81,16 @@ enum SmartTierClassifier {
         "list the files", "what failed", "check status",
     ]
 
-    private static let writeOrEditVerbRegex = try! NSRegularExpression(
-        pattern: #"\b(fix|edit|change|write|add|create|delete|remove|build|deploy|commit|push|refactor|implement|debug|patch|modify|rewrite)\b"#,
-        options: [.caseInsensitive]
-    )
+    private static let lookups: Set<String> = [
+        "what time is it", "what's the time", "current time", "what day is it",
+        "what's today's date", "what is today's date", "today's date",
+        "weather today", "what's the weather today", "what's the weather",
+        "list open tabs", "show open tabs", "list my tabs", "list scheduled tasks",
+    ]
 
-    private static let imperativeUpdateRegex = try! NSRegularExpression(
-        pattern: #"\bupdate\s+(the|this|that|my|our|all|every)\b"#,
-        options: [.caseInsensitive]
+    private static let evidencePattern = try! NSRegularExpression(
+        pattern: #"\b(why|how|what|when|which|where|investigat\w*|diagnos\w*|debug|trace|root cause|analy[sz]\w*|compar\w*|versus|vs|diff|reconcil\w*|cross.check|conflict\w*|baseline|history|historical|previous\w*|earlier|last time|yesterday|recall|remember|latest|verify|benchmark\w*|fps|deadline)\b"#
     )
-
-    private static func containsWriteOrEditVerb(_ text: String) -> Bool {
-        let range = NSRange(text.startIndex..., in: text)
-        return writeOrEditVerbRegex.firstMatch(in: text, range: range) != nil
-            || imperativeUpdateRegex.firstMatch(in: text, range: range) != nil
-    }
 
     private static let lintTestRetryPatterns: [String] = [
         "fix lint", "fix the lint", "linter", "lint error", "lint warning",
@@ -117,17 +106,24 @@ enum SmartTierClassifier {
         let trimmed = ctx.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .standardTurn }
 
-        // 1. Pre-merge gate auto-fix turns: attempt 1 routes to fast; attempt >= 2 escalates back.
         let isGatePrompt = ctx.isGateAutoFix || trimmed.hasPrefix(gateAutoFixPrefix)
         if isGatePrompt {
             let parsedAttempt = parseGateAutoFixAttempt(in: trimmed) ?? max(1, ctx.gateAutoFixAttempt)
             return parsedAttempt <= 1 ? .gateAutoFix : .complexImplementation
         }
 
-        // 2. Images/screenshots or complex engineering prompts ALWAYS stay on standard/deep.
         if ctx.hasAttachments { return .complexImplementation }
 
         let lower = trimmed.lowercased()
+        if lower.count <= 64, lookups.contains(lower.trimmingCharacters(in: CharacterSet(charactersIn: "?.!"))) {
+            return .simpleLookup
+        }
+        if statusSummaryPatterns.contains(where: { lower.contains($0) }) {
+            return .statusSummary
+        }
+        if lower.contains("?") || evidencePattern.firstMatch(in: lower, range: NSRange(lower.startIndex..., in: lower)) != nil {
+            return .evidenceReview
+        }
         let nonEmptyLines = trimmed.split(whereSeparator: \.isNewline).filter {
             !$0.trimmingCharacters(in: .whitespaces).isEmpty
         }
@@ -138,21 +134,12 @@ enum SmartTierClassifier {
             return .complexImplementation
         }
 
-        // 3. Quick read-only status / progress / diff summaries.
-        if trimmed.count <= 220, nonEmptyLines.count <= 3, !trimmed.contains("```"),
-           !containsWriteOrEditVerb(lower),
-           statusSummaryPatterns.contains(where: { lower.contains($0) }) {
-            return .statusSummary
-        }
-
-        // 4. Mechanical lint/format/test-fix retries (strictly on follow-up turns, never first-pass).
-        if !ctx.isFirstTurnInConversation,
-           trimmed.count <= 450,
+        if trimmed.count <= 450,
            lintTestRetryPatterns.contains(where: { lower.contains($0) }) {
-            return .lintTestRetry
+            return ctx.isFirstTurnInConversation ? .complexImplementation : .lintTestRetry
         }
 
-        return ctx.isFirstTurnInConversation ? .complexImplementation : .standardTurn
+        return ctx.isFirstTurnInConversation ? .complexImplementation : .evidenceReview
     }
 
     static func parseGateAutoFixAttempt(in prompt: String) -> Int? {
@@ -167,7 +154,7 @@ enum SmartTierClassifier {
 enum SmartTierRouter {
     /// Minimum observed turns before telemetry pass-rate or cost comparisons influence routing.
     static let minimumSampleTurns = 5
-    /// Minimum observed pass rate for `.fast` tier before smart routing downgrades mechanical turns.
+    /// Minimum observed execution success rate before smart routing downgrades a lookup.
     static let fastTierMinPassRate = 0.70
     /// Pass rate below which an unedited tier's primary model yields to a healthier sibling in the same tier.
     static let siblingWeakPassRate = 0.65
@@ -185,8 +172,7 @@ enum SmartTierRouter {
 
 extension AppSettings {
     /// Resolves the effective tier and model for a turn when opt-in smart tier routing is enabled,
-    /// combining deterministic mechanical-turn classification with real `HarnessTelemetry` pass-rate
-    /// and cost-per-solved-turn efficiency.
+    /// combining deterministic classification with local execution telemetry.
     ///
     /// - Preserves exact existing behavior when `smartTierRoutingEnabled == false`.
     /// - Never overrides private/local tabs or explicit per-tab concrete model pins.
@@ -219,6 +205,28 @@ extension AppSettings {
                 reason: nil,
                 telemetryPassRate: nil,
                 telemetryCostPerSolvedTurnUSD: nil
+            )
+        }
+
+        // The catalog, not a tier's first three defaults, determines availability.
+        // Execution/cost telemetry cannot establish factual correctness.
+        if turnKind == .statusSummary || turnKind == .evidenceReview {
+            if kind == .copilot, requestedTier.map({ modelTiers.isDefault($0, on: kind) }) ?? true,
+               modelTiers.isDefault(.deep, on: kind),
+               let model = copilotModelCatalog.first(where: { $0.id == "gpt-6.3-astra" }),
+               tracker.routingBlock(kind, model: model.id, now: now) == nil {
+                let effort = ModelTierMap.bestEffort(preferred: ["high", "medium"], supported: model.reasoningEfforts,
+                                                     current: requestedEffort.lowercased())
+                let pick = ModelTierResolution(tier: .deep, backend: kind, model: model.id, effort: effort, note: nil)
+                return SmartTierRoutingDecision(
+                    requestedTier: requestedTier, effectiveTier: .deep, turnKind: turnKind, smartRouted: true,
+                    resolution: pick, reason: "Smart routing: \(turnKind.shortLabel) → \(tierLabel(pick))",
+                    telemetryPassRate: nil, telemetryCostPerSolvedTurnUSD: nil
+                )
+            }
+            return SmartTierRoutingDecision(
+                requestedTier: requestedTier, effectiveTier: requestedTier, turnKind: turnKind, smartRouted: false,
+                resolution: baseResolution, reason: nil, telemetryPassRate: nil, telemetryCostPerSolvedTurnUSD: nil
             )
         }
 
@@ -257,7 +265,9 @@ extension AppSettings {
             }
             guard eligible.count >= 2 else { return (normal, nil, primaryStats) }
 
-            let siblings = eligible.filter { $0.model != normal.model }
+            let siblings = eligible.filter {
+                $0.model != normal.model && (turnKind == .simpleLookup || !$0.model.lowercased().contains("haiku"))
+            }
             func buildResolution(_ choice: ModelTierChoice, note: String) -> ModelTierResolution {
                 let efforts = catalog.info(choice.model)?.reasoningEfforts
                 func takes(_ e: String) -> Bool { !e.isEmpty && (efforts == nil || efforts?.contains(e) == true) }
@@ -287,7 +297,7 @@ extension AppSettings {
                 if let pick = healthier {
                     let st = modelStats(pick.model)
                     let reason = String(
-                        format: "%@ pass rate %.0f%% (%d turns) → switched within %@ to %@",
+                        format: "%@ execution success %.0f%% (%d turns) → switched within %@ to %@",
                         fallbackModelLabel(kind, normal.model),
                         primaryPass * 100,
                         ps.turns,
@@ -321,7 +331,7 @@ extension AppSettings {
 
                 if let (pick, st, sc) = cheaper {
                     let reason = String(
-                        format: "Smart routing: %@ $%.3f/solved vs $%.3f (%@ %.0f%% pass)",
+                        format: "Smart routing: %@ $%.3f/success vs $%.3f (%@ %.0f%% execution success)",
                         fallbackModelLabel(kind, pick.model),
                         sc,
                         primaryCost,
@@ -335,8 +345,7 @@ extension AppSettings {
             return (normal, nil, primaryStats)
         }
 
-        // Mechanical turn -> candidate downgrade to `.fast` tier (guarded by real telemetry pass rate).
-        if turnKind.isMechanical, requestedTier != .fast {
+        if turnKind == .simpleLookup, requestedTier != .fast {
             let fastPick = telemetryInformedResolution(for: .fast, effort: "")
             let fastTierStat = tierStats(.fast)
             let candidatePassRate = fastPick.stats?.passRate ?? fastTierStat?.passRate
@@ -350,7 +359,7 @@ extension AppSettings {
                  && (candidatePassRate ?? 0) >= SmartTierRouter.siblingHealthyPassRate) {
                 let keptLabel = requestedTier?.label ?? "default model"
                 let guardReason = String(
-                    format: "Smart routing kept %@ (Fast tier pass rate %.0f%% over %d turns < %.0f%% floor)",
+                    format: "Smart routing kept %@ (Fast tier execution success %.0f%% over %d turns < %.0f%% floor)",
                     keptLabel,
                     ftPass * 100,
                     ft.turns,
@@ -371,10 +380,10 @@ extension AppSettings {
             if !fastPick.resolution.model.isEmpty {
                 var detailParts: [String] = []
                 if let pr = candidatePassRate, candidateTurns > 0 {
-                    detailParts.append(String(format: "%.0f%% pass", pr * 100))
+                    detailParts.append(String(format: "%.0f%% execution success", pr * 100))
                 }
                 if let c = fastPick.stats?.costPerSolvedTurnUSD ?? fastTierStat?.costPerSolvedTurnUSD {
-                    detailParts.append(c < 0.1 ? String(format: "$%.3f/solved", c) : String(format: "$%.2f/solved", c))
+                    detailParts.append(c < 0.1 ? String(format: "$%.3f/success", c) : String(format: "$%.2f/success", c))
                 }
                 let statSuffix = detailParts.isEmpty ? "" : " (\(detailParts.joined(separator: ", ")))"
                 let reason = "Smart routing: \(turnKind.shortLabel) → \(tierLabel(fastPick.resolution))\(statSuffix)"

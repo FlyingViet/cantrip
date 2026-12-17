@@ -22,8 +22,15 @@ enum ModelToolResult {
     private static let diagnostic = try! NSRegularExpression(
         pattern: #"(?i)\b(error|fail(?:ed|ure)?|fatal|panic|exception|warning|denied|forbidden|unauthorized|permission|security|unsafe|blocked|refused|reject(?:ed)?|invalid|timeout|expired|stale|unhealthy|degraded|offline|crash|critical|violation|vulnerab\w*|cancelled|approval|sandbox|quarantine|unverified|incomplete|not found|timed out|not permitted)\b"#)
 
+    private static let evidence = try! NSRegularExpression(
+        pattern: #"(?i)(?:\b|_)(verified|baseline|benchmark|fps|deadline|monitoring|pending|partial|truncated|conflicting|superseded|completion)(?:\b|_)"#)
+
+    static func hasEvidence(_ text: String) -> Bool {
+        evidence.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+    }
+
     private static func important(_ text: String) -> Bool {
-        diagnostic.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+        diagnostic.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil || hasEvidence(text)
     }
 
     /// Drop routine rows only. Keep parent identifiers, timestamps, counts, pagination and
@@ -31,9 +38,21 @@ enum ModelToolResult {
     private static func projection(_ object: Any, depth: Int = 0) -> Any {
         guard depth < 8 else { return object }
         if let dict = object as? [String: Any] {
+            if dict["stale"] as? Bool == true || dict["partial"] as? Bool == true ||
+                dict["truncated"] as? Bool == true || dict["hasMore"] as? Bool == true ||
+                dict["complete"] as? Bool == false || dict["conflicts"] != nil {
+                return object
+            }
             return dict.mapValues { projection($0, depth: depth + 1) }
         }
         guard let rows = object as? [[String: Any]], rows.count > 6 else { return object }
+        // Repeated identities may represent conflicting snapshots or a state transition.
+        var seen: [String: [String: Any]] = [:]
+        for row in rows {
+            guard let key = (row["id"] ?? row["name"]) as? String else { continue }
+            if let previous = seen[key], !(previous as NSDictionary).isEqual(to: row) { return rows }
+            seen[key] = row
+        }
         var skipped = 0
         let kept = rows.enumerated().compactMap { index, row -> [String: Any]? in
             guard index >= 2, index < rows.count - 2,
@@ -63,7 +82,7 @@ enum ModelToolResult {
             return nil
         }
         let pointer = (path as NSString).abbreviatingWithTildeInPath
-        return "[Cantrip \(source) preview; truncated from \(bytes) bytes. Full result: \(pointer)]\n" + body
+        return "[Cantrip \(source) preview; truncated from \(bytes) bytes. Recover omitted evidence before relying on it; refresh stale or conflicting results. Full result: \(pointer)]\n" + body
     }
 
     static func statusReply(_ message: Data, tool: String, directory: URL = ToolOutputPruner.spillDirectory) -> Data {

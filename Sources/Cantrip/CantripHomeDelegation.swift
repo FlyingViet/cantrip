@@ -1229,7 +1229,7 @@ final class CantripHomeDelegations {
             next.doneWhenState = state
             next.doneWhenNote = note
             next.doneWhenWaiting = waiting
-            let label = CantripHomeDoneWhen.label(state, waiting: waiting) ?? state.rawValue
+            let label = CantripHomeDoneWhen.label(state, waiting: waiting, issue: verdict.issue) ?? state.rawValue
             next.doneWhenHistory = CantripHomeDoneWhen.appending(.init(at: now, state: label, note: note, recheck: true),
                                                                  to: handoff.doneWhenHistory)
             Log.write("home: handoff \(id) Done when re-checked: \(before) -> \(label) (\(count) of \(CantripHomeDoneWhen.maximumRechecks))")
@@ -1314,9 +1314,11 @@ final class CantripHomeDelegations {
             let target = manager.sessions.first { $0.id == next.tabID }
             let sendBacks = next.doneWhenSendBacks ?? 0
             let outcome: CantripHomeDoneWhen.Outcome
+            var issue: CantripHomeDoneWhen.Verdict.Issue?
             switch verdict {
             case .success(let verdict):
-                let repeated = sendBacks > 0 && next.doneWhenNote == verdict.missing.trimmingCharacters(in: .whitespacesAndNewlines)
+                issue = verdict.issue
+                let repeated = sendBacks > 0 && next.doneWhenNote == verdict.detail
                 outcome = CantripHomeDoneWhen.outcome(of: verdict, sendBacks: sendBacks, canSendBack: !repeated)
             case .failure(let error): outcome = .unchecked("The check didn't run (\(error.localizedDescription)).")
             }
@@ -1328,7 +1330,7 @@ final class CantripHomeDelegations {
                 next.doneWhenNote = note
                 next.doneWhenWaiting = waiting
                 next.doneWhenHistory = CantripHomeDoneWhen.appending(
-                    .init(at: now, state: CantripHomeDoneWhen.label(state, waiting: waiting) ?? state.rawValue,
+                    .init(at: now, state: CantripHomeDoneWhen.label(state, waiting: waiting, issue: issue) ?? state.rawValue,
                           note: note, recheck: false), to: next.doneWhenHistory)
                 recordFinalHandoff(next, now: now)
             }
@@ -1348,7 +1350,7 @@ final class CantripHomeDelegations {
                 next.doneWhenState = nil
                 next.doneWhenNote = missing
                 next.doneWhenHistory = CantripHomeDoneWhen.appending(
-                    .init(at: now, state: CantripHomeDoneWhen.State.notMet.rawValue, note: missing, recheck: false),
+                    .init(at: now, state: issue?.rawValue ?? CantripHomeDoneWhen.State.notMet.rawValue, note: missing, recheck: false),
                     to: next.doneWhenHistory)
                 next.latestStatus = "Sent back: \(missing)"
                 target.submitRemote(CantripHomeDoneWhen.sendBack(missing: missing, doneWhen: input.doneWhen,
@@ -1704,23 +1706,7 @@ final class CantripHomeDelegations {
             } else if tab.isStreaming {
                 state = "busy"
             } else {
-                let waits = tab.queueHoldingActiveWaits
-                if !waits.isEmpty {
-                    let untilText: String
-                    if waits.count == 1, let until = waits[0].until {
-                        untilText = " until \(HomeUpcoming.clock(until))"
-                    } else if waits.count > 1, let earliest = waits.compactMap(\.until).min() {
-                        untilText = " until \(HomeUpcoming.clock(earliest))"
-                    } else {
-                        untilText = ""
-                    }
-                    let waitPart = waits.count == 1
-                        ? "waiting on “\(TabInsight.oneLine(waits[0].title, 60))”\(untilText)"
-                        : "waiting on \(waits.count) waits\(untilText)"
-                    state = waitPart + (tab.queued.isEmpty ? "" : ", \(tab.queued.count) queued")
-                } else {
-                    state = "idle"
-                }
+                state = TabInsight.waitState(of: tab) ?? "idle"
             }
             let children = Self.childParts(for: tab.id, manager: manager)
             return Self.tabSummary(

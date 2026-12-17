@@ -258,6 +258,31 @@ final class AdaptivePromptXCTests: XCTestCase {
         XCTAssertEqual(CantripHomeDelegations.measuredRuns(task, messages: messages, others: []), [run])
     }
 
+    func testHandoffQuotesMustBeGroundedAndFailuresAreNotGapsOrWaits() throws {
+        typealias Check = CantripHomeDoneWhen
+        let reply = "Evidence: R17 empty key rejected.\n" + String(repeating: "log ", count: 3_000)
+            + "\nEvidence: R17 sort failed.\nBuild succeeded."
+        let input = try XCTUnwrap(Check.input(prompt: "Done when: reject empty keys", replies: [reply]))
+        XCTAssertLessThanOrEqual(input.replies[0].count, 9_000)
+        func outcome(_ json: String) throws -> Check.Outcome {
+            Check.outcome(of: try Check.Verdict.parse(json, input: input), sendBacks: 0)
+        }
+        XCTAssertEqual(try outcome(#"{"met":true,"confidence":0.95,"evidence":["R17 empty key rejected."]}"#), .met)
+        XCTAssertNotEqual(try outcome(#"{"met":true,"confidence":1,"evidence":["Build succeeded."]}"#), .met)
+        XCTAssertNotEqual(try outcome(#"{"met":true,"confidence":0.1,"evidence":["R17 empty key rejected."]}"#), .met)
+        XCTAssertThrowsError(try outcome(#"{"met":true,"confidence":1,"evidence":["R18 empty key rejected."]}"#))
+        let multi = Check.Input(doneWhen: "1. Reject empty key\n2. Verify sorting", goal: nil, replies: input.replies)
+        XCTAssertThrowsError(try Check.Verdict.parse(#"{"met":true,"confidence":1,"evidence":["R17 empty key rejected."]}"#, input: multi))
+        XCTAssertThrowsError(try outcome(#"{"met":true,"confidence":1,"needsUser":"yes"}"#))
+        XCTAssertEqual(try outcome(#"{"met":false,"confidence":1,"issue":"missingEvidence","missing":"No receipt"}"#),
+                       .sendBack("Missing evidence: No receipt"))
+        XCTAssertEqual(try outcome(#"{"met":false,"confidence":1,"issue":"failedCheck","missing":"Sort","evidence":["R17 sort failed."]}"#),
+                       .sendBack("Failed check: Sort"))
+        XCTAssertEqual(try outcome(#"{"met":false,"confidence":1,"waitingFor":"schedule","missing":"Pending"}"#),
+                       .waiting(.schedule, "Pending"))
+        XCTAssertNotEqual(try outcome(#"{"met":true,"confidence":1,"waitingFor":"install","evidence":["R17 empty key rejected."]}"#), .met)
+    }
+
     func testCallLedgerNeverDividesOrDoublesTotals() throws {
         let p = HarnessTurnProfiler(prompt: "unreported-private-text")
         let request = BackendRequest(prompt: "secret-file-name", userMessage: "secret-file-name", previousTurns: [])

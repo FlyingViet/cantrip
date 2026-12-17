@@ -448,8 +448,7 @@ extension SessionTabTests {
         precondition(TierUsageSnapshot.current().rows.contains { $0.tier == "deep" && $0.label == "Deep" && $0.week.runs >= 4 })
     }
 
-    /// Opt-in smart tier routing routes mechanical follow-up turns (status summaries, gate auto-fix,
-    /// lint retries) to `.fast` on `ChatSession` and cleanly restores `.deep` on the next complex turn.
+    /// Only a simple lookup can switch to Fast; the next status review restores Deep.
     @MainActor
     private static func testSmartTierRoutingSessionFlow() async throws {
         let settings = AppSettings.shared
@@ -487,17 +486,15 @@ extension SessionTabTests {
         claude.sink?(.done)
         try await waitForJournalTest { !chat.isStreaming }
 
-        // Turn 2 (mechanical quick status summary): routes to Fast (`haiku`) with transparent status notice.
-        chat.submitRemote("Give me a quick status summary of what changed", mode: .queue)
+        chat.submitRemote("List open tabs", mode: .queue)
         try await waitForJournalTest { claude.requests.count == 2 }
-        precondition(chat.runningTier(on: .claudeCode) == .fast, "Mechanical status summary must route to Fast")
+        precondition(chat.runningTier(on: .claudeCode) == .fast, "Simple lookup should route to Fast")
         precondition(chat.claudeCode.modelOverride == "haiku", "Expected haiku, got \(chat.claudeCode.modelOverride ?? "nil")")
         precondition(chat.deliveryStatus?.contains("Smart routing:") == true, chat.deliveryStatus ?? "")
         claude.sink?(.done)
         try await waitForJournalTest { !chat.isStreaming }
 
-        // Turn 3 (complex debugging): cleanly restores Deep (`opus`) after prior Fast turn cleared.
-        chat.submitRemote("Debug the race condition in the recovery loop", mode: .queue)
+        chat.submitRemote("Give me a quick status summary of what changed", mode: .queue)
         try await waitForJournalTest { claude.requests.count == 3 }
         precondition(chat.runningTier(on: .claudeCode) == .deep, "Complex turn after Fast turn must restore Deep")
         precondition(chat.claudeCode.modelOverride == "opus", "Expected opus restored, got \(chat.claudeCode.modelOverride ?? "nil")")

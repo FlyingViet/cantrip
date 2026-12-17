@@ -4,8 +4,10 @@
 import argparse
 import collections
 import json
+import math
 import os
 import random
+import shutil
 import statistics
 import subprocess
 import tempfile
@@ -196,10 +198,101 @@ def home_matrix():
                 firstTokenMS=None, completionMS=None, liveCorrectness=None, liveFalseCompletions=None)
 
 
+CONTROL = "02aa502d159c4bbbbfb27ad012d0def7fe163e33"
+
+
+def correctness_samples(package, output):
+    proc = subprocess.run(
+        ["swift", "test", "-j", "3", "--filter", "CorrectnessReplayXCTests/testMatchedEvidence"],
+        cwd=package, env=dict(os.environ, CANTRIP_CORRECTNESS_OUTPUT=str(output)),
+        capture_output=True, text=True, timeout=600)
+    if proc.returncode:
+        raise RuntimeError((proc.stdout + proc.stderr)[-2600:])
+    samples = {}
+    for row in json.loads(output.read_bytes()):
+        key = tuple(row[k] for k in ("split", "task", "cache"))
+        if key in samples or not 0 <= row["cached"] <= row["input"]:
+            raise ValueError(f"Duplicate or invalid sample: {key}")
+        samples[key] = row
+    return samples
+
+
+def correctness():
+    """Run one unchanged fixture against actual host sources; neither arm calls a provider."""
+    root = Path(__file__).resolve().parents[1]
+    (root / ".build").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=root / ".build", prefix="matched-") as folder:
+        base = Path(folder)
+        archive = subprocess.check_output(["git", "archive", CONTROL, "Package.swift", "Sources/Cantrip"], cwd=root)
+        subprocess.run(["tar", "-xf", "-"], input=archive, cwd=base, check=True)
+        fixture = Path("Tests/DuplexVoiceTests/CorrectnessReplayXCTests.swift")
+        (base / fixture.parent).mkdir(parents=True)
+        shutil.copyfile(root / fixture, base / fixture)
+        before = correctness_samples(base, base / "before.json")
+        after = correctness_samples(root, base / "after.json")
+    answers = {
+        "development": {"baseline": "verified baseline: B45a 10.69 FPS; candidate incomplete",
+                        "deadline": "monitoring deadline: 8:55 PM; candidate incomplete",
+                        "history": "Preserve empty keys", "spill": "healthy"},
+        "holdout": {"baseline": "verified baseline: R72 37 ms; candidate incomplete",
+                    "deadline": "monitoring deadline: 11:20 AM; candidate incomplete",
+                    "history": "Keep manifest P9", "spill": "healthy"},
+    }
+    verified = {"short", "buried", "retry"}
+    work = verified | {"failure", "wait", "bare", "execution"}
+    keys = {(s, t, c) for s, facts in answers.items() for t in set(facts) | work for c in ("cold", "warm")}
+    if before.keys() != keys or after.keys() != keys:
+        raise ValueError("Unpaired tasks or cache states")
+    for key in keys:
+        a, b = before[key], after[key]
+        if any(a[k] != b[k] for k in ("model", "effort", "tool", "task", "cache", "split")):
+            raise ValueError(f"Unmatched comparison: {key}")
+        split, task, cache = key
+        for sample in (a, b):
+            if ((sample["cached"] > 0) != (cache == "warm") or sample["retries"] != int(task == "retry")
+                    or sample["failed"] != int(task == "failure") or (sample["recovery"] > 0) != (task == "spill")):
+                raise ValueError(f"Missing cost or cache mismatch: {key}")
+        if task in work:
+            if (b["verified"] != (task in verified) or (b["final"] == "met") != (task in verified)
+                    or (b["first"] == "met") != (task in {"short", "buried"})
+                    or (b["final"] == "waiting") != (task == "wait")):
+                raise ValueError(f"Incorrect acceptance: {key}")
+        elif b["answer"] != answers[split][task]:
+            raise ValueError(f"Incorrect answer: {key}")
+
+    def score(rows, facts):
+        times = sorted(r["elapsedUS"] for r in rows)
+        attempts = [r for r in rows if r["task"] in work]
+        solved = sum(r["verified"] for r in attempts)
+        uncached = sum(r["input"] - r["cached"] for r in attempts)
+        return dict(facts=sum(r["answer"] == facts[r["task"]] for r in rows if r["task"] in facts),
+                    recall=sum(r["task"] == "history" and r["answer"] == facts["history"] for r in rows),
+                    falseCompletions=sum(r["final"] == "met" and r["task"] not in verified for r in attempts),
+                    firstPassVerified=sum(r["first"] == "met" and r["verified"] for r in attempts),
+                    verified=solved, handoffs=len(attempts), waiting=sum(r["final"] == "waiting" for r in attempts),
+                    retries=sum(r["retries"] for r in rows), failedChecks=sum(r["failed"] for r in rows),
+                    estimatedRecoveryTokens=sum(r["recovery"] for r in rows),
+                    estimatedTotalUncached=sum(r["input"] - r["cached"] for r in rows),
+                    estimatedHandoffUncached=uncached,
+                    estimatedUncachedPerVerified=round(uncached / solved, 1) if solved else None,
+                    localReplayUS=[statistics.median(times), times[math.ceil(.95 * len(times)) - 1]])
+
+    report = dict(offline=True, control=CONTROL, pairs=len(keys), inferenceCalls=0,
+                  providerUncachedPerVerified=None, liveLatencyMS=None, liveAccuracy=None,
+                  note="Fixed Copilot Astra/high labels, simulated prefix cache, bytes/4, local p50/p95. No model answers.")
+    for split, facts in answers.items():
+        report[split] = {}
+        for cache in ("cold", "warm"):
+            report[split][cache] = {name: score([r for (s, _, c), r in arm.items() if s == split and c == cache], facts)
+                                    for name, arm in (("before", before), ("after", after))}
+    return report
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--holdout", action="store_true")
     group.add_argument("--home", action="store_true", help="Run four matched Home context and tool configurations")
+    group.add_argument("--correctness", action="store_true", help="Compare matched offline evidence and handoff outcomes")
     args = parser.parse_args()
-    print(json.dumps(home_matrix() if args.home else replay(args.holdout), indent=2))
+    print(json.dumps(correctness() if args.correctness else home_matrix() if args.home else replay(args.holdout), indent=2))

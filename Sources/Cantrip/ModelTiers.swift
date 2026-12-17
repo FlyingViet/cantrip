@@ -342,7 +342,7 @@ extension ModelTierMap {
         return .orderedSame
     }
 
-    private static func bestEffort(preferred: [String], supported: [String]?, current: String = "") -> String {
+    static func bestEffort(preferred: [String], supported: [String]?, current: String = "") -> String {
         if !current.isEmpty, supported == nil || supported?.contains(current) == true { return current }
         guard let supported else { return preferred.first ?? "" }
         guard !supported.isEmpty else { return "" }

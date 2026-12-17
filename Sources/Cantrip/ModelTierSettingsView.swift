@@ -21,7 +21,7 @@ struct ModelTierSettingsView: View {
             Toggle("Smart tier routing (opt-in)", isOn: $settings.smartTierRoutingEnabled)
                 .font(.caption)
                 .padding(.top, 4)
-            Text("When on, mechanical turns (gate auto-fix, lint/test-fix retries, quick status summaries) route to Fast tier using real local telemetry pass-rate and cost guardrails, while first-pass architecture, debugging, and complex implementation stay on Standard or Deep.")
+            Text("Only simple lookups can switch to Fast. For status, comparisons and follow-ups, Copilot prefers GPT-6.3 Astra when available. Explicit model picks stay in place.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

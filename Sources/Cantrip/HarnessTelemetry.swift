@@ -328,7 +328,7 @@ final class HarnessTelemetryStore: @unchecked Sendable {
 
     private static let allowedTiers: Set<String> = ["fast", "standard", "deep", "exact"]
     private static let allowedRoutingKinds: Set<String> = [
-        "manual", "gate_auto_fix", "lint_test_retry", "status_summary",
+        "manual", "gate_auto_fix", "lint_test_retry", "status_summary", "simple_lookup", "evidence_review",
         "complex_implementation", "standard_turn", "coding_eval"
     ]
 

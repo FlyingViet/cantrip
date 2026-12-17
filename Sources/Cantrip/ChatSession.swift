@@ -1652,7 +1652,7 @@ final class ChatSession: ObservableObject {
             target = fallback
             backendKind = fallbackKind
         }
-        // Opt-in telemetry-aware smart tier routing (mechanical turns -> fast, complex -> standard/deep).
+        // Resolve Smart tier only after checking the backup chain.
         let smartDecision = prepareSmartTierRouting(
             prompt: prompt,
             backend: backendKind,

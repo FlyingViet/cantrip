@@ -115,7 +115,7 @@ struct HomeTurnContext {
                 var chosen = Set<Int>()
                 for i in indices {
                     let row = lines[i]
-                    guard chosen.isEmpty || row.count <= room || ModelToolResult.hasConstraint(row) ||
+                    guard chosen.isEmpty || row.count <= room || ModelToolResult.hasConstraint(row) || ModelToolResult.hasEvidence(row) ||
                             row.contains("waiting") || row.contains(", high]") else { continue }
                     chosen.insert(i)
                     room -= row.count + 1

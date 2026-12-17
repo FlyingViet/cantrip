@@ -295,11 +295,11 @@ extension ChatSession {
             currentRunSmartRouting = nil
             return nil
         }
-        let explicitTabSelection = tabMetadata.modelSettings(for: backend)
+        let explicitTabSelection = ownModelSelection(for: backend)
         let hasExplicitConcrete = explicitTabSelection.map {
             !$0.model.isEmpty && ModelTier(model: $0.model) == nil
         } ?? false
-        let requestedTier = ownModelSelection(for: backend).flatMap { ModelTier(model: $0.model) }
+        let requestedTier = explicitTabSelection.flatMap { ModelTier(model: $0.model) }
             ?? ModelTier(model: settings.tabModelDefaults(for: backend).model)
         let isFirstTurn = !messages.contains { $0.role == .user || $0.role == .assistant }
         let context = SmartTierTurnContext(
@@ -313,7 +313,7 @@ extension ChatSession {
             requestedTier: requestedTier,
             on: backend,
             context: context,
-            effort: ownModelSelection(for: backend)?.effort ?? ""
+            effort: explicitTabSelection?.effort ?? settings.tabModelDefaults(for: backend).effort
         )
         currentRunSmartRouting = decision
         if decision.smartRouted, let reason = decision.reason {

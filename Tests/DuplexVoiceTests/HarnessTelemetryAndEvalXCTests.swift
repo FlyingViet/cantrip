@@ -410,6 +410,60 @@ final class HarnessTelemetryAndEvalXCTests: XCTestCase {
     }
 
     @MainActor
+    func testSmartRoutingEvidenceAndLookupControls() {
+        let settings = AppSettings.shared
+        let saved = (settings.smartTierRoutingEnabled, settings.modelTiers, settings.copilotModelCatalog)
+        defer { (settings.smartTierRoutingEnabled, settings.modelTiers, settings.copilotModelCatalog) = saved }
+        let store = HarnessTelemetryStore(fileURL: tempRoot.appendingPathComponent("routes.jsonl"),
+                                          keyURL: tempRoot.appendingPathComponent("routes.key"))
+        let astra = "gpt-6.3-astra"
+        let tracker = BackendLimitTracker()
+        settings.smartTierRoutingEnabled = true
+        settings.modelTiers = ModelTierMap()
+        settings.copilotModelCatalog = ["claude-haiku-5.5", "gpt-5.6-sol", "claude-opus-5.5", astra]
+            .map { CopilotModelInfo(id: $0, reasoningEfforts: ["low", "medium", "high"]) }
+        func route(_ prompt: String, tier: ModelTier? = nil, first: Bool = false,
+                   pinned: Bool = false, restricted: Bool = false, attached: Bool = false) -> SmartTierRoutingDecision {
+            settings.resolveSmartTier(requestedTier: tier, on: .copilot, context: .init(
+                prompt: prompt, isFirstTurnInConversation: first, hasAttachments: attached,
+                isPrivateOrLocal: restricted, hasExplicitConcreteTabModel: pinned
+            ), effort: "medium", telemetryStore: store, tracker: tracker)
+        }
+        for query in ["Whats the progress of the port now", "hows the progress on the port?",
+                      "Quick status recap please", "Investigate the failed build", "Compare this to last Friday",
+                      "Reconcile the logs with the dashboard", "What did we decide last time?", "And now?",
+                      "What about the other one?", "Is it done?", "Why did lint fail?", "What time is it vs yesterday?",
+                      "How does the latest FPS compare to the baseline?"] {
+            for first in [false, true] {
+                let result = route(query, first: first)
+                XCTAssertEqual(result.resolution?.model, astra, query)
+                XCTAssertEqual(result.resolution?.effort, "medium", query)
+            }
+        }
+        for query in ["What time is it?", "List open tabs", "What's today's date?", "Weather today?"] {
+            XCTAssertEqual(route(query).resolution?.model, "claude-haiku-5.5", query)
+        }
+        XCTAssertEqual(route("the other one").resolution?.model, astra)
+        XCTAssertNotEqual(route("List open tabs and restart the worker", first: true).effectiveTier, .fast)
+        for query in ["Fix lint", "(Cantrip pre-merge gate \"lint\" failed — automatic fix attempt 1 of 2.)"] {
+            XCTAssertNotEqual(route(query, tier: .standard).resolution?.model, "claude-haiku-5.5")
+        }
+        XCTAssertEqual(route("status", tier: .standard).resolution?.model, astra)
+        XCTAssertFalse(route("status", pinned: true).smartRouted)
+        XCTAssertFalse(route("List open tabs", restricted: true).smartRouted)
+        XCTAssertFalse(route("status", restricted: true).smartRouted)
+        XCTAssertNotEqual(route("List open tabs", attached: true).effectiveTier, .fast)
+        tracker.markOutage(.copilot, model: astra, modelSpecific: true, reason: "fixture")
+        XCTAssertFalse(route("status").smartRouted)
+        tracker.clear()
+        settings.modelTiers.set([.init(model: "claude-opus-5.5")], for: .standard, on: .copilot)
+        XCTAssertEqual(route("status", tier: .standard).resolution?.model, "claude-opus-5.5")
+        settings.copilotModelCatalog.removeLast()
+        XCTAssertFalse(route("status").smartRouted, "No invented Astra or Fast substitution without a catalog match")
+        XCTAssertEqual(route("status", tier: .deep).resolution?.model, "claude-opus-5.5")
+    }
+
+    @MainActor
     func testSmartTierClassifierAndTelemetryDrivenRouting() throws {
         let settings = AppSettings.shared
         let saved = (settings.smartTierRoutingEnabled, settings.modelTiers, settings.copilotModelCatalog)
@@ -462,7 +516,7 @@ final class HarnessTelemetryAndEvalXCTests: XCTestCase {
             prompt: "Design and implement the distributed WAL state engine and debug the race condition",
             isFirstTurnInConversation: false
         ))
-        XCTAssertEqual(architectureTurn, .complexImplementation)
+        XCTAssertEqual(architectureTurn, .evidenceReview)
 
         let emptyStore = HarnessTelemetryStore(
             fileURL: tempRoot.appendingPathComponent("smart-empty.jsonl"),
@@ -474,18 +528,18 @@ final class HarnessTelemetryAndEvalXCTests: XCTestCase {
         let disabledDecision = settings.resolveSmartTier(
             requestedTier: .deep,
             on: .copilot,
-            context: SmartTierTurnContext(prompt: "Quick status recap please", isFirstTurnInConversation: false),
+            context: SmartTierTurnContext(prompt: "List open tabs", isFirstTurnInConversation: false),
             telemetryStore: emptyStore
         )
         XCTAssertFalse(disabledDecision.smartRouted)
         XCTAssertEqual(disabledDecision.effectiveTier, .deep)
 
-        // 2. Opt-in enabled -> mechanical turn routes to Fast; complex turn stays Deep
+        // 2. Opt-in enabled -> simple lookup routes to Fast; complex turn stays Deep
         settings.smartTierRoutingEnabled = true
         let mechDecision = settings.resolveSmartTier(
             requestedTier: .deep,
             on: .copilot,
-            context: SmartTierTurnContext(prompt: "Quick status recap please", isFirstTurnInConversation: false),
+            context: SmartTierTurnContext(prompt: "List open tabs", isFirstTurnInConversation: false),
             telemetryStore: emptyStore
         )
         XCTAssertTrue(mechDecision.smartRouted)
@@ -508,7 +562,7 @@ final class HarnessTelemetryAndEvalXCTests: XCTestCase {
             requestedTier: nil,
             on: .copilot,
             context: SmartTierTurnContext(
-                prompt: "Quick status recap please",
+                prompt: "List open tabs",
                 isFirstTurnInConversation: false,
                 hasExplicitConcreteTabModel: true
             ),
@@ -549,7 +603,7 @@ final class HarnessTelemetryAndEvalXCTests: XCTestCase {
         let guardedDecision = settings.resolveSmartTier(
             requestedTier: .standard,
             on: .copilot,
-            context: SmartTierTurnContext(prompt: "Quick status recap please", isFirstTurnInConversation: false),
+            context: SmartTierTurnContext(prompt: "List open tabs", isFirstTurnInConversation: false),
             telemetryStore: degradedStore
         )
         XCTAssertFalse(guardedDecision.smartRouted, "Degraded fast tier (<70% pass rate) must block downgrade")

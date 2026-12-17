@@ -604,9 +604,9 @@ struct CantripHomeHandoffBrief: Equatable {
         homeHeader + " This \(agent ? "agent" : "tab") can't see the Home conversation, so this "
             + "message carries everything needed.)"
     }
-    static let homeClosing = "Show the check and result or blocker per item. End with a 1–2 sentence outcome. Cantrip Home reads it to report back."
-    static let conciseClosing = "Show each check and result or blocker. End with a 1–2 sentence outcome for Home."
-    static let guidedClosing = "Show each check (including a boundary) and result or blocker. End with a 1–2 sentence outcome for Home."
+    static let homeClosing = "For each item write Evidence: check, revision if relevant, observed result. Separate failed checks, missing proof and external waits. End with a 1–2 sentence outcome for Home."
+    static let conciseClosing = "Evidence: check + observed result per item. Separate failures, missing proof and waits. End with a 1–2 sentence outcome for Home."
+    static let guidedClosing = "Evidence: check (including a boundary) + observed result per item. Separate failures, missing proof and waits. End with a 1–2 sentence outcome for Home."
     static let familiarHeader = "(Handed off by Familiar."
     static let backgroundHeader = "(Handed off by a Cantrip Home background run"
     static let dependsOnLabel = "Depends on: "

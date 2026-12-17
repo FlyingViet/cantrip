@@ -735,9 +735,10 @@ extension SessionTabTests {
         let delegations = CantripHomeDelegations()
         delegations.attach(manager: manager)
         let roster = delegations.homeOpenTabsRosterData
-        precondition(roster.contains("waiting on “Wait for Mac Studio benchmark” until "), "Home roster should show waiting state with deadline: \(roster)")
+        let expected = "waiting on “Wait for Mac Studio benchmark”; monitoring deadline \(HomeUpcoming.clock(deadline)), not a completion ETA"
+        precondition(roster.contains(expected), "Home roster should distinguish monitoring from completion: \(roster)")
         precondition(!roster.contains("Studio Bench\" (idle)") && !roster.contains("Studio Bench” (idle)"), "Waiting tab must not appear idle in Home roster: \(roster)")
-        precondition(TabInsight.state(of: tab).contains("waiting on “Wait for Mac Studio benchmark” until "))
+        precondition(TabInsight.state(of: tab).contains(expected))
 
         // 3) Collapsed sections keep waiting tabs visible on macOS Launcher.
         let group = TabSectionGroup(section: nil, sessions: [tab])
@@ -745,7 +746,7 @@ extension SessionTabTests {
 
         // 4) While streaming, Working takes precedence over isWaiting (activeWaits metadata still present).
         tab.submitRemote("Quick status check", mode: .interrupt)
-        try await waitForJournalTest { tab.isStreaming }
+        try await waitForJournalTest { tab.isStreaming && backend.sink != nil }
         let streamingSnap = try await fetchTabSnapshot()
         precondition(streamingSnap["isStreaming"] as? Bool == true)
         precondition(streamingSnap["isWaiting"] == nil, "Working must take precedence over isWaiting while streaming")

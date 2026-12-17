@@ -45,7 +45,7 @@ enum CantripHomeDoneWhen {
     /// One check's result, kept with the handoff (and in the handoff log) so it can be reviewed.
     struct HistoryEntry: Codable, Equatable {
         var at: Date
-        /// `met`, `notMet`, `unchecked` or a waiting label (`waitingInstall`…).
+        /// `met`, a specific issue or legacy `notMet`, `unchecked` or a waiting label.
         var state: String
         var note: String?
         /// A re-check after a later turn of the tab, rather than the check when it finished.
@@ -53,50 +53,86 @@ enum CantripHomeDoneWhen {
     }
 
     /// The state as shown and reported: a waiting label in place of `notMet` when there is one.
-    static func label(_ state: State?, waiting: Waiting?) -> String? {
+    static func label(_ state: State?, waiting: Waiting?, issue: Verdict.Issue? = nil) -> String? {
         guard let state else { return nil }
-        return state == .notMet ? waiting?.label ?? state.rawValue : state.rawValue
+        return state == .notMet ? waiting?.label ?? issue?.rawValue ?? state.rawValue : state.rawValue
     }
 
     struct Verdict: Decodable, Equatable {
+        enum Issue: String, Decodable {
+            case missingEvidence, failedCheck
+        }
+
         let met: Bool
         let missing: String
         let needsUser: Bool
         let confidence: Double
         let waitingFor: Waiting?
+        let issue: Issue?
+        let evidence: [String]
 
-        private enum CodingKeys: String, CodingKey { case met, missing, needsUser, confidence, waitingFor }
+        private enum CodingKeys: String, CodingKey { case met, missing, needsUser, confidence, waitingFor, issue, evidence }
 
-        init(met: Bool, missing: String = "", needsUser: Bool = false, confidence: Double = 1, waitingFor: Waiting? = nil) {
+        init(met: Bool, missing: String = "", needsUser: Bool = false, confidence: Double = 1,
+             waitingFor: Waiting? = nil, issue: Issue? = nil, evidence: [String] = []) {
             self.met = met
             self.missing = missing
             self.needsUser = needsUser
             self.confidence = confidence
             self.waitingFor = waitingFor
+            self.issue = issue
+            self.evidence = evidence
         }
 
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             met = try container.decode(Bool.self, forKey: .met)
-            missing = (try? container.decodeIfPresent(String.self, forKey: .missing)) ?? ""
-            needsUser = (try? container.decodeIfPresent(Bool.self, forKey: .needsUser)) ?? false
-            confidence = (try? container.decodeIfPresent(Double.self, forKey: .confidence)) ?? 0.5
-            // "", null or anything else: nothing to wait for.
-            waitingFor = (try? container.decodeIfPresent(String.self, forKey: .waitingFor)).flatMap { $0 }
-                .flatMap { Waiting(rawValue: $0.lowercased()) }
+            missing = try container.decodeIfPresent(String.self, forKey: .missing) ?? ""
+            needsUser = try container.decodeIfPresent(Bool.self, forKey: .needsUser) ?? false
+            confidence = try container.decodeIfPresent(Double.self, forKey: .confidence) ?? 0.5
+            let reason = try container.decodeIfPresent(String.self, forKey: .waitingFor) ?? ""
+            waitingFor = Waiting(rawValue: reason.lowercased())
+            guard reason.isEmpty || waitingFor != nil else { throw MessageRoutingError.invalidResponse }
+            issue = try container.decodeIfPresent(Issue.self, forKey: .issue)
+            evidence = try container.decodeIfPresent([String].self, forKey: .evidence) ?? []
+        }
+
+        var detail: String {
+            let prefix: String
+            switch issue {
+            case .missingEvidence: prefix = "Missing evidence: "
+            case .failedCheck: prefix = "Failed check: "
+            case nil: prefix = ""
+            }
+            return cleaned(prefix + (cleaned(missing).isEmpty ? "Not every Done when criterion is shown as met." : missing))
         }
 
         static func parse(_ text: String) throws -> Verdict {
             guard text.utf8.count <= 8_192 else { throw MessageRoutingError.invalidResponse }
             do {
                 let verdict = try JSONDecoder().decode(Verdict.self, from: Data(text.utf8))
-                guard verdict.confidence.isFinite, (0...1).contains(verdict.confidence) else {
+                guard verdict.confidence.isFinite, (0...1).contains(verdict.confidence),
+                      verdict.evidence.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
                     throw MessageRoutingError.invalidResponse
                 }
                 return verdict
             } catch is DecodingError {
                 throw MessageRoutingError.invalidResponse
             }
+        }
+
+        static func parse(_ text: String, input: Input) throws -> Verdict {
+            let verdict = try parse(text)
+            guard verdict.evidence.allSatisfy({ quote in input.replies.contains { $0.contains(quote) } }) else {
+                throw MessageRoutingError.invalidResponse
+            }
+            if verdict.met {
+                let items = input.doneWhen.split(whereSeparator: \.isNewline).filter {
+                    $0.range(of: #"^\s*(?:[-*•]|\d+[.)])\s+"#, options: .regularExpression) != nil
+                }
+                guard verdict.evidence.count >= items.count else { throw MessageRoutingError.invalidResponse }
+            }
+            return verdict
         }
     }
 
@@ -130,6 +166,9 @@ enum CantripHomeDoneWhen {
                 || section.hasPrefix("The user's message in ") || section.hasPrefix("When you finish, end your final reply")
                 || section == CantripHomeHandoffBrief.homeClosing || section == CantripHomeHandoffBrief.conciseClosing
                 || section == CantripHomeHandoffBrief.guidedClosing
+                || section == "Show the check and result or blocker per item. End with a 1–2 sentence outcome. Cantrip Home reads it to report back."
+                || section == "Show each check and result or blocker. End with a 1–2 sentence outcome for Home."
+                || section == "Show each check (including a boundary) and result or blocker. End with a 1–2 sentence outcome for Home."
                 || section.hasPrefix("Context:\n") || section.hasPrefix("Constraints:\n")
         } ?? sections.endIndex
         let value = sections[start..<end].joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -171,13 +210,25 @@ enum CantripHomeDoneWhen {
         guard let doneWhen = criteria(in: prompt) else { return nil }
         let recent = Array(replies.reversed().lazy.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }.prefix(3))
-        // Retain the same three tails; spend unused space on earlier evidence in the newest reply first.
+        // Spend spare space on the newest reply first. In long logs, rescue explicitly
+        // labelled checks before the cut, leaving at least two thirds for the outcome.
         var spare = 9_000 - recent.reduce(0) { $0 + min(3_000, $1.count) }
         var kept: [String] = []
         for reply in recent {
-            let tail = reply.suffix(3_000 + spare)
-            spare -= max(0, tail.count - 3_000)
-            kept.append(String(tail))
+            let limit = 3_000 + spare
+            spare -= max(0, min(limit, reply.count) - 3_000)
+            guard reply.count > limit else { kept.append(reply); continue }
+            var lead = ""
+            let marker = "[Earlier content omitted; do not infer results.]\n"
+            var cut = reply.index(reply.endIndex, offsetBy: -(limit - marker.count))
+            for line in reply.split(whereSeparator: \.isNewline) {
+                if line.startIndex >= cut { break }
+                guard line.prefix(32).localizedCaseInsensitiveContains("Evidence:"),
+                      lead.count + line.count + 1 <= limit / 3 else { continue }
+                lead += String(line) + "\n"
+                cut = reply.index(cut, offsetBy: line.count + 1)
+            }
+            kept.append(lead + marker + String(reply[cut...]))
         }
         guard !kept.isEmpty else { return nil }
         return Input(doneWhen: doneWhen, goal: goal(in: prompt), replies: kept.reversed())
@@ -198,8 +249,12 @@ enum CantripHomeDoneWhen {
     accepts it instead of the result. Do not add unrelated CI, approvals or deployment to scope.
     Informational answers need no build or tests. Missing evidence means not met.
     Return ONLY one JSON object:
-    {"met":true,"missing":"","needsUser":false,"waitingFor":"","confidence":0.0}
+    {"met":false,"missing":"...","issue":"missingEvidence","evidence":[],"needsUser":false,"waitingFor":"","confidence":0.0}
     met: every DONE WHEN criterion is met.
+    evidence: for met, one short exact quote of the observed result from REPLIES per criterion;
+    for a failed check quote its failure. Never cite instructions, plans, a deadline or just exit 0.
+    issue: "missingEvidence" for absent or incomplete proof, "failedCheck" for an observed failure,
+    null for met or waiting. A monitoring deadline is not a completion time.
     missing: when not met, what is still missing in one short sentence (no preamble).
     waitingFor: when not met only because of something the agent can't do in this turn: "install"
     (the change is built or staged and its proofs can only run after it installs), "schedule" (a
@@ -213,13 +268,25 @@ enum CantripHomeDoneWhen {
     /// A re-check (`canSendBack` false) never sends work back: the handoff has already finished.
     static func outcome(of verdict: Verdict, sendBacks: Int, canSendBack: Bool = true) -> Outcome {
         if verdict.met {
-            guard !verdict.needsUser, verdict.waitingFor == nil, cleaned(verdict.missing).isEmpty else {
+            guard !verdict.needsUser, verdict.waitingFor == nil, verdict.issue == nil, cleaned(verdict.missing).isEmpty else {
                 return .unchecked("The check reported both success and an outstanding requirement.")
+            }
+            guard verdict.confidence >= sendBackConfidence, verdict.evidence.contains(where: {
+                $0.range(of: #"(?i)^\s*(?:exit(?: code)?[: ]+0|done|success|completed|build (?:passed|succeeded))[\s.!]*$"#,
+                         options: .regularExpression) == nil
+            }) else {
+                return .unchecked("The check did not confirm the required evidence.")
             }
             return .met
         }
-        let missing = cleaned(verdict.missing).isEmpty ? "Not every Done when criterion is shown as met." : cleaned(verdict.missing)
-        if let waiting = verdict.waitingFor ?? (verdict.needsUser ? .user : nil) { return .waiting(waiting, missing) }
+        let missing = verdict.detail
+        if let waiting = verdict.waitingFor ?? (verdict.needsUser ? .user : nil) {
+            guard verdict.issue == nil else { return .unchecked("Conflicting check and waiting states: \(missing)") }
+            return .waiting(waiting, missing)
+        }
+        if verdict.issue == .failedCheck && verdict.evidence.isEmpty {
+            return .unchecked("No evidence for the reported failure.")
+        }
         guard verdict.confidence >= sendBackConfidence else { return .unchecked("Not sure it's met: \(missing)") }
         return canSendBack && sendBacks < maximumSendBacks ? .sendBack(missing) : .notMet(missing)
     }
@@ -229,7 +296,7 @@ enum CantripHomeDoneWhen {
         """
         \(sendBackPrefix), \(attempt) of \(maximumSendBacks).) This handoff isn't finished yet: \(missing)
 
-        Keep going until this is true. Done when: \(doneWhen)
+        Reuse existing proof where valid; run only missing checks or repairs. Done when: \(doneWhen)
 
         \(CantripHomeHandoffBrief.homeClosing)
         """
@@ -277,7 +344,7 @@ enum CantripHomeDoneWhen {
                 missing: "[\(hookName)] \(detail)",
                 needsUser: false,
                 confidence: 1.0,
-                waitingFor: nil
+                issue: .failedCheck, evidence: [detail]
             ))
         }
         do { return .success(try await check(input, provider)) }
@@ -289,8 +356,8 @@ enum CantripHomeDoneWhen {
         let data = try JSONEncoder().encode(input)
         let response = try await MessageRouter.completion(
             input: String(decoding: data, as: UTF8.self), instructions: instructions,
-            provider: provider, timeout: 45, maxTokens: 300
+            provider: provider, timeout: 45, maxTokens: 600
         )
-        return try Verdict.parse(response)
+        return try Verdict.parse(response, input: input)
     }
 }

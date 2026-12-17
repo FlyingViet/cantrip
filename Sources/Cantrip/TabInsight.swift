@@ -135,22 +135,18 @@ enum TabInsight {
     static func state(of tab: ChatSession) -> String {
         if !tab.pendingInputs.isEmpty { return "waiting for the user's answer" }
         if tab.isStreaming { return "busy" + (tab.queued.isEmpty ? "" : ", \(tab.queued.count) queued") }
-        let waits = tab.queueHoldingActiveWaits
-        if !waits.isEmpty {
-            let untilText: String
-            if waits.count == 1, let until = waits[0].until {
-                untilText = " until \(HomeUpcoming.clock(until))"
-            } else if waits.count > 1, let earliest = waits.compactMap(\.until).min() {
-                untilText = " until \(HomeUpcoming.clock(earliest))"
-            } else {
-                untilText = ""
-            }
-            let waitPart = waits.count == 1
-                ? "waiting on “\(oneLine(waits[0].title, 60))”\(untilText)"
-                : "waiting on \(waits.count) waits\(untilText)"
-            return waitPart + (tab.queued.isEmpty ? "" : ", \(tab.queued.count) queued")
-        }
+        if let waiting = waitState(of: tab) { return waiting }
         return tab.queued.isEmpty ? "idle" : "idle, \(tab.queued.count) queued"
+    }
+
+    static func waitState(of tab: ChatSession) -> String? {
+        let waits = tab.queueHoldingActiveWaits
+        guard let first = waits.first else { return nil }
+        let subject = waits.count == 1 ? "“\(oneLine(first.title, 60))”" : "\(waits.count) waits"
+        let deadline = waits.compactMap(\.until).min().map {
+            "; \(waits.count > 1 ? "earliest " : "")monitoring deadline \(HomeUpcoming.clock($0)), not a completion ETA"
+        } ?? ""
+        return "waiting on \(subject)\(deadline)" + (tab.queued.isEmpty ? "" : ", \(tab.queued.count) queued")
     }
 
     // MARK: - read

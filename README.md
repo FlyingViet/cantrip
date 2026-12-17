@@ -121,6 +121,12 @@ a model. These [independent experiments](docs/prompt-efficiency.md#home-input-ex
 are off by default, even when Adaptive Prompts is on. The turn report distinguishes
 the requested settings from sections actually reused and status previews generated.
 
+Opt-in **Smart tier routing** reserves automatic Fast downgrades for simple
+lookups. Copilot prefers GPT-6.3 Astra for status reviews, comparisons and
+ambiguous follow-ups when eligible. `python3 -B Scripts/prompt-efficiency.py
+--correctness` runs the [matched offline checks](docs/prompt-efficiency.md#matched-correctness-replay)
+without sending requests to a model.
+
 `cantrip telemetry turns --days 2 --json` prints local, pseudonymous turns and
 consults; `telemetry summary` and the Mac **Efficiency & Evals** panel show
 per-lane p50/p95 and sample counts. Legacy rows have no verification outcome.

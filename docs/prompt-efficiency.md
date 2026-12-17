@@ -96,17 +96,17 @@ Context:
 - Patch src/Queue.swift
 - Revision R-147
 - Patch src/Queue.swift
-Show the check and result or blocker per item. End with a 1–2 sentence outcome. Cantrip Home reads it to report back.
+For each item write Evidence: check, revision if relevant, observed result. Separate failed checks, missing proof and external waits. End with a 1–2 sentence outcome for Home.
 
 Concise:
 (Handed off by Cantrip Home. Standalone; no inherited chat.)
 Context:
 - Patch src/Queue.swift
 - Revision R-147
-Show each check and result or blocker. End with a 1–2 sentence outcome for Home.
+Evidence: check + observed result per item. Separate failures, missing proof and waits. End with a 1–2 sentence outcome for Home.
 
 Guided ending instead:
-Show each check (including a boundary) and result or blocker. End with a 1–2 sentence outcome for Home.
+Evidence: check (including a boundary) + observed result per item. Separate failures, missing proof and waits. End with a 1–2 sentence outcome for Home.
 ```
 
 Both keep `Goal: Fix the Juniper queue for empty keys`, the constraints
@@ -203,6 +203,64 @@ task completion. Live correctness, recall, false completions, cache behavior,
 end-to-end latency, repeated tool calls, and recovery after actual provider
 compaction require a separately approved, subscription-only comparison.
 
+## Matched correctness replay
+
+**Smart tier routing** is a separate opt-in. Only whole, low-risk lookups
+such as “List open tabs” or “What time is it?” can switch to Fast. A short
+status, a lint repair or an automatic gate fix is not a lookup. Status,
+investigation, history, comparison and ambiguous follow-ups prefer
+`gpt-6.3-astra` on Copilot when offered and not blocked. The router respects
+explicit tab model picks, edited tier orders, private/local sessions, and
+the existing backup chain. Without eligible Astra it keeps the original
+selection, not an inferred Fast substitute. Execution rates and prices do
+not rank factual answers. Run `Scripts/cantrip-verify run macos-coding-evals-and-routing`
+and `CANTRIP_TAB_TEST_ONLY=prompt-efficiency make -j 3 test-session-tabs`.
+
+Run `python3 -B Scripts/prompt-efficiency.py --correctness` with the full Git
+history. It compiles the same XCTest fixture against the host at `02aa502d`
+(temporary source snapshot under `.build`) and this checkout. Python rejects
+missing, duplicate or mismatched pairs and checks the results against separate
+expected facts. No inference, live user data, settings changes or routing A/B.
+Each split uses 11 tasks twice (cold and simulated warm), not 22 independent
+observations. Backend/model, effort (Copilot Astra/high **labels only**),
+tool, task and cache state match across revisions; route choice is tested
+separately, not credited as a model-quality improvement.
+
+The fixed reader extracts the verified baseline and monitoring deadline with
+an unfinished candidate, recalls a decision and reads an omitted worker from
+the actual spill. Missing evidence counts as incorrect. A scripted judge
+reads scoped replies, including a long log, one retry, one failed check,
+one external wait and two unsupported success verdicts. Independently
+validated synthetic running-version (development) or reproduction/regression
+(held-out) probes are also required for verified acceptance. False completions
+count unsupported `met` verdicts **before** the independent probe gate.
+
+| Per split and cache state, 44 pairs total | Control → current |
+|---|---:|
+| Exact factual answers (including recall) | 2/4 → 4/4 |
+| Decision recall | 1/1 → 1/1 |
+| False completions | 2 → 0 |
+| First-pass verified handoffs | 1/7 → 2/7 |
+| Final verified handoffs | 2/7 → 3/7 |
+
+| Split / simulated cache | Estimated uncached input, all tasks | Estimated uncached per verified handoff | Local replay p50/p95 µs |
+|---|---:|---:|---:|
+| Development / cold | 19,689 → 21,346 | 3,369 → 2,555.7 | 341/6,491 → 662/9,875 |
+| Development / warm | 8,761 → 9,106 | 1,517 → 1,054.3 | 109/1,827 → 125/2,153 |
+| Holdout / cold | 20,348 → 22,004 | 3,430.5 → 2,597 | 155/2,953 → 153/2,661 |
+| Holdout / warm | 9,420 → 9,764 | 1,578.5 → 1,095.7 | 135/2,527 → 174/2,993 |
+
+One local debug run. Counts use rounded-up bytes/4 per component, crediting
+only a repeated static protocol or checker prefix in warm cases. Total input
+includes the recovery read (854 or 1,395 estimated tokens per split/cache
+arm); work-only cost includes **all seven** handoffs, failures, retries,
+send-backs and checker inputs, not informational lookups. Total input grew;
+cost per verified outcome fell because more work verified. Times include local
+construction, parsing and fixture I/O, not compilation, provider or network
+latency. Small samples, artificial tasks and a deterministic reader cannot
+establish model accuracy, cache hits, actual billing, live acceptance or the
+cause of earlier incidents. Keep live comparisons separate and approval-gated.
+
 ## Home input experiments
 
 Three independent host defaults, all **off** when absent. They do not select
@@ -229,8 +287,11 @@ values consumed by Code Mode, Views or other in-process callers. Errors,
 structured MCP results and unknown shapes are not summarized as successes.
 Previews carry a full-result reference under `~/.cache/Cantrip/tmp/tool-outputs`
 (disposable, directory 0700, file 0600). Retrieve the file via the existing
-permitted read tools before relying on omitted detail. If it expired, get a
-fresh result. No new private-mode or sandbox spill path is enabled. Source
+permitted read tools before relying on omitted detail. Preserve verified
+baseline and monitoring evidence; a wait deadline is not a job ETA. On stale,
+partial or conflicting evidence, refresh the primary source or owning tab,
+match revision, time and conditions, and report unresolved facts as unknown.
+If a spill expired, get a fresh result. No new private-mode or sandbox spill path is enabled. Source
 capture limits still apply. Diagnostics can exceed a preview target; raw or
 authority-sensitive requests keep their original evidence. No claim is made
 about native CLI shell output, code-mode intermediate data, or an existing
@@ -254,8 +315,8 @@ prefix, retained provider history, transport framing or schema cost is counted.
 |---|---:|---:|---:|---:|---:|
 | Original | 197,067 | 362,964 | 560,031 | — | 139,031 |
 | Context only | 88,859 | 362,964 | 451,823 | 19.32% | 112,584 |
-| Tools only | 197,067 | 67,581 | 264,648 | 52.74% | 65,180 |
-| Combined | 88,859 | 67,581 | 156,440 | 72.07% | 38,733 |
+| Tools only | 197,067 | 68,601 | 265,668 | 52.56% | 65,441 |
+| Combined | 88,859 | 68,601 | 157,460 | 71.88% | 38,994 |
 
 Example run; temporary paths and locale-dependent strings can vary. Each
 arm passed 24/24 evidence checks, including 20/20 memory checks, and rejected
