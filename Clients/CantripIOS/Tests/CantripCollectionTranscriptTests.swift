@@ -210,6 +210,164 @@ final class CantripCollectionTranscriptTests: XCTestCase {
         }
     }
 
+    func testReturningToChangedReplyDoesNotReuseOldHeightAboveStatusCard() async throws {
+        let model = CollectionHarnessModel()
+        let short = CollectionHarnessModel.RowItem(id: "reply", height: 44, estimate: 90, label: "Preview")
+        let card = CollectionHarnessModel.RowItem(id: "notice", height: 74, estimate: 90, label: "Timed out")
+        model.items = [short, card]
+        let (window, controller) = try host(model)
+        defer { window.isHidden = true }
+        let cv = try await settle(controller)
+        let replyPath = IndexPath(item: 0, section: 0)
+        let noticePath = IndexPath(item: 1, section: 0)
+        XCTAssertEqual(try XCTUnwrap(cv.cellForItem(at: replyPath)).frame.height, short.height, accuracy: 1)
+        model.items = [.init(id: "other", height: 62, estimate: 90, label: "Other conversation")]
+        _ = try await settle(controller)
+        model.items = [.init(id: short.id, height: 320, estimate: 90, revision: 1, label: "Full response"), card]
+        controller.view.layoutIfNeeded()
+        cv.layoutIfNeeded()
+        let reply = try XCTUnwrap(cv.cellForItem(at: replyPath))
+        let notice = try XCTUnwrap(cv.cellForItem(at: noticePath))
+        XCTAssertEqual(reply.frame.height, 320, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(notice.frame.minY, reply.frame.minY + 320)
+    }
+
+    func testLongTabReopenFitsMarkdownNoticesAndLiveProgress() async throws {
+        final class Tabs: ObservableObject {
+            @Published var rows: [CantripTranscriptRow] = []
+        }
+        struct Transcript: View {
+            @ObservedObject var tabs: Tabs
+            var body: some View { CantripTranscriptCollectionView(rows: tabs.rows) }
+        }
+        let tabs = Tabs()
+        let remote = CantripRemoteModel()
+        let usage = try JSONDecoder().decode(CantripPromptUsage.self, from: Data(
+            #"{"contextTokens":38500,"contextLimit":200000}"#.utf8
+        ))
+        let answer = """
+        **Review results**
+
+        1. Compare `prepare_transcript_layout` with the previous run.
+        2. Measure `resolve_message_width` for the longer paragraphs.
+        3. Recheck `render_status_indicator` after the last update.
+        4. Verify that **every row** has room for its contents.
+
+        The report includes the measurements for each step.
+        """
+        let notice = "(Automated: your wait \"Check the latest report\" ended: it was still waiting at its deadline (14:30), so Cantrip stopped it.)"
+        let live = "Reviewing the latest measurements."
+        let ids = (0..<8).map { _ in UUID() }
+        func rows(_ tab: String, preview: Bool = false) -> [CantripTranscriptRow] {
+            let running = tab == "active"
+            var rows = (0..<80).map { i in
+                CantripTranscriptRow(id: "\(tab)-\(i)", revision: 1, estimatedHeight: 80) {
+                    Text("Earlier exchange \(i)").frame(height: 80)
+                }
+            }
+            for (i, text) in ["Show the report", preview ? "Review results" : answer, notice,
+                              running ? live : "Checks complete. The report is ready."].enumerated() {
+                let stream = running && i == 3
+                let id = "\(tab)-message-\(i)"
+                let turn = ChatTurn(id: ids[running ? i : i + 4], role: i.isMultiple(of: 2) ? .user : .assistant,
+                                    text: text, streaming: stream, executionLane: .cantrip)
+                var message = CantripRemoteMessage(id: id, role: turn.role.rawValue, text: text, thinking: "",
+                                                   author: nil, activities: [], apps: nil)
+                if turn.role == .user { message.promptUsage = usage }
+                if i == 3 {
+                    message.reasoning = [.init(title: "Review results", number: 1)]
+                    message.activities = [.init(id: "tool", title: running ? "Checking layout" : "Verified",
+                                                toolName: "check", state: running ? "running" : "succeeded")]
+                }
+                rows.append(CantripTranscriptRow(
+                    id: id, revision: text.hashValue, renderKey: CantripTranscriptRenderKey(message),
+                    estimatedHeight: CantripTranscriptRow.estimateHeight(forTurn: turn, remoteMessage: message)
+                ) {
+                    TurnView(turn: turn, remote: remote, cantripSessionID: tab, remoteMessage: message,
+                             onReply: { _ in }).equatable()
+                })
+            }
+            return rows
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let controller = UIHostingController(rootView: Transcript(tabs: tabs))
+        window.overrideUserInterfaceStyle = .dark
+        window.backgroundColor = .systemBackground
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+        let cv = try await settle(controller)
+        func textViews(in view: UIView) -> [UITextView] {
+            if let text = view as? UITextView { return [text] }
+            return view.subviews.flatMap { textViews(in: $0) }
+        }
+        func verify(_ phase: String, expected: String? = nil) throws {
+            let paths = cv.indexPathsForVisibleItems.sorted()
+            XCTAssertTrue(paths.contains(IndexPath(item: 83, section: 0)), phase)
+            XCTAssertTrue(paths.contains(IndexPath(item: 82, section: 0)), phase)
+            for path in paths where path.item >= 80 {
+                let cell = try XCTUnwrap(cv.cellForItem(at: path) as? CantripTranscriptHostingCell)
+                let fit = try XCTUnwrap(cell.measureHeight(forWidth: cell.bounds.width))
+                XCTAssertGreaterThanOrEqual(cell.bounds.height + 1, fit, "\(phase) row \(path.item)")
+                let texts = textViews(in: cell)
+                if path.item == 83, let expected {
+                    XCTAssertTrue(texts.contains { $0.text.contains(expected) }, "\(phase) stale reply")
+                }
+                for text in texts {
+                    let frame = text.convert(text.bounds, to: cell)
+                    XCTAssertGreaterThanOrEqual(frame.minY, -1, "\(phase) row \(path.item)")
+                    XCTAssertLessThanOrEqual(frame.maxY, cell.bounds.height + 1, "\(phase) row \(path.item)")
+                }
+                if let next = cv.cellForItem(at: IndexPath(item: path.item + 1, section: 0)) {
+                    XCTAssertLessThanOrEqual(cell.frame.minY + fit, next.frame.minY, "\(phase) row \(path.item)")
+                }
+            }
+        }
+        func capture(_ label: String) {
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let shot = XCTAttachment(image: image)
+            shot.name = label
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        for (index, tab) in ["active", "completed", "active", "completed", "active"].enumerated() {
+            remote.liveStreamingText.clear()
+            tabs.rows = rows(tab, preview: index == 0)
+            controller.view.layoutIfNeeded()
+            cv.layoutIfNeeded()
+            let expected = tab == "active" ? "Reviewing" : "Checks complete"
+            try verify("first layout \(index)", expected: expected)
+            _ = try await settle(controller)
+            try verify("formatted \(index)", expected: expected)
+            if index == 2 {
+                capture("reopened")
+                remote.liveStreamingText.set(live + "\n\nChecking the final `message_height` after streaming.", for: "active-message-3")
+                _ = try await settle(controller, ms: 420)
+                try verify("streamed", expected: "after streaming.")
+                capture("streaming")
+            }
+            if index == 3 { capture("completed") }
+        }
+    }
+
+    func testHydratingCachedTabBeforeDraggingKeepsLiveFooterInView() async throws {
+        let model = CollectionHarnessModel()
+        model.items = (0..<16).map { i in
+            .init(id: "turn-\(i)", height: 100, estimate: 100, label: "Turn \(i)")
+        }
+        let (window, controller) = try host(model)
+        defer { window.isHidden = true }
+        assertAtBottom(try await settle(controller))
+        model.items.insert(.init(id: "chrome.history", height: 28, estimate: 28, isChrome: true, label: "History"), at: 0)
+        _ = try await settle(controller)
+        model.items[16].height = 260
+        model.items[16].revision += 1
+        assertAtBottom(try await settle(controller))
+    }
+
     func testColdTranscriptReceivesHistoryAndFirstReplyBeforeLayout() async throws {
         let model = CollectionHarnessModel()
         model.viewportWidth = 0

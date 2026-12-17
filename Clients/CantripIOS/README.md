@@ -505,7 +505,10 @@ polling waits 1.5 seconds while any tab is working/queued or recovering, and
 5 seconds while idle; a poll that finds nothing new changes nothing on screen, and a
 message redraws only when its own content changes. A tab opened fresh starts
 from the latest three exchanges, with up to five tabs cached. Older history loaded by scrolling
-stays expanded through polling and cached-tab selection.
+stays expanded through polling and cached-tab selection. On iPhone and Duo,
+cached row heights guide the initial scroll position. Visible rows fit their
+current contents when a tab reopens and as Markdown or streaming text changes,
+so messages and status cards stay separate.
 Ungrouped legacy pages retain the 120-message cache limit; unpaged legacy
 snapshots remain intact so their older messages do not become inaccessible. Lightweight
 reads retain 3-second HTTPS / 2-second LAN deadlines.
