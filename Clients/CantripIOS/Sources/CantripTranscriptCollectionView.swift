@@ -154,25 +154,20 @@ final class CantripTranscriptHostingCell: UICollectionViewCell {
     private var boundItemID: AnyHashable?
     private var boundEffectiveRevision: Int?
     private var boundEnvSignature: Int?
-    private var boundExactCachedHeight: CGFloat?
-    private var boundExactCachedWidth: CGFloat?
     private var needsLayoutBeforeMeasure = true
 
+    @discardableResult
     func bind(
         row: CantripTranscriptRow,
         effectiveRevision: Int,
         env: CantripTranscriptEnvironmentSnapshot,
-        envSignature: Int,
-        exactCachedHeight: CGFloat? = nil,
-        exactCachedWidth: CGFloat? = nil
-    ) {
+        envSignature: Int
+    ) -> Bool {
         let sameItem = boundItemID == row.id
         let sameContent = sameItem
             && boundEffectiveRevision == effectiveRevision
             && boundEnvSignature == envSignature
-        boundExactCachedHeight = exactCachedHeight
-        boundExactCachedWidth = exactCachedWidth
-        if sameContent { return }
+        if sameContent { return false }
         if !sameItem {
             // Assigning another UIHostingConfiguration can reuse the old content view until the
             // next SwiftUI update. Its first fitting pass would then size this row as its predecessor.
@@ -198,12 +193,7 @@ final class CantripTranscriptHostingCell: UICollectionViewCell {
             .margins(.all, 0)
             .background(.clear)
         }
-    }
-
-    override func invalidateIntrinsicContentSize() {
-        boundExactCachedHeight = nil
-        boundExactCachedWidth = nil
-        super.invalidateIntrinsicContentSize()
+        return true
     }
 
     func measureHeight(forWidth targetWidth: CGFloat) -> CGFloat? {
@@ -234,17 +224,8 @@ final class CantripTranscriptHostingCell: UICollectionViewCell {
     ) -> UICollectionViewLayoutAttributes {
         let targetWidth = max(1, layoutAttributes.frame.width)
         let copy = (layoutAttributes.copy() as? UICollectionViewLayoutAttributes) ?? layoutAttributes
-        if let cached = boundExactCachedHeight,
-           let cachedW = boundExactCachedWidth,
-           abs(cachedW - targetWidth) <= 0.5 {
-            copy.frame = CGRect(
-                x: layoutAttributes.frame.origin.x,
-                y: layoutAttributes.frame.origin.y,
-                width: targetWidth,
-                height: cached
-            )
-            return copy
-        }
+        // The layout uses cached heights for positioning. A mounted host must answer UIKit's
+        // fitting request itself: Markdown and the live text store can change without a row revision.
         if let measured = measureHeight(forWidth: targetWidth) {
             copy.frame = CGRect(
                 x: layoutAttributes.frame.origin.x,
@@ -399,9 +380,7 @@ private final class CantripTranscriptCollectionLayout: UICollectionViewLayout {
         let widthChanged = abs(safeBoundsWidth - lastBoundsWidth) > 0.5
         if widthChanged && lastBoundsWidth > 1 { onBeforeWidthReflow?() }
         lastBoundsWidth = safeBoundsWidth
-        if widthChanged {
-            measuredIDsAtCurrentWidth.removeAll(keepingCapacity: true)
-        }
+        measuredIDsAtCurrentWidth.removeAll(keepingCapacity: true)
         let sideInset = horizontalPadding + max(0, horizontalMargin)
         let rawInner = max(0, safeBoundsWidth - sideInset * 2)
         let resolvedContentWidth = maxContentWidth.map { min(rawInner, $0) } ?? rawInner
@@ -784,7 +763,7 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
 
         private var rows: [CantripTranscriptRow] = []
         private var effectiveRevisions: [Int] = []
-        private var revisionByID: [AnyHashable: Int] = [:]
+        private var nextRevision = 0
         private var envSnapshot: CantripTranscriptEnvironmentSnapshot?
         private var envSignature: Int = 0
         private var pendingWidthChangeAnchor: VisibleAnchor?
@@ -941,30 +920,17 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
             oldRows: [CantripTranscriptRow],
             newRows: [CantripTranscriptRow]
         ) -> [Int] {
-            var oldByID: [AnyHashable: CantripTranscriptRow] = Dictionary(minimumCapacity: oldRows.count)
-            for row in oldRows { oldByID[row.id] = row }
-
-            var result: [Int] = []
-            result.reserveCapacity(newRows.count)
-            for row in newRows {
-                if let prev = oldByID[row.id] {
-                    if prev.hasSameContent(as: row) {
-                        let kept = revisionByID[row.id] ?? row.revision
-                        revisionByID[row.id] = kept
-                        result.append(kept)
-                    } else {
-                        let bumped = (revisionByID[row.id] ?? prev.revision) &+ 1
-                        let nextRev = bumped == row.revision ? (bumped &+ 1) : bumped
-                        revisionByID[row.id] = nextRev
-                        result.append(nextRev)
-                    }
-                } else {
-                    let initial = revisionByID[row.id] ?? row.revision
-                    revisionByID[row.id] = initial
-                    result.append(initial)
+            // Only a continuously present, unchanged row can keep an exact measurement.
+            // A restored ID may have grown while its tab wasn't mounted.
+            var oldIndices: [AnyHashable: Int] = Dictionary(minimumCapacity: oldRows.count)
+            for index in oldRows.indices { oldIndices[oldRows[index].id] = index }
+            return newRows.map { row in
+                if let index = oldIndices[row.id], oldRows[index].hasSameContent(as: row) {
+                    return effectiveRevisions[index]
                 }
+                nextRevision &+= 1
+                return nextRevision
             }
-            return result
         }
 
         func applyInitialState(
@@ -1264,14 +1230,14 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
             let anchorNewIndex = adjustForAnchor.flatMap { layout.index(of: $0.id) }
             let visiblePaths = cv.indexPathsForVisibleItems.sorted { $0.item < $1.item }
             for path in visiblePaths {
-                guard path.item < rows.count,
+                guard path.item < rows.count, let envSnapshot,
                       let cell = cv.cellForItem(at: path) as? CantripTranscriptHostingCell else { continue }
-                if skipExactCached {
-                    let effRev = path.item < effectiveRevisions.count ? effectiveRevisions[path.item] : rows[path.item].revision
-                    if layout.exactCachedHeight(for: rows[path.item].id, revision: effRev) != nil {
-                        continue
-                    }
-                }
+                // During reload UIKit can retain a visible cell at the same index path even when
+                // the tab changed. Never attribute the previous reply's fit to the new row.
+                let row = rows[path.item]
+                let revision = effectiveRevisions[path.item]
+                let rebound = cell.bind(row: row, effectiveRevision: revision, env: envSnapshot, envSignature: envSignature)
+                if !rebound, skipExactCached, layout.exactCachedHeight(for: row.id, revision: revision) != nil { continue }
                 if let measured = cell.measureHeight(forWidth: layout.contentWidth) {
                     let delta = layout.updateMeasuredHeight(measured, at: path.item)
                     if abs(delta) > 0.5 {
@@ -1370,9 +1336,11 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
                         newRows.firstIndex { $0.id == anchor.id }
                     }
                 }
-                let isPrepend = prependTriggered
-                    || (visibleAnchor != nil && newAnchorIndex != nil && newAnchorIndex! > visibleAnchor!.oldIndex
-                        && oldRows.count < newRows.count)
+                // Hydration can insert a history control above a cached reply. That is not a
+                // request to leave the bottom and show Latest over the live footer.
+                let preserveReader = !followsBottom || isUserActivelyScrolling(cv)
+                let isPrepend = prependTriggered || (preserveReader && oldRows.count < newRows.count
+                    && (newAnchorIndex ?? -1) > (visibleAnchor?.oldIndex ?? -1))
 
                 // Before first layout UIKit may read the *new* count as the pre-insert count.
                 // Use the normal reload path until there's a measured transcript to append to.
@@ -1404,7 +1372,7 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
                     applyGeneralReload(
                         newRows: newRows,
                         newRevs: newRevs,
-                        anchor: (followsBottom && !isUserActivelyScrolling(cv)) ? nil : visibleAnchor,
+                        anchor: preserveReader ? visibleAnchor : nil,
                         in: cv,
                         layout: layout
                     )
@@ -1534,6 +1502,7 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
                     in: cv
                 )
                 cv.layoutIfNeeded()
+                remeasureVisibleCells(in: cv, layout: layout, adjustForAnchor: nil, skipExactCached: true)
 
                 // Measure visible anchored cells right away so any subtle height adjustment is
                 // absorbed inside this exact same CoreAnimation commit!
@@ -1689,12 +1658,11 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
                     )
                 }
                 cv.layoutIfNeeded()
+                remeasureVisibleCells(in: cv, layout: layout, adjustForAnchor: nil, skipExactCached: true)
                 if shouldPinToBottom {
-                    remeasureVisibleCells(in: cv, layout: layout, adjustForAnchor: nil, skipExactCached: true)
                     pinToBottomSynchronously(in: cv)
                     hasCompletedInitialBottomAnchor = hasCompletedInitialBottomAnchor || !newRows.isEmpty
                 } else if let anchor {
-                    remeasureVisibleCells(in: cv, layout: layout, adjustForAnchor: nil, skipExactCached: true)
                     if let newFrame = layout.frame(for: anchor.id) {
                         let target = CantripTranscriptPrependMath.anchoredOffsetY(
                             anchorVisualY: anchor.visualY,
@@ -1844,14 +1812,11 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
                 let effRev = indexPath.item < effectiveRevisions.count
                     ? effectiveRevisions[indexPath.item]
                     : row.revision
-                let exactCache = layout?.exactCachedHeight(for: row.id, revision: effRev)
                 cell.bind(
                     row: row,
                     effectiveRevision: effRev,
                     env: env,
-                    envSignature: envSignature,
-                    exactCachedHeight: exactCache?.height,
-                    exactCachedWidth: exactCache?.width
+                    envSignature: envSignature
                 )
             }
             return cell

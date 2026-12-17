@@ -297,6 +297,11 @@
         "onlyTesting": [
           "HermesTests/CantripSSETests",
           "HermesTests/CantripCollectionTranscriptTests/testColdTranscriptReceivesHistoryAndFirstReplyBeforeLayout",
+          "HermesTests/CantripCollectionTranscriptTests/testReturningToChangedReplyDoesNotReuseOldHeightAboveStatusCard",
+          "HermesTests/CantripCollectionTranscriptTests/testLongTabReopenFitsMarkdownNoticesAndLiveProgress",
+          "HermesTests/CantripCollectionTranscriptTests/testHydratingCachedTabBeforeDraggingKeepsLiveFooterInView",
+          "HermesTests/CantripCollectionTranscriptTests/testTabEntryImmediateUpwardScrollThroughColdVariableHeightCellsNeverSnapsBackToBottom",
+          "HermesTests/CantripCollectionTranscriptTests/testTabEntryCachedToLiveGeneralReloadDuringActiveUpwardDragPreservesAnchorAndNeverSnapsToBottom",
           "HermesTests/CantripCollectionTranscriptTests/testStreamingFollowUnfollowJumpAndSendToTopWorkCleanlyInCollectionView",
           "HermesTests/CantripCollectionTranscriptTests/testUnfoldedDuoWidthSlideAndReasoningDisclosureStayStableDuringStreaming",
           "HermesTests/CantripCollectionTranscriptTests/testStreamingMarkdownPast512BytesAppendsDownwardWithoutPushUpOrBounceWhileDraggingAndParked",
@@ -305,7 +310,8 @@
       },
       "proof": {
         "assertions": [
-          "SSE replay, bounded grapheme-safe presentation, final reconciliation, send-to-top, Latest and parked transcript tests pass"
+          "SSE replay, bounded grapheme-safe presentation, final reconciliation, send-to-top, Latest and parked transcript tests pass",
+          "Restored replies, timed follow-ups, context labels and streaming Markdown occupy separate rows from first layout"
         ]
       }
     },
