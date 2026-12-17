@@ -755,9 +755,13 @@ extension SessionTabTests {
         try await waitForJournalTest { !tab.isStreaming }
 
         // 5) Cancelling the wait clears waiting snapshot fields, bumps revision, and returns Home roster to idle.
-        _ = upcoming.handle(["action": "cancel", "id": waitID])
+        let cancellation = upcoming.handle(["action": "cancel", "id": waitID])
+        precondition((cancellation["text"] as? String)?.hasPrefix("Stopped") == true, "\(cancellation)")
+        precondition(tab.queueHoldingActiveWaits.isEmpty && TabInsight.state(of: tab) == "idle")
         let idleSnap = try await fetchTabSnapshot()
-        precondition(idleSnap["isWaiting"] == nil && idleSnap["activeWaitCount"] == nil && idleSnap["activeWaits"] == nil && idleSnap["activeWaitUntil"] == nil)
+        for key in ["isWaiting", "activeWaitCount", "activeWaits", "activeWaitUntil"] {
+            precondition(idleSnap[key] == nil, "Cancelled wait left \(key) in the session snapshot")
+        }
         precondition((idleSnap["historyRevision"] as? String) != waitingRevision)
         precondition(delegations.homeOpenTabsRosterData.contains("(idle)"))
     }

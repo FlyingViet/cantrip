@@ -339,6 +339,10 @@ confirm them. See [Views](views.md) for the format, refresh rules, privacy and t
 
 ### Upcoming
 
+Home and `tab list` label a wait's `--until` time as a monitoring deadline,
+not a completion estimate. Cancelling a wait clears its deadline from the
+remote session snapshot immediately. Check the job's result separately.
+
 **Tasks → Upcoming** lists everything set to run later, on every client: Home tasks' next runs,
 one-off steps a tab or Home scheduled, waits a tab left running (a laptop to wake, a deploy to
 finish), this Mac's recurring background jobs (your LaunchAgents with a calendar or interval

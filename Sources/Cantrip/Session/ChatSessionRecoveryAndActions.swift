@@ -233,6 +233,9 @@ extension ChatSession {
         }
         remoteQueueRevision = UUID()
         objectWillChange.send()
+        // A wait can change without a message or streaming transition. Publish its
+        // deadline (or removal) before the next status read, not on the next main-loop tick.
+        RemoteControlServer.notifySessionMutated(self)
         let waits = activeWaits
         if waits.isEmpty {
             if Self.isActiveWaitQueueStatus(deliveryStatus) {
