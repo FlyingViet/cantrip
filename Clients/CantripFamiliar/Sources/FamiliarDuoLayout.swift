@@ -8,13 +8,8 @@ import UIKit
 // side-column hiding, and Space viewport model for Familiar:
 // - All Duo poses (folded, unfolded landscape, unfolded upright): right vertical bar / right app
 //   rail is disabled so the main screen expands to 100% full width.
-// - Navigation (Chat, Today, Spaces, Pinned Spaces) lives in the left drawer/sidebar (swipe right
-//   from left anywhere or tap the top-left menu/sidebar button), removing tabs from the top bar.
-// - Top chrome collapses into ONE single horizontal row inline with the time & battery indicator:
-//   left = menu/sidebar button (with suggestions badge) + time & battery (moved left, away from
-//   the top-right camera) + optional inline status; right = Voice / New Space / Settings capsule,
-//   automatically clamped clear of hardware camera occlusions.
-// - Regular iPhone keeps its native bottom 3-tab bar and per-screen headers; iPad keeps its sidebar.
+// - Navigation lives in the left drawer/sidebar. The shared header places time and battery
+//   inside the camera-safe band on Duo, leaving the conversation at full width.
 // - Book / Tabletop bent hinge exposes exact division crease rect to Space WebViews.
 
 // MARK: - Layout Metrics
@@ -26,7 +21,7 @@ struct FamiliarTopBarLayout: Equatable {
     let barRect: CGRect
     /// Extra vertical height to reserve below `safe.top` for the top bar (0 when inline inside `safe.top`).
     let contentTopPadding: CGFloat
-    /// Total height of the top chrome background from `y = 0` to the hairline divider above content.
+    /// Total height reserved for the header above content.
     let headerBackgroundHeight: CGFloat
     /// Left-aligned time + battery strip frame used when a Space is open.
     let spaceStatusRect: CGRect
@@ -38,7 +33,15 @@ enum FamiliarDuoLayoutMetrics {
     static let sidebarWidth: CGFloat = 248
     static let accessibilitySidebarWidth: CGFloat = 300
     static let minimumContentWidthBesideSidebar: CGFloat = 400
-    static let appRailWidth: CGFloat = 64
+    static let minimumSplitWidth: CGFloat = 640
+
+    static func splitWidths(width: CGFloat, fold: CGRect?) -> (left: CGFloat, gap: CGFloat, right: CGFloat) {
+        if let fold, fold.height > fold.width, fold.minX >= 280, width - fold.maxX >= 240 {
+            return (fold.minX, fold.width, width - fold.maxX)
+        }
+        let left = floor(width * 0.60)
+        return (left, 0, width - left)
+    }
     static let topBarHeight: CGFloat = 44
     static let statusStripHeight: CGFloat = 24
     static let statusOcclusionGap: CGFloat = 10
@@ -132,26 +135,6 @@ enum FamiliarDuoLayoutMetrics {
         isPad: Bool
     ) -> Bool {
         traits.isUnfoldedDuo || (isPad && horizontalSizeClass == .regular)
-    }
-
-    /// True on a folded iPhone Duo: navigation drawer slides in from the left edge.
-    static func usesDrawerNavigation(
-        traits: ChatDisplayTraits,
-        hingeStatus: FamiliarHingeStatus = .none,
-        isPad: Bool = false
-    ) -> Bool {
-        isDuoDevice(traits: traits, hingeStatus: hingeStatus, isPad: isPad) && !traits.isUnfoldedDuo
-    }
-
-    /// Bottom tab bar is shown only on regular compact iPhones (never on Duo or regular iPad).
-    static func showsBottomTabBar(
-        traits: ChatDisplayTraits,
-        hingeStatus: FamiliarHingeStatus = .none,
-        horizontalSizeClass: UserInterfaceSizeClass?,
-        isPad: Bool
-    ) -> Bool {
-        !isDuoDevice(traits: traits, hingeStatus: hingeStatus, isPad: isPad)
-            && !usesSidebarNavigation(traits: traits, horizontalSizeClass: horizontalSizeClass, isPad: isPad)
     }
 
     /// Resolves the unified single-row top bar and standalone Space status strip in screen coordinates,
@@ -344,13 +327,13 @@ struct FamiliarClockAndBattery: View {
         TimelineView(.everyMinute) { context in
             HStack(spacing: 6) {
                 Text(context.date, format: .dateTime.hour(.defaultDigits(amPM: .omitted)).minute())
-                    .foregroundStyle(.white.opacity(0.92))
+                    .foregroundStyle(.primary)
                 if let level = battery.level {
                     HStack(spacing: 3) {
                         Image(systemName: battery.symbol)
-                            .foregroundStyle(level < 0.2 && !battery.charging ? Color.red : Color.white.opacity(0.82))
+                            .foregroundStyle(level < 0.2 && !battery.charging ? Color.red : .primary)
                         Text(level, format: .percent.precision(.fractionLength(0)))
-                            .foregroundStyle(.white.opacity(0.82))
+                            .foregroundStyle(.primary)
                     }
                 }
             }
@@ -509,195 +492,6 @@ struct FamiliarDuoDisableVerticalBar: ViewModifier {
     }
 }
 
-/// Single-row horizontal top bar for iPhone Duo: menu/sidebar button + left-aligned time & battery
-/// (clear of the top-right camera) + Voice / New Space / Settings action capsule. Tabs are omitted
-/// because all Duo poses support swiping right from the left (or tapping the menu button).
-struct FamiliarTopBar: View {
-    @ObservedObject var store: FamiliarStore
-    @ObservedObject var remote: CantripRemoteModel
-    let isUnfolded: Bool
-    let isSidebarOpen: Bool
-    let showsInlineClockAndBattery: Bool
-    let barWidth: CGFloat
-    let onToggleNavigation: () -> Void
-
-    private var showsInlineStatus: Bool { barWidth >= 520 }
-
-    private var statusColor: Color {
-        if remote.selectedSession?.isStreaming == true {
-            return Color(red: 0.96, green: 0.76, blue: 0.42)
-        }
-        switch remote.connectionState {
-        case .connected: return .green
-        case .reconnecting: return .orange
-        case .disconnected: return .gray
-        }
-    }
-
-    private var statusSubtitle: String {
-        FamiliarChatPresentation.headerStatusSubtitle(
-            session: remote.selectedSession,
-            isConnected: remote.isConnected,
-            serverName: remote.servers.selected?.name,
-            connectionState: remote.connectionState,
-            routeLabel: remote.isUsingFallbackRemote ? remote.routeLabel : nil
-        )
-    }
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Button {
-                guard CantripSwipeTaps.allowsTap() else { return }
-                onToggleNavigation()
-            } label: {
-                Image(systemName: isUnfolded ? "sidebar.left" : "line.3.horizontal")
-                    .symbolVariant(isUnfolded && isSidebarOpen ? .fill : .none)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 34, height: 34)
-                    .background(Color.white.opacity(0.08), in: Circle())
-                    .overlay(alignment: .topTrailing) {
-                        if !isSidebarOpen {
-                            FamiliarRailBadge(count: store.suggestions.count)
-                        }
-                    }
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(
-                isUnfolded
-                    ? (isSidebarOpen ? "Hide Navigation" : "Show Navigation")
-                    : "Open Navigation"
-            )
-            .accessibilityIdentifier(isUnfolded ? "familiar.duo.sidebar" : "familiar.duo.menu")
-
-            if showsInlineClockAndBattery {
-                HStack(spacing: 7) {
-                    Circle()
-                        .fill(statusColor)
-                        .frame(width: 6, height: 6)
-                    FamiliarClockAndBattery()
-                }
-            }
-
-            if showsInlineStatus {
-                Text(statusSubtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .padding(.leading, 4)
-            }
-
-            Spacer(minLength: 6)
-
-            HStack(spacing: 2) {
-                if store.selectedTab == .home,
-                   let activeID = store.activeAgentID,
-                   let activeAgent = remote.agents.first(where: { $0.id == activeID }) {
-                    Button {
-                        guard CantripSwipeTaps.allowsTap() else { return }
-                        store.editingAgent = activeAgent
-                    } label: {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 32, height: 32)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Edit \(activeAgent.name) profile")
-                    .accessibilityIdentifier("familiar.duo.editAgent")
-                } else if store.selectedTab == .home, remote.supportsSpecialistAgents || !remote.agents.isEmpty {
-                    Button {
-                        guard CantripSwipeTaps.allowsTap() else { return }
-                        store.showingRuleLibrary = true
-                    } label: {
-                        Image(systemName: "book.closed")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 32, height: 32)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Shared Rule Library")
-                    .accessibilityIdentifier("familiar.duo.ruleLibrary")
-                }
-
-                Button {
-                    guard CantripSwipeTaps.allowsTap() else { return }
-                    store.showingVoiceMode = true
-                } label: {
-                    Image(systemName: "waveform")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(remote.isConfigured ? .white : .white.opacity(0.35))
-                        .frame(width: 32, height: 32)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .disabled(!remote.isConfigured)
-                .accessibilityLabel("Start live voice mode")
-                .accessibilityIdentifier("familiar.duo.voice")
-
-                Button {
-                    guard CantripSwipeTaps.allowsTap() else { return }
-                    store.showingNewSpaceSheet = true
-                } label: {
-                    Image(systemName: "wand.and.stars")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 32, height: 32)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Create a Space")
-                .accessibilityIdentifier("familiar.duo.newSpace")
-
-                Button {
-                    guard CantripSwipeTaps.allowsTap() else { return }
-                    store.showingSettings = true
-                } label: {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 32, height: 32)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Settings")
-                .accessibilityIdentifier("familiar.duo.settings")
-            }
-            .padding(.horizontal, 4)
-            .padding(.vertical, 2)
-            .background(Color.white.opacity(0.07), in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
-        }
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .padding(.leading, 12)
-        .padding(.trailing, 4)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Familiar navigation bar")
-        .accessibilityIdentifier("familiar.top.bar")
-    }
-}
-
-/// Small numeric badge anchored on the upper-right rim of a button (suggestions count).
-struct FamiliarRailBadge: View {
-    let count: Int
-
-    var body: some View {
-        if count > 0 {
-            Text(count > 9 ? "9+" : "\(count)")
-                .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(.black)
-                .padding(.horizontal, 4.5)
-                .padding(.vertical, 1.5)
-                .background(Color(red: 0.96, green: 0.76, blue: 0.42), in: Capsule())
-                .offset(x: 4, y: -3)
-        }
-    }
-}
-
 // MARK: - Unified Left Navigation Menu (Duo Sidebar, Duo Drawer, iPad Sidebar)
 
 enum FamiliarMenuPlacement {
@@ -725,7 +519,6 @@ struct FamiliarSidebarView: View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 6) {
-                    mainFeedButton
                     tabsSection
                     agentsSection
                     pinnedSpacesSection
@@ -742,107 +535,50 @@ struct FamiliarSidebarView: View {
         }
         .frame(width: placement == .drawer ? nil : sidebarWidth)
         .frame(maxWidth: placement == .drawer ? .infinity : nil, maxHeight: .infinity)
-        .background(Color(red: 0.07, green: 0.078, blue: 0.115), ignoresSafeAreaEdges: .all)
+        .background(Color(uiColor: .systemBackground), ignoresSafeAreaEdges: .all)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Navigation")
         .accessibilityIdentifier(placement == .drawer ? "familiar.drawer" : "familiar.sidebar")
     }
 
-    private var mainFeedButton: some View {
-        Button {
-            guard CantripSwipeTaps.allowsTap() else { return }
-            store.selectAgent(nil)
-            if placement == .drawer { onDismiss() }
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(Color(red: 0.96, green: 0.76, blue: 0.42))
-                    .frame(width: 34, height: 34)
-                    .background(Color(red: 0.96, green: 0.76, blue: 0.42).opacity(0.16), in: Circle())
-                VStack(alignment: .leading, spacing: 1.5) {
-                    Text("Main Feed")
-                        .font(.system(size: 15, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
-                    Text(remote.agents.isEmpty
-                         ? "Personal companion"
-                         : "Personal orchestrator · \(remote.agents.count) agent\(remote.agents.count == 1 ? "" : "s")")
-                        .font(.caption2)
-                        .foregroundStyle(CantripHomeTheme.sectionHeaderText)
-                        .lineLimit(1)
-                }
-                Spacer()
-                Circle()
-                    .fill(remote.isConnected ? Color.green : Color.orange)
-                    .frame(width: 7, height: 7)
-                    .accessibilityLabel(remote.isConnected ? "Connected" : "Reconnecting")
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(store.activeAgentID == nil && store.selectedTab == .home ? FamiliarAtmosphereTheme.pillActiveFill(.dark) : Color.white.opacity(0.03))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(store.activeAgentID == nil && store.selectedTab == .home ? FamiliarAtmosphereTheme.accentViolet.opacity(0.50) : CantripHomeTheme.cardBorder, lineWidth: 1)
-            )
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 10)
-        .padding(.top, 10)
-        .accessibilityIdentifier("familiar.menu.mainFeed")
-    }
-
     private var tabsSection: some View {
         VStack(spacing: 4) {
             ForEach(FamiliarTab.allCases) { tab in
+                let selected = store.selectedTab == tab && (tab != .home || store.activeAgentID == nil)
                 Button {
                     guard CantripSwipeTaps.allowsTap() else { return }
-                    store.selectedTab = tab
+                    if tab == .home, store.activeAgentID != nil { store.selectAgent(nil) }
+                    else { store.selectedTab = tab }
                     if placement == .drawer { onDismiss() }
                 } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: tab.symbol)
-                            .font(.system(size: 15, weight: .semibold))
-                            .frame(width: 22)
-                        Text(tab.title)
-                            .font(.system(size: 15, weight: .medium))
-                        Spacer()
-                        if tab == .home && !store.suggestions.isEmpty {
-                            Text("\(store.suggestions.count)")
-                                .font(.caption2.weight(.bold))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(FamiliarAtmosphereTheme.accentAmber, in: Capsule())
-                                .foregroundStyle(.black)
-                        } else if tab == .spaces && !store.spaces.isEmpty {
-                            Text("\(store.spaces.count)")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(CantripHomeTheme.timestampText)
+                    HStack {
+                        Label(tab.title, systemImage: tab.symbol)
+                        Spacer(minLength: 4)
+                        if tab == .today && !store.suggestions.isEmpty {
+                            Text(store.suggestions.count, format: .number)
+                                .foregroundStyle(.secondary)
+                        } else if tab == .team && remote.familiarTeamRooms.contains(where: { !$0.speakingAgentIDs.isEmpty }) {
+                            Image(systemName: "waveform").accessibilityLabel("Speaking")
                         }
                     }
-                    .foregroundStyle(store.selectedTab == tab ? Color.white : CantripHomeTheme.sectionHeaderText)
+                    .font(.body.weight(selected ? .semibold : .regular))
                     .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(store.selectedTab == tab ? Color.white.opacity(0.11) : Color.clear)
-                    )
-                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                    .background(selected ? Color.primary.opacity(0.07) : .clear, in: RoundedRectangle(cornerRadius: 14))
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
                 .accessibilityIdentifier("familiar.menu.\(tab.rawValue)")
             }
         }
-        .padding(.horizontal, 8)
+        .padding(10)
     }
 
     @ViewBuilder
     private var agentsSection: some View {
         if remote.supportsSpecialistAgents || !remote.agents.isEmpty {
-            Divider().overlay(Color.white.opacity(0.08)).padding(.vertical, 4)
+            Divider().padding(.vertical, 4)
             CantripAgentsSectionView(
                 agents: remote.agents,
                 agentSessions: remote.agentSessions,
@@ -868,6 +604,8 @@ struct FamiliarSidebarView: View {
                     store.showingAgentCreator = true
                 }
             )
+            .background(Color(red: 0.07, green: 0.078, blue: 0.115), in: RoundedRectangle(cornerRadius: 14))
+            .environment(\.colorScheme, .dark)
             .padding(.horizontal, 8)
         }
     }
@@ -875,10 +613,10 @@ struct FamiliarSidebarView: View {
     @ViewBuilder
     private var pinnedSpacesSection: some View {
         if !store.pinnedSpaces.isEmpty {
-            Divider().overlay(Color.white.opacity(0.08)).padding(.vertical, 8)
-            Text("PINNED SPACES")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(CantripHomeTheme.sectionHeaderText)
+            Divider().padding(.vertical, 8)
+            Text("Pinned Spaces")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.secondary)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 2)
 
@@ -896,7 +634,7 @@ struct FamiliarSidebarView: View {
                                 .frame(width: 20)
                             Text(space.name)
                                 .font(.subheadline)
-                                .foregroundStyle(.white.opacity(0.9))
+                                .foregroundStyle(.primary)
                                 .lineLimit(1)
                             Spacer()
                         }
@@ -915,7 +653,7 @@ struct FamiliarSidebarView: View {
 
     private var settingsFooter: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Divider().overlay(Color.white.opacity(0.08))
+            Divider()
             Button {
                 guard CantripSwipeTaps.allowsTap() else { return }
                 if placement == .drawer { onDismiss() }
@@ -923,7 +661,7 @@ struct FamiliarSidebarView: View {
             } label: {
                 Label("Settings", systemImage: "gearshape")
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(CantripHomeTheme.sectionHeaderText)
+                    .foregroundStyle(.primary)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .padding(.horizontal, 16)
                     .contentShape(Rectangle())

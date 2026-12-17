@@ -286,6 +286,7 @@ private final class CantripTranscriptCollectionLayout: UICollectionViewLayout {
     private(set) var contentWidth: CGFloat = 0
     private(set) var leadingX: CGFloat = 16
     private(set) var lastBoundsWidth: CGFloat = 0
+    var onBeforeWidthReflow: (() -> Void)?
 
     /// Coordinator hook deciding whether a self-sizing cell height delta requires synchronous
     /// `contentOffsetAdjustment` in the exact same CoreAnimation commit.
@@ -396,6 +397,7 @@ private final class CantripTranscriptCollectionLayout: UICollectionViewLayout {
     func recomputeMetrics(forBoundsWidth boundsWidth: CGFloat) {
         let safeBoundsWidth = boundsWidth.isFinite && boundsWidth > 0 ? boundsWidth : lastBoundsWidth
         let widthChanged = abs(safeBoundsWidth - lastBoundsWidth) > 0.5
+        if widthChanged && lastBoundsWidth > 1 { onBeforeWidthReflow?() }
         lastBoundsWidth = safeBoundsWidth
         if widthChanged {
             measuredIDsAtCurrentWidth.removeAll(keepingCapacity: true)
@@ -875,6 +877,13 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
             self.collectionView = collectionView
             self.layout = layout
 
+            // UIKit may prepare a cached width and adjust the offset before layoutSubviews.
+            // Capture the reading position while the old frames still exist.
+            layout.onBeforeWidthReflow = { [weak self] in
+                guard let self, let cv = self.collectionView, let layout = self.layout,
+                      !self.followsBottom, self.pendingWidthChangeAnchor == nil else { return }
+                self.pendingWidthChangeAnchor = self.captureVisibleAnchor(in: cv, layout: layout, preferredID: nil)
+            }
             collectionView.onBeforeLayoutSubviews = { [weak self] in
                 self?.prepareInitialBottomOffsetBeforeLayout()
             }
@@ -904,20 +913,9 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
             #endif
         }
 
-        /// Runs BEFORE `super.layoutSubviews()` so:
-        /// 1. Cold open positions `bounds.origin.y` at the bottom before UIKit dequeues any cells
-        ///    (never instantiating off-screen top rows `msg-0..N`).
-        /// 2. Width transitions capture the visible scrolled-up anchor from the PRE-reflow frames
-        ///    before `layout.prepare()` recomputes heights at the new width.
+        /// Position cold opens at the bottom before UIKit dequeues any off-screen top rows.
         private func prepareInitialBottomOffsetBeforeLayout() {
             guard let cv = collectionView, let layout, cv.bounds.width > 1, cv.bounds.height > 1 else { return }
-
-            if lastKnownViewportWidth > 1,
-               abs(cv.bounds.width - lastKnownViewportWidth) > 0.5,
-               !followsBottom,
-               pendingWidthChangeAnchor == nil {
-                pendingWidthChangeAnchor = captureVisibleAnchor(in: cv, layout: layout, preferredID: nil)
-            }
 
             guard !hasCompletedInitialBottomAnchor,
                   !rows.isEmpty,
@@ -1376,7 +1374,9 @@ private struct CantripTranscriptCollectionRepresentable: UIViewRepresentable {
                     || (visibleAnchor != nil && newAnchorIndex != nil && newAnchorIndex! > visibleAnchor!.oldIndex
                         && oldRows.count < newRows.count)
 
-                let isPureTailAppend = !isPrepend
+                // Before first layout UIKit may read the *new* count as the pre-insert count.
+                // Use the normal reload path until there's a measured transcript to append to.
+                let isPureTailAppend = !isPrepend && !oldRows.isEmpty && !cv.bounds.isEmpty
                     && newRows.count > oldRows.count
                     && Array(newIDs.prefix(oldIDs.count)) == oldIDs
 

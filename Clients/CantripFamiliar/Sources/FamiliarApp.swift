@@ -37,7 +37,7 @@ struct FamiliarApp: App {
         }
     }
 
-    @AppStorage("familiar.appearance") private var appearanceMode = "dark"
+    @AppStorage("familiar.appearance") private var appearanceMode = "system"
 
     private var preferredScheme: ColorScheme? {
         switch appearanceMode {

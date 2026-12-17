@@ -4,6 +4,7 @@ import SwiftUI
 
 enum FamiliarTab: String, CaseIterable, Identifiable {
     case home
+    case today
     case team
     case spaces
     case connect
@@ -12,7 +13,8 @@ enum FamiliarTab: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .home: return "Home"
+        case .home: return "Familiar"
+        case .today: return "Today"
         case .team: return "Team"
         case .spaces: return "Spaces"
         case .connect: return "Connect"
@@ -21,19 +23,11 @@ enum FamiliarTab: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
-        case .home: return "sparkles"
+        case .home: return "bubble.left"
+        case .today: return "sun.max"
         case .team: return "person.2.wave.2"
         case .spaces: return "square.grid.2x2"
-        case .connect: return "circle.hexagongrid"
-        }
-    }
-
-    var atmosphereTab: FamiliarAtmosphereTab {
-        switch self {
-        case .home: return .home
-        case .team: return .team
-        case .spaces: return .spaces
-        case .connect: return .connect
+        case .connect: return "link"
         }
     }
 }
@@ -62,7 +56,6 @@ final class FamiliarStore: ObservableObject {
     @Published var showingVoiceMode: Bool = false
     @Published var showingAgentCreator: Bool = false
     @Published var showingRuleLibrary: Bool = false
-    @Published var showingPulseSheet: Bool = false
     @Published var editingAgent: CantripSpecialistAgent?
     @Published var mascotPickerAgent: CantripSpecialistAgent?
     /// Active Specialist Agent ID in Familiar Home; nil = Familiar Main Feed.
@@ -89,11 +82,6 @@ final class FamiliarStore: ObservableObject {
 
     var pinnedSpaces: [CantripSpaceSummary] {
         spaces.filter(\.pinned)
-    }
-
-    var activeAmbientDomain: FamiliarAmbientDomain {
-        let activeName = activeAgentID.flatMap { id in remote?.agents.first(where: { $0.id == id })?.name }
-        return FamiliarAmbientDomain.resolve(tab: selectedTab.atmosphereTab, agentName: activeName)
     }
 
     func selectAgent(_ id: String?) {
@@ -420,7 +408,7 @@ final class FamiliarStore: ObservableObject {
             suggestionsRevision = nil
             switch result.result {
             case "sent":
-                showingPulseSheet = false
+                activeAgentID = nil
                 selectedTab = .home
                 requestChatScrollToLatest()
                 showToast(result.message ?? "Started in Familiar")
@@ -429,7 +417,6 @@ final class FamiliarStore: ObservableObject {
                     await remote.refreshNow()
                 }
             case "openSpace":
-                showingPulseSheet = false
                 if let spaceID = result.spaceID { openSpace(id: spaceID) }
             case "started":
                 showToast(result.message ?? "Running in background")
@@ -505,25 +492,24 @@ final class FamiliarStore: ObservableObject {
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         activeSpaceID = nil
-        showingPulseSheet = false
         selectedTab = .home
         requestChatScrollToLatest()
         pendingChatPrompt = trimmed
     }
 
-    /// Routes a tapped Familiar push notification to Live Pulse (for Scout suggestions) or Home
+    /// Routes a tapped Familiar push notification to Today (for Scout suggestions) or Home
     /// (for finished replies and Bitwarden/policy approvals), dismissing overlays first.
     func handleNotificationTarget(_ target: CantripNotificationTarget) async {
         showingSettings = false
         showingNewSpaceSheet = false
         showingVoiceMode = false
         closeSpace()
-        selectedTab = .home
         if target.kind == "proactiveSuggestion" {
-            showingPulseSheet = true
+            selectedTab = .today
             await refreshAll(silent: false)
         } else {
-            showingPulseSheet = false
+            activeAgentID = nil
+            selectedTab = .home
             requestChatScrollToLatest()
             remote?.setVisibleTab(CantripFamiliarIdentity.sessionID)
         }

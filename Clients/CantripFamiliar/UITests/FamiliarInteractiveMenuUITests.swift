@@ -20,7 +20,7 @@ final class FamiliarInteractiveMenuUITests: XCTestCase {
         app.launchArguments = [
             "-CantripUITestRemoteURL", url,
             "-CantripUITestRemoteToken", token,
-            "-FamiliarUITestTab", "chat",
+            "-FamiliarUITestTab", "home",
         ]
         app.launch()
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
@@ -29,6 +29,46 @@ final class FamiliarInteractiveMenuUITests: XCTestCase {
             guard deny.waitForExistence(timeout: 2) else { break }
             deny.tap()
         }
+    }
+
+    func testConversationActionsAndDraftSurviveNavigation() {
+        let composer = app.textFields["familiar.chat.composer"].firstMatch
+        XCTAssertTrue(composer.waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["familiar.chat.voice"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["familiar.floatingDock"].exists)
+        let menu = app.buttons["familiar.menu"].firstMatch
+        let sidebar = app.buttons["familiar.duo.sidebar"].firstMatch
+        let navigation = sidebar.exists ? sidebar : menu
+        composer.tap()
+        composer.typeText("What can I make for dinner?")
+        let send = app.buttons["familiar.chat.send"].firstMatch
+        XCTAssertTrue(send.waitForExistence(timeout: 5))
+        XCTAssertTrue(send.isHittable)
+        XCTAssertFalse(app.buttons["familiar.chat.voice"].exists)
+        if app.keyboards.firstMatch.exists {
+            XCTAssertLessThanOrEqual(send.frame.maxY, app.keyboards.firstMatch.frame.minY)
+        }
+        for (section, target) in [("today", "today.scout"), ("team", "familiar.team.roomsButton"),
+                                  ("spaces", "spaces.new"), ("connect", "familiar.connect.add")] {
+            let item = app.buttons["familiar.menu.\(section)"].firstMatch
+            if !item.exists || !item.isHittable { navigation.tap() }
+            XCTAssertTrue(item.waitForExistence(timeout: 5))
+            item.tap()
+            let destination = section == "team"
+                ? app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", target, "Create Team Room")).firstMatch
+                : app.buttons[target].firstMatch
+            XCTAssertTrue(destination.waitForExistence(timeout: 5), "Open \(section)")
+            XCTAssertFalse(composer.exists && composer.isHittable)
+            let back = app.buttons["familiar.back"].firstMatch
+            if back.exists { back.tap() }
+            else { app.buttons["familiar.menu.home"].firstMatch.tap() }
+            XCTAssertTrue(composer.waitForExistence(timeout: 5))
+            XCTAssertEqual(composer.value as? String, "What can I make for dinner?")
+            XCTAssertTrue(send.isHittable)
+        }
+        app.buttons["familiar.more"].tap()
+        app.buttons["Settings"].firstMatch.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["familiar.settings.mascot"].firstMatch.waitForExistence(timeout: 5))
     }
 
     private func drag(fromX x1: CGFloat, toX x2: CGFloat, yFraction: CGFloat = 0.52, velocity: XCUIGestureVelocity = 420, hold: TimeInterval = 0) {

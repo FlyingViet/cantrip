@@ -8,6 +8,7 @@ struct FamiliarSettingsView: View {
     @ObservedObject var store: FamiliarStore
 
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("familiar.appearance") private var appearanceMode = "system"
     @State private var draftConfig: CantripSuggestionConfig = .init()
     @State private var newGoalText = ""
     @State private var loadedConfig = false
@@ -29,16 +30,12 @@ struct FamiliarSettingsView: View {
                     }
                 }
 
-                Section("Atmosphere Appearance") {
-                    Picker("Theme", selection: Binding(
-                        get: { UserDefaults.standard.string(forKey: "familiar.appearance") ?? "dark" },
-                        set: { UserDefaults.standard.set($0, forKey: "familiar.appearance") }
-                    )) {
-                        Text("Atmosphere Dark").tag("dark")
-                        Text("Atmosphere Light").tag("light")
-                        Text("Match System").tag("system")
+                Section("Appearance") {
+                    Picker("Theme", selection: $appearanceMode) {
+                        Text("System").tag("system")
+                        Text("Light").tag("light")
+                        Text("Dark").tag("dark")
                     }
-                    .pickerStyle(.segmented)
                 }
 
                 Section("Companion") {
@@ -204,7 +201,6 @@ struct FamiliarSettingsView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
         .presentationSizing(.page)
         .familiarDismissKeyboardOnTap()
     }

@@ -107,7 +107,7 @@ final class FamiliarTests: XCTestCase {
     @MainActor
     func testFamiliarStoreSpacePromptAndToastLifecycle() {
         let store = FamiliarStore()
-        XCTAssertEqual(FamiliarTab.allCases, [.home, .team, .spaces, .connect])
+        XCTAssertEqual(FamiliarTab.allCases, [.home, .today, .team, .spaces, .connect])
         XCTAssertEqual(store.selectedTab, .home)
 
         store.requestNewSpace(description: "a daily water tracker")
@@ -233,9 +233,9 @@ final class FamiliarTests: XCTestCase {
         XCTAssertFalse(FamiliarDuoLayoutMetrics.isDuoDevice(traits: regularPhone, hingeStatus: .none, isPad: false))
         XCTAssertFalse(FamiliarDuoLayoutMetrics.usesTopHorizontalBar(traits: regularPhone, hingeStatus: .none, isPad: false))
         XCTAssertFalse(FamiliarDuoLayoutMetrics.hidesSystemSideColumn(traits: regularPhone, hingeStatus: .none, isPad: false))
-        XCTAssertTrue(FamiliarDuoLayoutMetrics.showsBottomTabBar(traits: regularPhone, hingeStatus: .none, horizontalSizeClass: .compact, isPad: false))
-        XCTAssertFalse(FamiliarDuoLayoutMetrics.usesDrawerNavigation(traits: regularPhone, hingeStatus: .none, isPad: false))
         XCTAssertFalse(FamiliarDuoLayoutMetrics.usesSidebarNavigation(traits: regularPhone, horizontalSizeClass: .compact, isPad: false))
+        XCTAssertFalse(FamiliarDuoLayoutMetrics.usesSidebarNavigation(traits: regularPhone, horizontalSizeClass: .compact, isPad: true))
+        XCTAssertTrue(FamiliarDuoLayoutMetrics.usesSidebarNavigation(traits: regularPhone, horizontalSizeClass: .regular, isPad: true))
 
         // Folded Duo: vertical bar disabled (so hasVerticalBar may read false once disabled),
         // horizontal top bar active, 84 pt right column hidden for full 466 pt width.
@@ -243,15 +243,12 @@ final class FamiliarTests: XCTestCase {
         XCTAssertTrue(FamiliarDuoLayoutMetrics.isDuoDevice(traits: foldedDuo, hingeStatus: .closed, isPad: false))
         XCTAssertTrue(FamiliarDuoLayoutMetrics.usesTopHorizontalBar(traits: foldedDuo, hingeStatus: .closed, isPad: false))
         XCTAssertTrue(FamiliarDuoLayoutMetrics.hidesSystemSideColumn(traits: foldedDuo, hingeStatus: .closed, isPad: false))
-        XCTAssertFalse(FamiliarDuoLayoutMetrics.showsBottomTabBar(traits: foldedDuo, hingeStatus: .closed, horizontalSizeClass: .compact, isPad: false))
-        XCTAssertTrue(FamiliarDuoLayoutMetrics.usesDrawerNavigation(traits: foldedDuo, hingeStatus: .closed, isPad: false))
         XCTAssertFalse(FamiliarDuoLayoutMetrics.usesSidebarNavigation(traits: foldedDuo, horizontalSizeClass: .compact, isPad: false))
 
         // Unfolded Duo landscape: horizontal top bar active, 84 pt right column hidden for full 951 pt width.
         let unfoldedLandscape = ChatDisplayTraits(hasVerticalBar: false, isLandscape: true, isFolded: false, allowsSidebarLayout: true, isHingeOpen: true)
         XCTAssertTrue(FamiliarDuoLayoutMetrics.usesTopHorizontalBar(traits: unfoldedLandscape, hingeStatus: .open, isPad: false))
         XCTAssertTrue(FamiliarDuoLayoutMetrics.hidesSystemSideColumn(traits: unfoldedLandscape, hingeStatus: .open, isPad: false))
-        XCTAssertFalse(FamiliarDuoLayoutMetrics.showsBottomTabBar(traits: unfoldedLandscape, hingeStatus: .open, horizontalSizeClass: .regular, isPad: false))
         XCTAssertTrue(FamiliarDuoLayoutMetrics.usesSidebarNavigation(traits: unfoldedLandscape, horizontalSizeClass: .regular, isPad: false))
         XCTAssertFalse(FamiliarDuoLayoutMetrics.overlaysSidebar(containerWidth: 951))
 
@@ -263,6 +260,14 @@ final class FamiliarTests: XCTestCase {
         XCTAssertTrue(FamiliarDuoLayoutMetrics.usesSidebarNavigation(traits: unfoldedUpright, horizontalSizeClass: .compact, isPad: false))
         XCTAssertFalse(FamiliarDuoLayoutMetrics.overlaysSidebar(containerWidth: 669))
         XCTAssertTrue(FamiliarDuoLayoutMetrics.overlaysSidebar(containerWidth: 605))
+        let upright = FamiliarDuoLayoutMetrics.splitWidths(width: 669, fold: nil)
+        XCTAssertEqual(upright.left, 401)
+        XCTAssertEqual(upright.right, 268)
+        let crease = CGRect(x: 465, y: 0, width: 20, height: 620)
+        let book = FamiliarDuoLayoutMetrics.splitWidths(width: 951, fold: crease)
+        XCTAssertEqual(book.left, crease.minX)
+        XCTAssertEqual(951 - book.right, crease.maxX)
+        XCTAssertEqual(book.left + book.gap + book.right, 951)
 
         // Cold-launching a remembered Duo upright before onHingeChange fires keeps horizontal top bar active.
         let coldUpright = FamiliarDuoLayoutMetrics.effectiveTraits(
@@ -274,7 +279,6 @@ final class FamiliarTests: XCTestCase {
         XCTAssertTrue(coldUpright.isUnfoldedDuo)
         XCTAssertTrue(FamiliarDuoLayoutMetrics.usesTopHorizontalBar(traits: coldUpright, hingeStatus: .unknown, isPad: false))
         XCTAssertTrue(FamiliarDuoLayoutMetrics.hidesSystemSideColumn(traits: coldUpright, hingeStatus: .unknown, isPad: false))
-        XCTAssertFalse(FamiliarDuoLayoutMetrics.showsBottomTabBar(traits: coldUpright, hingeStatus: .unknown, horizontalSizeClass: .compact, isPad: false))
 
         // Unified inline top bar geometry:
         // 1. Folded portrait places the single row inline inside safe.top (0 extra vertical chrome)
@@ -1261,7 +1265,8 @@ final class FamiliarTests: XCTestCase {
         XCTAssertEqual(model.pendingInputRequests.first?.kind, "approval")
         XCTAssertEqual(model.pendingInputRequests.first?.source, "bitwarden")
 
-        // 5. Tapping a proactive Scout suggestion opens Home + Live Pulse drawer.
+        // 5. A proactive push opens Today even if another conversation was selected.
+        store.activeAgentID = "trip-planner"
         let suggestionTarget = try XCTUnwrap(CantripNotificationTarget(userInfo: [
             "cantrip": ["eventID": UUID().uuidString, "sessionID": UUID().uuidString,
                         "serverID": mac.id.uuidString, "fingerprint": fp,
@@ -1271,8 +1276,8 @@ final class FamiliarTests: XCTestCase {
         let openedSuggestion = await model.openFamiliarNotification(suggestionTarget)
         XCTAssertTrue(openedSuggestion)
         await store.handleNotificationTarget(suggestionTarget)
-        XCTAssertEqual(store.selectedTab, .home)
-        XCTAssertTrue(store.showingPulseSheet)
+        XCTAssertEqual(store.selectedTab, .today)
+        XCTAssertEqual(store.activeAgentID, "trip-planner")
 
         // 6. Unregistering sends Familiar's topic cleanly.
         try await model.setCompletionNotifications(enabled: false)
@@ -1839,7 +1844,7 @@ final class FamiliarTests: XCTestCase {
                 ? "Can you check how everything is running today (\(i + 1))?"
                 : "Everything looks healthy across your services and scheduled tasks. Ready for the next step."
             return """
-            {"id":"msg-\(i)","role":"\(role)","text":"\(text)"}
+            {"id":"msg-\(i)","role":"\(role)","text":"\(text)","thinking":"","activities":[]}
             """
         }.joined(separator: ",")
         let familiarSession = try JSONDecoder().decode(CantripRemoteSession.self, from: Data("""
@@ -1854,12 +1859,13 @@ final class FamiliarTests: XCTestCase {
           "queuePaused": false,
           "isFamiliar": true,
           "supportsMessageReplies": true,
-          "transcript": [\(transcriptJSON)]
+          "messages": [\(transcriptJSON)]
         }
         """.utf8))
         remote.sessions = [familiarSession]
         remote.selectedSessionID = familiarSession.id
         remote.selectedSession = familiarSession
+        XCTAssertEqual(familiarSession.transcript.count, 8)
 
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -1876,7 +1882,7 @@ final class FamiliarTests: XCTestCase {
                 isUnfolded: true,
                 isSidebarOpen: true,
                 showsInlineClockAndBattery: true,
-                barWidth: 951,
+                canSplit: true,
                 onToggleNavigation: {}
             )
             .frame(height: 52)
@@ -1960,12 +1966,13 @@ final class FamiliarTests: XCTestCase {
                 "Tall sidebar content (8 agents + 6 pinned spaces) should scroll inside the sidebar at \(size)"
             )
 
-            // Find the chat composer text input on the right half of the split (x >= sidebarWidth).
+            // Markdown cells are also UITextViews and can be partially scrolled off screen.
             let composerInputs = views.filter { view in
-                guard view is UITextView || view is UITextField else { return false }
+                guard (view as? UITextView)?.isEditable == true || view is UITextField else { return false }
                 let rect = view.convert(view.bounds, to: window)
                 return rect.minX >= FamiliarDuoLayoutMetrics.sidebarWidth - 10 && rect.width > 120
             }
+            XCTAssertEqual(composerInputs.count, 1)
             let composer = try XCTUnwrap(composerInputs.first, "Expected visible chat composer input at \(size)")
             let composerRect = composer.convert(composer.bounds, to: window)
             XCTAssertGreaterThanOrEqual(composerRect.minY, 50, "Composer must stay below top bar at \(size)")

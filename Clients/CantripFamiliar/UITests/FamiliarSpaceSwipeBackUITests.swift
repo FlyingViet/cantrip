@@ -118,7 +118,7 @@ final class FamiliarSpaceSwipeBackUITests: XCTestCase {
 
     func testLeadingEdgeSwipeBackFromSpacesTabReturnsToSpaces() {
         launch(tab: "spaces")
-        let spaceTile = app.buttons["space.tile.trip"].firstMatch
+        let spaceTile = app.buttons["familiar.space.tile.trip"].firstMatch
         XCTAssertTrue(spaceTile.waitForExistence(timeout: 20), "Space tile must appear in Spaces tab")
         spaceTile.tap()
 

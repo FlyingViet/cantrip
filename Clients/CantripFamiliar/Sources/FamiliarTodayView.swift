@@ -1,12 +1,11 @@
 import SwiftUI
 
-/// Familiar's consumer-first Home screen: greeting + Scout status, "For You" proactive suggestions,
+/// Familiar's Today screen: Scout status, "For You" proactive suggestions,
 /// pinned interactive Spaces, pinned native Views, and quick Space creation.
 struct FamiliarTodayView: View {
     @ObservedObject var store: FamiliarStore
     @ObservedObject var remote: CantripRemoteModel
     @Environment(\.chatDisplayTraits) private var displayTraits
-    @Environment(\.familiarUsesTopBar) private var usesTopBar
 
     @State private var quickSpaceText = ""
     @State private var openedNativeView: CantripHomeViewSummary?
@@ -21,7 +20,6 @@ struct FamiliarTodayView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                headerSection
                 suggestionsSection
                 CantripDecisionQueueSectionView(
                     remote: remote,
@@ -56,7 +54,7 @@ struct FamiliarTodayView: View {
                 try? await Task.sleep(for: .seconds(5))
             }
         }
-        .background(Color(red: 0.05, green: 0.055, blue: 0.08).ignoresSafeArea())
+        .background(Color(uiColor: .systemBackground))
         .sheet(item: $openedNativeView) { summary in
             NavigationStack {
                 CantripHomeViewScreen(remote: remote, summary: summary) {
@@ -75,104 +73,6 @@ struct FamiliarTodayView: View {
     }
 
     // MARK: - Header
-
-    private var headerSection: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Button {
-                store.showingVoiceMode = true
-            } label: {
-                CantripMascotView(
-                    mood: remote.isConnected ? .idle : .sleeping,
-                    size: 46
-                )
-            }
-            .buttonStyle(.plain)
-            .disabled(!remote.isConfigured)
-            .accessibilityLabel("Talk to \(remote.hostMascot.profile.name)")
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(greeting)
-                    .font(.system(size: 26, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(connectionDotColor)
-                        .frame(width: 8, height: 8)
-                    Text("\(remote.hostMascot.profile.name) · \(statusSubtitle)")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-
-            Spacer()
-
-            HStack(spacing: 8) {
-                if !usesTopBar {
-                    Button {
-                        store.showingVoiceMode = true
-                    } label: {
-                        Image(systemName: "waveform")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 38, height: 38)
-                            .background(Color.white.opacity(0.09), in: Circle())
-                    }
-                    .disabled(!remote.isConfigured)
-                    .accessibilityLabel("Start voice conversation")
-                    .accessibilityIdentifier("today.voice")
-                }
-
-                Button {
-                    Task { await store.runScoutNow() }
-                } label: {
-                    Group {
-                        if store.scoutRunning {
-                            ProgressView().controlSize(.small).tint(.white)
-                        } else {
-                            Image(systemName: "sparkle.magnifyingglass")
-                                .font(.system(size: 15, weight: .semibold))
-                        }
-                    }
-                    .foregroundStyle(.white)
-                    .frame(width: 38, height: 38)
-                    .background(Color.white.opacity(0.09), in: Circle())
-                }
-                .disabled(store.scoutRunning || !remote.isConnected)
-                .accessibilityLabel("Scan for proactive suggestions")
-                .accessibilityIdentifier("today.scout")
-
-                if !usesTopBar {
-                    Button {
-                        store.showingSettings = true
-                    } label: {
-                        Image(systemName: "gearshape")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 38, height: 38)
-                            .background(Color.white.opacity(0.09), in: Circle())
-                    }
-                    .accessibilityLabel("Settings")
-                    .accessibilityIdentifier("today.settings")
-                }
-            }
-        }
-    }
-
-    private var greeting: String {
-        let hour = Calendar.current.component(.hour, from: Date())
-        if hour < 12 { return "Good morning" }
-        if hour < 17 { return "Good afternoon" }
-        return "Good evening"
-    }
-
-    private var connectionDotColor: Color {
-        switch remote.connectionState {
-        case .connected: return .green
-        case .reconnecting: return .orange
-        case .disconnected: return .gray
-        }
-    }
 
     private var statusSubtitle: String {
         if store.scoutRunning { return "Familiar is scanning for suggestions…" }
@@ -195,22 +95,36 @@ struct FamiliarTodayView: View {
     private var suggestionsSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Label("For You", systemImage: "sparkles")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.88))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("For you").font(.headline)
+                    Text(statusSubtitle).font(.caption).foregroundStyle(.secondary)
+                }
                 Spacer()
                 if store.snoozedCount > 0 {
                     Text("\(store.snoozedCount) snoozed")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                Button {
+                    Task { await store.runScoutNow() }
+                } label: {
+                    Group {
+                        if store.scoutRunning { ProgressView().controlSize(.small) }
+                        else { Image(systemName: "sparkle.magnifyingglass") }
+                    }
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+                }
+                .disabled(store.scoutRunning || !remote.isConnected)
+                .accessibilityLabel("Scan for suggestions")
+                .accessibilityIdentifier("today.scout")
             }
 
             if store.suggestions.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("All clear right now.")
                         .font(.headline)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.primary)
                     Text(store.suggestionConfig.enabled
                          ? "Familiar watches your trackers, schedule, and goals quietly and only surfaces items worth your time."
                          : "Turn on Proactive Scout in Settings or tap the scan button above to let Familiar check for helpful follow-ups and Space ideas.")
@@ -233,7 +147,7 @@ struct FamiliarTodayView: View {
                                 store.showingSettings = true
                             }
                             .buttonStyle(.bordered)
-                            .tint(.white.opacity(0.85))
+                            .tint(.primary.opacity(0.85))
                         }
                     }
                 }
@@ -241,10 +155,10 @@ struct FamiliarTodayView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(Color.white.opacity(0.055))
+                        .fill(Color.primary.opacity(0.055))
                         .overlay(
                             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.09), lineWidth: 1)
+                                .strokeBorder(Color.primary.opacity(0.09), lineWidth: 1)
                         )
                 )
                 .accessibilityIdentifier("today.suggestions.empty")
@@ -273,7 +187,7 @@ struct FamiliarTodayView: View {
             HStack {
                 Label("Spaces", systemImage: "square.grid.2x2")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.88))
+                    .foregroundStyle(.primary.opacity(0.88))
                 Spacer()
                 Button {
                     store.selectedTab = .spaces
@@ -281,7 +195,7 @@ struct FamiliarTodayView: View {
                     Text(store.spaces.isEmpty ? "New" : "See all (\(store.spaces.count))")
                         .font(.subheadline.weight(.medium))
                 }
-                .foregroundStyle(Color(red: 0.96, green: 0.76, blue: 0.42))
+                .foregroundStyle(.primary)
             }
 
             let shown = store.pinnedSpaces.isEmpty ? Array(store.spaces.prefix(4)) : Array(store.pinnedSpaces.prefix(6))
@@ -289,7 +203,7 @@ struct FamiliarTodayView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("No Spaces yet")
                         .font(.headline)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.primary)
                     Text("Ask Familiar to build any mini-app—a trip planner, habit tracker, calculator, or board—and it launches right here without updating this app.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -300,16 +214,16 @@ struct FamiliarTodayView: View {
                             .font(.subheadline.weight(.semibold))
                     }
                     .buttonStyle(.bordered)
-                    .tint(.white)
+                    .tint(.primary)
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(Color.white.opacity(0.055))
+                        .fill(Color.primary.opacity(0.055))
                         .overlay(
                             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.09), lineWidth: 1)
+                                .strokeBorder(Color.primary.opacity(0.09), lineWidth: 1)
                         )
                 )
             } else {
@@ -339,7 +253,7 @@ struct FamiliarTodayView: View {
         VStack(alignment: .leading, spacing: 10) {
             Label("Live Dashboards", systemImage: "rectangle.3.group")
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.88))
+                .foregroundStyle(.primary.opacity(0.88))
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 12) {
@@ -394,15 +308,15 @@ struct FamiliarTodayView: View {
         VStack(alignment: .leading, spacing: 10) {
             Label("Build a Space", systemImage: "wand.and.stars")
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.88))
+                .foregroundStyle(.primary.opacity(0.88))
 
             HStack(spacing: 8) {
                 TextField("Describe an interactive view or mini-app…", text: $quickSpaceText)
                     .textFieldStyle(.plain)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 11)
-                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .foregroundStyle(.white)
+                    .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .foregroundStyle(.primary)
                     .submitLabel(.go)
                     .onSubmit { submitQuickSpace() }
 
@@ -428,10 +342,10 @@ struct FamiliarTodayView: View {
                         } label: {
                             Label(idea.title, systemImage: idea.icon)
                                 .font(.caption.weight(.medium))
-                                .foregroundStyle(.white.opacity(0.9))
+                                .foregroundStyle(.primary.opacity(0.9))
                                 .padding(.horizontal, 11)
                                 .padding(.vertical, 7)
-                                .background(Color.white.opacity(0.07), in: Capsule())
+                                .background(Color.primary.opacity(0.07), in: Capsule())
                         }
                         .buttonStyle(.plain)
                     }
@@ -487,19 +401,19 @@ enum FamiliarLinkedText {
 // MARK: - Suggestion Card
 
 private struct FamiliarSuggestionCard: View {
+    @Environment(\.colorScheme) private var colorScheme
     let suggestion: CantripSuggestion
     let onAccept: () -> Void
     let onSnooze: (Double) -> Void
     let onDismiss: (Bool) -> Void
 
     private var accentColor: Color {
-        if suggestion.isHighUrgency { return Color(red: 1.0, green: 0.62, blue: 0.28) }
+        if suggestion.isHighUrgency { return FamiliarAtmosphereTheme.amber(colorScheme) }
         switch suggestion.category {
-        case "finance": return .green
-        case "travel": return .cyan
-        case "schedule": return .orange
-        case "space": return Color(red: 0.72, green: 0.56, blue: 1.0)
-        default: return Color(red: 0.42, green: 0.70, blue: 1.0)
+        case "finance": return FamiliarAtmosphereTheme.emerald(colorScheme)
+        case "schedule": return FamiliarAtmosphereTheme.amber(colorScheme)
+        case "space": return FamiliarAtmosphereTheme.violet(colorScheme)
+        default: return FamiliarAtmosphereTheme.sky(colorScheme)
         }
     }
 
@@ -521,7 +435,7 @@ private struct FamiliarSuggestionCard: View {
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 2)
                                     .background(Color.orange.opacity(0.24), in: Capsule())
-                                    .foregroundStyle(.orange)
+                                    .foregroundStyle(.primary)
                             }
                             if suggestion.isPrivate {
                                 Label("Private", systemImage: "lock.fill")
@@ -532,11 +446,11 @@ private struct FamiliarSuggestionCard: View {
                     }
                     Text(suggestion.title)
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.primary)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(FamiliarLinkedText.attributed(suggestion.summary))
                         .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.82))
+                        .foregroundStyle(.primary.opacity(0.82))
                         .tint(accentColor)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -569,7 +483,8 @@ private struct FamiliarSuggestionCard: View {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.secondary)
-                        .frame(width: 32, height: 32)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel("Suggestion options")
             }
@@ -590,7 +505,7 @@ private struct FamiliarSuggestionCard: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(accentColor)
-                .foregroundStyle(.black)
+                .foregroundStyle(Color(uiColor: .systemBackground))
 
                 Button {
                     onDismiss(false)
@@ -601,17 +516,17 @@ private struct FamiliarSuggestionCard: View {
                         .padding(.vertical, 9)
                 }
                 .buttonStyle(.bordered)
-                .tint(.white.opacity(0.85))
+                .tint(.primary.opacity(0.85))
             }
         }
         .padding(15)
         .background(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Color.white.opacity(0.06))
+                .fill(Color.primary.opacity(0.06))
                 .overlay(
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
                         .strokeBorder(
-                            suggestion.isHighUrgency ? accentColor.opacity(0.45) : Color.white.opacity(0.10),
+                            suggestion.isHighUrgency ? accentColor.opacity(0.45) : Color.primary.opacity(0.10),
                             lineWidth: 1
                         )
                 )
@@ -665,7 +580,7 @@ struct FamiliarSpaceTile: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(space.name)
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.primary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                     if let subtitle = space.subtitle, !subtitle.isEmpty {
@@ -687,14 +602,14 @@ struct FamiliarSpaceTile: View {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .fill(
                         LinearGradient(
-                            colors: [tint.opacity(0.14), Color.white.opacity(0.05)],
+                            colors: [tint.opacity(0.14), Color.primary.opacity(0.05)],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
+                            .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
                     )
             )
         }

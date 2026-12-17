@@ -210,6 +210,30 @@ final class CantripCollectionTranscriptTests: XCTestCase {
         }
     }
 
+    func testColdTranscriptReceivesHistoryAndFirstReplyBeforeLayout() async throws {
+        let model = CollectionHarnessModel()
+        model.viewportWidth = 0
+        model.viewportHeight = 0
+        let (window, controller) = try host(model)
+        defer { window.isHidden = true }
+
+        let collection = try XCTUnwrap(findCollectionView(in: controller.view))
+        XCTAssertTrue(collection.bounds.isEmpty)
+        // As at initial mount, UIKit has not yet read the data source after reloadData().
+        collection.reloadData()
+        model.items = [.init(id: "history", height: 24, estimate: 24, isChrome: true, label: "Earlier")]
+        controller.view.layoutIfNeeded()
+        XCTAssertEqual(collection.numberOfItems(inSection: 0), 1)
+        model.items.append(.init(id: "first", height: 80, estimate: 60, label: "First reply"))
+        controller.view.layoutIfNeeded()
+        model.viewportWidth = 393
+        model.viewportHeight = 500
+        let visible = try await settle(controller)
+        XCTAssertEqual(visible.numberOfItems(inSection: 0), 2)
+        XCTAssertTrue(model.renderedRowIDs.contains("first"))
+        assertAtBottom(visible)
+    }
+
     func testTrueCellVirtualizationMountsOnlyVisibleRowsOutOf120Messages() async throws {
         let model = CollectionHarnessModel()
         model.items = (0..<120).map { i in

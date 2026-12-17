@@ -97,8 +97,8 @@ struct FamiliarChatView: View {
     @ObservedObject var remote: CantripRemoteModel
     var canPinToDuoPane: Bool = false
     @Environment(\.chatDisplayTraits) private var displayTraits
-    @Environment(\.familiarUsesTopBar) private var usesTopBar
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @State private var draft = ""
     @State private var replyDraft: CantripMessageReplyDraft? = nil
@@ -176,28 +176,34 @@ struct FamiliarChatView: View {
         return remote.agents.first { $0.id == id }
     }
 
+    private var showsWelcome: Bool {
+        guard let session = remote.selectedSession else { return false }
+        return messages.isEmpty && !session.isStreaming && session.queuedCount == 0
+            && session.hasOlderMessages != true && remote.olderHistoryError == nil
+            && remote.pendingInputRequests.isEmpty && remote.outboxItems(forSession: session.id).isEmpty
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            if !usesTopBar {
-                headerBar
-                Divider().overlay(FamiliarAtmosphereTheme.subtleDivider(colorScheme))
-            }
-            if !store.suggestions.isEmpty {
-                livePulseStrip
-            }
             if let activeAgent {
                 CantripAgentScopeBanner(agent: activeAgent) {
                     store.editingAgent = activeAgent
                 }
+                .background(Color(red: 0.07, green: 0.078, blue: 0.115), in: RoundedRectangle(cornerRadius: 12))
+                .environment(\.colorScheme, .dark)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                Divider().overlay(FamiliarAtmosphereTheme.subtleDivider(colorScheme))
             }
             if hasNoticeBanner {
                 noticeBanner
-                Divider().overlay(FamiliarAtmosphereTheme.subtleDivider(colorScheme))
             }
             transcript
+                .overlay {
+                    if showsWelcome {
+                        welcome
+                            .allowsHitTesting(false)
+                    }
+                }
             if let codingHub = remote.familiarConnect?.codingHub, codingHub.status == "running" {
                 FamiliarCodingHubCard(status: codingHub) {
                     store.selectedTab = .connect
@@ -212,8 +218,10 @@ struct FamiliarChatView: View {
                 maxHeight: max(120, chatAvailableHeight * 0.35),
                 compact: displayTraits.isFolded
             )
-            Divider().overlay(FamiliarAtmosphereTheme.subtleDivider(colorScheme))
-            inputArea
+            if store.selectedTab == .home {
+                inputArea
+                    .frame(maxWidth: 752)
+            }
         }
         .background(Color.clear)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { chatAvailableHeight = $0 }
@@ -260,125 +268,20 @@ struct FamiliarChatView: View {
         }
     }
 
-    private var timeGreeting: String {
-        let hour = Calendar.current.component(.hour, from: Date())
-        if hour < 12 { return "Good morning" }
-        if hour < 17 { return "Good afternoon" }
-        return "Good evening"
-    }
-
-    private var headerBar: some View {
-        let toolCount = remote.familiarConnect?.servers.filter(\.enabled).count ?? 0
-        return HStack(spacing: 10) {
-            FamiliarMascotAvatar(
-                mascotID: activeAgent?.mascotID ?? (activeAgent.map { FamiliarMascotSpec.resolve(mascotID: nil, agentName: $0.name).id } ?? "fox"),
-                accentHex: activeAgent?.accent ?? "#F59E6C",
-                size: 38,
-                presence: isStreaming ? .speaking : .neutral
-            )
-
-            VStack(alignment: .leading, spacing: 1.5) {
-                Text(activeAgent?.name ?? timeGreeting)
-                    .font(.system(size: 17.5, weight: .bold, design: .rounded))
-                    .foregroundStyle(FamiliarAtmosphereTheme.primaryText(colorScheme))
-                    .lineLimit(1)
-                Text(activeAgent.map { $0.subtitle.isEmpty ? "Specialist Companion" : $0.subtitle }
-                     ?? (toolCount > 0 ? "Familiar · Ready across \(toolCount) tools" : FamiliarChatPresentation.headerStatusSubtitle(
-                        session: remote.selectedSession,
-                        isConnected: remote.isConnected,
-                        serverName: remote.servers.selected?.name,
-                        connectionState: remote.connectionState,
-                        routeLabel: remote.isUsingFallbackRemote ? remote.routeLabel : nil
-                     )))
-                .font(.caption)
-                .foregroundStyle(FamiliarAtmosphereTheme.secondaryText(colorScheme))
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
+    private var welcome: some View {
+        ViewThatFits(in: .vertical) {
+            VStack(spacing: 18) {
+                FamiliarCompanionAvatar(agent: activeAgent, size: 64)
+                Text("What’s on your mind?")
+                    .font(.title2.weight(.medium))
+                    .multilineTextAlignment(.center)
             }
-            .layoutPriority(1)
-
-            Spacer(minLength: 4)
-
-            if FamiliarChatPresentation.showsDeliveryPicker(
-                session: remote.selectedSession,
-                deliveryMode: deliveryMode
-            ) {
-                CantripDeliveryPicker(deliveryMode: $deliveryMode, compact: true)
-                    .disabled(isSending || remote.isMutating)
-            }
-
-            Button {
-                store.showingVoiceMode = true
-            } label: {
-                Image(systemName: "waveform")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(remote.isConfigured ? FamiliarAtmosphereTheme.primaryText(colorScheme) : FamiliarAtmosphereTheme.mutedText(colorScheme))
-                    .frame(width: 36, height: 36)
-                    .familiarGlassCard(cornerRadius: 18, elevated: true)
-            }
-            .disabled(!remote.isConfigured)
-            .accessibilityLabel("Start live voice mode")
-            .accessibilityIdentifier("familiar.chat.voice")
-
-            Button {
-                store.showingSettings = true
-            } label: {
-                Image(systemName: "gearshape")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(FamiliarAtmosphereTheme.primaryText(colorScheme))
-                    .frame(width: 36, height: 36)
-                    .familiarGlassCard(cornerRadius: 18, elevated: true)
-            }
-            .accessibilityLabel("Settings")
+            .padding(24)
+            Text("What’s on your mind?")
+                .multilineTextAlignment(.center)
+            Color.clear
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, displayTraits.isFolded && displayTraits.isLandscape ? 6 : 10)
-    }
-
-    /// Compact "For You · Live Pulse" card strip shown right above Home chat when real proactive suggestions exist.
-    private var livePulseStrip: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("FOR YOU · LIVE PULSE")
-                    .font(.system(size: 10.5, weight: .bold))
-                    .foregroundStyle(FamiliarAtmosphereTheme.mutedText(colorScheme))
-                Spacer()
-                Button("All (\(store.suggestions.count))") {
-                    store.showingPulseSheet = true
-                }
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(FamiliarAtmosphereTheme.violet(colorScheme))
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 16)
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    ForEach(store.suggestions.prefix(4)) { suggestion in
-                        Button {
-                            Task { await store.acceptSuggestion(suggestion) }
-                        } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(suggestion.title)
-                                    .font(.caption.weight(.bold))
-                                    .foregroundStyle(FamiliarAtmosphereTheme.primaryText(colorScheme))
-                                    .lineLimit(1)
-                                Text(suggestion.summary)
-                                    .font(.caption2)
-                                    .foregroundStyle(FamiliarAtmosphereTheme.secondaryText(colorScheme))
-                                    .lineLimit(2)
-                            }
-                            .padding(11)
-                            .frame(width: 196, alignment: .leading)
-                            .familiarGlassCard(cornerRadius: 15, elevated: false)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 16)
-            }
-        }
-        .padding(.vertical, 6)
+        .accessibilityIdentifier("familiar.chat.welcome")
     }
 
     private var noticeBanner: some View {
@@ -405,8 +308,7 @@ struct FamiliarChatView: View {
                         .foregroundStyle(.orange)
                     Text(err)
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.85))
-                        .lineLimit(2)
+                        .foregroundStyle(.primary)
                     Spacer(minLength: 4)
                     Button("Retry") {
                         Task {
@@ -415,7 +317,8 @@ struct FamiliarChatView: View {
                         }
                     }
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color(red: 0.96, green: 0.76, blue: 0.42))
+                    .foregroundStyle(.primary)
+                    .frame(minHeight: 44)
                 }
             }
         }
@@ -424,7 +327,7 @@ struct FamiliarChatView: View {
         .background(
             (remote.detailError ?? remote.errorMessage)?.isEmpty == false
                 ? Color.orange.opacity(0.14)
-                : Color.white.opacity(0.04)
+                : Color.primary.opacity(0.04)
         )
     }
 
@@ -440,8 +343,8 @@ struct FamiliarChatView: View {
             scrollToTargetNonce: jumpToMessageNonce,
             prependRevision: remote.historyPrependRevision,
             prependAnchorID: remote.historyPrependAnchor.map { AnyHashable($0) },
-            maxContentWidth: nil,
-            verticalPadding: 12,
+            maxContentWidth: 720,
+            verticalPadding: 18,
             latestButtonStyle: .familiar,
             dismissKeyboard: { composerFocused = false },
             loadOlder: { remote.requestOlderMessages() }
@@ -480,16 +383,7 @@ struct FamiliarChatView: View {
             })
         }
 
-        if messages.isEmpty && outboxItems.isEmpty {
-            rows.append(CantripTranscriptRow(
-                id: AnyHashable("chrome.empty"),
-                revision: colorScheme == .dark ? 1 : 0,
-                estimatedHeight: 240,
-                isChrome: true
-            ) {
-                chatEmptyState
-            })
-        } else {
+        if !messages.isEmpty {
             let canReply = remote.selectedSession?.supportsMessageReplies == true
             let reportedHandoffs = CantripHandoffCards.reportedIDs(in: messages)
             let threadLines = CantripThreadLine.lines(in: messages)
@@ -615,47 +509,43 @@ struct FamiliarChatView: View {
         }
     }
 
-    private var chatEmptyState: some View {
-        VStack(spacing: 12) {
-            FamiliarMascotAvatar(mascotID: "fox", accentHex: "#F59E6C", size: 52, presence: .speaking)
-            Text("Talk to Familiar")
-                .font(.headline)
-                .foregroundStyle(FamiliarAtmosphereTheme.primaryText(colorScheme))
-            Text("Ask for help with your schedule, deliveries, trips, bills, or ask Familiar to build a live interactive Space.")
-                .font(.subheadline)
-                .foregroundStyle(FamiliarAtmosphereTheme.secondaryText(colorScheme))
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 300)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 56)
-    }
-
     private var inputArea: some View {
-        VStack(spacing: 8) {
-            if usesTopBar,
-               FamiliarChatPresentation.showsDeliveryPicker(
-                   session: remote.selectedSession,
-                   deliveryMode: deliveryMode
-               ) || (!remote.isConnected && !remote.isRetryingTransientBlip) {
+        let showsPicker = FamiliarChatPresentation.showsDeliveryPicker(
+            session: remote.selectedSession, deliveryMode: deliveryMode
+        )
+        return VStack(spacing: 8) {
+            if showsPicker || remote.selectedSession?.tabPaused == true || (!remote.isConnected && !remote.isRetryingTransientBlip) {
                 HStack(spacing: 8) {
-                    Text(FamiliarChatPresentation.headerStatusSubtitle(
-                        session: remote.selectedSession,
-                        isConnected: remote.isConnected,
-                        serverName: remote.servers.selected?.name,
-                        connectionState: remote.connectionState,
-                        routeLabel: remote.isUsingFallbackRemote ? remote.routeLabel : nil
-                    ))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    if let session = remote.selectedSession, session.tabPaused == true || (session.isStreaming && session.steeredNote?.isEmpty == false) {
+                        CantripTabStatePill(session: session)
+                    } else {
+                        Text(FamiliarChatPresentation.headerStatusSubtitle(
+                            session: remote.selectedSession,
+                            isConnected: remote.isConnected,
+                            serverName: remote.servers.selected?.name,
+                            connectionState: remote.connectionState,
+                            routeLabel: remote.isUsingFallbackRemote ? remote.routeLabel : nil
+                        ))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    }
                     Spacer(minLength: 4)
-                    if FamiliarChatPresentation.showsDeliveryPicker(
-                        session: remote.selectedSession,
-                        deliveryMode: deliveryMode
-                    ) {
+                    if showsPicker {
                         CantripDeliveryPicker(deliveryMode: $deliveryMode, compact: true)
                             .disabled(isSending || remote.isMutating)
+                    }
+                    if let session = remote.selectedSession {
+                        CantripTabRunControls(remote: remote, session: session, compact: true)
+                        CantripStopButton(
+                            session: session,
+                            isConnected: remote.isConnected,
+                            isMutating: remote.isMutating,
+                            isStopping: remote.stoppingSessionID == session.id,
+                            iconOnly: true,
+                            onStop: { id in Task { _ = await remote.stop(sessionID: id) } }
+                        )
+                        .disabled(isSending)
                     }
                 }
             }
@@ -677,8 +567,8 @@ struct FamiliarChatView: View {
             )
             composerRow
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
         .background(Color.clear)
     }
 
@@ -713,65 +603,54 @@ struct FamiliarChatView: View {
         }
     }
 
+    private var showsVoice: Bool {
+        draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isSending
+            && replyDraft == nil && remote.chatInputRequest == nil && !isStreaming
+    }
+
     private var composerRow: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField(
-                CantripInputComposer.placeholder(
-                    for: remote.chatInputRequest,
-                    mode: deliveryMode,
-                    recipient: "Familiar"
-                ),
-                text: $draft,
-                axis: .vertical
-            )
-            .lineLimit(1...6)
+        let placeholder = CantripInputComposer.placeholder(
+            for: remote.chatInputRequest, mode: deliveryMode, recipient: activeAgent?.name ?? "Familiar"
+        )
+        return HStack(alignment: .bottom, spacing: 4) {
+            TextField(placeholder, text: $draft, prompt: Text(placeholder).foregroundStyle(Color.primary.opacity(0.65)), axis: .vertical)
+            .lineLimit(1...(dynamicTypeSize.isAccessibilitySize || chatAvailableHeight < 350 ? 2 : 6))
             .focused($composerFocused)
             .textFieldStyle(.plain)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .familiarGlassCard(cornerRadius: 22, elevated: true)
-            .foregroundStyle(FamiliarAtmosphereTheme.primaryText(colorScheme))
+            .font(.body)
+            .padding(.leading, 16)
+            .padding(.vertical, 11)
+            .frame(minHeight: 44)
             .disabled(!composerAcceptsText || isSending || !remote.isConfigured)
             .onSubmit { submitDraft() }
             .accessibilityIdentifier("familiar.chat.composer")
 
-            if let session = remote.selectedSession {
-                CantripTabStatePill(session: session)
-                CantripTabRunControls(
-                    remote: remote,
-                    session: session,
-                    compact: displayTraits.isFolded || !displayTraits.isUnfoldedDuo
-                )
-            }
-            CantripStopButton(
-                session: remote.selectedSession,
-                isConnected: remote.isConnected,
-                isMutating: remote.isMutating,
-                isStopping: remote.stoppingSessionID != nil
-                    && remote.stoppingSessionID == remote.selectedSessionID,
-                iconOnly: true,
-                onStop: { id in Task { _ = await remote.stop(sessionID: id) } }
-            )
-            .disabled(isSending)
-
             if isSending {
                 ProgressView()
                     .controlSize(.small)
-                    .frame(width: 40, height: 40)
+                    .frame(width: 44, height: 44)
+            } else if showsVoice {
+                Button {
+                    guard CantripSwipeTaps.allowsTap() else { return }
+                    store.showingVoiceMode = true
+                } label: {
+                    Image(systemName: "waveform")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .disabled(!remote.isConfigured)
+                .accessibilityLabel("Start voice chat")
+                .accessibilityIdentifier("familiar.chat.voice")
             } else {
                 Button {
                     submitDraft()
                 } label: {
                     Image(systemName: "arrow.up")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(canSend ? .white : FamiliarAtmosphereTheme.mutedText(colorScheme))
-                        .frame(width: 40, height: 40)
-                        .background(
-                            canSend
-                                ? AnyShapeStyle(FamiliarAtmosphereTheme.userBubbleGradient)
-                                : AnyShapeStyle(FamiliarAtmosphereTheme.subtleDivider(colorScheme)),
-                            in: Circle()
-                        )
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Color(uiColor: .systemBackground))
+                        .frame(width: 34, height: 34)
+                        .background(Color.primary, in: Circle())
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -784,6 +663,11 @@ struct FamiliarChatView: View {
                 .accessibilityIdentifier("familiar.chat.send")
             }
         }
+        .buttonStyle(.plain)
+        .padding(.trailing, 3)
+        .padding(.vertical, 3)
+        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 25, style: .continuous))
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: showsVoice)
         .familiarKeepKeyboardOnTap()
     }
 
@@ -862,7 +746,6 @@ private struct FamiliarMessageRow: View {
     var onReply: ((CantripMessageReplyDraft) -> Void)? = nil
     var onJumpToMessage: ((String) -> Void)? = nil
     var threadLine: CantripThreadLine? = nil
-    @Environment(\.colorScheme) private var colorScheme
 
     private var isUser: Bool { message.role == "user" }
 
@@ -985,12 +868,12 @@ private struct FamiliarMessageRow: View {
                     }
                     ChatImageGallery(images: sessionImages, remote: remote)
                 }
-                .font(.system(size: 15))
+                .font(.body)
                 .foregroundStyle(.white)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .background(FamiliarAtmosphereTheme.userBubbleGradient, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .frame(maxWidth: 720, alignment: .trailing)
+                .background(Color(red: 0.20, green: 0.18, blue: 0.32), in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+                .padding(.leading, 32)
 
                 if let sessionID {
                     TurnThreadReplies(remote: remote, message: message, sessionID: sessionID)
@@ -1031,7 +914,7 @@ private struct FamiliarMessageRow: View {
                 if author.hasPrefix("Consolidated") || author.hasPrefix("Summary · ") {
                     Label(author, systemImage: "sparkles")
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Color(red: 0.96, green: 0.76, blue: 0.42))
+                        .foregroundStyle(.secondary)
                 } else {
                     Text(author)
                         .font(.caption2.weight(.semibold))
@@ -1062,7 +945,7 @@ private struct FamiliarMessageRow: View {
                 }
                 replyParts(fold.answer, placed: split.answer)
             } else {
-                replyParts(liveText, placed: placed)
+                replyParts(liveText, placed: placed, inlineReply: placed.isEmpty)
             }
 
             if !mentionedSpaces.isEmpty {
@@ -1107,21 +990,36 @@ private struct FamiliarMessageRow: View {
                 ThinkingView(size: 22, color: .gray, isLocalPrivate: message.isLocalPrivate == true)
             }
 
-            if let onReply, !isLive, message.role == "assistant",
-               !message.presentedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                CantripReplyActionButton {
-                    onReply(CantripMessageReplyDraft.from(message: message, defaultAuthor: "Familiar"))
-                }
-            }
+            if fold != nil || !placed.isEmpty { replyButton }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var replyButton: some View {
+        if let onReply, !isLive, message.role == "assistant",
+           !message.presentedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            Button {
+                guard CantripSwipeTaps.allowsTap() else { return }
+                onReply(CantripMessageReplyDraft.from(message: message, defaultAuthor: "Familiar"))
+            } label: {
+                Image(systemName: "arrowshape.turn.up.left")
+                    .font(.subheadline)
+                    .foregroundStyle(Color.primary.opacity(0.68))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Reply to this response")
+        }
     }
 
     @ViewBuilder
     private func replyParts(
         _ text: String,
         placed: [(block: Int, subagents: [CantripRemoteSubagent])],
-        size: CantripRichText.Size = .body
+        size: CantripRichText.Size = .body,
+        inlineReply: Bool = false
     ) -> some View {
         let parts = CantripReplyBlocks.split(text, before: placed.map(\.block))
         let local = message.isLocalPrivate == true
@@ -1135,16 +1033,26 @@ private struct FamiliarMessageRow: View {
                     )
                 }
                 if !part.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    ChatAssistantText(
-                        text: part,
-                        images: local ? [] : sessionImages,
-                        remote: remote,
-                        messageID: local ? nil : message.id,
-                        size: size,
-                        secondary: size == .small,
-                        loadsImages: !local,
-                        streaming: isLive
-                    )
+                    HStack(alignment: .bottom, spacing: 0) {
+                        ChatAssistantText(
+                            text: part,
+                            images: local ? [] : sessionImages,
+                            remote: remote,
+                            messageID: local ? nil : message.id,
+                            size: size,
+                            secondary: size == .small,
+                            loadsImages: !local,
+                            streaming: isLive
+                        )
+                        .padding(.horizontal, size == .body ? 14 : 0)
+                        .padding(.vertical, size == .body ? 11 : 0)
+                        .background(size == .body ? Color(uiColor: .secondarySystemBackground) : .clear,
+                                    in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+                        if inlineReply {
+                            if isLive && onReply != nil { Color.clear.frame(width: 44, height: 1) }
+                            else { replyButton }
+                        }
+                    }
                 }
             }
         }
@@ -1166,21 +1074,14 @@ private struct FamiliarMessageRow: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Open \(space.name)")
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.white)
-                            Text("Launch interactive Space")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(.primary)
                         }
                         Spacer()
                         Image(systemName: "arrow.up.forward.app")
                             .foregroundStyle(.secondary)
                     }
                     .padding(12)
-                    .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
-                    )
+                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("familiar.chat.spaceLaunch.\(space.id)")

@@ -279,6 +279,7 @@
       "platform": "ios",
       "title": "Live SSE Reply Pacing and Transcript Scrolling",
       "ownerPaths": [
+        "Clients/CantripIOS/Sources/CantripTranscriptCollectionView.swift",
         "Clients/CantripIOS/Sources/CantripRichText.swift",
         "Clients/CantripIOS/Sources/ChatImages.swift",
         "Clients/CantripIOS/Sources/Remote/CantripRemoteModel+SSE.swift",
@@ -295,6 +296,7 @@
         "scheme": "Hermes",
         "onlyTesting": [
           "HermesTests/CantripSSETests",
+          "HermesTests/CantripCollectionTranscriptTests/testColdTranscriptReceivesHistoryAndFirstReplyBeforeLayout",
           "HermesTests/CantripCollectionTranscriptTests/testStreamingFollowUnfollowJumpAndSendToTopWorkCleanlyInCollectionView",
           "HermesTests/CantripCollectionTranscriptTests/testUnfoldedDuoWidthSlideAndReasoningDisclosureStayStableDuringStreaming",
           "HermesTests/CantripCollectionTranscriptTests/testStreamingMarkdownPast512BytesAppendsDownwardWithoutPushUpOrBounceWhileDraggingAndParked",
@@ -611,13 +613,18 @@
     {
       "id": "familiar-suite",
       "platform": "familiar",
-      "title": "Familiar iOS Core, Spaces, Voice & Duo Layout Suite",
+      "title": "Familiar Conversation, Navigation, Spaces, Voice & Duo Layout",
       "ownerPaths": [
         "Clients/CantripFamiliar/Sources/FamiliarRootView.swift",
         "Clients/CantripFamiliar/Sources/FamiliarDuoLayout.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarAtmosphereChrome.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarChatView.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarStore.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarSettingsView.swift",
+        "Clients/CantripFamiliar/UITests/FamiliarInteractiveMenuUITests.swift",
         "Clients/CantripFamiliar/Tests/FamiliarTests.swift"
       ],
-      "navigation": "Open Familiar -> Chat / Today / Spaces via left swipe drawer or Duo sidebar, plus live duplex Voice sheet.",
+      "navigation": "Open Familiar -> chat. Tap the waveform for voice or type to send. Use the leading menu for Today, Team, Spaces, Connect and agents; More for Settings.",
       "driver": "xcuitest",
       "simDevice": "iPhone",
       "spec": {
@@ -640,7 +647,7 @@
         "Clients/CantripFamiliar/Sources/FamiliarDuoLayout.swift",
         "Clients/CantripFamiliar/Sources/FamiliarRootView.swift"
       ],
-      "navigation": "Open Familiar on iPhone Duo -> single inline top bar with camera occlusion clearance and swipeable left sidebar.",
+      "navigation": "Open Familiar on iPhone Duo -> single camera-safe row; use the leading button or swipe right for navigation, More for split controls.",
       "driver": "xcuitest",
       "simDevice": "iPhone Duo",
       "simOS": "27.2",
@@ -664,7 +671,7 @@
         "Clients/CantripFamiliar/Sources/FamiliarTodayView.swift",
         "Clients/CantripFamiliar/Sources/FamiliarApp.swift"
       ],
-      "navigation": "Open Familiar -> swipe right from left edge -> tap Today.",
+      "navigation": "Open Familiar -> leading menu -> Today.",
       "driver": "sim-launch",
       "simDevice": "iPhone",
       "spec": {
@@ -693,7 +700,7 @@
         "Clients/CantripFamiliar/Sources/FamiliarSpacesView.swift",
         "Clients/CantripFamiliar/Sources/FamiliarApp.swift"
       ],
-      "navigation": "Open Familiar -> swipe right from left edge -> tap Spaces.",
+      "navigation": "Open Familiar -> leading menu -> Spaces.",
       "driver": "sim-launch",
       "simDevice": "iPhone",
       "spec": {

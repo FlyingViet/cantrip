@@ -3,10 +3,10 @@
 # Spaces & Familiar
 
 **Familiar** (`Clients/CantripFamiliar/`) is a personal-agent iPhone and iPhone Duo app that pairs
-with your existing Cantrip Mac host. Instead of developer tabs, terminals, and build logs, it puts
-three things front and center:
+with your existing Cantrip Mac host. It opens to chat. Tap the top-left menu or swipe right
+to reach Today, Team, Spaces, Connect and your agents. Use More for Settings and New Space.
 
-1. **Chat (first tab):** A calm 1:1 personal conversation with Familiar featuring live previews
+1. **Chat:** Tap the waveform to talk or type to send a message. The conversation includes live previews
    (Agent Chrome live preview cards, streaming reasoning steps, folded progress notes, pinned
    subagents, inline MCP Apps, Mac image previews, rich cards, and Space launch cards) and queued
    messages (queue follow-ups while Familiar works, delivery mode override, Send now, Remove, and
@@ -20,12 +20,9 @@ three things front and center:
 
 ### iPhone Duo Adaptation & Space Auto-Scaling
 
-- **Native Duo navigation:** On an iPhone Duo (iOS 27.1/27.2 SDK), Familiar follows Cantrip's Duo
-  HIG—actions live in the single edge bar (native vertical bar when folded or unfolded landscape;
-  app-drawn thumb rail when unfolded upright), while **Chat / Today / Spaces** and **Pinned Spaces**
-  live in the unified left menu (slide-in drawer when folded, persistent sidebar when unfolded
-  landscape, overlay sidebar when unfolded upright). Inside a Space, Back stays top-left and Space
-  actions move to the Duo rail with no black bars.
+- **Native Duo navigation:** The compact header shares the camera-safe band with time and battery.
+  Navigation slides in when folded and can sit beside chat when unfolded. Wide windows support
+  pinning a Space, canvas or shared context beside chat. Full-screen Spaces keep Back at top left.
 - **Space auto-scaling:** Every Space loads `-webkit-text-size-adjust: 100%`, responsive layout
   classes (`.grid`, `.duo-split`, `.stage`, `.table-wrap`), live Duo posture & hinge crease metrics
   (`window.cantrip.viewport` + `data-posture` / `data-layout` / `--viewport-w` / `--fold-w` /

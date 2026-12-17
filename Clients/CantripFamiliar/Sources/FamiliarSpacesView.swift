@@ -7,7 +7,6 @@ struct FamiliarSpacesView: View {
     @ObservedObject var remote: CantripRemoteModel
     var isUnfoldedWide: Bool = false
     @Environment(\.chatDisplayTraits) private var displayTraits
-    @Environment(\.familiarUsesTopBar) private var usesTopBar
     @Environment(\.colorScheme) private var colorScheme
 
     @State private var searchText = ""
@@ -32,17 +31,24 @@ struct FamiliarSpacesView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                header
-                searchField
+                HStack(spacing: 8) {
+                    searchField
+                    Button {
+                        store.showingNewSpaceSheet = true
+                    } label: {
+                        Image(systemName: "plus")
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("New Space")
+                    .accessibilityIdentifier("spaces.new")
+                }
 
                 if filteredSpaces.isEmpty && filteredViews.isEmpty {
                     emptyState
                 } else {
                     if !filteredSpaces.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
-                            Text("PINNED LIVE SPACES")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(FamiliarAtmosphereTheme.mutedText(colorScheme))
                             LazyVGrid(
                                 columns: isUnfoldedWide
                                     ? [GridItem(.adaptive(minimum: 165, maximum: 240), spacing: 10)]
@@ -170,37 +176,11 @@ struct FamiliarSpacesView: View {
         }
     }
 
-    private var header: some View {
-        HStack {
-            Text("Spaces & Connect")
-                .font(.system(size: 22, weight: .bold, design: .rounded))
-                .foregroundStyle(FamiliarAtmosphereTheme.primaryText(colorScheme))
-                .lineLimit(1)
-                .minimumScaleFactor(0.82)
-            Spacer(minLength: 8)
-            if !usesTopBar {
-                Button {
-                    store.showingNewSpaceSheet = true
-                } label: {
-                    Label("Add New", systemImage: "plus")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(FamiliarAtmosphereTheme.userBubbleGradient, in: Capsule())
-                }
-                .accessibilityIdentifier("spaces.new")
-            }
-        }
-    }
-
     private var searchField: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(FamiliarAtmosphereTheme.mutedText(colorScheme))
-            TextField("Search Spaces and dashboards", text: $searchText)
+            TextField("Search Spaces", text: $searchText)
                 .textFieldStyle(.plain)
                 .foregroundStyle(FamiliarAtmosphereTheme.primaryText(colorScheme))
             if !searchText.isEmpty {
@@ -250,27 +230,25 @@ struct FamiliarSpacesView: View {
     }
 }
 
-/// Shared modal sheet for requesting a new interactive Space from any tab or the Duo rail.
+/// Shared modal sheet for requesting a new interactive Space.
 struct FamiliarNewSpaceSheet: View {
     @ObservedObject var store: FamiliarStore
     @State private var promptText = ""
-
-    private let sheetBackground = Color(red: 0.07, green: 0.078, blue: 0.115)
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("Describe the interactive mini-app you want Familiar to build. It runs directly inside Familiar without any app update and auto-scales across iPhone and iPhone Duo.")
+                    Text("What would you like your Space to do?")
                         .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.78))
+                        .foregroundStyle(.primary)
                         .fixedSize(horizontal: false, vertical: true)
 
                     ZStack(alignment: .topLeading) {
                         if promptText.isEmpty {
-                            Text("e.g. A Tokyo trip planner with checklist, budget tracker, and Yen converter…")
+                            Text("A trip planner with a packing list and budget…")
                                 .font(.body)
-                                .foregroundStyle(.white.opacity(0.35))
+                                .foregroundStyle(.secondary)
                                 .padding(.horizontal, 15)
                                 .padding(.vertical, 16)
                                 .allowsHitTesting(false)
@@ -280,20 +258,15 @@ struct FamiliarNewSpaceSheet: View {
                             .frame(minHeight: 120)
                             .padding(8)
                             .scrollContentBackground(.hidden)
-                            .foregroundStyle(.white)
+                            .accessibilityLabel("Describe your Space")
                     }
-                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
-                    )
+                    .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
                     .accessibilityIdentifier("familiar.newSpace.editor")
 
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Examples")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.65))
-                            .textCase(.uppercase)
+                            .foregroundStyle(.secondary)
                         ForEach([
                             "Weekend Tokyo itinerary with checkboxes, map notes, and Yen-to-USD converter",
                             "Weekly grocery & meal planner synced to state so you can add items while I shop",
@@ -304,17 +277,13 @@ struct FamiliarNewSpaceSheet: View {
                             } label: {
                                 Text(example)
                                     .font(.subheadline)
-                                    .foregroundStyle(.white.opacity(0.92))
+                                    .foregroundStyle(.primary)
                                     .multilineTextAlignment(.leading)
                                     .fixedSize(horizontal: false, vertical: true)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(.horizontal, 13)
                                     .padding(.vertical, 11)
-                                    .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                            .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
-                                    )
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                         }
@@ -325,11 +294,8 @@ struct FamiliarNewSpaceSheet: View {
                 .padding(.bottom, 24)
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(sheetBackground.ignoresSafeArea())
             .navigationTitle("New Space")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(sheetBackground, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { store.showingNewSpaceSheet = false }
@@ -347,7 +313,6 @@ struct FamiliarNewSpaceSheet: View {
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
-        .preferredColorScheme(.dark)
         .familiarDismissKeyboardOnTap()
     }
 }
