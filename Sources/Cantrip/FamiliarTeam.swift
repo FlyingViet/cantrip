@@ -237,7 +237,7 @@ enum FamiliarTeamProtocol {
         userText: String,
         availableAgents: [SpecialistAgent]
     ) -> [SpecialistAgent] {
-        let personal = availableAgents.filter { !$0.canAccessCodingProjects || room.memberAgentIDs.contains($0.id) }
+        let personal = availableAgents.filter { room.memberAgentIDs.contains($0.id) }
         let lowerText = userText.lowercased()
         let muted = Set(room.mutedAgentIDs)
         let speaking = Set(room.speakingAgentIDs)
@@ -416,7 +416,7 @@ final class FamiliarTeamStore: ObservableObject {
     /// Ensures there is at least one default group room seeded from real personal agents (zero fake data).
     func ensureDefaultRoom(agents: [SpecialistAgent]) {
         guard rooms.isEmpty else { return }
-        let personal = agents.filter { !$0.canAccessCodingProjects }
+        let personal = agents.filter { !$0.canAccessCodingProjects && $0.isFamiliarBot != true }
         let initialSpeaking = Array(personal.prefix(3).map(\.id))
         let room = FamiliarTeamRoom(
             name: "Team Room",
@@ -553,6 +553,7 @@ final class FamiliarTeamStore: ObservableObject {
         guard !trimmed.isEmpty, trimmed.count <= 4_000 else {
             throw CantripHomeError(400, "Message must be 1 to 4,000 characters.")
         }
+        try FamiliarBotNotebook.checkText(trimmed)
         guard let idx = rooms.firstIndex(where: { $0.id == roomID }) else {
             throw CantripHomeError(404, "Team room not found.")
         }
@@ -655,6 +656,7 @@ final class FamiliarTeamStore: ObservableObject {
             if turnIdx > 0 && usedHops >= hopBudget { break }
             guard let liveIdx = rooms.firstIndex(where: { $0.id == roomID }) else { break }
             let roomCopy = rooms[liveIdx]
+            guard roomCopy.memberAgentIDs.contains(agent.id), !roomCopy.mutedAgentIDs.contains(agent.id) else { continue }
             let prompt = FamiliarTeamProtocol.roomConsultPrompt(
                 room: roomCopy,
                 userText: userText,
@@ -668,9 +670,13 @@ final class FamiliarTeamStore: ObservableObject {
             } else {
                 rawReply = nil
             }
-            guard let rawReply, !rawReply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            guard let rawReply, !rawReply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  let destination = rooms.firstIndex(where: { $0.id == roomID }),
+                  rooms[destination].memberAgentIDs.contains(agent.id),
+                  !rooms[destination].mutedAgentIDs.contains(agent.id) else {
                 continue
             }
+            try FamiliarBotNotebook.checkText(rawReply)
             let parsed = FamiliarTeamProtocol.parseAgentReply(
                 raw: rawReply,
                 agent: agent,
@@ -693,7 +699,7 @@ final class FamiliarTeamStore: ObservableObject {
                 sharedContext: parsed.sharedContext,
                 hopIndex: startingHop + turnIdx
             )
-            appendMessage(bubble, toIndex: liveIdx)
+            appendMessage(bubble, toIndex: destination)
             priorAgentMessages.append(bubble)
             if turnIdx > 0 { usedHops += 1 }
         }

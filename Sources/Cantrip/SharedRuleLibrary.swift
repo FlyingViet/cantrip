@@ -292,6 +292,8 @@ struct AgentCompiledPolicy: Equatable, Sendable {
     var firewallAllowlist: PersonalFirewallAllowlist = .empty
     /// Prompt block injected into the agent's system message / turn context.
     var promptGuidance: String
+    var botPermissions: [String: String]? = nil
+    var brokerVerifiedRead: Bool? = nil
 
     /// Evaluates hard agent guardrails, tool scopes, and the Personal Agents firewall against `request`.
     /// Returns nil when the agent's own rules neither deny nor require approval for the call.
@@ -352,7 +354,9 @@ struct AgentCompiledPolicy: Equatable, Sendable {
         }
 
         // 4. Compiled AgentPolicyRule evaluation (approval-before-spending/booking/messaging + custom rules).
-        guard !hardRules.isEmpty else { return nil }
+        let botOutcome = botDecision(request, label: label)
+        if case .deny = botOutcome { return botOutcome }
+        guard !hardRules.isEmpty else { return botOutcome }
         let doc = AgentPolicyDocument(rules: hardRules)
         let decision = doc.evaluate(request, context: context)
         switch decision.verdict {
@@ -366,7 +370,7 @@ struct AgentCompiledPolicy: Equatable, Sendable {
             if request.kind == .mcp,
                DuplexVoiceToolPolicy.isKnownReadOnlyMCPTool(server: request.server, tool: request.tool),
                decision.ruleID.hasPrefix("agent-guardrail-messaging") {
-                return nil
+                return botOutcome
             }
             let scope = decision.rule?.askEveryTime == true
                 ? "\(decision.scope)|\(UUID().uuidString)"
@@ -379,7 +383,7 @@ struct AgentCompiledPolicy: Equatable, Sendable {
                 action: decision.action
             )
         case .allow, .none:
-            return nil
+            return botOutcome
         }
     }
 
@@ -554,7 +558,8 @@ enum SharedRuleCompiler {
             canAccessCodingProjects: agent.canAccessCodingProjects,
             blockedProjectPaths: agent.canAccessCodingProjects ? [] : blockedProjectPaths,
             firewallAllowlist: agent.canAccessCodingProjects ? .empty : firewallAllowlist,
-            promptGuidance: promptParts.joined(separator: "\n\n")
+            promptGuidance: promptParts.joined(separator: "\n\n"),
+            botPermissions: agent.isFamiliarBot == true ? (agent.connectPermissions ?? [:]) : nil
         )
     }
 

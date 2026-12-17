@@ -537,6 +537,9 @@ enum SpecialistAgentHomeBlocks {
             guard let existing = agentStore.agent(id: agentID) else {
                 throw CantripHomeError(404, "Specialist agent \(agentID.uuidString) was not found.")
             }
+            guard existing.isFamiliarBot != true else {
+                throw CantripHomeError(403, "Only the owner can delete this bot from Bot settings.")
+            }
             try mapStoreError {
                 try agentStore.delete(id: agentID)
             }
@@ -615,6 +618,9 @@ enum SpecialistAgentHomeBlocks {
         case .update(let agentID):
             guard let existing = agentStore.agent(id: agentID) else {
                 throw CantripHomeError(404, "Specialist agent \(agentID.uuidString) was not found.")
+            }
+            guard existing.isFamiliarBot != true else {
+                throw CantripHomeError(403, "Only the owner can edit this bot from Bot settings.")
             }
             let hasMutation = proposal.name != nil
                 || proposal.subtitle != nil

@@ -593,7 +593,8 @@ struct FamiliarSidebarView: View {
                 },
                 onEditAgent: { agent in
                     if placement == .drawer { onDismiss() }
-                    store.editingAgent = agent
+                    if agent.isFamiliarBot == true { store.botControls = agent }
+                    else { store.editingAgent = agent }
                 },
                 onOpenRuleLibrary: {
                     if placement == .drawer { onDismiss() }

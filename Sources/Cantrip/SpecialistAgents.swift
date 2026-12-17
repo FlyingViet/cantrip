@@ -25,6 +25,8 @@ enum AgentNotificationTarget: String, Codable, CaseIterable, Equatable, Sendable
 /// Persisted specialist agent definition stored in `~/.cache/Cantrip/home/agents.json`.
 struct SpecialistAgent: Codable, Equatable, Identifiable, Sendable {
     var id: UUID
+    /// Only the owner-facing bot creation endpoint opts in. Existing specialists keep their policy.
+    var isFamiliarBot: Bool? = nil
     var name: String
     var subtitle: String
     var icon: String
@@ -193,6 +195,11 @@ enum SpecialistAgentRuntimeRegistry {
         lock.withLock {
             $0.agentSessionIDs.insert(sessionID)
             $0.sessionPolicies[sessionID] = policy
+            if policy.botPermissions != nil {
+                for id in $0.sessionPolicies.keys where $0.sessionPolicies[id]?.agentID == policy.agentID {
+                    $0.sessionPolicies[id] = policy
+                }
+            }
         }
     }
 
@@ -377,6 +384,9 @@ enum AgentConsultPolicy {
         context: AgentPolicyContext
     ) -> String? {
         let isCodingAgent = scope?.compiledPolicy.canAccessCodingProjects == true
+        if scope?.compiledPolicy.botPermissions != nil {
+            return "Team and bot consultations are limited to the supplied request."
+        }
         if let scope,
            let outcome = scope.compiledPolicy.evaluate(request, context: context, label: scope.targetAgentName) {
             switch outcome {
@@ -435,6 +445,7 @@ struct SpecialistAgentDocument: Codable, Equatable {
     var revision = UUID()
     var agents: [SpecialistAgent] = []
     var comms: [AgentCommsEvent] = []
+    var botNotebooks: [UUID: FamiliarBotNotebook]? = nil
 }
 
 enum SpecialistAgentError: LocalizedError {
@@ -477,6 +488,7 @@ struct SpecialistAgentCreateInput: Sendable {
     var modelTier: String = "standard"
     var privacyMode: String = "cloudAllowed"
     var notificationTarget: AgentNotificationTarget = .familiar
+    var isFamiliarBot = false
 }
 
 struct SpecialistAgentPatch: Sendable {
@@ -510,6 +522,7 @@ final class SpecialistAgentStore: ObservableObject {
 
     @Published private(set) var agents: [SpecialistAgent] = []
     @Published private(set) var comms: [AgentCommsEvent] = []
+    private(set) var botNotebooks: [UUID: FamiliarBotNotebook] = [:]
     @Published private(set) var revision = UUID()
 
     let fileURL: URL
@@ -558,12 +571,14 @@ final class SpecialistAgentStore: ObservableObject {
         guard FileManager.default.fileExists(atPath: fileURL.path) else {
             agents = []
             comms = []
+            botNotebooks = [:]
             return
         }
         do {
             if let doc = try PrivateFile.read(SpecialistAgentDocument.self, from: fileURL, decoder: Self.makeDecoder()) {
                 agents = doc.agents
                 comms = doc.comms
+                botNotebooks = doc.botNotebooks ?? [:]
                 revision = doc.revision
                 refreshRuntimeRegistry()
             }
@@ -572,10 +587,12 @@ final class SpecialistAgentStore: ObservableObject {
         }
     }
 
-    private func persist() throws {
+    private func persist(staged: [SpecialistAgent]? = nil) throws {
         let nextRevision = UUID()
-        let doc = SpecialistAgentDocument(version: 1, revision: nextRevision, agents: agents, comms: comms)
+        let doc = SpecialistAgentDocument(version: 1, revision: nextRevision, agents: staged ?? agents, comms: comms,
+                                           botNotebooks: botNotebooks.isEmpty ? nil : botNotebooks)
         try PrivateFile.write(doc, to: fileURL, encoder: Self.makeEncoder())
+        if let staged { agents = staged }
         revision = nextRevision
         refreshRuntimeRegistry()
         onAgentsChanged?(agents)
@@ -583,6 +600,21 @@ final class SpecialistAgentStore: ObservableObject {
 
     func agent(id: UUID) -> SpecialistAgent? {
         agents.first { $0.id == id }
+    }
+
+    func saveBotNotebook(_ notebook: FamiliarBotNotebook, for id: UUID, replacing revision: UUID) throws {
+        guard agent(id: id)?.isFamiliarBot == true, let previous = botNotebooks[id] else {
+            throw CantripHomeError(404, "Bot not found.")
+        }
+        guard previous.revision == revision else {
+            throw CantripHomeError(409, "This bot changed. Reload before saving.")
+        }
+        try notebook.validate(owner: id, agents: agents)
+        var updated = notebook
+        updated.revision = UUID()
+        botNotebooks[id] = updated
+        do { try persist() }
+        catch { botNotebooks[id] = previous; throw error }
     }
 
     func resolvedRules(for agent: SpecialistAgent) -> [ResolvedAgentRule] {
@@ -639,7 +671,7 @@ final class SpecialistAgentStore: ObservableObject {
         let validAgentIDs = Set(agents.map(\.id))
         let collaborators = Array(Set(input.allowedCollaborators).intersection(validAgentIDs))
 
-        let agent = SpecialistAgent(
+        var agent = SpecialistAgent(
             id: UUID(),
             name: name,
             subtitle: String(input.subtitle.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120)),
@@ -664,8 +696,18 @@ final class SpecialistAgentStore: ObservableObject {
             createdAt: now,
             updatedAt: now
         )
+        if input.isFamiliarBot {
+            agent.isFamiliarBot = true
+            try FamiliarBotNotebook.validateProfile(agent)
+            botNotebooks[agent.id] = FamiliarBotNotebook()
+        }
         agents.append(agent)
-        try persist()
+        do { try persist() }
+        catch {
+            agents.removeLast()
+            botNotebooks[agent.id] = nil
+            throw error
+        }
         return agent
     }
 
@@ -741,6 +783,7 @@ final class SpecialistAgentStore: ObservableObject {
             current.notificationTarget = target
         }
         current.updatedAt = now
+        if current.isFamiliarBot == true { try FamiliarBotNotebook.validateProfile(current) }
         let previous = agents[index]
         agents[index] = current
         do {
@@ -756,7 +799,6 @@ final class SpecialistAgentStore: ObservableObject {
     /// persistence fails, in-memory `agents` and runtime policy registry remain completely unchanged.
     func batchUpdate(_ updates: [(UUID, SpecialistAgentPatch)], now: Date = Date()) throws {
         guard !updates.isEmpty else { return }
-        let snapshotAgents = agents
         var staged = agents
         let validRuleIDs = Set(ruleLibrary.rules.map(\.id))
         let allIDs = Set(staged.map(\.id))
@@ -817,33 +859,40 @@ final class SpecialistAgentStore: ObservableObject {
             }
             if let target = patch.notificationTarget { current.notificationTarget = target }
             current.updatedAt = now
+            if current.isFamiliarBot == true { try FamiliarBotNotebook.validateProfile(current) }
             staged[index] = current
         }
 
-        let nextRevision = UUID()
-        let doc = SpecialistAgentDocument(version: 1, revision: nextRevision, agents: staged, comms: comms)
-        do {
-            try PrivateFile.write(doc, to: fileURL, encoder: Self.makeEncoder())
-        } catch {
-            agents = snapshotAgents
-            throw error
-        }
-        agents = staged
-        revision = nextRevision
-        refreshRuntimeRegistry()
-        onAgentsChanged?(agents)
+        try persist(staged: staged)
     }
 
     func delete(id: UUID) throws {
         guard let index = agents.firstIndex(where: { $0.id == id }) else {
             throw SpecialistAgentError.notFound("Specialist agent not found.")
         }
+        let previousAgents = agents
+        let previousNotebooks = botNotebooks
+        if agents[index].isFamiliarBot == true {
+            guard !CantripHomeStore.shared.tasks.contains(where: { $0.ownerAgentID == id }),
+                  !EventTriggerEngine.shared.list().contains(where: { $0.targetAgentID == id }) else {
+                throw SpecialistAgentError.forbidden("Remove the bot's routines and event watches before deleting it.")
+            }
+            botNotebooks[id] = nil
+            for owner in Array(botNotebooks.keys) {
+                botNotebooks[owner]?.revoke(id)
+            }
+        }
         agents.remove(at: index)
         for i in agents.indices {
             agents[i].allowedCollaborators.removeAll { $0 == id }
         }
+        do { try persist() }
+        catch {
+            agents = previousAgents
+            botNotebooks = previousNotebooks
+            throw error
+        }
         SpecialistAgentRuntimeRegistry.unregisterAgentSession(id)
-        try persist()
     }
 
     /// Promotes a custom agent-only rule into `ruleLibrary`, replacing it on the agent with a shared link.
@@ -965,17 +1014,25 @@ final class SpecialistAgentStore: ObservableObject {
         guard asker.allowedCollaborators.contains(targetAgentID) else {
             return (false, "\(target.name) is not in \(asker.name)'s allowed collaborators list.")
         }
+        if asker.isFamiliarBot == true || target.isFamiliarBot == true {
+            guard asker.isFamiliarBot == true, target.isFamiliarBot == true,
+                  target.allowedCollaborators.contains(askerAgentID) else {
+                return (false, "Both bots must explicitly allow each other.")
+            }
+        }
         return (true, nil)
     }
 
     /// Synchronizes Space ownership (`ownerAgentID`) with `HomeSpaces`.
     func syncSpaceOwnership(for agent: SpecialistAgent, spacesStore: HomeSpaces = .shared) {
+        guard agent.isFamiliarBot != true else { return }
         let owned = Set(agent.ownedSpaceIDs)
         spacesStore.syncOwner(agentID: agent.id, spaceIDs: owned)
     }
 
     /// Synchronizes Task ownership (`ownerAgentID`) with `CantripHomeStore`.
     func syncTaskOwnership(for agent: SpecialistAgent, homeStore: CantripHomeStore = .shared) {
+        guard agent.isFamiliarBot != true else { return }
         let owned = Set(agent.ownedTaskIDs)
         homeStore.syncOwner(agentID: agent.id, taskIDs: owned)
     }

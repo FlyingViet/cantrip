@@ -784,6 +784,10 @@ final class TabAskCoordinator {
             self.save()
         }
         let settings = AppSettings.shared
+        if targetAgent?.isFamiliarBot == true {
+            runner.start(prompt: prompt(""), question: question, turns: [])
+            return ask
+        }
         guard settings.memoryEnabled, !session.isPrivate, !session.isLocalPrivate else {
             runner.start(prompt: prompt(""), question: question, turns: context.turns)
             return ask

@@ -179,6 +179,7 @@ struct CantripResolvedAgentRule: Codable, Equatable, Hashable, Identifiable, Sen
 
 struct CantripSpecialistAgent: Codable, Equatable, Hashable, Identifiable, Sendable {
     var id: String
+    var isFamiliarBot: Bool? = nil
     var name: String
     var subtitle: String
     var icon: String

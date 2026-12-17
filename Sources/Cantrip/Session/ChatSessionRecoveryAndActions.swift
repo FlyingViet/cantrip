@@ -998,7 +998,7 @@ extension ChatSession {
         isWaitingOnBackgroundWatchers = false
         statusText = nil
         // Session layer: log the completed exchange for future grep.
-        if settings.memoryEnabled, !isPrivate, !isLocalPrivate, !isShadow, !finishedConsolidationLocalOnly,
+        if settings.memoryEnabled, !isFamiliarBot, !isPrivate, !isLocalPrivate, !isShadow, !finishedConsolidationLocalOnly,
            let assistantIdx = messages.lastIndex(where: { $0.role == .assistant }),
            !messages[assistantIdx].text.isEmpty,
            let userIdx = (finishedConsolidationSourceID != nil
@@ -1394,7 +1394,7 @@ extension ChatSession {
         deliveryStatus = nil
         mcpAppContext.removeAll()
         // Continuity: stash a digest of this conversation for the next one.
-        if messages.count >= 2, !isPrivate, !isLocalPrivate {
+        if messages.count >= 2, !isFamiliarBot, !isPrivate, !isLocalPrivate {
             let topics = messages.filter { $0.role == .user }.suffix(3)
                 .map { String(ConversationContextBuilder.stripInjectedEnvelopes($0.text).prefix(100)) }
                 .joined(separator: " | ")

@@ -42,12 +42,16 @@ struct FamiliarVoiceView: View {
         .preferredColorScheme(.dark)
         .task {
             configureFallbackCallbacks()
+            if store.activeAgentID != nil {
+                activateOnDeviceFallback()
+                return
+            }
             await duplex.start(remote: remote, systemHint: "Familiar personal voice assistant") {
                 activateOnDeviceFallback()
             }
         }
         .onChange(of: remote.selectedSession?.isStreaming) { wasStreaming, isStreaming in
-            guard duplex.mode.isFallback, wasStreaming == true, isStreaming == false else { return }
+            guard duplex.mode.isFallback || store.activeAgentID != nil, wasStreaming == true, isStreaming == false else { return }
             speakLatestReplyIfNew()
         }
         .onDisappear {
@@ -61,7 +65,11 @@ struct FamiliarVoiceView: View {
     private var fallbackSurface: some View {
         VStack(spacing: 16) {
             HStack(spacing: 10) {
-                DuplexVoiceModeBadge(mode: duplex.mode, aecActive: duplex.hardwareAECActive)
+                if let id = store.activeAgentID, let agent = remote.agents.first(where: { $0.id == id }) {
+                    Label(agent.name, systemImage: "mic").font(.headline)
+                } else {
+                    DuplexVoiceModeBadge(mode: duplex.mode, aecActive: duplex.hardwareAECActive)
+                }
                 Spacer()
                 Button(action: cleanupAndClose) {
                     Image(systemName: "xmark")
@@ -155,12 +163,20 @@ struct FamiliarVoiceView: View {
 
     private func configureFallbackCallbacks() {
         lastSpokenMessageID = latestAssistantMessage?.id
+        let target = store.activeAgentID
+        let server = remote.selectedServerID
         fallbackVoice.onFinalTranscript = { [weak remote] text in
             let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !cleaned.isEmpty, let remote else { return }
             Task {
-                if !remote.isFamiliarSelected && !remote.isHomeSelected { await remote.selectFamiliar() }
-                _ = await remote.send(cleaned, mode: .auto, sessionID: remote.selectedSessionID ?? CantripFamiliarIdentity.sessionID)
+                guard remote.selectedServerID == server else { return }
+                if let target {
+                    guard remote.selectedSessionID == target else { return }
+                    _ = await remote.send(cleaned, mode: .auto, sessionID: target)
+                } else {
+                    if !remote.isFamiliarSelected && !remote.isHomeSelected { await remote.selectFamiliar() }
+                    _ = await remote.send(cleaned, mode: .auto, sessionID: remote.selectedSessionID ?? CantripFamiliarIdentity.sessionID)
+                }
             }
         }
     }

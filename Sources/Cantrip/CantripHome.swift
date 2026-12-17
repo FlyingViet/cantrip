@@ -2662,7 +2662,8 @@ extension ChatSession {
             cantripHomeNotices += cantripHomeHeldFailures
             cantripHomeHeldFailures = []
         }
-        cantripHomeNotices += runCantripHomeBlockPass(lintBlocking: false).map(\.notice)
+        let failures = runCantripHomeBlockPass(lintBlocking: false)
+        cantripHomeNotices += failures.map(\.notice)
         guard let index = messages.lastIndex(where: { $0.role == .assistant }) else { return nil }
         let text = messages[index].text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cantripHomeNotices.isEmpty else { return text }
@@ -2759,6 +2760,16 @@ extension ChatSession {
 
     private func saveCantripHomeBlock(_ block: CantripHomeBlock, lintBlocking: Bool, messageIndex: Int) throws -> String {
         let store = CantripHomeStore.shared
+        if isFamiliarBot {
+            if block.kind == .artifact, let owner = effectiveSpecialistAgentID {
+                return try FamiliarBotNotebook.saveOutput(block.payload, owner: owner)
+            }
+            guard block.kind == .space else {
+                throw CantripHomeError(403, "Use the bot's controls to manage routines, permissions and handoffs.")
+            }
+            let proposal = try CantripHomeProtocol.decode(HomeSpaceProposal.self, from: block.payload)
+            return try saveBotPage(proposal, in: HomeSpaces.shared)
+        }
         switch block.kind {
         case .view:
             guard isAttendedHomeOrFamiliar else {

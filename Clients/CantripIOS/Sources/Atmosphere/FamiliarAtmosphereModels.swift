@@ -245,9 +245,14 @@ struct FamiliarConnectServerModel: Codable, Equatable, Identifiable, Sendable {
     var health: String
     var healthDetail: String
     var agentPermissions: [String: String]
+    var accountLabel: String? = nil
+    var authorizedBots: [String]? = nil
+    var accountReadOnly: Bool? = nil
+    var supportsBots: Bool? = nil
 
     var displayName: String {
-        name.replacingOccurrences(of: "-", with: " ")
+        if let accountLabel { return accountLabel }
+        return name.replacingOccurrences(of: "-", with: " ")
             .replacingOccurrences(of: "_", with: " ")
             .capitalized
     }

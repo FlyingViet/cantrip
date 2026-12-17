@@ -955,7 +955,7 @@ extension ChatSession {
             || activeConsolidationRequiresLocalOnly
         remoteCompletion = status == "succeeded" && !isPrivate && !isLocalPrivate
             ? RemoteCompletion(id: runID,
-                               sessionID: isCantripHomeRun ? Self.cantripHomeBackgroundID : id,
+                               sessionID: isFamiliarBot ? (effectiveSpecialistAgentID ?? id) : (isCantripHomeRun ? Self.cantripHomeBackgroundID : id),
                                title: notificationTitle,
                                summary: usesPrivatePreview ? familiarCompletionPreview(summary) : RemoteCompletion.preview(summary),
                                completedAt: finishedAt,

@@ -1660,6 +1660,11 @@ extension RemoteControlServer {
                 sendError(400, "message text is required", on: connection)
                 return
             }
+            do { try session.validateBotMessage(text) }
+            catch {
+                sendError(422, error.localizedDescription, on: connection)
+                return
+            }
             guard let rawMode = (body["mode"] ?? "auto") as? String,
                   let mode = MessageDeliveryMode(rawValue: rawMode) else {
                 sendError(400, "mode must be auto, queue, interrupt, or inject", on: connection)

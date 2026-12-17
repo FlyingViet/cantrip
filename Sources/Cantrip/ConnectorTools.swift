@@ -146,6 +146,10 @@ struct ConnectorAccess {
         if caller.role == .specialistAgents {
             guard let policy = caller.policy.agentPolicy, grant.agentIDs.contains(policy.agentID),
                   policy.allowedMCPServers.isEmpty || policy.allowedMCPServers.contains(server.name) else { return false }
+            if let modes = policy.botPermissions {
+                let key = DuplexVoiceToolPolicy.normalizeServerName(server.name)
+                guard policy.allowedMCPServers.contains(key), ["readOnly", "askBeforeActing"].contains(modes[key] ?? "") else { return false }
+            }
         }
 
         return true
@@ -156,9 +160,13 @@ struct ConnectorAccess {
         let policy = caller.policy
         func check(_ input: CantripHomeActionRequest, service: Bool) -> AgentPolicyOutcome {
             var agent = policy.agentPolicy
+            agent?.brokerVerifiedRead = request.readOnly
             if service, let key = request.server, agent?.allowedMCPServers.contains(key) == true {
                 // permits() already checked this exact account against the agent allowlist.
                 agent?.allowedMCPServers.insert(grant.policyName)
+                if let mode = agent?.botPermissions?[DuplexVoiceToolPolicy.normalizeServerName(key)] {
+                    agent?.botPermissions?[DuplexVoiceToolPolicy.normalizeServerName(grant.policyName)] = mode
+                }
             }
             return AgentPolicyGate.decide(input, guardrail: policy.guardrail, approval: policy.approval, label: policy.label,
                 workdir: policy.workdir, privacy: policy.privacy, agentPolicy: agent, consultScope: policy.consultScope,

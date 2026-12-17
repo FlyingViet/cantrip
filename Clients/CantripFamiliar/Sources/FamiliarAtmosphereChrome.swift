@@ -48,16 +48,46 @@ struct FamiliarTopBar: View {
             }
 
             if store.selectedTab == .home {
-                FamiliarCompanionAvatar(agent: agent, size: 26)
+                Menu {
+                    Button("Familiar", systemImage: store.activeAgentID == nil ? "checkmark" : "bubble.left") {
+                        store.selectAgent(nil)
+                    }
+                    ForEach(remote.agents.filter { !$0.canAccessCodingProjects }) { bot in
+                        Button(bot.name, systemImage: bot.id == store.activeAgentID ? "checkmark" : bot.icon) {
+                            store.selectAgent(bot.id)
+                        }
+                        .accessibilityIdentifier("familiar.bot.\(bot.id)")
+                    }
+                    Divider()
+                    Button("New bot", systemImage: "plus") { store.showingBotCreator = true }
+                        .accessibilityIdentifier("familiar.bot.new")
+                } label: {
+                    HStack(spacing: 6) {
+                        FamiliarCompanionAvatar(agent: agent, size: 26)
+                        Text(agent?.name ?? "Familiar")
+                            .font(.headline)
+                            .lineLimit(showsInlineClockAndBattery ? 1 : 2)
+                        Image(systemName: "chevron.down").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Switch bot, \(agent?.name ?? "Familiar")")
+                .accessibilityIdentifier("familiar.bot.switch")
+            } else {
+                Text(store.selectedTab.title)
+                    .font(.headline)
+                    .lineLimit(showsInlineClockAndBattery ? 1 : 2)
+                    .accessibilityAddTraits(.isHeader)
             }
-            Text(agent?.name ?? store.selectedTab.title)
-                .font(.headline)
-                .lineLimit(showsInlineClockAndBattery ? 1 : 2)
-                .accessibilityAddTraits(.isHeader)
 
             Spacer(minLength: 0)
             Menu {
-                if let agent {
+                if let agent, agent.isFamiliarBot == true {
+                    Button("Bot settings", systemImage: "slider.horizontal.3") { store.botControls = agent }
+                        .accessibilityIdentifier("familiar.bot.controls")
+                    Button("Team rooms", systemImage: "person.2") { store.selectedTab = .team }
+                } else if let agent {
                     Button("Edit profile", systemImage: "slider.horizontal.3") { store.editingAgent = agent }
                 } else if store.selectedTab == .home, remote.supportsSpecialistAgents || !remote.agents.isEmpty {
                     Button("Shared rule library", systemImage: "book.closed") { store.showingRuleLibrary = true }

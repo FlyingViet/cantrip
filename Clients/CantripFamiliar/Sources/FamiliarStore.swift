@@ -55,6 +55,8 @@ final class FamiliarStore: ObservableObject {
     @Published var showingNewSpaceSheet: Bool = false
     @Published var showingVoiceMode: Bool = false
     @Published var showingAgentCreator: Bool = false
+    @Published var showingBotCreator = false
+    @Published var botControls: CantripSpecialistAgent?
     @Published var showingRuleLibrary: Bool = false
     @Published var editingAgent: CantripSpecialistAgent?
     @Published var mascotPickerAgent: CantripSpecialistAgent?
@@ -79,21 +81,74 @@ final class FamiliarStore: ObservableObject {
     private var spaceRevalidateTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
     private weak var remote: CantripRemoteModel?
+    private var selectionTask: Task<Void, Never>?
+    private var selectionRevision = 0
+    private var draftByConversation: [String: String] = [:]
+
+    var draft: String {
+        get { draftByConversation[activeAgentID ?? CantripFamiliarIdentity.sessionID] ?? "" }
+        set {
+            objectWillChange.send()
+            draftByConversation[activeAgentID ?? CantripFamiliarIdentity.sessionID] = newValue.isEmpty ? nil : newValue
+        }
+    }
+
+    private func rememberSelection() {
+        guard let server = remote?.selectedServerID else { return }
+        UserDefaults.standard.set(activeAgentID, forKey: "familiar.bot.\(server.uuidString)")
+    }
+
+    func restoreConversation() async {
+        guard let remote, let server = remote.selectedServerID, remote.isConfigured else { return }
+        let revision = selectionRevision
+        let saved = UserDefaults.standard.string(forKey: "familiar.bot.\(server.uuidString)")
+        if saved != nil { await remote.refreshAgentsAndRules(silent: false) }
+        guard !Task.isCancelled, server == remote.selectedServerID, revision == selectionRevision else { return }
+        if let saved, remote.agents.contains(where: { $0.id == saved && !$0.canAccessCodingProjects }) {
+            activeAgentID = saved
+            await remote.selectAgent(id: saved)
+        } else {
+            activeAgentID = nil
+            await remote.selectFamiliar()
+        }
+    }
+
+    func serverChanged() {
+        selectionTask?.cancel()
+        selectionRevision += 1
+        activeAgentID = nil
+        draftByConversation = [:]
+        pendingChatPrompt = nil
+        botControls = nil
+        editingAgent = nil
+        showingBotCreator = false
+        selectedTeamRoomID = nil
+        duoRightPane = nil
+        presentedSharedContext = nil
+        resetCache()
+        selectedTab = .home
+    }
 
     var pinnedSpaces: [CantripSpaceSummary] {
         spaces.filter(\.pinned)
     }
 
     func selectAgent(_ id: String?) {
+        selectionRevision += 1
+        selectionTask?.cancel()
+        if id != activeAgentID {
+            closeDuoRightPane()
+            pendingChatPrompt = nil
+        }
         activeAgentID = id
         selectedTab = .home
         guard let remote else { return }
-        Task {
-            if let id {
-                await remote.selectAgent(id: id)
-            } else {
-                await remote.selectFamiliar()
-            }
+        rememberSelection()
+        let load = id.flatMap { remote.showAgent($0) }
+        selectionTask = Task {
+            guard !Task.isCancelled else { return }
+            if let load { await remote.loadSession(load) }
+            if id == nil { await remote.selectFamiliar() }
         }
     }
 
@@ -408,14 +463,9 @@ final class FamiliarStore: ObservableObject {
             suggestionsRevision = nil
             switch result.result {
             case "sent":
-                activeAgentID = nil
-                selectedTab = .home
+                selectAgent(nil)
                 requestChatScrollToLatest()
                 showToast(result.message ?? "Started in Familiar")
-                Task {
-                    await remote.selectFamiliar()
-                    await remote.refreshNow()
-                }
             case "openSpace":
                 if let spaceID = result.spaceID { openSpace(id: spaceID) }
             case "started":
@@ -500,6 +550,11 @@ final class FamiliarStore: ObservableObject {
     /// Routes a tapped Familiar push notification to Today (for Scout suggestions) or Home
     /// (for finished replies and Bitwarden/policy approvals), dismissing overlays first.
     func handleNotificationTarget(_ target: CantripNotificationTarget) async {
+        selectionRevision += 1
+        selectionTask?.cancel()
+        botControls = nil
+        editingAgent = nil
+        showingBotCreator = false
         showingSettings = false
         showingNewSpaceSheet = false
         showingVoiceMode = false
@@ -508,10 +563,12 @@ final class FamiliarStore: ObservableObject {
             selectedTab = .today
             await refreshAll(silent: false)
         } else {
-            activeAgentID = nil
+            activeAgentID = remote?.selectedAgentID
+            rememberSelection()
+            closeDuoRightPane()
             selectedTab = .home
             requestChatScrollToLatest()
-            remote?.setVisibleTab(CantripFamiliarIdentity.sessionID)
+            remote?.setVisibleTab(activeAgentID ?? CantripFamiliarIdentity.sessionID)
         }
     }
 

@@ -11,6 +11,31 @@ Settings and contextual actions. Appearance follows the system unless overridden
 Chat smooths live reply bursts without delaying the first text or final message.
 Reduce Motion and VoiceOver disable streaming animation.
 
+## Personal bots
+
+Enable Home on the paired Mac. Tap the conversation title → **New bot** to set a
+name, focus, companion and instructions. The same menu returns to another bot or
+Familiar. The last selection is saved per paired Mac; drafts are separate and
+stay in memory. Existing specialist profiles retain their previous permissions.
+
+Use **More → Bot settings** for the bot's editable notes, daily/weekday routines,
+low-disk watches, connected accounts, collaborators, Pages and skills. The Files
+section appears when the bot has saved text output. Only the brief you write is
+handed off. Inviting someone to a Team room does not share your direct messages.
+Bot voice uses on-device transcription and the selected thread, not the shared
+duplex assistant.
+
+Each bot starts without app access. Authorize an account for that bot in
+**Connections & Vault → Authorize an app**, then choose Read-only or Ask first.
+Signed-in accounts stay behind the Mac's connector broker. Do not paste secrets
+or payment details into chat, notes or skills. This is a single-owner pairing,
+not separate identities for users who share the pairing credential.
+
+See [bot behavior and verification](../../docs/spaces-and-familiar.md#personal-bots)
+for host requirements, limits and the isolated simulator workflow.
+
+## Conversation and navigation
+
 - **Chat:** Scroll up for earlier messages or tap **Latest** to return. The reply arrow quotes a response. Live previews, progress notes, subagents, MCP apps, inline images, widgets, canvases, links, Space launch cards, approvals and questions appear in context. Delivery options and queue controls appear as needed while Familiar works.
 - **Today (For You):** Proactive suggestions from Cantrip Home's Proactive Scout and scheduled tasks, with clickable links, one-tap actions, snooze, dismiss cooldowns, and topic muting—plus pinned Spaces and live-preview native Cantrip View thumbnails.
 - **Spaces:** Interactive mini-apps built by your agent via `cantrip-space` blocks and launched directly inside an offline sandboxed `WKWebView` with Cantrip's bundled iOS & iPhone Duo UI kit, automatic Duo viewport scaling and fold-crease awareness (`cantrip.viewport`, `.duo-split`, `.stage`), clickable external `http(s)`/`mailto:`/`tel:` hyperlinks opening outside the sandbox, Mac-synced persistent state (`cantrip.state`), verified read-only data bindings (`cantrip.data`), confirmation-gated actions (`cantrip.action`), live hot-reload without rebuilding the app, and an adaptive grid of live-preview native Cantrip View thumbnails.

@@ -618,13 +618,16 @@
         "Clients/CantripFamiliar/Sources/FamiliarRootView.swift",
         "Clients/CantripFamiliar/Sources/FamiliarDuoLayout.swift",
         "Clients/CantripFamiliar/Sources/FamiliarAtmosphereChrome.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarBotControls.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarApp.swift",
+        "Clients/CantripFamiliar/UITests/FamiliarBotUITests.swift",
         "Clients/CantripFamiliar/Sources/FamiliarChatView.swift",
         "Clients/CantripFamiliar/Sources/FamiliarStore.swift",
         "Clients/CantripFamiliar/Sources/FamiliarSettingsView.swift",
         "Clients/CantripFamiliar/UITests/FamiliarInteractiveMenuUITests.swift",
         "Clients/CantripFamiliar/Tests/FamiliarTests.swift"
       ],
-      "navigation": "Open Familiar -> chat. Tap the waveform for voice or type to send. Use the leading menu for Today, Team, Spaces, Connect and agents; More for Settings.",
+      "navigation": "Open Familiar -> tap the conversation title to create or switch bots. More -> Bot settings for memory, routines, authorized apps, handoffs, Pages, skills and saved files. The leading menu opens Today, Team, Spaces and Connect.",
       "driver": "xcuitest",
       "simDevice": "iPhone",
       "spec": {
@@ -922,6 +925,11 @@
       "platform": "macos",
       "title": "Host Specialist Agents, Shared Rule Library, Delegation Report-Back & AI Draft/Polish API",
       "ownerPaths": [
+        "Sources/Cantrip/FamiliarBotWire.swift",
+        "Sources/Cantrip/FamiliarBots.swift",
+        "Sources/Cantrip/RemoteControl/RemoteBotRoutes.swift",
+        "Tests/DuplexVoiceTests/FamiliarBotsXCTests.swift",
+        "Tests/DuplexVoiceTests/FamiliarBotSimulatorHost.swift",
         "Sources/Cantrip/SpecialistAgents.swift",
         "Sources/Cantrip/SharedRuleLibrary.swift",
         "Sources/Cantrip/PersonalFirewallAllowlist.swift",
@@ -943,6 +951,7 @@
       },
       "proof": {
         "assertions": [
+          "Owner-only bots restore separate SQLite histories and notes, reject ungranted tools, recheck linked skills and Pages, isolate generated files, and return scheduled results to the owning session.",
           "SpecialistAgentsXCTests and SpecialistAgentReportBackTests pass (agents.json & rules.json CRUD/sync/unlink/promote, cantrip-rule & cantrip-agent Home/Familiar chat blocks with multi-block ordering & strict validation, agentSessions isolation, soft+hard rule compilation, AgentPolicyGate enforcement, Familiar personal-only filtering & strong domain routing, Cantrip Home specialist vs Project Tab routing, dynamic coding-specialist injection into coding project tabs & child tabs with pipeline-gate consult rules, project-tab -> coding-agent hop-depth-1 read-only consults with noFileWrites/MCP scope & comms status logging, owned task rule inheritance, APNs routing, REST draft/polish endpoints, and Specialist Agent completion/failure report-backs to exact originating Familiar/Home chats with idempotency, parallel multi-agent main-conversation consolidation into one viable suggestion, localOnly privacy enforcement, loop prevention, direct 1:1 isolation, and single-notification delivery)"
         ]
       }

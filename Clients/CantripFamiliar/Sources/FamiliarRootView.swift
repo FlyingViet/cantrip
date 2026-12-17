@@ -756,6 +756,12 @@ private struct FamiliarAgentSheets: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .sheet(isPresented: $store.showingBotCreator) {
+                NavigationStack { FamiliarBotIdentityView(store: store, remote: remote, agent: nil) }
+            }
+            .sheet(item: $store.botControls) { agent in
+                FamiliarBotControls(store: store, remote: remote, agent: agent)
+            }
             .sheet(isPresented: $store.showingAgentCreator) {
                 CantripAgentCreatorView(
                     remote: remote,

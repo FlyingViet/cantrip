@@ -460,23 +460,27 @@ final class EventTriggerEngine {
             fireCount: 0
         )
         triggers[spec.id] = spec
-        persist()
+        do { try PrivateFile.write(list(), to: storageURL) }
+        catch { triggers[spec.id] = nil; throw EventTriggerError(500, "Could not save this watch.") }
         return spec
     }
 
     @discardableResult
     func setEnabled(id: UUID, enabled: Bool) throws -> EventTriggerSpec {
         guard var spec = triggers[id] else { throw EventTriggerError(404, "Trigger not found.") }
+        let previous = spec
         spec.enabled = enabled
         spec.lastStatus = enabled ? "armed" : "paused"
         triggers[id] = spec
-        persist()
+        do { try PrivateFile.write(list(), to: storageURL) }
+        catch { triggers[id] = previous; throw EventTriggerError(500, "Could not update this watch.") }
         return spec
     }
 
     func remove(id: UUID) throws {
-        guard triggers.removeValue(forKey: id) != nil else { throw EventTriggerError(404, "Trigger not found.") }
-        persist()
+        guard let previous = triggers.removeValue(forKey: id) else { throw EventTriggerError(404, "Trigger not found.") }
+        do { try PrivateFile.write(list(), to: storageURL) }
+        catch { triggers[id] = previous; throw EventTriggerError(500, "Could not remove this watch.") }
     }
 
     /// Fires a synthetic test event through the exact untrusted payload pipeline (bypassing cooldown).
@@ -768,11 +772,14 @@ final class EventTriggerEngine {
     private func deliverWakeToSession(spec: EventTriggerSpec, record: EventTriggerFireRecord) {
         guard let manager else { return }
         let prompt = record.formattedUntrustedWakePrompt()
-        if spec.targetKind == "agent", let agentID = spec.targetAgentID,
-           let agent = SpecialistAgentStore.shared.agent(id: agentID) {
+        if spec.targetKind == "agent" {
+            guard let agentID = spec.targetAgentID, let agent = SpecialistAgentStore.shared.agent(id: agentID) else {
+                Log.write("triggers: target unavailable for \(spec.id); not delivered")
+                return
+            }
             let session = manager.ensureAgentSession(for: agent)
             session.submitRemote(prompt, mode: .queue)
-        } else {
+        } else if spec.targetKind == "home" {
             manager.homeSession.submitRemote(prompt, mode: .queue)
         }
     }

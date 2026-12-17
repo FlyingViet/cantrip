@@ -1000,6 +1000,7 @@ private struct FamiliarCreateTeamRoomSheet: View {
     @State private var subtitle = ""
     @State private var selectedAgentIDs: Set<String> = []
     @State private var isCreating = false
+    @State private var creationError: String?
 
     var body: some View {
         NavigationStack {
@@ -1007,6 +1008,7 @@ private struct FamiliarCreateTeamRoomSheet: View {
                 Section("Room Details") {
                     TextField("Room name (e.g. Weekend Trip Planning)", text: $name)
                     TextField("Goal or topic (optional)", text: $subtitle)
+                    if let creationError { Text(creationError).foregroundStyle(.red) }
                 }
                 Section("Active Mascots") {
                     ForEach(remote.agents.filter { !$0.canAccessCodingProjects }) { agent in
@@ -1034,6 +1036,7 @@ private struct FamiliarCreateTeamRoomSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Create") {
                         isCreating = true
+                        creationError = nil
                         Task {
                             if let room = await remote.createFamiliarTeamRoom(
                                 name: name.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -1042,6 +1045,8 @@ private struct FamiliarCreateTeamRoomSheet: View {
                             ) {
                                 onCreated(room)
                                 dismiss()
+                            } else {
+                                creationError = remote.errorMessage ?? "The Mac did not confirm the new room."
                             }
                             isCreating = false
                         }

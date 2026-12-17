@@ -100,7 +100,6 @@ struct FamiliarChatView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    @State private var draft = ""
     @State private var replyDraft: CantripMessageReplyDraft? = nil
     @State private var jumpToMessageID: String? = nil
     @State private var jumpToMessageNonce = 0
@@ -116,7 +115,14 @@ struct FamiliarChatView: View {
     @FocusState private var composerFocused: Bool
 
     private var messages: [CantripRemoteMessage] {
-        remote.selectedSession?.transcript ?? []
+        conversationMatches ? (remote.selectedSession?.transcript ?? []) : []
+    }
+
+    private var conversationMatches: Bool {
+        if let id = store.activeAgentID {
+            return remote.selectedSessionID == id && remote.selectedSession?.id == id
+        }
+        return remote.selectedSessionID == CantripFamiliarIdentity.sessionID || remote.isHomeSelected
     }
 
     private var isStreaming: Bool {
@@ -140,8 +146,8 @@ struct FamiliarChatView: View {
     }
 
     private var canSend: Bool {
-        FamiliarChatPresentation.composerCanSend(
-            draft: draft,
+        conversationMatches && FamiliarChatPresentation.composerCanSend(
+            draft: store.draft,
             isSending: isSending,
             isMutating: remote.isMutating,
             isConfigured: remote.isConfigured,
@@ -185,7 +191,7 @@ struct FamiliarChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let activeAgent {
+            if let activeAgent, activeAgent.isFamiliarBot != true {
                 CantripAgentScopeBanner(agent: activeAgent) {
                     store.editingAgent = activeAgent
                 }
@@ -204,7 +210,7 @@ struct FamiliarChatView: View {
                             .allowsHitTesting(false)
                     }
                 }
-            if let codingHub = remote.familiarConnect?.codingHub, codingHub.status == "running" {
+            if activeAgent == nil, let codingHub = remote.familiarConnect?.codingHub, codingHub.status == "running" {
                 FamiliarCodingHubCard(status: codingHub) {
                     store.selectedTab = .connect
                 }
@@ -240,11 +246,6 @@ struct FamiliarChatView: View {
             consumePendingPrompt()
             if isChatVisible {
                 settleIfFollowingRequest += 1
-            }
-            Task {
-                if remote.isConfigured && store.activeAgentID == nil && !remote.isFamiliarSelected {
-                    await remote.selectFamiliar()
-                }
             }
         }
         .onChange(of: store.pendingChatPrompt) { _, _ in
@@ -311,10 +312,8 @@ struct FamiliarChatView: View {
                         .foregroundStyle(.primary)
                     Spacer(minLength: 4)
                     Button("Retry") {
-                        Task {
-                            await remote.selectFamiliar()
-                            await store.refreshAll(silent: true)
-                        }
+                        store.selectAgent(store.activeAgentID)
+                        Task { await remote.refreshNow() }
                     }
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.primary)
@@ -354,6 +353,7 @@ struct FamiliarChatView: View {
     }
 
     private func buildFamiliarTranscriptRows() -> [CantripTranscriptRow] {
+        guard conversationMatches else { return [] }
         var rows: [CantripTranscriptRow] = []
         let activeSessionID = remote.selectedSessionID ?? CantripFamiliarIdentity.sessionID
         let outboxItems = remote.outboxItems(forSession: activeSessionID)
@@ -604,7 +604,7 @@ struct FamiliarChatView: View {
     }
 
     private var showsVoice: Bool {
-        draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isSending
+        store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isSending
             && replyDraft == nil && remote.chatInputRequest == nil && !isStreaming
     }
 
@@ -613,7 +613,7 @@ struct FamiliarChatView: View {
             for: remote.chatInputRequest, mode: deliveryMode, recipient: activeAgent?.name ?? "Familiar"
         )
         return HStack(alignment: .bottom, spacing: 4) {
-            TextField(placeholder, text: $draft, prompt: Text(placeholder).foregroundStyle(Color.primary.opacity(0.65)), axis: .vertical)
+            TextField(placeholder, text: $store.draft, prompt: Text(placeholder).foregroundStyle(Color.primary.opacity(0.65)), axis: .vertical)
             .lineLimit(1...(dynamicTypeSize.isAccessibilitySize || chatAvailableHeight < 350 ? 2 : 6))
             .focused($composerFocused)
             .textFieldStyle(.plain)
@@ -675,29 +675,27 @@ struct FamiliarChatView: View {
         guard let pending = store.pendingChatPrompt, !pending.isEmpty else { return }
         store.pendingChatPrompt = nil
         if pending.hasSuffix(": ") {
-            draft = pending
+            store.draft = pending
             composerFocused = true
         } else {
-            draft = pending
+            store.draft = pending
             submitDraft()
         }
     }
 
     private func submitDraft() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isSending else { return }
+        let text = store.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard canSend, let targetID = remote.selectedSessionID else { return }
+        let server = remote.selectedServerID
         let mode = deliveryMode
         let pendingReply = replyDraft
         let isQueuedSend = (mode == .queue || mode == .auto) && isStreaming
-        draft = ""
+        store.draft = ""
         replyDraft = nil
         isSending = true
         Task {
             defer { isSending = false }
-            if remote.selectedSession == nil && !remote.isFamiliarSelected && !remote.isHomeSelected {
-                await remote.selectFamiliar()
-            }
-            let targetID = remote.selectedSession?.id ?? remote.selectedSessionID ?? CantripFamiliarIdentity.sessionID
+            guard remote.selectedServerID == server, remote.selectedSessionID == targetID else { return }
             let wasEmpty = messages.isEmpty && remote.outboxItems(forSession: targetID).isEmpty
             let replyPreview = pendingReply.map {
                 CantripOutboxReplyPreview(author: $0.displayAuthor, excerpt: $0.excerpt)
@@ -709,6 +707,7 @@ struct FamiliarChatView: View {
                 replyTo: pendingReply?.wirePayload,
                 replyPreview: replyPreview
             )
+            guard remote.selectedServerID == server, remote.selectedSessionID == targetID else { return }
             switch outcome {
             case .enqueued(let outboxID):
                 deliveryMode = .auto
@@ -724,7 +723,7 @@ struct FamiliarChatView: View {
                 scrollToLatestRequest += 1
                 await store.refreshAll(silent: true)
             case .failed:
-                if draft.isEmpty { draft = text }
+                if store.draft.isEmpty { store.draft = text }
                 if replyDraft == nil { replyDraft = pendingReply }
                 store.showToast(remote.errorMessage ?? remote.detailError ?? "Couldn't send message")
             }

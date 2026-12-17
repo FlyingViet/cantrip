@@ -5,6 +5,25 @@ import XCTest
 @testable import Hermes
 
 final class FamiliarTests: XCTestCase {
+    @MainActor
+    func testConversationDraftsDoNotFollowBotOrHostSwitches() {
+        let store = FamiliarStore()
+        let first = UUID().uuidString, second = UUID().uuidString
+        store.draft = "Main note"
+        store.selectAgent(first)
+        XCTAssertTrue(store.draft.isEmpty)
+        store.draft = "Private draft"
+        store.selectAgent(second)
+        XCTAssertTrue(store.draft.isEmpty)
+        store.selectAgent(first)
+        XCTAssertEqual(store.draft, "Private draft")
+        store.selectAgent(nil)
+        XCTAssertEqual(store.draft, "Main note")
+        store.serverChanged()
+        store.selectAgent(first)
+        XCTAssertTrue(store.draft.isEmpty)
+    }
+
     func testSpaceKitHTMLNeutralizesScriptCloseAndEnforcesOfflineCSP() {
         let summary = CantripSpaceSummary(
             id: "11111111-1111-4111-8111-111111111111",

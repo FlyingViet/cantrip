@@ -90,7 +90,8 @@ final class SessionManager: ObservableObject {
         }
         let session = makeSession?(agent.id) ?? ChatSession(id: agent.id, specialistAgentID: agent.id)
         session.specialistAgentNameOverride = agent.name
-        session.workdir = CantripHomeStore.rootDirectory.path
+        session.workdir = agent.isFamiliarBot == true
+            ? FamiliarBotNotebook.workspace(agent.id).path : CantripHomeStore.rootDirectory.path
         agentSessionSubscriptions[agent.id] = configure(session)
         agentSessions[agent.id] = session
         anyStreaming = managedSessions.contains { $0.isStreaming }
@@ -256,7 +257,7 @@ final class SessionManager: ObservableObject {
         }
         ChatSession.activePrivateSessionIDsProvider = { [weak self] in
             guard let self else { return [ChatSession.privateLocalID] }
-            var ids = Set(self.managedSessions.filter { $0.isPrivate || $0.isLocalPrivate }.map(\.id))
+            var ids = Set(self.managedSessions.filter { $0.isPrivate || $0.isLocalPrivate || $0.isFamiliarBot }.map(\.id))
             ids.insert(ChatSession.privateLocalID)
             return ids
         }
@@ -295,6 +296,7 @@ final class SessionManager: ObservableObject {
     /// tabs' status, replies to its `tab ask` questions and the tabs the message @mentions.
     /// Short lines; it reads more on demand.
     func tabContextNotes(for session: ChatSession, prompt: String = "") -> String? {
+        if session.isFamiliarBot { return nil }
         let watchNote: String? = session.isWatchVoice
             ? "(This is the dedicated Watch Voice tab — separate from Cantrip Home's main history. You have full access to all MCP tools, Cantrip CLI commands, and open project tabs: list open tabs with `\(TabInsight.command) tab list`, inspect one read-only with `\(TabInsight.command) tab read <ID>`, or ask a tab with `\(TabInsight.command) tab ask <ID> \"question\"`. Keep replies concise and spoken-friendly when answering Watch voice requests.)"
             : nil

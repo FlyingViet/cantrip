@@ -71,17 +71,19 @@ extension ChatSession {
             var excluded = roleExcluded
             excluded.insert(LSPBridge.serverName)
             excluded.insert(HomeLazyMCP.serverName)
-            if !compiled.allowedMCPServers.isEmpty {
+            if compiled.botPermissions != nil || !compiled.allowedMCPServers.isEmpty {
                 let configured = CantripHomeTaskTools.configuredServers()
                 excluded.formUnion(configured.filter {
                     $0 != ConnectorTools.name && !compiled.allowedMCPServers.contains(DuplexVoiceToolPolicy.normalizeServerName($0))
                 })
             }
+            if compiled.botPermissions != nil { excluded.formUnion(AgentCompiledPolicy.unavailableBotServers.subtracting([ConnectorTools.name])) }
             if let copilotBackend = copilot as? CopilotBackend {
                 copilotBackend.disabledMcpServers = excluded.isEmpty ? nil : Array(excluded).sorted()
             }
             claudeCode.excludedMcpServers = excluded
             codex.excludedMcpServers = excluded
+            acp.excludedMcpServers = excluded
         }
         return compiled
     }
@@ -90,6 +92,16 @@ extension ChatSession {
         guard let agentID = specialistAgentID,
               let agent = SpecialistAgentStore.shared.agent(id: agentID) else { return "" }
         let policy = compiled ?? SpecialistAgentStore.shared.compiledPolicy(for: agentID)
+        if agent.isFamiliarBot == true {
+            return """
+            You are \(agent.name), a dedicated personal teammate. \(agent.subtitle)
+            \(agent.expertise)
+            \(policy?.promptGuidance ?? "")
+            Write concise answers. No access to another bot's conversation, private memory, shared desktop or Vault.
+            External actions require per-use approval. Never request passwords or card details.
+            \(HomeSpaces.protocolGuidance)
+            """
+        }
         let collaborators = agent.collaborateWithAgents
             ? agent.allowedCollaborators.compactMap { SpecialistAgentStore.shared.agent(id: $0) }
             : []
@@ -127,6 +139,9 @@ extension ChatSession {
     func specialistAgentTurnContext(query: String) -> String {
         guard let agentID = specialistAgentID,
               let agent = SpecialistAgentStore.shared.agent(id: agentID) else { return "" }
+        if agent.isFamiliarBot == true {
+            return SpecialistAgentStore.shared.botContext(for: agentID, pages: HomeSpaces.shared.all)
+        }
         let ownedSpaces = HomeSpaces.shared.spaces.filter {
             $0.ownerAgentID == agentID || agent.ownedSpaceIDs.contains($0.id)
         }
@@ -467,6 +482,7 @@ extension ChatSession {
                                backendKind: BackendKind?,
                                generation: Int, includeMemory: Bool = true, taskHead: String? = nil,
                                completion: @escaping (String) -> Void) {
+        let includeMemory = includeMemory && !isFamiliarBot
         let memoryEnabled = settings.memoryEnabled && !isLocalPrivate && includeMemory
         let path = settings.memoryPath
         let searchIndex = settings.memorySearchIndex
@@ -632,6 +648,7 @@ extension ChatSession {
                 backendPrompt += "\n\n" + specialists
             }
         }
+        if isFamiliarBot { return backendPrompt }
         let ambientStart = backendPrompt.utf8.count
         defer {
             homeAmbientContext = isAttendedHomeOrFamiliar

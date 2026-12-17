@@ -413,8 +413,16 @@ final class CantripHomeBackgroundRunner {
                 jobs.removeAll { $0.id == job.id }
                 return
             }
-            note = startNote(for: current, job: job, now: now)
-            snapshotForShadow(current, jobID: job.id, note: note, now: now)
+            if let owner = current.ownerAgentID, SpecialistAgentStore.shared.agent(id: owner) == nil {
+                Log.write("home: missing owner for \(taskID), skipping rather than running with Home permissions")
+                jobs.removeAll { $0.id == job.id }
+                return
+            }
+            let bot = current.ownerAgentID.flatMap { SpecialistAgentStore.shared.agent(id: $0) }?.isFamiliarBot == true
+            if !bot {
+                note = startNote(for: current, job: job, now: now)
+                snapshotForShadow(current, jobID: job.id, note: note, now: now)
+            }
             guard store.beginTaskRun(taskID: taskID, runID: job.id, at: now) else {
                 shadowSnapshots[job.id] = nil
                 jobs.removeAll { $0.id == job.id }
@@ -441,6 +449,7 @@ final class CantripHomeBackgroundRunner {
         // Inherit owning Specialist Agent soft+hard rules and notification routing for agent-owned tasks.
         if let ownerAgentID = task?.ownerAgentID {
             session.ownerAgentID = ownerAgentID
+            if session.isFamiliarBot { session.workdir = FamiliarBotNotebook.workspace(ownerAgentID).path }
             if let compiled = SpecialistAgentStore.shared.compiledPolicy(for: ownerAgentID) {
                 SpecialistAgentRuntimeRegistry.registerTaskRunSession(sessionID, policy: compiled)
             }
@@ -578,6 +587,13 @@ final class CantripHomeBackgroundRunner {
         Log.write("home: background run \(jobID.uuidString) finished: \(status)")
         let cards = session.messages.last { $0.role == .assistant }?.cardDocuments(linkPreviews: false) ?? []
         store.complete(runID: jobID, status: status, summary: text, cards: cards)
+        if let owner = session.ownerAgentID, session.isFamiliarBot, let taskID,
+           store.tasks.contains(where: { $0.id == taskID && $0.ownerAgentID == owner }),
+           let agent = SpecialistAgentStore.shared.agent(id: owner) {
+            manager?.ensureAgentSession(for: agent).deliverBotResult(
+                jobID: jobID, title: finishedJob?.label ?? "Routine", status: status, summary: text
+            )
+        }
         if let taskID {
             // Views and Spaces showing this task's tool results, or refreshed after it, follow the run.
             let activities = session.messages.filter { $0.role == .assistant }.flatMap(\.activities)
@@ -698,7 +714,7 @@ final class CantripHomeBackgroundRunner {
     }
 
     private func retire(_ session: ChatSession) {
-        if let log = manager?.homeBackgroundSession {
+        if !session.isFamiliarBot, let log = manager?.homeBackgroundSession {
             SessionOutputFolders.shared.transfer(from: session.id, to: log.id)
             log.appendCantripHomeRun(session.messages)
         }

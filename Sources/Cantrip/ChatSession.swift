@@ -857,6 +857,8 @@ final class ChatSession: ObservableObject {
 
     func receive(_ text: String, mode: MessageDeliveryMode, includesAmbientContext: Bool,
                  fromUser: Bool = false, replyTo: MessageReplyReference? = nil) {
+        do { try validateBotMessage(text) }
+        catch { tabActionError = error.localizedDescription; return }
         if let privateStorageError {
             tabActionError = privateStorageError
             return
@@ -1757,18 +1759,21 @@ final class ChatSession: ObservableObject {
         if !isSlashCommand, automatedRun?.isIncident == false, let run = cantripHomeTask,
            let task = homeTasks.first(where: { $0.id == run.id }) {
             // Static protocol, then memory, then this task, then everything that changes per run.
-            writeCantripHomeTaskTabs()
+            if !isFamiliarBot { writeCantripHomeTaskTabs() }
             let ownerGuidance = activeAgentPolicy?.promptGuidance ?? ""
             let ownerPrefix = ownerGuidance.isEmpty ? "" : "\n\n(OWNING SPECIALIST AGENT RULES — \(activeAgentPolicy?.agentName ?? "Agent"):\n\(ownerGuidance))"
             taskHead = cantripHomeTaskStaticInstructions
                 .trimmingCharacters(in: .newlines) + ownerPrefix
+            if isFamiliarBot, let ownerAgentID {
+                taskHead = (taskHead ?? "") + SpecialistAgentStore.shared.botContext(for: ownerAgentID, pages: HomeSpaces.shared.all)
+            }
             let ambient = composeContext(onto: "", query: prompt, isFirstOfConversation: false,
                                          backendKind: backendKind,
                                          includesAmbientContext: includesAmbientContext,
                                          consumesStagedContext: consumesStagedContext,
                                          includesHomeInstructions: false)
             backendPrompt = "\n\n" + (preamble.map { $0 + "\n\n" } ?? "") + prompt
-                + CantripHomeTaskContext.workspaceData(for: task, in: homeTasks)
+                + CantripHomeTaskContext.workspaceData(for: task, in: isFamiliarBot ? [task] : homeTasks)
                 + (run.note.map { "\n\n" + $0 } ?? "") + ambient
         } else if !isSlashCommand {
             if let preamble {
@@ -1798,7 +1803,7 @@ final class ChatSession: ObservableObject {
         localModel.shadow = nil
         let privacyKind: PrivacyGateRequest.Kind? = isSlashCommand || councilMode || isLocalPrivate
             || cantripHomeShadow != nil ? nil
-            : isAttendedHomeOrFamiliar ? .homeChat
+            : isAttendedHomeOrFamiliar || (isSpecialistAgent && isFamiliarBot) ? .homeChat
             : isCantripHomeBackground && cantripHomeTask != nil && automatedRun?.isIncident != true ? .homeTask : nil
         let privacySettings = privacyKind.map { _ in PrivacyGate.shared.settings }
         let privacyGated = privacyKind.flatMap { kind in
@@ -1826,6 +1831,20 @@ final class ChatSession: ObservableObject {
                 userMessage: prompt,
                 previousTurns: previousTurns
             )
+            if self.isFamiliarBot {
+                do {
+                    guard let id = self.effectiveSpecialistAgentID,
+                          SpecialistAgentStore.shared.botNotebooks[id] != nil,
+                          self.workdir == (try FamiliarBotNotebook.prepareWorkspace(id)).path,
+                          backendKind != .copilotRemote, !self.councilMode else {
+                        self.handle(.failure("This bot needs its private workspace and a backend with per-action checks."))
+                        return
+                    }
+                } catch {
+                    self.handle(.failure("Bot workspace unavailable: \(error.localizedDescription)"))
+                    return
+                }
+            }
             if self.isCantripHomeBackground, backendKind == .copilotRemote {
                 // Fail closed: an unattended run needs a backend Cantrip can check per action.
                 self.handle(.failure(

@@ -22,6 +22,14 @@ extension RemoteControlServer {
         let path = request.path
         let parts = path.split(separator: "?")[0].split(separator: "/").dropFirst(3).map(String.init)
 
+        if parts == ["bots"] {
+            guard request.method == "POST" else { return sendError(405, "method not allowed", on: connection) }
+            guard AppSettings.shared.cantripHomeEnabled else {
+                return sendError(409, "Enable Home on the Mac before creating a bot.", on: connection)
+            }
+            handleCreateAgent(request, store: store, rulesStore: rulesStore, on: connection, bot: true)
+            return
+        }
         // POST /api/v1/agents/draft
         if parts == ["draft"] {
             guard request.method == "POST" else {
@@ -48,6 +56,10 @@ extension RemoteControlServer {
 
         guard let agentID = UUID(uuidString: parts[0]) else {
             sendError(404, "agent not found", on: connection)
+            return
+        }
+        if parts.count == 2, parts[1] == "bot" {
+            handleBotControls(agentID, request: request, on: connection)
             return
         }
 
@@ -261,7 +273,8 @@ extension RemoteControlServer {
         _ request: HTTPRequest,
         store: SpecialistAgentStore,
         rulesStore: SharedRuleLibrary,
-        on connection: RemoteRequestConnection
+        on connection: RemoteRequestConnection,
+        bot: Bool = false
     ) {
         guard request.body.count <= 262_144,
               let decoded = try? Self.agentDecoder().decode(CreateAgentRequest.self, from: request.body) else {
@@ -269,7 +282,7 @@ extension RemoteControlServer {
             return
         }
         do {
-            let input = SpecialistAgentCreateInput(
+            var input = SpecialistAgentCreateInput(
                 name: decoded.name,
                 subtitle: decoded.subtitle ?? "",
                 icon: decoded.icon ?? "sparkles",
@@ -290,6 +303,13 @@ extension RemoteControlServer {
                 privacyMode: decoded.privacyMode ?? "cloudAllowed",
                 notificationTarget: decoded.notificationTarget ?? .familiar
             )
+            if bot {
+                input = SpecialistAgentCreateInput(
+                    name: decoded.name, subtitle: decoded.subtitle ?? "", icon: decoded.icon ?? "bubble.left",
+                    accent: decoded.accent ?? "#6951C6", mascotID: decoded.mascotID,
+                    expertise: decoded.expertise ?? "", sharedRuleLinks: [], showInCantrip: false, isFamiliarBot: true
+                )
+            }
             let created = try store.create(input)
             store.syncSpaceOwnership(for: created)
             store.syncTaskOwnership(for: created)
@@ -303,6 +323,8 @@ extension RemoteControlServer {
             sendJSON(response, status: 201, on: connection)
         } catch let error as SpecialistAgentError {
             sendError(error.status, error.localizedDescription, on: connection)
+        } catch let error as CantripHomeError {
+            sendError(error.status, error.message, on: connection)
         } catch {
             sendError(500, "Could not save agent: \(error.localizedDescription)", on: connection)
         }
@@ -321,6 +343,10 @@ extension RemoteControlServer {
             return
         }
         do {
+            if store.agent(id: agentID)?.isFamiliarBot == true,
+               decoded.connectPermissions != nil || decoded.allowedMCPServers != nil || decoded.allowedCollaborators != nil {
+                throw CantripHomeError(403, "Use bot settings to change connections or links.")
+            }
             let patch = SpecialistAgentPatch(
                 name: decoded.name,
                 subtitle: decoded.subtitle,
@@ -343,14 +369,18 @@ extension RemoteControlServer {
                 notificationTarget: decoded.notificationTarget
             )
             let updated = try store.update(id: agentID, patch: patch)
-            if decoded.ownedSpaceIDs != nil { store.syncSpaceOwnership(for: updated) }
-            if decoded.ownedTaskIDs != nil { store.syncTaskOwnership(for: updated) }
+            if updated.isFamiliarBot != true {
+                if decoded.ownedSpaceIDs != nil { store.syncSpaceOwnership(for: updated) }
+                if decoded.ownedTaskIDs != nil { store.syncTaskOwnership(for: updated) }
+            }
             _ = manager?.ensureAgentSession(for: updated)
             var body = agentDetailJSON(updated, store: store, on: connection)
             body["agentsRevision"] = store.revision.uuidString
             sendJSON(body, on: connection)
         } catch let error as SpecialistAgentError {
             sendError(error.status, error.localizedDescription, on: connection)
+        } catch let error as CantripHomeError {
+            sendError(error.status, error.message, on: connection)
         } catch {
             sendError(500, "Could not update agent: \(error.localizedDescription)", on: connection)
         }

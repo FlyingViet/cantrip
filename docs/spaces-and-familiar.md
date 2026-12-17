@@ -18,6 +18,67 @@ to reach Today, Team, Spaces, Connect and your agents. Use More for Settings and
    edits on your Mac and launches directly inside Familiar—with no iOS rebuild or app update—plus
    an adaptive grid of live-preview native Cantrip View thumbnails.
 
+## Personal bots
+
+The paired owner creates a bot with `POST /api/v1/agents/bots`. The Mac creates
+a Specialist Agent, not a project tab. Its UUID is also its persistent session
+ID. Existing specialists are not converted. The app uses the regular sessions
+API for conversation, the profile PATCH for identity, and authenticated
+`GET|POST /api/v1/agents/{id}/bot` for owner controls. The Foundation wire
+contract is `FamiliarBotWire.swift`. The pairing credential represents one
+trusted owner; do not distribute it as a guest login.
+
+- **Memory:** The user edits the bot's notebook explicitly. Notebook mutations
+  require its current revision. Notes are stored in the protected agent
+  document, not in the agent index or the global memory library. Clearing a
+  note changes future prompts, not text already sent. Detection of sensitive
+  input is a precaution, not a password manager.
+- **Routines:** With Home enabled and Cantrip running on the Mac, the task
+  scheduler runs daily/weekday routines in the selected time zone even when
+  Familiar is closed. Hidden runs inherit bot policy and return their summary
+  to the owning conversation. Low-disk watches use the trigger engine, with
+  one-hour deduplication. Swipe to remove a routine. Background notifications
+  and Familiar push registration are both required for delivery to a phone.
+- **Collaboration:** Linking grants reciprocal handoffs; unlinking stops future
+  requests. A handoff sends the entered brief to the recipient, not a transcript.
+  Team consultations use only the shared request and room context, without the
+  bot's private memory, direct messages or tools.
+- **Pages and skills:** Request a self-contained `cantrip-space` Page in chat.
+  The owner may grant another bot read-only access to its saved state. Bots
+  cannot replace another Page's code, bind arbitrary tools or delete Pages.
+  Skills are explicitly saved prompt workflows, not global CLI skills. Run a
+  skill under the receiving bot's permissions. Revocation applies to future
+  use; it cannot retract a previously delivered brief or result.
+- **Files:** `cantrip-artifact` accepts `title` and `text` in a bot conversation.
+  The host assigns a UUID and writes inert text (32 files per bot, 16 KiB each).
+  Use Files to read or share a draft. No shell, unrestricted filesystem,
+  dedicated graphical desktop, script execution or shared browser profile is
+  granted. Those require a separately isolated execution service.
+- **Apps:** Connectors must be enabled and the provider must offer an authorized
+  account for this Mac. The grant must include the bot and the bot's own mode
+  must also permit the operation. Mutations require one-time approval. The
+  existing broker prohibits account access in unattended task runs. OAuth and
+  Keychain are the credential boundary; bots cannot read passwords, contacts
+  from a vault, or payment cards. No provider sign-in is performed by installation.
+
+### Reproduce the checks
+
+Run `Scripts/cantrip-verify run macos-specialist-agents`, `familiar-suite`
+and `familiar-duo-layout` separately. For the opt-in paired test, use a fresh
+temporary directory for both `HOME` and `CFFIXED_USER_HOME` **on the test host
+only**, a random UUID for `FAMILIAR_BOT_FIXTURE_TOKEN` and an unused loopback
+port for `FAMILIAR_BOT_FIXTURE_PORT`. Run `swift test -j 3 --filter
+FamiliarBotSimulatorHost/testPairedSimulator`. The host uses isolated stores
+and a deterministic reply backend. Never point this test at a paired Mac.
+
+In `Clients/CantripFamiliar`, generate the project, lease the iPhone and set
+`TEST_RUNNER_FAMILIAR_BOT_FIXTURE_URL` to the loopback URL and
+`TEST_RUNNER_FAMILIAR_BOT_FIXTURE_TOKEN` to the same temporary UUID. Run
+`xcodebuild test -scheme CantripFamiliarUITests -destination "id=$UDID"
+-parallel-testing-enabled NO -only-testing:CantripFamiliarUITests/FamiliarBotUITests`.
+Create `finish-bot-qa` inside the scratch host directory to end the fixture
+and release the simulator. Inspect the three `bot-*` XCTest attachments.
+
 ### iPhone Duo Adaptation & Space Auto-Scaling
 
 - **Native Duo navigation:** The compact header shares the camera-safe band with time and battery.

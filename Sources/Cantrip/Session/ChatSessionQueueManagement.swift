@@ -105,6 +105,7 @@ extension ChatSession {
     /// Replaces the text of a queued prompt in place while preserving its position and metadata.
     @discardableResult
     func editQueued(id: UUID, text: String) throws -> (previous: QueuedPrompt, updated: QueuedPrompt, index: Int) {
+        try validateBotMessage(text)
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             throw QueueManagementError(400, "Queued prompt text can't be empty.")
@@ -171,6 +172,7 @@ extension ChatSession {
             customText: text,
             clearDependsOn: clearDependsOn
         )
+        try validateBotMessage(mergedText)
         let mergedWaitNotice = Self.mergedWaitNotice(from: orderedItems)
         let mergedItem = QueuedPrompt(
             id: orderedItems[0].id,

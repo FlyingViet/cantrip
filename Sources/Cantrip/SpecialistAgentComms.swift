@@ -157,6 +157,13 @@ extension TabAskChild {
         memory: String,
         askerWorkdir: String? = nil
     ) -> String {
+        if agent.isFamiliarBot == true {
+            return """
+            You are \(agent.name), \(agent.subtitle). \(agent.expertise)
+            Answer from this shared request only, without private conversation, tools, files or memory.
+            Request from \(askerTitle): \(question)
+            """
+        }
         let compiled = SpecialistAgentStore.shared.compiledPolicy(for: agent.id)
         let ownedSpaces = HomeSpaces.shared.spaces.filter {
             $0.ownerAgentID == agent.id || agent.ownedSpaceIDs.contains($0.id)

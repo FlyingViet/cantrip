@@ -59,20 +59,24 @@ struct FamiliarApp: App {
                     remoteModel.setAppActive(scenePhase == .active)
                     env.select(.home)
                     store.attach(to: remoteModel)
-                    openNotification()
-                    Task {
-                        if remoteModel.isConfigured {
-                            await remoteModel.selectFamiliar()
-                            await store.refreshAll(silent: false)
-                        }
-                    }
                 }
                 #if DEBUG
                 .task {
                     await CantripUITestFixtures.pairRemoteIfRequested(remoteModel, env: env)
-                    if remoteModel.isConfigured {
-                        await remoteModel.selectFamiliar()
-                        await store.refreshAll(silent: false)
+                }
+                #endif
+                .task(id: remoteModel.selectedServerID) {
+                    store.attach(to: remoteModel)
+                    guard remoteModel.isConfigured else { return }
+                    if notifications.pendingTarget != nil {
+                        openNotification()
+                    } else {
+                        await store.restoreConversation()
+                    }
+                    guard !Task.isCancelled else { return }
+                    await store.refreshAll(silent: false)
+                    #if DEBUG
+                    if !Task.isCancelled {
                         let args = ProcessInfo.processInfo.arguments
                         if let idx = args.firstIndex(of: "-FamiliarUITestOpenSpace"), idx + 1 < args.count {
                             store.openSpace(id: args[idx + 1])
@@ -84,8 +88,8 @@ struct FamiliarApp: App {
                             store.showingNewSpaceSheet = true
                         }
                     }
+                    #endif
                 }
-                #endif
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
                         notifications.clearBadge()
@@ -118,14 +122,8 @@ struct FamiliarApp: App {
                 .onChange(of: notifications.deviceToken) { _, _ in
                     remoteModel.refreshCompletionNotificationRegistration(force: true)
                 }
-                .onChange(of: remoteModel.selectedServerID) { _, newID in
-                    guard newID != nil, remoteModel.isConfigured else { return }
-                    store.closeSpace()
-                    store.selectedTab = .home
-                    Task {
-                        await remoteModel.selectFamiliar()
-                        await store.refreshAll(silent: false)
-                    }
+                .onChange(of: remoteModel.selectedServerID) { _, _ in
+                    store.serverChanged()
                 }
                 .onOpenURL { url in
                     handleOpenURL(url)

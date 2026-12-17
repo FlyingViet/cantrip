@@ -31,7 +31,7 @@ extension ChatSession {
                             : "Scheduled and automated runs can't hand work to tabs."
                     )
                 }
-                guard !isSpecialistAgent else {
+                guard !isSpecialistAgent && !isFamiliarBot else {
                     throw CantripHomeError(
                         403, "Specialist Agents can't emit `cantrip-delegate` blocks; use read-only collaborator consults (`tab ask`) instead."
                     )

@@ -173,6 +173,33 @@ final class ConnectorXCTests: XCTestCase {
         }
     }
 
+    func testBotAccountAndModeMustBothAuthorizeTheSameRead() throws {
+        var agent = SpecialistAgent(name: "Reader")
+        agent.isFamiliarBot = true
+        var target = server(ConnectorDirectory.recommendations[0], name: "connector_sample")
+        target.roleOverrides["agents"] = true
+        let key = target.name
+        func access() -> ConnectorAccess {
+            let policy = SharedRuleCompiler.compile(agent: agent, library: [])
+            let caller = HomeLazyMCPHost.Caller(hello: hello, role: .specialistAgents,
+                policy: CodeModePolicy(approval: .automatic, agentPolicy: policy))
+            return ConnectorAccess(index: ConnectorIndex([target]), ready: [key: UUID()], run: UUID(), caller: caller)
+        }
+        target.connector?.agentIDs = [agent.id]
+        XCTAssertFalse(access().permits(target))
+        agent.allowedMCPServers = [key]
+        agent.connectPermissions = [key: "readOnly"]
+        let granted = access()
+        XCTAssertTrue(granted.permits(target))
+        let grant = try XCTUnwrap(target.connector)
+        let read = CantripHomeActionRequest(kind: .mcp, server: key, tool: "list_issues", readOnly: true)
+        guard case .allow = granted.decision(read, grant: grant) else { return XCTFail("Brokered read denied") }
+        let write = CantripHomeActionRequest(kind: .mcp, server: key, tool: "delete_issue")
+        guard case .deny = granted.decision(write, grant: grant) else { return XCTFail("Read-only bot could write") }
+        target.connector?.agentIDs = []
+        XCTAssertFalse(access().permits(target))
+    }
+
     func testScalingAndRouting() async throws {
         let host = HomeLazyMCPHost()
         let output = ProcessInfo.processInfo.environment["CANTRIP_CONNECTOR_BENCH"].map { URL(fileURLWithPath: $0) }

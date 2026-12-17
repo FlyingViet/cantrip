@@ -978,7 +978,15 @@ final class CantripRemoteModel: ObservableObject {
         do {
             try await selectNotificationServer(target)
             if target.kind != "proactiveSuggestion" {
-                await selectFamiliar()
+                let id = target.sessionID.uuidString
+                if id != CantripFamiliarIdentity.sessionID, !agents.contains(where: { $0.id == id }) {
+                    await refreshAgentsAndRules(silent: true)
+                }
+                if agents.contains(where: { $0.id == id && !$0.canAccessCodingProjects }) {
+                    await selectAgent(id: id)
+                } else {
+                    await selectFamiliar()
+                }
                 await refreshNow()
                 if target.kind == "input" {
                     showingMacAccess = false

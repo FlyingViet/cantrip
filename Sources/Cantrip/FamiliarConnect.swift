@@ -421,11 +421,20 @@ enum FamiliarConnectService {
     static func permissionPatch(
         for agent: SpecialistAgent,
         serverName rawServer: String,
-        mode: FamiliarConnectPermissionMode
+        mode: FamiliarConnectPermissionMode,
+        account: MCPServer? = nil
     ) throws -> SpecialistAgentPatch {
         let server = DuplexVoiceToolPolicy.normalizeServerName(rawServer)
         guard !server.isEmpty else {
             throw CantripHomeError(400, "Provide a connection server name.")
+        }
+        if agent.isFamiliarBot == true, mode != .off {
+            guard let account, account.enabled, account.name == rawServer, let grant = account.connector,
+                  grant.agentIDs.contains(agent.id), !grant.readOnly || mode == .readOnly,
+                  !AgentCompiledPolicy.unavailableBotServers.contains(server),
+                  !AgentCompiledPolicy.unavailableBotServers.contains(grant.policyName) else {
+                throw CantripHomeError(403, "Authorize this bot for the account in Connectors first.")
+            }
         }
 
         var allowed = agent.allowedMCPServers.map(DuplexVoiceToolPolicy.normalizeServerName)
@@ -495,12 +504,13 @@ enum FamiliarConnectService {
         agentID: UUID,
         serverName rawServer: String,
         mode: FamiliarConnectPermissionMode,
-        agentStore: SpecialistAgentStore = .shared
+        agentStore: SpecialistAgentStore = .shared,
+        account: MCPServer? = nil
     ) throws -> SpecialistAgent {
         guard let agent = agentStore.agent(id: agentID) else {
             throw CantripHomeError(404, "Specialist agent not found.")
         }
-        let patch = try permissionPatch(for: agent, serverName: rawServer, mode: mode)
+        let patch = try permissionPatch(for: agent, serverName: rawServer, mode: mode, account: account)
         return try agentStore.update(id: agentID, patch: patch)
     }
 
@@ -560,7 +570,7 @@ enum FamiliarConnectService {
                 }
             }
 
-            return [
+            var item: [String: Any] = [
                 "name": server.name,
                 "remote": server.isRemote,
                 "oauth": server.oauth,
@@ -572,6 +582,13 @@ enum FamiliarConnectService {
                 "healthDetail": healthDetail,
                 "agentPermissions": agentModes,
             ]
+            if let grant = server.connector {
+                item["accountLabel"] = "\(grant.listing.title) · \(grant.account)"
+                item["authorizedBots"] = grant.agentIDs.map(\.uuidString)
+                item["accountReadOnly"] = grant.readOnly
+            }
+            item["supportsBots"] = server.connector != nil && !AgentCompiledPolicy.unavailableBotServers.contains(normName)
+            return item
         }
 
         // Quiet on-demand Cantrip Coding Hub bridge status (never exposes code/repo paths unless a live task runs).
@@ -661,7 +678,8 @@ extension RemoteControlServer {
                     agentID: agentID,
                     serverName: server,
                     mode: mode,
-                    agentStore: agentStore
+                    agentStore: agentStore,
+                    account: hub.snapshot.servers.first { $0.name == server }
                 )
                 sendJSON(FamiliarConnectService.payload(hub: hub, agentStore: agentStore, manager: manager), on: connection)
             } catch let err as CantripHomeError {

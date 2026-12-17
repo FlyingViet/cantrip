@@ -54,6 +54,7 @@ targets:
           - Hermes.entitlements
           - Assets.xcassets
       - path: ../CantripIOS/Shared
+      - path: ../../Sources/Cantrip/FamiliarBotWire.swift
     info:
       path: Sources/Info.plist
       properties:

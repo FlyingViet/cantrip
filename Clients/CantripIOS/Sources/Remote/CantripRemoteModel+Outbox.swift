@@ -244,6 +244,7 @@ extension CantripRemoteModel {
         // never land in Caches plists.
         let isEphemeral = target == nil
             || target?.isLocalPrivate == true
+            || agents.contains(where: { $0.id == sessionID && $0.isFamiliarBot == true })
             || CantripPrivateLocalIdentity.isPrivateLocal(sessionID)
             || !images.isEmpty
         let item = CantripOutboxItem(

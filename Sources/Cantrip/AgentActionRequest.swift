@@ -12,6 +12,8 @@ struct CantripHomeActionRequest: Equatable {
     var tool: String?
     var mcpArguments: String?
     var readOnly = false
+    /// Outer policy preflight only. The account broker repeats authorization on the resolved tool.
+    var connectorDispatch = false
     var writesFiles = false
     /// Text typed into a task that's already running, so Cantrip can't tell which program reads it.
     var taskInput = false
@@ -137,6 +139,7 @@ struct CantripHomeActionRequest: Equatable {
                     mcpArguments: Self.formatMCPArguments(targetArgs),
                     readOnly: false
                 )
+                connectorDispatch = trimmedServer?.lowercased() == "cantrip_connectors"
                 return
             }
         }
