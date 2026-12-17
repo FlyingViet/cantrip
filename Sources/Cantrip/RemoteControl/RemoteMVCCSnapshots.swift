@@ -1038,7 +1038,9 @@ extension RemoteControlServer {
             let messages = session.messages
             let end = pageEnd
             let live = session.liveReplyID
-            let currentSeq = session.isLocalPrivate ? 0 : max(session.latestSeq, StateStore.shared.latestSeq(for: sessionID))
+            // Only acknowledge events represented by these immutable messages. The store can
+            // advance while the response waits in the encoding pool.
+            let currentSeq = session.isLocalPrivate ? 0 : session.latestSeq
             result["latestSeq"] = currentSeq
 
             var exchangeStart: Int?
@@ -1077,7 +1079,8 @@ extension RemoteControlServer {
                 currentSeq: currentSeq,
                 isPrivateOrLocalPrivate: session.isLocalPrivate,
                 fetchEvents: { cursor, limit in
-                    (try? StateStore.shared.sessionEvents(sessionID: sessionID, afterSeq: cursor, limit: limit)) ?? []
+                    let events = (try? StateStore.shared.sessionEvents(sessionID: sessionID, afterSeq: cursor, limit: limit)) ?? []
+                    return events.filter { $0.seq <= currentSeq }
                 },
                 fetchMessageIDsAfterSeq: { cursor in
                     StateStore.shared.messageIDsModifiedAfterSeq(sessionID: sessionID, afterSeq: cursor)

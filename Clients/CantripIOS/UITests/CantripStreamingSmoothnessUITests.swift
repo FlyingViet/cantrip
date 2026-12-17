@@ -309,6 +309,38 @@ final class CantripStreamingSmoothnessUITests: XCTestCase {
         if let shotPath = env["CANTRIP_UITEST_THINKING_SCREENSHOT"], !shotPath.isEmpty {
             try? shot.pngRepresentation.write(to: URL(fileURLWithPath: shotPath))
         }
+        let progressID = "30000000-0000-0000-0000-000000000002"
+        let chipID = "cantrip.reasoning.chip.\(progressID)"
+        func progressChip(_ title: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(
+                NSPredicate(format: "identifier == %@ AND label CONTAINS %@", chipID, title)
+            ).firstMatch
+        }
+        let expanded = app.descendants(matching: .any)["cantrip.reasoning.inline.expanded.\(progressID)"]
+        for (phase, title) in [("step", "Checking files"), ("summary", "Review in progress")] {
+            try postEndpoint(baseURL: baseURL, path: "api/v1/qa/\(phase)")
+            XCTAssertTrue(progressChip(title).waitForExistence(timeout: 5), "Missing live title: \(title)")
+            XCTAssertFalse(expanded.exists, "Progress must not open the disclosure")
+        }
+        let before = try XCTUnwrap(fetchQAStatus(baseURL: baseURL))
+        let connections = try XCTUnwrap(before["tab_connections"] as? Int)
+        let cursor = try XCTUnwrap(before["tab_seq"] as? Int)
+        XCTAssertGreaterThan(connections, 0)
+        try postEndpoint(baseURL: baseURL, path: "api/v1/qa/reconnect")
+        // Wait on the fixture during the retry backoff, not repeated full-window AX snapshots.
+        XCTAssertTrue(waitUntil(timeout: 12) { self.fetchQAStatus(baseURL: baseURL)?["recovered_delta"] as? Bool == true })
+        let after = try XCTUnwrap(fetchQAStatus(baseURL: baseURL))
+        XCTAssertGreaterThan(try XCTUnwrap(after["tab_connections"] as? Int), connections)
+        XCTAssertEqual(after["tab_last_event_id"] as? String, String(cursor))
+        let chip = progressChip("Review complete")
+        XCTAssertTrue(chip.waitForExistence(timeout: 5))
+        XCTAssertTrue(chip.label.contains("1 step"))
+        XCTAssertFalse(expanded.exists)
+        XCTAssertTrue(app.textViews.matching(NSPredicate(format: "value CONTAINS 'Waiting for checks.' OR label CONTAINS 'Waiting for checks.'")).firstMatch.exists)
+        let progressShot = XCTAttachment(screenshot: app.screenshot())
+        progressShot.name = "reconnected-progress"
+        progressShot.lifetime = .keepAlways
+        add(progressShot)
         try postEndpoint(baseURL: baseURL, path: "api/v1/qa/finish-tab-thinking")
         Thread.sleep(forTimeInterval: 0.25)
 

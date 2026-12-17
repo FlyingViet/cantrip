@@ -142,7 +142,10 @@ enum CantripReasoningFormat {
         let byNumber = Dictionary(loaded.enumerated().map { ($1.number ?? $0 + 1, $1) }) { first, _ in first }
         let merged = titles.enumerated().map { index, step -> CantripRemoteReasoningStep in
             if !step.text.isEmpty { return step }
-            return byNumber[step.number ?? index + 1] ?? step
+            guard let cached = byNumber[step.number ?? index + 1] else { return step }
+            return CantripRemoteReasoningStep(title: step.title.isEmpty ? cached.title : step.title,
+                                              text: cached.text, number: step.number ?? cached.number,
+                                              timestamp: step.timestamp ?? cached.timestamp)
         }
         return merged.count >= loaded.count ? merged : loaded
     }
@@ -237,7 +240,7 @@ struct CantripReasoningSteps: View {
 
     private var revisionKey: String {
         let chars = shown.reduce(0) { $0 + $1.title.count + $1.text.count }
-        return "\(streaming)|\(shown.count)|\(chars)|\(attempt)"
+        return "\(streaming)|\(shown.count)|\(chars)|\(attempt)|\(shown.last?.title ?? "")"
     }
 
     private var hasAnyStepDetails: Bool {

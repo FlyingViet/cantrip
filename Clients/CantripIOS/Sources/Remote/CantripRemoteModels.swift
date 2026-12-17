@@ -180,13 +180,13 @@ struct CantripRemoteBuildRun: Decodable, Equatable, Identifiable {
 struct CantripTurnActivityEvent: Decodable, Equatable, Identifiable {
     let id: String
     let kind: String
-    let title: String
+    var title: String
     var detail: String? = nil
-    let state: String
+    var state: String
     var startedAt: TimeInterval? = nil
     var finishedAt: TimeInterval? = nil
-    let timelineAt: TimeInterval
-    let sequence: Int
+    var timelineAt: TimeInterval
+    var sequence: Int
     var durationSeconds: Double? = nil
     var toolName: String? = nil
     var exitCode: Int? = nil
@@ -988,6 +988,8 @@ struct CantripRemoteSession: Decodable, Equatable, Identifiable {
     /// Unified durable monotonic per-session sequence cursor shared by SSE `Last-Event-ID` and `?afterSeq=`.
     var supportsSeqSync: Bool? = nil
     var latestSeq: UInt64? = nil
+    /// UI-only high water mark. A progress frame is not a complete HTTP transcript checkpoint.
+    var liveProgressSeq: UInt64? = nil
     var afterSeq: UInt64? = nil
     /// Host supports Server-Sent Events live token/status streaming (`GET …/events`). Absent on older hosts.
     var supportsSSE: Bool? = nil
@@ -1092,6 +1094,11 @@ struct CantripRemoteSession: Decodable, Equatable, Identifiable {
     var mentionable: Bool? = nil
 
     var transcript: [CantripRemoteMessage] { messages ?? [] }
+    /// A start status can arrive before the new reply. Don't reopen the previous turn's footer.
+    var liveReplyID: String? {
+        guard isStreaming, let last = transcript.last(where: \.isAssistantReply), last.completedAt == nil else { return nil }
+        return last.id
+    }
     /// Runs a parent's queued message in its own tab (and branch) until its work merges back.
     var isChildTab: Bool { parentID != nil }
     var lastActivityDate: Date? { lastActivityAt.map(Date.init(timeIntervalSince1970:)) }

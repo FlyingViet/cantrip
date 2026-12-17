@@ -905,6 +905,12 @@ receive live `textDelta`, compact `thinkingSummary` (step title + byte count
 without raw multi-KB reasoning text), `stepDelta`, `status`, and `turnComplete`
 events plus periodic `: ping` keepalives (`Cache-Control: no-cache, no-store`,
 `X-Accel-Buffering: no`) served on an isolated non-blocking broker queue.
+Summary and tool events include an optional `timestamp` (Unix seconds). Clients
+update the matching timeline entry by step number or tool ID, including when
+answer text is unchanged. The last live event ID resumes the stream; it does
+not advance the HTTP history cursor. On reconnect, a newer `latestSeq` or
+changed history revision triggers a delta from the live reply even if a child
+card is the last row. Missing replies trigger a coalesced recent-page refresh.
 Clients automatically fall back to `?afterMessageID=<UUID>` incremental delta
 polling if SSE disconnects, stalls, or targets an older host.
 

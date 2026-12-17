@@ -500,6 +500,7 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
         remember(el, key) { el.key = key; return el; },
     });
     vm.runInContext(templateSlice("    function isAssistantReply(", "    function browserSlot("), context);
+    vm.runInContext(templateSlice("    function webLiveReplyID(", "    function applyWebStatus("), context);
     vm.runInContext(templateSlice("    function appendReplyText(", "    function renderPinnedSubagents("), context);
     const liveReply = {
         id: "r-live", role: "assistant", text: "Note one.\n\nNote two.",
@@ -529,6 +530,7 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
         draggable: false, type: "", checked: false,
         classList: { add() {}, remove() {} },
         append(...items) { this.children.push(...items); },
+        replaceChildren(...items) { this.children = [...items]; },
         setAttribute(k, v) { this.attributes[k] = String(v); },
         addEventListener() {},
         focus() {},
@@ -809,6 +811,8 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
     same(rContext.webHasReasoning(rSession.messages[0]), false, "Web reasoning check ignores user turns");
     same(rContext.webHasReasoning(rSession.messages[1]), true, "Web reasoning check detects summarized reasoningBytes turns");
     same(rContext.webReasoningTurns(rSession).map(t => t.messageID), ["a1", "a2"], "Web reasoning turns list all turns with reasoning in open tab");
+    same(rContext.webReasoningTurns({...rSession, messages: rSession.messages.slice(0, 2)})[0].isStreaming,
+        false, "A start status before the next row never reopens a completed reply");
     const rChip = rContext.renderWebReasoningChip(rSession.messages[1], false);
     expect(collectText(rChip).includes("Reasoning") && collectText(rChip).includes("Inspect layout"), "Web inline reasoning chip shows summary");
     // Clicking the inline chip expands full untruncated reasoning right inside the turn (zero Inspector modal hop)
@@ -839,6 +843,87 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
     await new Promise(resolve => setImmediate(resolve));
     expect(collectText(rPanel).includes("Streaming live thought details."),
         "Web Activity tab displays live streaming turn thinking when focused on the live turn");
+
+    const progressID = "progress-1";
+    const timeline = Array.from({length: 740}, (_, i) => ({
+        id: `step:t${i}`, activityID: `t${i}`, kind: "step", title: "Earlier tool",
+        state: i === 739 ? "running" : "succeeded", sequence: i + 2, timelineAt: baseSec + i + 2
+    }));
+    const liveMessage = {id: "reply", role: "assistant", text: "Waiting", createdAt: baseSec,
+        reasoning: [{number: 1, title: "Initial plan", text: "", timestamp: baseSec + 1}],
+        activityTimeline: [{id: "reasoning:1", kind: "reasoning", title: "Initial plan",
+            sequence: 1, timelineAt: baseSec + 1, state: "completed"}, ...timeline],
+        activities: timeline.map(t => ({id: t.activityID, title: t.title, state: t.state, toolName: "build"}))};
+    const snapshot = {id: progressID, isStreaming: true, historyRevision: "r1", latestSeq: 800,
+        historyStartID: "reply", messages: [liveMessage, {id: "child", role: "assistant", childResult: {}}]};
+    const frames = [];
+    let fetches = 0;
+    Object.assign(rContext, {selected: progressID, historyCache: new Map([[progressID, snapshot]]),
+        unreconciledSSEMessages: new Map(), forceFullResync: new Set(),
+        refresh() { fetches++; }, render(s) { frames.push(s); },
+        markUnreconciledSSE(id, mid) { rContext.unreconciledSSEMessages.set(id, new Set([mid])); },
+        webTextLength: s => s.length});
+    Object.assign(rContext, {performance, matchMedia: () => ({addEventListener() {}}),
+        renderProgress() {}, appendReplyText(node, msg) { node.textContent = msg.text; }});
+    vm.runInContext(swiftUnescape(templateInterpolations["RemoteControlServer.webAppStreamingScript"]), rContext);
+    vm.runInContext(templateSlice("    function applyWebSSEEvent(", "    function syncWebSSE("), rContext);
+    const push = (type, payload) => rContext.applyWebSSEEvent(progressID, type,
+        {sessionID: progressID, messageID: "reply", ...payload});
+    const view = () => rContext.buildWebTurnActivityModel(frames.at(-1).messages[0], [], snapshot, true);
+    push("stepDelta", {seq: 801, id: "t739", state: "succeeded", title: "Build finished"});
+    same(view().timeline.at(-1).state, "succeeded", "Live completion overrides a cached running timeline event");
+    push("stepDelta", {seq: 802, id: "tail", state: "running", title: "Checking output"});
+    same(view().timeline.at(-1).title, "Checking output", "An untimed live step sorts after the retained snapshot");
+    expect(collectText(rContext.renderWebReasoningChip(frames.at(-1).messages[0], true)).includes("Checking output"),
+        "Latest activity displaces a stale live title without changing the disclosure type");
+    push("thinkingSummary", {seq: 803, stepNumber: 2, title: "Results ready", reasoningBytes: 5500});
+    same(view().timeline.at(-1).title, "Results ready", "A new summary follows the latest tool");
+    push("thinkingSummary", {seq: 804, stepNumber: 2, title: "Review result", reasoningBytes: 5510});
+    same(view().timeline.at(-1).title, "Review result", "A changed title updates the same timeline entry");
+    same(view().timeline.length, 743, "No duplicate steps or summaries");
+    push("stepDelta", {seq: 802, id: "tail", state: "running", title: "Stale replay"});
+    same(view().timeline.at(-1).title, "Review result", "A past frame cannot replace newer progress");
+    same(fetches, 0, "Normal live progress does not require detail polling");
+    push("status", {latestSeq: 1020, historyRevision: "r1", isStreaming: true, latestMessageID: "child", latestTextLength: 0});
+    expect(fetches > 0, "Reconnect with missing progress reconciles even when the trailing card and text are unchanged");
+    expect(rContext.unreconciledSSEMessages.get(progressID).has("reply"), "A trailing child is not the delta anchor");
+    const beforeMissing = fetches;
+    push("stepDelta", {seq: 1021, messageID: "new-reply", id: "new", state: "running", title: "New work"});
+    expect(fetches > beforeMissing, "Progress before the assistant row requests reconciliation");
+    same(rFetched.filter(p => p.includes("/reply/")).length, 0, "Collapsed progress never requests details");
+    push("stepDelta", {seq: 1022, messageID: "new-reply", id: "new", state: "running", title: "New work"});
+    same(fetches, beforeMissing + 1, "A burst before the reply arrives requests only one resync");
+    rContext.selected = "other";
+    push("stepDelta", {seq: 1023, id: "tail", state: "failed", title: "Wrong tab"});
+    rContext.selected = progressID;
+    Object.assign(rContext, {expandedHistory: new Set(), historyPaused: new Map()});
+    vm.runInContext(templateSlice("    function cacheSession(", "    function scheduleRefresh("), rContext);
+    const stitched = rContext.cacheSession({...snapshot, messages: [], isDelta: true, previousMessageID: "child"});
+    same(stitched.messages[0].activityTimeline.at(-1).title, "Review result", "Switching tabs and empty deltas keep live progress");
+    const stale = rContext.cacheSession(snapshot);
+    same(stale.messages[0].activityTimeline.at(-1).title, "Review result", "A lagging poll cannot undo progress");
+    same(stale.latestSeq, 800, "Progress frames do not acknowledge unseen transcript edits");
+    const row = rMakeNode("article");
+    rContext.appendReply(row, stale.messages[0], [], stale, view());
+    const [textNode, chip, strip] = row.children;
+    textNode.isConnected = true;
+    const chipButton = chip.children[0];
+    const beforePaints = frames.length;
+    vm.runInContext('activityInspectorTab="terminal";activityInspectorMessageID="reply";', rContext);
+    const inspectorBefore = rPanel.children[0];
+    push("stepDelta", {seq: 1024, id: "tail", state: "succeeded", title: "Check complete"});
+    same(frames.length, beforePaints, "Mounted progress does not replace the transcript or cancel a text frame");
+    expect(collectText(chip).includes("Check complete") && collectText(strip).includes("Check complete"),
+        "Both mounted disclosure headers advance without another text token");
+    expect(rPanel.children[0] === inspectorBefore, "Progress never replaces a focused Terminal pane");
+    same(chipButton.attributes["aria-expanded"], "false", "A live step does not open the chip");
+    chipButton.onclick();
+    push("thinkingSummary", {seq: 1025, stepNumber: 3, title: "Next check", reasoningBytes: 6000});
+    await new Promise(resolve => setImmediate(resolve));
+    expect(chip.children[0] === chipButton && chipButton.attributes["aria-expanded"] === "true",
+        "The expanded chip stays mounted and open");
+    expect(collectText(chip.children[1]).includes("Next check"), "An older detail request cannot restore a stale open body");
+    same(textNode.textContent, "Waiting", "Progress never changes mounted reply text");
 
     // Automated wait/scheduled notice parsing & collapsible disclosure rendering (Web RemoteWebApp+Replies).
     const autoExpanded = new Set();

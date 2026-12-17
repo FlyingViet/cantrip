@@ -109,9 +109,61 @@ extension RemoteControlServer {
         if(owner){if(!byOwner.has(owner))byOwner.set(owner,[]);byOwner.get(owner).push(msg.handoffResult);foldedIDs.add(msg.id)}}
       return {byOwner,foldedIDs}}
     function isEventActive(ev){return ["running","working","needsInput","queued","idle"].includes(ev.state)}
+    function webLiveReplyID(session){
+      const last=session.isStreaming?session.messages?.findLast(isAssistantReply):null;
+      return last?.completedAt==null?last?.id:null}
+    function applyWebStatus(cached,payload){
+      const next={...cached,isStreaming:Boolean(payload.isStreaming),status:payload.status??cached.status,queuedCount:Number(payload.queuedCount)||0};
+      historyCache.set(cached.id,next);render(next);
+      if(!payload.latestMessageID)return;
+      const last=cached.messages?.at(-1);
+      if(last?.id!==payload.latestMessageID||(typeof payload.latestTextLength==="number"&&payload.latestTextLength!==webTextLength(String(last?.text||"")))){
+        markUnreconciledSSE(cached.id,payload.latestMessageID);refresh()}
+      else if((payload.historyRevision&&payload.historyRevision!==cached.historyRevision)||payload.latestSeq>Math.max(cached.latestSeq||0,cached.liveProgressSeq||0)){
+        markUnreconciledSSE(cached.id,cached.messages.findLast(isAssistantReply)?.id||last.id);refresh()}}
+    function applyWebProgress(cached,eventName,payload){
+      const seq=Number(payload.seq);
+      if(seq&&seq<=Math.max(cached.latestSeq||0,cached.liveProgressSeq||0))return;
+      const msgs=[...(cached.messages||[])],idx=msgs.findLastIndex(m=>m.id===payload.messageID);
+      if(idx<0){if(!forceFullResync.has(cached.id)){forceFullResync.add(cached.id);refresh()}return}
+      if(!isAssistantReply(msgs[idx])||msgs[idx].completedAt!=null)return;
+      msgs[idx]=mergeWebProgress(msgs[idx],eventName,payload);
+      const next={...cached,messages:msgs,isStreaming:true,status:payload.title||cached.status,liveProgressSeq:seq||cached.liveProgressSeq};
+      historyCache.set(cached.id,next);
+      if(!liveWebReply?.updateProgress?.(next,msgs[idx]))render(next,false,true)}
+    // Keep the legacy fields and the chronological disclosure in sync, without discarding loaded details.
+    function mergeWebProgress(message,type,p){
+      const next={...message},events=[...(message.activityTimeline||[])],tail=events.at(-1);
+      const at=Math.max(p.timestamp||0,tail?.timelineAt??message.createdAt??0);
+      let update;
+      if(type==="thinkingSummary"){
+        const steps=[...(message.reasoning||[])],num=Math.max(1,Number(p.stepNumber)||1),i=steps.findLastIndex((s,j)=>(s.number??j+1)===num);
+        const title=p.title||steps[i]?.title||"Thinking…";
+        steps[i<0?steps.length:i]={text:"",timestamp:p.timestamp,...steps[i],number:num,title};
+        next.reasoning=steps;next.reasoningBytes=Math.max(message.reasoningBytes||0,p.reasoningBytes||0);
+        update={id:`reasoning:${num}`,kind:"reasoning",title,state:"completed",stepNumber:num}
+      }else{
+        const acts=[...(message.activities||[])],i=acts.findLastIndex(a=>a.id===p.id),old=acts[i];
+        const title=p.title||old?.title||p.toolName||"Step",state=p.state||old?.state||"running",toolName=p.toolName||old?.toolName||"";
+        const act={...old,id:p.id,title,toolName,state,startedAt:old?.startedAt??(state==="running"?p.timestamp:null),
+          finishedAt:state==="running"?null:old?.finishedAt??p.timestamp};
+        acts[i<0?acts.length:i]=act;next.activities=acts;
+        const kind=message.builds?.some(b=>b.id===p.id)?"build":message.subagents?.some(s=>s.id===p.id)?"subagent":"step";
+        update={id:`${kind}:${p.id}`,kind,activityID:p.id,title,toolName,state,detail:act.input,logText:act.output,detailBytes:act.detailBytes}
+      }
+      const index=events.findLastIndex(e=>e.id===update.id),old=events[index];
+      if(old&&old.title===update.title&&old.state===update.state)return next;
+      const ev=old?{...old,title:update.title,state:update.state}:{...update,startedAt:p.timestamp};
+      if(!old||isEventActive(old)&&!isEventActive(ev)){
+        if(index>=0)events.splice(index,1);
+        ev.timelineAt=at;ev.sequence=(tail?.sequence||0)+1;events.push(ev)
+      }else events[index]=ev;
+      if(!isEventActive(ev)&&ev.finishedAt==null){ev.finishedAt=p.timestamp;
+        if(ev.startedAt!=null&&ev.finishedAt!=null)ev.durationSeconds=Math.max(0,ev.finishedAt-ev.startedAt)}
+      next.activityTimeline=events;return next}
     function buildWebTurnActivityModel(message,foldedConsults,session,isLive){
-      const events=Array.isArray(message.activityTimeline)?message.activityTimeline.map(e=>({...e})):[];
-      const seen=new Set(events.map(e=>e.id));let seq=events.reduce((m,e)=>Math.max(m,e.sequence||0),0)+1;
+      const byID=new Map((message.activityTimeline||[]).map(e=>[e.id,{...e}]));
+      const events=[...byID.values()],seen=new Set(byID.keys());let seq=events.reduce((m,e)=>Math.max(m,e.sequence||0),0)+1;
       const builds=Array.isArray(message.builds)?message.builds:[];
       for(const b of builds){const id=`build:${b.id}`;if(seen.has(id))continue;seen.add(id);
         events.push({id,kind:"build",title:b.title||"Build",detail:b.project||"",state:b.state||"succeeded",startedAt:b.startedAt,finishedAt:b.finishedAt,timelineAt:b.finishedAt||b.startedAt||message.createdAt||0,sequence:seq++,durationSeconds:b.duration,exitCode:b.exitCode,project:b.project,isTransfer:b.isTransfer,logText:b.logText,activityID:b.id})}
@@ -122,10 +174,10 @@ extension RemoteControlServer {
           const st=prog?.tone==="negative"?"failed":prog?.tone==="warning"?"stopped":eSec?"succeeded":"running";
           events.push({id,kind:"build",title:hdr?.title||c.source?.name||"Build",detail:prog?.detail||"",state:st,startedAt:sSec,finishedAt:eSec,timelineAt:eSec||sSec||message.createdAt||0,sequence:seq++,durationSeconds:(sSec&&eSec)?Math.max(0,eSec-sSec):null,isTransfer:c.type==="transfer"})}}
       const rSteps=Array.isArray(message.reasoning)&&message.reasoning.length?message.reasoning:(message.thinking?[{title:"Reasoning",text:message.thinking,number:1}]:[]);
-      rSteps.forEach((st,idx)=>{const num=st.number||idx+1,id=`reasoning:${num}`;const existing=events.find(e=>e.id===id);
+      rSteps.forEach((st,idx)=>{const num=st.number||idx+1,id=`reasoning:${num}`;const existing=byID.get(id);
         if(existing){if(!existing.detail&&st.text)existing.detail=st.text;return}
-        seen.add(id);events.push({id,kind:"reasoning",title:st.title||`Reasoning ${num}`,detail:st.text||"",state:(isLive&&idx===rSteps.length-1)?"running":"completed",startedAt:st.timestamp,finishedAt:st.timestamp,timelineAt:st.timestamp||message.createdAt||0,sequence:seq++,stepNumber:num})});
-      const buildActIDs=new Set(builds.map(b=>b.id));
+        seen.add(id);events.push({id,kind:"reasoning",title:st.title||`Reasoning ${num}`,detail:st.text||"",state:(isLive&&idx===rSteps.length-1)?"running":"completed",startedAt:st.timestamp,finishedAt:st.timestamp,timelineAt:st.timestamp||message.createdAt||0,sequence:seq++,stepNumber:num});byID.set(id,events.at(-1))});
+      const buildActIDs=new Set([...builds,...(message.subagents||[])].map(b=>b.id));
       for(const act of message.activities||[]){if(buildActIDs.has(act.id))continue;const id=`step:${act.id}`;if(seen.has(id))continue;seen.add(id);
         events.push({id,kind:"step",title:act.title||act.toolName||"Step",detail:act.input||"",state:act.state||"succeeded",startedAt:act.startedAt,finishedAt:act.finishedAt,timelineAt:act.finishedAt||act.startedAt||message.createdAt||0,sequence:seq++,durationSeconds:(act.startedAt&&act.finishedAt)?Math.max(0,act.finishedAt-act.startedAt):null,toolName:act.toolName,logText:act.output||"",activityID:act.id,detailBytes:act.detailBytes})}
       for(const sub of message.subagents||[]){const id=`subagent:${sub.id}`;if(seen.has(id))continue;seen.add(id);
@@ -144,7 +196,8 @@ extension RemoteControlServer {
     function standaloneConsultActivityModel(message,session){const card=message.handoffResult,name=card.tabTitle||"Specialist Agent",done=!["working","needsInput"].includes(card.state),end=done?(card.finishedAt||card.updatedAt):null,out=(card.fullOutput||card.detail||"").trim();
       const ev={id:`consult:${card.delegationID}`,kind:"consultation",title:card.kind==="ask"?`Consulted @${name}`:name,detail:(card.summary||"").trim(),state:card.state||"completed",startedAt:card.startedAt,finishedAt:end,timelineAt:end||card.startedAt||0,sequence:1,durationSeconds:(card.startedAt&&end)?Math.max(0,end-card.startedAt):null,agentName:name,delegationID:card.delegationID,tabID:card.tabID,isAsk:card.kind==="ask",fullOutput:out,rawCard:card};
       return {messageID:message.id,sessionID:session.id,title:`@${name}`,createdAt:card.startedAt,completedAt:end,isLive:card.state==="working",isRunning:card.state==="working",needsInput:card.state==="needsInput",hasUnresolvedFailure:card.state==="failed",timeline:[ev],builds:[],consultations:[ev],steps:[],latestBuild:null,resolvedFailed:[],notesText:"",noteCount:0,reasoningBytes:0,hasActivity:true,totalItems:1}}
-    function activitySummaryParts(model){const parts=[];
+    function activitySummaryParts(model){const parts=[],latest=model.timeline.at(-1);
+      if(model.isLive&&latest?.title&&["step","subagent","reasoning"].includes(latest.kind))parts.push({text:latest.title,tone:latest.state==="failed"?"danger":"muted"});
       if(model.latestBuild){const dur=activityLiveDur(model.latestBuild.startedAt,model.latestBuild.finishedAt);parts.push({text:[model.latestBuild.title,dur].filter(Boolean).join(" "),tone:model.latestBuild.state==="failed"?"danger":isEventActive(model.latestBuild)?"active":"muted"})}
       if(model.consultations.length){const done=model.consultations.filter(e=>!isEventActive(e)).length,act=model.consultations.filter(isEventActive).length;
         if(done&&act){parts.push({text:`${done} ${done===1?"consult":"consults"} done`,tone:"muted"});parts.push({text:`${act} working`,tone:"warning"})}
@@ -163,15 +216,18 @@ extension RemoteControlServer {
       const glyph=document.createElement("span");glyph.className=`activity-strip-glyph ${model.isRunning?"running":model.needsInput?"input":model.hasUnresolvedFailure?"failed":"done"}`;
       if(model.isRunning){const sp=document.createElement("span");sp.className="spinner";glyph.append(sp)}else glyph.textContent=model.needsInput?"?":model.hasUnresolvedFailure?"×":"✓";
       const lbl=document.createElement("span");lbl.className="activity-strip-label";lbl.textContent="Activity";
-      const parts=activitySummaryParts(model);btn.append(glyph,lbl);
-      if(parts.length){const sep=document.createElement("span");sep.className="activity-strip-sep";sep.textContent="·";const sum=document.createElement("span");sum.className="activity-strip-summary";
-        parts.forEach((p,idx)=>{if(idx>0){const dot=document.createElement("span");dot.textContent="·";dot.className="activity-strip-sep";sum.append(dot)}const t=document.createElement("span");t.className=`tone-${p.tone}`;t.textContent=p.text;sum.append(t)});
-        btn.append(sep,sum)}
+      btn.append(glyph,lbl);
+      const sep=document.createElement("span");sep.className="activity-strip-sep";sep.textContent="·";
+      const sum=document.createElement("span");sum.className="activity-strip-summary";btn.append(sep,sum);
       const right=document.createElement("span");right.className="activity-strip-right";
-      if(model.totalItems>0){const cnt=document.createElement("span");cnt.textContent=`${model.totalItems} ${model.totalItems===1?"item":"items"}`;right.append(cnt)}
+      const cnt=document.createElement("span");right.append(cnt);
+      const updateSummary=()=>{const parts=activitySummaryParts(model);sum.replaceChildren();sep.hidden=sum.hidden=!parts.length;
+        parts.forEach((p,idx)=>{if(idx>0){const dot=document.createElement("span");dot.textContent="·";dot.className="activity-strip-sep";sum.append(dot)}const t=document.createElement("span");t.className=`tone-${p.tone}`;t.textContent=p.text;sum.append(t)});
+        cnt.textContent=model.totalItems?`${model.totalItems} ${model.totalItems===1?"item":"items"}`:"";
+        btn.setAttribute("aria-label",`Activity: ${parts.map(p=>p.text).join(", ")}`)};
+      updateSummary();
       const chev=document.createElement("span");chev.textContent=isOpen?"⌄":"›";right.append(chev);btn.append(right);
       if(model.isRunning&&!isOpen){const track=document.createElement("div");track.className="activity-progress-track";const bar=document.createElement("div");bar.className="activity-progress-bar";bar.style.width="58%";track.append(bar);btn.append(track)}
-      btn.setAttribute("aria-label",`Activity: ${parts.map(p=>p.text).join(", ")}`);
       const body=document.createElement("div");body.id=bodyID;body.className=`reasoning-inline-body${isOpen?"":" hidden"}`;
       const fillActivityBody=()=>{body.replaceChildren();const bar=document.createElement("div");bar.className="reasoning-inline-bar";
         const inspBtn=document.createElement("button");inspBtn.type="button";inspBtn.className="insp-link";inspBtn.textContent="Open in Inspector";inspBtn.onclick=()=>openActivityInspector(model.messageID);bar.append(inspBtn);body.append(bar);
@@ -187,14 +243,20 @@ extension RemoteControlServer {
           if(out){const pre=document.createElement("pre");pre.className="insp-log";pre.textContent=out;row.append(pre)}
           body.append(row)}};
       if(isOpen)fillActivityBody();
+      wrap.updateActivity=next=>{model=next;updateSummary();if(inlineReasoningOpen.has(key))fillActivityBody()};
       btn.onclick=()=>{if(inlineReasoningOpen.has(key)){inlineReasoningOpen.delete(key);body.classList.add("hidden");btn.setAttribute("aria-expanded","false");chev.textContent="›";btn.classList.remove("selected")}
         else{inlineReasoningOpen.add(key);body.classList.remove("hidden");btn.setAttribute("aria-expanded","true");chev.textContent="⌄";btn.classList.add("selected");fillActivityBody()}};
       wrap.append(btn,body);return wrap}
     function webInlineReasoningSteps(message){const raw=Array.isArray(message.reasoning)?message.reasoning.filter(s=>(s.title||"").trim()||(s.text||"").trim()):[];if(raw.length)return raw;const t=(message.thinking||"").trim();if(t)return [{title:"Reasoning",text:t,number:1}];if(Array.isArray(message.activityTimeline)){const fromT=message.activityTimeline.filter(e=>e.kind==="reasoning"&&((e.title||"").trim()||(e.detail||"").trim())).map((e,i)=>({title:e.title||`Reasoning ${i+1}`,text:e.detail||"",number:e.stepNumber||i+1}));if(fromT.length)return fromT}return []}
     function webHasReasoning(message){if(!isAssistantReply(message))return false;return (message.reasoningBytes||0)>0||webInlineReasoningSteps(message).length>0}
-    function webMergedReasoning(inlineSteps,loadedSteps){if(!Array.isArray(loadedSteps)||!loadedSteps.length)return inlineSteps;const byNum=new Map(loadedSteps.map((s,i)=>[s.number||i+1,s]));const merged=inlineSteps.map((s,i)=>((s.text||"").trim()?s:(byNum.get(s.number||i+1)||s)));return merged.length>=loadedSteps.length?merged:loadedSteps}
-    function webReasoningSummary(message,isLive){const steps=webInlineReasoningSteps(message);if(isLive){const last=[...steps].reverse().find(s=>(s.title||"").trim());if(last)return last.title.trim()}const count=Math.max(steps.length,(message.reasoningBytes||0)>0?1:0);if(count===1&&(steps[0]?.title||"").trim()&&steps[0].title.trim().toLowerCase()!=="reasoning")return steps[0].title.trim();return `${count} ${count===1?"step":"steps"}`}
-    function webReasoningTurns(session){if(!session||!Array.isArray(session.messages))return [];const liveID=session.isStreaming?(session.messages.findLast?.(isAssistantReply)?.id??null):null;const turns=[];let n=0;for(const msg of session.messages){if(!webHasReasoning(msg))continue;n+=1;const steps=webInlineReasoningSteps(msg),bytes=msg.reasoningBytes||0,chars=steps.reduce((a,s)=>a+(s.title||"").length+(s.text||"").length,0),streaming=msg.id===liveID;turns.push({messageID:msg.id,sessionID:session.id,turnNumber:n,author:msg.author||(session.isCantripHome?"Cantrip Home":"Assistant"),createdAt:msg.createdAt,completedAt:msg.completedAt,isStreaming:streaming,inlineSteps:steps,reasoningBytes:bytes,revKey:`${msg.id}|${streaming?1:0}|${bytes}|${steps.length}|${chars}`})}return turns}
+    function webMergedReasoning(inlineSteps,loadedSteps){if(!Array.isArray(loadedSteps)||!loadedSteps.length)return inlineSteps;
+      const byNum=new Map(loadedSteps.map((s,i)=>[s.number||i+1,s]));
+      const merged=inlineSteps.map((s,i)=>{const old=byNum.get(s.number||i+1);return !old||(s.text||"").trim()?s:{...old,title:s.title||old.title}});
+      return merged.length>=loadedSteps.length?merged:loadedSteps}
+    function webReasoningSummary(message,isLive){const steps=webInlineReasoningSteps(message);if(isLive){
+      const latest=message.activityTimeline?.at(-1);if(latest?.title&&["step","subagent","reasoning"].includes(latest.kind))return latest.title;
+      const last=steps.findLast(s=>(s.title||"").trim());if(last)return last.title.trim()}const count=Math.max(steps.length,(message.reasoningBytes||0)>0?1:0);if(count===1&&(steps[0]?.title||"").trim()&&steps[0].title.trim().toLowerCase()!=="reasoning")return steps[0].title.trim();return `${count} ${count===1?"step":"steps"}`}
+    function webReasoningTurns(session){if(!session||!Array.isArray(session.messages))return [];const liveID=webLiveReplyID(session);const turns=[];let n=0;for(const msg of session.messages){if(!webHasReasoning(msg))continue;n+=1;const steps=webInlineReasoningSteps(msg),bytes=msg.reasoningBytes||0,chars=steps.reduce((a,s)=>a+(s.title||"").length+(s.text||"").length,0),streaming=msg.id===liveID;turns.push({messageID:msg.id,sessionID:session.id,turnNumber:n,author:msg.author||(session.isCantripHome?"Cantrip Home":"Assistant"),createdAt:msg.createdAt,completedAt:msg.completedAt,isStreaming:streaming,inlineSteps:steps,reasoningBytes:bytes,revKey:`${msg.id}|${streaming?1:0}|${bytes}|${steps.length}|${chars}|${steps.at(-1)?.title||""}`})}return turns}
     function webReasoningIncrementalCursor(steps){if(!Array.isArray(steps)||steps.length<=1)return 0;let fin=0;for(let i=0;i<steps.length-1;i++){const exp=i+1,num=steps[i]?.number||exp;if(num!==exp||!(steps[i]?.text||"").trim())break;fin=exp}return fin}
     function webMergeReasoningDelta(existing,delta,afterStep,incremental){if(!afterStep||(!incremental&&(delta[0]?.number||1)<=1))return delta;const byNum=new Map();(existing||[]).forEach((s,i)=>{const n=s.number||i+1;if(n<=afterStep)byNum.set(n,s)});(delta||[]).forEach((s,i)=>{const n=s.number||(afterStep+i+1);byNum.set(n,s)});return [...byNum.keys()].sort((a,b)=>a-b).map(k=>byNum.get(k))}
     function ensureWebStepLoaded(sessionID,messageID,ev,onReady){if(!sessionID||!ev?.activityID||!ev.detailBytes)return;const key=`${messageID}:${ev.activityID}`;if(activityStepCache.has(key)||activityStepInFlight.has(key))return;activityStepInFlight.add(key);
@@ -206,17 +268,17 @@ extension RemoteControlServer {
       const inspBtn=document.createElement("button");inspBtn.type="button";inspBtn.className="insp-link";inspBtn.textContent="Open in Inspector";inspBtn.onclick=()=>openReasoningInspector(message.id);bar.append(inspBtn);body.append(bar);
       const inlineSteps=webInlineReasoningSteps(message),loaded=activityReasoningCache.get(message.id),merged=webMergedReasoning(inlineSteps,loaded);
       const byNum=new Map(merged.map((s,i)=>[s.number||i+1,s]));
-      if(message.reasoningBytes&&session.id){const revKey=`${message.id}|${isLive?1:0}|${message.reasoningBytes}|${inlineSteps.length}`;
+      if(message.reasoningBytes&&session.id){const revKey=`${message.id}|${isLive?1:0}|${message.reasoningBytes}|${inlineSteps.length}|${inlineSteps.at(-1)?.title||""}`;
         if(activityReasoningRev.get(message.id)!==revKey&&!activityReasoningInFlight.has(message.id)){
           activityReasoningInFlight.add(message.id);const cur=webReasoningIncrementalCursor(loaded);
           const q=cur>0?`?afterStep=${cur}`:"";
-          api(`/api/v1/sessions/${encodeURIComponent(session.id)}/messages/${encodeURIComponent(message.id)}/reasoning${q}`).then(d=>{const next=webMergeReasoningDelta(loaded,d.reasoning||[],d.afterStep??cur,d.incremental===true);activityReasoningCache.set(message.id,next);activityReasoningRev.set(message.id,revKey);if(inlineReasoningOpen.has(message.id))fillInlineReasoningBody(body,message,isLive)}).catch(()=>{}).finally(()=>{activityReasoningInFlight.delete(message.id)})}}
+          api(`/api/v1/sessions/${encodeURIComponent(session.id)}/messages/${encodeURIComponent(message.id)}/reasoning${q}`).then(d=>{const next=webMergeReasoningDelta(loaded,d.reasoning||[],d.afterStep??cur,d.incremental===true);activityReasoningCache.set(message.id,next);activityReasoningRev.set(message.id,revKey);activityReasoningInFlight.delete(message.id);body.refreshReasoning()}).catch(()=>{activityReasoningInFlight.delete(message.id)})}}
       const hiddenFailed=new Set(actModel.resolvedFailed.map(e=>e.id));const events=actModel.timeline.filter(e=>!hiddenFailed.has(e.id));
       if(events.length){for(const ev of events){
         if(ev.kind==="reasoning"){const num=ev.stepNumber||1,st=byNum.get(num)||{title:ev.title,text:ev.detail||"",number:num},tt=(st.title||"").trim(),bd=(st.text||"").trim();
           const wrap=document.createElement("div");if(tt){const sh=document.createElement("div");sh.className="insp-reasoning-step-head";const sn=document.createElement("span");sn.className="insp-reasoning-step-num";sn.textContent=`${num}.`;const sTitle=document.createElement("span");sTitle.textContent=tt;sh.append(sn,sTitle);wrap.append(sh)}
           if(bd){const p=document.createElement("p");p.className="insp-reasoning-body";p.textContent=bd;wrap.append(p)}body.append(wrap)}
-        else{if((ev.kind==="step"||ev.kind==="build")&&ev.activityID&&ev.detailBytes&&session.id)ensureWebStepLoaded(session.id,message.id,ev,()=>{if(inlineReasoningOpen.has(message.id))fillInlineReasoningBody(body,message,isLive)});
+        else{if((ev.kind==="step"||ev.kind==="build")&&ev.activityID&&ev.detailBytes&&session.id)ensureWebStepLoaded(session.id,message.id,ev,body.refreshReasoning);
           const sLoaded=ev.activityID?activityStepCache.get(`${message.id}:${ev.activityID}`):null;
           const inp=sLoaded?.input||ev.detail||"",out=sLoaded?.output||ev.logText||ev.fullOutput||"";
           const row=document.createElement("div");row.className="reasoning-inline-step";
@@ -234,12 +296,14 @@ extension RemoteControlServer {
       btn.setAttribute("aria-expanded",isOpen?"true":"false");btn.setAttribute("aria-controls",bodyID);
       const g=document.createElement("span");g.className="reasoning-chip-glyph";if(isLive){const sp=document.createElement("span");sp.className="spinner";g.append(sp)}else g.textContent="◈";
       const lbl=document.createElement("span");lbl.className="reasoning-chip-label";lbl.textContent="Reasoning";
-      const sum=webReasoningSummary(message,isLive);btn.append(g,lbl);
-      if(sum){const sep=document.createElement("span");sep.className="activity-strip-sep";sep.textContent="·";const s=document.createElement("span");s.className="reasoning-chip-summary";s.textContent=sum;btn.append(sep,s)}
+      const sep=document.createElement("span");sep.className="activity-strip-sep";sep.textContent="·";
+      const s=document.createElement("span");s.className="reasoning-chip-summary";btn.append(g,lbl,sep,s);
       const right=document.createElement("span");right.className="reasoning-chip-right";const mode=document.createElement("span");if(isLive)mode.className="tone-live";mode.textContent=isOpen?"Hide":(isLive?"Live":"Full details");const ch=document.createElement("span");ch.textContent=isOpen?"⌄":"›";right.append(mode,ch);btn.append(right);
-      btn.setAttribute("aria-label",`Reasoning: ${sum}`);
       const body=document.createElement("div");body.id=bodyID;body.className=`reasoning-inline-body${isOpen?"":" hidden"}`;
-      if(isOpen)fillInlineReasoningBody(body,message,isLive);
+      body.refreshReasoning=()=>{if(inlineReasoningOpen.has(message.id)&&body.isConnected!==false)fillInlineReasoningBody(body,message,isLive)};
+      wrap.updateReasoning=next=>{message=next;const sum=webReasoningSummary(message,isLive);s.textContent=sum;sep.hidden=s.hidden=!sum;
+        btn.setAttribute("aria-label",`Reasoning: ${sum}`);if(inlineReasoningOpen.has(message.id))fillInlineReasoningBody(body,message,isLive)};
+      wrap.updateReasoning(message);
       btn.onclick=()=>{if(inlineReasoningOpen.has(message.id)){inlineReasoningOpen.delete(message.id);body.classList.add("hidden");btn.setAttribute("aria-expanded","false");mode.textContent=isLive?"Live":"Full details";ch.textContent="›";btn.classList.remove("selected")}
         else{inlineReasoningOpen.add(message.id);body.classList.remove("hidden");btn.setAttribute("aria-expanded","true");mode.textContent="Hide";ch.textContent="⌄";btn.classList.add("selected");fillInlineReasoningBody(body,message,isLive)}};
       wrap.append(btn,body);return wrap}
@@ -250,7 +314,7 @@ extension RemoteControlServer {
     function closeActivityInspector(){activityInspectorOpen=false;document.body.classList.remove("inspector-open");const btn=$("toggleInspector");if(btn)btn.setAttribute("aria-expanded","false");$("activityInspector")?.classList.add("hidden");syncInspectorSelectionHighlights()}
     function openActivityEventModal(ev){if(ev.rawCard){openAgentOutputModal(ev.rawCard);return}
       openAgentOutputModal({delegationID:ev.delegationID||ev.id,tabID:ev.tabID||"",tabTitle:ev.agentName||ev.title,summary:ev.detail||"",state:ev.state||"completed",detail:ev.fullOutput||ev.detail||"",fullOutput:ev.fullOutput||ev.detail||"",startedAt:ev.startedAt,finishedAt:ev.finishedAt,updatedAt:ev.finishedAt||ev.startedAt,kind:ev.isAsk?"ask":undefined})}
-    function renderInspectorEventCard(ev,model){const card=document.createElement("div");card.className="insp-card";
+    function renderInspectorEventCard(ev,model){const card=document.createElement("div");card.className="insp-card";card.dataset.eventId=ev.id;
       const head=document.createElement("div");head.className="insp-card-head";
       const g=document.createElement("span");g.className=`activity-strip-glyph ${isEventActive(ev)?"running":ev.state==="failed"?"failed":ev.state==="needsInput"?"input":"done"}`;
       if(isEventActive(ev)){const sp=document.createElement("span");sp.className="spinner";g.append(sp)}else g.textContent=ev.state==="failed"?"×":ev.state==="needsInput"?"?":ev.kind==="reasoning"?"◈":"✓";
@@ -265,8 +329,8 @@ extension RemoteControlServer {
       const open=activityFullDetails?!activityCollapsed.has(ev.id):activityExpanded.has(ev.id),rLoaded=activityReasoningCache.get(model.messageID),sLoaded=ev.activityID?activityStepCache.get(`${model.messageID}:${ev.activityID}`):null;
       if(open&&ev.kind==="reasoning"&&model.reasoningBytes&&!activityReasoningCache.has(model.messageID)&&!activityReasoningInFlight.has(model.messageID)){
         activityReasoningInFlight.add(model.messageID);
-        api(`/api/v1/sessions/${encodeURIComponent(model.sessionID)}/messages/${encodeURIComponent(model.messageID)}/reasoning`).then(d=>{activityReasoningCache.set(model.messageID,d.reasoning||[]);if(activityInspectorOpen)renderActivityInspector(lastRenderedSession)}).catch(()=>{}).finally(()=>{activityReasoningInFlight.delete(model.messageID)})}
-      if(open&&(ev.kind==="step"||ev.kind==="build")&&ev.activityID&&ev.detailBytes&&!sLoaded){ensureWebStepLoaded(model.sessionID,model.messageID,ev,()=>{if(activityInspectorOpen)renderActivityInspector(lastRenderedSession)})}
+        api(`/api/v1/sessions/${encodeURIComponent(model.sessionID)}/messages/${encodeURIComponent(model.messageID)}/reasoning`).then(d=>{activityReasoningCache.set(model.messageID,d.reasoning||[]);refreshWebActivityInspector(model.messageID)}).catch(()=>{}).finally(()=>{activityReasoningInFlight.delete(model.messageID)})}
+      if(open&&(ev.kind==="step"||ev.kind==="build")&&ev.activityID&&ev.detailBytes&&!sLoaded){ensureWebStepLoaded(model.sessionID,model.messageID,ev,()=>refreshWebActivityInspector(model.messageID))}
       const detail=(ev.kind==="reasoning"&&rLoaded)?(rLoaded.find(s=>s.number===ev.stepNumber)?.text||ev.detail||""):(sLoaded?.input||ev.detail||"");
       const log=sLoaded?.output||ev.logText||"";
       if(!open&&ev.kind==="consultation"&&detail){const p=document.createElement("p");p.className="insp-card-detail";p.textContent=detail;card.append(p)}
@@ -279,10 +343,21 @@ extension RemoteControlServer {
       if(open){if(detail){const p=document.createElement("p");p.className="insp-card-detail";p.textContent=detail;card.append(p)}
         if(log){const pre=document.createElement("pre");pre.className="insp-log";pre.textContent=log;card.append(pre)}}
       return card}
+    function refreshWebActivityInspector(messageID){
+      if(!activityInspectorOpen||activityInspectorTab!=="activity"||(activityInspectorMessageID&&activityInspectorMessageID!==messageID))return;
+      const panel=$("activityInspector"),body=$("insp-panel-body"),top=body?.scrollTop||0;
+      const focused=panel?.contains?.(document.activeElement)?document.activeElement:null;
+      const eventID=focused?.closest("[data-event-id]")?.dataset.eventId;
+      const control=focused&&!eventID?[...panel.querySelectorAll("button")].indexOf(focused):-1;
+      renderActivityInspector(lastRenderedSession);
+      if(focused){
+        const replacement=eventID?[...panel.querySelectorAll("[data-event-id]")].find(e=>e.dataset.eventId===eventID)?.querySelector("button"):panel.querySelectorAll("button")[control];
+        replacement?.focus({preventScroll:true})}
+      const updated=$("insp-panel-body");if(updated)updated.scrollTop=top}
     function renderActivityInspector(session){const panel=$("activityInspector");if(!panel)return;
       if(!activityInspectorOpen){panel.classList.add("hidden");return}
       panel.classList.remove("hidden");panel.replaceChildren();
-      const turns=[];if(session&&Array.isArray(session.messages)){const folded=foldWebConsultations(session.messages),liveID=session.isStreaming?(session.messages.findLast?.(isAssistantReply)?.id??null):null;
+      const turns=[];if(session&&Array.isArray(session.messages)){const folded=foldWebConsultations(session.messages),liveID=webLiveReplyID(session);
         for(const msg of session.messages){if(isAssistantReply(msg)){const m=buildWebTurnActivityModel(msg,folded.byOwner.get(msg.id)||[],session,msg.id===liveID);if(m.hasActivity)turns.push(m)}
           else if(msg.role==="handoff"&&msg.handoffResult?.kind==="ask"&&!folded.foldedIDs.has(msg.id))turns.push(standaloneConsultActivityModel(msg,session))}}
       let idx=turns.findIndex(t=>t.messageID===activityInspectorMessageID);if(idx<0)idx=turns.length-1;const model=turns[idx]||null;if(model)activityInspectorMessageID=model.messageID;
@@ -296,7 +371,7 @@ extension RemoteControlServer {
         if(id==="activity"&&session?.isStreaming){const dot=document.createElement("span");dot.className="insp-live-dot";tabBtn.append(dot)}
         if(id==="terminal"&&session?.terminalBusy){const dot=document.createElement("span");dot.className="insp-live-dot";tabBtn.append(dot)}
         tabBtn.append(label);
-        tabBtn.onclick=()=>{activityInspectorTab=id;renderActivityInspector(session);syncInspectorSelectionHighlights()};
+        tabBtn.onclick=()=>{activityInspectorTab=id;renderActivityInspector(lastRenderedSession);syncInspectorSelectionHighlights()};
         tabBtn.onkeydown=e=>{const i=tabOrder.indexOf(id);let next=null;if(e.key==="ArrowRight")next=tabOrder[(i+1)%tabOrder.length];else if(e.key==="ArrowLeft")next=tabOrder[(i-1+tabOrder.length)%tabOrder.length];else if(e.key==="Home")next=tabOrder[0];else if(e.key==="End")next=tabOrder[tabOrder.length-1];if(next){e.preventDefault();activityInspectorTab=next;renderActivityInspector(session);syncInspectorSelectionHighlights();$(`insp-tab-${next}`)?.focus?.()}};
         tabs.append(tabBtn)}
       const spacer=document.createElement("span");spacer.className="insp-head-spacer";const closeBtn=document.createElement("button");closeBtn.type="button";closeBtn.className="control quiet";closeBtn.textContent="×";closeBtn.setAttribute("aria-label","Close Inspector");closeBtn.onclick=closeActivityInspector;
@@ -307,7 +382,7 @@ extension RemoteControlServer {
       const revKey=`${model.messageID}|${model.isLive?1:0}|${model.reasoningBytes}|${model.timeline.length}`;
       if(activityFullDetails&&model.reasoningBytes&&activityReasoningRev.get(model.messageID)!==revKey&&!activityReasoningInFlight.has(model.messageID)){
         activityReasoningInFlight.add(model.messageID);
-        api(`/api/v1/sessions/${encodeURIComponent(model.sessionID)}/messages/${encodeURIComponent(model.messageID)}/reasoning`).then(d=>{activityReasoningCache.set(model.messageID,d.reasoning||[]);activityReasoningRev.set(model.messageID,revKey);if(activityInspectorOpen)renderActivityInspector(lastRenderedSession)}).catch(()=>{}).finally(()=>{activityReasoningInFlight.delete(model.messageID)})}
+        api(`/api/v1/sessions/${encodeURIComponent(model.sessionID)}/messages/${encodeURIComponent(model.messageID)}/reasoning`).then(d=>{activityReasoningCache.set(model.messageID,d.reasoning||[]);activityReasoningRev.set(model.messageID,revKey);refreshWebActivityInspector(model.messageID)}).catch(()=>{}).finally(()=>{activityReasoningInFlight.delete(model.messageID)})}
       const loadedR=activityReasoningCache.get(model.messageID)||[];
       let timeline=[...model.timeline];
       if(loadedR.length){let seq=timeline.reduce((m,e)=>Math.max(m,e.sequence||0),0)+1;

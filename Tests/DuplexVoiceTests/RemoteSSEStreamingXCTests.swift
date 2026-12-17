@@ -135,7 +135,13 @@ final class RemoteSSEStreamingXCTests: XCTestCase {
         )
         XCTAssertEqual(thinkingPayload["title"] as? String, "Checking SSE framing")
         XCTAssertEqual(thinkingPayload["reasoningBytes"] as? Int, 12_345)
+        XCTAssertGreaterThan(try XCTUnwrap(thinkingPayload["timestamp"] as? Double), 0)
         XCTAssertNil(thinkingPayload["thinking"])
+        let stepPayload = try XCTUnwrap(seenEvents.first(where: { $0.event == "stepDelta" })
+            .flatMap { try? JSONSerialization.jsonObject(with: Data($0.data.utf8)) as? [String: Any] })
+        XCTAssertGreaterThan(try XCTUnwrap(stepPayload["timestamp"] as? Double), 0)
+        XCTAssertNil(stepPayload["input"])
+        XCTAssertNil(stepPayload["output"])
 
         // Verify Last-Event-ID replays missed events on reconnect.
         let firstDeltaID = try XCTUnwrap(seenEvents.first(where: { $0.event == "textDelta" })?.id)
@@ -169,6 +175,8 @@ final class RemoteSSEStreamingXCTests: XCTestCase {
             }
         }
         XCTAssertTrue(replayedNames.contains("turnComplete"), "Last-Event-ID must replay subsequent events: \(replayedNames)")
+        XCTAssertTrue(replayedNames.contains("stepDelta"))
+        XCTAssertTrue(replayedNames.contains("thinkingSummary"))
 
         // Verify /api/v1/home/events also streams cleanly.
         let homeURL = URL(string: "http://127.0.0.1:\(port)/api/v1/home/events")!
@@ -176,6 +184,18 @@ final class RemoteSSEStreamingXCTests: XCTestCase {
         homeReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let (_, homeResp) = try await client.bytes(for: homeReq)
         XCTAssertEqual((homeResp as? HTTPURLResponse)?.statusCode, 200)
+    }
+
+    @MainActor
+    func testMacActivityShowsLiveTitleAlongsideToolCount() {
+        var reply = ChatMessage(role: .assistant, text: "Waiting")
+        let now = Date()
+        reply.activityTimeline = [
+            .init(id: "step:1", kind: .step, title: "Checked files", state: "succeeded", timelineAt: now, sequence: 1),
+            .init(id: "reasoning:1", kind: .reasoning, title: "Review result", state: "completed", timelineAt: now, sequence: 2)
+        ]
+        let model = LauncherTurnActivityModel.make(message: reply, foldedConsultations: [], streaming: true, localOnly: false)
+        XCTAssertEqual(model.summarySegments(now: now).prefix(2).map(\.text), ["Review result", "1 step"])
     }
 
     @MainActor

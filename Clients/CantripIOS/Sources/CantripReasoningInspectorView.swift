@@ -42,7 +42,7 @@ struct CantripReasoningTurnModel: Identifiable, Equatable {
     /// Fingerprint that changes whenever live streaming reasoning grows, triggering automatic refresh.
     var liveRevisionKey: String {
         let inlineChars = inlineSteps.reduce(0) { $0 + $1.title.count + $1.text.count }
-        return "\(messageID)|\(isStreaming)|\(reasoningBytes)|\(inlineSteps.count)|\(inlineChars)"
+        return "\(messageID)|\(isStreaming)|\(reasoningBytes)|\(inlineSteps.count)|\(inlineChars)|\(latestTitle ?? "")"
     }
 
     static func inlineSteps(for message: CantripRemoteMessage) -> [CantripRemoteReasoningStep] {
@@ -62,14 +62,14 @@ struct CantripReasoningTurnModel: Identifiable, Equatable {
     }
 
     static func hasReasoning(_ message: CantripRemoteMessage) -> Bool {
-        guard message.role == "assistant" else { return false }
+        guard message.isAssistantReply else { return false }
         if (message.reasoningBytes ?? 0) > 0 { return true }
         return !inlineSteps(for: message).isEmpty
     }
 
     static func turns(in session: CantripRemoteSession?) -> [CantripReasoningTurnModel] {
         guard let session else { return [] }
-        let liveID = session.isStreaming ? session.transcript.last(where: { $0.role == "assistant" })?.id : nil
+        let liveID = session.liveReplyID
         var result: [CantripReasoningTurnModel] = []
         var number = 0
         for message in session.transcript where hasReasoning(message) {
@@ -92,6 +92,10 @@ struct CantripReasoningTurnModel: Identifiable, Equatable {
     }
 
     static func chipSummary(for message: CantripRemoteMessage, streaming: Bool) -> String {
+        if streaming, let latest = message.activityTimeline?.last, !latest.title.isEmpty,
+           ["step", "subagent", "reasoning"].contains(latest.kind) {
+            return latest.title
+        }
         let steps = inlineSteps(for: message)
         if streaming, let latest = steps.reversed().first(where: { !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })?.title {
             return latest
@@ -443,7 +447,7 @@ struct CantripReasoningInspectorSegmentView: View {
                         loadingIDs.removeAll()
                         scrollToTarget(proxy: proxy, animated: false)
                     }
-                    .onChange(of: turns.last?.liveRevisionKey) { _, _ in
+                    .onChange(of: turns.last?.messageID) { _, _ in
                         if let latest = turns.last, latest.isStreaming, selectedMessageID == nil || selectedMessageID == latest.messageID {
                             scrollToTarget(proxy: proxy, animated: true)
                         }
@@ -927,7 +931,7 @@ struct CantripInlineTurnReasoningDisclosure: View {
 
     private var reasoningRevisionKey: String {
         let chars = inlineReasoningSteps.reduce(0) { $0 + $1.title.count + $1.text.count }
-        return "\(message.id)|\(streaming)|\(message.reasoningBytes ?? 0)|\(inlineReasoningSteps.count)|\(chars)"
+        return "\(message.id)|\(streaming)|\(message.reasoningBytes ?? 0)|\(inlineReasoningSteps.count)|\(chars)|\(inlineReasoningSteps.last?.title ?? "")"
     }
 
     private var stepDetailsRevisionKey: String {
@@ -995,15 +999,7 @@ struct CantripInlineTurnReasoningDisclosure: View {
     private func collapsedSummary(now: Date) -> String {
         if let activityModel, !activityModel.timeline.isEmpty {
             let segs = activityModel.summarySegments(now: now).map(\.text)
-            if !segs.isEmpty {
-                if hasReasoning, streaming,
-                   let latest = CantripReasoningTurnModel.chipSummary(for: message, streaming: true) as String?,
-                   !latest.isEmpty,
-                   !segs.contains(latest) {
-                    return ([latest] + segs).joined(separator: " · ")
-                }
-                return segs.joined(separator: " · ")
-            }
+            if !segs.isEmpty { return segs.joined(separator: " · ") }
         }
         return CantripReasoningTurnModel.chipSummary(for: message, streaming: streaming)
     }

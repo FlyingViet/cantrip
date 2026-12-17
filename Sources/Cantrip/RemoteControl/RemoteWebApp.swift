@@ -674,6 +674,14 @@ extension RemoteControlServer {
           session={...session,messages:previous.messages,hasOlderMessages:previous.hasOlderMessages,latestSeq:previous.latestSeq}}
         session.historyRevision=null;if(typeof forceFullResync!=="undefined")forceFullResync.add(session.id)}
       else{if(typeof forceFullResync!=="undefined")forceFullResync.delete(session.id);if(pendingSSE?.size){const liveTailID=session.isStreaming?(session.messages||[]).findLast(m=>m.role==="assistant")?.id:null;for(const id of incomingMessageIDs)if(id!==liveTailID)pendingSSE.delete(id);const currentIDs=new Set((session.messages||[]).map(m=>m.id));for(const id of [...pendingSSE])if(!currentIDs.has(id))pendingSSE.delete(id);if(!pendingSSE.size)unreconciledSSEMessages.delete(session.id)}}
+      // A poll that started before the latest progress frame may still carry new text or cards.
+      if(merge&&!startChanged&&previous?.isStreaming&&session.isStreaming&&session.latestSeq<previous.liveProgressSeq&&
+          JSON.stringify(previous.deletedMessageIDs||[])===JSON.stringify(session.deletedMessageIDs||[])){
+        const live=previous.messages.findLast(isAssistantReply),idx=session.messages.findLastIndex(m=>m.id===live?.id);
+        if(idx>=0&&session.messages[idx].completedAt==null){
+          const {activities,activityTimeline,reasoning,reasoningBytes}=live;
+          session.messages=[...session.messages];session.messages[idx]={...session.messages[idx],activities,activityTimeline,reasoning,reasoningBytes};
+          session.liveProgressSeq=previous.liveProgressSeq;session.status=previous.status}}
       if(startChanged&&!stitched)expandedHistory.delete(session.id);
       // Messages deleted on any device leave older pages loaded earlier too.
       if(session.deletedMessageIDs?.length){const gone=new Set(session.deletedMessageIDs);session={...session,messages:session.messages.filter(m=>!gone.has(m.id))}}
@@ -694,7 +702,7 @@ extension RemoteControlServer {
       // backgroundTaskIDs) shows as finished instead of running with a Stop the Mac answers "already finished".
       if(Array.isArray(session.backgroundTaskIDs)){const running=new Set(session.backgroundTaskIDs),stale=a=>a.background&&(a.status==="queued"||a.status==="running"||a.status==="idle")&&!running.has(a.id);
         if(session.messages.some(m=>m.subagents?.some(stale)))session={...session,messages:session.messages.map(m=>m.subagents?.some(stale)?{...m,subagents:m.subagents.map(a=>stale(a)?{...a,status:"completed",canCancel:false}:a)}:m)}}
-      historyCache.delete(session.id);historyCache.set(session.id,session);while(historyCache.size>5){const id=historyCache.keys().next().value;historyCache.delete(id);expandedHistory.delete(id);historyPaused.delete(id);if(typeof forceFullResync!=="undefined")forceFullResync.delete(id);if(typeof unreconciledSSEMessages!=="undefined")unreconciledSSEMessages.delete(id)}return session}
+      historyCache.delete(session.id);historyCache.set(session.id,session);while(historyCache.size>5){const id=historyCache.keys().next().value;historyCache.delete(id);expandedHistory.delete(id);historyPaused.delete(id);if(typeof sseLastIDs!=="undefined")sseLastIDs.delete(id);if(typeof forceFullResync!=="undefined")forceFullResync.delete(id);if(typeof unreconciledSSEMessages!=="undefined")unreconciledSSEMessages.delete(id)}return session}
     function scheduleRefresh(){if(timer)clearTimeout(timer);timer=null;if(!token||document.hidden||uiNavigating)return;
       // Relax polling to a 45s safety heartbeat while SSE is healthy (multiplexing sidebar + Home revisions);
       // immediately fall back to 1.5s busy / 5s idle polling whenever SSE disconnects.
@@ -703,7 +711,7 @@ extension RemoteControlServer {
       timer=setTimeout(refresh,sseLive?45000:(busy?1500:5000))}
     let sseAbort=null,sseTargetKey=null,sseConnectedID=null,sseUnsupported=false,sseRetryTimer=null,webHomeRevisions=null;const sseLastIDs=new Map();
     function stopWebSSE(resetUnsupported=false){finishWebReply();if(sseRetryTimer){clearTimeout(sseRetryTimer);sseRetryTimer=null}if(sseAbort){sseAbort.abort();sseAbort=null}sseTargetKey=null;sseConnectedID=null;if(resetUnsupported){sseUnsupported=false;sseLastIDs.clear();webHomeRevisions=null}}
-    function applyWebSSEEvent(sessionID,eventName,payload){if(!payload)return;
+    function applyWebSSEEvent(sessionID,eventName,payload){if(!payload||sessionID!==selected)return;
       if(eventName==="sessionsStatus"){const incoming=Array.isArray(payload.sessions)?payload.sessions:[];
         const byID=new Map();if(payload.home?.id)byID.set(payload.home.id,payload.home);for(const item of incoming)if(item?.id)byID.set(item.id,item);
         const existingIDs=new Set(sessionItems.filter(s=>!s.isLocalPrivate).map(s=>s.id));const incomingIDs=new Set(byID.keys());
@@ -724,30 +732,24 @@ extension RemoteControlServer {
         else if(offset===0){idx=msgs.length;msgs.push({id:payload.messageID,role:"assistant",text:delta,thinking:"",activities:[]})}else{markUnreconciledSSE(sessionID,payload.messageID);refresh();return}
         markUnreconciledSSE(sessionID,payload.messageID);
         const next={...cached,messages:msgs,isStreaming:true};historyCache.set(sessionID,next);if(selected===sessionID)queueWebReply(next,msgs[idx],previous);return}
-      if(eventName==="thinkingSummary"){const msgs=[...(cached.messages||[])];const idx=msgs.findLastIndex(m=>m.id===payload.messageID);if(idx<0)return;
-        const steps=[...(msgs[idx].reasoning||[])],num=Math.max(1,Number(payload.stepNumber)||1),si=steps.findIndex(s=>s.number===num);
-        if(si>=0)steps[si]={...steps[si],title:payload.title||steps[si].title};else steps.push({number:num,title:payload.title||"Thinking…",text:""});
-        msgs[idx]={...msgs[idx],reasoning:steps,reasoningBytes:Math.max(Number(msgs[idx].reasoningBytes)||0,Number(payload.reasoningBytes)||0)};
-        const next={...cached,messages:msgs,isStreaming:true,status:cached.status||payload.title};historyCache.set(sessionID,next);if(selected===sessionID)render(next);return}
-      if(eventName==="stepDelta"){const msgs=[...(cached.messages||[])];const idx=msgs.findLastIndex(m=>m.id===payload.messageID);if(idx<0)return;
-        const acts=[...(msgs[idx].activities||[])],ai=acts.findIndex(a=>a.id===payload.id);
-        if(ai>=0)acts[ai]={...acts[ai],title:payload.title||acts[ai].title,toolName:payload.toolName||acts[ai].toolName,state:payload.state||acts[ai].state};
-        else acts.push({id:payload.id,title:payload.title||"",toolName:payload.toolName||"",state:payload.state||"running"});
-        msgs[idx]={...msgs[idx],activities:acts};const next={...cached,messages:msgs,isStreaming:true,status:payload.state==="running"&&payload.title?payload.title:cached.status};
-        historyCache.set(sessionID,next);if(selected===sessionID)render(next);return}
-      if(eventName==="status"){const next={...cached,isStreaming:Boolean(payload.isStreaming),status:payload.status??cached.status,queuedCount:Number(payload.queuedCount)||0};historyCache.set(sessionID,next);if(selected===sessionID)render(next);if(payload.latestMessageID){const last=(cached.messages||[])[(cached.messages||[]).length-1];if(last?.id!==payload.latestMessageID||(typeof payload.latestTextLength==="number"&&payload.latestTextLength!==webTextLength(String(last?.text||"")))){markUnreconciledSSE(sessionID,payload.latestMessageID);refresh()}}return}
+      if(eventName==="thinkingSummary"||eventName==="stepDelta")return applyWebProgress(cached,eventName,payload);
+      if(eventName==="status")return applyWebStatus(cached,payload);
       if(eventName==="turnComplete"||eventName==="messageUpdated"){if(payload.messageID)markUnreconciledSSE(sessionID,payload.messageID);const next={...cached,isStreaming:Boolean(payload.isStreaming),queuedCount:Number(payload.queuedCount)||0,status:eventName==="turnComplete"&&!payload.isStreaming?null:cached.status};historyCache.set(sessionID,next);if(selected===sessionID)render(next);refresh()}}
     function syncWebSSE(sessionID,summary){if(!token||document.hidden||uiNavigating||sseUnsupported||!sessionID||summary?.supportsSSE!==true){stopWebSSE();return}
       const key=`${token}:${sessionID}`;if(sseTargetKey===key&&sseAbort)return;stopWebSSE();sseTargetKey=key;
       const ctrl=new AbortController();sseAbort=ctrl;const headers={Authorization:`Bearer ${token}`,Accept:"text/event-stream"};
-      const lastID=sseLastIDs.get(sessionID);if(lastID)headers["Last-Event-ID"]=lastID;
+      const lastID=Math.max(Number(sseLastIDs.get(sessionID))||0,summary?.latestSeq||0);if(lastID)headers["Last-Event-ID"]=String(lastID);
       (async()=>{try{const res=await fetch(`/api/v1/sessions/${encodeURIComponent(sessionID)}/events`,{headers,signal:ctrl.signal,cache:"no-store"});
+        if(sseAbort!==ctrl||sessionID!==selected)return;
         if(res.status===404||res.status===405){sseUnsupported=true;stopWebSSE();return}
         if(!res.ok||!res.body)throw new Error(`HTTP ${res.status}`);
         sseConnectedID=sessionID;scheduleRefresh();const reader=res.body.getReader(),dec=new TextDecoder();let buf="",ev="message",evID=null,data=[];
-        while(!ctrl.signal.aborted){const {done,value}=await reader.read();if(done)break;buf+=dec.decode(value,{stream:true});
+        while(!ctrl.signal.aborted){const {done,value}=await reader.read();if(done||sseAbort!==ctrl||sessionID!==selected)break;buf+=dec.decode(value,{stream:true});
           let nl;while((nl=buf.indexOf("\\n"))>=0){const line=buf.slice(0,nl).replace(/\\r$/,"");buf=buf.slice(nl+1);
-            if(!line){if(data.length){try{if(evID&&ev!=="sessionsStatus"&&ev!=="homeRevisions")sseLastIDs.set(sessionID,evID);applyWebSSEEvent(sessionID,ev,JSON.parse(data.join("\\n")))}catch{}}ev="message";evID=null;data=[];continue}
+            if(!line){if(data.length){const payload=JSON.parse(data.join("\\n"));
+              applyWebSSEEvent(sessionID,ev,payload);
+              if(payload.sessionID===sessionID&&Number(evID)>Number(sseLastIDs.get(sessionID)||0))sseLastIDs.set(sessionID,evID)}
+              ev="message";evID=null;data=[];continue}
             if(line.startsWith(":"))continue;const c=line.indexOf(":");const f=c>=0?line.slice(0,c):line;let v=c>=0?line.slice(c+1):"";if(v.startsWith(" "))v=v.slice(1);
             if(f==="event")ev=v;else if(f==="id")evID=v;else if(f==="data")data.push(v)}}}catch{}
         if(sseAbort===ctrl){finishWebReply();sseAbort=null;sseConnectedID=null;scheduleRefresh();if(token&&!document.hidden&&!sseUnsupported&&selected===sessionID){sseRetryTimer=setTimeout(()=>{sseTargetKey=null;syncWebSSE(sessionID,summary)},3000)}}})()}
@@ -765,7 +767,7 @@ extension RemoteControlServer {
           requestSelection=selected;
           renderSessions(sessions);renderHomeStartFresh(listed.home);const detailID=selected;if(detailID){const cached=historyCache.get(detailID),summary=sessions.find(s=>s.id===detailID)||agentSessionMap.get(detailID);if(typeof renderSandboxPill==="function")renderSandboxPill(summary);
             if(cached)render(cached);else if(renderedSession!==detailID)render(null);
-            const hasUnreconciled=Boolean(unreconciledSSEMessages.get(detailID)?.size);
+            const hasUnreconciled=forceFullResync.has(detailID)||Boolean(unreconciledSSEMessages.get(detailID)?.size);
             if(!cached?.historyRevision||cached.historyRevision!==summary.historyRevision||hasUnreconciled){
               const q=[];if(cached?.historyRevision&&!hasUnreconciled)q.push(`revision=${encodeURIComponent(cached.historyRevision)}`);
               if(!forceFullResync.has(detailID)){
@@ -1991,7 +1993,7 @@ extension RemoteControlServer {
       return wrap}
     \(RemoteControlServer.webAppStreamingScript)
     // Notes a reply wrote between tool calls (`work.noteBlocks` blocks) live in Inspector -> Activity; main chat shows the answer cleanly.
-    function appendReplyText(row,message,text,settled,session,activityModel){const work=message.work,live=Boolean(session.isStreaming)&&session.messages?.findLast?.(isAssistantReply)?.id===message.id;
+    function appendReplyText(row,message,text,settled,session,activityModel){const work=message.work,live=webLiveReplyID(session)===message.id;
       if(work&&work.noteBlocks>0&&!session.isLocalPrivate&&(live||work.hasAnswer)){const starts=replyBlockStarts(text),cut=work.noteBlocks<starts.length?starts[work.noteBlocks]:text.length,notes=text.slice(0,cut).replace(/\\s+$/,""),answer=text.slice(cut);
         if(notes&&(live||answer.trim())){if(activityModel&&activityModel.hasActivity){if(answer.trim())appendReplySegments(row,message,answer,[],session,work.noteBlocks);else if(live){const noteStarts=replyBlockStarts(notes),latest=notes.slice(noteStarts.at(-1)??0).replace(/\\*\\*|__|`/g,"").trim();if(latest){const p=document.createElement("p");p.className="muted";p.textContent=latest;row.append(p)}}return}
           const details=remember(document.createElement("details"),`notes:${message.id}`),summary=document.createElement("summary"),label=document.createElement("span"),body=document.createElement("div");details.className="disclosure work-notes";body.className="disclosure-body work-notes-body";
@@ -2221,7 +2223,7 @@ extension RemoteControlServer {
       try{await api(`/api/v1/sessions/${sessionID}/queue/${item.id}/${name}`,{method:"POST"});renderedPayload="";await refresh()}
       catch(error){$("actionError").textContent=`Couldn't ${name==="fork"?"start a child tab":"send it now"}: ${error.message}`;button.disabled=false}}
     \(RemoteControlServer.webAppQueueScript)
-    function render(session,prepend=false){const root=document.scrollingElement||document.documentElement,previousTop=root.scrollTop,previousHeight=root.scrollHeight,sessionID=session?.id||null,sameSession=sessionID===renderedSession,shouldFollow=!prepend&&!touchScrolling&&(followOutput||!sameSession),anchor=(prepend||(!shouldFollow&&sameSession))?visibleHistoryAnchor():null;
+    function render(session,prepend=false,progressOnly=false){const root=document.scrollingElement||document.documentElement,previousTop=root.scrollTop,previousHeight=root.scrollHeight,sessionID=session?.id||null,sameSession=sessionID===renderedSession,shouldFollow=!prepend&&!touchScrolling&&(followOutput||!sameSession),anchor=(prepend||(!shouldFollow&&sameSession))?visibleHistoryAnchor():null;
       if(session?.isCantripHome){personalHome=session;renderPersonalMascot()}
       $("inputBanner").classList.toggle("hidden",!session?.pendingInputs?.some(r=>r.kind==="secret"));$("inputBanner").textContent="Enter password securely";
       renderProgress(session);updateHistoryControls(session);const liveBox=$("messages"),box=document.createElement("div"),payload=JSON.stringify(session);if(sessionID===renderedSession&&payload===renderedPayload)return;
@@ -2232,7 +2234,7 @@ extension RemoteControlServer {
       else{if(session.isLocalPrivate){const notice=document.createElement("p");notice.className="muted";notice.textContent="Private Local - saved on the Mac and available remotely. Self-hosted models; no cloud fallback. Configure the server in the tab menu.";box.append(notice)}
         if(session.child)box.append(childBanner(session));
         const tabCtrl=tabControlBar(session);if(tabCtrl)box.append(tabCtrl);
-        const answered=new Set(session.messages.filter(m=>m.role==="handoff"&&m.handoffResult).map(m=>m.handoffResult.delegationID)),foldedConsults=foldWebConsultations(session.messages),lines=threadLines(session.messages.filter(message=>!foldedConsults.foldedIDs.has(message.id)&&drawsRow(message,answered))),privacyPending=privacyPendingID(session.messages),liveAssistantID=session.isStreaming?(session.messages.findLast?.(isAssistantReply)?.id??null):null;
+        const answered=new Set(session.messages.filter(m=>m.role==="handoff"&&m.handoffResult).map(m=>m.handoffResult.delegationID)),foldedConsults=foldWebConsultations(session.messages),lines=threadLines(session.messages.filter(message=>!foldedConsults.foldedIDs.has(message.id)&&drawsRow(message,answered))),privacyPending=privacyPendingID(session.messages),liveAssistantID=webLiveReplyID(session);
         for(const message of session.messages){const handoffs=(message.delegations||[]).filter(handoff=>!answered.has(handoff.id)),subagents=message.subagents||[],subagentIDs=new Set(subagents.map(agent=>agent.id)),activities=(message.activities||[]).filter(activity=>!subagentIDs.has(activity.id)),apps=message.apps||[],settled=subagents.filter(agent=>!subagentActive(agent));for(const agent of subagents)if(subagentActive(agent))pinned.push([agent,message.id]);for(const app of apps)box.append(mcpAppSlot(session.id,app));
           if(foldedConsults.foldedIDs.has(message.id))continue;
           if(!drawsRow(message,answered))continue;if(message.role==="freshStart"){box.append(freshStartDivider(message));continue}const row=document.createElement("article"),line=lines.get(message.id);let link=null;row.className=`message ${message.role}`;row.dataset.messageId=message.id;if(line)row.classList.add(`thread-${line}`);
@@ -2256,7 +2258,8 @@ extension RemoteControlServer {
         if(session.deliveryStatus){const note=document.createElement("div");note.className="run-status";note.textContent=session.deliveryStatus;box.append(note)}
         if(!sidebarLayout&&(session.isStreaming||session.queuedCount)){const status=document.createElement("div");status.className="run-status";if(session.isStreaming){status.append(thinkingMascotIndicator(session.isLocalPrivate))}const label=document.createElement("span");label.textContent=session.isStreaming?(session.status||"Working…"):`${session.queuedCount} queued`;status.append(label);box.append(status)}}
       lastRenderedSession=session;
-      mcpReconcile(liveBox,box);pruneMacImages();renderPinnedSubagents(sessionID,pinned);renderActivityInspector(session);followThread(sessionID);
+      mcpReconcile(liveBox,box);pruneMacImages();renderPinnedSubagents(sessionID,pinned);
+      if(progressOnly&&sameSession)refreshWebActivityInspector(session.messages.findLast(isAssistantReply)?.id);else renderActivityInspector(session);followThread(sessionID);
       settleConversationPosition(anchor,shouldFollow?root.scrollHeight:Math.min(previousTop+(prepend?root.scrollHeight-previousHeight:0),Math.max(0,root.scrollHeight-root.clientHeight)),shouldFollow,scrollRevision)}
     async function action(name,body){if(!selected)return;await api(`/api/v1/sessions/${selected}/${name}`,{method:"POST",body:body?JSON.stringify(body):undefined});await refresh()}
     async function closeSession(id){$("actionError").textContent="";try{const data=await api(`/api/v1/sessions/${id}/close`,{method:"POST"});if(selected===id)selectTab(data.session.id);renderedPayload="";await refresh()}

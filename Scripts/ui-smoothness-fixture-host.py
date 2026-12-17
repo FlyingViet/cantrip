@@ -157,6 +157,10 @@ class FixtureState:
         self.tab_is_streaming = False
         self.tab_rev_counter = 1
         self.tab_seq = 10
+        self.tab_connections = 0
+        self.reconnecting = False
+        self.tab_last_event_id = None
+        self.recovered_delta = False
         self.recent_start_index = len(self.all_messages) - 10  # Exchanges 16..20 initially
         self.seq = 10
         self.rev_counter = 1
@@ -240,10 +244,19 @@ class FixtureState:
             "status": "Sending to Cantrip…" if self.tab_is_streaming else None,
         }
 
-    def tab_detail_locked(self) -> dict[str, Any]:
+    def tab_detail_locked(self, after_id: str | None, after_seq: str | None) -> dict[str, Any]:
         summary = self.tab_summary_locked()
         summary["messages"] = self.tab_messages
         summary["hasOlderMessages"] = False
+        if after_id and after_seq and after_seq.isdecimal() and int(after_seq) <= self.tab_seq:
+            index = next((i for i, m in enumerate(self.tab_messages) if m["id"] == after_id), None)
+            if index is not None:
+                summary.update(isDelta=True, deltaAnchorID=after_id, afterSeq=int(after_seq),
+                               messages=self.tab_messages[index:])
+                if index > 0:
+                    summary["previousMessageID"] = self.tab_messages[index - 1]["id"]
+                if self.tab_last_event_id and after_id == self.tab_messages[-1]["id"] and int(after_seq) < self.tab_seq:
+                    self.recovered_delta = True
         return {"session": summary}
 
     def set_tab_thinking(self, active: bool) -> None:
@@ -297,6 +310,37 @@ class FixtureState:
                 },
                 event_id=self.tab_seq,
             )
+
+    def tab_progress(self, phase: str) -> None:
+        with self.lock:
+            if phase == "reconnect":
+                self.reconnecting = True
+                for subscriber in self.sse_subscribers:
+                    subscriber.put_nowait(None)
+                return
+            reply = self.tab_messages[-1]
+            if phase == "step":
+                reply["text"] = "Waiting for checks."
+                self.tab_seq += 1
+                self.broadcast_locked("textDelta", {
+                    "sessionID": TAB_ID, "messageID": reply["id"], "delta": reply["text"], "offset": 0,
+                }, self.tab_seq)
+            self.tab_seq += 1
+            now = time.time()
+            frame = {"sessionID": TAB_ID, "messageID": reply["id"], "timestamp": now, "seq": self.tab_seq}
+            if phase == "step":
+                step = {"id": "check", "title": "Checking files", "toolName": "check", "state": "running"}
+                reply["activities"] = [step]
+                reply["activityTimeline"] = [{**step, "kind": "step", "id": "step:check", "activityID": "check",
+                                              "timelineAt": now, "sequence": 1}]
+                self.broadcast_locked("stepDelta", {**frame, **step}, self.tab_seq)
+            else:
+                title = "Review in progress"
+                reply["reasoning"] = [{"title": title, "number": 1, "timestamp": now}]
+                reply["activityTimeline"][1:] = [{"id": "reasoning:1", "kind": "reasoning", "title": title,
+                                                  "state": "completed", "timelineAt": now, "sequence": 2, "stepNumber": 1}]
+                self.broadcast_locked("thinkingSummary", {**frame, "title": title, "stepNumber": 1,
+                                                          "reasoningBytes": 0}, self.tab_seq)
 
     def session_detail_locked(
         self,
@@ -620,6 +664,10 @@ def make_handler(state: FixtureState):
                 state.set_tab_thinking(True)
                 self._send_json({"ok": True})
                 return
+            if parsed.path in ("/api/v1/qa/step", "/api/v1/qa/summary", "/api/v1/qa/reconnect"):
+                state.tab_progress(parsed.path.rsplit("/", 1)[-1])
+                self._send_json({"ok": True})
+                return
             if parsed.path == "/api/v1/qa/finish-tab-thinking":
                 state.set_tab_thinking(False)
                 self._send_json({"ok": True})
@@ -646,6 +694,10 @@ def make_handler(state: FixtureState):
                             "stream_finished": state.stream_finished,
                             "stream2_finished": state.stream2_finished,
                             "sse_clients": len(state.sse_subscribers),
+                            "tab_connections": state.tab_connections,
+                            "tab_seq": state.tab_seq,
+                            "tab_last_event_id": state.tab_last_event_id,
+                            "recovered_delta": state.recovered_delta,
                             "older_pages_served": state.older_pages_served,
                             "latest_seq": state.seq,
                         }
@@ -657,7 +709,7 @@ def make_handler(state: FixtureState):
                 return
 
             if path in ("/api/v1/home/events", f"/api/v1/sessions/{HOME_ID}/events", f"/api/v1/sessions/{TAB_ID}/events"):
-                self._serve_sse()
+                self._serve_sse(path == f"/api/v1/sessions/{TAB_ID}/events")
                 return
 
             if path == "/api/v1/sessions":
@@ -687,7 +739,8 @@ def make_handler(state: FixtureState):
                     if rev and rev == cur_rev:
                         self._send_json({"unchanged": True})
                         return
-                    payload = state.tab_detail_locked()
+                    payload = state.tab_detail_locked((qs.get("afterMessageID") or [None])[0],
+                                                      (qs.get("afterSeq") or [None])[0])
                 self._send_json(payload)
                 return
 
@@ -732,21 +785,31 @@ def make_handler(state: FixtureState):
                 return
             self._send_json({"ok": True})
 
-        def _serve_sse(self) -> None:
+        def _serve_sse(self, tab: bool) -> None:
             q: queue.Queue[str | None] = queue.Queue()
             with state.lock:
                 state.sse_subscribers.append(q)
-                last_msg = state.all_messages[-1]
+                if tab:
+                    state.tab_connections += 1
+                    if state.reconnecting:
+                        # Only reveal the missed title on reconnect, never during fallback polling.
+                        state.reconnecting = False
+                        state.tab_last_event_id = self.headers.get("Last-Event-ID")
+                        state.tab_seq += 1
+                        reply = state.tab_messages[-1]
+                        reply["reasoning"][-1]["title"] = "Review complete"
+                        reply["activityTimeline"][-1]["title"] = "Review complete"
+                last_msg = (state.tab_messages if tab else state.all_messages)[-1]
+                init_seq = state.tab_seq if tab else state.seq
                 init_status = {
-                    "sessionID": HOME_ID,
-                    "isStreaming": state.is_streaming,
+                    "sessionID": TAB_ID if tab else HOME_ID,
+                    "isStreaming": state.tab_is_streaming if tab else state.is_streaming,
                     "queuedCount": 0,
-                    "historyRevision": state.history_revision,
-                    "latestSeq": state.seq,
+                    "historyRevision": f"tab-rev-{state.tab_rev_counter}" if tab else state.history_revision,
+                    "latestSeq": init_seq,
                     "latestMessageID": last_msg["id"],
                     "latestTextLength": len(last_msg["text"]),
                 }
-                init_seq = state.seq
 
             self.close_connection = True
             self.send_response(200)

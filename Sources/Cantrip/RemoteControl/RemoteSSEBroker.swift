@@ -418,6 +418,7 @@ final class RemoteSSEBroker: @unchecked Sendable {
                     "stepNumber": max(1, stepNumber),
                     "title": trimmed,
                     "reasoningBytes": max(0, reasoningBytes),
+                    "timestamp": now.timeIntervalSince1970,
                     "seq": seq,
                 ],
                 explicitID: seq,
@@ -445,6 +446,7 @@ final class RemoteSSEBroker: @unchecked Sendable {
             "title": String(title.prefix(240)),
             "toolName": toolName,
             "state": state,
+            "timestamp": Date().timeIntervalSince1970,
             "seq": seq,
         ]
         persistDurableSSEEvent(

@@ -417,7 +417,7 @@ final class ChatViewModel: ObservableObject {
 
         let transcript = session?.transcript ?? []
         reportedHandoffIDs = CantripHandoffCards.reportedIDs(in: transcript)
-        let lastAssistantID = transcript.last(where: \.isAssistantReply)?.id
+        let liveReplyID = session?.liveReplyID
         turns = transcript.map { message in
             let id = remoteMessageIDs[message.id] ?? UUID()
             remoteMessageIDs[message.id] = id
@@ -441,8 +441,7 @@ final class ChatViewModel: ObservableObject {
                         }
                     )
                 },
-                streaming: session?.isStreaming == true
-                    && message.id == lastAssistantID,
+                streaming: message.id == liveReplyID,
                 error: isError ? message.text : nil,
                 executionLane: activeLane,
                 thinking: message.thinking.isEmpty ? nil : message.thinking,

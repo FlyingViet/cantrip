@@ -108,11 +108,29 @@ extension RemoteControlServer {
         inlineImages=images.length&&!session.isLocalPrivate?{sessionID:session.id,images:new Map(images.map(image=>[image.id,image]))}:null;
         textOnlyImages=Boolean(session.isLocalPrivate);
         try{appendReplyText(parent,msg,text,settled,session,activityModel)}finally{inlineImages=null;textOnlyImages=false}};
-      if(session.isStreaming&&session.id===selected&&session.messages?.findLast(isAssistantReply)?.id===message.id){
+      if(session.id===selected&&webLiveReplyID(session)===message.id){
         const body=document.createElement("div"),now=performance.now();
         draw(body,message);row.append(body);
         liveWebReply={body,draw,id:message.id,sessionID:session.id,lastParse:now,lastPaint:now,window:90,deadline:0}
       }else draw(row,message);
-      if(webHasReasoning(message)){const chip=renderWebReasoningChip(message,Boolean(activityModel?.isLive));row.append(chip)}if(activityModel&&activityModel.hasActivity){const strip=renderWebActivityStrip(activityModel);strip.dataset.messageId=message.id;row.append(strip)}if(message.checkpoint&&message.checkpoint.fileCount>0&&!session.isLocalPrivate){row.append(renderWebCheckpointPill(session,message.checkpoint))}const nonBuildCards=(!session.isLocalPrivate&&Array.isArray(message.cards))?message.cards.filter(c=>c.type!=="build"&&c.type!=="transfer"):[];if(nonBuildCards.length)appendCards(row,nonBuildCards,message.id)}
+      const chip=webHasReasoning(message)?renderWebReasoningChip(message,Boolean(activityModel?.isLive)):null;
+      const strip=activityModel?.hasActivity?renderWebActivityStrip(activityModel):null;
+      if(chip)row.append(chip);
+      if(strip){strip.dataset.messageId=message.id;row.append(strip)}
+      // Keep the live text frame, disclosure controls and the reader's location mounted.
+      // A new kind of disclosure still needs the normal anchored layout pass.
+      if(strip&&activityModel.isLive&&liveWebReply?.id===message.id){
+        const live=liveWebReply;
+        live.updateProgress=(next,msg)=>{
+          if(live.sessionID!==next.id||live.id!==msg.id||!live.body.isConnected||Boolean(chip)!==webHasReasoning(msg))return false;
+          const folded=foldWebConsultations(next.messages);
+          activityModel=buildWebTurnActivityModel(msg,folded.byOwner.get(msg.id)||[],next,true);
+          lastRenderedSession=next;renderedPayload=null;live.message=msg;
+          chip?.updateReasoning(msg);strip.updateActivity(activityModel);
+          renderProgress(next);refreshWebActivityInspector(msg.id);
+          const status=$("messages")?.querySelector(":scope>.run-status:last-child>span:last-child");
+          if(status&&!sidebarLayout)status.textContent=next.status||"Working…";
+          return true}}
+      if(message.checkpoint&&message.checkpoint.fileCount>0&&!session.isLocalPrivate){row.append(renderWebCheckpointPill(session,message.checkpoint))}const nonBuildCards=(!session.isLocalPrivate&&Array.isArray(message.cards))?message.cards.filter(c=>c.type!=="build"&&c.type!=="transfer"):[];if(nonBuildCards.length)appendCards(row,nonBuildCards,message.id)}
     """#
 }

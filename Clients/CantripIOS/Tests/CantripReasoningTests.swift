@@ -58,10 +58,11 @@ final class CantripReasoningTests: XCTestCase {
         ]
         let summarizedTitles = [
             CantripRemoteReasoningStep(title: "Inspect cache", text: "", number: 1),
-            CantripRemoteReasoningStep(title: "Check child cards", text: "", number: 2),
+            CantripRemoteReasoningStep(title: "Check live status", text: "", number: 2),
             CantripRemoteReasoningStep(title: "Verify scroll", text: "", number: 3),
         ]
         let preserved = CantripReasoningFormat.merged(titles: summarizedTitles, loaded: inlineSteps)
+        XCTAssertEqual(preserved[1].title, "Check live status")
         XCTAssertEqual(preserved.map(\.text), [
             "Checking `CantripRichText`.",
             "Child cards serialize as assistant.",

@@ -15,6 +15,7 @@ enum CantripSSEEvent: Equatable, Sendable {
         let stepNumber: Int
         let title: String
         let reasoningBytes: Int
+        var timestamp: TimeInterval? = nil
     }
 
     struct StepDelta: Equatable, Sendable {
@@ -24,6 +25,7 @@ enum CantripSSEEvent: Equatable, Sendable {
         let title: String
         let toolName: String
         let state: String
+        var timestamp: TimeInterval? = nil
     }
 
     struct StatusUpdate: Equatable, Sendable {
@@ -34,6 +36,7 @@ enum CantripSSEEvent: Equatable, Sendable {
         let historyRevision: String?
         let latestMessageID: String?
         let latestTextLength: Int?
+        var latestSeq: UInt64? = nil
     }
 
     struct TurnComplete: Equatable, Sendable {
@@ -155,7 +158,8 @@ enum CantripSSEEvent: Equatable, Sendable {
                 messageID: messageID,
                 stepNumber: max(1, (obj["stepNumber"] as? NSNumber)?.intValue ?? 1),
                 title: obj["title"] as? String ?? "Thinking…",
-                reasoningBytes: max(0, (obj["reasoningBytes"] as? NSNumber)?.intValue ?? 0)
+                reasoningBytes: max(0, (obj["reasoningBytes"] as? NSNumber)?.intValue ?? 0),
+                timestamp: (obj["timestamp"] as? NSNumber)?.doubleValue
             ))
         case "stepDelta":
             guard let messageID = obj["messageID"] as? String,
@@ -166,7 +170,8 @@ enum CantripSSEEvent: Equatable, Sendable {
                 id: id,
                 title: obj["title"] as? String ?? "",
                 toolName: obj["toolName"] as? String ?? "",
-                state: obj["state"] as? String ?? "running"
+                state: obj["state"] as? String ?? "running",
+                timestamp: (obj["timestamp"] as? NSNumber)?.doubleValue
             ))
         case "status":
             return .status(id: eventID, StatusUpdate(
@@ -176,7 +181,8 @@ enum CantripSSEEvent: Equatable, Sendable {
                 queuedCount: max(0, (obj["queuedCount"] as? NSNumber)?.intValue ?? 0),
                 historyRevision: obj["historyRevision"] as? String,
                 latestMessageID: obj["latestMessageID"] as? String,
-                latestTextLength: (obj["latestTextLength"] as? NSNumber)?.intValue
+                latestTextLength: (obj["latestTextLength"] as? NSNumber)?.intValue,
+                latestSeq: (obj["latestSeq"] as? NSNumber)?.uint64Value
             ))
         case "turnComplete":
             return .turnComplete(id: eventID, TurnComplete(

@@ -153,7 +153,8 @@ extension CantripRemoteModel {
                 } else {
                     listedRevision = listed.first { $0.id == chosenID }?.historyRevision
                 }
-                let hasUnreconciledSSE = !(unreconciledSSEMessageIDsBySession[chosenID]?.isEmpty ?? true)
+                let hasUnreconciledSSE = forceFullResyncSessionIDs.contains(chosenID)
+                    || !(unreconciledSSEMessageIDsBySession[chosenID]?.isEmpty ?? true)
                 if let cachedRevision, cachedRevision == listedRevision, !hasUnreconciledSSE {
                     if detailError != nil { detailError = nil }
                     confirmSaved(Self.savedPart(forSession: chosenID))
@@ -483,7 +484,7 @@ extension CantripRemoteModel {
             forceFullResyncSessionIDs.remove(session.id)
             if var pending = unreconciledSSEMessageIDsBySession[session.id], !pending.isEmpty {
                 let deliveredIDs = Set(incoming.transcript.map(\.id))
-                let liveTailID = session.isStreaming ? session.transcript.last(where: \.isAssistantReply)?.id : nil
+                let liveTailID = session.liveReplyID
                 for delivered in deliveredIDs where delivered != liveTailID {
                     pending.remove(delivered)
                 }
@@ -496,6 +497,19 @@ extension CantripRemoteModel {
                     unreconciledSSEMessageIDsBySession[session.id] = pending
                 }
             }
+        }
+        // Preserve progress even across an empty delta. Accept any new text/cards in the poll.
+        if mergeHistory, !startChanged, let previous, previous.isStreaming, session.isStreaming,
+           previous.deletedMessageIDs == session.deletedMessageIDs,
+           let liveSeq = previous.liveProgressSeq, let seq = session.latestSeq, seq < liveSeq,
+           let live = previous.transcript.last(where: \.isAssistantReply),
+           let idx = session.transcript.lastIndex(where: { $0.id == live.id && $0.completedAt == nil }) {
+            session.messages?[idx].activities = live.activities
+            session.messages?[idx].activityTimeline = live.activityTimeline
+            session.messages?[idx].reasoning = live.reasoning
+            session.messages?[idx].reasoningBytes = live.reasoningBytes
+            session.liveProgressSeq = liveSeq
+            session.status = previous.status
         }
         if startChanged && !stitched {
             expandedHistory.remove(session.id)
@@ -541,6 +555,7 @@ extension CantripRemoteModel {
             detailCache.removeValue(forKey: removed)
             expandedHistory.remove(removed)
             forceFullResyncSessionIDs.remove(removed)
+            sseLastEventIDBySession.removeValue(forKey: removed)
             unreconciledSSEMessageIDsBySession.removeValue(forKey: removed)
             olderHistoryFailures.removeValue(forKey: removed)
         }
@@ -732,6 +747,7 @@ extension CantripRemoteModel {
         reasoningCache.removeAll()
         cacheOrder.removeAll()
         expandedHistory.removeAll()
+        sseLastEventIDBySession.removeAll()
         forceFullResyncSessionIDs.removeAll()
         unreconciledSSEMessageIDsBySession.removeAll()
         pendingRefreshAfterBusy = false

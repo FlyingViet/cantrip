@@ -249,12 +249,13 @@ struct CantripTurnActivityModel: Equatable {
         for (idx, step) in rSteps.enumerated() {
             let num = step.number ?? (idx + 1)
             let eid = "reasoning:\(num)"
-            if let existingIdx = events.firstIndex(where: { $0.id == eid }) {
+            if let existingIdx = indexByID[eid] {
                 if (events[existingIdx].detail ?? "").isEmpty, !step.text.isEmpty {
                     events[existingIdx].detail = step.text
                 }
                 continue
             }
+            indexByID[eid] = events.count
             seen.insert(eid)
             let ts = step.timestamp ?? message.createdAt ?? 0
             events.append(CantripTurnActivityEvent(
@@ -272,9 +273,9 @@ struct CantripTurnActivityModel: Equatable {
             seq += 1
         }
 
-        // Backfill non-build tool activities.
-        let buildActivityIDs = Set(builds.map(\.id))
-        for act in message.activities where !buildActivityIDs.contains(act.id) {
+        // Builds and subagents already have dedicated timeline rows.
+        let structuredIDs = Set(builds.map(\.id) + (message.subagents ?? []).map(\.id))
+        for act in message.activities where !structuredIDs.contains(act.id) {
             let eid = "step:\(act.id)"
             guard !seen.contains(eid) else { continue }
             seen.insert(eid)
@@ -427,6 +428,11 @@ struct CantripTurnActivityModel: Equatable {
 
     func summarySegments(now: Date) -> [(text: String, tone: SummaryTone)] {
         var parts: [(String, SummaryTone)] = []
+
+        if isStreaming, let latest = timeline.last,
+           ["step", "subagent", "reasoning"].contains(latest.kind), !latest.title.isEmpty {
+            parts.append((latest.title, latest.state == "failed" ? .danger : .muted))
+        }
 
         if let latest = latestBuildEvent {
             let dur = CantripActivityTimeFormat.liveDuration(startedAt: latest.startedAt, finishedAt: latest.finishedAt, now: now)
@@ -755,7 +761,7 @@ struct CantripActivityInspectorSegmentView: View {
         guard let session else { return [] }
         let transcript = session.transcript
         let folded = CantripTurnActivityModel.foldConsultations(in: transcript)
-        let liveReplyID = session.isStreaming ? transcript.last(where: \.isAssistantReply)?.id : nil
+        let liveReplyID = session.liveReplyID
         var list: [CantripTurnActivityModel] = []
         for msg in transcript {
             if msg.isAssistantReply {

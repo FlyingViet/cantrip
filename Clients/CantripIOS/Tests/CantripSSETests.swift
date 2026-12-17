@@ -255,6 +255,86 @@ final class CantripSSETests: XCTestCase {
         XCTAssertEqual(model.deltaAnchorMessageID(for: sessionID), orphanReply)
     }
 
+    func testLongLiveProgressReconcilesWithoutTextOrLosingTheActiveRow() throws {
+        let suite = "LongProgress.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let servers = ServerProfiles(kind: .cantrip, defaults: defaults, credentials: ServerCredentialStore(
+            read: { _ in nil }, write: { _, _ in }, remove: { _ in }))
+        let model = CantripRemoteModel(servers: servers)
+        let tab = UUID().uuidString, mid = UUID().uuidString, card = UUID().uuidString
+        let json = """
+        {"id":"\(tab)","title":"Long run","workdir":"/tmp","isStreaming":true,"canResume":false,"councilMode":false,
+         "queuedCount":0,"supportsPagedHistory":true,"supportsSSE":true,"supportsSeqSync":true,"latestSeq":800,
+         "historyRevision":"r1","historyStartID":"\(mid)","messages":[
+         {"id":"\(mid)","role":"assistant","text":"Waiting","createdAt":1,"thinking":"","activities":[],
+          "reasoning":[{"title":"Initial plan","number":1,"timestamp":2}],
+          "activityTimeline":[{"id":"reasoning:1","kind":"reasoning","title":"Initial plan","state":"completed","timelineAt":2,"sequence":1,"stepNumber":1}]},
+         {"id":"\(card)","role":"assistant","text":"","thinking":"","activities":[],
+          "childResult":{"id":"\(card)","title":"Child","state":"merged"}}]}
+        """
+        var initial = try JSONDecoder().decode(CantripRemoteSession.self, from: Data(json.utf8))
+        for i in 0..<740 {
+            let state = i == 739 ? "running" : "succeeded"
+            initial.messages?[0].activities.append(.init(id: "t\(i)", title: "Earlier tool", toolName: "build", state: state))
+            initial.messages?[0].activityTimeline?.append(.init(id: "step:t\(i)", kind: "step", title: "Earlier tool",
+                state: state, timelineAt: Double(i + 3), sequence: i + 2, activityID: "t\(i)"))
+        }
+        model.selectedSessionID = tab
+        model.apply(initial)
+        func step(_ seq: String, _ id: String, _ title: String, state: String = "running", messageID: String? = nil) {
+            model.applySSEEvent(.stepDelta(id: seq, .init(sessionID: tab, messageID: messageID ?? mid,
+                id: id, title: title, toolName: "build", state: state)), expectedSessionID: tab)
+        }
+        func view() throws -> CantripTurnActivityModel {
+            let message = try XCTUnwrap(model.selectedSession?.transcript.first)
+            return .make(message: message, sessionID: tab, foldedConsultations: [], streaming: true, isLocalPrivate: false)
+        }
+        step("801", "t739", "Build finished", state: "succeeded")
+        XCTAssertEqual(try view().timeline.last?.state, "succeeded")
+        step("802", "tail", "Checking output")
+        XCTAssertEqual(try view().timeline.last?.title, "Checking output")
+        XCTAssertTrue(try view().summarySegments(now: Date()).first?.text.contains("Checking output") == true)
+        XCTAssertTrue(CantripReasoningTurnModel.turns(in: model.selectedSession).first?.isStreaming == true)
+        for (seq, title) in [("803", "Results ready"), ("804", "Review result")] {
+            model.applySSEEvent(.thinkingSummary(id: seq, .init(sessionID: tab, messageID: mid, stepNumber: 2,
+                title: title, reasoningBytes: 4800)), expectedSessionID: tab)
+            XCTAssertEqual(try view().timeline.last?.title, title)
+        }
+        let revision = model.transcriptRevision
+        step("802", "tail", "Older replay")
+        XCTAssertEqual(model.transcriptRevision, revision)
+        XCTAssertEqual(try view().timeline.count, 743)
+        model.apply(initial)
+        XCTAssertEqual(try view().timeline.last?.title, "Review result", "A slower HTTP poll must not undo SSE progress")
+        var empty = initial
+        empty.messages = []
+        empty.isDelta = true
+        empty.previousMessageID = card
+        model.apply(empty)
+        step("803", "tail", "Stale after empty delta")
+        XCTAssertEqual(try view().timeline.last?.title, "Review result")
+        XCTAssertEqual(model.deltaAfterSeq(for: tab), 800, "A summary is not a durable transcript checkpoint")
+        model.stopSSEStream()
+        model.selectedSessionID = "other"
+        step("805", "tail", "Wrong tab")
+        model.selectedSessionID = tab
+        model.selectedSession = model.detailCache[tab]
+        XCTAssertEqual(try view().timeline.last?.title, "Review result")
+        let status = try XCTUnwrap(CantripSSEEvent.decode(event: "status", data: """
+        {"sessionID":"\(tab)","isStreaming":true,"historyRevision":"r1","latestSeq":810,
+         "latestMessageID":"\(card)","latestTextLength":0}
+        """, eventID: "804"))
+        model.applySSEEvent(status, expectedSessionID: tab)
+        XCTAssertEqual(model.deltaAnchorMessageID(for: tab), mid)
+        step("810", "tail", "Caught up", state: "succeeded")
+        XCTAssertEqual(try view().timeline.last?.title, "Caught up")
+        step("820", "missing", "Next step", messageID: UUID().uuidString)
+        XCTAssertTrue(model.forceFullResyncSessionIDs.contains(tab))
+        XCTAssertEqual(model.selectedSession?.transcript.map(\.id), [mid, card])
+        XCTAssertEqual(model.selectedSession?.transcript.first?.text, "Waiting")
+    }
+
     func testHomeSectionRevisionGatingSkipsUnchangedAndOffScreenPolls() async throws {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.protocolClasses = [SSEHomeRevisionURLProtocol.self]

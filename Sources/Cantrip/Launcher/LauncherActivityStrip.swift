@@ -198,6 +198,11 @@ struct LauncherTurnActivityModel: Equatable {
     func summarySegments(now: Date) -> [(text: String, tone: SummaryTone)] {
         var parts: [(String, SummaryTone)] = []
 
+        if isStreaming, let latest = timeline.last,
+           [.step, .subagent, .reasoning].contains(latest.kind), !latest.title.isEmpty {
+            parts.append((latest.title, latest.isFailed ? .danger : .muted))
+        }
+
         if let latest = latestBuild {
             let dur = LauncherActivityFormat.liveDuration(startedAt: latest.startedAt, finishedAt: latest.finishedAt, now: now)
             let label = [latest.title, dur].compactMap { $0 }.joined(separator: " ")

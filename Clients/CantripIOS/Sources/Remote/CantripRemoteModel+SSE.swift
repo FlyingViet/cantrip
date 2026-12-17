@@ -1,5 +1,39 @@
 import Foundation
 
+private extension CantripRemoteMessage {
+    // The expanded view and the collapsed header both consume the chronological timeline.
+    // On older hosts, order untimed frames after the saved tail, not at turn creation.
+    mutating func mergeProgress(_ update: CantripTurnActivityEvent, timestamp: TimeInterval?) {
+        var events = activityTimeline ?? []
+        let next = (events.last?.sequence ?? 0) &+ 1
+        let at = max(timestamp ?? 0, events.last?.timelineAt ?? createdAt ?? 0)
+        var event = update
+        if let index = events.lastIndex(where: { $0.id == update.id }) {
+            let existing = events[index]
+            guard existing.title != update.title || existing.state != update.state else { return }
+            event = existing
+            event.title = update.title
+            event.state = update.state
+            if let tool = update.toolName { event.toolName = tool }
+            // Match the host: only a completion moves an existing step in the timeline.
+            if !existing.isActive || event.isActive {
+                events[index] = event
+                activityTimeline = events
+                return
+            }
+            events.remove(at: index)
+        }
+        event.timelineAt = at
+        event.sequence = next
+        if event.kind != "reasoning" {
+            event.finishedAt = event.isActive ? nil : timestamp
+            if let start = event.startedAt, let end = event.finishedAt { event.durationSeconds = max(0, end - start) }
+        }
+        events.append(event)
+        activityTimeline = events
+    }
+}
+
 @MainActor
 extension CantripRemoteModel {
     private static let sseReconnectBackoff: [TimeInterval] = [2, 4, 8, 15, 30]
@@ -68,17 +102,16 @@ extension CantripRemoteModel {
                       self.selectedSessionID == sessionID else {
                     return
                 }
-                let lastID = self.sseLastEventIDBySession[sessionID]
-                    ?? (self.detailCache[sessionID]?.supportsSeqSync == true
-                        ? self.detailCache[sessionID]?.latestSeq.map(String.init)
-                        : nil)
+                let snapshot = self.detailCache[sessionID]
+                let lastSeq = max(self.sseLastEventIDBySession[sessionID].flatMap(UInt64.init) ?? 0,
+                                  snapshot?.supportsSeqSync == true ? snapshot?.latestSeq ?? 0 : 0)
                 let anchorID = self.deltaAnchorMessageID(for: sessionID)
                 do {
                     let req = try CantripSSEClient.makeRequest(
                         baseURL: streamBaseURL,
                         path: path,
                         token: token,
-                        lastEventID: lastID,
+                        lastEventID: lastSeq > 0 ? String(lastSeq) : nil,
                         afterMessageID: anchorID,
                         accessToken: access
                     )
@@ -90,23 +123,28 @@ extension CantripRemoteModel {
                         }
                     }
                     for try await event in stream {
-                        guard !Task.isCancelled, generation == self.configurationGeneration else { return }
+                        guard !Task.isCancelled, generation == self.configurationGeneration,
+                              self.selectedSessionID == sessionID else { return }
                         attempt = 0
-                        if let eventID = event.eventID {
+                        if let eventID = event.eventID, let seq = UInt64(eventID),
+                           seq > (self.sseLastEventIDBySession[sessionID].flatMap(UInt64.init) ?? 0) {
                             self.sseLastEventIDBySession[sessionID] = eventID
                         }
                         self.applySSEEvent(event, expectedSessionID: sessionID)
                     }
+                    guard !Task.isCancelled else { return }
                     self.sseConnectedSessionID = nil
                 } catch CantripSSEStreamError.unsupported {
+                    guard !Task.isCancelled else { return }
                     self.finishLiveText()
                     self.sseConnectedSessionID = nil
                     self.sseUnsupportedForPairing = true
                     return
                 } catch is CancellationError {
-                    self.sseConnectedSessionID = nil
+                    if !Task.isCancelled { self.sseConnectedSessionID = nil }
                     return
                 } catch {
+                    guard !Task.isCancelled else { return }
                     self.sseConnectedSessionID = nil
                 }
 
@@ -136,6 +174,7 @@ extension CantripRemoteModel {
     /// Applies one decoded SSE event directly into `detailCache` and `selectedSession`, preserving
     /// zero duplicate/dropped tokens and triggering delta reconciliation on gaps or turn completion.
     func applySSEEvent(_ event: CantripSSEEvent, expectedSessionID: String) {
+        guard selectedSessionID == expectedSessionID else { return }
         switch event {
         case .textDelta(_, let payload):
             #if DEBUG && os(iOS)
@@ -194,47 +233,54 @@ extension CantripRemoteModel {
                 }
             }
 
-        case .thinkingSummary(_, let payload):
+        case .thinkingSummary(let id, let payload):
             guard payload.sessionID == expectedSessionID else { return }
             guard var session = detailCache[expectedSessionID] ?? selectedSession,
                   session.id == expectedSessionID else { return }
+            guard acceptProgress(id, for: &session, messageID: payload.messageID) else { return }
             var messages = session.transcript
             if let idx = messages.lastIndex(where: { $0.id == payload.messageID }) {
                 var steps = messages[idx].reasoning ?? []
-                if let existingIdx = steps.firstIndex(where: { $0.number == payload.stepNumber }) {
+                if let existingIdx = steps.indices.last(where: { (steps[$0].number ?? $0 + 1) == payload.stepNumber }) {
                     steps[existingIdx] = CantripRemoteReasoningStep(
-                        title: payload.title,
+                        title: payload.title.isEmpty ? steps[existingIdx].title : payload.title,
                         text: steps[existingIdx].text,
                         number: payload.stepNumber,
-                        timestamp: steps[existingIdx].timestamp
+                        timestamp: steps[existingIdx].timestamp ?? payload.timestamp
                     )
                 } else {
                     steps.append(CantripRemoteReasoningStep(
                         title: payload.title,
                         text: "",
-                        number: payload.stepNumber
+                        number: payload.stepNumber,
+                        timestamp: payload.timestamp
                     ))
                 }
                 messages[idx].reasoning = steps
                 messages[idx].reasoningBytes = max(messages[idx].reasoningBytes ?? 0, payload.reasoningBytes)
+                messages[idx].mergeProgress(.init(
+                    id: "reasoning:\(payload.stepNumber)", kind: "reasoning", title: payload.title,
+                    state: "completed", startedAt: payload.timestamp, finishedAt: payload.timestamp,
+                    timelineAt: 0, sequence: 0, stepNumber: payload.stepNumber
+                ), timestamp: payload.timestamp)
                 session.messages = messages
                 session.isStreaming = true
-                if session.status == nil || session.status?.isEmpty == true {
-                    session.status = payload.title
-                }
+                if !payload.title.isEmpty { session.status = payload.title }
                 commitSSEMutation(session)
             }
 
-        case .stepDelta(_, let payload):
+        case .stepDelta(let id, let payload):
             guard payload.sessionID == expectedSessionID else { return }
             guard var session = detailCache[expectedSessionID] ?? selectedSession,
                   session.id == expectedSessionID else { return }
+            guard acceptProgress(id, for: &session, messageID: payload.messageID) else { return }
             var messages = session.transcript
             guard let msgIdx = messages.lastIndex(where: { $0.id == payload.messageID }) else { return }
             var activities = messages[msgIdx].activities
-            if let actIdx = activities.firstIndex(where: { $0.id == payload.id }) {
+            let activity: CantripRemoteActivity
+            if let actIdx = activities.lastIndex(where: { $0.id == payload.id }) {
                 let existing = activities[actIdx]
-                activities[actIdx] = CantripRemoteActivity(
+                activity = CantripRemoteActivity(
                     id: existing.id,
                     title: payload.title.isEmpty ? existing.title : payload.title,
                     toolName: payload.toolName.isEmpty ? existing.toolName : payload.toolName,
@@ -244,23 +290,41 @@ extension CantripRemoteModel {
                     detailBytes: existing.detailBytes,
                     browser: existing.browser,
                     startedAt: existing.startedAt,
-                    finishedAt: existing.finishedAt
+                    finishedAt: payload.state == "running" ? nil : existing.finishedAt ?? payload.timestamp
                 )
+                activities[actIdx] = activity
             } else {
-                activities.append(CantripRemoteActivity(
+                activity = CantripRemoteActivity(
                     id: payload.id,
                     title: payload.title,
                     toolName: payload.toolName,
                     state: payload.state,
                     input: nil,
-                    output: nil
-                ))
+                    output: nil,
+                    startedAt: payload.state == "running" ? payload.timestamp : nil,
+                    finishedAt: payload.state == "running" ? nil : payload.timestamp
+                )
+                activities.append(activity)
             }
             messages[msgIdx].activities = activities
+            let kind: String
+            if messages[msgIdx].builds?.contains(where: { $0.id == payload.id }) == true {
+                kind = "build"
+            } else if messages[msgIdx].subagents?.contains(where: { $0.id == payload.id }) == true {
+                kind = "subagent"
+            } else {
+                kind = "step"
+            }
+            messages[msgIdx].mergeProgress(.init(
+                id: "\(kind):\(payload.id)", kind: kind, title: activity.title,
+                detail: activity.input, state: activity.state, startedAt: activity.startedAt,
+                finishedAt: activity.finishedAt, timelineAt: 0, sequence: 0, toolName: activity.toolName,
+                logText: activity.output, activityID: activity.id, detailBytes: activity.detailBytes
+            ), timestamp: payload.timestamp)
             session.messages = messages
             session.isStreaming = true
-            if payload.state == "running", !payload.title.isEmpty {
-                session.status = payload.title
+            if !activity.title.isEmpty {
+                session.status = activity.title
             }
             commitSSEMutation(session)
 
@@ -283,6 +347,11 @@ extension CantripRemoteModel {
                 let localLast = session.transcript.last
                 if localLast?.id != latestID || (payload.latestTextLength ?? localLast?.text.count) != localLast?.text.count {
                     unreconciledSSEMessageIDsBySession[expectedSessionID, default: []].insert(latestID)
+                    requestRefresh()
+                } else if (payload.historyRevision != nil && payload.historyRevision != session.historyRevision)
+                            || (payload.latestSeq ?? 0) > max(session.latestSeq ?? 0, session.liveProgressSeq ?? 0) {
+                    let owner = session.transcript.last(where: \.isAssistantReply)?.id ?? latestID
+                    unreconciledSSEMessageIDsBySession[expectedSessionID, default: []].insert(owner)
                     requestRefresh()
                 }
             }
@@ -324,6 +393,18 @@ extension CantripRemoteModel {
         case .homeRevisions(let revisions):
             applySSEHomeRevisions(revisions)
         }
+    }
+
+    private func acceptProgress(_ id: String?, for session: inout CantripRemoteSession, messageID: String) -> Bool {
+        let seq = id.flatMap(UInt64.init)
+        if let seq, seq <= max(session.latestSeq ?? 0, session.liveProgressSeq ?? 0) { return false }
+        guard let owner = session.transcript.last(where: { $0.id == messageID }) else {
+            if forceFullResyncSessionIDs.insert(session.id).inserted { requestRefresh() }
+            return false
+        }
+        guard owner.isAssistantReply, owner.completedAt == nil else { return false }
+        if let seq { session.liveProgressSeq = seq }
+        return true
     }
 
     private func applySSESessionsStatus(_ payload: CantripSSEEvent.SessionsStatusUpdate) {

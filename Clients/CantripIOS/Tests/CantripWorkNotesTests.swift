@@ -54,6 +54,14 @@ final class CantripWorkNotesTests: XCTestCase {
         XCTAssertNil(CantripWorkFold.make(text: text, work: nil, streaming: false), "Older Macs send no split")
     }
 
+    func testStartStatusBeforeNextReplyDoesNotReopenFinishedTurn() async throws {
+        let (_, vm) = try await transcript([
+            ["id": "p1", "role": "user", "text": "Start", "thinking": "", "activities": []],
+            ["id": "r1", "role": "assistant", "text": "Done", "thinking": "", "activities": [], "completedAt": 12]
+        ], streaming: true)
+        XCTAssertEqual(vm.turns.last?.streaming, false)
+    }
+
     func testTrailingChildTabCardDoesNotStealStreamingOrUnfoldLongRunningWorkNotes() async throws {
         let childCard: [String: Any] = [
             "id": "child-card-1",
