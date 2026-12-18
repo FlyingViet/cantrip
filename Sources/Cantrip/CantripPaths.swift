@@ -200,7 +200,7 @@ enum CantripPaths {
     /// Walks every path component from `/` using `openat(..., O_DIRECTORY | O_NOFOLLOW)`
     /// (normalizing macOS `/var` -> `/private/var` and `/tmp` -> `/private/tmp`) and verifies
     /// user ownership on the target directory. Caller owns and must `close()` the returned FD.
-    private static func openAnchoredDirectoryFD(_ url: URL, createIfMissing: Bool) -> (Int32, URL)? {
+    static func openAnchoredDirectoryFD(_ url: URL, createIfMissing: Bool) -> (Int32, URL)? {
         var rawPath = url.standardizedFileURL.path
         guard rawPath.hasPrefix("/") else { return nil }
         if rawPath == "/var" || rawPath.hasPrefix("/var/") {

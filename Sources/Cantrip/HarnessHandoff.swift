@@ -35,6 +35,11 @@ extension CantripHomeDelegations {
         let tabID = task.tabID, id = task.id, start = task.createdAt
         let met = task.doneWhenState == .met && task.status == .completed
         let deferred = task.doneWhenWaiting != nil
+        let routeKind = ScopedContext.enabled && AppSettings.shared.memoryEnabled && firstPass
+            && task.originSessionID == ChatSession.cantripHomeID && target != nil && runs?.count == 1
+            ? ContextDirectory.kind(task.prompt) : nil
+        let vault = AppSettings.shared.memoryPath
+        let owner = task.parentTabID ?? task.tabID
         Self.reporting.async {
             let store = HarnessTelemetryStore.shared
             let keys = Set((runs ?? []).map { store.anonymizedID($0.uuidString, prefix: "run") })
@@ -42,6 +47,12 @@ extension CantripHomeDelegations {
                 store.loadRecords(since: start.addingTimeInterval(-1)), kind: .turn, key: \.runKey
             ).filter { $0.runKey.map(keys.contains) == true }
             let outcome = Self.handoffAcceptance(required: required, turns: rows, met: met, deferred: deferred)
+            if let routeKind, outcome == .verified, let run = runs?.first, ScopedContext.enabled {
+                do {
+                    try ContextKnowledge(vault: vault, now: now).recordRoute(routeKind, witness:
+                        .init(run: run, tab: owner, date: now, proof: Array(required)), acceptance: outcome)
+                } catch { Log.write("scoped context: could not record route outcome") }
+            }
             store.recordHandoff(tabID: tabID, handoffID: id, turnsToDone: runs?.count,
                                 wallClockMS: Int(now.timeIntervalSince(start) * 1000), doneWhenChecked: checked,
                                 doneWhenFirstPass: checked ? firstPass : nil, doneWhenAttempts: attempts,

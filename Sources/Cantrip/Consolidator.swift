@@ -66,6 +66,10 @@ enum Consolidator {
         let prompt = prompt(vault: vault)
 
         DispatchQueue.global(qos: .utility).async {
+            if ScopedContext.enabled {
+                do { try ContextKnowledge(vault: vault).consolidate() }
+                catch { Log.write("scoped context: could not retire stale observations") }
+            }
             let candidates = ConsolidationBackend.candidates(
                 antigravity: agyPath.flatMap { AntigravityBackend.resolveExecutable(customPath: $0) },
                 antigravityModels: agyModels,

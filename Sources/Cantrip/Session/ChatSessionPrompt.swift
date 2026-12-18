@@ -104,7 +104,8 @@ extension ChatSession {
                                               specialistCharacters: materials.specialistCharacters,
                                               userCharacters: typed, store: .shared, homeOptions: homeOptions,
                                               selectedHomeContext: homeOptions == nil ? nil : materials.homeContext?.isSelected,
-                                              homeStyleChanged: changedStyle, homeRepeatedCharactersSaved: savedCharacters)
+                                              homeStyleChanged: changedStyle, homeRepeatedCharactersSaved: savedCharacters,
+                                              scopedContext: scopedTurn != nil ? true : nil)
         return built.request
     }
 }

@@ -175,6 +175,7 @@ extension ChatSession {
             self.statusText = "Council of \(members.count) deliberating…"
             self.turnProfiler?.dispatch()
             for (index, member) in members.enumerated() {
+                guard self.checkScopedDispatch() else { return }
                 let message = ChatMessage(role: .assistant, text: "", author: member.label)
                 let messageID = message.id
                 self.appendRunMessage(message)
@@ -254,6 +255,7 @@ extension ChatSession {
     }
 
     func startSynthesis(prompt: String) {
+        guard checkScopedDispatch() else { return }
         // New generation: orphans any straggler events from the member
         // round (late duplicate terminals, lingering processes).
         streamGeneration += 1
@@ -1049,7 +1051,7 @@ extension ChatSession {
     /// reply, so a weaker model or CLI still lands its task, record, handoff or artifact.
     func continueWithCantripHomeCorrection() -> Bool {
         guard isAttendedHomeOrFamiliar || isCantripHomeBackground, !isCantripHomeBackgroundLog else { return false }
-        let canCorrect = !cantripHomeCorrectionSpent && !councilRunning && !isLocalPrivate
+        let canCorrect = !cantripHomeCorrectionSpent && !councilRunning && !isLocalPrivate && scopedDispatchAllowed()
             && currentRunID != nil && runningBackendKind != nil
         let failures = runCantripHomeBlockPass(lintBlocking: canCorrect)
         guard canCorrect, !failures.isEmpty, let kind = runningBackendKind,

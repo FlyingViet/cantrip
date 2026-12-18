@@ -139,9 +139,17 @@ struct HomeTurnContext {
         return prepared.replacingOccurrences(of: text, with: fullText, options: .literal)
     }
 
-    init(catalog: Catalog, focus: Focus?, owners: Set<String>, matchedTasks: Set<UUID>, tasksFile: String) {
+    init(catalog: Catalog, focus: Focus?, owners: Set<String>, matchedTasks: Set<UUID>, tasksFile: String,
+         directory: String? = nil, preserveRoster: Bool = false) {
         let selected = focus.flatMap { catalog.selected(for: $0, owners: owners, matchedTasks: matchedTasks) }
-        let c = selected ?? catalog
+        var c = selected ?? catalog
+        if let directory {
+            let required = c.tabs.components(separatedBy: "\n").filter {
+                ModelToolResult.hasConstraint($0) || $0.contains("waiting for the user") || $0.hasPrefix("Tab sections for ")
+            }
+            c.tabs = preserveRoster ? directory + "\n" + catalog.tabs : ([directory] + required).joined(separator: "\n")
+            c.agents = "Use agentID for specialists and tabID for owning projects. Check tab list/read for details before acting."
+        }
         var sections = [
             HomeRepeatedData.taskModels(c.taskModels), HomeRepeatedData.tasks(c.tasks, file: tasksFile),
             HomeRepeatedData.tabs(c.tabs), HomeRepeatedData.handoffs(c.handoffs),
@@ -149,13 +157,14 @@ struct HomeTurnContext {
             HomeRepeatedData.sharedRules(c.rules), HomeRepeatedData.views(c.views),
             HomeRepeatedData.spaces(c.spaces), HomeRepeatedData.suggestions(c.suggestions),
         ]
-        if selected != nil {
+        if selected != nil || directory != nil {
             // A row missing from a different relevance slice was not necessarily removed.
             for i in sections.indices { sections[i].lineDelta = nil }
         }
         self.sections = sections
         let baselineHeader = "Existing tasks (use the UUID in `id` when the user asks to change one):"
-        fullText = selected == nil ? nil : Self.render(catalog, header: baselineHeader)
+        fullText = selected == nil && directory == nil ? nil :
+            Self.render(catalog, header: baselineHeader) + (directory.map { "\n" + $0 } ?? "")
         text = Self.render(c, header: selected == nil ? baselineHeader :
             "Relevant data only; omissions do not imply removal. Check `tab list`, `handoffs`, `search` or \(tasksFile) before acting. Matching tasks:")
         var budget = HomeFTS5Retrieval.Budget.default

@@ -357,7 +357,7 @@ extension ChatSession {
             taskIndex: store.tasks.prefix(30).map(CantripHomeTaskContext.indexLine),
             workspaces: CantripHomeTaskContext.mentionedWorkspaces(
                 CantripHomeTaskContext.relevantTasks(for: gate.request, in: store.tasks)),
-            tabs: CantripHomeDelegations.shared.compactTabLines,
+            tabs: ScopedContext.enabled && !isCantripHome ? [] : CantripHomeDelegations.shared.compactTabLines,
             ambient: homeAmbientContext.trimmingCharacters(in: .whitespacesAndNewlines),
             memoryCore: HomeLocalProfile.memoryCore(in: prepared),
             retrieved: PrivacyRules.split(message: prepared).retrieved,
@@ -489,6 +489,10 @@ extension ChatSession {
         let privacy = isPrivate
         let directory = workdir
         let configuredBackend = effectiveBackendKind
+        let scoped = ScopedContext.enabled && includeMemory && !privacy && !isLocalPrivate && cantripHomeShadow == nil
+        let role = scoped ? scopedRole : nil
+        let config = scoped && (memoryEnabled || isCantripHome) && role != nil ? ScopedContext.current() : nil
+        let grant = role.flatMap { config?.grant(for: $0) }
         let usesHomeFTS5 = !isLocalPrivate && !privacy && includeMemory
             && (isAttendedHomeOrFamiliar || isSpecialistAgent || (isCantripHomeBackground && cantripHomeTask != nil))
         let retrievalStore = stateStoreOverride ?? StateStore.shared
@@ -541,7 +545,40 @@ extension ChatSession {
             var memory = MemoryStore.Prepared()
             var parts = (stable: "", retrieved: "")
             var ftsResult: HomeFTS5Retrieval.Result?
-            if usesHomeFTS5 {
+            if scoped {
+                var selected = ScopedContext.Selection(stable: "", retrieved: "", skills: [])
+                let family = backendKind ?? .localModel
+                if memoryEnabled, let config, let grant, !path.isEmpty {
+                    selected = await MemoryStore.scopedBlock(config: config, grant: grant, query: query,
+                                                            previous: previous, path: path, backend: family,
+                                                            state: retrievalStore, excluding: excludedSessions)
+                }
+                // The shared memory index has no owner column. Never search it and post-filter hits.
+                // Only attended Home has authority over the cross-tab history indexes.
+                if usesHomeFTS5, role == .home {
+                    ftsResult = await Task.detached(priority: .userInitiated) {
+                        HomeFTS5Retrieval.retrieve(query: query, previous: previous, store: retrievalStore,
+                            memoryVault: nil, scopes: retrievalScopes.subtracting([.memory]),
+                            excludedSessionIDs: excludedSessions, alreadyIncludedTaskIDs: includedTasks,
+                            budget: retrievalBudget)
+                    }.value
+                }
+                memory = .init(text: selected.stable, retrievedCharacters: selected.retrieved.count)
+                parts = (selected.stable, selected.retrieved + (ftsResult?.formattedSuffix ?? ""))
+                block = parts.stable + parts.retrieved
+                guard !Task.isCancelled, self.streamGeneration == generation, self.isStreaming else { return }
+                guard ScopedContext.enabled, role == self.scopedRole,
+                      config == nil || (config == ScopedContext.current() && role.flatMap({ config?.grant(for: $0) }) == grant)
+                else {
+                    self.cancel(keepQueue: true)
+                    self.deliveryStatus = "Preparation cancelled because context permissions changed. Send again."
+                    return
+                }
+                if let config, let grant, let run = self.currentRunID {
+                    self.scopedTurn = ScopedTurn(run: run, config: config, grant: grant, vault: path,
+                                                 backend: family, memoryEnabled: memoryEnabled, permittedSkills: selected.skills)
+                }
+            } else if usesHomeFTS5 {
                 memory = memoryEnabled
                     ? await MemoryStore.stableBlock(
                         path: path, isPrivate: privacy, isLocal: backendKind == .localModel && taskHead == nil
@@ -591,7 +628,7 @@ extension ChatSession {
             }
             if backendKind != nil, !self.isPrivate, !self.isLocalPrivate {
                 if let ftsResult {
-                    memory.retrievedCharacters = ftsResult.formattedSuffix.count
+                    memory.retrievedCharacters += ftsResult.formattedSuffix.count
                     self.promptMaterials.retrievedSources = Set(ftsResult.snippets.filter { $0.scope == .memory }.map(\.sourceID))
                 }
                 self.promptMaterials.memory = memory
@@ -654,20 +691,20 @@ extension ChatSession {
             homeAmbientContext = isAttendedHomeOrFamiliar
                 ? String(decoding: backendPrompt.utf8.dropFirst(ambientStart), as: UTF8.self) : ""
         }
-        if isFirstOfConversation,
+        if isFirstOfConversation, !ScopedContext.enabled,
            let digest = UserDefaults.standard.string(forKey: "lastConversationDigest"),
            !digest.isEmpty {
             backendPrompt += "\n\n(Context — summary of my previous conversation, for continuity: \(digest))"
         }
-        if includesAmbientContext, settings.shareLocation,
+        if includesAmbientContext, allowsPersonalAmbient, settings.shareLocation,
            let location = LocationProvider.shared.contextLine {
             backendPrompt += "\n\n(Context: my current location is \(location), local time \(Date().formatted(date: .abbreviated, time: .shortened)). Use this if relevant to my request; otherwise ignore it and don't mention it.)"
         }
-        if includesAmbientContext, settings.fileRAGEnabled,
+        if includesAmbientContext, allowsPersonalAmbient, settings.fileRAGEnabled,
            let files = FileRAG.shared.injection() {
             backendPrompt += "\n\n(FILES — content excerpts from documents on my disk that match this query, found via the Spotlight index:\n\(files)\nUse them if relevant — you may open the full file at its path for more context. If they're unrelated to my request, ignore them and don't mention them.)"
         }
-        if includesAmbientContext, settings.shareCalendar,
+        if includesAmbientContext, allowsPersonalAmbient, settings.shareCalendar,
            let agenda = CalendarProvider.shared.contextLine {
             backendPrompt += "\n\n(Context — my calendar for the next 48 hours:\n\(agenda.prefix(1500))\nUse this if relevant to my request; otherwise ignore it and don't mention it.)"
         }
@@ -678,7 +715,7 @@ extension ChatSession {
             SpeechSynth.shared.stop()
             OverlayController.shared.clear()
         }
-        if includesAmbientContext, settings.attachScreen, backendKind != .localModel,
+        if includesAmbientContext, allowsPersonalAmbient, settings.attachScreen, backendKind != .localModel,
            !ScreenCapture.shared.lastCaptures.isEmpty {
             let captures = ScreenCapture.shared.lastCaptures
             let list = captures.map { capture in

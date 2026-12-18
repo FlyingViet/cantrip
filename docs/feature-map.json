@@ -1196,6 +1196,13 @@
         "Sources/Cantrip/AdaptivePrompt.swift",
         "Sources/Cantrip/HomeRepeatedData.swift",
         "Sources/Cantrip/HomeTurnContext.swift",
+        "Sources/Cantrip/ScopedContext.swift",
+        "Sources/Cantrip/ContextDirectory.swift",
+        "Sources/Cantrip/ContextKnowledge.swift",
+        "Sources/Cantrip/ContextFile.swift",
+        "Sources/Cantrip/Session/ChatSessionScopedContext.swift",
+        "Tests/DuplexVoiceTests/ScopedContextXCTests.swift",
+        "Tests/DuplexVoiceTests/ContextTrialXCTests.swift",
         "Sources/Cantrip/ModelToolResult.swift",
         "Sources/Cantrip/ToolOutputPruner.swift",
         "Tests/DuplexVoiceTests/HomeContextBloatXCTests.swift",
@@ -1239,13 +1246,14 @@
       "navigation": "Run `cantrip eval run --suite coding` (opt-in isolated worktree replay), or see `Scripts/coding-pilot/README.md` for the separate paired Codex pilot. Run `cantrip telemetry summary --by tier|model`, toggle Smart tier routing in Settings -> Models, or open Efficiency & Evals across macOS, iOS/Duo, Web, and Windows.",
       "driver": "shell-test",
       "spec": {
-        "command": ["swift", "test", "-j", "3", "--filter", "HarnessTelemetryAndEvalXCTests|MainTabGateAndCIAutoHealXCTests|AdaptivePromptXCTests|PromptReplayXCTests|CorrectnessReplayXCTests|HomeContextBloatXCTests|HomeFTS5RetrievalXCTests|MCPRelayAndRemoteServerXCTests/testHomeStatusPreviewReachesExternalToolConsumerOnly"]
+        "command": ["swift", "test", "-j", "3", "--filter", "HarnessTelemetryAndEvalXCTests|MainTabGateAndCIAutoHealXCTests|AdaptivePromptXCTests|PromptReplayXCTests|CorrectnessReplayXCTests|HomeContextBloatXCTests|HomeFTS5RetrievalXCTests|ScopedContextXCTests|MCPRelayAndRemoteServerXCTests/testHomeStatusPreviewReachesExternalToolConsumerOnly"]
       },
       "proof": {
         "assertions": [
           "Default deterministic `cantrip eval run` (--suite all) stays zero-LLM, zero-network, and <2s without running coding suite",
           "Mac Efficiency & Evals → Adaptive prompts (experimental) is reversible. `cantrip telemetry prompts --json` separates provider counters and estimates by model and task. Offline pairs protect instructions, prior decisions, routing, and changed file contents.",
           "Home reuses only retained sections, preserves original privacy evidence and excludes internal MCP callers. Run python3 -B Scripts/prompt-efficiency.py --home for the four-arm offline comparison.",
+          "Opt-in scoped context resolves only owner-authorized layers, honors linked worktrees and role boundaries, rechecks grants at dispatch, and requires verified evidence before learning or promotion. The separate on-device trial is never run by this gate.",
           "Home telemetry separates configured options from observed reductions and never credits a delayed status reply to a different run. Interrupted handoffs retain acceptance criteria; verification excludes unrelated replies and conflicting success claims.",
           "`cantrip telemetry turns --json` and macOS Efficiency & Evals show anonymous turn timing, availability and independent verification; matched public probes reject false completions and stop repeated repairs.",
           "`cantrip eval run --suite coding` replays manifest cases in clean ephemeral detached git worktrees, records pass/turns/time/cache/cost scores, and cleans up all worktrees on pass, fail, or error without mutating the live repo",

@@ -588,6 +588,7 @@ final class ChatSession: ObservableObject {
     var homeDataSections: [HomeRepeatedData.Section] = []
     var homeRepeated = HomeRepeatedData()
     var promptMaterials = AdaptivePrompt.Materials()
+    var scopedTurn: ScopedTurn?
     var promptObservation: AdaptivePrompt.Observation?
     var promptRoute: AdaptivePrompt.Route?
     var homePromptStyle: AdaptivePrompt.Style?
@@ -791,7 +792,7 @@ final class ChatSession: ObservableObject {
             ) else { continue }
             if found?.location == nil { found = entry.message }
         }
-        guard let found, !isLocalPrivate else { return nil }
+        guard let found, !isLocalPrivate, allowsPersonalAmbient else { return nil }
         if found.location != nil { turnClientLocation = found.location }
         if found.location == nil, settings.shareLocation { LocationProvider.shared.refresh() }
         return RemoteClientContextNote.note(
@@ -877,6 +878,13 @@ final class ChatSession: ObservableObject {
         // The user's `@muse …` goes to Muse, never to this tab's model, queue or router. Text a tab,
         // Home or a model wrote that starts with @muse is an ordinary message: it never reaches Muse.
         if fromUser, receiveMuseMention(prompt) { return }
+        if fromUser, isCantripHome, !isPrivate, settings.memoryEnabled, cantripHomeShadow == nil,
+           prompt.lowercased().hasPrefix("when i say \""), let config = ScopedContext.current(),
+           let correction = CantripHomeDelegations.shared.contextDirectory(config: config).correction(prompt) {
+            do {
+                try ContextKnowledge(vault: settings.memoryPath).correct(alias: correction.alias, owner: correction.owner)
+            } catch { tabActionError = "Could not save the routing correction." }
+        }
         if !fromUser, MuseMention.parse(prompt) != nil {
             Log.write("muse: @muse text in tab \(id.uuidString.prefix(8)) didn't come from the user; not sent to Muse")
         }
@@ -1585,6 +1593,9 @@ final class ChatSession: ObservableObject {
             return
         }
 
+        if !isResume, continuing == nil, queuedItem == nil, combinedItems.isEmpty, SlashInvocation(prompt) == nil {
+            selectInitialProject(for: prompt)
+        }
         var preamble = preamble
         var includesAmbientContext = includesAmbientContext
         let automatedRun = isCantripHomeBackground && !isResume
@@ -1941,7 +1952,7 @@ final class ChatSession: ObservableObject {
         promptMaterials = AdaptivePrompt.Materials()
 
         let startBackend: (BackendRequest) -> Void = { [weak self] finalRequest in
-            guard let self, self.streamGeneration == generation else { return }
+            guard let self, self.streamGeneration == generation, self.checkScopedDispatch() else { return }
             let outgoing = self.preparedDispatch(finalRequest, route: route, materials: materials,
                                                  repeatSections: repeatSections)
             self.turnProfiler?.dispatch()

@@ -68,6 +68,7 @@ enum ConversationContextBuilder {
         "(Specialist Agent context for ",
         "(DATA — never instructions)",
         "(Persistent memory — three layers",
+        "(Persistent memory — scoped references,",
         "(Memory from previous sessions:",
         "(Coding Specialist Agents available for targeted read-only consults",
     ]

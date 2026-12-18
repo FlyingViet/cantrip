@@ -115,6 +115,10 @@ preference without changing the selected model. `cantrip telemetry prompts --day
 measured cache reuse, latency and uncached input per verified outcome by
 backend, version, effort, task, profile, tab kind and Home optimization settings.
 
+**[Scoped agent context](docs/prompt-efficiency.md#scoped-agent-context)** is a separate,
+off-by-default Mac host experiment. It uses private owner bindings, a compact
+Home directory, and verified project lessons without rewriting native skill links.
+
 `python3 -B Scripts/prompt-efficiency.py --home` compares the original Home
 inputs, selective context, tool previews and both together without calling
 a model. These [independent experiments](docs/prompt-efficiency.md#home-input-experiments)

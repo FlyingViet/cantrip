@@ -686,6 +686,7 @@ extension ChatSession {
         }
         let runID = UUID()
         remoteCompletion = nil
+        scopedTurn = nil
         currentRunID = runID
         lastJournalRunID = runID
         let started = Date()
@@ -980,6 +981,7 @@ extension ChatSession {
     private func recordHarnessTurn(_ runID: UUID, status: String, at now: Date) {
         if !isPrivate && !isLocalPrivate {
             let snapshot = turnProfiler?.finish(success: status == "succeeded", at: now)
+            if status == "succeeded" { learnScopedProcedure(run: runID, snapshot: snapshot, now: now) }
             if let route = promptRoute, let profiler = turnProfiler, status == "succeeded",
                profiler.promptEfficiency.dispatches.count == 1, !route.restricted {
                 let reuse: Double?

@@ -33,6 +33,7 @@ struct PromptEfficiency: Codable, Equatable, Sendable {
         var selectedHomeContext: Bool?
         var homeStyleChanged: Bool?
         var homeRepeatedCharactersSaved: Int?
+        var scopedContext: Bool?
     }
 
     var dispatches: [Dispatch] = []
@@ -61,7 +62,7 @@ struct PromptEfficiency: Codable, Equatable, Sendable {
     mutating func record(_ built: AdaptivePrompt.Built, route: AdaptivePrompt.Route, choice: AdaptivePrompt.Choice,
                          specialistCharacters: Int?, userCharacters: Int?, store: HarnessTelemetryStore,
                          homeOptions: HomeOptions? = nil, selectedHomeContext: Bool? = nil,
-                         homeStyleChanged: Bool? = nil, homeRepeatedCharactersSaved: Int? = nil) {
+                         homeStyleChanged: Bool? = nil, homeRepeatedCharactersSaved: Int? = nil, scopedContext: Bool? = nil) {
         guard dispatches.count < 12 else { omittedDispatches += 1; return }
         let estimate = PromptUsage.estimatedTokens(characters:)
         let sent = estimate(built.request.prompt.count)
@@ -76,7 +77,8 @@ struct PromptEfficiency: Codable, Equatable, Sendable {
                                    estimatedSpecialists: specialistCharacters.map(estimate),
                                    changedCharacters: built.changedCharacters,
                                    homeOptions: homeOptions, selectedHomeContext: selectedHomeContext,
-                                   homeStyleChanged: homeStyleChanged, homeRepeatedCharactersSaved: homeRepeatedCharactersSaved))
+                                   homeStyleChanged: homeStyleChanged, homeRepeatedCharactersSaved: homeRepeatedCharactersSaved,
+                                   scopedContext: scopedContext))
     }
 
     mutating func context(_ context: BackendContextUsage) {
@@ -122,6 +124,7 @@ struct PromptComparison: Codable, Equatable, Identifiable, Sendable {
     let uncachedPerVerified: Double?
     var tabKind: HarnessTabKind?
     var homeOptions: PromptEfficiency.HomeOptions?
+    var scopedContext: Bool?
     var wallClockMS: HarnessQuantiles?
     var estimatedAdded: HarnessQuantiles?
     var repeatedReads: HarnessQuantiles?
@@ -131,7 +134,7 @@ struct PromptComparison: Codable, Equatable, Identifiable, Sendable {
     }
 
     var id: String {
-        [backend, model, effort, style.rawValue, job.rawValue, Self.cohort(tabKind, homeOptions)]
+        [backend, model, effort, style.rawValue, job.rawValue, Self.cohort(tabKind, homeOptions), scopedContext == true ? "scoped" : ""]
             .filter { !$0.isEmpty }.joined(separator: "/")
     }
 
@@ -161,10 +164,10 @@ struct PromptComparison: Codable, Equatable, Identifiable, Sendable {
             guard let prompt = row.profile?.prompt, let d = prompt.latest,
                   prompt.omittedDispatches == 0, (row.fallbackCount ?? 0) == 0,
                   prompt.dispatches.allSatisfy({ $0.backend == d.backend && $0.model == d.model && $0.effort == d.effort
-                      && $0.choice == d.choice && $0.homeOptions == d.homeOptions })
+                      && $0.choice == d.choice && $0.homeOptions == d.homeOptions && $0.scopedContext == d.scopedContext })
             else { continue }
             let key = [d.backend, d.model, d.effort, d.choice.style.rawValue, d.choice.job.rawValue,
-                       cohort(row.tabKind, d.homeOptions)].joined(separator: "/")
+                       cohort(row.tabKind, d.homeOptions), d.scopedContext == true ? "scoped" : ""].joined(separator: "/")
             groups[key, default: []].append(row)
         }
         return groups.compactMap { _, rows -> Self? in
@@ -180,7 +183,7 @@ struct PromptComparison: Codable, Equatable, Identifiable, Sendable {
                         uncached: HarnessQuantiles(uncached),
                         firstTokenMS: HarnessQuantiles(rows.compactMap { $0.profile?.firstTokenMS }),
                         verified: verified, workTurns: work.count, workSamples: tokens.count, uncachedPerVerified: cost,
-                        tabKind: rows.first?.tabKind, homeOptions: d.homeOptions,
+                        tabKind: rows.first?.tabKind, homeOptions: d.homeOptions, scopedContext: d.scopedContext,
                         wallClockMS: HarnessQuantiles(rows.compactMap(\.wallClockMS)),
                         estimatedAdded: HarnessQuantiles(rows.compactMap { $0.profile?.prompt?.total(\.estimatedAdded) }),
                         repeatedReads: HarnessQuantiles(rows.compactMap { $0.profile?.repeatedReads }))

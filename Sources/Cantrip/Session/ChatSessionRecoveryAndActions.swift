@@ -1001,7 +1001,8 @@ extension ChatSession {
         isWaitingOnBackgroundWatchers = false
         statusText = nil
         // Session layer: log the completed exchange for future grep.
-        if settings.memoryEnabled, !isFamiliarBot, !isPrivate, !isLocalPrivate, !isShadow, !finishedConsolidationLocalOnly,
+        let sharedLog = isCantripHome || (scopedTurn == nil && !ScopedContext.enabled)
+        if settings.memoryEnabled, sharedLog, !isFamiliarBot, !isPrivate, !isLocalPrivate, !isShadow, !finishedConsolidationLocalOnly,
            let assistantIdx = messages.lastIndex(where: { $0.role == .assistant }),
            !messages[assistantIdx].text.isEmpty,
            let userIdx = (finishedConsolidationSourceID != nil
@@ -1630,6 +1631,12 @@ extension ChatSession {
         RemoteSSEBroker.shared.clearReplay(for: id)
         let remainingRuns = Set(messages.filter { !removedIDs.contains($0.id) }.compactMap(\.runID))
         let ownedRuns = Set(removed.compactMap(\.runID)).subtracting(remainingRuns)
+        if !ownedRuns.isEmpty, !isPrivate, !isLocalPrivate {
+            let knowledge = ContextKnowledge(vault: settings.memoryPath)
+            if FileManager.default.fileExists(atPath: knowledge.directory.path) || scopedTurn != nil {
+                try ContextKnowledge.writes.sync { try knowledge.consolidate(removing: ownedRuns) }
+            }
+        }
         let prompt = removed.first { $0.role == .user }
         let exchange = DeletedExchange(
             prompt: prompt?.text ?? "",

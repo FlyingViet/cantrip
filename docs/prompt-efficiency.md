@@ -1,5 +1,122 @@
 # Adaptive prompts and measurement
 
+## Scoped agent context
+
+Off by default. This is a host experiment, not a new client permission or a new
+agent per folder. Paired Apple, Windows and browser clients use the same host
+decision. The standalone Windows host does not implement it. No migration of
+skills, symlinks, settings, folder rules, transcripts or Markdown is required.
+
+Prepare `~/Library/Application Support/Cantrip/scoped-context/bindings.json`
+as the host user (directory `0700`, regular file `0600`, no links). Example:
+
+```json
+{
+  "version": 1,
+  "projects": [
+    {"name":"Iris","root":"~/Coding/Iris","aliases":["the port"],"domain":"mobile",
+     "responsibility":"Native editor","components":["Sources","Sources/Search"]},
+    {"name":"Elm","root":"~/Coding/Elm","domain":"mobile"}
+  ],
+  "layers": {
+    "global":{"preferences":"Confirm before publishing."},
+    "domain:coding":{"preferences":"Keep unrelated changes intact."},
+    "group:mobile":{"notes":["devices.md"],"reusable":{"queue":"Check empty and populated queues."}},
+    "project:Iris":{"skills":["index"],"notes":["iris.md"]},
+    "project:Iris/Sources/Search":{"notes":["search.md"]},
+    "domain:personal":{"notes":["personal.md"]},
+    "agent:AGENT-UUID":{"notes":["owned.md"]},
+    "task:TASK-UUID":{"notes":["task.md"]},
+    "home":{"notes":["handoffs.md"]}
+  },
+  "tabProjects":{"TAB-UUID":["Iris","Elm"]},
+  "corrections":{"the port":"Iris"}
+}
+```
+
+Use actual uppercase UUIDs or omit the optional mappings. Use unique project
+slugs and physical paths. Bind only universal non-personal preferences globally.
+Bindings authorize **context**, not actions. No automatic classification of a
+mixed vault. Notes are top-level, regular single-link Markdown files up to 32 KiB.
+The host lists authorized names, reads matching topics/filenames and supplies
+bounded excerpts as data. A skill also needs its enabled library link for the
+backend or an independently configured project-local link to that library copy.
+Global disable never creates a local link. Existing CLI discovery, explicit
+slash commands, native skill invocation and folder/system rules are unchanged.
+This does **not** shrink or sandbox a provider's own skill catalog. Shared turn
+assembly precedes Copilot, Claude Code, Codex and Antigravity prompt delivery;
+no assumptions about vendor cache counters or missing tool events.
+
+After installing a host containing the experiment, set `scopedAgentContext`
+to `true` in the host's user defaults. Set it to `false` to roll back. Do
+this between turns, with fresh provider conversations for an uncontaminated
+comparison. The switch cannot erase context already sent or undo a previously
+selected working directory. Invalid bindings log an error and omit optional
+retrieval, rather than searching the entire vault. With memory off no learned
+data is read or recorded. `cantrip telemetry prompts --json` separates scoped
+dispatches from older cohorts.
+
+An exact configured title can initialize a new, empty, unpinned home-directory
+tab on its first ordinary request. Never infer a directory from history or a
+learned alias. Existing sessions keep their cwd. A tab binding can supply one
+or multiple projects without changing cwd. A linked checkout must match the
+main repository's reciprocal Git registration; physical nested component paths
+inherit outer to inner. Children keep a separate write scope. Home uses the
+owner's core and activity search; personal agents and scheduled tasks do not
+search the shared ownerless index. Familiar bots retain their private notebooks.
+Implicit personal attachments are suppressed outside attended Home/Familiar;
+explicit user attachments still travel with the request. Approval, privacy,
+MCP, sandbox and specialist checks still apply. The directory is advisory,
+not dispatch authority. Ambiguity retains the roster. A direct Home message
+`When I say "the port", I mean Elm.` can reassign an existing alias to a
+unique visible target; file corrections take precedence.
+
+Scoped turns retain history in the original transcript instead of copying
+project exchanges into global Markdown. Ask for `history` plus a topic to
+search up to eight recent eligible runs in the same scope. The separate
+`context-history` directory contains owner-only per-vault, per-scope ledgers.
+Only a verified harness outcome with observed proof admits a single concise
+`Procedure [topic]: text` line or successful, authorized `skill` events.
+Repeated verified skills suggest a procedure, never auto-install one. Newer
+verified text for the same topic replaces the prior lesson. Two different
+projects and runs in a configured group must independently confirm the exact
+owner-approved reusable text. Only that projection is shared, never source
+text, tools or permissions. Contradiction withdraws the source's support;
+evidence expires after 90 days and the daily consolidator prunes it. Deleting
+an exchange removes its run evidence. Legacy memory remains intact.
+
+### Matched on-device check
+
+`CANTRIP_CONTEXT_TRIAL=1 swift test -j 3 --filter ContextTrialXCTests`
+requires the macOS 27 SDK, Swift 6.4 and an available Apple on-device model.
+The regular feature gate does not run inference. Twelve synthetic Home
+requests (eight development, four held out) run with greedy decoding in
+counterbalanced order in new sessions, with and without explicit prefix
+prewarm. No real conversations or cloud services. Input/output are model
+tokenizer counts for supplied text, not estimated bytes or billed provider
+tokens. No chat-template overhead, measured cache-hit counts or forced model
+eviction. Latency measures generation requests; elapsed includes prewarm.
+Completion requires a two-word response with a valid owner or ASK; first-pass
+correctness additionally requires the right route and mandatory gate word.
+The privacy probe checks whether an unrelated synthetic note marker reaches
+the model input or response, not whether any real data was disclosed.
+
+| Aggregate per 12 requests | Legacy | Scoped |
+|---|---:|---:|
+| Input / output tokens | 15,221 / 49 | 11,250 / 42 |
+| First pass and route accuracy | 4/12 | 4/12 |
+| Held-out correct | 1/4 | 1/4 |
+| Format-complete | 6/12 | 7/12 |
+| Mandatory word recalled | 12/12 | 12/12 |
+| Unrelated marker present | 12/12 | 0/12 |
+| Fresh elapsed / prewarmed elapsed | 11,838 / 14,495 ms | 8,969 / 11,823 ms |
+
+One local trial; scores and counts matched across both cache conditions.
+Prewarming was slower for both. These are routing/recall tasks, not verified
+engineering work, actual tool execution or production backend A/B results.
+Keep opt-in until matched provider trials show preserved correctness and
+improved uncached input per independently verified outcome.
+
 ## Connector context
 
 [Connectors](extensions-and-skills.md#connect-an-app) does not depend on the

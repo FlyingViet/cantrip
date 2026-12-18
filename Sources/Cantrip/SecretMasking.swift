@@ -125,6 +125,14 @@ enum SecretRedaction {
 
     static var isLoaded: Bool { lock.withLock { _isLoaded } }
 
+    /// A learned procedure must never be persisted with the empty startup masker.
+    static func persistenceMasker() throws -> SecretMasker {
+        try lock.withLock {
+            guard _isLoaded else { throw CocoaError(.fileWriteNoPermission) }
+            return masker
+        }
+    }
+
     /// Resets loaded state for deterministic tests verifying deferred Keychain masking behavior.
     static func resetLoadedForTesting() {
         lock.withLock {

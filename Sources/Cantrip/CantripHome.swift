@@ -2488,7 +2488,10 @@ extension ChatSession {
                     remainingRecords -= 1
                 }
             }
+            let directory = isCantripHome && !isPrivate && cantripHomeShadow == nil
+                ? ScopedContext.current().map { CantripHomeDelegations.shared.contextDirectory(config: $0) } : nil
             let extras = [
+                directory?.render(query: query ?? "") ?? "",
                 CantripHomeDelegations.shared.specialistAgentsIndex(forFamiliar: false),
                 SharedRuleLibrary.shared.protocolIndex(agents: SpecialistAgentStore.shared.agents),
                 HomeViews.shared.index(),
@@ -2635,12 +2638,16 @@ extension ChatSession {
             museEnabled: MuseConnector.shared.isEnabled,
             hasMatchedWorkspace: !matchedTasks.isEmpty
         )
+        let directory = isCantripHome && !isPrivate && cantripHomeShadow == nil
+            ? ScopedContext.current().map { CantripHomeDelegations.shared.contextDirectory(config: $0) } : nil
         let context = HomeTurnContext(
             catalog: .init(taskModels: taskModelsLine, tasks: index, mentioned: mentioned,
                            tabs: openTabs, handoffs: handoffs, background: background, agents: agentsIndex,
                            rules: rulesIndex, views: views, spaces: spaces, suggestions: suggestions, schemas: intentSchemas),
             focus: focus, owners: focus.map { CantripHomeDelegations.shared.homeOwners(for: $0) } ?? [],
-            matchedTasks: lastMatchedHomeTaskIDs, tasksFile: CantripHomeStore.tasksFile.path)
+            matchedTasks: lastMatchedHomeTaskIDs, tasksFile: CantripHomeStore.tasksFile.path,
+            directory: directory?.render(query: query, previousUser: previous?.user),
+            preserveRoster: !ModelToolResult.allowsPreview(query) || directory?.owner(query: query, previousUser: previous?.user) == nil)
         homeDataSections = context.sections
         promptMaterials.homeContext = context
         return context.text
