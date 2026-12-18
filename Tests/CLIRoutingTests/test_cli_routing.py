@@ -46,6 +46,8 @@ class CLIRoutingTests(unittest.TestCase):
         self.assertEqual(handled - listed, set(), "handled by CantripCLI.run but not in CantripCLI.commands")
 
     def test_documented_commands_reach_the_app(self):
+        for action in ["route", "ssh", "scp", "rsync"]:
+            self.assertTrue(self.routed("fleet", action, "worker"))
         for args in [["privacy", "report"], ["privacy", "report", "--days", "14"], ["privacy", "test", "hello"],
                      ["muse", "feeds"], ["muse", "log", "5"], ["handoffs", "--days", "7"], ["handoffs"],
                      ["handoffs", "fork", "8C1E3F7A-0B7E-4C4B-9F0E-2D7B6A1C5E90"],

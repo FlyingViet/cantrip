@@ -18,7 +18,7 @@ Usage:
   cantrip secret list | sync | run NAME... -- cmd     (secrets broker)
   cantrip privacy report|test · muse feeds|log|requests · handoffs · sim acquire|release|watch
           · goal list|create|pause|resume · lease acquire|release|list|status|gate
-          · api · weather [PLACE] · build-queue · fleet status|pick|run|fanout · seed-worktree PATH   (see `cantrip help`)
+          · api · weather [PLACE] · build-queue · fleet status|pick|run|fanout|route|ssh|scp|rsync · seed-worktree PATH   (see `cantrip help`)
   cantrip schedule add|wait|describe|list|cancel|resume   (Home's Upcoming: steps for later)
 
 If the app isn't running, the exact bundle next to this script's repo is
@@ -335,7 +335,7 @@ COMMAND_ACTIONS = {
     "eval": {"run", "help"},
     "gates": {"plan", "run", "trust", "compact", "help"},
     "build-queue": {"run", "status", "list", "help"},
-    "fleet": {"status", "pick", "run", "fanout", "help"},
+    "fleet": {"status", "pick", "run", "fanout", "route", "ssh", "scp", "rsync", "help"},
     "schedule": {"add", "wait", "describe", "list", "cancel", "resume", "help"},
 }
 

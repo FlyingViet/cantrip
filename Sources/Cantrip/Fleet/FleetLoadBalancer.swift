@@ -36,6 +36,12 @@ struct FleetWorkerConfig: Codable, Equatable, Identifiable, Sendable {
     var minFreeRAMGB: Double?
     var minFreeDiskGB: Double?
     var enabled: Bool?
+    var sshRoutes: FleetSSHRoutes?
+
+    var activeRoutes: FleetSSHRoutes? {
+        guard transport == .ssh, os == .macos, let sshRoutes, sshRoutes.alias == sshTarget else { return nil }
+        return sshRoutes
+    }
 
     var isEnabled: Bool { enabled ?? true }
     var displayLabel: String { (label?.isEmpty == false ? label! : id) }
@@ -618,6 +624,9 @@ enum FleetProbeRunner {
     }
 
     static func probeRemoteMacOS(target: String, worker: FleetWorkerConfig) -> Result<FleetWorkerTelemetry, Error> {
+        let route: FleetSSHRoute?
+        do { route = try worker.activeRoutes.map { try FleetSSHRouter().select($0) } }
+        catch { return .failure(error) }
         let diskPath = sanitizePOSIXPath(worker.diskPaths?.first ?? "~")
         let patterns = (worker.neverInterruptProcesses ?? [])
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
@@ -641,8 +650,9 @@ enum FleetProbeRunner {
         fi
         printf '%s|%s|%s|%s|%s|%s|%s|%s\\n' "$cores" "$mem" "$psize" "$avail_pages" "$load" "$disk_kb" "$press" "$prot"
         """
-        guard let res = runSSHCommand(target: target, remoteCommand: script, timeout: probeCommandTimeoutSeconds),
+        guard let res = runSSHCommand(target: target, remoteCommand: script, timeout: probeCommandTimeoutSeconds, route: route),
               res.status == 0 else {
+            if let route, let profile = worker.activeRoutes { FleetSSHRouter().invalidate(route, profile: profile) }
             return .failure(ProbeError(message: "SSH probe failed for '\(worker.id)'"))
         }
         guard let line = res.stdout.split(separator: "\n").last(where: { $0.contains("|") }) else {
@@ -669,7 +679,7 @@ enum FleetProbeRunner {
             cpuBusyRatio: min(max(load1 / Double(cores), 0), 1),
             memoryPressure: pressure,
             protectedProcess: prot.isEmpty ? nil : prot,
-            note: nil
+            note: route.map { "SSH via \($0.route.rawValue)" }
         ))
     }
 
@@ -785,13 +795,15 @@ enum FleetProbeRunner {
         return bytes.base64EncodedString()
     }
 
-    static func runSSHCommand(target: String, remoteCommand: String, timeout: TimeInterval) -> (status: Int32, stdout: String, stderr: String)? {
-        let args = [
+    static func runSSHCommand(target: String, remoteCommand: String, timeout: TimeInterval,
+                              route: FleetSSHRoute? = nil) -> (status: Int32, stdout: String, stderr: String)? {
+        let args = (route?.options ?? []) + [
             "-o", "BatchMode=yes",
             "-o", "ConnectTimeout=\(sshConnectTimeoutSeconds)",
             "-o", "ServerAliveInterval=2",
             "-o", "ServerAliveCountMax=1",
             "-o", "LogLevel=ERROR",
+            "--",
             target,
             remoteCommand,
         ]
@@ -1115,15 +1127,18 @@ final class FleetCoordinator: @unchecked Sendable {
         let cfg = FleetConfigFile.load(from: configURL)
         let enabledCount = cfg.workers.filter(\.isEnabled).count
         guard enabledCount > 1 else { return nil }
+        let routed = cfg.workers.filter(\.isEnabled).compactMap(\.activeRoutes)
+        let transfers = routed.isEmpty ? "" :
+            " For routed SSH workers, use `\(command) fleet ssh ID -- CMD`, `fleet scp ID -- SRC DEST` or `fleet rsync ID -- SRC DEST` (remote operand :path); `fleet route ID` shows the link."
         return """
         Multi-device compute fleet is configured (\(enabledCount) workers). Before starting heavy compiles, \
         LLVM/shader builds, cross-compiles, or repacks, check headroom and route dynamically instead of \
         hardcoding one machine: `\(command) fleet pick --cap <cap> [--min-ram-gb N]` returns the best online \
-        worker, `\(command) fleet run --cap <cap> [--windows-cmd CMD] -- <cmd>` runs with automatic failback \
-        if a node sleeps or drops, and `\(command) fleet fanout --cap <cap> --shards JSON --worker-cmd CMD` \
-        distributes parallel shards across all online capable workers with automatic mid-batch recovery. \
+        worker, `\(command) fleet run --cap <cap> [--windows-cmd CMD] -- <cmd>` selects before dispatch, \
+        and `\(command) fleet fanout --cap <cap> --shards JSON --worker-cmd CMD` distributes parallel shards. \
+        Never replay a job with an unknown outcome. \
         `\(command) fleet status` shows live RAM/CPU/disk headroom and skips `busy-protected` nodes. \
-        macOS-only steps (`xcode`, `signing`, `notarization`, `simulator`, `testflight`) always stay on macOS.
+        macOS-only steps (`xcode`, `signing`, `notarization`, `simulator`, `testflight`) always stay on macOS.\(transfers)
         """
     }
 }

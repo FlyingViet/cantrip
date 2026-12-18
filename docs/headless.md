@@ -87,6 +87,7 @@ encrypted TLS-PSK listener.
 | `cantrip daemon run` | Run in the current terminal until Ctrl-C |
 | `cantrip daemon logs [-f]` | Show the host log |
 | `cantrip status [--json]` | Mode, build, tabs and Remote state |
+| `cantrip fleet route ID [--json]` | Select an authenticated [worker link](#fleet-ssh-routing) before a command or transfer |
 | `cantrip pair [--url URL] [--direct [HOST:PORT]] [--name NAME] [--rotate] [--no-qr] [--json]` | Pairing QR code, link and details |
 | `cantrip config` / `get KEY` / `set KEY VALUE …` | Read and change settings |
 | `cantrip doctor` | Check the host, Remote, the backend CLI and Tailscale |
@@ -113,6 +114,79 @@ The simulator pool's `simulatorPoolPhone` (default `iPhone 17 Pro`),
 (5–1440, default 15) are described in
 [Shared simulators](updating-and-troubleshooting.md#shared-simulators).
 Run `cantrip config` for the full list.
+
+## Fleet SSH routing
+
+For a Mac worker reachable on multiple networks, add an optional `sshRoutes`
+object **inside that worker** in `~/.cache/Cantrip/fleet/workers.json`. Keep
+the directory `0700`, the file `0600`, and real names and addresses out of Git.
+Replace both IP placeholders with the worker's private LAN and Tailscale IPv4
+addresses. Use a trusted SSH config alias that already authenticates in batch
+mode. For nonstandard ports configure an explicit `HostKeyAlias`.
+
+```json
+{
+  "sshTarget": "render",
+  "sshRoutes": {
+    "alias": "render",
+    "bonjour": "render.local",
+    "ethernet": "<LAN IPv4>",
+    "tailscale": "<Tailscale IPv4>",
+    "bridge": "bridge0",
+    "peerBridge": "bridge0",
+    "ethernetInterface": "en0"
+  }
+}
+```
+
+The last three interface names are optional and shown at their defaults.
+Only the matching `sshTarget` opts in. Removing `sshRoutes` or selecting a
+different target preserves ordinary SSH behavior. This does not edit SSH
+config, interrupt connections or redirect unrelated HTTPS/voice endpoints.
+
+* `cantrip fleet route ID --refresh` shows the selected link, interface and
+  address. `--via thunderbolt`, `--via ethernet` or `--via tailscale` pins
+  one invocation without fallback or changing the automatic choice.
+* `cantrip fleet ssh ID -- uname -m` passes separate arguments literally;
+  one argument is a remote shell command. Stdin and stdout are passed through.
+* `cantrip fleet scp ID -- :file ./copy` and `cantrip fleet rsync ID -- ./src/ :dest/`
+  take one remote `:path`. Both directions use the same selector and SSH identity.
+* Fleet status, pick, run and fanout share selection. `status --refresh`
+  refreshes telemetry; `route --refresh` also bypasses the route cache.
+  Job attempts and shard results expose `route` in JSON. Only failures known
+  to precede dispatch can move work to another worker. After a timeout or SSH
+  exit 255, inspect the original job before resubmitting.
+
+Bonjour is scoped to the bridge (650 ms); candidate addresses must match the
+kernel route and pass a bounded, strict SSH probe. An authenticated fallback
+can supply the current peer bridge address if Bonjour misses it. No subnet
+scanning or host-key enrollment. The per-alias private cache coalesces bursts
+for two seconds; later uses revalidate authentication. Fallback routes retry
+the preferred link on demand after 12 seconds, direct discovery refreshes
+after 60 seconds, and all-down decisions expire after four seconds. Fleet
+telemetry and worker backoff have separate lifetimes. Selection never moves
+an existing session.
+
+### Space providers
+
+For a provider streaming a script on stdin, use the installed Mac binary with
+an argument array rather than a shell string. Replace the previous SSH call,
+not just its hostname. Never prepend a fixed `ControlPath`, unlink a socket
+or retry a failed dispatch. For example, with `binary` set to the absolute
+path of `Cantrip.app/Contents/MacOS/Cantrip`:
+
+```python
+result = subprocess.run(
+    [binary, "fleet", "ssh", worker_id, "--", "python3", "-", *args],
+    input=script, text=True, capture_output=True, check=True, timeout=20,
+)
+```
+
+For a caller that needs raw OpenSSH, `fleet route ID --json` returns
+`route`, `interface`, `address` and `ssh` (the full, validated argv prefix).
+Append one remote command to `ssh` and launch it once without `shell=True`.
+Do not cache this prefix across invocations. A failed selection exits 69
+without sending the caller's command. Treat diagnostic addresses as local.
 
 ## Good to know
 

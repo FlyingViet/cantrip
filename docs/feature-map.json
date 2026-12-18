@@ -30,6 +30,31 @@
       }
     },
     {
+      "id": "macos-fleet-routing",
+      "platform": "macos",
+      "title": "Fleet SSH link selection and single-dispatch jobs",
+      "ownerPaths": [
+        "Sources/Cantrip/Fleet/FleetLoadBalancer.swift",
+        "Sources/Cantrip/Fleet/FleetSSHRoute.swift",
+        "Sources/Cantrip/Fleet/FleetRouteCLI.swift",
+        "Sources/Cantrip/Fleet/FleetRunnerAndCLI.swift",
+        "Tests/DuplexVoiceTests/FleetLoadBalancerXCTests.swift",
+        "Tests/DuplexVoiceTests/FleetSSHRouteXCTests.swift"
+      ],
+      "navigation": "Run cantrip fleet route ID --json or cantrip fleet status --refresh.",
+      "driver": "shell-test",
+      "spec": {
+        "command": ["swift", "test", "-j", "3", "--filter", "FleetSSHRouteXCTests|FleetLoadBalancerXCTests"]
+      },
+      "proof": {
+        "assertions": [
+          "A configured worker uses verified Thunderbolt, Ethernet, then Tailscale and recovers the preferred link.",
+          "Concurrent selection is coalesced, private caches expire, and overrides cannot poison automatic selection.",
+          "SSH and transfers retain the trusted name; ambiguous outcomes never requeue a job or shard."
+        ]
+      }
+    },
+    {
       "id": "macos-duplex-voice",
       "platform": "macos",
       "title": "Host Full-Duplex Voice Gateway & Dual-Brain Orchestration",

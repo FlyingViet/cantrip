@@ -8,42 +8,19 @@ struct FleetCommandOutput: Equatable, Sendable {
     let stdout: String
     let stderr: String
     let transportError: String?
+    var notDispatched = false
+    var route: FleetSSHRoute.Kind?
 }
 
 enum FleetTransportClassifier {
-    private static let sshTransportHints = [
-        "connection refused",
-        "connection timed out",
-        "operation timed out",
-        "connection closed",
-        "connection reset",
-        "broken pipe",
-        "could not resolve hostname",
-        "no route to host",
-        "host is down",
-        "network is unreachable",
-        "kex_exchange_identification",
-        "permission denied (publickey",
-    ]
-
-    /// Distinguishes SSH/network transport failure (exit 255, unreachable, mid-flight disconnect)
-    /// from genuine command errors (e.g. compiler exit 1) so healthy nodes are never marked offline.
+    /// Remote stderr is application data. Even exit 255 cannot prove a job didn't run.
     static func transportFailureReason(worker: FleetWorkerConfig, exitCode: Int32, stderr: String) -> String? {
-        guard worker.transport == .ssh else { return nil }
-        if exitCode == 255 {
-            let trimmed = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? "SSH transport exited 255" : String(trimmed.prefix(160))
-        }
-        let lower = stderr.lowercased()
-        if let hint = sshTransportHints.first(where: { lower.contains($0) }) {
-            return "SSH transport failure (\(hint))"
-        }
-        return nil
+        guard worker.transport == .ssh, exitCode == 255 else { return nil }
+        return "SSH exited 255; remote outcome unknown"
     }
 }
 
-/// Executes a command on a single picked worker with automatic failback across surviving online
-/// workers on SSH/transport failures.
+/// Only pre-dispatch failures may move work to another worker.
 enum FleetRunEngine {
     typealias Executor = @Sendable (FleetWorkerConfig, String, [String: String], TimeInterval) -> FleetCommandOutput
 
@@ -68,6 +45,7 @@ enum FleetRunEngine {
         var exitCode: Int32
         var transportError: String?
         var durationSeconds: Double
+        var route: FleetSSHRoute.Kind?
     }
 
     struct ResultSummary: Codable, Equatable, Sendable {
@@ -90,7 +68,7 @@ enum FleetRunEngine {
             return runLocal(command: command, environment: environment, timeoutSeconds: timeoutSeconds)
         case .ssh:
             guard worker.hasSafeSSHTarget, let target = worker.sshTarget else {
-                return FleetCommandOutput(exitCode: 255, stdout: "", stderr: "Invalid SSH target", transportError: "Invalid SSH target")
+                return FleetCommandOutput(exitCode: 255, stdout: "", stderr: "Invalid SSH target", transportError: "Invalid SSH target", notDispatched: true)
             }
             let remoteCmd: String
             switch worker.os {
@@ -107,16 +85,29 @@ enum FleetRunEngine {
                     .joined(separator: " ")
                 remoteCmd = envPrefix.isEmpty ? command : "\(envPrefix) \(command)"
             }
-            let args = [
+            let router = FleetSSHRouter()
+            let route: FleetSSHRoute?
+            do { route = try worker.activeRoutes.map { try router.select($0) } }
+            catch {
+                return FleetCommandOutput(exitCode: 69, stdout: "", stderr: error.localizedDescription,
+                                          transportError: error.localizedDescription, notDispatched: true)
+            }
+            let args = (route?.options ?? []) + [
                 "-o", "BatchMode=yes",
                 "-o", "ConnectTimeout=\(FleetProbeRunner.sshConnectTimeoutSeconds)",
                 "-o", "ServerAliveInterval=5",
                 "-o", "ServerAliveCountMax=2",
                 "-o", "LogLevel=ERROR",
+                "--",
                 target,
                 remoteCmd,
             ]
-            return runProcess("/usr/bin/ssh", arguments: args, environment: nil, worker: worker, timeoutSeconds: timeoutSeconds)
+            var result = runProcess("/usr/bin/ssh", arguments: args, environment: nil, worker: worker, timeoutSeconds: timeoutSeconds)
+            result.route = route?.route
+            if result.transportError != nil, let route, let profile = worker.activeRoutes {
+                router.invalidate(route, profile: profile)
+            }
+            return result
         }
     }
 
@@ -296,7 +287,7 @@ enum FleetRunEngine {
             maxOutputBytes: maxCapturedOutputBytes
         )
         if let launchError = outcome.launchError {
-            return FleetCommandOutput(exitCode: 255, stdout: outcome.stdout, stderr: outcome.stderr, transportError: launchError)
+            return FleetCommandOutput(exitCode: 255, stdout: outcome.stdout, stderr: outcome.stderr, transportError: launchError, notDispatched: true)
         }
         if outcome.timedOut {
             return FleetCommandOutput(
@@ -355,10 +346,16 @@ enum FleetRunEngine {
 
             let transportErr = output.transportError
                 ?? FleetTransportClassifier.transportFailureReason(worker: worker, exitCode: output.exitCode, stderr: output.stderr)
-            attempts.append(Attempt(workerID: worker.id, exitCode: output.exitCode, transportError: transportErr, durationSeconds: duration))
+            attempts.append(Attempt(workerID: worker.id, exitCode: output.exitCode, transportError: transportErr,
+                                    durationSeconds: duration, route: output.route))
 
             if let transportErr {
                 coordinator.markTransportFailure(workerID: worker.id, reason: transportErr)
+                guard output.notDispatched else {
+                    return ResultSummary(succeeded: false, workerID: worker.id, exitCode: output.exitCode,
+                                         stdout: output.stdout, stderr: output.stderr + "\nRemote outcome unknown; not replayed.",
+                                         attempts: attempts)
+                }
                 excluded.insert(worker.id)
                 continue
             }
@@ -412,6 +409,7 @@ enum FleetFanoutEngine {
         var durationSeconds: Double
         var stdout: String
         var stderr: String
+        var route: FleetSSHRoute.Kind?
     }
 
     struct Summary: Codable, Equatable, Sendable {
@@ -425,8 +423,7 @@ enum FleetFanoutEngine {
     }
 
     /// Distributes shards concurrently across ALL currently online capable workers weighted by live
-    /// free slots/cores/RAM. If any node drops mid-batch (SSH/transport failure), immediately marks
-    /// it offline with backoff and re-queues its unfinished shard(s) onto surviving online workers.
+    /// free slots/cores/RAM. A dropped worker loses future shards, never another lane's in-flight job.
     static func fanout(
         _ request: Request,
         coordinator: FleetCoordinator = .shared,
@@ -517,10 +514,13 @@ enum FleetFanoutEngine {
                 condition.unlock()
             }
 
-            func recordCompletion(_ result: ShardResult) {
+            func recordCompletion(_ result: ShardResult, drop: Bool = false) {
                 condition.lock()
                 inFlight = max(0, inFlight - 1)
-                if let wid = result.workerID { used.insert(wid) }
+                if let wid = result.workerID {
+                    used.insert(wid)
+                    if drop { dropped.insert(wid) }
+                }
                 results[result.index] = result
                 condition.broadcast()
                 condition.unlock()
@@ -558,6 +558,14 @@ enum FleetFanoutEngine {
                             ?? FleetTransportClassifier.transportFailureReason(worker: worker, exitCode: out.exitCode, stderr: out.stderr)
                         if let transportErr {
                             coordinator.markTransportFailure(workerID: worker.id, reason: transportErr)
+                            guard out.notDispatched else {
+                                shared.recordCompletion(ShardResult(
+                                    index: item.index, shard: item.shard, workerID: worker.id, attempts: item.attempts + 1,
+                                    exitCode: out.exitCode, durationSeconds: duration, stdout: String(out.stdout.suffix(4096)),
+                                    stderr: String(out.stderr.suffix(4096)) + "\nRemote outcome unknown; not replayed.",
+                                    route: out.route), drop: true)
+                                return
+                            }
                             shared.markDroppedAndRequeue(
                                 workerID: worker.id,
                                 item: (item.index, item.shard, item.attempts + 1),
@@ -576,7 +584,8 @@ enum FleetFanoutEngine {
                             exitCode: out.exitCode,
                             durationSeconds: duration,
                             stdout: String(out.stdout.suffix(4096)),
-                            stderr: String(out.stderr.suffix(4096))
+                            stderr: String(out.stderr.suffix(4096)),
+                            route: out.route
                         ))
                     }
                 }
@@ -624,6 +633,9 @@ enum FleetCLI {
     static let usage = """
     Usage:
       cantrip fleet status [--refresh] [--json]
+      cantrip fleet route ID [--via thunderbolt|ethernet|tailscale] [--refresh] [--json]
+      cantrip fleet ssh ID [--via LINK] -- CMD [ARGS...]
+      cantrip fleet scp|rsync ID [--via LINK] -- SOURCE DESTINATION  (one remote :path)
       cantrip fleet pick --cap CAP [--cap CAP ...] [--min-ram-gb N] [--min-disk-gb N] [--exclude ID ...] [--refresh] [--json]
       cantrip fleet run --cap CAP [--min-ram-gb N] [--min-disk-gb N] [--retries N] [--exclude ID ...] [--windows-cmd CMD] [--json] -- CMD [ARGS…]
       cantrip fleet fanout --cap CAP --shards JSON|@FILE --worker-cmd CMD [--windows-worker-cmd CMD] [--min-ram-gb N] [--min-disk-gb N] [--json]
@@ -640,6 +652,8 @@ enum FleetCLI {
             return 0
         case "status":
             return try runStatus(rest, coordinator: coordinator)
+        case "route", "ssh", "scp", "rsync":
+            return try FleetRouteCLI.run(sub, rest, coordinator: coordinator)
         case "pick":
             return try runPick(rest, coordinator: coordinator)
         case "run":
@@ -899,7 +913,10 @@ enum FleetCLI {
             print(String(data: data, encoding: .utf8) ?? "{}")
         } else {
             print("Fanout: \(summary.completedShards)/\(summary.totalShards) succeeded across [\(summary.workersUsed.joined(separator: ", "))]"
-                + (summary.droppedWorkers.isEmpty ? "" : " (recovered drops: \(summary.droppedWorkers.joined(separator: ", ")))"))
+                + (summary.droppedWorkers.isEmpty ? "" : " (dropped workers: \(summary.droppedWorkers.joined(separator: ", ")))"))
+            for failure in summary.results where failure.exitCode != 0 {
+                FileHandle.standardError.write(Data("Shard \(failure.index): \(failure.stderr)\n".utf8))
+            }
         }
         return summary.succeeded ? 0 : 1
     }

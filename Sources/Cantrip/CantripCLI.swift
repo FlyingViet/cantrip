@@ -119,7 +119,7 @@ enum CantripCLI {
       cantrip sim watch start --udid UDID --out DIR | stop --out DIR | analyze [--video MP4] --out DIR
                                   Start/stop background simulator recording or analyze an existing MP4 recording
       cantrip build-queue         Builds running and waiting for a slot (buildQueueEnabled, buildQueueSlots)
-      cantrip fleet status|pick|run|fanout   Capability-based multi-device fleet load balancer (workers.json)
+      cantrip fleet status|pick|run|fanout|route|ssh|scp|rsync   Fleet scheduling and authenticated links (`cantrip fleet help`)
       cantrip goal list|show|create|pause|resume|cancel|evaluate|advance
                                   Manage multi-milestone Goal DAGs, exit predicates, and circuit breakers (`cantrip goal help`)
       cantrip lease acquire|release|renew|list|status

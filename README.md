@@ -70,6 +70,8 @@ authenticated backend; provider charges and usage limits still apply.
 Agents run on your Mac. The phone, tablet, watch, desktop, and browser clients
 connect to the same live sessions over LAN or Tailscale.
 
+[Mac fleet routing](docs/headless.md#fleet-ssh-routing) can select a trusted Thunderbolt, Ethernet or Tailscale path for SSH jobs and transfers.
+
 | App | Runs on | Source |
 |---|---|---|
 | **Cantrip** (host + embedded Home window) | macOS 14+ (Home window: macOS 26+), Universal | [`Sources/Cantrip/`](Sources/Cantrip/) · [`Clients/CantripGatewayMac/`](Clients/CantripGatewayMac/) |

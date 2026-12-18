@@ -172,9 +172,9 @@ final class FleetLoadBalancerXCTests: XCTestCase {
         XCTAssertEqual(picked.config.id, "node-local", "Protected worker must NEVER be selected while protected process is running")
     }
 
-    // MARK: - 4. Mid-Run SSH/Transport Failback + Exponential Backoff
+    // MARK: - 4. Pre-dispatch failback and ambiguous outcomes
 
-    func testRunAutomaticallyFailsBackToSurvivingWorkerOnTransportErrorWithoutBreakingOnNormalCommandError() throws {
+    func testRunFailsBackOnlyBeforeDispatchAndNotOnNormalCommandError() throws {
         let workers = sampleWorkers()
         let coord = try makeCoordinator(workers: workers) { worker in
             switch worker.id {
@@ -189,7 +189,7 @@ final class FleetLoadBalancerXCTests: XCTestCase {
             }
         }
 
-        // First worker drops mid-flight (exit 255), second worker drops with SSH connection reset -> fails back to local Mac and succeeds!
+        // Neither remote worker received the job.
         let result = FleetRunEngine.run(
             FleetRunEngine.Request(
                 capabilities: ["llvm-arm64"],
@@ -201,10 +201,10 @@ final class FleetLoadBalancerXCTests: XCTestCase {
         ) { worker, cmd, _, _ in
             switch worker.id {
             case "node-big-mac":
-                return FleetCommandOutput(exitCode: 255, stdout: "", stderr: "ssh: connect to host workstation-a: Operation timed out", transportError: nil)
+                return FleetCommandOutput(exitCode: 69, stdout: "", stderr: "offline", transportError: "preflight failed", notDispatched: true)
             case "node-win-x64":
                 XCTAssertEqual(cmd, "Write-Output compiled", "Windows worker must receive --windows-cmd when specified")
-                return FleetCommandOutput(exitCode: 255, stdout: "", stderr: "Connection reset by peer", transportError: nil)
+                return FleetCommandOutput(exitCode: 255, stdout: "", stderr: "spawn failed", transportError: "spawn failed", notDispatched: true)
             case "node-local":
                 return FleetCommandOutput(exitCode: 0, stdout: "compiled\n", stderr: "", transportError: nil)
             default:
@@ -233,7 +233,40 @@ final class FleetLoadBalancerXCTests: XCTestCase {
         XCTAssertNil(coord.backoff.activeEntry(for: "node-local"))
     }
 
-    // MARK: - 5. Mid-Fanout Node Drop + Automatic Unfinished Shard Re-Queuing
+    func testAmbiguousOutcomesNeverDispatchTwiceOrRequeueShard() throws {
+        let workers = sampleWorkers()
+        func coordinator() throws -> FleetCoordinator {
+            try makeCoordinator(workers: workers) { worker in
+                .success(.init(cores: 8, totalRAMGB: 48, freeRAMGB: worker.id == "node-big-mac" ? 44 : 8,
+                               freeDiskGB: 500, cpuBusyRatio: 0.1))
+            }
+        }
+        let coord = try coordinator()
+        let result = FleetRunEngine.run(.init(capabilities: ["llvm-arm64"], command: "publish"), coordinator: coord) { _, _, _, _ in
+            .init(exitCode: 255, stdout: "published", stderr: "Connection reset by peer", transportError: nil)
+        }
+        XCTAssertEqual(result.attempts.count, 1)
+        XCTAssertEqual(result.stdout, "published")
+        XCTAssertFalse(result.succeeded)
+        XCTAssertTrue(result.stderr.contains("not replayed"))
+        coord.backoff.clear(workerID: "node-big-mac")
+        let timed = FleetRunEngine.run(.init(capabilities: ["llvm-arm64"], command: "publish"), coordinator: coord) { _, _, _, _ in
+            .init(exitCode: 124, stdout: "", stderr: "timeout", transportError: "timeout")
+        }
+        XCTAssertEqual(timed.attempts.count, 1)
+        coord.backoff.clear(workerID: "node-big-mac")
+        let summary = FleetFanoutEngine.fanout(.init(capabilities: ["llvm-arm64"], shards: ["one"],
+            workerCommand: "publish {shard}", excludeIDs: ["node-local"]), coordinator: coord) { _, _, _, _ in
+            .init(exitCode: 255, stdout: "committed", stderr: "Broken pipe", transportError: nil)
+        }
+        XCTAssertEqual(summary.failedShards, 1)
+        XCTAssertEqual(summary.results.first?.attempts, 1)
+        XCTAssertEqual(summary.results.first?.stdout, "committed")
+        XCTAssertTrue(summary.results.first?.stderr.contains("not replayed") == true)
+        XCTAssertNil(FleetTransportClassifier.transportFailureReason(worker: workers[1], exitCode: 0, stderr: "broken pipe"))
+    }
+
+    // MARK: - 5. Mid-Fanout Node Drop + Automatic Unstarted Shard Re-Queuing
 
     func testFanoutDistributesAcrossOnlineWorkersAndRequeuesUnfinishedShardsWhenANodeDropsMidBatch() throws {
         let workers = sampleWorkers()
@@ -269,8 +302,8 @@ final class FleetLoadBalancerXCTests: XCTestCase {
                     return bigMacCompleted
                 }
                 if count >= 2 {
-                    // Simulate node going to sleep / SSH drop mid-batch!
-                    return FleetCommandOutput(exitCode: 255, stdout: "", stderr: "client_loop: send disconnect: Broken pipe", transportError: nil)
+                    return FleetCommandOutput(exitCode: 69, stdout: "", stderr: "offline",
+                                              transportError: "preflight failed", notDispatched: true)
                 }
             }
             return FleetCommandOutput(exitCode: 0, stdout: "ok \(env["CANTRIP_SHARD"] ?? "") via \(cmd)", stderr: "", transportError: nil)
