@@ -443,6 +443,29 @@
       }
     },
     {
+      "id": "macos-mcp-relay-remote-servers",
+      "platform": "macos",
+      "title": "MCP relay identity and remote Streamable HTTP servers (streaming, resume, session renewal, step-up sign-in)",
+      "ownerPaths": [
+        "Sources/Cantrip/MCPRelay.swift",
+        "Sources/Cantrip/MCPStreamableHTTP.swift",
+        "Sources/Cantrip/MCPOAuth.swift",
+        "Tests/DuplexVoiceTests/MCPRelayBackendIdentityXCTests.swift",
+        "Tests/DuplexVoiceTests/MCPStreamableHTTPXCTests.swift"
+      ],
+      "navigation": "Launcher Settings > MCP Servers, or browser Settings > Tools & Integrations > MCP Servers. A server that needs more access asks to be connected again.",
+      "driver": "shell-test",
+      "spec": {
+        "command": ["swift", "test", "-j", "3", "--filter", "MCPRelayBackendIdentityXCTests|MCPStreamableHTTPXCTests"]
+      },
+      "proof": {
+        "assertions": [
+          "The relay accepts a tab's processes only as a backend the host started for that tab, so a failover keeps every relayed server and a never-started backend is still refused.",
+          "Against a local Streamable HTTP server: progress arrives before the result, a heartbeating call outlives the idle limit, the GET stream delivers server messages (405 handled), a dropped stream resumes with Last-Event-ID without duplicates, a 404 renews the session once and a 403 insufficient_scope asks for a sign-in with that scope."
+        ]
+      }
+    },
+    {
       "id": "ios-connectors-tests",
       "platform": "ios",
       "title": "Connectors · permissions and unsent draft checks",
