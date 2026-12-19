@@ -173,6 +173,57 @@ final class CantripSSETests: XCTestCase {
         XCTAssertNil(model.liveStreamingText.text(for: assistantID))
     }
 
+    /// A host `resync` (the client fell too far behind for a frame replay): live text that
+    /// arrives while the batched snapshot loads is held, then merged by offset on top of it.
+    func testResyncHoldsLiveTextUntilTheSnapshotThenMergesWithoutDuplicates() throws {
+        let suite = "CantripSSETests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let profiles = ServerProfiles(
+            kind: .cantrip,
+            defaults: defaults,
+            credentials: ServerCredentialStore(read: { _ in nil }, write: { _, _ in }, remove: { _ in })
+        )
+        let model = CantripRemoteModel(servers: profiles)
+        let sessionID = "11111111-1111-1111-1111-111111111111"
+        let userID = "22222222-2222-2222-2222-222222222222"
+        let assistantID = "33333333-3333-3333-3333-333333333333"
+        func session(_ text: String, seq: Int) throws -> CantripRemoteSession {
+            let json = Data("""
+            {"session":{"id":"\(sessionID)","title":"SSE Tab","workdir":"/tmp","isStreaming":true,"canResume":false,"councilMode":false,"queuedCount":0,"supportsPagedHistory":true,"supportsSSE":true,"supportsSeqSync":true,"latestSeq":\(seq),"historyRevision":"r\(seq)","historyStartID":"\(userID)","hasOlderMessages":false,"messages":[{"id":"\(userID)","role":"user","text":"Hi","thinking":"","activities":[]},{"id":"\(assistantID)","role":"assistant","text":"\(text)","thinking":"","activities":[]}]}}
+            """.utf8)
+            return try JSONDecoder().decode(CantripSessionResponse.self, from: json).session
+        }
+        let full = "Hello there, this long reply streamed while the tab sat unchecked."
+        model.selectedSessionID = sessionID
+        model.apply(try session("Hello", seq: 5))
+
+        let event = try XCTUnwrap(CantripSSEEvent.decode(
+            event: "resync",
+            data: #"{"sessionID":"\#(sessionID)","latestSeq":240,"reason":"gap","isStreaming":true,"streamingMessageID":"\#(assistantID)"}"#,
+            eventID: nil
+        ))
+        XCTAssertNil(event.eventID, "A resync never moves the Last-Event-ID cursor by itself")
+        model.applySSEEvent(event, expectedSessionID: sessionID)
+        XCTAssertNotNil(model.sseResyncBuffers[sessionID])
+        XCTAssertTrue(model.unreconciledSSEMessageIDsBySession[sessionID]?.contains(assistantID) == true)
+
+        // Live frames racing the snapshot fetch: one overlaps what the snapshot will contain.
+        let chars = Array(full)
+        let snapshotEnd = 40, liveStart = 30
+        model.applySSEEvent(.textDelta(id: "241", .init(sessionID: sessionID, messageID: assistantID,
+                                                       delta: String(chars[liveStart..<50]), offset: liveStart)), expectedSessionID: sessionID)
+        model.applySSEEvent(.textDelta(id: "242", .init(sessionID: sessionID, messageID: assistantID,
+                                                       delta: String(chars[50...]), offset: 50)), expectedSessionID: sessionID)
+        XCTAssertEqual(model.detailCache[sessionID]?.transcript.last?.text, "Hello", "Held, not applied over a stale transcript")
+
+        model.apply(try session(String(chars[..<snapshotEnd]), seq: 240))
+        model.finishSSEResync(for: sessionID)
+        XCTAssertNil(model.sseResyncBuffers[sessionID])
+        XCTAssertEqual(model.detailCache[sessionID]?.transcript.last?.text, full,
+                       "Snapshot plus held live text is the complete reply, nothing repeated or missing")
+    }
+
     func testSeqSyncCursorDecodingAndEmptyDeltaStitching() throws {
         let suite = "CantripSeqSyncTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

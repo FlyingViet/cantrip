@@ -56,6 +56,16 @@ enum CantripSSEEvent: Equatable, Sendable {
         let historyRevision: String?
     }
 
+    /// The host could not replay what this client missed (too far behind, or the missed frames
+    /// are no longer all available): fetch one batched snapshot, then keep streaming.
+    struct Resync: Equatable, Sendable {
+        let sessionID: String
+        let latestSeq: UInt64
+        let reason: String
+        let isStreaming: Bool
+        let streamingMessageID: String?
+    }
+
     struct SessionStatusEntry: Equatable, Sendable {
         let id: String
         let isStreaming: Bool
@@ -80,6 +90,7 @@ enum CantripSSEEvent: Equatable, Sendable {
     case status(id: String?, StatusUpdate)
     case turnComplete(id: String?, TurnComplete)
     case messageUpdated(id: String?, MessageUpdated)
+    case resync(Resync)
     case sessionsStatus(SessionsStatusUpdate)
     case homeRevisions(CantripHomeSectionRevisions)
 
@@ -92,8 +103,9 @@ enum CantripSSEEvent: Equatable, Sendable {
              .turnComplete(let id, _),
              .messageUpdated(let id, _):
             return id
-        case .sessionsStatus, .homeRevisions:
-            // Ephemeral multiplexed broadcasts never advance a session's durable `Last-Event-ID`.
+        case .sessionsStatus, .homeRevisions, .resync:
+            // Ephemeral multiplexed broadcasts never advance a session's durable `Last-Event-ID`;
+            // a resync moves it only once the snapshot it asks for is applied.
             return nil
         }
     }
@@ -201,6 +213,14 @@ enum CantripSSEEvent: Equatable, Sendable {
                 isStreaming: obj["isStreaming"] as? Bool ?? false,
                 queuedCount: max(0, (obj["queuedCount"] as? NSNumber)?.intValue ?? 0),
                 historyRevision: obj["historyRevision"] as? String
+            ))
+        case "resync":
+            return .resync(Resync(
+                sessionID: sessionID,
+                latestSeq: (obj["latestSeq"] as? NSNumber)?.uint64Value ?? 0,
+                reason: obj["reason"] as? String ?? "gap",
+                isStreaming: obj["isStreaming"] as? Bool ?? false,
+                streamingMessageID: obj["streamingMessageID"] as? String
             ))
         default:
             return nil

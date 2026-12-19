@@ -927,6 +927,21 @@ card is the last row. Missing replies trigger a coalesced recent-page refresh.
 Clients automatically fall back to `?afterMessageID=<UUID>` incremental delta
 polling if SSE disconnects, stalls, or targets an older host.
 
+Catch-up on reconnect never replays a gapped sequence. A reconnect at most 128
+`seq`s behind replays frame by frame, either all from the in-memory ring (when
+it still holds every frame after `Last-Event-ID`) or all from the durable
+SQLite rows (after a host restart), and only if that replay fits in half of the
+stream's send queue. Anything else (further behind, frames no longer all
+available, or too large) gets one `resync` event with no `id`, carrying
+`latestSeq`, `reason` (`gap`, `truncated` or `budget`) and, while a reply is
+still being written, `streamingMessageID`. iPhone, iPad, Familiar, the Mac Home
+window and the web client then fetch one batched snapshot through the delta
+endpoint (it includes the partial text of the reply in progress), hold live
+`textDelta`s meanwhile, and merge them by offset once the snapshot is in, so
+no text is dropped or repeated. They do the same when the app or browser tab
+comes back after a minute or more. Cantrip Gateway for Windows polls and has
+no SSE stream.
+
 Tab-list polling remains single-flight: about 1.5 seconds between active/error refreshes,
 5 seconds while idle, and paused while the client is inactive/hidden. A
 successful tab-list read is applied immediately. A failed conversation read

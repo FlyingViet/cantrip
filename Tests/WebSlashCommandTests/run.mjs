@@ -86,6 +86,28 @@ function templateSlice(startMarker, endMarker) {
     }
 }
 
+// SSE resync: a host `resync` holds live text while one batched snapshot loads, then applies it
+// in order; a snapshot that never lands stops holding after 15 s so the reply never freezes.
+{
+    const ctx = vm.createContext({ Date, historyCache: new Map(), forceFullResync: new Set(), sseResyncBuffers: new Map(),
+        marked: [], refreshes: 0, applied: [] });
+    vm.runInContext("function markUnreconciledSSE(s,m){if(m)marked.push(m)} function refresh(){refreshes++} function applyWebSSEEvent(s,e,p){applied.push(p.delta)}", ctx);
+    vm.runInContext(templateSlice("    function beginWebResync(", "    // The host sends Swift Character offsets"), ctx);
+    ctx.historyCache.set("t", { messages: [{ id: "u", role: "user" }, { id: "a", role: "assistant" }] });
+    vm.runInContext('beginWebResync("t","live")', ctx);
+    same([...ctx.marked], ["live", "a"], "resync marks the streaming reply and the cached tail for reconcile");
+    same(ctx.refreshes, 1, "resync fetches one snapshot");
+    same(vm.runInContext('holdForWebResync("t",{delta:"x"})&&holdForWebResync("t",{delta:"y"})', ctx), true, "live text is held while the snapshot loads");
+    same([...ctx.applied], [], "held text is not applied over the stale transcript");
+    vm.runInContext('flushWebResync("t")', ctx);
+    same([...ctx.applied], ["x", "y"], "held text applies in order after the snapshot");
+    same(vm.runInContext('holdForWebResync("t",{delta:"z"})', ctx), false, "after the flush, live text applies directly");
+    vm.runInContext('beginWebResync("new",null)', ctx);
+    same(ctx.forceFullResync.has("new"), true, "an uncached tab gets a full snapshot");
+    vm.runInContext('sseResyncBuffers.get("new").at=Date.now()-16000', ctx);
+    same(vm.runInContext('holdForWebResync("new",{delta:"late"})', ctx), false, "a snapshot that never lands stops holding text");
+}
+
 const pure = vm.createContext({});
 vm.runInContext(templateSlice("    function slashToken(", "    const slashCache="), pure);
 const { slashToken, matchCommands, chooseCommand, commandTitle, slashCommandsStale } = pure;

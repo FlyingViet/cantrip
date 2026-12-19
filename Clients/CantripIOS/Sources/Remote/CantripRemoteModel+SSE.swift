@@ -187,6 +187,7 @@ extension CantripRemoteModel {
             }
             #endif
             guard payload.sessionID == expectedSessionID else { return }
+            if holdForSSEResync(payload, sessionID: expectedSessionID) { return }
             guard var session = detailCache[expectedSessionID] ?? selectedSession,
                   session.id == expectedSessionID else { return }
             var messages = session.transcript
@@ -391,11 +392,58 @@ extension CantripRemoteModel {
             }
             requestRefresh()
 
+        case .resync(let payload):
+            guard payload.sessionID == expectedSessionID else { return }
+            beginSSEResync(for: expectedSessionID, messageID: payload.streamingMessageID)
+
         case .sessionsStatus(let payload):
             applySSESessionsStatus(payload)
 
         case .homeRevisions(let revisions):
             applySSEHomeRevisions(revisions)
+        }
+    }
+
+    /// Shows the tab from one batched snapshot (the delta endpoint, which includes the partial text
+    /// of a reply still being written) instead of a frame-by-frame replay. Live text that arrives
+    /// meanwhile waits in a buffer and is merged by offset once the snapshot is in, so nothing is
+    /// dropped or repeated.
+    func beginSSEResync(for sessionID: String, messageID: String?) {
+        if let cached = detailCache[sessionID], !cached.transcript.isEmpty {
+            var pending = unreconciledSSEMessageIDsBySession[sessionID] ?? []
+            if let messageID { pending.insert(messageID) }
+            if let tail = cached.transcript.last(where: \.isAssistantReply) ?? cached.transcript.last {
+                pending.insert(tail.id)
+            }
+            unreconciledSSEMessageIDsBySession[sessionID] = pending
+        } else {
+            forceFullResyncSessionIDs.insert(sessionID)
+        }
+        if sseResyncBuffers[sessionID] == nil {
+            sseResyncBuffers[sessionID] = (Date(), [])
+        }
+        requestRefresh()
+    }
+
+    /// True when `delta` was held for a pending resync snapshot.
+    private func holdForSSEResync(_ delta: CantripSSEEvent.TextDelta, sessionID: String) -> Bool {
+        guard var held = sseResyncBuffers[sessionID] else { return false }
+        // A snapshot that never lands must not freeze the reply: fall back to live merging.
+        if Date().timeIntervalSince(held.startedAt) > 15 || held.deltas.count >= 4_000 {
+            finishSSEResync(for: sessionID)
+            return false
+        }
+        held.deltas.append(delta)
+        sseResyncBuffers[sessionID] = held
+        return true
+    }
+
+    /// Applies text held during a resync, after the snapshot (or its failure). Offsets make
+    /// deltas the snapshot already contains no-ops, and a real gap asks for another refresh.
+    func finishSSEResync(for sessionID: String) {
+        guard let held = sseResyncBuffers.removeValue(forKey: sessionID) else { return }
+        for delta in held.deltas {
+            applySSEEvent(.textDelta(id: nil, delta), expectedSessionID: sessionID)
         }
     }
 

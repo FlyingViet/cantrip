@@ -171,6 +171,9 @@ final class RemoteSSEBroker: @unchecked Sendable {
     private var subscribersBySession: [UUID: [UUID: Subscriber]] = [:]
     private var totalSubscribers = 0
     private var replayBySession: [UUID: [Frame]] = [:]
+    /// Highest `seq` known to be missing from the replay ring (frames trimmed off its front, or
+    /// published before the ring existed). The ring holds every frame above it.
+    private var replayFloorBySession: [UUID: UInt64] = [:]
     private var revocationGenerations: [UUID: UInt64] = [:]
     private var fallbackEventID: UInt64 = 1
     private var keepaliveTimer: DispatchSourceTimer?
@@ -184,6 +187,9 @@ final class RemoteSSEBroker: @unchecked Sendable {
     var maxBufferedBytesPerSubscriber: Int = 512 * 1024
     var maxReplayFramesPerSession: Int = 64
     var maxReplayBytesPerSession: Int = 128 * 1024
+    /// A reconnect further behind than this many `seq`s gets one `resync` event (the client then
+    /// fetches a batched snapshot) instead of a frame-by-frame replay.
+    var maxReplaySeqGap: UInt64 = 128
 
     init(stateStore: StateStore? = .shared) {
         self.stateStore = stateStore
@@ -304,17 +310,44 @@ final class RemoteSSEBroker: @unchecked Sendable {
             if let statusFrame = Self.sseFrame(id: statusID, event: "status", jsonObject: statusPayload) {
                 initialChunks.append(Subscriber.PendingItem(data: statusFrame.chunk, broadcastKey: nil))
             }
-            if let lastEventID {
-                let missed = replayFramesLocked(sessionID: sessionID, afterSeq: lastEventID)
-                for frame in missed {
-                    initialChunks.append(Subscriber.PendingItem(data: frame.chunk, broadcastKey: nil))
-                }
-            }
+            var broadcastChunks: [Subscriber.PendingItem] = []
             for broadcast in initialBroadcasts {
                 if let chunk = Self.broadcastChunk(event: broadcast.event, payloadJSON: broadcast.payloadJSON) {
-                    initialChunks.append(Subscriber.PendingItem(data: chunk, broadcastKey: broadcast.event))
+                    broadcastChunks.append(Subscriber.PendingItem(data: chunk, broadcastKey: broadcast.event))
                 }
             }
+            if let lastEventID {
+                // Catch-up may use at most half of the subscriber's queue, so a long gap can never
+                // overflow it (which would close the stream and start a reconnect loop).
+                let fixedFrames = initialChunks.count + broadcastChunks.count + 1
+                let fixedBytes = headers.count + initialChunks.reduce(0) { $0 + $1.data.count }
+                    + broadcastChunks.reduce(0) { $0 + $1.data.count }
+                let latestSeq = (statusPayload["latestSeq"] as? NSNumber)?.uint64Value ?? 0
+                let plan = catchUpLocked(
+                    sessionID: sessionID,
+                    afterSeq: lastEventID,
+                    latestSeq: latestSeq,
+                    frameBudget: max(0, maxBufferedFramesPerSubscriber / 2 - fixedFrames),
+                    byteBudget: max(0, maxBufferedBytesPerSubscriber / 2 - fixedBytes)
+                )
+                switch plan {
+                case .replay(let missed):
+                    for frame in missed {
+                        initialChunks.append(Subscriber.PendingItem(data: frame.chunk, broadcastKey: nil))
+                    }
+                case .resync(let reason, let latest):
+                    Log.write("sse: resync \(sessionID.uuidString.prefix(8)) after=\(lastEventID) latest=\(latest) (\(reason))")
+                    if let chunk = Self.resyncChunk(
+                        sessionID: sessionID,
+                        latestSeq: latest,
+                        reason: reason,
+                        status: statusPayload
+                    ) {
+                        initialChunks.append(Subscriber.PendingItem(data: chunk, broadcastKey: nil))
+                    }
+                }
+            }
+            initialChunks.append(contentsOf: broadcastChunks)
             subscriber.start(headers: headers, initialChunks: initialChunks)
             return true
         }
@@ -599,6 +632,7 @@ final class RemoteSSEBroker: @unchecked Sendable {
         fallbackSeqLock.unlock()
         queue.sync {
             replayBySession.removeValue(forKey: sessionID)
+            replayFloorBySession.removeValue(forKey: sessionID)
             lastBroadcastPayload.removeValue(forKey: "sessionsStatus")
             // Strip any unsent queued `sessionsStatus` broadcast frames on other subscribers so
             // metadata for a revoked/private/closed tab can never drain afterward.
@@ -627,6 +661,7 @@ final class RemoteSSEBroker: @unchecked Sendable {
             let all = subscribersBySession.values.flatMap { $0.values }
             subscribersBySession.removeAll()
             replayBySession.removeAll()
+            replayFloorBySession.removeAll()
             lastThinkingSummaryAt.removeAll()
             lastThinkingStepKey.removeAll()
             lastBroadcastPayload.removeAll()
@@ -642,8 +677,10 @@ final class RemoteSSEBroker: @unchecked Sendable {
         queue.sync {
             if let sessionID {
                 replayBySession.removeValue(forKey: sessionID)
+                replayFloorBySession.removeValue(forKey: sessionID)
             } else {
                 replayBySession.removeAll()
+                replayFloorBySession.removeAll()
                 lastThinkingSummaryAt.removeAll()
                 lastThinkingStepKey.removeAll()
             }
@@ -704,25 +741,102 @@ final class RemoteSSEBroker: @unchecked Sendable {
         persistQueue.sync {}
     }
 
-    /// Merges durable SQLite `session_events` (restart-safe) with the live in-memory replay ring
-    /// so `Last-Event-ID` recovers missed frames both within a process and across host restarts.
-    private func replayFramesLocked(sessionID: UUID, afterSeq: UInt64) -> [Frame] {
-        guard !isBlocked(sessionID) else { return [] }
-        var byID: [UInt64: Frame] = [:]
-        if let store = stateStore, !store.isWriteBlocked(sessionID),
-           let stored = try? store.sessionEvents(sessionID: sessionID, afterSeq: afterSeq, limit: 128) {
-            for ev in stored {
-                guard let sseEvent = ev.sseEvent, let sseJSON = ev.sseJSON else { continue }
-                let body = Data("id: \(ev.seq)\nevent: \(sseEvent)\ndata: \(sseJSON)\n\n".utf8)
-                byID[ev.seq] = Frame(id: ev.seq, event: sseEvent, payload: body, chunk: Self.httpChunk(body))
+    enum CatchUp: Equatable {
+        case replay([UInt64])
+        case resync(reason: String, latestSeq: UInt64)
+    }
+
+    private enum CatchUpPlan {
+        case replay([Frame])
+        case resync(reason: String, latestSeq: UInt64)
+    }
+
+    /// The catch-up a reconnect at `afterSeq` would get right now (tests).
+    func catchUpPreview(sessionID: UUID, afterSeq: UInt64, frameBudget: Int = .max, byteBudget: Int = .max) -> CatchUp {
+        queue.sync {
+            let latest = stateStore.map { $0.latestSeq(for: sessionID) } ?? 0
+            switch catchUpLocked(sessionID: sessionID, afterSeq: afterSeq, latestSeq: latest,
+                                 frameBudget: frameBudget, byteBudget: byteBudget) {
+            case .replay(let frames): return .replay(frames.map(\.id))
+            case .resync(let reason, let latest): return .resync(reason: reason, latestSeq: latest)
             }
         }
-        if let ring = replayBySession[sessionID] {
-            for frame in ring where frame.id > afterSeq {
-                byID[frame.id] = frame
-            }
+    }
+
+    /// Decides how a client reconnecting with `Last-Event-ID: afterSeq` catches up. It never
+    /// replays a gapped sequence: frames come either all from the in-memory ring (when the ring
+    /// holds everything after `afterSeq`) or all from durable SQLite rows (restart-safe, coalesced
+    /// text), never a mix of the two, whose differently-sized text deltas share `seq`s. A gap
+    /// larger than `maxReplaySeqGap`, a truncated SQLite read, or a replay too large for the
+    /// budget becomes one `resync` event instead, and the client fetches a batched snapshot.
+    private func catchUpLocked(
+        sessionID: UUID,
+        afterSeq: UInt64,
+        latestSeq: UInt64,
+        frameBudget: Int,
+        byteBudget: Int
+    ) -> CatchUpPlan {
+        guard !isBlocked(sessionID) else { return .replay([]) }
+        let ring = replayBySession[sessionID] ?? []
+        let durable = stateStore.map { $0.latestSeq(for: sessionID) } ?? 0
+        let latest = max(latestSeq, durable, ring.map(\.id).max() ?? 0)
+        guard afterSeq < latest else { return .replay([]) }
+        if latest - afterSeq > maxReplaySeqGap {
+            return .resync(reason: "gap", latestSeq: latest)
         }
-        return byID.values.sorted { $0.id < $1.id }
+        func fits(_ frames: [Frame]) -> Bool {
+            frames.count <= frameBudget && frames.reduce(0) { $0 + $1.chunk.count } <= byteBudget
+        }
+        if !ring.isEmpty, let floor = replayFloorBySession[sessionID], floor <= afterSeq {
+            let frames = ring.filter { $0.id > afterSeq }.sorted { $0.id < $1.id }
+            return fits(frames) ? .replay(frames) : .resync(reason: "budget", latestSeq: latest)
+        }
+        guard let store = stateStore, !store.isWriteBlocked(sessionID) else {
+            return .resync(reason: "truncated", latestSeq: latest)
+        }
+        // Durable markers are written off-queue; wait for them so the read is complete (the
+        // persist queue never waits on this queue).
+        persistQueue.sync {}
+        let limit = min(max(0, frameBudget), 4_096)
+        guard let stored = try? store.sessionEvents(sessionID: sessionID, afterSeq: afterSeq, limit: limit + 1),
+              stored.count <= limit else {
+            return .resync(reason: "truncated", latestSeq: latest)
+        }
+        var frames: [Frame] = []
+        for ev in stored {
+            guard let sseEvent = ev.sseEvent, let sseJSON = ev.sseJSON else { continue }
+            let body = Data("id: \(ev.seq)\nevent: \(sseEvent)\ndata: \(sseJSON)\n\n".utf8)
+            frames.append(Frame(id: ev.seq, event: sseEvent, payload: body, chunk: Self.httpChunk(body)))
+        }
+        // Frames newer than every stored row (text the journal has not written yet, ephemeral
+        // progress) come from the ring, which must then hold everything after that boundary.
+        let boundary = max(afterSeq, stored.last?.seq ?? 0)
+        let tail = ring.filter { $0.id > boundary }.sorted { $0.id < $1.id }
+        if !tail.isEmpty {
+            guard let floor = replayFloorBySession[sessionID], floor <= boundary else {
+                return .resync(reason: "truncated", latestSeq: latest)
+            }
+            frames.append(contentsOf: tail)
+        }
+        return fits(frames) ? .replay(frames) : .resync(reason: "budget", latestSeq: latest)
+    }
+
+    /// One `resync` event (no `id:`, so the client's cursor only moves once it has the snapshot):
+    /// the client fetches a batched snapshot, including the partial text of a reply still being
+    /// written (`streamingMessageID`), then keeps applying live frames from `latestSeq` on.
+    static func resyncChunk(sessionID: UUID, latestSeq: UInt64, reason: String, status: [String: Any]) -> Data? {
+        var obj: [String: Any] = [
+            "sessionID": sessionID.uuidString,
+            "latestSeq": latestSeq,
+            "reason": reason,
+            "isStreaming": status["isStreaming"] as? Bool ?? false,
+        ]
+        if status["isStreaming"] as? Bool == true, let latestID = status["latestMessageID"] as? String {
+            obj["streamingMessageID"] = latestID
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]),
+              let json = String(data: data, encoding: .utf8) else { return nil }
+        return httpChunk(Data("event: resync\ndata: \(json)\n\n".utf8))
     }
 
     private func publishLocked(
@@ -738,12 +852,19 @@ final class RemoteSSEBroker: @unchecked Sendable {
 
         // Keep a bounded replay ring so brief Last-Event-ID reconnects recover missed deltas.
         var ring = replayBySession[sessionID] ?? []
+        if ring.isEmpty {
+            // Everything before the ring's first frame is not in memory.
+            replayFloorBySession[sessionID] = explicitID &- 1
+        }
         ring.append(frame)
         var ringBytes = ring.reduce(0) { $0 + $1.payload.count }
+        var floor = replayFloorBySession[sessionID] ?? 0
         while ring.count > maxReplayFramesPerSession || (ring.count > 1 && ringBytes > maxReplayBytesPerSession) {
             let dropped = ring.removeFirst()
             ringBytes -= dropped.payload.count
+            floor = max(floor, dropped.id)
         }
+        replayFloorBySession[sessionID] = floor
         replayBySession[sessionID] = ring
 
         guard let subs = subscribersBySession[sessionID], !subs.isEmpty else { return }

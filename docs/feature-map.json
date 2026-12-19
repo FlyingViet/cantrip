@@ -336,6 +336,7 @@
       "proof": {
         "assertions": [
           "SSE replay, bounded grapheme-safe presentation, final reconciliation, send-to-top, Latest and parked transcript tests pass",
+          "A host resync (a reconnect too far behind for a frame replay) or coming back after a minute shows the tab from one batched snapshot and merges live text held meanwhile, with nothing dropped or repeated",
           "Restored replies, timed follow-ups, context labels and streaming Markdown occupy separate rows from first layout"
         ]
       }

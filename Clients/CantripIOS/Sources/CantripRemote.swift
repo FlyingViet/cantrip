@@ -248,6 +248,11 @@ final class CantripRemoteModel: ObservableObject {
     /// `messageUpdated`) that still require authoritative HTTP reconciliation to apply stripped
     /// protocol blocks and resolved smart cards, even if a queued message immediately starts.
     var unreconciledSSEMessageIDsBySession: [String: Set<String>] = [:]
+    /// Live `textDelta`s held while a batched resync snapshot loads, applied right after it.
+    var sseResyncBuffers: [String: (startedAt: Date, deltas: [CantripSSEEvent.TextDelta])] = [:]
+    /// Back after at least this long: show the open tab from one batched snapshot instead of
+    /// waiting for the stream to replay what was missed.
+    static let foregroundResyncThreshold: TimeInterval = 60
     var backgroundedAt: Date?
     var backgroundInterfaceGeneration: Int?
     static let backgroundSocketFlushThreshold: TimeInterval = 25
@@ -787,6 +792,9 @@ final class CantripRemoteModel: ObservableObject {
             backgroundInterfaceGeneration = nil
             if backgroundDuration >= Self.backgroundSocketFlushThreshold || pathChangedWhileBackgrounded {
                 onFlushIdleConnections()
+            }
+            if backgroundDuration >= Self.foregroundResyncThreshold, let open = selectedSessionID {
+                beginSSEResync(for: open, messageID: nil)
             }
             reconnectAttempts = 0
             transientPollFailures = 0

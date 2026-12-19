@@ -2,6 +2,16 @@ import Foundation
 
 extension RemoteControlServer {
     static let webAppStreamingScript = #"""
+    // A host `resync` (too far behind for a frame replay): fetch one batched snapshot through the delta
+    // endpoint and hold live text meanwhile, then merge it by offset so nothing is dropped or repeated.
+    // The page coming back after a minute or more does the same (the visibilitychange handler).
+    const sseResyncBuffers=new Map();let webHiddenAt=0;
+    function beginWebResync(sessionID,messageID){const cached=historyCache.get(sessionID);
+      if(cached?.messages?.length){if(messageID)markUnreconciledSSE(sessionID,messageID);const msgs=cached.messages,tail=[...msgs].reverse().find(m=>m.role==="assistant")||msgs[msgs.length-1];markUnreconciledSSE(sessionID,tail?.id)}else forceFullResync.add(sessionID);
+      if(!sseResyncBuffers.has(sessionID))sseResyncBuffers.set(sessionID,{at:Date.now(),deltas:[]});refresh()}
+    function holdForWebResync(sessionID,payload){const held=sseResyncBuffers.get(sessionID);if(!held)return false;
+      if(Date.now()-held.at>15000||held.deltas.length>=4000){flushWebResync(sessionID);return false}held.deltas.push(payload);return true}
+    function flushWebResync(sessionID){const held=sseResyncBuffers.get(sessionID);if(!held)return;sseResyncBuffers.delete(sessionID);for(const p of held.deltas)applyWebSSEEvent(sessionID,"textDelta",p)}
     // The host sends Swift Character offsets, not JavaScript UTF-16 offsets.
     const webGraphemes=typeof Intl.Segmenter==="function"?new Intl.Segmenter(undefined,{granularity:"grapheme"}):null;
     function webTextLength(text){

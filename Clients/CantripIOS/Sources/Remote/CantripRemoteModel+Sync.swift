@@ -174,6 +174,7 @@ extension CantripRemoteModel {
                                     self.detailRefreshTask = nil
                                     self.detailRefreshKey = nil
                                 }
+                                self.finishSSEResync(for: chosenID)
                             }
                             do {
                                 let detail: CantripRemoteSession?

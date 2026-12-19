@@ -726,7 +726,8 @@ extension RemoteControlServer {
       if(eventName==="homeRevisions"){webHomeRevisions=payload;
         if(tasksState&&((payload.tasksRevision&&payload.tasksRevision!==tasksState.revision)||(payload.viewsRevision&&payload.viewsRevision!==tasksState.viewsRevision)||(payload.goalsRevision&&payload.goalsRevision!==tasksState.goalsRevision)||(payload.decisionsRevision&&payload.decisionsRevision!==tasksState.decisionsRevision)||(payload.leasesRevision&&payload.leasesRevision!==tasksState.leasesRevision)||(payload.liveCardsRevision&&payload.liveCardsRevision!==tasksState.liveCards?.revision))){loadTasks()}
         return}
-      if(payload.sessionID!==sessionID)return;const cached=historyCache.get(sessionID);if(!cached)return;
+      if(payload.sessionID!==sessionID)return;if(eventName==="resync")return beginWebResync(sessionID,payload.streamingMessageID);
+      if(eventName==="textDelta"&&holdForWebResync(sessionID,payload))return;const cached=historyCache.get(sessionID);if(!cached)return;
       if(eventName==="textDelta"){const msgs=[...(cached.messages||[])];let idx=msgs.findLastIndex(m=>m.id===payload.messageID);const delta=String(payload.delta||""),offset=Number(payload.offset)||0;
         const previous=msgs[idx];
         if(idx>=0){const next=mergeWebText(previous,delta,offset);if(next===null){markUnreconciledSSE(sessionID,payload.messageID);refresh();return}if(next===previous)return;msgs[idx]=next}
@@ -788,7 +789,7 @@ extension RemoteControlServer {
           $("historyError").textContent=`${listedSuccessfully?"Could not update this conversation":"Could not refresh tabs"}: ${error.message}. Retrying...`;
           // While this browser moves to a new pairing token, the Mac may still refuse it for a moment.
           if(error.status===401&&!tokenHandoff){refreshRequested=false;pair(true)}}}
-      })().finally(()=>{refreshTask=null;scheduleRefresh();scheduleUIReload()});return refreshTask}
+      })().finally(()=>{refreshTask=null;for(const id of [...sseResyncBuffers.keys()])flushWebResync(id);scheduleRefresh();scheduleUIReload()});return refreshTask}
     // Cantrip Home background runs live in hidden sessions that are never tabs, so their approvals
     // and questions are answered here, in place, against the run's own session.
     const answeredHomeInputs=new Map();
@@ -839,7 +840,7 @@ extension RemoteControlServer {
       finally{loadingHistory=false;updateHistoryControls(historyCache.get(selected));if(loaded)continueHistoryReading(current.id)}}
     $("olderMessages").onclick=()=>loadOlderMessages();
     $("olderHistoryReader").onclick=()=>loadOlderMessages();$("olderHistoryReader").onfocus=()=>loadOlderMessages(true);
-    document.addEventListener("visibilitychange",()=>{if(document.hidden){finishWebReply();if(timer)clearTimeout(timer);timer=null}else if(token)refresh()});
+    document.addEventListener("visibilitychange",()=>{if(document.hidden){webHiddenAt=Date.now();finishWebReply();if(timer)clearTimeout(timer);timer=null}else if(token){if(selected&&webHiddenAt&&Date.now()-webHiddenAt>=60000)beginWebResync(selected,null);else refresh();webHiddenAt=0}});
     function renderSessions(items){const nav=$("sessions"),previousLeft=nav.scrollLeft,previousTop=nav.scrollTop,selectionChanged=nav.dataset.selected!==(selected||"");
       if(draggedTabID||draggedSectionID||movingTab)return;sessionItems=items;
       // Keep existing controls mounted so polling does not interrupt scrolling or keyboard focus.
