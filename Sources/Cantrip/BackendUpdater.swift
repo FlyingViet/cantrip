@@ -430,8 +430,10 @@ final class BackendUpdater {
         return start > date ? start : hooks.calendar.date(byAdding: .day, value: 1, to: start) ?? date
     }
 
-    /// A run's failure that means its CLI is too old for the service.
+    /// A run's failure that means its CLI is too old for the service. A usage-limit error's
+    /// "Please upgrade your subscription" is about the plan, not the CLI.
     static func saysOutdated(_ message: String) -> Bool {
+        if UsageLimit.isLimitError(message) { return false }
         let text = message.lowercased()
         return ["no longer supported", "outdated version", "upgrade required", "update required", "requires a newer version",
                 "minimum supported version", "please update", "please upgrade", "update copilot cli"].contains { text.contains($0) }

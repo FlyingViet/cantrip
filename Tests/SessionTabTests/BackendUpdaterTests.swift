@@ -166,6 +166,10 @@ extension SessionTabTests {
         try offer(agy, "1.6.1")
         precondition(BackendUpdater.saysOutdated("Error: This version of Antigravity is no longer supported. Please update."))
         precondition(!BackendUpdater.saysOutdated("TypeError: fetch failed") && !BackendUpdater.saysOutdated("Not logged in. Run /login"))
+        precondition(BackendUpdater.saysOutdated("Please upgrade to the latest version of the CLI."))
+        precondition(!BackendUpdater.saysOutdated(
+            "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4h44m53s."),
+            "a plan upsell in a usage-limit error isn't an outdated CLI")
         updater.request(.antigravity, .outdated)
         try await settle(1)
         precondition(version(.antigravity) == "1.6.1" && status(.antigravity).outcome == "updated")
