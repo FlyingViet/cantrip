@@ -31,6 +31,9 @@ enum LauncherStepDetailPolicy {
 /// away from the bottom, and re-pins on "Jump to latest" or when scrolled back down.
 struct LauncherScrollFollowState: Equatable {
     static let threshold: CGFloat = 48
+    /// A pinned view this close to the bottom is left alone: correcting a sub-point gap with a
+    /// scroll command re-triggers lazy height estimation and can loop forever.
+    static let followSlack: CGFloat = 2
 
     private(set) var isFollowing = true
     private(set) var lastContentHeight: CGFloat? = nil
@@ -60,14 +63,14 @@ struct LauncherScrollFollowState: Equatable {
                 isFollowing = false
                 return false
             }
-            return isFollowing && distanceFromBottom > 0.5
+            return isFollowing && distanceFromBottom > Self.followSlack
         }
         if userLayoutChangePending {
             userLayoutChangePending = false
             isFollowing = distanceFromBottom <= Self.threshold
             return false
         }
-        return isFollowing && distanceFromBottom > 0.5
+        return isFollowing && distanceFromBottom > Self.followSlack
     }
 
     mutating func setUserScrolling(_ scrolling: Bool) { userIsScrolling = scrolling }
@@ -176,6 +179,10 @@ private struct LauncherFollowingScrollViewModern<Content: View>: View {
         }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
+        // While following, SwiftUI itself keeps the bottom in place as content grows. Issuing a
+        // scroll command per streamed step instead makes a LazyVStack throw away its measured
+        // heights and re-estimate them (4,800 pt -> 130,000 pt -> back), which stalls the main thread.
+        .defaultScrollAnchor(follow.isFollowing ? .bottom : nil, for: .sizeChanges)
         .onScrollPhaseChange { _, phase in
             follow.setUserScrolling(phase == .interacting || phase == .tracking || phase == .decelerating)
         }

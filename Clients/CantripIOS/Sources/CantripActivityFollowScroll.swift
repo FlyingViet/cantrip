@@ -44,6 +44,9 @@ enum CantripStepDetailPolicy {
 ///   to the bottom.
 struct CantripScrollFollowState: Equatable {
     static let threshold: CGFloat = 48
+    /// A pinned view this close to the bottom is left alone: correcting a sub-point gap with a
+    /// scroll command re-triggers lazy height estimation and can loop forever.
+    static let followSlack: CGFloat = 2
 
     private(set) var isFollowing = true
     private(set) var lastContentHeight: CGFloat? = nil
@@ -75,14 +78,14 @@ struct CantripScrollFollowState: Equatable {
                 isFollowing = false
                 return false
             }
-            return isFollowing && distanceFromBottom > 0.5
+            return isFollowing && distanceFromBottom > Self.followSlack
         }
         if userLayoutChangePending {
             userLayoutChangePending = false
             isFollowing = distanceFromBottom <= Self.threshold
             return false
         }
-        return isFollowing && distanceFromBottom > 0.5
+        return isFollowing && distanceFromBottom > Self.followSlack
     }
 
     /// The scroll view's phase: a finger, trackpad or wheel is moving it (or it's coasting after one).
@@ -225,6 +228,10 @@ struct CantripFollowingScrollView<Content: View>: View {
         }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
+        // While following, SwiftUI itself keeps the bottom in place as content grows. Issuing a
+        // scroll command per streamed step instead makes a LazyVStack throw away its measured
+        // heights and re-estimate them (4,800 pt -> 130,000 pt -> back), which stalls the main thread.
+        .defaultScrollAnchor(follow.isFollowing ? .bottom : nil, for: .sizeChanges)
         .onScrollPhaseChange { _, phase in
             follow.setUserScrolling(phase == .interacting || phase == .tracking || phase == .decelerating)
         }
@@ -240,15 +247,12 @@ struct CantripFollowingScrollView<Content: View>: View {
                 offsets.programmaticY = nil
             }
             let wasFollowing = follow.isFollowing
-            let shouldScroll = follow.geometryChanged(contentHeight: reading.contentHeight, distanceFromBottom: reading.distanceFromBottom, offsetY: reading.offsetY)
-            NSLog("TRACE_STALL [%@] h=%.1f d=%.1f y=%.1f wasF=%d nowF=%d should=%d progY=%@", accessibilityPrefix, reading.contentHeight, reading.distanceFromBottom, reading.offsetY, wasFollowing ? 1 : 0, follow.isFollowing ? 1 : 0, shouldScroll ? 1 : 0, String(describing: offsets.programmaticY))
-            if shouldScroll {
+            if follow.geometryChanged(contentHeight: reading.contentHeight, distanceFromBottom: reading.distanceFromBottom, offsetY: reading.offsetY) {
                 scrollToBottom()
             } else if (!follow.isFollowing || !wasFollowing), !follow.userIsScrolling, !position.isPositionedByUser,
                       offsets.programmaticY.map({ abs($0 - reading.offsetY) > 0.5 }) ?? true {
                 // Moved without a drag (VoiceOver, keyboard, programmatic scroll): sync `position`
                 // while unpinned (and on re-pin) so `.initialOffset` or a prior offset doesn't snap back.
-                NSLog("TRACE_STALL [%@] SYNC y=%.1f", accessibilityPrefix, reading.offsetY)
                 scrollToOffset(reading.offsetY)
             }
         }
