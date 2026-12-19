@@ -142,7 +142,14 @@ per tab, require idle work and Council mode off, and can be removed with
 **Use Mac defaults**. Each backend keeps its own override, since their model
 IDs differ. Claude Code's list comes from the CLI's `initialize` reply (no model
 call); a change restarts that tab's `claude` process, which resumes the same
-conversation. Codex's list, with each model's efforts, comes from its app
+conversation. Every Claude Code model picker lists each model as its ID and the
+CLI's own name for it, for example `opus — Opus 5.5` or
+`claude-fable-5-2 — Fable 5.2`, so a new model names itself after the next
+refresh. Aliases the CLI doesn't list are named from that list too: `fable` is
+the newest Fable in it, `sonnet[1m]` is Sonnet's name with `1M context`, and
+`opusplan` reads as Opus plans, Sonnet edits. A model with no name in the list
+shows its ID alone. What is saved, sent as `--model` and exchanged with clients
+is always the ID. Codex's list, with each model's efforts, comes from its app
 server's `model/list` (no model call); a change applies to the tab's next
 message in the same Codex thread. Working directories and conversations are
 also per-session.

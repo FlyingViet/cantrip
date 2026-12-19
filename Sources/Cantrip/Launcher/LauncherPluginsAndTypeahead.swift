@@ -478,7 +478,7 @@ extension LauncherView {
     func councilModelButtons(backend: BackendKind, models: [String]) -> some View {
         Button("Configured default") { addCouncilSeat(backend: backend, model: "") }
         ForEach(models, id: \.self) { model in
-            Button(settings.fallbackModelLabel(backend, model)) {
+            Button(settings.pickerModelLabel(backend, model)) {
                 addCouncilSeat(backend: backend, model: model)
             }
         }

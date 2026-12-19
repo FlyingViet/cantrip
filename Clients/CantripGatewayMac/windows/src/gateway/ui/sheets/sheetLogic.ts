@@ -151,6 +151,11 @@ export function modelValidationError(settings: ModelSettingsSnapshot, selection:
   return null;
 }
 
+/** A model as the picker lists it: the Mac's name for it ("opus — Opus 5.5"), or its id (CantripModelSettings.label). */
+export function modelLabel(settings: ModelSettingsSnapshot | null | undefined, id: string): string {
+  return settings?.models.find((model) => model.id === id)?.displayName?.trim() || id;
+}
+
 /** A picker's values: the supported ones plus the current choice, without "" or repeats. */
 export function pickerChoices(values: readonly string[] | undefined, selected: string): string[] {
   const seen = new Set<string>();

@@ -130,10 +130,10 @@ enum UsageFallbackRemote {
                 .init(id: tier.id, label: "\(tier.label) (\(tier.modelLabel))", efforts: catalog.info(tier.model)?.reasoningEfforts)
             }
             choice.models = tiers + catalog.models.map {
-                .init(id: $0.id, label: settings.fallbackModelLabel(kind, $0.id), efforts: $0.reasoningEfforts)
+                .init(id: $0.id, label: settings.pickerModelLabel(kind, $0.id), efforts: $0.reasoningEfforts)
             }
             let defaults = settings.tabModelDefaults(for: kind)
-            choice.defaultModel = defaults.model.isEmpty ? nil : settings.fallbackModelLabel(kind, defaults.model)
+            choice.defaultModel = defaults.model.isEmpty ? nil : settings.pickerModelLabel(kind, defaults.model)
             let effective = settings.effectiveModel(kind, chosen: "")
             choice.defaultModelID = effective.isEmpty ? nil : effective
             choice.defaultEfforts = catalog.info(defaults.model)?.reasoningEfforts

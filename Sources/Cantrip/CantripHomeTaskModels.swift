@@ -18,10 +18,14 @@ enum CantripHomeTaskModels {
         settings.tabModelBackend
     }
 
-    /// The `model` values Home's protocol lists: the tiers, then the backend's model IDs.
+    /// The `model` values Home's protocol lists: the tiers, then the backend's model IDs. Claude
+    /// Code's carry the CLI's name in brackets ("opus (Opus 5.5)"); `model` takes the ID.
     static func protocolModels(_ settings: AppSettings) -> String {
         let tiers = ModelTier.allCases.map(\.rawValue).joined(separator: ", ")
-        let ids = offered(settings)
+        let claude = backend(settings) == .claudeCode
+        let ids = offered(settings).map { id in
+            claude ? ClaudeModelNames.name(id, in: settings.claudeModelCatalog).map { "\(id) (\($0))" } ?? id : id
+        }
         return "tiers \(tiers); models " + (ids.isEmpty ? "the IDs in the model picker" : ids.joined(separator: ", "))
     }
 

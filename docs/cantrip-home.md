@@ -260,7 +260,9 @@ tap Send; Muse's reply comes back to Home as data.
 A task runs on Home's model unless it has its own `model` (and optionally
 `effort`), set by asking Home, for example to move a simple tracker to a cheaper
 model. The ID must be one the model picker offers for Home's backend (Copilot
-or Claude Code, for example `sonnet`); `""` returns the task to Home's model. A
+or Claude Code, for example `sonnet`); `""` returns the task to Home's model. On
+Claude Code, Home is given each ID with the CLI's name for it (`opus (Opus 5.5)`),
+so asking for a model by name picks the right ID. A
 model saved under the other backend falls back to Home's model, with a note.
 On Claude Code, attended Home keeps its protocol in the `claude` process's
 system prompt, as on Copilot, so each message carries only that turn's data. Home's effort and context window carry over when the task's model

@@ -277,7 +277,7 @@ struct OpenAIEndpointSettingsView: View {
                 Text("\(tier.label) — \(tier.modelLabel)").tag(tier.id)
             }
             ForEach(catalog.models) { model in
-                Text(settings.fallbackModelLabel(primary, model.id)).tag(model.id)
+                Text(settings.pickerModelLabel(primary, model.id)).tag(model.id)
             }
             if !model.wrappedValue.isEmpty, !choices.contains(where: { $0.id == model.wrappedValue }) {
                 Text("\(model.wrappedValue) (not offered now)").tag(model.wrappedValue)

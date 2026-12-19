@@ -221,6 +221,11 @@ struct SessionTabTests {
             try await testUsageReadLiftsLimits()
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "claude-model-names" {
+            try await testSessionModelSettings()   // the web page's picker
+            try await testClaudeModelNames()
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "silent-backend" {
             try await testSilentBackendRuns()
             return
@@ -620,6 +625,7 @@ struct SessionTabTests {
         try await testCopilotModels()
         try await testSessionModelSettings()
         try await testTabBackend()
+        try await testClaudeModelNames()
         try await testStartFresh()
         try await testDeleteMessage()
         try await testHeadless()

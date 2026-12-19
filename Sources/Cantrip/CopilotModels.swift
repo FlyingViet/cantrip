@@ -2,7 +2,8 @@ import Foundation
 
 struct CopilotModelInfo: Codable, Equatable, Identifiable {
     let id: String
-    /// Optional human-friendly label (used by ACP agent profiles so pickers show "OpenCode" for id "opencode").
+    /// Optional human-friendly name: an ACP agent profile's ("OpenCode" for id "opencode") or Claude
+    /// Code's own name for a model ("Opus 5.5"). Per-tab settings send Claude's as "opus — Opus 5.5".
     var displayName: String? = nil
     var contextWindow: Int?
     var maxOutputTokens: Int?
@@ -13,6 +14,8 @@ struct CopilotModelInfo: Codable, Equatable, Identifiable {
     var longContextPromptTokens: Int?
     /// Copilot's token prices for the model; nil for other backends and older catalogs.
     var price: CopilotModelPrice?
+    /// The model a Claude Code alias runs now ("claude-opus-5-5" for `opus`); nil elsewhere.
+    var resolvedModel: String? = nil
 
     var contextLabel: String? {
         contextWindow.map(Self.tokenLabel)

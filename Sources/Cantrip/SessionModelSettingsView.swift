@@ -45,10 +45,7 @@ struct SessionModelSettingsView: View {
         if let tier = ModelTier(model: id), let option = tierOptions.first(where: { $0.id == tier.rawValue }) {
             return "\(option.label) — \(option.modelLabel)" + (option.effort.isEmpty ? "" : " · \(option.effort)")
         }
-        return isAntigravity ? settings.agyModelLabel(id)
-            : isCodex ? settings.codexModelLabel(id)
-            : isACP ? settings.acpProfileLabel(id)
-            : id
+        return settings.pickerModelLabel(modelBackend, id)
     }
 
     /// Fast, Standard and Deep first, then the backend's models.

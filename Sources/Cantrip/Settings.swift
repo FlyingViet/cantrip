@@ -1460,9 +1460,11 @@ final class AppSettings: ObservableObject {
         copilotModelCatalog = (d.data(forKey: "copilotModelCatalog")
             .flatMap { try? JSONDecoder().decode([CopilotModelInfo].self, from: $0) }) ?? []
         copilotCatalogUpdatedAt = d.object(forKey: "copilotCatalogUpdatedAt") as? Date
-        claudeModelCatalog = (d.data(forKey: "claudeModelCatalog"))
+        let cachedClaudeModels = (d.data(forKey: "claudeModelCatalog"))
             .flatMap { try? JSONDecoder().decode([CopilotModelInfo].self, from: $0) } ?? []
-        claudeCatalogUpdatedAt = d.object(forKey: "claudeCatalogUpdatedAt") as? Date
+        claudeModelCatalog = cachedClaudeModels
+        // A catalog saved before the CLI's names were kept refreshes at its next use, not hours later.
+        claudeCatalogUpdatedAt = ClaudeModelNames.lacksNames(cachedClaudeModels) ? nil : d.object(forKey: "claudeCatalogUpdatedAt") as? Date
         copilotEffortChoices = d.stringArray(forKey: "copilotEffortChoices") ?? []
         copilotContextTierChoices = d.stringArray(forKey: "copilotContextTierChoices") ?? []
         councilMembers = (d.data(forKey: "councilMembers")

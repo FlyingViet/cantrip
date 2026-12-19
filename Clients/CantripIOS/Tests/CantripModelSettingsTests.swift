@@ -93,6 +93,31 @@ final class CantripModelSettingsTests: XCTestCase {
         XCTAssertEqual(body["usesDefaults"] as? Bool, true)
     }
 
+    /// Claude Code's models arrive as "ID — the CLI's name"; the picker shows that and saves the ID.
+    func testClaudeModelsShowTheMacsNameAndKeepTheirIDs() throws {
+        let value = try XCTUnwrap(CantripModelNamesFixtureScreen.tabSettings)
+        XCTAssertEqual(value.selection.model, "opus")
+        XCTAssertEqual(value.label("opus"), "opus — Opus 5.5")
+        XCTAssertEqual(value.label("claude-fable-5-2"), "claude-fable-5-2 — Fable 5.2")
+        XCTAssertEqual(value.autoLabel, "Auto (Mac default: opus — Opus 5.5)")
+        XCTAssertEqual(value.label("deep"), "Deep · opus — Opus 5.5")
+        XCTAssertEqual(value.label("model-not-listed"), "model-not-listed")
+        XCTAssertEqual(value.catalogModels.map(\.id).prefix(3), ["default", "opus", "claude-fable-5-2"])
+        XCTAssertNil(value.validationError(CantripModelSelection(model: "claude-fable-5-2", effort: "max", contextTier: "")))
+        let saved = CantripModelSettingsChange(revision: value.revision,
+                                               selection: CantripModelSelection(model: "claude-fable-5-2", effort: "", contextTier: ""))
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(saved)) as? [String: Any])
+        XCTAssertEqual(body["model"] as? String, "claude-fable-5-2", "a save sends the ID, never the label")
+
+        let field = try XCTUnwrap(CantripModelNamesFixtureScreen.settingsField)
+        XCTAssertEqual(field.value, .string("opus"))
+        let choices = field.offeredChoices
+        XCTAssertEqual(choices.first { $0.value == .string("opus") }?.label, "opus — Opus 5.5")
+        XCTAssertEqual(choices.first { $0.value == .string("fable") }?.label, "fable — Fable 5.2")
+        XCTAssertEqual(choices.first { $0.value == .string("sonnet[1m]") }?.label, "sonnet[1m] — Sonnet 5.5 · 1M context")
+        XCTAssertEqual(choices.first?.label, "Default (account setting)")
+    }
+
     func testUsageFallbackLoadsSavesAndOldHostsSayUpdate() async throws {
         let model = try await model()
         func fallback(_ backend: String, revision: String, limited: Bool = false) throws -> Data {

@@ -275,7 +275,7 @@ extension AppSettings {
         return ModelTier.allCases.map { tier in
             let resolved = resolveTier(tier, on: kind)
             return ModelTierOption(id: tier.rawValue, label: tier.label, model: resolved.model,
-                                   modelLabel: resolved.model.isEmpty ? "default model" : fallbackModelLabel(kind, resolved.model),
+                                   modelLabel: resolved.model.isEmpty ? "default model" : pickerModelLabel(kind, resolved.model),
                                    effort: resolved.effort, note: resolved.note)
         }
     }
@@ -284,12 +284,18 @@ extension AppSettings {
     /// backend's models.
     func tabModelChoices(for kind: BackendKind) -> [CopilotModelInfo] {
         let catalog = tabModelCatalog(for: kind)
-        guard Self.tierBackends.contains(kind) else { return catalog.models }
+        // Claude's models go out as "opus — Opus 5.5", which every client shows as it is; IDs don't change.
+        let models = kind != .claudeCode ? catalog.models : catalog.models.map { model -> CopilotModelInfo in
+            var named = model
+            named.displayName = claudeModelLabel(model.id)
+            return named
+        }
+        guard Self.tierBackends.contains(kind) else { return models }
         let tiers = ModelTier.allCases.map { tier -> CopilotModelInfo in
             let model = resolveTier(tier, on: kind).model
             return CopilotModelInfo(id: tier.rawValue, reasoningEfforts: catalog.info(model)?.reasoningEfforts, contextTiers: [])
         }
-        return tiers + catalog.models
+        return tiers + models
     }
 }
 

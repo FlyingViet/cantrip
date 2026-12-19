@@ -16,7 +16,7 @@ import { FormRow, FormSection, Sheet, Spinner } from "../kit";
 import { Loading, StatusLabel, Warning, findSession, sleep, useAlive } from "./common";
 import {
   DEFAULT_PRIVATE_CONFIGURATION, MAC_BACKEND, MODEL_REFRESH_POLLS, PRIVATE_LOCAL_APIS, capitalized, contextLabel, errorText, isUnsupported,
-  modelInfo, modelSettingsQuery, modelSettingsSave, modelValidationError, parseContextTokens, pickerChoices, privateModelChoices,
+  modelInfo, modelLabel, modelSettingsQuery, modelSettingsSave, modelValidationError, parseContextTokens, pickerChoices, privateModelChoices,
   privateModelsQuery, privateServerFooter, privateToolDetail, privateToolServerUsable, privateToolsUse, privateToolsWithServer,
   privateURLField, PRIVATE_TOOLS_FOOTER, selectModel, tabBackendChoices, tabBackendName, tabBackendNote,
   tabBackendValue, tokenLabel,
@@ -282,8 +282,9 @@ function ModelSettings(props: { session: RemoteSessionSummary; onClose: () => vo
           </FormRow>
           <Picker label="Model" value={draft.model} disabled={pickersDisabled}
             choices={[
-              { value: "", label: `CLI default (${current?.fileDefaultModel ?? "Auto"})` },
-              ...pickerChoices(current?.models.map((model) => model.id), draft.model).map((value) => ({ value, label: value })),
+              { value: "", label: `CLI default (${current?.fileDefaultModel ? modelLabel(current, current.fileDefaultModel) : "Auto"})` },
+              ...pickerChoices(current?.models.map((model) => model.id), draft.model)
+                .map((value) => ({ value, label: modelLabel(current, value) })),
             ]}
             onChange={(value) => { if (settings.value) selection.value = selectModel(settings.value, selection.value, value); }} />
           <Picker label="Effort" value={draft.effort} disabled={pickersDisabled}

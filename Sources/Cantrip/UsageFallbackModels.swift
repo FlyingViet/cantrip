@@ -34,7 +34,7 @@ extension AppSettings {
     /// Backends whose backups can be pinned to a model and effort: the ones with a model picker.
     static var fallbackModelBackends: Set<BackendKind> { tabModelBackends }
 
-    /// A model's name as the pickers show it.
+    /// A model's name in run notes and records ("Claude Code · opus · high").
     func fallbackModelLabel(_ kind: BackendKind, _ id: String) -> String {
         switch kind {
         case .antigravity: return agyModelLabel(id)
@@ -42,6 +42,11 @@ extension AppSettings {
         case .acp: return acpProfileLabel(id)
         default: return id
         }
+    }
+
+    /// A model as a picker lists it: Claude Code's with the CLI's name for it ("opus — Opus 5.5").
+    func pickerModelLabel(_ kind: BackendKind, _ id: String) -> String {
+        kind == .claudeCode ? claudeModelLabel(id) : fallbackModelLabel(kind, id)
     }
 
     /// The model a backend runs when `chosen` is empty: the Mac's own setting for it, or the CLI's

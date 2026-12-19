@@ -475,7 +475,7 @@ extension SessionTabTests {
           {id:"Claude Code",label:"Claude Code",available:true,note:"Signed out on the Mac"},
           {id:"Codex",label:"Codex",available:false,note:"Not installed on the Mac"},{id:"Antigravity",label:"Antigravity",available:true}]};
         const claudePreview={...tabBase,backend:"Claude Code",usesDefaults:false,selection:{model:"model-c",effort:"high",contextTier:""},
-          defaults:{model:"",effort:"",contextTier:""},models:[{id:"model-c",reasoningEfforts:["high"],contextTiers:[]}],tiers:[],fileDefaultModel:"model-c"};
+          defaults:{model:"",effort:"",contextTier:""},models:[{id:"model-c",displayName:"model-c — Model C",reasoningEfforts:["high"],contextTiers:[]}],tiers:[],fileDefaultModel:"model-c"};
         modelResponses={"/api/v1/sessions/tab-c/model-settings":tabBase,"/api/v1/sessions/tab-c/model-settings?backend=Claude%20Code":claudePreview,
           "/api/v1/sessions/tab-c/model-settings?backend=Claude%20Code&refresh=true":claudePreview};
         calls=[];editModelSettings({id:"tab-c",title:"Fixture"});
@@ -496,6 +496,13 @@ extension SessionTabTests {
           && !$("modelChoice").disabled && !$("modelSave").disabled && !$("modelBackendNote").classList.hidden
           && $("modelBackendNote").textContent==="The next message runs on Claude Code and continues this conversation with the recent history."
         """)!.toBool(), "Choosing a backend previews its models and the tab's pick there, with the loaded revision")
+        // A model the Mac names ("opus — Opus 5.5" on Claude Code) is listed by that name; its value is still the ID.
+        let webModelRows = context.evaluateScript("""
+        $("modelChoice").children.map(option=>`[${option.value}] ${option.textContent}`).join(" | ")
+        """)!.toString()!
+        precondition(webModelRows == "[] CLI default (model-c — Model C) | [model-c] model-c — Model C"
+                     && context.evaluateScript(#"$("modelChoice").value"#)!.toString() == "model-c", webModelRows)
+        print("web model picker rows: \(webModelRows)")
         context.evaluateScript("""
         $("modelRefresh").onclick();
         """)

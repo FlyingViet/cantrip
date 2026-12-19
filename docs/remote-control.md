@@ -210,6 +210,10 @@ tab actions. On the host Mac, right-click a local tab and choose **Model
 Settings**. These controls apply to **Copilot**, **Claude Code**, **Codex** or
 **Antigravity** with Council mode off; they do not reconfigure ACP servers.
 Claude Code, Codex and Antigravity tabs pick a model and effort (no context tier).
+Claude Code's models are listed as `opus — Opus 5.5`: the ID, then the name the
+CLI gives it. In the API each of `models` has an optional `displayName` holding
+that text (ACP profiles put their name there); clients show it in place of the
+`id`, and selections and saves still use the `id`.
 
 **Backend** picks what the tab runs on: the Mac's backend (the default), or
 Copilot, Claude Code, Codex or Antigravity for this tab alone. The model list

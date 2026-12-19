@@ -953,7 +953,7 @@ enum DuplexVoiceBrainPlanner {
                 appendChoice("\(alias):\(tier.rawValue)", label: "\(kind.rawValue) · \(tier.label)", detail: detail)
             }
             for model in settings.tabModelCatalog(for: kind).models where !model.id.isEmpty {
-                let display = settings.fallbackModelLabel(kind, model.id)
+                let display = settings.pickerModelLabel(kind, model.id)
                 appendChoice("\(alias):\(model.id)", label: "\(kind.rawValue) · \(display)")
             }
         }

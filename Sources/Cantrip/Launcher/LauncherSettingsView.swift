@@ -485,7 +485,7 @@ struct SettingsView: View {
                 Picker("", selection: $settings.claudeModel) {
                     Text("Default (account setting)").tag("")
                     ForEach(settings.claudeModelOptions, id: \.self) { model in
-                        Text(AppSettings.claudeModelLabel(model)).tag(model)
+                        Text(settings.claudeModelLabel(model)).tag(model)
                     }
                 }
                 .labelsHidden()
@@ -748,10 +748,10 @@ struct SettingsView: View {
             HStack(spacing: 8) {
                 Picker("Model", selection: Binding(get: { entry.model }, set: { setFallbackModel(at: index, model: $0, effort: "") })) {
                     if defaultFree {
-                        Text(defaults.model.isEmpty ? "Default model" : "Default (\(settings.fallbackModelLabel(kind, defaults.model)))").tag("")
+                        Text(defaults.model.isEmpty ? "Default model" : "Default (\(settings.pickerModelLabel(kind, defaults.model)))").tag("")
                     }
                     ForEach(tiers, id: \.id) { Text("\($0.label) — \($0.modelLabel)").tag($0.id) }
-                    ForEach(offered) { Text(settings.fallbackModelLabel(kind, $0.id)).tag($0.id) }
+                    ForEach(offered) { Text(settings.pickerModelLabel(kind, $0.id)).tag($0.id) }
                     if !entry.model.isEmpty, ModelTier(model: entry.model) == nil, !catalog.models.contains(where: { $0.id == entry.model }) {
                         Text("\(entry.model) (not offered now)").tag(entry.model)
                     }

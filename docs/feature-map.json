@@ -393,6 +393,102 @@
       }
     },
     {
+      "id": "macos-claude-model-names",
+      "platform": "macos",
+      "title": "Claude Code model names in every model picker",
+      "ownerPaths": [
+        "Sources/Cantrip/ClaudeModels.swift",
+        "Sources/Cantrip/ModelTiers.swift",
+        "Sources/Cantrip/UsageFallbackModels.swift",
+        "Sources/Cantrip/SettingsManifest.swift",
+        "Sources/Cantrip/SessionModelSettingsView.swift",
+        "Sources/Cantrip/Launcher/LauncherSettingsView.swift",
+        "Sources/Cantrip/CantripHomeTaskModels.swift",
+        "Sources/Cantrip/RemoteControl/RemoteWebApp.swift",
+        "Clients/CantripGatewayMac/windows/src/gateway/ui/sheets/sheetLogic.ts",
+        "Tests/SessionTabTests/ClaudeModelNameTests.swift"
+      ],
+      "navigation": "Settings -> Claude Code -> Model on the Mac, or Settings -> Models -> Claude Code on iPhone, the Home window, web and Windows; a tab's Model Settings with Backend = Claude Code; Model tiers and usage-limit backups.",
+      "driver": "shell-test",
+      "spec": {
+        "command": [
+          "make",
+          "test-claude-model-names"
+        ]
+      },
+      "proof": {
+        "assertions": [
+          "The catalog keeps the name the CLI gives each model, and aliases it doesn't list (fable, sonnet[1m], opusplan) are named from that catalog; a model without a name shows its ID.",
+          "Settings choices and the per-tab catalog sent to clients carry `opus — Opus 5.5` while values, IDs and the saved pick are unchanged; the web picker renders that label.",
+          "Run notes and records keep the bare ID, and Home's task protocol lists each ID with its name."
+        ]
+      }
+    },
+    {
+      "id": "ios-claude-model-names",
+      "platform": "ios",
+      "title": "Claude Code model names · Settings model choices",
+      "ownerPaths": [
+        "Clients/CantripIOS/Sources/CantripModelNamesFixture.swift",
+        "Clients/CantripIOS/Sources/Settings/SettingsManifestViews.swift"
+      ],
+      "navigation": "Settings -> Models -> Claude Code -> Model. The DEBUG preview lays the picker's choices out in place, from what a Mac sends.",
+      "driver": "sim-launch",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "Hermes",
+        "sdk": "iphonesimulator",
+        "appProduct": "Hermes.app",
+        "launchArgs": [
+          "-CantripUITestModelNames",
+          "settings"
+        ],
+        "settleSeconds": 3
+      },
+      "proof": {
+        "screenshot": true,
+        "minWidth": 600,
+        "minHeight": 900,
+        "assertions": [
+          "Each choice reads as its ID and the CLI's name (`opus — Opus 5.5`, `claude-fable-5-2 — Fable 5.2`), with the saved pick still checked."
+        ]
+      }
+    },
+    {
+      "id": "ios-claude-tab-model-names",
+      "platform": "ios",
+      "title": "Claude Code model names · a tab's model list",
+      "ownerPaths": [
+        "Clients/CantripIOS/Sources/CantripModelNamesFixture.swift",
+        "Clients/CantripIOS/Sources/CantripModelSettings.swift"
+      ],
+      "navigation": "A tab's Model Settings -> Model with Backend = Claude Code. The DEBUG preview shows that list from what a Mac sends.",
+      "driver": "sim-launch",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "Hermes",
+        "sdk": "iphonesimulator",
+        "appProduct": "Hermes.app",
+        "launchArgs": [
+          "-CantripUITestModelNames",
+          "tab"
+        ],
+        "settleSeconds": 3
+      },
+      "proof": {
+        "screenshot": true,
+        "minWidth": 600,
+        "minHeight": 900,
+        "assertions": [
+          "Tiers say which model they run by name, and each model row reads as its ID and the CLI's name with the tab's pick checked."
+        ]
+      }
+    },
+    {
       "id": "ios-mascot",
       "platform": "ios",
       "title": "Cantrip Agent iOS Mascot Reactivity & Customization",

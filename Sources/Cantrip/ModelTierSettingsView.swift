@@ -162,7 +162,7 @@ struct ModelTierSettingsView: View {
 
     /// The model's name, with Copilot's token prices.
     private func optionLabel(_ id: String) -> String {
-        let name = settings.fallbackModelLabel(backend, id)
+        let name = settings.pickerModelLabel(backend, id)
         return catalog.info(id)?.price?.label.map { "\(name) — \($0)" } ?? name
     }
 

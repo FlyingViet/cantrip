@@ -10,7 +10,7 @@ import {
   copilotAmount, decodeBase64, decryptDesktopFrame, desktopCommandJSON, encodeBase64, encryptDesktopCommand, endpointHost,
   frameAdditionalData, githubURL, graphemeCount, importDesktopKey, initialTabName, inputAdditionalData, isMaintenanceRequest,
   isUsageStale, jobStatusTitle, maintenancePollDelay, memoryCatalogPath, memoryCharacterCount, memoryDocumentPath,
-  memoryEntriesByCategory, memoryName, memoryTitle, mergeCatalog, modelInfo, modelSettingsChange, modelValidationError,
+  memoryEntriesByCategory, memoryName, memoryTitle, mergeCatalog, modelInfo, modelLabel, modelSettingsChange, modelValidationError,
   normalizeTabName, normalizedPoint, openCombined, overageAllowedText, overageText, parseContextTokens, percentageSummary,
   permissionStateLabel, pickerChoices, primaryBucket, PRIVATE_LOCAL_APIS, privateModelChoices, privateModelsQuery,
   privateServerFooter, privateToolDetail, privateToolsUse, privateToolsWithServer, privateURLField, PRIVATE_TOOLS_FOOTER, queueReadiness, queueReason, readerApply,
@@ -94,6 +94,29 @@ describe("model settings", () => {
     expect(modelInfo(withDefault, { model: "", effort: "", contextTier: "" })?.id).toBe("model-a");
     expect(modelValidationError(withDefault, { model: "", effort: "high", contextTier: "" })).toBeNull();
     expect(modelInfo(settings, { model: "", effort: "", contextTier: "" })).toBeUndefined();
+  });
+
+  it("lists a model by the Mac's name for it and keeps its id as the value", () => {
+    // The Mac sends Claude Code's models as "id — the CLI's name"; other backends send no name.
+    const claude: ModelSettingsSnapshot = {
+      ...settings, fileDefaultModel: "default",
+      models: [
+        { id: "default", displayName: "default — Opus 5.5" }, { id: "opus", displayName: "opus — Opus 5.5" },
+        { id: "claude-fable-5-2", displayName: "claude-fable-5-2 — Fable 5.2" }, { id: "unnamed-model", displayName: " " },
+      ],
+    };
+    const rows = pickerChoices(claude.models.map((model) => model.id), "opus").map((value) => ({ value, label: modelLabel(claude, value) }));
+    console.log("Windows Gateway model picker rows:", JSON.stringify(rows));
+    expect(rows).toEqual([
+      { value: "default", label: "default — Opus 5.5" }, { value: "opus", label: "opus — Opus 5.5" },
+      { value: "claude-fable-5-2", label: "claude-fable-5-2 — Fable 5.2" }, { value: "unnamed-model", label: "unnamed-model" },
+    ]);
+    expect(modelLabel(claude, claude.fileDefaultModel!)).toBe("default — Opus 5.5");
+    // No name, a model that left the catalog, or no settings yet: the id.
+    expect(modelLabel(settings, "model-a")).toBe("model-a");
+    expect(modelLabel(claude, "gone-model")).toBe("gone-model");
+    expect(modelLabel(null, "opus")).toBe("opus");
+    expect(modelValidationError(claude, { model: "opus", effort: "", contextTier: "" })).toBeNull();
   });
 
   it("builds picker choices, resets on model change and encodes the change", () => {

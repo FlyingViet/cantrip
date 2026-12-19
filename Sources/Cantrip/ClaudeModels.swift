@@ -62,15 +62,74 @@ enum ClaudeModelFetcher {
     }
 
     /// `[1m]` aliases are the 1M-token context variants; the others leave the window unknown.
+    /// Each model keeps the CLI's own name for it ("Opus 5.5") and the model an alias runs now.
     static func catalog(_ models: [[String: Any]]) -> [CopilotModelInfo] {
         var seen = Set<String>()
         return models.compactMap { model in
             guard let id = model["value"] as? String, !id.isEmpty, seen.insert(id).inserted else { return nil }
             let efforts = model["supportsEffort"] as? Bool == true
                 ? model["supportedEffortLevels"] as? [String] ?? [] : []
-            return CopilotModelInfo(id: id, contextWindow: id.hasSuffix("[1m]") ? 1_000_000 : nil,
-                                    reasoningEfforts: efforts, contextTiers: [])
+            func text(_ key: String) -> String? {
+                let value = (model[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                return value.isEmpty ? nil : value
+            }
+            return CopilotModelInfo(id: id, displayName: text("displayName"),
+                                    contextWindow: id.hasSuffix("[1m]") ? 1_000_000 : nil,
+                                    reasoningEfforts: efforts, contextTiers: [], resolvedModel: text("resolvedModel"))
         }
+    }
+}
+
+/// Claude Code's own names for its models, from the CLI's catalog, so pickers read
+/// "opus — Opus 5.5" and a new model names itself. IDs stay what is saved and sent.
+enum ClaudeModelNames {
+    /// The ID of the CLI's "whatever the account defaults to" entry.
+    static let defaultID = "default"
+    /// Aliases that plan on one alias's model and edit on another's.
+    static let planAliases = ["opusplan": (plans: "opus", edits: "sonnet")]
+
+    /// The model's name ("Opus 5.5"), or nil when the catalog can't tell.
+    static func name(_ id: String, in catalog: [CopilotModelInfo]) -> String? {
+        let listed = catalog.first { $0.id == id }
+        // "Default (recommended)" only repeats the ID: name the model it runs now instead.
+        if id == defaultID {
+            guard let resolved = listed?.resolvedModel else { return nil }
+            return catalog.first { $0.id != id && $0.resolvedModel == resolved && $0.displayName != nil }?.displayName
+        }
+        if let name = listed?.displayName { return name }
+        // `sonnet[1m]`: the model's name and its context window.
+        if let suffix = id.range(of: #"\[[0-9]+[a-z]\]$"#, options: .regularExpression) {
+            let window = id[suffix].dropFirst().dropLast().uppercased()
+            return name(String(id[..<suffix.lowerBound]), in: catalog).map { "\($0) · \(window) context" }
+        }
+        if let plan = planAliases[id] {
+            guard let plans = name(plan.plans, in: catalog), let edits = name(plan.edits, in: catalog) else { return nil }
+            return "\(plans) plans, \(edits) edits"
+        }
+        return newest(family: id, in: catalog)
+    }
+
+    /// An alias the CLI doesn't list (`fable`) runs its family's newest model: the listed name
+    /// that starts with the alias and has the highest version.
+    private static func newest(family: String, in catalog: [CopilotModelInfo]) -> String? {
+        func version(_ name: String) -> [Int] {
+            name.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+        }
+        let names = catalog.compactMap(\.displayName).filter {
+            $0.split(separator: " ").first.map { $0.lowercased() == family.lowercased() } == true
+        }
+        return names.max { version($0).lexicographicallyPrecedes(version($1)) }
+    }
+
+    /// True for a catalog cached before names were kept (or from a CLI that sends none).
+    static func lacksNames(_ catalog: [CopilotModelInfo]) -> Bool {
+        !catalog.isEmpty && catalog.allSatisfy { $0.displayName == nil }
+    }
+
+    /// A model as a picker lists it: "opus — Opus 5.5", or the ID alone when it has no known name.
+    static func label(_ id: String, in catalog: [CopilotModelInfo]) -> String {
+        if let name = name(id, in: catalog), name.caseInsensitiveCompare(id) != .orderedSame { return "\(id) — \(name)" }
+        return id.hasSuffix("[1m]") ? "\(id) · 1M context" : id
     }
 }
 
@@ -257,7 +316,8 @@ extension AppSettings {
         }
     }
 
-    static func claudeModelLabel(_ id: String) -> String {
-        id.hasSuffix("[1m]") ? "\(id) · 1M context" : id
+    /// "opus — Opus 5.5": the ID with the CLI's name for it, as every Claude model picker lists it.
+    func claudeModelLabel(_ id: String) -> String {
+        ClaudeModelNames.label(id, in: claudeModelCatalog)
     }
 }

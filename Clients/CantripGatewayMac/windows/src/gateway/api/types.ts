@@ -1629,6 +1629,8 @@ export interface ModelSelection {
 /** `CopilotModelInfo`. */
 export interface ModelOption {
   id: string;
+  /** What to show for it: an ACP profile's name, or Claude Code's "opus — Opus 5.5". Missing = show the id. */
+  displayName?: string;
   contextWindow?: Int;
   maxOutputTokens?: Int;
   /** Omitted = unknown; [] = effort unsupported. */

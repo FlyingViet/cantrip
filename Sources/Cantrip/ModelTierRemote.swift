@@ -69,7 +69,7 @@ enum ModelTierRemote {
             let cells = ModelTier.allCases.map { tier -> ModelTierSnapshot.Cell in
                 let resolved = settings.resolveTier(tier, on: kind)
                 let choices = settings.tierChoices(tier, on: kind).map {
-                    ModelTierSnapshot.Choice(model: $0.model, effort: $0.effort, label: settings.fallbackModelLabel(kind, $0.model),
+                    ModelTierSnapshot.Choice(model: $0.model, effort: $0.effort, label: settings.pickerModelLabel(kind, $0.model),
                                              offered: ids.isEmpty || ids.contains($0.model), price: catalog.info($0.model)?.price?.label)
                 }
                 return .init(tier: tier.rawValue, label: tier.label, choices: choices,
@@ -77,7 +77,7 @@ enum ModelTierRemote {
                              model: resolved.model, effort: resolved.effort, note: resolved.note)
             }
             let models = catalog.models.map {
-                ModelTierSnapshot.Model(id: $0.id, label: settings.fallbackModelLabel(kind, $0.id),
+                ModelTierSnapshot.Model(id: $0.id, label: settings.pickerModelLabel(kind, $0.id),
                                         efforts: $0.reasoningEfforts, price: $0.price?.label)
             }
             return .init(id: kind.rawValue, label: kind.rawValue, cells: cells, models: models)

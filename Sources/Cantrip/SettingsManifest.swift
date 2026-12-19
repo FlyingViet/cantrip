@@ -390,7 +390,7 @@ enum SettingsManifest {
                             help: "Run what the agent policy doesn't block or ask about, without asking, on every backend. Every tool call is still checked against the policy.")
         var claudeModel = field("claudeModel", .choice, "Model")
         claudeModel.choices = [.init(value: .string(""), label: "Default (account setting)")]
-            + s.claudeModelOptions.map { .init(value: .string($0), label: AppSettings.claudeModelLabel($0)) }
+            + s.claudeModelOptions.map { .init(value: .string($0), label: s.claudeModelLabel($0)) }
         var claudeEffort = field("claudeEffort", .choice, "Effort")
         claudeEffort.choices = [.init(value: .string(""), label: s.claudeSelectedEfforts == [] ? "Default (effort not supported)" : "Default")]
             + s.claudeEffortChoices.map {
@@ -733,7 +733,7 @@ enum SettingsManifest {
                                 fields: [field("smartTierRoutingEnabled", .toggle, "Enable smart tier routing",
                                                help: "Off by default. Local execution telemetry can block a Fast downgrade.")]),
                 SettingsSection(id: "claude", title: "Claude Code", link: true,
-                                summary: Self.summary([s.claudeModel, s.claudeEffort]), fields: [claudeModel, claudeEffort, claudePermissions, refreshClaude]),
+                                summary: Self.summary([s.claudeModel.isEmpty ? "" : s.claudeModelLabel(s.claudeModel), s.claudeEffort]), fields: [claudeModel, claudeEffort, claudePermissions, refreshClaude]),
                 SettingsSection(id: "copilot", title: "Copilot", link: true,
                                 summary: Self.summary([s.copilotModel, s.copilotEffort]),
                                 fields: [copilotModel, copilotEffort, copilotContext, copilotTools, subagents, mcpApps, refreshCopilot]),
@@ -888,7 +888,7 @@ enum SettingsManifest {
         model.choices = [.init(value: .string(""), label: "Same as tabs")]
             + tiers.map { .init(value: .string(OpenAIEndpointModel.name(primary, model: $0.id)), label: "\($0.label) — \($0.modelLabel)") }
             + catalog.models.map { .init(value: .string(OpenAIEndpointModel.name(primary, model: $0.id)),
-                                         label: s.fallbackModelLabel(primary, $0.id)) }
+                                         label: s.pickerModelLabel(primary, $0.id)) }
         if !s.openAIEndpointModel.isEmpty, !model.choices.contains(where: { $0.value == .string(s.openAIEndpointModel) }) {
             model.choices.append(.init(value: .string(s.openAIEndpointModel), label: "\(s.openAIEndpointModel) (not offered now)"))
         }
