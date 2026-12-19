@@ -137,6 +137,7 @@ struct HarnessTelemetryView: View {
                 title: "Fallback & Consults",
                 value: formatPercent(summary.fallbackRate) ?? "Not enough data",
                 detail: "\(summary.fallbackTurnCount) fallbacks · \(summary.specialistConsultCount) consults"
+                    + (summary.fallbackReasonSummary.map { "\n\($0)" } ?? "")
                     + (summary.avgSpecialistConsultMS.map { " (avg \(formatMS($0) ?? "—"))" } ?? "")
             )
         }

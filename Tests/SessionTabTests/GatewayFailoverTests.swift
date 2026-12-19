@@ -20,6 +20,8 @@ extension SessionTabTests {
     @MainActor
     static func testGatewayFailover() async throws {
         try testFailClosedClassifier()
+        let started = Date()
+        var tabKeys = Set<String>()
         let settings = AppSettings.shared
         let saved = (settings.backend, settings.limitFallbackEntries, settings.limitFallbackModels,
                      settings.memoryEnabled, settings.fileRAGEnabled, ChatSession.autoResumeDelay,
@@ -61,6 +63,7 @@ extension SessionTabTests {
             try await waitForJournalTest {
                 !tab.isStreaming && !tab.autoResumePending && (claude.requests.count == 1 || tab.canResume)
             }
+            tabKeys.insert(HarnessTelemetryStore.shared.anonymizedID(tab.id.uuidString, prefix: "tab"))
             print("\(name): copilot=\(copilot.requests.count) claude=\(claude.requests.count) "
                   + "errors=\(tab.messages.filter { $0.role == .error }.map { $0.text.prefix(90) })")
             return (tab, copilot, claude, codex)
@@ -121,6 +124,33 @@ extension SessionTabTests {
                      "'Context limit reached' neither fails over nor marks a quota or outage")
         context.tab.cancel()
         print("Gateway failover: unknown errors, empty results and stalls fail over; partial progress continues; context limit stays")
+
+        // Every attempt is recorded: the backup's turn counts the fallback and carries the failed
+        // attempt's backend, model, reason and duration; the summary counts and explains them.
+        let telemetry = HarnessTelemetryStore.shared
+        let backups = telemetry.loadRecords(since: started.addingTimeInterval(-1))
+            .filter { $0.kind == .turn && ($0.fallbackCount ?? 0) > 0 && $0.tabKey.map(tabKeys.contains) == true }
+        let attempts = backups.flatMap { $0.fallbackAttempts ?? [] }
+        print("Backup turns: \(backups.map { "\($0.backend ?? "?")/fallbacks=\($0.fallbackCount ?? 0)" })")
+        print("Attempts: \(attempts.map { "\($0.backend)·\($0.model ?? "default")·\($0.reason)·\($0.durationMS)ms" })")
+        precondition(backups.count >= 4 && backups.allSatisfy { $0.backend == "claude" && $0.fallbackCount == 1 },
+                     "each turn that moved to Claude Code counts one fallback")
+        precondition(Set(attempts.map(\.reason)).isSuperset(of: ["unrecognised", "empty", "stall"])
+                     && attempts.allSatisfy { $0.backend == "copilot" && $0.durationMS >= 0 },
+                     "each failed attempt has its backend, reason category and duration")
+        precondition(attempts.contains { $0.reason == "stall" && $0.durationMS >= 300 }, "the stall ran for its 0.3 s window")
+        let summary = telemetry.summary(days: 1)
+        let text = CantripCLI.formatTelemetrySummary(summary)
+        print(text.split(separator: "\n").prefix(6).joined(separator: "\n"))
+        try await Task.sleep(nanoseconds: 300_000_000) // Log writes on its own queue.
+        let log = (try? String(contentsOf: Log.fileURL, encoding: .utf8)) ?? ""
+        let attemptLines = log.split(separator: "\n").filter { $0.contains("failover-attempt:") }
+        print(attemptLines.suffix(10).joined(separator: "\n"))
+        precondition(attemptLines.contains { $0.contains("Copilot failed (unrecognised) after") }
+                     && attemptLines.contains { $0.contains("Claude Code") && $0.contains("succeeded in") && $0.contains("after 1 failed attempt") },
+                     "each attempt is logged with backend, reason and duration: \(attemptLines.suffix(4))")
+        precondition(summary.fallbackTurnCount >= 4 && summary.fallbackReasonSummary?.contains("unrecognised error") == true
+                     && text.contains("Fallbacks: \(summary.fallbackTurnCount) ("), "the summary counts fallbacks and says why")
         try await testPreSendSkip()
     }
 

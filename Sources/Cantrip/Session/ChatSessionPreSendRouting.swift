@@ -3,6 +3,22 @@ import Foundation
 /// Which backend a run starts on before anything is sent: a blocked backend (signed out, at its
 /// limit, in outage, or used up by a usage read) or one whose context window is smaller than the
 /// conversation is passed over while a fallback can run. Docs: BACKEND-ONBOARDING.md.
+extension ChatSession.FailoverAttempt {
+    /// A fixed category for telemetry: never the error's own text.
+    static func category(_ kind: BackendFailureKind, errorText: String) -> String {
+        let lowered = errorText.lowercased()
+        if lowered.contains("finished without an answer") { return "empty" }
+        if lowered.hasPrefix("no response for") { return "stall" }
+        switch kind {
+        case .usageLimit: return "usageLimit"
+        case .modelUnavailable: return "modelUnavailable"
+        case .providerOutage:
+            return BackendFailoverClassifier.isUnrecognised(errorText) ? "unrecognised" : "outage"
+        case .nonFailover: return "nonFailover"
+        }
+    }
+}
+
 @MainActor
 extension ChatSession {
     /// The conversation's size in tokens: the root agent's context at the latest turn that

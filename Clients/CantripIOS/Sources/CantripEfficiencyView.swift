@@ -83,6 +83,8 @@ struct CantripTelemetrySummary: Decodable, Equatable {
     let p95WallClockMS: Int?
     let fallbackTurnCount: Int
     let fallbackRate: Double?
+    /// Why fallbacks happened ("3 failed attempts: outage 2 · …"); nil from older hosts.
+    let fallbackReasonSummary: String?
     let hookEvaluations: Int
     let hookPasses: Int
     let hookCatches: Int
@@ -428,6 +430,7 @@ struct CantripEfficiencyView: View {
                 title: "Fallbacks & Consults",
                 value: summary.fallbackRate.map(CantripEfficiencyFormat.pct) ?? "Not enough data",
                 detail: "\(summary.fallbackTurnCount) fallbacks · \(summary.specialistConsultCount) consults"
+                    + (summary.fallbackReasonSummary.map { "\n\($0)" } ?? "")
                     + (summary.avgSpecialistConsultMS.map { " (avg \(CantripEfficiencyFormat.ms($0)))" } ?? "")
             )
         }

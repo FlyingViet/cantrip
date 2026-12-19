@@ -1027,6 +1027,11 @@ extension ChatSession {
             let activeTier = runningTier(on: backendKind)?.rawValue ?? "exact"
             let routingKind = currentRunSmartRouting?.turnKind.rawValue ?? "manual"
             let smartRouted = currentRunSmartRouting?.smartRouted ?? false
+            if !currentRunAttempts.isEmpty || currentRunStartedOnBackup {
+                let took = currentAttemptStartedAt.map { String(format: "%.1f", now.timeIntervalSince($0)) } ?? "?"
+                Log.write("failover-attempt: \(backendKind.rawValue)\(modelName.isEmpty ? "" : " · \(modelName)") \(status) in \(took)s"
+                          + " after \(currentRunAttempts.count) failed attempt(s)")
+            }
             HarnessTelemetryStore.shared.recordTurn(
                 tabID: id,
                 tabKind: tabKind,
@@ -1044,6 +1049,10 @@ extension ChatSession {
                 // Only failed attempts are recorded, and a failover finishes the turn and resumes on the
                 // backup as a new turn, so a switch is counted on the turn that ran on the backup.
                 fallbackCount: max(0, currentRunAttempts.count - 1) + (currentRunStartedOnBackup ? 1 : 0),
+                fallbackAttempts: currentRunAttempts.map {
+                    HarnessFallbackAttempt(backend: $0.backend.rawValue, model: $0.model.isEmpty ? nil : $0.model,
+                                           reason: $0.category, durationMS: Int($0.duration * 1000))
+                },
                 sandboxMode: effectiveSandboxMode,
                 sandboxViolationCount: sandboxViolations.count,
                 succeeded: status == "succeeded", runID: runID, profile: snapshot?.0,

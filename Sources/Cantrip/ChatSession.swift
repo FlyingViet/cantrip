@@ -235,7 +235,12 @@ final class ChatSession: ObservableObject {
         let model: String
         let label: String
         let reason: String
+        /// Why it failed, as a fixed category (`FailoverAttempt.category`), and how long it ran.
+        var category = "outage"
+        var duration: TimeInterval = 0
     }
+    /// When the current attempt was sent to its backend (each failover starts a new one).
+    var currentAttemptStartedAt: Date?
     /// Every backend/model attempted for the active run, in order, so a run never loops and can
     /// report every attempt if all configured fallbacks fail.
     var currentRunAttempts: [FailoverAttempt] = []
@@ -1684,6 +1689,7 @@ final class ChatSession: ObservableObject {
         runningBackendKind = backendKind
         currentRunFallback = target
         currentRunStartedOnBackup = target != nil
+        currentAttemptStartedAt = Date()
         let isFirstOfConversation = messages.isEmpty && automatedRun == nil
         let previousTurns = automatedRun == nil
             ? completedConversationTurns(includeLocalOnly: isLocalPrivate || backendKind == .localModel)
@@ -2111,6 +2117,7 @@ final class ChatSession: ObservableObject {
         runningBackendKind = backendKind
         currentRunFallback = targetFallback
         currentRunStartedOnBackup = targetFallback != nil
+        currentAttemptStartedAt = Date()
         activeConsolidationSourceMessageID = request.sourceMessageID
         activeConsolidationRequiresLocalOnly = request.requiresLocalOnly
 

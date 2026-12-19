@@ -61,6 +61,9 @@ struct HarnessTelemetryRecord: Codable, Equatable, Sendable {
     var sandboxMode: String?
     var sandboxViolationCount: Int?
     var succeeded: Bool?
+    /// The failed attempts before this turn's backend: backend, model, a fixed reason category
+    /// and how long each ran. Never the error's text.
+    var fallbackAttempts: [HarnessFallbackAttempt]?
 
     // Handoff & Done-When metrics
     var handoffKey: String?
@@ -213,6 +216,35 @@ struct HarnessTelemetrySummary: Codable, Equatable, Sendable {
     var profiledTurnCount: Int?
     var recentTurns: [HarnessTelemetryRecord]?
     var promptComparisons: [PromptComparison]?
+    /// Why fallbacks happened, e.g. "3 failed attempts: outage 2 · usage limit 1 · median 4.2s".
+    var fallbackReasonSummary: String?
+}
+
+/// One failed attempt before a turn moved to its backup.
+struct HarnessFallbackAttempt: Codable, Equatable, Sendable {
+    let backend: String
+    let model: String?
+    /// `usageLimit`, `modelUnavailable`, `outage`, `unrecognised`, `empty`, `stall` or `other`.
+    let reason: String
+    let durationMS: Int
+
+    static let reasons: [String: String] = [
+        "usageLimit": "usage limit", "modelUnavailable": "model unavailable", "outage": "outage",
+        "unrecognised": "unrecognised error", "empty": "empty reply", "stall": "stalled",
+    ]
+
+    /// "3 failed attempts: outage 2 · usage limit 1 · median 4.2s"; nil without attempts.
+    static func summary(_ attempts: [HarnessFallbackAttempt]) -> String? {
+        guard !attempts.isEmpty else { return nil }
+        let counts = Dictionary(grouping: attempts, by: \.reason).mapValues(\.count)
+            .sorted { ($1.value, $0.key) < ($0.value, $1.key) }
+            .map { "\(reasons[$0.key] ?? $0.key) \($0.value)" }
+        let durations = attempts.map(\.durationMS).sorted()
+        let median = durations[durations.count / 2]
+        let took = median < 1_000 ? "\(median)ms" : String(format: "%.1fs", Double(median) / 1_000)
+        return "\(attempts.count) failed attempt\(attempts.count == 1 ? "" : "s"): "
+            + counts.joined(separator: " · ") + " · median \(took)"
+    }
 }
 
 // MARK: - Store
@@ -380,6 +412,7 @@ final class HarnessTelemetryStore: @unchecked Sendable {
         wallClockMS: Int,
         toolCallCount: Int?,
         fallbackCount: Int,
+        fallbackAttempts: [HarnessFallbackAttempt] = [],
         sandboxMode: WorkspaceSandboxMode,
         sandboxViolationCount: Int,
         succeeded: Bool,
@@ -415,7 +448,15 @@ final class HarnessTelemetryStore: @unchecked Sendable {
             runKey: runID.map { anonymizedID($0.uuidString, prefix: "run") },
             profile: profile, backendCompleted: backendCompleted, acceptance: acceptance, deferred: deferred
         )
-        append(rec)
+        var sanitized = rec
+        if !fallbackAttempts.isEmpty {
+            sanitized.fallbackAttempts = fallbackAttempts.prefix(8).map {
+                HarnessFallbackAttempt(backend: sanitizeBackend($0.backend), model: $0.model.map { sanitizeModel($0) },
+                                       reason: HarnessFallbackAttempt.reasons[$0.reason] == nil ? "other" : $0.reason,
+                                       durationMS: max(0, $0.durationMS))
+            }
+        }
+        append(sanitized)
     }
 
     func recordHandoff(
@@ -864,7 +905,8 @@ final class HarnessTelemetryStore: @unchecked Sendable {
             backendReportedCount: turns.filter { $0.backendCompleted != nil }.count,
             profiledTurnCount: turns.filter { $0.profile != nil }.count,
             recentTurns: Array((turns + consults.filter { $0.profile != nil }).sorted { $0.timestamp > $1.timestamp }.prefix(20)),
-            promptComparisons: PromptComparison.aggregate(turns)
+            promptComparisons: PromptComparison.aggregate(turns),
+            fallbackReasonSummary: HarnessFallbackAttempt.summary(turns.flatMap { $0.fallbackAttempts ?? [] })
         )
         lock.withLock {
             cachedSummary = (clampedDays, groupBy, now, result)

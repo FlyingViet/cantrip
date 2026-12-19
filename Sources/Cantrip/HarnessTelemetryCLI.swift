@@ -291,7 +291,7 @@ extension CantripCLI {
             "  Turns: \(s.turnCount) (run success: \(fmtPct(s.turnPassRate)), smart-routed: \(s.smartRoutedTurnCount)) · Handoffs: \(s.handoffCount) · Sandboxed turns: \(s.sandboxedTurnCount) (violations: \(s.sandboxViolationTotal))",
             "  Tokens: in=\(fmtTok(s.totalInputTokens)) cached=\(fmtTok(s.totalCachedTokens)) out=\(fmtTok(s.totalOutputTokens)) · Cache hit: \(fmtPct(s.cacheHitRate)) · Cost: \(fmtUSDOpt(s.totalCostUSD)) (per successful run: \(fmtUSDOpt(s.costPerSolvedTurnUSD)))",
             "  Wall time: median=\(fmtMSOpt(s.medianWallClockMS)) p95=\(fmtMSOpt(s.p95WallClockMS)) · Avg turns/handoff: \(s.avgTurnsToDone.map { String(format: "%.1f", $0) } ?? "n/a")",
-            "  Fallbacks: \(s.fallbackTurnCount) (\(fmtPct(s.fallbackRate))) · Done-When 1st-pass: \(s.doneWhenFirstPassCount)/\(s.doneWhenCheckedCount) (\(fmtPct(s.doneWhenFirstPassRate)))",
+            "  Fallbacks: \(s.fallbackTurnCount) (\(fmtPct(s.fallbackRate)))\(s.fallbackReasonSummary.map { " [\($0)]" } ?? "") · Done-When 1st-pass: \(s.doneWhenFirstPassCount)/\(s.doneWhenCheckedCount) (\(fmtPct(s.doneWhenFirstPassRate)))",
             "  Hooks: \(s.hookEvaluations) evals, \(s.hookCatches) catches (\(fmtPct(s.hookCatchRate))) · Specialist consults: \(s.specialistConsultCount) (avg \(fmtMSOpt(s.avgSpecialistConsultMS)))",
             "  Gates: \(s.gateRuns) ran (\(s.gatePasses) pass / \(s.gateFails) fail) · \(s.gateCacheHits) cache hits (\(fmtPct(s.gateCacheHitRate))) · \(s.gateSkips) skipped · avg inner=\(fmtMSOpt(s.avgInnerGateMS)) ship=\(fmtMSOpt(s.avgShipGateMS))"
         ]

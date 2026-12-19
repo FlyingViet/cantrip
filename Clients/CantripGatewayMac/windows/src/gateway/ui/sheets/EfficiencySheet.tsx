@@ -180,6 +180,7 @@ export function EfficiencySheet(props: { onClose: () => void }): JSX.Element {
               <span class="sh-value" style="font-variant-numeric:tabular-nums">
                 {formatEfficiencyPercent(summary.fallbackRate) ?? "Not enough data"}
                 {` · ${summary.fallbackTurnCount} fallbacks · ${summary.specialistConsultCount} consults`}
+                {summary.fallbackReasonSummary ? <><br />{summary.fallbackReasonSummary}</> : null}
               </span>
             </FormRow>
           </FormSection>

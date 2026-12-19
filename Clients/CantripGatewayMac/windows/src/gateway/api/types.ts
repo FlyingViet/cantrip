@@ -3069,6 +3069,8 @@ export interface HarnessTelemetrySummary {
   p95WallClockMS?: number | null;
   fallbackTurnCount: number;
   fallbackRate?: number | null;
+  /** Why fallbacks happened ("3 failed attempts: outage 2 · …"); absent from older hosts. */
+  fallbackReasonSummary?: string | null;
   hookEvaluations: number;
   hookPasses: number;
   hookCatches: number;

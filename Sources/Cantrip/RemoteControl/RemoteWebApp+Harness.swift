@@ -126,7 +126,7 @@ extension RemoteControlServer {
           ["Turns / Handoff",s.avgTurnsToDone!=null?s.avgTurnsToDone.toFixed(1):"Not enough data",s.handoffCount?`${s.handoffCount} handoffs`:"No handoffs in period"],
           ["Done-When 1st-Pass",fmtEffPct(s.doneWhenFirstPassRate)||"Not enough data",s.doneWhenCheckedCount?`${s.doneWhenFirstPassCount}/${s.doneWhenCheckedCount} first try`:"No checked handoffs yet"],
           ["Hook Catch Rate",fmtEffPct(s.hookCatchRate)||"Not enough data",s.hookEvaluations?`${s.hookCatches}/${s.hookEvaluations} catches`:"No hook evaluations"],
-          ["Fallbacks & Consults",fmtEffPct(s.fallbackRate)||"Not enough data",`${s.fallbackTurnCount} fallbacks · ${s.specialistConsultCount} consults`]
+          ["Fallbacks & Consults",fmtEffPct(s.fallbackRate)||"Not enough data",`${s.fallbackTurnCount} fallbacks · ${s.specialistConsultCount} consults${s.fallbackReasonSummary?` · ${s.fallbackReasonSummary}`:''}`]
         ];
         for(const[l,v,sub]of tiles){const d=document.createElement("div");d.className="eff-kpi";d.innerHTML=`<span class="eff-kpi-label"></span><span class="eff-kpi-val"></span><span class="eff-kpi-sub"></span>`;d.children[0].textContent=l;d.children[1].textContent=v;d.children[2].textContent=sub;kpis.append(d)}
         const rows=effState.by==="model"?s.byModel:effState.by==="tier"?(s.byTier||[]):effState.by==="tab"?s.byTab:s.byHook;

@@ -388,7 +388,11 @@ extension ChatSession {
         let isUsageLimit: Bool
         if case .usageLimit = failureKind { isUsageLimit = true } else { isUsageLimit = false }
         let shortError = BackendFailoverClassifier.shortReason(errorText)
-        currentRunAttempts.append(FailoverAttempt(backend: failedKind, model: model, label: attemptedLabel, reason: shortError))
+        let duration = currentAttemptStartedAt.map { Date().timeIntervalSince($0) } ?? 0
+        let category = FailoverAttempt.category(failureKind, errorText: errorText)
+        currentRunAttempts.append(FailoverAttempt(backend: failedKind, model: model, label: attemptedLabel, reason: shortError,
+                                                  category: category, duration: duration))
+        Log.write("failover-attempt: \(attemptedLabel) failed (\(category)) after \(String(format: "%.1f", duration))s: \(shortError.prefix(120))")
         guard currentRunPrompt != nil, currentRunMode == .single, !councilMode, journalError == nil else {
             return .none
         }
