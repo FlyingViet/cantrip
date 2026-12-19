@@ -476,6 +476,7 @@ struct CodingReplayCLIExecutor: CodingReplayExecutor {
             "--output-format", "stream-json",
             "--verbose",
             "--max-turns", String(evalCase.effectiveMaxTurns),
+            "--settings", CommitAttribution.claudeSettingsJSON(),
         ]
         // Respect configured permission mode; never force bypassPermissions outside configured settings.
         let permMode = config.claudePermissionMode.trimmingCharacters(in: .whitespacesAndNewlines)

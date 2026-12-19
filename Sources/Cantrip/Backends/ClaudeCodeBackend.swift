@@ -213,6 +213,7 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
                 String(strictMCPConfig), excludedMcpServers.sorted().joined(separator: ","),
                 skipFolderRules ? "" : (rules.guidance(for: workdir) ?? ""),
                 skipFolderRules ? "" : (rules.claudeSettings(for: workdir) ?? ""),
+                CommitAttribution.claudeSettingsJSON(),
                 skipFolderRules ? "" : (EnvironmentProfiles.resolved(for: workdir)?.fingerprint ?? "")]
             .map { "\($0.utf8.count):\($0)" }.joined()
     }
@@ -944,6 +945,9 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
         if !disallowedTools.isEmpty {
             args += ["--disallowedTools", disallowedTools.joined(separator: ",")]
         }
+        // Commits and PRs carry no Claude attribution (its trailer has an email address the
+        // privacy scan rejects); a folder's `claudeMdExcludes` join the same settings.
+        var extraSettings: [String: Any] = [:]
         if let systemPromptOverride, !systemPromptOverride.isEmpty {
             args += ["--system-prompt", systemPromptOverride]
         } else {
@@ -966,10 +970,12 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
                     guidance += "\n\n" + rules
                     currentOnEvent?(.context(BackendContextUsage(projectRuleCharacters: rules.count)))
                 }
-                if let settings = folderRules.claudeSettings(for: workdir) { args += ["--settings", settings] }
+                let excludes = folderRules.claudeExcludes(for: workdir)
+                if !excludes.isEmpty { extraSettings["claudeMdExcludes"] = excludes }
             }
             args += ["--append-system-prompt", guidance]
         }
+        args += ["--settings", CommitAttribution.claudeSettingsJSON(adding: extraSettings)]
         // MCP servers from enabled+approved plugins (see Plugins.swift), and Cantrip's shared list
         // (before it exists, the Copilot CLI's own local servers), so every backend reaches the same tools.
         let shared = MCPRegistry.load().flatMap { $0.importedAt == nil ? nil : $0 }.map {
