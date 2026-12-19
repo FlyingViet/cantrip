@@ -12,7 +12,7 @@
       "spec": "ChildTabMergeRollout",
       "statesGenerated": 79668,
       "distinctStates": 10735,
-      "searchDepth": 19,
+      "searchDepth": 17,
       "invariantViolations": 0,
       "chart": "Specs/tla/charts/ChildTabMergeRollout.mmd"
     }

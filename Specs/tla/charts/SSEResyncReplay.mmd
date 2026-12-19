@@ -1,0 +1,77 @@
+%% Cantrip SSE Catch-Up & Snapshot Resync Protocol (TLC-Verified)
+%% TLC verified: 426 distinct states, 1117 states generated, depth 13, 0 invariant violations
+%% Projected onto (clientMode, lastCatchUpKind, durableAvailable)
+stateDiagram-v2
+    [*] --> live_none_FALSE
+    state "clientMode=disconnected | lastCatchUpKind=empty | durableAvailable=FALSE" as disconnected_empty_FALSE
+    state "clientMode=disconnected | lastCatchUpKind=empty | durableAvailable=TRUE" as disconnected_empty_TRUE
+    state "clientMode=disconnected | lastCatchUpKind=none | durableAvailable=FALSE" as disconnected_none_FALSE
+    state "clientMode=disconnected | lastCatchUpKind=none | durableAvailable=TRUE" as disconnected_none_TRUE
+    state "clientMode=disconnected | lastCatchUpKind=replay | durableAvailable=FALSE" as disconnected_replay_FALSE
+    state "clientMode=disconnected | lastCatchUpKind=replay | durableAvailable=TRUE" as disconnected_replay_TRUE
+    state "clientMode=disconnected | lastCatchUpKind=resync | durableAvailable=FALSE" as disconnected_resync_FALSE
+    state "clientMode=disconnected | lastCatchUpKind=resync | durableAvailable=TRUE" as disconnected_resync_TRUE
+    state "clientMode=live | lastCatchUpKind=empty | durableAvailable=FALSE" as live_empty_FALSE
+    state "clientMode=live | lastCatchUpKind=empty | durableAvailable=TRUE" as live_empty_TRUE
+    state "clientMode=live | lastCatchUpKind=none | durableAvailable=FALSE" as live_none_FALSE
+    state "clientMode=live | lastCatchUpKind=none | durableAvailable=TRUE" as live_none_TRUE
+    state "clientMode=live | lastCatchUpKind=replay | durableAvailable=FALSE" as live_replay_FALSE
+    state "clientMode=live | lastCatchUpKind=replay | durableAvailable=TRUE" as live_replay_TRUE
+    state "clientMode=live | lastCatchUpKind=resync | durableAvailable=FALSE" as live_resync_FALSE
+    state "clientMode=live | lastCatchUpKind=resync | durableAvailable=TRUE" as live_resync_TRUE
+    state "clientMode=resyncing | lastCatchUpKind=resync | durableAvailable=FALSE" as resyncing_resync_FALSE
+    state "clientMode=resyncing | lastCatchUpKind=resync | durableAvailable=TRUE" as resyncing_resync_TRUE
+    disconnected_empty_FALSE --> disconnected_empty_TRUE: ToggleDurableStore
+    disconnected_empty_FALSE --> live_empty_FALSE: ClientReconnect
+    disconnected_empty_FALSE --> live_replay_FALSE: ClientReconnect
+    disconnected_empty_FALSE --> resyncing_resync_FALSE: ClientReconnect
+    disconnected_empty_TRUE --> disconnected_empty_FALSE: ToggleDurableStore
+    disconnected_empty_TRUE --> live_empty_TRUE: ClientReconnect
+    disconnected_empty_TRUE --> live_replay_TRUE: ClientReconnect
+    disconnected_empty_TRUE --> resyncing_resync_TRUE: ClientReconnect
+    disconnected_none_FALSE --> disconnected_none_TRUE: ToggleDurableStore
+    disconnected_none_FALSE --> live_empty_FALSE: ClientReconnect
+    disconnected_none_FALSE --> live_replay_FALSE: ClientReconnect
+    disconnected_none_FALSE --> resyncing_resync_FALSE: ClientReconnect
+    disconnected_none_TRUE --> disconnected_none_FALSE: ToggleDurableStore
+    disconnected_none_TRUE --> live_empty_TRUE: ClientReconnect
+    disconnected_none_TRUE --> live_replay_TRUE: ClientReconnect
+    disconnected_none_TRUE --> resyncing_resync_TRUE: ClientReconnect
+    disconnected_replay_FALSE --> disconnected_replay_TRUE: ToggleDurableStore
+    disconnected_replay_FALSE --> live_empty_FALSE: ClientReconnect
+    disconnected_replay_FALSE --> live_replay_FALSE: ClientReconnect
+    disconnected_replay_FALSE --> resyncing_resync_FALSE: ClientReconnect
+    disconnected_replay_TRUE --> disconnected_replay_FALSE: ToggleDurableStore
+    disconnected_replay_TRUE --> live_empty_TRUE: ClientReconnect
+    disconnected_replay_TRUE --> live_replay_TRUE: ClientReconnect
+    disconnected_replay_TRUE --> resyncing_resync_TRUE: ClientReconnect
+    disconnected_resync_FALSE --> disconnected_resync_TRUE: ToggleDurableStore
+    disconnected_resync_FALSE --> live_empty_FALSE: ClientReconnect
+    disconnected_resync_FALSE --> live_replay_FALSE: ClientReconnect
+    disconnected_resync_FALSE --> resyncing_resync_FALSE: ClientReconnect
+    disconnected_resync_TRUE --> disconnected_resync_FALSE: ToggleDurableStore
+    disconnected_resync_TRUE --> live_empty_TRUE: ClientReconnect
+    disconnected_resync_TRUE --> live_replay_TRUE: ClientReconnect
+    disconnected_resync_TRUE --> resyncing_resync_TRUE: ClientReconnect
+    live_empty_FALSE --> disconnected_empty_FALSE: ClientDisconnect
+    live_empty_FALSE --> live_empty_TRUE: ToggleDurableStore
+    live_empty_TRUE --> disconnected_empty_TRUE: ClientDisconnect
+    live_empty_TRUE --> live_empty_FALSE: ToggleDurableStore
+    live_none_FALSE --> disconnected_none_FALSE: ClientDisconnect
+    live_none_FALSE --> live_none_TRUE: ToggleDurableStore
+    live_none_TRUE --> disconnected_none_TRUE: ClientDisconnect
+    live_none_TRUE --> live_none_FALSE: ToggleDurableStore
+    live_replay_FALSE --> disconnected_replay_FALSE: ClientDisconnect
+    live_replay_FALSE --> live_replay_TRUE: ToggleDurableStore
+    live_replay_TRUE --> disconnected_replay_TRUE: ClientDisconnect
+    live_replay_TRUE --> live_replay_FALSE: ToggleDurableStore
+    live_resync_FALSE --> disconnected_resync_FALSE: ClientDisconnect
+    live_resync_FALSE --> live_resync_TRUE: ToggleDurableStore
+    live_resync_TRUE --> disconnected_resync_TRUE: ClientDisconnect
+    live_resync_TRUE --> live_resync_FALSE: ToggleDurableStore
+    resyncing_resync_FALSE --> disconnected_resync_FALSE: ClientDisconnect
+    resyncing_resync_FALSE --> live_resync_FALSE: CompleteResyncSnapshot
+    resyncing_resync_FALSE --> resyncing_resync_TRUE: ToggleDurableStore
+    resyncing_resync_TRUE --> disconnected_resync_TRUE: ClientDisconnect
+    resyncing_resync_TRUE --> live_resync_TRUE: CompleteResyncSnapshot
+    resyncing_resync_TRUE --> resyncing_resync_FALSE: ToggleDurableStore

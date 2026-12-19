@@ -1,0 +1,171 @@
+%% Cantrip Backend Failover, Limit Classification & Empty-Turn Guard (TLC-Verified)
+%% TLC verified: 1367 distinct states, 4211 states generated, depth 13, 0 invariant violations
+%% Projected onto (turnState, hasOutput, lastFailure)
+stateDiagram-v2
+    [*] --> idle_FALSE_none
+    state "turnState=completed | hasOutput=TRUE | lastFailure=none" as completed_TRUE_none
+    state "turnState=exhausted | hasOutput=FALSE | lastFailure=individual_quota" as exhausted_FALSE_individual_quota
+    state "turnState=exhausted | hasOutput=FALSE | lastFailure=outage" as exhausted_FALSE_outage
+    state "turnState=exhausted | hasOutput=FALSE | lastFailure=silent_empty" as exhausted_FALSE_silent_empty
+    state "turnState=exhausted | hasOutput=FALSE | lastFailure=unrecognised" as exhausted_FALSE_unrecognised
+    state "turnState=exhausted | hasOutput=FALSE | lastFailure=usage_limit" as exhausted_FALSE_usage_limit
+    state "turnState=exhausted | hasOutput=TRUE | lastFailure=individual_quota" as exhausted_TRUE_individual_quota
+    state "turnState=exhausted | hasOutput=TRUE | lastFailure=outage" as exhausted_TRUE_outage
+    state "turnState=exhausted | hasOutput=TRUE | lastFailure=unrecognised" as exhausted_TRUE_unrecognised
+    state "turnState=exhausted | hasOutput=TRUE | lastFailure=usage_limit" as exhausted_TRUE_usage_limit
+    state "turnState=failed_non_failover | hasOutput=FALSE | lastFailure=explicit_non_failover" as failed_non_failover_FALSE_explicit_non_failover
+    state "turnState=failed_non_failover | hasOutput=TRUE | lastFailure=explicit_non_failover" as failed_non_failover_TRUE_explicit_non_failover
+    state "turnState=idle | hasOutput=FALSE | lastFailure=none" as idle_FALSE_none
+    state "turnState=running | hasOutput=FALSE | lastFailure=individual_quota" as running_FALSE_individual_quota
+    state "turnState=running | hasOutput=FALSE | lastFailure=none" as running_FALSE_none
+    state "turnState=running | hasOutput=FALSE | lastFailure=outage" as running_FALSE_outage
+    state "turnState=running | hasOutput=FALSE | lastFailure=silent_empty" as running_FALSE_silent_empty
+    state "turnState=running | hasOutput=FALSE | lastFailure=unrecognised" as running_FALSE_unrecognised
+    state "turnState=running | hasOutput=FALSE | lastFailure=usage_limit" as running_FALSE_usage_limit
+    state "turnState=running | hasOutput=TRUE | lastFailure=individual_quota" as running_TRUE_individual_quota
+    state "turnState=running | hasOutput=TRUE | lastFailure=none" as running_TRUE_none
+    state "turnState=running | hasOutput=TRUE | lastFailure=outage" as running_TRUE_outage
+    state "turnState=running | hasOutput=TRUE | lastFailure=silent_empty" as running_TRUE_silent_empty
+    state "turnState=running | hasOutput=TRUE | lastFailure=unrecognised" as running_TRUE_unrecognised
+    state "turnState=running | hasOutput=TRUE | lastFailure=usage_limit" as running_TRUE_usage_limit
+    completed_TRUE_none --> idle_FALSE_none: ResetToIdle
+    exhausted_FALSE_individual_quota --> idle_FALSE_none: ResetToIdle
+    exhausted_FALSE_outage --> idle_FALSE_none: ResetToIdle
+    exhausted_FALSE_silent_empty --> idle_FALSE_none: ResetToIdle
+    exhausted_FALSE_unrecognised --> idle_FALSE_none: ResetToIdle
+    exhausted_FALSE_usage_limit --> idle_FALSE_none: ResetToIdle
+    exhausted_TRUE_individual_quota --> idle_FALSE_none: ResetToIdle
+    exhausted_TRUE_outage --> idle_FALSE_none: ResetToIdle
+    exhausted_TRUE_unrecognised --> idle_FALSE_none: ResetToIdle
+    exhausted_TRUE_usage_limit --> idle_FALSE_none: ResetToIdle
+    failed_non_failover_FALSE_explicit_non_failover --> idle_FALSE_none: ResetToIdle
+    failed_non_failover_TRUE_explicit_non_failover --> idle_FALSE_none: ResetToIdle
+    idle_FALSE_none --> exhausted_FALSE_usage_limit: StartTurn
+    idle_FALSE_none --> running_FALSE_none: StartTurn
+    running_FALSE_individual_quota --> exhausted_FALSE_individual_quota: BackendErrors
+    running_FALSE_individual_quota --> exhausted_FALSE_outage: BackendErrors
+    running_FALSE_individual_quota --> exhausted_FALSE_silent_empty: BackendFinishes
+    running_FALSE_individual_quota --> exhausted_FALSE_unrecognised: BackendErrors
+    running_FALSE_individual_quota --> exhausted_FALSE_usage_limit: BackendErrors
+    running_FALSE_individual_quota --> failed_non_failover_FALSE_explicit_non_failover: BackendErrors
+    running_FALSE_individual_quota --> running_FALSE_outage: BackendErrors
+    running_FALSE_individual_quota --> running_FALSE_silent_empty: BackendFinishes
+    running_FALSE_individual_quota --> running_FALSE_unrecognised: BackendErrors
+    running_FALSE_individual_quota --> running_FALSE_usage_limit: BackendErrors
+    running_FALSE_individual_quota --> running_TRUE_individual_quota: EmitOutput
+    running_FALSE_none --> exhausted_FALSE_individual_quota: BackendErrors
+    running_FALSE_none --> exhausted_FALSE_outage: BackendErrors
+    running_FALSE_none --> exhausted_FALSE_silent_empty: BackendFinishes
+    running_FALSE_none --> exhausted_FALSE_unrecognised: BackendErrors
+    running_FALSE_none --> exhausted_FALSE_usage_limit: BackendErrors
+    running_FALSE_none --> failed_non_failover_FALSE_explicit_non_failover: BackendErrors
+    running_FALSE_none --> running_FALSE_individual_quota: BackendErrors
+    running_FALSE_none --> running_FALSE_outage: BackendErrors
+    running_FALSE_none --> running_FALSE_silent_empty: BackendFinishes
+    running_FALSE_none --> running_FALSE_unrecognised: BackendErrors
+    running_FALSE_none --> running_FALSE_usage_limit: BackendErrors
+    running_FALSE_none --> running_TRUE_none: EmitOutput
+    running_FALSE_outage --> exhausted_FALSE_individual_quota: BackendErrors
+    running_FALSE_outage --> exhausted_FALSE_outage: BackendErrors
+    running_FALSE_outage --> exhausted_FALSE_silent_empty: BackendFinishes
+    running_FALSE_outage --> exhausted_FALSE_unrecognised: BackendErrors
+    running_FALSE_outage --> exhausted_FALSE_usage_limit: BackendErrors
+    running_FALSE_outage --> failed_non_failover_FALSE_explicit_non_failover: BackendErrors
+    running_FALSE_outage --> running_FALSE_individual_quota: BackendErrors
+    running_FALSE_outage --> running_FALSE_silent_empty: BackendFinishes
+    running_FALSE_outage --> running_FALSE_unrecognised: BackendErrors
+    running_FALSE_outage --> running_FALSE_usage_limit: BackendErrors
+    running_FALSE_outage --> running_TRUE_outage: EmitOutput
+    running_FALSE_silent_empty --> exhausted_FALSE_individual_quota: BackendErrors
+    running_FALSE_silent_empty --> exhausted_FALSE_outage: BackendErrors
+    running_FALSE_silent_empty --> exhausted_FALSE_silent_empty: BackendFinishes
+    running_FALSE_silent_empty --> exhausted_FALSE_unrecognised: BackendErrors
+    running_FALSE_silent_empty --> exhausted_FALSE_usage_limit: BackendErrors
+    running_FALSE_silent_empty --> failed_non_failover_FALSE_explicit_non_failover: BackendErrors
+    running_FALSE_silent_empty --> running_FALSE_individual_quota: BackendErrors
+    running_FALSE_silent_empty --> running_FALSE_outage: BackendErrors
+    running_FALSE_silent_empty --> running_FALSE_unrecognised: BackendErrors
+    running_FALSE_silent_empty --> running_FALSE_usage_limit: BackendErrors
+    running_FALSE_silent_empty --> running_TRUE_silent_empty: EmitOutput
+    running_FALSE_unrecognised --> exhausted_FALSE_individual_quota: BackendErrors
+    running_FALSE_unrecognised --> exhausted_FALSE_outage: BackendErrors
+    running_FALSE_unrecognised --> exhausted_FALSE_silent_empty: BackendFinishes
+    running_FALSE_unrecognised --> exhausted_FALSE_unrecognised: BackendErrors
+    running_FALSE_unrecognised --> exhausted_FALSE_usage_limit: BackendErrors
+    running_FALSE_unrecognised --> failed_non_failover_FALSE_explicit_non_failover: BackendErrors
+    running_FALSE_unrecognised --> running_FALSE_individual_quota: BackendErrors
+    running_FALSE_unrecognised --> running_FALSE_outage: BackendErrors
+    running_FALSE_unrecognised --> running_FALSE_silent_empty: BackendFinishes
+    running_FALSE_unrecognised --> running_FALSE_usage_limit: BackendErrors
+    running_FALSE_unrecognised --> running_TRUE_unrecognised: EmitOutput
+    running_FALSE_usage_limit --> exhausted_FALSE_individual_quota: BackendErrors
+    running_FALSE_usage_limit --> exhausted_FALSE_outage: BackendErrors
+    running_FALSE_usage_limit --> exhausted_FALSE_silent_empty: BackendFinishes
+    running_FALSE_usage_limit --> exhausted_FALSE_unrecognised: BackendErrors
+    running_FALSE_usage_limit --> exhausted_FALSE_usage_limit: BackendErrors
+    running_FALSE_usage_limit --> failed_non_failover_FALSE_explicit_non_failover: BackendErrors
+    running_FALSE_usage_limit --> running_FALSE_individual_quota: BackendErrors
+    running_FALSE_usage_limit --> running_FALSE_outage: BackendErrors
+    running_FALSE_usage_limit --> running_FALSE_silent_empty: BackendFinishes
+    running_FALSE_usage_limit --> running_FALSE_unrecognised: BackendErrors
+    running_FALSE_usage_limit --> running_TRUE_usage_limit: EmitOutput
+    running_TRUE_individual_quota --> completed_TRUE_none: BackendFinishes
+    running_TRUE_individual_quota --> exhausted_TRUE_individual_quota: BackendErrors
+    running_TRUE_individual_quota --> exhausted_TRUE_outage: BackendErrors
+    running_TRUE_individual_quota --> exhausted_TRUE_unrecognised: BackendErrors
+    running_TRUE_individual_quota --> exhausted_TRUE_usage_limit: BackendErrors
+    running_TRUE_individual_quota --> failed_non_failover_TRUE_explicit_non_failover: BackendErrors
+    running_TRUE_individual_quota --> running_FALSE_individual_quota: BackendErrors
+    running_TRUE_individual_quota --> running_FALSE_outage: BackendErrors
+    running_TRUE_individual_quota --> running_FALSE_unrecognised: BackendErrors
+    running_TRUE_individual_quota --> running_FALSE_usage_limit: BackendErrors
+    running_TRUE_none --> completed_TRUE_none: BackendFinishes
+    running_TRUE_none --> exhausted_TRUE_individual_quota: BackendErrors
+    running_TRUE_none --> exhausted_TRUE_outage: BackendErrors
+    running_TRUE_none --> exhausted_TRUE_unrecognised: BackendErrors
+    running_TRUE_none --> exhausted_TRUE_usage_limit: BackendErrors
+    running_TRUE_none --> failed_non_failover_TRUE_explicit_non_failover: BackendErrors
+    running_TRUE_none --> running_FALSE_individual_quota: BackendErrors
+    running_TRUE_none --> running_FALSE_outage: BackendErrors
+    running_TRUE_none --> running_FALSE_unrecognised: BackendErrors
+    running_TRUE_none --> running_FALSE_usage_limit: BackendErrors
+    running_TRUE_outage --> completed_TRUE_none: BackendFinishes
+    running_TRUE_outage --> exhausted_TRUE_individual_quota: BackendErrors
+    running_TRUE_outage --> exhausted_TRUE_outage: BackendErrors
+    running_TRUE_outage --> exhausted_TRUE_unrecognised: BackendErrors
+    running_TRUE_outage --> exhausted_TRUE_usage_limit: BackendErrors
+    running_TRUE_outage --> failed_non_failover_TRUE_explicit_non_failover: BackendErrors
+    running_TRUE_outage --> running_FALSE_individual_quota: BackendErrors
+    running_TRUE_outage --> running_FALSE_outage: BackendErrors
+    running_TRUE_outage --> running_FALSE_unrecognised: BackendErrors
+    running_TRUE_outage --> running_FALSE_usage_limit: BackendErrors
+    running_TRUE_silent_empty --> completed_TRUE_none: BackendFinishes
+    running_TRUE_silent_empty --> exhausted_TRUE_individual_quota: BackendErrors
+    running_TRUE_silent_empty --> exhausted_TRUE_outage: BackendErrors
+    running_TRUE_silent_empty --> exhausted_TRUE_unrecognised: BackendErrors
+    running_TRUE_silent_empty --> exhausted_TRUE_usage_limit: BackendErrors
+    running_TRUE_silent_empty --> failed_non_failover_TRUE_explicit_non_failover: BackendErrors
+    running_TRUE_silent_empty --> running_FALSE_individual_quota: BackendErrors
+    running_TRUE_silent_empty --> running_FALSE_outage: BackendErrors
+    running_TRUE_silent_empty --> running_FALSE_unrecognised: BackendErrors
+    running_TRUE_silent_empty --> running_FALSE_usage_limit: BackendErrors
+    running_TRUE_unrecognised --> completed_TRUE_none: BackendFinishes
+    running_TRUE_unrecognised --> exhausted_TRUE_individual_quota: BackendErrors
+    running_TRUE_unrecognised --> exhausted_TRUE_outage: BackendErrors
+    running_TRUE_unrecognised --> exhausted_TRUE_unrecognised: BackendErrors
+    running_TRUE_unrecognised --> exhausted_TRUE_usage_limit: BackendErrors
+    running_TRUE_unrecognised --> failed_non_failover_TRUE_explicit_non_failover: BackendErrors
+    running_TRUE_unrecognised --> running_FALSE_individual_quota: BackendErrors
+    running_TRUE_unrecognised --> running_FALSE_outage: BackendErrors
+    running_TRUE_unrecognised --> running_FALSE_unrecognised: BackendErrors
+    running_TRUE_unrecognised --> running_FALSE_usage_limit: BackendErrors
+    running_TRUE_usage_limit --> completed_TRUE_none: BackendFinishes
+    running_TRUE_usage_limit --> exhausted_TRUE_individual_quota: BackendErrors
+    running_TRUE_usage_limit --> exhausted_TRUE_outage: BackendErrors
+    running_TRUE_usage_limit --> exhausted_TRUE_unrecognised: BackendErrors
+    running_TRUE_usage_limit --> exhausted_TRUE_usage_limit: BackendErrors
+    running_TRUE_usage_limit --> failed_non_failover_TRUE_explicit_non_failover: BackendErrors
+    running_TRUE_usage_limit --> running_FALSE_individual_quota: BackendErrors
+    running_TRUE_usage_limit --> running_FALSE_outage: BackendErrors
+    running_TRUE_usage_limit --> running_FALSE_unrecognised: BackendErrors
+    running_TRUE_usage_limit --> running_FALSE_usage_limit: BackendErrors

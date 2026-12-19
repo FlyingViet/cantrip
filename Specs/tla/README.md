@@ -6,17 +6,19 @@ Compact formal protocol specifications checked exhaustively with TLC (`tla2tools
 make check-formal
 ```
 
+Every newly added protocol specification also pairs with a deliberately broken negative-control model under [`broken/`](broken/) that TLC must reject with an explicit counterexample trace.
+
 ## Specifications
 
-| Spec | Scope | Key Safety Invariants |
-|---|---|---|
-| [`DuplexVoiceLifecycle.tla`](DuplexVoiceLifecycle.tla) | Watch/iOS client ↔ Mac host (`DuplexVoiceGateway`/`DuplexVoiceBrain`/`WatchSurfaceStore`) ↔ Studio Speech I/O | `NoStuckMuteOnIdleOrFallback`, `NoInactiveRuntimeSpinLoop`, `AudioActiveBeforeWebSocket` (TN3135), `GrantRenewedBeforeRevocation`, `NoStaleAudioAfterBargeIn`, `WarmSessionPreservedWhileConnected`, `GroundedSurfacesOnly`, `NoFallbackResurrection` |
-| [`ChildTabMergeRollout.tla`](ChildTabMergeRollout.tla) | Parent turn + working tree ↔ Child worktrees + pre-merge verification gate + `heldSignature` ↔ `.Cantrip.app.pending` host rollout | `ParentEditsNeverClobbered`, `NoMergeWhileCheckFailed`, `NoCheckRetrySpinLoop`, `NoWorktreeCleanupDuringActiveMerge`, `CleanWorktreeAfterTerminal`, `MergeLockConsistent`, `NoHostSwitchWhileBusyOrQuiet` |
+| Spec | Negative Control (`broken/`) | Scope | Key Safety Invariants |
+|---|---|---|---|
+| [`DuplexVoiceLifecycle.tla`](DuplexVoiceLifecycle.tla) | — | Watch/iOS client ↔ Mac host (`DuplexVoiceGateway`/`DuplexVoiceBrain`/`WatchSurfaceStore`) ↔ Studio Speech I/O | `NoStuckMuteOnIdleOrFallback`, `NoInactiveRuntimeSpinLoop`, `AudioActiveBeforeWebSocket` (TN3135), `GrantRenewedBeforeRevocation`, `NoStaleAudioAfterBargeIn`, `WarmSessionPreservedWhileConnected`, `GroundedSurfacesOnly`, `NoFallbackResurrection` |
+| [`ChildTabMergeRollout.tla`](ChildTabMergeRollout.tla) | — | Parent turn + working tree ↔ Child worktrees + pre-merge verification gate + `heldSignature` ↔ `.Cantrip.app.pending` host rollout | `ParentEditsNeverClobbered`, `NoMergeWhileCheckFailed`, `NoCheckRetrySpinLoop`, `NoWorktreeCleanupDuringActiveMerge`, `CleanWorktreeAfterTerminal`, `MergeLockConsistent`, `NoHostSwitchWhileBusyOrQuiet` |
+| [`BackendFailoverLifecycle.tla`](BackendFailoverLifecycle.tla) | [`BackendFailoverLifecycleBroken.tla`](broken/BackendFailoverLifecycleBroken.tla) | Primary + fallback backend chain, usage-limit / `"Individual quota reached"` / fail-closed classification, `predicted_limited` last-resort routing, and 0-token `emptyTurnFailure` | `NoSilentEmptySuccess`, `ExplicitNonFailoverStaysPut`, `FailClosedNeverHaltsWithUsableBackup`, `PredictedLimitNeverBlocksLastResort`, `BoundedAttemptsNoLoops` |
+| [`SSEResyncReplay.tla`](SSEResyncReplay.tla) | [`SSEResyncReplayBroken.tla`](broken/SSEResyncReplayBroken.tla) | `RemoteSSEBroker.catchUpLocked` ring vs durable SQLite replay vs batched `resync`, live delta buffering during pending snapshot, and client offset-deduplicated merge | `CursorNeverExceedsPublished`, `NoGappedReplay`, `NoLostOrDuplicatedEvents`, `LiveClientMatchesHostTranscript` |
+| [`InputPromptDelivery.tla`](InputPromptDelivery.tla) | [`InputPromptDeliveryBroken.tla`](broken/InputPromptDeliveryBroken.tla) | `ChatSession.receiveInput` open-ended vs timed lifetimes, `sessionsStatus` `pendingInputCount` broadcasts, and `CantripRemoteModel.reconcileOpenTabInputs` / post-reconnect refresh | `HostCountConsistent`, `OpenEndedPromptNeverAutoDismisses`, `PendingPromptVisibleOrRefreshArmed`, `SettledOpenTabAlwaysShowsPendingPrompt` |
+| [`MCPRelayIdentity.tla`](MCPRelayIdentity.tla) | [`MCPRelayIdentityBroken.tla`](broken/MCPRelayIdentityBroken.tla) | `MCPRelay.authenticatePeer` kernel peer PID tab verification, outermost `CANTRIP_BACKEND` process-tree stamp, and `WorkspaceSandboxRuntimeRegistry` host-launched backend tracking across failover | `EveryLegitimateSpawnAccepted`, `UnlaunchedBackendAlwaysRejected`, `StampedCallerCannotImpersonateSibling`, `UnauthorizedCallersAlwaysRejected` |
 
 ## Generated Artifacts
 
-Running `make check-formal` (or `Scripts/check-formal.sh`) runs TLC with `-dump dot,actionlabels` and projects each verified reachable state graph into Mermaid `stateDiagram-v2` diagrams:
-
-- [`charts/DuplexVoiceLifecycle.mmd`](charts/DuplexVoiceLifecycle.mmd)
-- [`charts/ChildTabMergeRollout.mmd`](charts/ChildTabMergeRollout.mmd)
-- [`charts/tlc-summary.json`](charts/tlc-summary.json)
+Running `make check-formal` (or `Scripts/check-formal.sh`) runs TLC with `-dump dot,actionlabels` across all 6 specs, verifies counterexamples on all 4 broken negative-control models, and projects each verified reachable state graph into Mermaid `stateDiagram-v2` diagrams under [`charts/`](charts/) alongside [`charts/tlc-summary.json`](charts/tlc-summary.json).

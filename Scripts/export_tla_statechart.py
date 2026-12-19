@@ -25,6 +25,26 @@ PROJECTIONS: dict[str, dict[str, object]] = {
         "fields": ["childState", "parentTurn", "pendingHostApp"],
         "initial": ("working", "streaming", "none"),
     },
+    "BackendFailoverLifecycle": {
+        "title": "Cantrip Backend Failover, Limit Classification & Empty-Turn Guard (TLC-Verified)",
+        "fields": ["turnState", "hasOutput", "lastFailure"],
+        "initial": ("idle", "FALSE", "none"),
+    },
+    "SSEResyncReplay": {
+        "title": "Cantrip SSE Catch-Up & Snapshot Resync Protocol (TLC-Verified)",
+        "fields": ["clientMode", "lastCatchUpKind", "durableAvailable"],
+        "initial": ("live", "none", "FALSE"),
+    },
+    "InputPromptDelivery": {
+        "title": "Cantrip Ask / Decision Input Prompt Delivery & Lifetime (TLC-Verified)",
+        "fields": ["hostPromptState", "clientShownCount", "clientRefreshPending"],
+        "initial": ("none", "0", "FALSE"),
+    },
+    "MCPRelayIdentity": {
+        "title": "Cantrip MCP Relay Caller Identity & Backend Stamp Auth (TLC-Verified)",
+        "fields": ["lastCallerKind", "lastLegitimate", "lastOutcome"],
+        "initial": ("none", "FALSE", "none"),
+    },
 }
 
 NODE_RE = re.compile(r'^(-?\d+)\s+\[label="((?:[^"\\]|\\.)*)"')

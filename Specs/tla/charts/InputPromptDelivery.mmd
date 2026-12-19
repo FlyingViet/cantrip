@@ -1,0 +1,115 @@
+%% Cantrip Ask / Decision Input Prompt Delivery & Lifetime (TLC-Verified)
+%% TLC verified: 861 distinct states, 3680 states generated, depth 12, 0 invariant violations
+%% Projected onto (hostPromptState, clientShownCount, clientRefreshPending)
+stateDiagram-v2
+    [*] --> none_0_FALSE
+    state "hostPromptState=answered | clientShownCount=0 | clientRefreshPending=FALSE" as answered_0_FALSE
+    state "hostPromptState=answered | clientShownCount=0 | clientRefreshPending=TRUE" as answered_0_TRUE
+    state "hostPromptState=answered | clientShownCount=1 | clientRefreshPending=FALSE" as answered_1_FALSE
+    state "hostPromptState=answered | clientShownCount=1 | clientRefreshPending=TRUE" as answered_1_TRUE
+    state "hostPromptState=cancelled | clientShownCount=0 | clientRefreshPending=FALSE" as cancelled_0_FALSE
+    state "hostPromptState=cancelled | clientShownCount=0 | clientRefreshPending=TRUE" as cancelled_0_TRUE
+    state "hostPromptState=cancelled | clientShownCount=1 | clientRefreshPending=FALSE" as cancelled_1_FALSE
+    state "hostPromptState=cancelled | clientShownCount=1 | clientRefreshPending=TRUE" as cancelled_1_TRUE
+    state "hostPromptState=expired_unanswered | clientShownCount=0 | clientRefreshPending=FALSE" as expired_unanswered_0_FALSE
+    state "hostPromptState=expired_unanswered | clientShownCount=0 | clientRefreshPending=TRUE" as expired_unanswered_0_TRUE
+    state "hostPromptState=expired_unanswered | clientShownCount=1 | clientRefreshPending=FALSE" as expired_unanswered_1_FALSE
+    state "hostPromptState=expired_unanswered | clientShownCount=1 | clientRefreshPending=TRUE" as expired_unanswered_1_TRUE
+    state "hostPromptState=none | clientShownCount=0 | clientRefreshPending=FALSE" as none_0_FALSE
+    state "hostPromptState=none | clientShownCount=0 | clientRefreshPending=TRUE" as none_0_TRUE
+    state "hostPromptState=none | clientShownCount=1 | clientRefreshPending=FALSE" as none_1_FALSE
+    state "hostPromptState=none | clientShownCount=1 | clientRefreshPending=TRUE" as none_1_TRUE
+    state "hostPromptState=pending_open_ended | clientShownCount=0 | clientRefreshPending=FALSE" as pending_open_ended_0_FALSE
+    state "hostPromptState=pending_open_ended | clientShownCount=0 | clientRefreshPending=TRUE" as pending_open_ended_0_TRUE
+    state "hostPromptState=pending_open_ended | clientShownCount=1 | clientRefreshPending=FALSE" as pending_open_ended_1_FALSE
+    state "hostPromptState=pending_open_ended | clientShownCount=1 | clientRefreshPending=TRUE" as pending_open_ended_1_TRUE
+    state "hostPromptState=pending_timed | clientShownCount=0 | clientRefreshPending=FALSE" as pending_timed_0_FALSE
+    state "hostPromptState=pending_timed | clientShownCount=0 | clientRefreshPending=TRUE" as pending_timed_0_TRUE
+    state "hostPromptState=pending_timed | clientShownCount=1 | clientRefreshPending=FALSE" as pending_timed_1_FALSE
+    state "hostPromptState=pending_timed | clientShownCount=1 | clientRefreshPending=TRUE" as pending_timed_1_TRUE
+    answered_0_FALSE --> answered_0_TRUE: ClientOpensTab, SSEReconnect
+    answered_0_FALSE --> none_0_FALSE: TurnRestarts
+    answered_0_FALSE --> pending_open_ended_0_FALSE: HostRaisesPrompt
+    answered_0_FALSE --> pending_timed_0_FALSE: HostRaisesPrompt
+    answered_0_TRUE --> answered_0_FALSE: ClientSwitchesAway, CompleteTabDetailRefresh
+    answered_0_TRUE --> none_0_TRUE: TurnRestarts
+    answered_0_TRUE --> pending_open_ended_0_TRUE: HostRaisesPrompt
+    answered_0_TRUE --> pending_timed_0_TRUE: HostRaisesPrompt
+    answered_1_FALSE --> answered_1_TRUE: ClientOpensTab, DeliverSSESessionsStatus, SSEReconnect
+    answered_1_FALSE --> none_1_FALSE: TurnRestarts
+    answered_1_FALSE --> pending_open_ended_1_FALSE: HostRaisesPrompt
+    answered_1_FALSE --> pending_timed_1_FALSE: HostRaisesPrompt
+    answered_1_TRUE --> answered_0_FALSE: CompleteTabDetailRefresh
+    answered_1_TRUE --> answered_1_FALSE: ClientSwitchesAway
+    answered_1_TRUE --> none_1_TRUE: TurnRestarts
+    answered_1_TRUE --> pending_open_ended_1_TRUE: HostRaisesPrompt
+    answered_1_TRUE --> pending_timed_1_TRUE: HostRaisesPrompt
+    cancelled_0_FALSE --> cancelled_0_TRUE: ClientOpensTab, SSEReconnect
+    cancelled_0_FALSE --> none_0_FALSE: TurnRestarts
+    cancelled_0_TRUE --> cancelled_0_FALSE: ClientSwitchesAway, CompleteTabDetailRefresh
+    cancelled_0_TRUE --> none_0_TRUE: TurnRestarts
+    cancelled_1_FALSE --> cancelled_1_TRUE: ClientOpensTab, DeliverSSESessionsStatus, SSEReconnect
+    cancelled_1_FALSE --> none_1_FALSE: TurnRestarts
+    cancelled_1_TRUE --> cancelled_0_FALSE: CompleteTabDetailRefresh
+    cancelled_1_TRUE --> cancelled_1_FALSE: ClientSwitchesAway
+    cancelled_1_TRUE --> none_1_TRUE: TurnRestarts
+    expired_unanswered_0_FALSE --> expired_unanswered_0_TRUE: ClientOpensTab, SSEReconnect
+    expired_unanswered_0_FALSE --> none_0_FALSE: TurnRestarts
+    expired_unanswered_0_FALSE --> pending_open_ended_0_FALSE: HostRaisesPrompt
+    expired_unanswered_0_FALSE --> pending_timed_0_FALSE: HostRaisesPrompt
+    expired_unanswered_0_TRUE --> expired_unanswered_0_FALSE: ClientSwitchesAway, CompleteTabDetailRefresh
+    expired_unanswered_0_TRUE --> none_0_TRUE: TurnRestarts
+    expired_unanswered_0_TRUE --> pending_open_ended_0_TRUE: HostRaisesPrompt
+    expired_unanswered_0_TRUE --> pending_timed_0_TRUE: HostRaisesPrompt
+    expired_unanswered_1_FALSE --> expired_unanswered_1_TRUE: ClientOpensTab, DeliverSSESessionsStatus, SSEReconnect
+    expired_unanswered_1_FALSE --> none_1_FALSE: TurnRestarts
+    expired_unanswered_1_FALSE --> pending_open_ended_1_FALSE: HostRaisesPrompt
+    expired_unanswered_1_FALSE --> pending_timed_1_FALSE: HostRaisesPrompt
+    expired_unanswered_1_TRUE --> expired_unanswered_0_FALSE: CompleteTabDetailRefresh
+    expired_unanswered_1_TRUE --> expired_unanswered_1_FALSE: ClientSwitchesAway
+    expired_unanswered_1_TRUE --> none_1_TRUE: TurnRestarts
+    expired_unanswered_1_TRUE --> pending_open_ended_1_TRUE: HostRaisesPrompt
+    expired_unanswered_1_TRUE --> pending_timed_1_TRUE: HostRaisesPrompt
+    none_0_FALSE --> none_0_TRUE: ClientOpensTab, SSEReconnect
+    none_0_FALSE --> pending_open_ended_0_FALSE: HostRaisesPrompt
+    none_0_FALSE --> pending_timed_0_FALSE: HostRaisesPrompt
+    none_0_TRUE --> none_0_FALSE: ClientSwitchesAway, CompleteTabDetailRefresh
+    none_0_TRUE --> pending_open_ended_0_TRUE: HostRaisesPrompt
+    none_0_TRUE --> pending_timed_0_TRUE: HostRaisesPrompt
+    none_1_FALSE --> none_1_TRUE: ClientOpensTab, DeliverSSESessionsStatus, SSEReconnect
+    none_1_FALSE --> pending_open_ended_1_FALSE: HostRaisesPrompt
+    none_1_FALSE --> pending_timed_1_FALSE: HostRaisesPrompt
+    none_1_TRUE --> none_0_FALSE: CompleteTabDetailRefresh
+    none_1_TRUE --> none_1_FALSE: ClientSwitchesAway
+    none_1_TRUE --> pending_open_ended_1_TRUE: HostRaisesPrompt
+    none_1_TRUE --> pending_timed_1_TRUE: HostRaisesPrompt
+    pending_open_ended_0_FALSE --> answered_0_FALSE: UserResponds
+    pending_open_ended_0_FALSE --> cancelled_0_FALSE: TurnStops
+    pending_open_ended_0_FALSE --> pending_open_ended_0_TRUE: ClientOpensTab, DeliverSSESessionsStatus, SSEReconnect
+    pending_open_ended_0_TRUE --> answered_0_TRUE: UserResponds
+    pending_open_ended_0_TRUE --> cancelled_0_TRUE: TurnStops
+    pending_open_ended_0_TRUE --> pending_open_ended_0_FALSE: ClientSwitchesAway
+    pending_open_ended_0_TRUE --> pending_open_ended_1_FALSE: CompleteTabDetailRefresh
+    pending_open_ended_1_FALSE --> answered_1_FALSE: UserResponds
+    pending_open_ended_1_FALSE --> cancelled_1_FALSE: TurnStops
+    pending_open_ended_1_FALSE --> pending_open_ended_1_TRUE: ClientOpensTab, SSEReconnect
+    pending_open_ended_1_TRUE --> answered_1_TRUE: UserResponds
+    pending_open_ended_1_TRUE --> cancelled_1_TRUE: TurnStops
+    pending_open_ended_1_TRUE --> pending_open_ended_1_FALSE: ClientSwitchesAway, CompleteTabDetailRefresh
+    pending_timed_0_FALSE --> answered_0_FALSE: UserResponds
+    pending_timed_0_FALSE --> cancelled_0_FALSE: TurnStops
+    pending_timed_0_FALSE --> expired_unanswered_0_FALSE: TimerElapsed
+    pending_timed_0_FALSE --> pending_timed_0_TRUE: ClientOpensTab, DeliverSSESessionsStatus, SSEReconnect
+    pending_timed_0_TRUE --> answered_0_TRUE: UserResponds
+    pending_timed_0_TRUE --> cancelled_0_TRUE: TurnStops
+    pending_timed_0_TRUE --> expired_unanswered_0_TRUE: TimerElapsed
+    pending_timed_0_TRUE --> pending_timed_0_FALSE: ClientSwitchesAway
+    pending_timed_0_TRUE --> pending_timed_1_FALSE: CompleteTabDetailRefresh
+    pending_timed_1_FALSE --> answered_1_FALSE: UserResponds
+    pending_timed_1_FALSE --> cancelled_1_FALSE: TurnStops
+    pending_timed_1_FALSE --> expired_unanswered_1_FALSE: TimerElapsed
+    pending_timed_1_FALSE --> pending_timed_1_TRUE: ClientOpensTab, SSEReconnect
+    pending_timed_1_TRUE --> answered_1_TRUE: UserResponds
+    pending_timed_1_TRUE --> cancelled_1_TRUE: TurnStops
+    pending_timed_1_TRUE --> expired_unanswered_1_TRUE: TimerElapsed
+    pending_timed_1_TRUE --> pending_timed_1_FALSE: ClientSwitchesAway, CompleteTabDetailRefresh
