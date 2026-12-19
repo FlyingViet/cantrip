@@ -24,6 +24,8 @@ final class RunJournal {
         case cancelled
         case result
         case conversationReset = "conversation_reset"
+        /// A backend's process ended a turn abnormally: its exit status, stderr and what Cantrip did.
+        case backendExit = "backend_exit"
         /// Events between a failed write and the journal's recovery were lost (`recover`).
         case historyGap = "history_gap"
     }
@@ -144,6 +146,9 @@ final class RunJournal {
         var status: String?
         var durationMS: Int?
         var summaryDigest: String?
+        /// `backend_exit`: the process's exit status and its stderr (secrets masked, capped).
+        var exitStatus: Int32?
+        var stderr: String?
 
         init(
             timestamp: Date = Date(),

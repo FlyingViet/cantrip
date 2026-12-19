@@ -935,6 +935,23 @@ extension ChatSession {
         appendRunEvent(event, durable: true)
     }
 
+    /// Saves how a backend's process ended a turn (exit status, stderr, the CLI's reason and what
+    /// Cantrip did about it), so a run that failed or was retried shows why in its history.
+    func recordBackendExit(_ exit: BackendProcessExit) {
+        let stderr = SecretRedaction.redact(exit.stderr)
+        Log.write("backend-exit: \(exit.backend) status=\(exit.status) reason=\(exit.reason ?? "-") "
+            + "recovery=\(exit.recovery ?? "-") stderr=\(stderr.prefix(300).debugDescription)")
+        guard let runID = currentRunID else { return }
+        var event = RunJournal.Event(sessionID: id, runID: runID, kind: .backendExit)
+        event.backend = exit.backend
+        event.exitStatus = exit.status
+        event.stderr = stderr
+        event.reason = exit.reason
+        event.status = exit.recovery ?? "failed"
+        event.attemptNumber = currentAttempt
+        appendRunEvent(event, durable: true)
+    }
+
     func completeRun(status: String, summary: String = "") {
         guard let runID = currentRunID else { return }
         let finishedAt = Date()

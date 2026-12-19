@@ -584,6 +584,14 @@ final class CLIServer {
                 self.appendRunEvent(usageEvent, durable: true)
             case .context, .backgroundWake, .heartbeat, .commandFinished:
                 break
+            case .processExit(let exit):
+                var exitEvent = RunJournal.Event(sessionID: self.journalSessionID, runID: runID, kind: .backendExit)
+                exitEvent.backend = exit.backend
+                exitEvent.exitStatus = exit.status
+                exitEvent.stderr = SecretRedaction.redact(exit.stderr)
+                exitEvent.reason = exit.reason
+                exitEvent.status = exit.recovery ?? "failed"
+                self.appendRunEvent(exitEvent, durable: true)
             case .approval(let approval):
                 var approvalEvent = RunJournal.Event(sessionID: self.journalSessionID, runID: runID, kind: .approval)
                 approvalEvent.tool = approval.tool

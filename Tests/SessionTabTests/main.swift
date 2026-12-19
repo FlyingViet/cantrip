@@ -209,6 +209,10 @@ struct SessionTabTests {
             try await testUsageLimitFallback()
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "silent-backend" {
+            try await testSilentBackendRuns()
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "outage-failover" {
             try await testOutageFailover()
             return
@@ -630,6 +634,7 @@ struct SessionTabTests {
         try await testRunContinuity()
         try await testModelTiers()
         try await testUsageLimitFallback()
+        try await testSilentBackendRuns()
         try testSettingsIdentity()
         try testCLIPathRepair()
         try await testSettingsManifest()

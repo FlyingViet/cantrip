@@ -35,6 +35,15 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
     private var usageLimitReport: UsageLimitReport?
     /// A turn is running and owes exactly one terminal `result` event.
     private var turnInFlight = false
+    /// This turn's request, so a turn whose saved session is gone can be sent again in a new one.
+    private var turnRequest: BackendRequest?
+    /// The turn was already retried in a new session (once per turn).
+    private var freshRetrySpent = false
+    /// The CLI refused to start the turn: its error `result` (no reply), until the process exits
+    /// with its status and stderr.
+    private var startupFailure: StartupFailure?
+    /// Stops a process that reported a startup failure but didn't exit by itself.
+    private var startupFailureKill: DispatchWorkItem?
     /// Set by a graceful interrupt while a turn is in flight: the aborted
     /// turn's trailing events (stale tool_results, its error `result`)
     /// arrive on the SAME live process and would otherwise leak into the
@@ -129,6 +138,8 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
         queue.async { [weak self] in
             guard let self else { return }
             self.currentOnEvent = onEvent
+            self.turnRequest = request
+            self.freshRetrySpent = false
             self.hasEmittedText = false
             self.hasEmittedThinking = false
             self.usageLimitText = nil
@@ -1049,7 +1060,8 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
             while let nl = buffer.firstIndex(of: 0x0A) {
                 let lineData = buffer.subdata(in: buffer.startIndex..<nl)
                 buffer.removeSubrange(buffer.startIndex...nl)
-                self?.queue.async { self?.handleLine(lineData) }
+                // A replaced process's last lines (a retry already started) never reach the new turn.
+                self?.queue.async { guard let self, self.process === p else { return }; self.handleLine(lineData) }
             }
         }
 
@@ -1061,21 +1073,13 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
             // cleared) must not emit events or clobber the current run's
             // handles — SIGKILL escalation can land seconds after cancel().
             guard let self, self.process === proc else { return }
-            let onEvent = self.currentOnEvent
             if proc.terminationStatus != 0 {
                 errData.append(stderr.fileHandleForReading.readDataToEndOfFile())
-                let errText = String(data: errData, encoding: .utf8)?
-                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                if proc.terminationReason == .uncaughtSignal {
-                    onEvent?(.done) // cancelled by user
-                } else {
-                    onEvent?(.failure(errText.isEmpty ? "claude exited with status \(proc.terminationStatus)" : errText))
-                }
-            } else {
-                onEvent?(.done)
             }
-            self.process = nil
-            self.stdinHandle = nil
+            let errText = String(data: errData, encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            // On the backend's queue, after the lines this process already wrote (its error `result`).
+            self.queue.async { self.processEnded(proc, stderr: errText) }
         }
 
         do {
@@ -1106,6 +1110,104 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
         }
     }
 
+    /// Claude Code couldn't start a turn: an error `result` with no reply text and the CLI's reason
+    /// (2.1.353, `--resume` for a session whose transcript is gone: `startup_failure_reason`
+    /// `resume_target_not_found`, `errors: ["No conversation found with session ID: …"]`), after
+    /// which the process exits 1 with the same text on stderr.
+    struct StartupFailure: Equatable {
+        let reason: String?
+        let message: String
+
+        static let staleResumeReason = "resume_target_not_found"
+        static let staleResumeStderr = "No conversation found with session ID"
+
+        /// The error `result`'s reason and message when it carries no reply text; nil otherwise.
+        static func parse(_ obj: [String: Any]) -> StartupFailure? {
+            guard obj["type"] as? String == "result", obj["is_error"] as? Bool == true else { return nil }
+            let result = (obj["result"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let reason = obj["startup_failure_reason"] as? String
+            guard reason != nil || result.isEmpty else { return nil }
+            let errors = (obj["errors"] as? [String] ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            let message = errors.isEmpty ? (result.isEmpty ? reason ?? (obj["subtype"] as? String ?? "error") : result)
+                : errors.joined(separator: "; ")
+            return StartupFailure(reason: reason, message: message)
+        }
+    }
+
+    /// The process ended (on the backend's queue). A turn it couldn't start fails with its exit
+    /// status and stderr; a saved session that no longer exists is dropped and the turn is sent
+    /// once more in a new session, which gets the tab's earlier turns.
+    private func processEnded(_ proc: Process, stderr: String) {
+        guard process === proc else { return }
+        startupFailureKill?.cancel()
+        startupFailureKill = nil
+        process = nil
+        stdinHandle = nil
+        let onEvent = currentOnEvent
+        let failure = startupFailure
+        startupFailure = nil
+        let status = proc.terminationStatus
+        let staleResume = failure?.reason == StartupFailure.staleResumeReason
+            || (status != 0 && stderr.contains(StartupFailure.staleResumeStderr))
+        let ended = BackendProcessExit(backend: "Claude Code", status: status, stderr: BackendProcessExit.clipped(stderr),
+                                      reason: failure?.reason ?? (staleResume ? StartupFailure.staleResumeReason : nil))
+        if staleResume {
+            let gone = sessionID ?? "?"
+            sessionID = nil
+            if persistsSession { UserDefaults.standard.removeObject(forKey: seenTurnsKey) }
+            if !freshRetrySpent, let request = turnRequest, let onEvent {
+                freshRetrySpent = true
+                Log.write("claude: saved session \(gone) no longer exists; retrying the turn once in a new session")
+                var recovered = ended
+                recovered.recovery = "retried in a new Claude Code session"
+                onEvent(.processExit(recovered))
+                onEvent(.status("Starting a new Claude Code session…"))
+                cancelInputs()
+                askpass?.stop()
+                resetBackgroundTracking()
+                startProcess(workdir: processWorkdir)
+                guard process != nil else { return } // startProcess reported why it couldn't
+                askpass?.beginTurn()
+                countedRootMessages.removeAll()
+                writeUserMessage(promptWithMissedTurns(request))
+                return
+            }
+            Log.write("claude: saved session \(gone) no longer exists; dropped it")
+        }
+        if let failure {
+            turnInFlight = false
+            onEvent?(.processExit(ended))
+            let detail = ended.stderr.isEmpty || failure.message.contains(ended.stderr) ? failure.message
+                : failure.message + "\n" + ended.stderr
+            onEvent?(.failure("Claude Code exited with status \(status) before starting the turn: \(detail)"))
+        } else if status != 0, proc.terminationReason != .uncaughtSignal {
+            onEvent?(.processExit(ended))
+            onEvent?(.failure(ended.stderr.isEmpty ? "claude exited with status \(status)" : ended.stderr))
+        } else if turnInFlight, proc.terminationReason == .exit {
+            // It quit by itself in the middle of a turn without its `result`: never a silent success.
+            turnInFlight = false
+            onEvent?(.processExit(ended))
+            onEvent?(.failure("Claude Code exited with status 0 before finishing the turn"
+                + (ended.stderr.isEmpty ? "." : ": \(ended.stderr)")))
+        } else {
+            onEvent?(.done) // exited cleanly, or cancelled by the user
+        }
+    }
+
+    /// A startup failure's process normally exits at once; one that doesn't is stopped.
+    private func scheduleStartupFailureKill() {
+        startupFailureKill?.cancel()
+        let owner = process
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, let owner, self.process === owner, self.startupFailure != nil else { return }
+            Log.write("claude: process \(owner.processIdentifier) reported a startup failure but kept running; stopping it")
+            owner.terminate()
+        }
+        startupFailureKill = work
+        queue.asyncAfter(deadline: .now() + 3, execute: work) // check:allow-timer: bounds a CLI that reported a startup failure but never exits
+    }
+
     private func handleLine(_ data: Data) {
         guard let onEvent = currentOnEvent else { return }
         guard !data.isEmpty,
@@ -1116,7 +1218,9 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
         }
         if type != "stream_event" { Log.write("line type=\(type)") }
 
-        if let sid = obj["session_id"] as? String { sessionID = sid }
+        // A startup failure names the session it couldn't open; that one isn't kept.
+        let startupFailure = StartupFailure.parse(obj)
+        if let sid = obj["session_id"] as? String, startupFailure?.reason == nil { sessionID = sid }
 
         // Aborted-turn suppression (see interruptTurn): drop everything
         // from the interrupted turn, up to and including its terminal
@@ -1321,6 +1425,13 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
                 onEvent(.activity(completed))
             }
         case "result":
+            if let startupFailure, startupFailure.reason != nil, process != nil {
+                // The CLI exits next: its status and stderr decide the failure or a fresh-session retry.
+                Log.write("claude: couldn't start the turn (\(startupFailure.reason ?? "")): \(startupFailure.message.prefix(200))")
+                self.startupFailure = startupFailure
+                scheduleStartupFailureKill()
+                return
+            }
             if let usage = obj["modelUsage"] as? [String: Any] {
                 let windows = usage.compactMap { key, value -> (String, Int)? in
                     ((value as? [String: Any])?["contextWindow"] as? Int).map { (key, $0) }
@@ -1346,7 +1457,8 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
                 )))
             }
             if let isError = obj["is_error"] as? Bool, isError,
-               let result = obj["result"] as? String {
+               let result = (obj["result"] as? String).flatMap({ $0.isEmpty ? nil : $0 }) ?? startupFailure?.message {
+                // An error with no reply text (its reasons in `errors`) is a failure too, never a silent done.
                 if let report = usageLimitReport { onEvent(.usageLimit(report)) }
                 onEvent(.failure(result))
             } else if let limit = usageLimitText, !hasEmittedText {

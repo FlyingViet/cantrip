@@ -1357,6 +1357,9 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
             stateLock.withLock { activeTurnUsageLimit = report }
             limitTracker.markLimited(target.backend, model: target.model, message: report.code, report: report)
 
+        case .processExit:
+            break // its `.failure` (if any) follows
+
         case .done:
             limitTracker.clearOutage(target.backend, model: target.model)
             clearTurn(token: token)

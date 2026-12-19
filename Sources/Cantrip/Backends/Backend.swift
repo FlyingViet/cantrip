@@ -609,8 +609,30 @@ enum BackendEvent {
     /// The backend is still working but has nothing to show (a long command's progress tick).
     /// It only keeps the run's inactivity watchdog from firing.
     case heartbeat
+    /// The backend's process ended a turn abnormally: its exit status and stderr, saved to the
+    /// run's history. Sent before the `.failure` it explains, or alone when the backend recovered.
+    case processExit(BackendProcessExit)
     case done                      // stream finished successfully
     case failure(String)           // error message
+}
+
+/// How a backend's CLI process ended, for the run's history (`backend_exit` session event).
+struct BackendProcessExit: Equatable {
+    let backend: String
+    let status: Int32
+    /// The CLI's stderr, trimmed and capped (secrets masked when the run is journaled).
+    let stderr: String
+    /// The CLI's own reason when it gave one (Claude Code's `startup_failure_reason`).
+    var reason: String? = nil
+    /// What Cantrip did about it, e.g. "retried in a new session".
+    var recovery: String? = nil
+
+    static let stderrLimit = 4_000
+
+    static func clipped(_ stderr: String) -> String {
+        let trimmed = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.count > stderrLimit ? String(trimmed.suffix(stderrLimit)) : trimmed
+    }
 }
 
 /// A usage limit as the backend reported it in a structured field, not in prose.

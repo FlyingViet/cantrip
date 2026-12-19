@@ -226,6 +226,8 @@ extension ChatSession {
             recordUsage(usage)
         case .context, .backgroundWake, .commandFinished, .usageLimit, .heartbeat:
             break // several models share the prompt
+        case .processExit(let exit):
+            recordBackendExit(exit)
         case .approval(let approval):
             recordApproval(approval)
         case .done:
@@ -329,6 +331,8 @@ extension ChatSession {
                     self.recordUsage(usage)
                 case .context, .backgroundWake, .commandFinished, .usageLimit, .heartbeat:
                     break
+                case .processExit(let exit):
+                    self.recordBackendExit(exit)
                 case .approval(let approval):
                     self.recordApproval(approval)
                 case .done:
@@ -963,6 +967,9 @@ extension ChatSession {
             break // armWatchdog() above is the point
         case .usageLimit(let report):
             reportedUsageLimit = report
+        case .processExit(let exit):
+            recordBackendExit(exit)
+            if exit.recovery != nil { statusText = "Starting a new session…" }
         case .done:
             reportedUsageLimit = nil
             isWaitingOnBackgroundWatchers = false
