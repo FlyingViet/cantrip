@@ -1220,6 +1220,29 @@ struct CantripInlineTurnReasoningDisclosure: View {
         return false
     }
 
+    /// Above this much reasoning text a turn's timeline no longer follows its newest step.
+    static let followNewestStepMaxReasoningCharacters = 20_000
+
+    static func followsNewestStep(reasoningCharacterCounts: some Sequence<Int>) -> Bool {
+        var total = 0
+        for count in reasoningCharacterCounts {
+            total += count
+            if total > followNewestStepMaxReasoningCharacters { return false }
+        }
+        return true
+    }
+
+    private var followsNewestStep: Bool {
+        Self.followsNewestStep(reasoningCharacterCounts: mergedReasoningSteps.lazy.map { $0.text.count })
+    }
+
+    private func virtualizedTimeline(_ timeline: [CantripTurnActivityEvent]) -> some View {
+        LazyVStack(alignment: .leading, spacing: 12) {
+            expandedTimelineContent(timeline)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     @ViewBuilder
     private func expandedTimelineContent(_ timeline: [CantripTurnActivityEvent]) -> some View {
         if !timeline.isEmpty {
@@ -1328,17 +1351,25 @@ struct CantripInlineTurnReasoningDisclosure: View {
                 // Virtualize oversized streaming/multi-step timelines inside a bounded viewport so
                 // expanding inside non-lazy ChatTranscriptScrollView never rasterizes tens of
                 // thousands of vertical points into CoreAnimation backing memory on iOS.
-                // Opens on the newest step and follows new ones while streaming; scrolling up
-                // stops following and shows "Jump to latest".
-                CantripFollowingScrollView(
-                    maxHeight: Self.virtualizedExpandedMaxHeight,
-                    resetKey: message.id,
-                    accessibilityPrefix: "cantrip.reasoning.inline.\(message.id)"
-                ) {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        expandedTimelineContent(timeline)
+                if followsNewestStep {
+                    // Opens on the newest step and follows new ones while streaming; scrolling up
+                    // stops following and shows "Jump to latest".
+                    CantripFollowingScrollView(
+                        maxHeight: Self.virtualizedExpandedMaxHeight,
+                        resetKey: message.id,
+                        accessibilityPrefix: "cantrip.reasoning.inline.\(message.id)"
+                    ) {
+                        virtualizedTimeline(timeline)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    // Very long reasoning: rows tens of thousands of points tall make a lazy list
+                    // re-estimate its height on every streamed update when it is held at its end
+                    // (4,800 pt -> 130,000 pt -> back), which freezes the main thread. Such a turn
+                    // opens at its first step and stays where the reader put it.
+                    ScrollView(.vertical, showsIndicators: true) {
+                        virtualizedTimeline(timeline)
+                    }
+                    .frame(maxHeight: Self.virtualizedExpandedMaxHeight)
                 }
             } else {
                 VStack(alignment: .leading, spacing: timeline.isEmpty ? 10 : 12) {

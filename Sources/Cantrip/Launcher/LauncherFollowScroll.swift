@@ -179,10 +179,6 @@ private struct LauncherFollowingScrollViewModern<Content: View>: View {
         }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
-        // While following, SwiftUI itself keeps the bottom in place as content grows. Issuing a
-        // scroll command per streamed step instead makes a LazyVStack throw away its measured
-        // heights and re-estimate them (4,800 pt -> 130,000 pt -> back), which stalls the main thread.
-        .defaultScrollAnchor(follow.isFollowing ? .bottom : nil, for: .sizeChanges)
         .onScrollPhaseChange { _, phase in
             follow.setUserScrolling(phase == .interacting || phase == .tracking || phase == .decelerating)
         }

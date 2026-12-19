@@ -101,6 +101,26 @@ final class CantripActivityFollowScrollTests: XCTestCase {
         XCTAssertTrue(follow.geometryChanged(contentHeight: 3_300, distanceFromBottom: 300))
     }
 
+    /// A sub-point gap never triggers a follow scroll: on a lazily measured list that correction
+    /// re-estimates every row height and repeats forever.
+    func testSubPointGapWhilePinnedIssuesNoScroll() {
+        var follow = CantripScrollFollowState()
+        _ = follow.geometryChanged(contentHeight: 4_803, distanceFromBottom: 0)
+        XCTAssertFalse(follow.geometryChanged(contentHeight: 4_804, distanceFromBottom: 0.5))
+        XCTAssertFalse(follow.geometryChanged(contentHeight: 4_806, distanceFromBottom: CantripScrollFollowState.followSlack))
+        XCTAssertTrue(follow.isFollowing)
+        XCTAssertTrue(follow.geometryChanged(contentHeight: 4_900, distanceFromBottom: 94))
+    }
+
+    /// Very long reasoning opens at its first step and isn't kept pinned to its newest one.
+    func testVeryLongReasoningDoesNotFollowNewestStep() {
+        let limit = CantripInlineTurnReasoningDisclosure.followNewestStepMaxReasoningCharacters
+        XCTAssertTrue(CantripInlineTurnReasoningDisclosure.followsNewestStep(reasoningCharacterCounts: []))
+        XCTAssertTrue(CantripInlineTurnReasoningDisclosure.followsNewestStep(reasoningCharacterCounts: [limit / 2, limit / 2]))
+        XCTAssertFalse(CantripInlineTurnReasoningDisclosure.followsNewestStep(reasoningCharacterCounts: [limit / 2, limit / 2, 1]))
+        XCTAssertFalse(CantripInlineTurnReasoningDisclosure.followsNewestStep(reasoningCharacterCounts: [275_000]))
+    }
+
     func testScrollingBackToBottomRepins() {
         var follow = CantripScrollFollowState()
         _ = follow.geometryChanged(contentHeight: 3_000, distanceFromBottom: 0)
