@@ -318,6 +318,132 @@ final class SchedulingTieredGatesXCTests: XCTestCase {
         XCTAssertTrue(log.all.contains { $0.contains("[stall-check] CPU headroom OK") }, "\(log.all)")
     }
 
+    func testTimingGateChecksHeadroomAgainOnceItsSimulatorIsLeased() async throws {
+        let runs = tempRoot.appendingPathComponent("stall-sim-runs")
+        let repo = try makeRepo(
+            gates: [TieredCommandGate(id: "stall-check", label: "Stall check", paths: ["src/**"], script: "Scripts/stall.sh")],
+            scripts: ["stall.sh": "#!/bin/sh\necho run >> '\(runs.path)'\n"],
+            scheduling: ["stall-check": GateSchedule(lane: .timing, simulator: true, simulatorDevice: "iPhone Duo")])
+        let log = Lines()
+        let engine = try makeEngine(log: log)
+        try trust(engine, repo)
+        // Quiet until the Simulator is leased (its start-up, or whatever began during the wait for it), busy after.
+        final class State: @unchecked Sendable {
+            let lock = NSLock()
+            var leased = false
+            var released: [String] = []
+        }
+        let state = State()
+        engine.leaseSimulator = { _, _, _, _ in
+            state.lock.withLock { state.leased = true }
+            return "DUO-1"
+        }
+        engine.releaseSimulatorLeases = { owner in state.lock.withLock { state.released.append(owner) } }
+        engine.headroomSampler = { _ in
+            state.lock.withLock { state.leased }
+                ? GateHeadroomSample(cpuBusy: 0.95, memoryPressure: 1, load: 250, cores: 10)
+                : GateHeadroomSample(cpuBusy: 0.1, memoryPressure: 1, load: 2, cores: 10)
+        }
+        let report = try await runShip(engine, repo, TieredGateRunOptions(snapshot: true, parallel: true, headroomWait: 0.3))
+        let stall = try entry(report, "stall-check")
+        XCTAssertEqual(stall.status, .deferred, stall.summary)
+        XCTAssertTrue(stall.summary.contains("too busy for a timing gate"), stall.summary)
+        XCTAssertEqual(lineCount(runs), 0, "the gate must not measure while its Simulator's start-up keeps the Mac busy")
+        XCTAssertEqual(state.released.count, 1, "the Simulator goes back when the gate is put off")
+        XCTAssertTrue(log.all.contains { $0.contains("[stall-check] leased Simulator") }, "\(log.all)")
+    }
+
+    func testGateWaitingForASimulatorHoldsNoBuildSlot() async throws {
+        let repo = try makeRepo(
+            gates: [TieredCommandGate(id: "stall-check", label: "Stall check", paths: ["src/**"], executable: "true")],
+            scripts: [:],
+            scheduling: ["stall-check": GateSchedule(lane: .timing, simulator: true, simulatorDevice: "iPhone Duo")])
+        let engine = try makeEngine()
+        try trust(engine, repo)
+        // Dec 19: a timing gate took every build slot, then queued 11 minutes for a Simulator while
+        // another tab's build sat behind it.
+        final class State: @unchecked Sendable {
+            let lock = NSLock()
+            var steps: [String] = []
+            func note(_ step: String) { lock.withLock { steps.append(step) } }
+        }
+        let state = State()
+        engine.leaseSimulator = { _, _, _, _ in
+            state.note("simulator")
+            return "DUO-1"
+        }
+        engine.releaseSimulatorLeases = { _ in state.note("simulator released") }
+        engine.buildSlots = { _, exclusive, _, _ in
+            state.note(exclusive ? "every slot" : "one slot")
+            return GateBuildSlots.Hold(index: 0, descriptors: [])
+        }
+        let report = try await runShip(engine, repo, TieredGateRunOptions(snapshot: true, parallel: true, headroomWait: 2))
+        XCTAssertEqual(try entry(report, "stall-check").status, .passed)
+        XCTAssertEqual(state.steps, ["simulator", "every slot", "simulator released"])
+    }
+
+    func testPassIsKeptTheMomentItsGateFinishesNotWhenTheRunEnds() async throws {
+        // Dec 19: a run stopped while its last gate queued for a Simulator had kept none of the six
+        // passes before it; the next try ran them all again.
+        let stamps = tempRoot.appendingPathComponent("stamps", isDirectory: true)
+        let seen = tempRoot.appendingPathComponent("stamps-seen-by-the-last-gate")
+        let repo = try makeRepo(
+            gates: [
+                TieredCommandGate(id: "quick", label: "Quick", paths: ["src/**"], executable: "true"),
+                TieredCommandGate(id: "unit", label: "Unit", paths: ["src/**"], executable: "true"),
+                TieredCommandGate(id: "launch", label: "Launch", paths: ["src/**"], script: "Scripts/last.sh"),
+            ],
+            scripts: ["last.sh": "#!/bin/sh\nls '\(stamps.path)' | grep -c json > '\(seen.path)'\nexit 1\n"],
+            scheduling: ["quick": GateSchedule(lane: .light), "unit": GateSchedule(lane: .light), "launch": GateSchedule(lane: .serial)])
+        let engine = try makeEngine()
+        try trust(engine, repo)
+        let report = try await runShip(engine, repo, TieredGateRunOptions(snapshot: true, parallel: true))
+        XCTAssertEqual(try entry(report, "launch").status, .failed)
+        let count = try String(contentsOf: seen, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertEqual(count, "2", "both earlier passes were already on disk while the last gate ran")
+    }
+
+    func testSimulatorLeaseOfARunThatWasCutShortIsReleasedByTheNextRun() async throws {
+        let repo = try makeRepo(
+            gates: [TieredCommandGate(id: "launch", label: "Launch", paths: ["src/**"], executable: "true")],
+            scripts: [:],
+            scheduling: ["launch": GateSchedule(lane: .serial, simulator: true, simulatorDevice: "iPhone Duo")])
+        let log = Lines()
+        let engine = try makeEngine(log: log)
+        try trust(engine, repo)
+        final class State: @unchecked Sendable {
+            let lock = NSLock()
+            var leased: [String] = []
+            var released: [String] = []
+        }
+        let state = State()
+        engine.leaseSimulator = { _, owner, _, _ in
+            state.lock.withLock { state.leased.append(owner) }
+            return "DUO-1"
+        }
+        engine.releaseSimulatorLeases = { owner in state.lock.withLock { state.released.append(owner) } }
+
+        // Dec 19: a run killed while its gate held a Simulator left the lease in place for hours.
+        let options = TieredGateRunOptions(snapshot: true, parallel: true)
+        let first = try await runShip(engine, repo, options)
+        let cache = GateSnapshotPool.cacheDirectory(for: try XCTUnwrap(first.snapshotPath))
+        let journal = GateSimulatorOwners(cacheDirectory: cache)
+        XCTAssertEqual(journal.drain(), [], "a run that ends on its own leaves no owner on record")
+        XCTAssertEqual(state.released, state.leased)
+
+        let orphan = UUID().uuidString
+        journal.add(orphan)
+        journal.add("not-an-owner; rm -rf /")
+        try "change\n".write(to: repo.appendingPathComponent("src/again.txt"), atomically: true, encoding: .utf8)
+        _ = try git(["add", "-A"], in: repo)
+        _ = try git(["commit", "-q", "-m", "again"], in: repo)
+        _ = try await runShip(engine, repo, options)
+        XCTAssertTrue(state.released.contains(orphan), "\(state.released)")
+        XCTAssertFalse(state.released.contains { $0.contains("rm -rf") }, "only lease owners Cantrip made are released")
+        XCTAssertEqual(journal.drain(), [])
+        XCTAssertTrue(log.all.contains { $0.contains("an earlier run that was cut short left behind") }, "\(log.all)")
+    }
+
     func testHeadroomWaitNeedsConsecutiveQuietSamplesWithinItsBudget() {
         var clock = Date(timeIntervalSince1970: 1_000)
         func sampler(_ values: [Double]) -> (TimeInterval) -> GateHeadroomSample {
@@ -753,6 +879,86 @@ final class SchedulingTieredGatesXCTests: XCTestCase {
         XCTAssertEqual(probe.cpuBusy, 0.25, accuracy: 0.001)
         XCTAssertEqual(probe.freeDiskGB, 67, accuracy: 0.1)
         XCTAssertNil(GateRemoteExecutor.parseProbe("node=v26.13.0\n", roundTripSeconds: 0.2), "a probe that didn't finish is no probe")
+    }
+
+    /// Runs the worker-side script for real under bash, with `home` standing in for the worker's
+    /// home folder, and returns what Cantrip would parse from it.
+    private func runWorkerScript(_ request: GateRemoteRequest, home: URL) throws -> GateRemoteExecutor.ParsedRun? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/bash")
+        process.arguments = ["-s"]
+        process.environment = ["HOME": home.path, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "TMPDIR": NSTemporaryDirectory()]
+        let input = Pipe(), output = Pipe()
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = output
+        try process.run()
+        input.fileHandleForWriting.write(Data(GateRemoteExecutor.runScript(request, syncedDependencies: []).utf8))
+        try input.fileHandleForWriting.close()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return GateRemoteExecutor.parseRun(String(decoding: data, as: UTF8.self))
+    }
+
+    func testWorkerScriptReallyRunsTheGateAtTheCommitAndStopsOnlyItsOwnProcesses() throws {
+        // The worker's checkout as Cantrip prepares it: a repository holding the pushed commit.
+        let source = try makeRepo(gates: [], scripts: ["gate.sh": "#!/bin/sh\necho \"gate ran at $(git rev-parse --short HEAD) as $CANTRIP_GATE_ID\"\nexit ${GATE_EXIT:-0}\n"])
+        let commit = try git(["rev-parse", "HEAD"], in: source)
+        let home = tempRoot.appendingPathComponent("worker-home", isDirectory: true)
+        let checkout = home.appendingPathComponent(GateRemoteExecutor.remoteDirectory(repoKey: "abc123"), isDirectory: true)
+        try FileManager.default.createDirectory(at: checkout.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let clone = try ProcessRunner.run("/usr/bin/git", ["clone", "-q", source.path, checkout.path], errorOutput: .merge, timeout: 30)
+        XCTAssertTrue(clone.succeeded, clone.text)
+        // Left dirty and on another commit by whatever ran there before: the script must put that right.
+        try git(["checkout", "-q", "--detach", "HEAD~1"], in: checkout)
+        try "stale\n".write(to: checkout.appendingPathComponent("leftover.txt"), atomically: true, encoding: .utf8)
+
+        func request(_ command: [String], timeout: TimeInterval = 60, protected: [String] = []) -> GateRemoteRequest {
+            GateRemoteRequest(worker: studio, snapshotPath: source.path, commit: commit, repoKey: "abc123", gateID: "web-tests",
+                              tier: "ship", command: command, workdir: ".", timeout: timeout, developerDirectory: nil,
+                              dependencies: [], dependencyFingerprint: "", protectedProcesses: protected)
+        }
+
+        let passed = try XCTUnwrap(runWorkerScript(request(["/bin/sh", "Scripts/gate.sh"]), home: home))
+        XCTAssertEqual(passed.state, "done")
+        XCTAssertEqual(passed.exitCode, 0)
+        XCTAssertEqual(passed.changedFiles, [])
+        XCTAssertTrue(passed.output.contains("gate ran at \(commit.prefix(7)) as web-tests"), passed.output)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: checkout.appendingPathComponent("leftover.txt").path))
+
+        let failed = try XCTUnwrap(runWorkerScript(request(["/bin/sh", "-c", "echo boom; exit 3"]), home: home))
+        XCTAssertEqual(failed.exitCode, 3, "the gate's own verdict comes back as it is")
+        XCTAssertEqual(failed.state, "done")
+
+        let dirtied = try XCTUnwrap(runWorkerScript(request(["/bin/sh", "-c", "echo x > made-by-the-gate.txt"]), home: home))
+        XCTAssertEqual(dirtied.changedFiles, ["made-by-the-gate.txt"], "a pass from a checkout the gate changed can be told apart")
+
+        // Too long: only the gate's own process group is stopped, children included.
+        let child = tempRoot.appendingPathComponent("gate-child.pid")
+        let began = Date()
+        let slow = try XCTUnwrap(runWorkerScript(
+            request(["/bin/sh", "-c", "/bin/sleep 300 & echo $! > '\(child.path)'; wait"], timeout: 1), home: home))
+        XCTAssertEqual(slow.state, "timeout")
+        XCTAssertLessThan(Date().timeIntervalSince(began), 30)
+        let childPID = try XCTUnwrap(Int32(try String(contentsOf: child, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
+        XCTAssertNotEqual(kill(childPID, 0), 0, "nothing of the gate keeps running on the worker")
+
+        // A protected workload (found by its command line) is there: the gate doesn't start at all.
+        let token = "bench_runner_\(UUID().uuidString.prefix(8))"
+        let bench = tempRoot.appendingPathComponent("\(token).sh")
+        try "#!/bin/sh\nsleep 120\n".write(to: bench, atomically: true, encoding: .utf8)
+        let benchmark = Process()
+        benchmark.executableURL = URL(fileURLWithPath: "/bin/sh")
+        benchmark.arguments = [bench.path]
+        try benchmark.run()
+        defer { benchmark.terminate() }
+        let ran = tempRoot.appendingPathComponent("gate-ran-beside-the-benchmark")
+        let yielded = try XCTUnwrap(runWorkerScript(
+            request(["/bin/sh", "-c", "touch '\(ran.path)'"], protected: [token]), home: home))
+        XCTAssertEqual(yielded.state, "unavailable")
+        XCTAssertTrue(yielded.reason?.hasPrefix("protected-workload:") == true, "\(yielded)")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ran.path))
+        XCTAssertTrue(benchmark.isRunning, "the benchmark is never signalled")
     }
 
     func testProtectedProcessCheckFindsADriverScriptByItsCommandLineAndNeverItself() throws {

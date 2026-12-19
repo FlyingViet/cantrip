@@ -138,6 +138,21 @@ extension CantripCLI {
                     Log.write("gates: \(line)")
                 }
             }
+            // Stopped from the keyboard or by a kill: the Simulators its gates leased go back first.
+            var stopSources: [DispatchSourceSignal] = []
+            if options.snapshot || options.parallel || options.fleet {
+                for stop in [SIGINT, SIGTERM] {
+                    signal(stop, SIG_IGN)
+                    let source = DispatchSource.makeSignalSource(signal: stop, queue: .global(qos: .userInitiated))
+                    source.setEventHandler {
+                        engine.releaseLiveSimulatorLeases()
+                        exit(128 + stop)
+                    }
+                    source.resume()
+                    stopSources.append(source)
+                }
+            }
+            defer { stopSources.forEach { $0.cancel() } }
             let capturedDir = dir
             let capturedTier = tier
             let capturedBase = base

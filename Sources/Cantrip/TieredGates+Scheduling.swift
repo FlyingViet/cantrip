@@ -368,6 +368,51 @@ enum GateSnapshotPool {
     }
 }
 
+/// The Simulator lease owners of the run in flight, kept beside the verification checkout. A run
+/// that is cut short (a kill, a restart) can't hand its Simulators back, and a lease nobody
+/// releases holds one of the few that may run at once for hours. The next run for the repository
+/// is the only one that can hold the checkout, so whatever it finds here is left over: it
+/// releases those first.
+struct GateSimulatorOwners {
+    private static let lock = NSLock()
+    let file: URL
+
+    init(cacheDirectory: String) {
+        file = URL(fileURLWithPath: cacheDirectory, isDirectory: true).appendingPathComponent("simulator-owners")
+    }
+
+    private func read() -> [String] {
+        ((try? String(contentsOf: file, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+            .filter { UUID(uuidString: $0) != nil }
+    }
+
+    private func write(_ owners: [String]) {
+        guard !owners.isEmpty else {
+            try? FileManager.default.removeItem(at: file)
+            return
+        }
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data((owners.joined(separator: "\n") + "\n").utf8).write(to: file, options: .atomic)
+    }
+
+    func add(_ owner: String) {
+        Self.lock.withLock { write(read().filter { $0 != owner } + [owner]) }
+    }
+
+    func remove(_ owner: String) {
+        Self.lock.withLock { write(read().filter { $0 != owner }) }
+    }
+
+    /// Every owner on record, forgotten here: the caller releases them.
+    func drain() -> [String] {
+        Self.lock.withLock {
+            let owners = read()
+            write([])
+            return owners
+        }
+    }
+}
+
 /// Whether a gate has ever run to an end of its own in a verification checkout. Until it has, its
 /// build folders there are cold and a timeout says nothing about the code.
 struct GateWarmth {
@@ -643,7 +688,8 @@ extension TieredGatesEngine {
         baseCommit: String?,
         verbose: Bool,
         sandboxMode: WorkspaceSandboxMode,
-        options: TieredGateRunOptions
+        options: TieredGateRunOptions,
+        passed: (ScheduledJob, ScheduledResult) -> Void = { _, _ in }
     ) -> [String: ScheduledResult] {
         let lock = NSLock()
         var results: [String: ScheduledResult] = [:]
@@ -652,6 +698,12 @@ extension TieredGatesEngine {
             let result = runJob(job, snapshot: snapshot, tier: tier, baseCommit: baseCommit, verbose: verbose,
                                 sandboxMode: sandboxMode, options: options, localName: localName, checkSnapshot: checkSnapshot)
             lock.withLock { results[job.gate.id] = result }
+        }
+        /// A pass is reported the moment nothing can take it back, so a run that is cut short later
+        /// (a restart, a kill during a long gate) has still kept it.
+        func settle(_ job: ScheduledJob) {
+            guard let result = lock.withLock({ results[job.gate.id] }), result.outcome.status == .passed else { return }
+            passed(job, result)
         }
         let lane: (ScheduledJob) -> GateSchedule.Lane = { options.parallel ? $0.schedule.effectiveLane : .serial }
         let overlapping = jobs.filter { lane($0) == .light || lane($0) == .build }
@@ -686,9 +738,17 @@ extension TieredGatesEngine {
                     }
                 }
             }
+            // Only now is a pass among them final.
+            for job in overlapping { settle(job) }
         }
-        for job in jobs where lane(job) == .serial { runOne(job, checkSnapshot: true) }
-        for job in jobs where lane(job) == .timing { runOne(job, checkSnapshot: true) }
+        for job in jobs where lane(job) == .serial {
+            runOne(job, checkSnapshot: true)
+            settle(job)
+        }
+        for job in jobs where lane(job) == .timing {
+            runOne(job, checkSnapshot: true)
+            settle(job)
+        }
         return results
     }
 
@@ -736,49 +796,70 @@ extension TieredGatesEngine {
             }
         }
 
-        // Here: a build slot, then for a timing gate a quiet CPU.
-        var hold: GateBuildSlots.Hold?
-        if lane != .light {
-            hold = buildSlots(gate.id, lane == .timing, options.slotWait) { self.log("[\(gate.id)] \($0)") }
-            guard hold != nil else {
-                return deferred(gate, "no build slot came free in \(Int(options.slotWait)) s", waited: Date().timeIntervalSince(waitStart),
-                                machine: localName)
-            }
+        // Here. In this order, so the scarce things are held for the shortest time: a Simulator of its
+        // own (other gates and tabs keep building while it waits for one), then a build slot, then for
+        // a timing gate a quiet CPU. All of it before the gate's clock starts.
+        func putOff(_ reason: String) -> ScheduledResult {
+            log("[\(gate.id)] deferred: \(reason)")
+            return deferred(gate, reason, waited: Date().timeIntervalSince(waitStart), machine: localName)
         }
-        defer { hold?.release() }
-        if lane == .timing {
+        /// Nil once the CPU is quiet enough for a timing gate; else why it has to wait for another try.
+        func busyReason() -> String? {
             let sampler = headroomSampler
             let headroom = GateHeadroom.wait(policy: headroomPolicy, budget: options.headroomWait, sampler: { sampler($0) },
                                              log: { self.log("[\(gate.id)] \($0)") })
             guard headroom.admitted else {
-                let reason = "\(localName) stayed too busy for a timing gate for \(Int(headroom.waited)) s "
+                return "\(localName) stayed too busy for a timing gate for \(Int(headroom.waited)) s "
                     + "(\(headroom.last.summary); needs \(Int(headroomPolicy.maxCPUBusy * 100))% or less). It runs when the Mac is quieter"
-                log("[\(gate.id)] deferred: \(reason)")
-                return deferred(gate, reason, waited: Date().timeIntervalSince(waitStart), machine: localName)
             }
             log("[\(gate.id)] CPU headroom OK after \(Int(headroom.waited)) s (\(headroom.last.summary))")
+            return nil
         }
         // One cache folder per repository beside the checkout: gate scripts keep their build folders there.
         var extra: [String: String] = ["CANTRIP_GATE_CACHE_DIR": GateSnapshotPool.cacheDirectory(for: snapshot.path)]
-        if let hold, lane != .light { extra[BuildQueue.slotVariable] = String(hold.index) }
-        var simulatorOwner: String?
-        defer {
-            if let simulatorOwner { releaseSimulatorLeases(simulatorOwner) }
-        }
-        if job.schedule.usesSimulator {
-            // Its own lease owner: two gates never get the same Simulator, and a killed gate's lease ends with it.
-            let owner = UUID().uuidString
-            simulatorOwner = owner
-            extra[TabInsight.tabIDVariable] = owner
-            if let device = job.schedule.simulatorDevice {
-                guard let udid = leaseSimulator(device, owner, options.slotWait, { self.log("[\(gate.id)] \($0)") }) else {
-                    let reason = "no \(device) Simulator came free in \(Int(options.slotWait)) s"
-                    log("[\(gate.id)] deferred: \(reason)")
-                    return deferred(gate, reason, waited: Date().timeIntervalSince(waitStart), machine: localName)
-                }
-                log("[\(gate.id)] leased Simulator \(udid.prefix(8)) for this gate alone")
+        let owners = GateSimulatorOwners(cacheDirectory: GateSnapshotPool.cacheDirectory(for: snapshot.path))
+        var simulatorOwner: String? {
+            didSet {
+                guard let simulatorOwner else { return }
+                owners.add(simulatorOwner)
+                runLogLock.withLock { liveSimulatorOwners.append(simulatorOwner) }
             }
         }
+        defer {
+            if let simulatorOwner {
+                releaseSimulatorLeases(simulatorOwner)
+                owners.remove(simulatorOwner)
+                runLogLock.withLock { liveSimulatorOwners.removeAll { $0 == simulatorOwner } }
+            }
+        }
+        if job.schedule.usesSimulator {
+            // Its own lease owner: two gates never get the same Simulator, and the lease is this gate's to end.
+            let owner = UUID().uuidString
+            extra[TabInsight.tabIDVariable] = owner
+            if let device = job.schedule.simulatorDevice {
+                // A Mac that is too busy anyway doesn't start a Simulator just to put the gate off.
+                if lane == .timing, let reason = busyReason() { return putOff(reason) }
+                simulatorOwner = owner
+                guard let udid = leaseSimulator(device, owner, options.slotWait, { self.log("[\(gate.id)] \($0)") }) else {
+                    return putOff("no \(device) Simulator came free in \(Int(options.slotWait)) s")
+                }
+                log("[\(gate.id)] leased Simulator \(udid.prefix(8)) for this gate alone")
+            } else {
+                simulatorOwner = owner
+            }
+        }
+        var hold: GateBuildSlots.Hold?
+        if lane != .light {
+            hold = buildSlots(gate.id, lane == .timing, options.slotWait) { self.log("[\(gate.id)] \($0)") }
+            guard let taken = hold else {
+                return putOff("no build slot came free in \(Int(options.slotWait)) s")
+            }
+            extra[BuildQueue.slotVariable] = String(taken.index)
+        }
+        defer { hold?.release() }
+        // With every slot held nothing the queue controls starts beside it; the wait for a Simulator
+        // may have been long and one starting up is a burst of work, so this is the check that counts.
+        if lane == .timing, let reason = busyReason() { return putOff(reason) }
         let waited = Date().timeIntervalSince(waitStart)
         let raw = executeCommandGate(gate, repoRoot: snapshot.path, tier: tier, baseCommit: baseCommit, verbose: verbose,
                                      sandboxModeOverride: sandboxMode, extraEnvironment: extra)
@@ -869,6 +950,15 @@ extension TieredGatesEngine {
         (try? SimulatorPool.acquire(device: device, os: nil, tab: owner, wait: budget, progress: log))?.lease.udid
     }
 
+    /// Hands back the Simulators of gates still running: for a command-line run that is being stopped.
+    func releaseLiveSimulatorLeases() {
+        let owners: [String] = runLogLock.withLock {
+            defer { liveSimulatorOwners = [] }
+            return liveSimulatorOwners
+        }
+        for owner in owners { releaseSimulatorLeases(owner) }
+    }
+
     /// One scheduling decision: kept for the report and sent to the log (`gates: …` in Cantrip.log).
     func log(_ line: String) {
         runLogLock.withLock { runLog.append(line) }
@@ -918,6 +1008,12 @@ extension TieredGatesEngine {
             return nil
         }
         defer { snapshot.release() }
+        // Holding the checkout means no other run for this repository is in flight.
+        let leftBehind = GateSimulatorOwners(cacheDirectory: GateSnapshotPool.cacheDirectory(for: snapshot.path)).drain()
+        if !leftBehind.isEmpty {
+            for owner in leftBehind { releaseSimulatorLeases(owner) }
+            log("released \(leftBehind.count) Simulator lease(s) an earlier run that was cut short left behind")
+        }
         let uncommitted = git(sourceRoot, ["status", "--porcelain", "-uall"])?.split(separator: "\n").count ?? 0
         log("verifying commit \(commit.prefix(10)) in \(snapshot.path)"
             + (uncommitted > 0 ? " (\(uncommitted) uncommitted file(s) in \(sourceRoot) are not part of it)" : ""))
@@ -984,8 +1080,15 @@ extension TieredGatesEngine {
             }
         }
 
+        // Stamped whatever the directory looks like now: the commit was verified, not the directory.
         let scheduled = runScheduled(jobs, snapshot: snapshot, tier: tier, baseCommit: baseCommitForTamperCheck,
-                                     verbose: verbose, sandboxMode: sandboxMode, options: options)
+                                     verbose: verbose, sandboxMode: sandboxMode, options: options) { job, result in
+            guard let key = job.entry.stampKey else { return }
+            self.stampStore.record(TieredGatePassStamp(
+                schemaVersion: TieredGateStampStore.schemaVersion, gateID: job.gate.id, tier: tier.rawValue,
+                stampKey: key, headSHA: commit, createdAt: Date(), durationMS: result.outcome.durationMS,
+                summary: result.outcome.summary, machine: result.placement.machine, toolchain: result.placement.toolchain))
+        }
         for job in jobs {
             let gate = job.gate
             guard let result = scheduled[gate.id] else { continue }
@@ -993,13 +1096,6 @@ extension TieredGatesEngine {
             switch outcome.status {
             case .passed:
                 ranCount += 1
-                // Stamped whatever the directory looks like now: the commit was verified, not the directory.
-                if let key = job.entry.stampKey {
-                    stampStore.record(TieredGatePassStamp(
-                        schemaVersion: TieredGateStampStore.schemaVersion, gateID: gate.id, tier: tier.rawValue,
-                        stampKey: key, headSHA: commit, createdAt: Date(), durationMS: outcome.durationMS,
-                        summary: outcome.summary, machine: result.placement.machine, toolchain: result.placement.toolchain))
-                }
                 telemetryStore.recordGate(gateID: gate.id, tier: tier.rawValue, status: "pass", durationMS: outcome.durationMS)
             case .deferred:
                 deferredCount += 1

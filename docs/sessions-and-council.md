@@ -378,7 +378,9 @@ match ([details](updating-and-troubleshooting.md#new-worktrees-reuse-installed-p
   two at once, one while the Mac is busy) before their timeout starts,
   `timing` gates (frame pacing, stalls) run alone and only once the CPU has
   been 60% busy or less for two samples in a row, and a `simulator` gate
-  leases its own Simulator, released when it ends. A gate that can't get the
+  leases its own Simulator, released when it ends (it waits for the Simulator
+  first and takes its build slot after, so a gate in the Simulator line never
+  holds up builds). A gate that can't get the
   Mac (no headroom, slot or Simulator in time), or that something outside
   killed, is not a failure: the card reads *Waiting: pre-merge check (…)
   hasn't finished: …*, and Cantrip tries again within two minutes. A gate

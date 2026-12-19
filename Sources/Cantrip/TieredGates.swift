@@ -445,6 +445,8 @@ final class TieredGatesEngine: @unchecked Sendable {
     var logSink: (@Sendable (String) -> Void)? = { Log.write("gates: \($0)") }
     let runLogLock = NSLock()
     var runLog: [String] = []
+    /// Lease owners of Simulator gates running right now (guarded by `runLogLock`).
+    var liveSimulatorOwners: [String] = []
 
     init(
         trustStore: TieredGatesTrustStore = .shared,
