@@ -243,9 +243,9 @@ struct CantripFollowingScrollView<Content: View>: View {
             if follow.geometryChanged(contentHeight: reading.contentHeight, distanceFromBottom: reading.distanceFromBottom, offsetY: reading.offsetY) {
                 scrollToBottom()
             } else if (!follow.isFollowing || !wasFollowing), !follow.userIsScrolling, !position.isPositionedByUser,
-                      let targetY = offsets.programmaticY, abs(targetY - reading.offsetY) > 0.5 {
+                      offsets.programmaticY.map({ abs($0 - reading.offsetY) > 0.5 }) ?? true {
                 // Moved without a drag (VoiceOver, keyboard, programmatic scroll): sync `position`
-                // while unpinned (and on re-pin) so a view re-render doesn't snap back.
+                // while unpinned (and on re-pin) so `.initialOffset` or a prior offset doesn't snap back.
                 scrollToOffset(reading.offsetY)
             }
         }
