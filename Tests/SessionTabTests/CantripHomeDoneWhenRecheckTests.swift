@@ -76,6 +76,28 @@ extension SessionTabTests {
         precondition(later.replies == ["Proofs pass."] && later.lastID == messages[5].id, "\(later)")
         precondition(CantripHomeDoneWhen.recheckReplies(own: own, later: ["one", "two", "three"]) == ["A is staged.", "two", "three"],
                      "a re-check keeps the handoff's own last reply and the latest two")
+
+        // A wait's wake continues the handoff's own span; what it adds after the check is a later turn.
+        let runW = UUID(), runWake = UUID()
+        var waitTab = [user("PROMPT-W", run: runW), reply("Staged; a waiter confirms the install.", run: runW)]
+        var waited = CantripHomeDelegation(tabID: tabID, tabTitle: "Cantrip", summary: "W", prompt: "PROMPT-W", createdAt: Date())
+        waited.tabMessageID = waitTab[0].id
+        let checkedAt = Date()
+        var wake = user(HomeUpcoming.waitWakePrefix + "“Install” ended.) Verify it.", run: runWake)
+        wake.createdAt = checkedAt.addingTimeInterval(60)
+        var proof = reply("Live on v2; every proof passes.", run: runWake)
+        proof.createdAt = checkedAt.addingTimeInterval(90)
+        waitTab += [wake, proof]
+        precondition(CantripHomeDelegations.handoffReplies(waited, in: waitTab).count == 2, "the wake joins the handoff's span")
+        precondition(CantripHomeDelegations.laterReplies(waited, others: [waited], in: waitTab) == nil,
+                     "a handoff that was never checked has no later turns inside its span")
+        waited.doneWhenHistory = [.init(at: checkedAt, state: "unchecked", note: "Waits for the install.", recheck: false)]
+        let woke = try requireRecheck(CantripHomeDelegations.laterReplies(waited, others: [waited], in: waitTab))
+        precondition(woke.replies == ["Live on v2; every proof passes."] && woke.lastID == proof.id, "\(woke)")
+        precondition(CantripHomeDoneWhen.recheckReplies(own: CantripHomeDelegations.handoffReplies(waited, in: waitTab),
+                                                        later: woke.replies)
+                     == ["Staged; a waiter confirms the install.", "Live on v2; every proof passes."],
+                     "the checked reply, then the wake's proof, without repeating it")
     }
 
     /// (1) A handoff waiting on its install is checked again when a later turn of its tab reports

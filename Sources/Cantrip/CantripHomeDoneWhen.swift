@@ -217,7 +217,7 @@ enum CantripHomeDoneWhen {
 
     /// A re-check's replies: the handoff's own last reply, then the tab's latest two from later turns.
     static func recheckReplies(own: [String], later: [String]) -> [String] {
-        let last = own.last { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let last = own.last { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !later.contains($0) }
         return (last.map { [$0] } ?? []) + later.suffix(2)
     }
 

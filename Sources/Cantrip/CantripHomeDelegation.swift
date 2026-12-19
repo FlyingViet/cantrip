@@ -1286,18 +1286,25 @@ final class CantripHomeDelegations {
     }
 
     /// The tab's replies after a finished handoff's span, leaving out other handoffs' runs (`others`
-    /// in the same tab), with the newest one's ID; nil while there are none.
+    /// in the same tab), with the newest one's ID; nil while there are none. Turns that joined the
+    /// span after its last check count too: a wait's wake continues the handoff, and that is where
+    /// the proofs after an install arrive.
     static func laterReplies(_ handoff: CantripHomeDelegation, others: [CantripHomeDelegation], in messages: [ChatMessage],
                              waitsForAnswer: Bool = true) -> (replies: [String], lastID: UUID)? {
-        guard handoff.tabMessageID != nil, let span = span(of: handoff, in: messages, waitsForAnswer: waitsForAnswer),
-              span.end < messages.endIndex else { return nil }
+        guard handoff.tabMessageID != nil, let span = span(of: handoff, in: messages, waitsForAnswer: waitsForAnswer)
+        else { return nil }
         var excluded = IndexSet()
         for other in others where other.id != handoff.id && other.tabID == handoff.tabID {
             guard let range = self.span(of: other, in: messages, waitsForAnswer: waitsForAnswer),
                   range.start >= span.end else { continue }
             excluded.insert(integersIn: range.start..<range.end)
         }
-        let included = IndexSet(integersIn: span.end..<messages.endIndex).subtracting(excluded)
+        var included = IndexSet(integersIn: span.end..<messages.endIndex).subtracting(excluded)
+        if let checked = handoff.doneWhenHistory?.last?.at {
+            included.formUnion(IndexSet(messages.indices[span.start..<span.end].filter {
+                (messages[$0].createdAt ?? .distantPast) > checked
+            }))
+        }
         let later = scopedReplies(in: messages, indices: included).filter {
             !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
