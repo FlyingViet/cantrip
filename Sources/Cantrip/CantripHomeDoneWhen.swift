@@ -93,7 +93,10 @@ enum CantripHomeDoneWhen {
             let reason = try container.decodeIfPresent(String.self, forKey: .waitingFor) ?? ""
             waitingFor = Waiting(rawValue: reason.lowercased())
             guard reason.isEmpty || waitingFor != nil else { throw MessageRoutingError.invalidResponse }
-            issue = try container.decodeIfPresent(Issue.self, forKey: .issue)
+            // A met verdict often sends "issue":"" for none.
+            let kind = try container.decodeIfPresent(String.self, forKey: .issue) ?? ""
+            issue = Issue(rawValue: kind)
+            guard kind.isEmpty || issue != nil else { throw MessageRoutingError.invalidResponse }
             evidence = try container.decodeIfPresent([String].self, forKey: .evidence) ?? []
         }
 
@@ -123,17 +126,44 @@ enum CantripHomeDoneWhen {
 
         static func parse(_ text: String, input: Input) throws -> Verdict {
             let verdict = try parse(text)
-            guard verdict.evidence.allSatisfy({ quote in input.replies.contains { $0.contains(quote) } }) else {
-                throw MessageRoutingError.invalidResponse
+            if let quote = verdict.evidence.first(where: { !CantripHomeDoneWhen.grounded($0, in: input.replies) }) {
+                throw MessageRoutingError.rejected("quoted evidence isn't in the replies: \"\(quote.prefix(120))\"")
             }
             if verdict.met {
                 let items = input.doneWhen.split(whereSeparator: \.isNewline).filter {
                     $0.range(of: #"^\s*(?:[-*•]|\d+[.)])\s+"#, options: .regularExpression) != nil
                 }
-                guard verdict.evidence.count >= items.count else { throw MessageRoutingError.invalidResponse }
+                guard verdict.evidence.count >= items.count else {
+                    throw MessageRoutingError.rejected("met with \(verdict.evidence.count) quotes for \(items.count) criteria")
+                }
             }
             return verdict
         }
+    }
+
+    /// Whether a quoted piece of evidence is in the replies. Models trim quotes: they drop Markdown
+    /// emphasis, change case, join fragments with "…", add a label ("Zero-arg run: \"…\"") or skip a
+    /// clause. So the quote is split into clauses (at quote marks, ellipses, commas, semicolons and
+    /// arrows) and counts when its clauses found verbatim (after that normalization) cover at least
+    /// 60% of its text, one of them 12+ characters. A claim the replies don't make still fails.
+    static func grounded(_ quote: String, in replies: [String]) -> Bool {
+        func normalized(_ text: String) -> String {
+            var text = text.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "__", with: "")
+            for (from, to) in [("\u{2018}", "'"), ("\u{2019}", "'"), ("\u{201C}", "\""), ("\u{201D}", "\"")] {
+                text = text.replacingOccurrences(of: from, with: to)
+            }
+            return text.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
+        }
+        let haystacks = replies.map(normalized)
+        let separators = CharacterSet(charactersIn: "\"\u{201C}\u{201D},;\u{2192}\u{2026}")
+        let clauses = quote.replacingOccurrences(of: "...", with: "\u{2026}")
+            .components(separatedBy: separators)
+            .map { normalized($0).trimmingCharacters(in: CharacterSet(charactersIn: " .:-()")) }
+            .filter { $0.count >= 6 }
+        let found = clauses.filter { clause in haystacks.contains { $0.contains(clause) } }
+        let total = clauses.reduce(0) { $0 + $1.count }
+        guard total > 0, let longest = found.map(\.count).max(), longest >= 12 else { return false }
+        return Double(found.reduce(0) { $0 + $1.count }) >= 0.6 * Double(total)
     }
 
     struct Input: Encodable, Equatable {

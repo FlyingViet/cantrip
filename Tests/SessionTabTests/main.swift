@@ -222,6 +222,12 @@ struct SessionTabTests {
             try await testRunWatchdog()
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "donewhen-router" {
+            try await testDoneWhenRouterFallback()
+            try await testCantripHomeDoneWhen()
+            try await testCantripHomeDoneWhenRechecks()
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "prompt-efficiency" {
             try await testModelTiers()
             try await testCantripHomeDoneWhen()
@@ -666,6 +672,7 @@ struct SessionTabTests {
         try await testHandoffReport()
         try testComposerKeys()
         try await testCantripHomeDoneWhen()
+        try await testDoneWhenRouterFallback()
         try await testCantripHomeDoneWhenRechecks()
         try await testCantripHomeNewTabs()
         try await testCantripHomeListsEveryOpenTab()
