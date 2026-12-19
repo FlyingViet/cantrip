@@ -851,6 +851,7 @@ final class SchedulingTieredGatesXCTests: XCTestCase {
         XCTAssertTrue(script.contains("export DEVELOPER_DIR='/Applications/Xcode.app/Contents/Developer'"))
         XCTAssertTrue(script.contains("-ge 120"))
         XCTAssertTrue(GateRemoteExecutor.probeScript(protectedProcesses: ["bench_runner"]).contains("protected=$(protected)"))
+        XCTAssertEqual(GateRemoteExecutor.syncReceiver, "/usr/sbin/taskpolicy -b /usr/bin/rsync", "a sync is a background task on the worker")
 
         let done = try XCTUnwrap(GateRemoteExecutor.parseRun("ok 12 tests\n\n\(GateRemoteExecutor.resultMarker) state=done exit=0 seconds=14 dirty=\n"))
         XCTAssertEqual(done, .init(state: "done", exitCode: 0, seconds: 14, changedFiles: [], reason: nil, output: "ok 12 tests"))

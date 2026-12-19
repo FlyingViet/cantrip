@@ -404,6 +404,9 @@ enum GateRemoteExecutor {
     static let workerPath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
     static let resultMarker = "__CANTRIP_GATE__"
     static let syncTimeout: TimeInterval = 300
+    /// The receiving end of a dependency sync runs as a background task there (efficiency cores,
+    /// throttled disk), so a copy in flight doesn't weigh on a workload that starts meanwhile.
+    static let syncReceiver = "/usr/sbin/taskpolicy -b /usr/bin/rsync"
 
     static func quote(_ value: String) -> String { FleetRunEngine.posixSingleQuote(value) }
 
@@ -607,15 +610,21 @@ enum GateRemoteExecutor {
         let markers = dependencies.map { "echo \"dep=\($0)|$(cat \(quote(dependencyMarker($0))) 2>/dev/null)\"" }.joined(separator: "\n")
         let prepare = """
         set -u
+        \(protectedCheck(request.protectedProcesses))
+        p=$(protected); [ -z "$p" ] || { echo "busy=$p"; exit 0; }
         mkdir -p "$HOME"/\(quote(directory)) && cd "$HOME"/\(quote(directory)) || exit 3
         [ -d .git ] || git init --quiet . || exit 4
         \(markers)
         echo ready=ok
         """
-        guard let prepared = ssh(worker, options: options, script: prepare, timeout: 30), prepared.succeeded,
-              prepared.text.contains("ready=ok") else {
+        guard let prepared = ssh(worker, options: options, script: prepare, timeout: 30), prepared.succeeded else {
             return lost("couldn't prepare its checkout")
         }
+        // Started since the probe: nothing is sent there, and the link is fine.
+        if let busy = prepared.text.split(separator: "\n").first(where: { $0.hasPrefix("busy=") }) {
+            return .unavailable("a protected workload started there (\(busy.dropFirst(5)))")
+        }
+        guard prepared.text.contains("ready=ok") else { return lost("couldn't prepare its checkout") }
         var current: Set<String> = []
         for line in prepared.text.split(separator: "\n") where line.hasPrefix("dep=") {
             let parts = line.dropFirst(4).split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
@@ -645,7 +654,8 @@ enum GateRemoteExecutor {
             _ = ssh(worker, options: options, script: "mkdir -p \"$HOME\"/\(quote(directory + "/" + parent))", timeout: 30)
             log("syncing \(dependency) to \(worker.id)")
             guard let copied = try? ProcessRunner.run(
-                "/usr/bin/rsync", ["-a", "--delete", "-e", sshCommand, real + "/", "\(target):\(directory)/\(dependency)/"],
+                "/usr/bin/rsync",
+                ["-a", "--delete", "-e", sshCommand, "--rsync-path=\(syncReceiver)", real + "/", "\(target):\(directory)/\(dependency)/"],
                 environment: GoalPredicateEvaluator.scrubbedCommandEnvironment(), errorOutput: .merge,
                 timeout: syncTimeout, outputLimit: 64_000), copied.succeeded else {
                 return lost("couldn't sync \(dependency) to it")
