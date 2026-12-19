@@ -584,7 +584,8 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
         tracker.updateRateLimit(type: type, resetsAtEpoch: resets, status: status, percentUsed: percent)
         guard status == "rejected" else { return nil }
         return UsageLimitReport(code: "rate_limit/\(type)", resetsAt: Date(timeIntervalSince1970: resets),
-                                scope: BackendLimitTracker.claudeScope(window: type))
+                                scope: BackendLimitTracker.claudeScope(window: type),
+                                window: info["rateLimitType"] as? String)
     }
 
     /// Copilot's watcher and parallel-request conventions, in Claude Code's terms.

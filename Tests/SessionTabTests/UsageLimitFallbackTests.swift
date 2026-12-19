@@ -12,6 +12,34 @@ private final class LimitBackend: Backend {
     func reset() {}
 }
 
+/// Usage reads with scripted answers: each `read()` is one refresh, five minutes after the last.
+private final class UsageReads {
+    var clock: Date
+    let limits = BackendLimitTracker()
+    var copilot: Result<CopilotAccountUsage, Error> = .failure(CopilotQuotaError.timeout)
+    var claude: Result<ClaudeAccountUsage, Error> = .failure(ClaudeUsageError.timeout)
+    var antigravity: Result<AntigravityAccountUsage, Error> = .failure(AntigravityUsageError.timeout)
+    var codex: Result<CodexAccountUsage, Error> = .failure(CodexUsageError.response)
+    private(set) var tracker: UsageTracker!
+
+    init(clock: Date) {
+        self.clock = clock
+        tracker = UsageTracker(quotaLoader: { [unowned self] in $0(self.copilot) },
+                               claudeLoader: { [unowned self] in $0(self.claude) },
+                               antigravityLoader: { [unowned self] in { $0(self.antigravity) } },
+                               codexLoader: { [unowned self] in { $0(self.codex) } },
+                               quotaClock: { [unowned self] in self.clock }, limits: limits)
+    }
+
+    @MainActor
+    func read(after seconds: TimeInterval = 300) async throws {
+        clock = clock.addingTimeInterval(seconds)
+        tracker.refreshQuotas()
+        try await Task.sleep(for: .milliseconds(40))
+        precondition(!tracker.copilotUsage.isRefreshing, "the refresh finished")
+    }
+}
+
 extension SessionTabTests {
     /// A backend at its plan's usage limit hands the run to the next backup in the chain, and new
     /// messages start there until the limit lifts. Nothing loops when every backup is limited too.
@@ -165,6 +193,7 @@ extension SessionTabTests {
         try await testUsageFallbackAPI()
         try await testPerModelFallback()
         try await testAntigravityIndividualQuota()
+        try await testUsageReadLiftsLimits()
         try await testOutageFailover()
     }
 
@@ -459,6 +488,340 @@ extension SessionTabTests {
         claude.sink?(.done)
         try await waitForJournalTest { !chat.isStreaming }
         print("Usage limit backups: a backend listed again with another model, per-model and shared limits, older clients and API passed")
+    }
+
+    /// A successful usage read that shows room in the quota window behind a limit lifts it, a
+    /// refused run's included (2026-12-19: Claude Code stayed skipped until its old 5-hour reset
+    /// after a plan upgrade, though the reads showed room from 11:39). A refusal is stronger than
+    /// a reading: a read overrules one only when it was requested afterwards and shows clear room,
+    /// and only once per limit. Missing data, other windows and other scopes lift nothing.
+    @MainActor
+    static func testUsageReadLiftsLimits() async throws {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let fiveHour = t0.addingTimeInterval(5 * 3_600), week = t0.addingTimeInterval(4 * 86_400)
+        func claude(_ windows: [(String, Double)]) -> Result<ClaudeAccountUsage, Error> {
+            .success(ClaudeAccountUsage(plan: "max", windows: windows.map { id, used in
+                ClaudeLimitWindow(id: id, percentUsed: used, resetsAt: ISODate.string(from: id == "five_hour" ? fiveHour : week),
+                                  severity: nil, lockedReason: nil)
+            }))
+        }
+        func refusal(_ window: String, resets: Date) -> UsageLimitReport {
+            UsageLimitReport(code: "rate_limit/\(window)", resetsAt: resets,
+                             scope: BackendLimitTracker.claudeScope(window: window), window: window)
+        }
+        let settings = AppSettings.shared
+        let saved = (settings.backend, settings.limitFallbackEntries)
+        defer { (settings.backend, settings.limitFallbackEntries) = saved }
+        settings.backend = .copilot
+        settings.limitFallbackEntries = [FallbackEntry(backend: BackendKind.claudeCode.rawValue)]
+
+        // (a) The incident: Claude refuses on the 5-hour window, reads confirm it full, then a read
+        //     shows room. The limit lifts with that read, and the paired clients' snapshot drops it.
+        //     Claude's rejected rate-limit event names the window the refusal is about.
+        let scratch = UsageTracker(quotaLoader: { _ in }, claudeLoader: nil, antigravityLoader: { nil }, codexLoader: { nil })
+        func event(_ type: String, _ status: String, resets: Date) -> [String: Any] {
+            ["rate_limit_info": ["resetsAt": resets.timeIntervalSince1970, "rateLimitType": type, "status": status]]
+        }
+        let rejected = ClaudeCodeBackend.rateLimitEvent(event("five_hour", "rejected", resets: fiveHour), tracker: scratch)
+        precondition(rejected == refusal("five_hour", resets: fiveHour) && rejected?.window == "five_hour" && rejected?.scope == nil
+                     && ClaudeCodeBackend.rateLimitEvent(event("seven_day_opus", "rejected", resets: week), tracker: scratch)
+                         == refusal("seven_day_opus", resets: week),
+                     "\(String(describing: rejected))")
+        // Leave no rejected window behind for the tests that follow.
+        precondition(ClaudeCodeBackend.rateLimitEvent(event("five_hour", "allowed", resets: fiveHour), tracker: scratch) == nil)
+        let a = UsageReads(clock: t0)
+        a.limits.markLimited(.claudeCode, model: "opus", message: "Claude usage limit reached.", report: rejected, now: t0)
+        a.claude = claude([("five_hour", 100), ("seven_day", 40)])
+        try await a.read()
+        precondition(a.limits.limitedUntil(.claudeCode, now: a.clock) == fiveHour
+                     && !a.limits.blockedOnlyByReading(.claudeCode, now: a.clock),
+                     "a read that still shows the window full keeps the refusal's limit")
+        var snapshot = UsageFallbackRemote.snapshot(settings: settings, tracker: a.limits, now: a.clock)
+        precondition(snapshot.limited.map(\.backend) == ["Claude Code"] && snapshot.limited.first?.until == ISODate.string(from: fiveHour)
+                     && snapshot.entries.first?.limitedUntil == ISODate.string(from: fiveHour)
+                     && snapshot.entries.first?.limitedUntilLabel != nil, "\(snapshot.limited)")
+        let limitedRevision = snapshot.revision
+        a.claude = claude([("five_hour", 20), ("seven_day", 40)])
+        try await a.read()
+        precondition(a.limits.limitedUntil(.claudeCode, model: "claude-opus-5-5", now: a.clock) == nil
+                     && a.limits.routingBlock(.claudeCode, now: a.clock) == nil,
+                     "a read with room in the window that set the limit lifts a refused run's limit")
+        snapshot = UsageFallbackRemote.snapshot(settings: settings, tracker: a.limits, now: a.clock)
+        precondition(snapshot.limited.isEmpty && snapshot.limitedModels.isEmpty
+                     && snapshot.entries.first?.backend == "Claude Code" && snapshot.entries.first?.limitedUntil == nil
+                     && snapshot.entries.first?.limitedUntilLabel == nil && snapshot.revision != limitedRevision,
+                     "the usage-fallback snapshot no longer has the 'limited until' entry: \(snapshot.limited) \(snapshot.entries)")
+        print("(a) refusal, then a read with room: lifted; snapshot limited=\(snapshot.limited.count) entry.limitedUntil=\(snapshot.entries.first?.limitedUntil ?? "nil")")
+
+        // (b) A failed, timed-out or signed-out read lifts nothing, on any backend.
+        let b = UsageReads(clock: t0)
+        b.limits.markLimited(.claudeCode, message: "limit", report: refusal("five_hour", resets: fiveHour), now: t0)
+        b.limits.markLimited(.codex, message: "limit", report: UsageLimitReport(code: "codex/usageLimitExceeded", resetsAt: fiveHour,
+                                                                                window: "codex/primary"), now: t0)
+        b.limits.markLimited(.copilot, message: "quota", report: UsageLimit.copilotReport(errorType: "quota", errorCode: "quota_exceeded",
+                                                                                          message: "quota", now: t0), now: t0)
+        b.limits.markLimited(.antigravity, message: "limit", report: UsageLimitReport(code: "usage/argon-weekly", resetsAt: week,
+                                                                                      scope: "argon", window: "argon-weekly"), now: t0)
+        let before = BackendKind.allCases.map { b.limits.limitedUntil($0, model: $0 == .antigravity ? "gemini-4-argon-high" : nil, now: t0) }
+        for failure in [ClaudeUsageError.timeout, .signedOut, .expired, .response] {
+            b.claude = .failure(failure)
+            b.copilot = .failure(failure == .signedOut ? CopilotQuotaError.authentication : CopilotQuotaError.timeout)
+            b.antigravity = .failure(failure == .timeout ? AntigravityUsageError.timeout : AntigravityUsageError.response)
+            b.codex = .failure(failure == .signedOut ? CodexUsageError.response : CodexUsageError.unavailable)
+            try await b.read()
+            precondition(b.tracker.copilotUsage.claude?.error != nil && b.tracker.copilotUsage.error != nil)
+            let after = BackendKind.allCases.map { b.limits.limitedUntil($0, model: $0 == .antigravity ? "gemini-4-argon-high" : nil, now: b.clock) }
+            precondition(after == before && after.compactMap { $0 }.count == 4, "a \(failure) read lifts nothing: \(after)")
+        }
+        print("(b) failed, timed-out, expired and signed-out reads: all 4 backends still limited")
+
+        // (c) Scope matching. Claude's weekly Opus limit is lifted only by the Opus window; the
+        //     5-hour and weekly windows lift only the whole backend's limit, each its own.
+        let c = UsageReads(clock: t0)
+        c.limits.markLimited(.claudeCode, message: "limit", report: refusal("five_hour", resets: fiveHour), now: t0)
+        c.limits.markLimited(.claudeCode, message: "limit", report: refusal("seven_day_opus", resets: week), now: t0)
+        c.claude = claude([("seven_day", 10), ("seven_day_sonnet", 10)])
+        try await c.read()
+        precondition(c.limits.limitedUntil(.claudeCode, now: c.clock) == fiveHour
+                     && c.limits.limitedUntil(.claudeCode, model: "claude-opus-5-5", now: c.clock) == week,
+                     "the weekly and Sonnet windows speak for neither the 5-hour limit nor Opus's")
+        c.claude = claude([("five_hour", 10), ("seven_day", 10), ("seven_day_opus", 100)])
+        try await c.read()
+        precondition(c.limits.limitedUntil(.claudeCode, now: c.clock) == nil
+                     && c.limits.limitedUntil(.claudeCode, model: "claude-opus-5-5", now: c.clock) == week
+                     && c.limits.limitedUntil(.claudeCode, model: "claude-sonnet-5-5", now: c.clock) == nil,
+                     "the 5-hour window lifts the whole backend's limit and leaves Opus's")
+        c.limits.markLimited(.claudeCode, message: "limit", report: refusal("seven_day", resets: week), now: c.clock)
+        c.claude = claude([("five_hour", 10), ("seven_day", 100), ("seven_day_opus", 10)])
+        try await c.read()
+        precondition(c.limits.limitedUntil(.claudeCode, model: "claude-sonnet-5-5", now: c.clock) == week
+                     && c.limits.scopeLimits(now: c.clock).isEmpty,
+                     "the Opus window lifts Opus's limit and leaves the whole backend's weekly one")
+        // Antigravity: a group's window lifts that group's limit; a refused run's whole-backend
+        // limit names no group, so no reading matches it.
+        let quota = "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4h44m53s."
+        func bucket(_ id: String, _ remaining: Double) -> AntigravityLimitBucket {
+            AntigravityLimitBucket(id: id, name: id, window: "weekly", remainingPercent: remaining, resetsAt: ISODate.string(from: week))
+        }
+        func groups(_ rows: [(String, String, Double)]) -> Result<AntigravityAccountUsage, Error> {
+            .success(AntigravityAccountUsage(groups: rows.map { AntigravityLimitGroup(name: $0.0, models: nil, buckets: [bucket($0.1, $0.2)]) }))
+        }
+        let agy = UsageReads(clock: t0)
+        agy.limits.markLimited(.antigravity, model: "gemini-4-neon-xhigh", message: quota, now: t0)
+        let argonFull = AntigravityLimitGroup(name: "Gemini 4 Argon", models: nil, buckets: [bucket("argon-weekly", 0)])
+        agy.limits.markLimited(.antigravity, model: "gemini-4-argon-high", message: quota,
+                               report: UsageTracker.antigravityReport(argonFull), now: t0)
+        agy.antigravity = groups([("Gemini models", "gemini-weekly", 100), ("Claude and GPT models", "claude-gpt-weekly", 100)])
+        try await agy.read()
+        precondition(agy.limits.limitedUntil(.antigravity, now: agy.clock) == t0.addingTimeInterval(4 * 3_600 + 44 * 60 + 53)
+                     && agy.limits.scopeLimits(now: agy.clock).map(\.scope) == ["argon"],
+                     "other groups' room lifts neither the whole-backend limit nor Argon's")
+        agy.antigravity = groups([("Gemini models", "gemini-weekly", 100), ("Gemini 4 Argon", "argon-weekly", 60)])
+        try await agy.read()
+        precondition(agy.limits.scopeLimits(now: agy.clock).isEmpty && agy.limits.limitedUntil(.antigravity, now: agy.clock) != nil,
+                     "Argon's own window lifts Argon's limit; the unscoped whole-backend limit waits for its reset")
+        print("(c) scopes: Claude five_hour/seven_day lift only the whole backend, seven_day_opus only Opus; Antigravity per group, whole-backend limit untouched")
+
+        // (d) Codex: a refusal names the full window from its snapshot. A running tab's partial
+        //     update without that window lifts nothing; one that carries it with room does.
+        let codexReset = t0.addingTimeInterval(3 * 86_400)
+        let report = CodexBackend.usageLimit(from: ["codexErrorInfo": "usageLimitExceeded"], rateLimits: [
+            "primary": ["usedPercent": 35, "windowDurationMins": 300, "resetsAt": fiveHour.timeIntervalSince1970],
+            "secondary": ["usedPercent": 100, "windowDurationMins": 10_080, "resetsAt": codexReset.timeIntervalSince1970],
+        ])
+        precondition(report?.window == "codex/secondary" && report?.resetsAt == codexReset, "\(String(describing: report))")
+        let d = UsageReads(clock: t0)
+        d.limits.markLimited(.codex, model: "gpt-6-luna", message: "You've hit your usage limit.", report: report, now: t0)
+        d.clock = t0.addingTimeInterval(120)
+        func codexWindow(_ slot: String, _ used: Double) -> CodexLimitWindow {
+            CodexLimitWindow(id: "codex/\(slot)", usedPercent: used, windowMinutes: slot == "primary" ? 300 : 10_080,
+                             resetsAt: ISODate.string(from: slot == "primary" ? fiveHour : codexReset), limitName: nil)
+        }
+        d.tracker.applyCodex(.success(CodexAccountUsage(plan: "plus", windows: [codexWindow("primary", 5)])), merging: true)
+        precondition(d.limits.limitedUntil(.codex, now: d.clock) == codexReset,
+                     "a merged update without the weekly window says nothing about it")
+        d.tracker.applyCodex(.failure(CodexUsageError.response), merging: true)
+        precondition(d.limits.limitedUntil(.codex, now: d.clock) == codexReset)
+        d.tracker.applyCodex(.success(CodexAccountUsage(plan: nil, windows: [codexWindow("secondary", 30)])), merging: true)
+        precondition(d.limits.limitedUntil(.codex, now: d.clock) == nil, "the weekly window itself, with room, lifts it")
+        print("(d) Codex merged update without the limit's window: still limited; with it at 30% used: lifted")
+
+        // (e) A lagging read. The read lifts, a run is refused again, and the same kind of reading
+        //     doesn't lift a second time: one failed attempt, not one every refresh.
+        let e = UsageReads(clock: t0)
+        e.limits.markLimited(.claudeCode, message: "limit", report: refusal("five_hour", resets: fiveHour), now: t0)
+        e.claude = claude([("five_hour", 90)])
+        try await e.read()
+        precondition(e.limits.limitedUntil(.claudeCode, now: e.clock) == nil, "the first read with room lifts")
+        e.limits.markLimited(.claudeCode, message: "limit", report: refusal("five_hour", resets: fiveHour), now: e.clock.addingTimeInterval(30))
+        try await e.read()
+        precondition(e.limits.limitedUntil(.claudeCode, now: e.clock) == fiveHour, "the same reading doesn't lift the restored limit")
+        e.claude = claude([("five_hour", 5)])
+        try await e.read()
+        try await e.read()
+        precondition(e.limits.limitedUntil(.claudeCode, now: e.clock) == fiveHour && !e.limits.blockedOnlyByReading(.claudeCode, now: e.clock),
+                     "no later reading lifts it either: it waits for its reset")
+        precondition(e.limits.limitedUntil(.claudeCode, now: fiveHour.addingTimeInterval(1)) == nil, "the reset time still ends it")
+        // The same holds when the lifted limit was only a reading's.
+        let e2 = UsageReads(clock: t0)
+        e2.claude = claude([("five_hour", 100)])
+        try await e2.read()
+        precondition(e2.limits.blockedOnlyByReading(.claudeCode, now: e2.clock))
+        e2.claude = claude([("five_hour", 97)])
+        try await e2.read()
+        precondition(e2.limits.limitedUntil(.claudeCode, now: e2.clock) == nil, "a reading's limit lifts as soon as a read stops calling it full")
+        e2.limits.markLimited(.claudeCode, message: "limit", report: refusal("five_hour", resets: fiveHour), now: e2.clock.addingTimeInterval(30))
+        e2.claude = claude([("five_hour", 40)])
+        try await e2.read()
+        precondition(e2.limits.limitedUntil(.claudeCode, now: e2.clock) == fiveHour, "refused after a read's lift: readings no longer lift it")
+        // A new window after the reset starts clean: its refusal can be overruled once again.
+        let next = fiveHour.addingTimeInterval(600), nextReset = fiveHour.addingTimeInterval(5 * 3_600)
+        e.clock = next
+        e.limits.markLimited(.claudeCode, message: "limit", report: refusal("five_hour", resets: nextReset), now: next)
+        try await e.read()
+        precondition(e.limits.limitedUntil(.claudeCode, now: e.clock) == nil, "the next window's limit is a new one")
+        print("(e) lagging read: lifted once, refused again, then 3 more reads with room left it limited until its reset")
+
+        // The margin and the order. 97% used after a refusal is rounding or lag, not room; a read
+        // requested before the refusal describes the account as it was.
+        let f = UsageReads(clock: t0)
+        f.limits.markLimited(.claudeCode, message: "limit", report: refusal("five_hour", resets: fiveHour), now: t0)
+        f.claude = claude([("five_hour", 97)])
+        try await f.read()
+        precondition(f.limits.limitedUntil(.claudeCode, now: f.clock) == fiveHour, "3% left doesn't overrule a refusal")
+        f.claude = .success(ClaudeAccountUsage(plan: "max", windows: [
+            ClaudeLimitWindow(id: "five_hour", percentUsed: 20, resetsAt: ISODate.string(from: fiveHour), severity: nil, lockedReason: "limit")]))
+        try await f.read()
+        precondition(f.limits.limitedUntil(.claudeCode, now: f.clock) == fiveHour, "a window the API still locks has no room")
+        f.claude = claude([("five_hour", 95)])
+        try await f.read()
+        precondition(f.limits.limitedUntil(.claudeCode, now: f.clock) == nil, "5% left does")
+        var held: ((Result<ClaudeAccountUsage, Error>) -> Void)?
+        var clock = t0
+        let order = BackendLimitTracker()
+        let slow = UsageTracker(quotaLoader: { $0(.failure(CopilotQuotaError.timeout)) }, claudeLoader: { held = $0 },
+                                antigravityLoader: { nil }, codexLoader: { nil }, quotaClock: { clock }, limits: order)
+        slow.refreshQuotas()
+        order.markLimited(.claudeCode, message: "limit", report: refusal("five_hour", resets: fiveHour), now: t0.addingTimeInterval(2))
+        clock = t0.addingTimeInterval(5)
+        held?(claude([("five_hour", 20)]))
+        try await Task.sleep(for: .milliseconds(40))
+        precondition(order.limitedUntil(.claudeCode, now: clock) == fiveHour, "a read requested before the refusal can't overrule it")
+        clock = t0.addingTimeInterval(300)
+        slow.refreshQuotas()
+        held?(claude([("five_hour", 20)]))
+        try await Task.sleep(for: .milliseconds(40))
+        precondition(order.limitedUntil(.claudeCode, now: clock) == nil, "the next read, requested after it, does")
+
+        // No reset time, no window: the one-hour default cooldown. No reading names its quota, so
+        // none lifts it; it ends on its own. A refusal that names its window is still matched.
+        let g = UsageReads(clock: t0)
+        let silent = CodexBackend.usageLimit(from: ["codexErrorInfo": "usageLimitExceeded"], rateLimits: nil)
+        precondition(silent?.resetsAt == nil && silent?.window == nil)
+        g.limits.markLimited(.codex, model: "gpt-6-luna", message: "You've hit your usage limit.", report: silent, now: t0)
+        g.limits.markLimited(.claudeCode, message: "limit", report: UsageLimitReport(code: "rate_limit/five_hour", resetsAt: t0.addingTimeInterval(-60),
+                                                                                    window: "five_hour"), now: t0)
+        g.codex = .success(CodexAccountUsage(plan: "plus", windows: [codexWindow("primary", 12), codexWindow("secondary", 30)]))
+        g.claude = claude([("five_hour", 0)])
+        try await g.read()
+        precondition(g.limits.limitedUntil(.codex, now: g.clock) == t0.addingTimeInterval(BackendLimitTracker.defaultCooldown),
+                     "a cooldown limit isn't lifted by a read")
+        precondition(g.limits.limitedUntil(.claudeCode, now: g.clock) == nil,
+                     "a refusal that named its window but no usable reset is lifted by that window")
+        precondition(g.limits.limitedUntil(.codex, now: t0.addingTimeInterval(BackendLimitTracker.defaultCooldown + 1)) == nil)
+        // Seen live on 2026-12-19: Codex refuses with no window (the hour's cooldown), then a read
+        // shows the monthly window full and the limit runs to that window's reset. The limit now
+        // waits on that window, so room in it lifts the limit, on a refusal's terms.
+        let g2 = UsageReads(clock: t0)
+        g2.limits.markLimited(.codex, model: "gpt-6-luna", message: "You've hit your usage limit.", report: silent, now: t0)
+        g2.codex = .success(CodexAccountUsage(plan: "plus", windows: [codexWindow("primary", 12), codexWindow("secondary", 100)]))
+        try await g2.read()
+        precondition(g2.limits.limitedUntil(.codex, now: g2.clock) == codexReset && !g2.limits.blockedOnlyByReading(.codex, now: g2.clock),
+                     "the read's full window sets when the refusal's limit ends")
+        g2.codex = .success(CodexAccountUsage(plan: "pro", windows: [codexWindow("primary", 12), codexWindow("secondary", 97)]))
+        try await g2.read()
+        precondition(g2.limits.limitedUntil(.codex, now: g2.clock) == codexReset, "still a refusal: 3% left doesn't overrule it")
+        g2.codex = .success(CodexAccountUsage(plan: "pro", windows: [codexWindow("primary", 12), codexWindow("secondary", 25)]))
+        try await g2.read()
+        precondition(g2.limits.limitedUntil(.codex, now: g2.clock) == nil, "room in the window the limit waited on lifts it")
+        // A refusal whose own reset is later than the full window's keeps waiting for it: the
+        // window the read shows isn't the one that sets the end.
+        let g3 = UsageReads(clock: t0)
+        g3.limits.markLimited(.codex, message: "You've hit your usage limit. Try again in 6 days.", now: t0)
+        g3.codex = .success(CodexAccountUsage(plan: "plus", windows: [codexWindow("primary", 100)]))
+        try await g3.read()
+        g3.codex = .success(CodexAccountUsage(plan: "plus", windows: [codexWindow("primary", 10), codexWindow("secondary", 10)]))
+        try await g3.read()
+        precondition(g3.limits.limitedUntil(.codex, now: g3.clock) == t0.addingTimeInterval(6 * 86_400),
+                     "an unnamed limit with a later reset of its own isn't lifted by another window's room")
+
+        // Copilot: the monthly allowance's refusal is lifted by the allowance having room; a
+        // bucket with no count and no percentage says nothing, and neither does overage alone.
+        func allowance(remaining: Double?, percent: Double?, unlimited: Bool = false, overage: Bool? = false) -> Result<CopilotAccountUsage, Error> {
+            .success(CopilotAccountUsage(login: nil, plan: "pro", buckets: [
+                CopilotQuotaBucket(id: "premium_interactions", billingMode: "monthly", isUnlimited: unlimited, remainingPercent: percent,
+                                   entitlement: 300, remaining: remaining, overage: 0, overageAllowed: overage,
+                                   resetAt: "2027-02-01T00:00:00Z", observedAt: nil)]))
+        }
+        let h = UsageReads(clock: t0)
+        let monthly = UsageLimit.copilotReport(errorType: "quota", errorCode: "quota_exceeded", message: "monthly quota", now: t0)
+        precondition(monthly?.window == "premium_interactions")
+        h.limits.markLimited(.copilot, message: "monthly quota", report: monthly, now: t0)
+        for silentRead in [allowance(remaining: nil, percent: nil), allowance(remaining: 0, percent: 0, overage: true),
+                           allowance(remaining: 6, percent: nil)] {
+            h.copilot = silentRead
+            try await h.read()
+            precondition(h.limits.limitedUntil(.copilot, now: h.clock) != nil, "no amount, overage alone and 2% left don't overrule the refusal")
+        }
+        h.copilot = allowance(remaining: 120, percent: nil)
+        try await h.read()
+        precondition(h.limits.limitedUntil(.copilot, now: h.clock) == nil, "120 of 300 left lifts it")
+        h.limits.markLimited(.copilot, message: "weekly", report: UsageLimit.copilotReport(
+            errorType: "rate_limit", errorCode: "user_weekly_rate_limited", message: "Try again in 3 hours.", now: h.clock), now: h.clock)
+        h.copilot = allowance(remaining: nil, percent: nil, unlimited: true)
+        try await h.read()
+        precondition(h.limits.limitedUntil(.copilot, now: h.clock) != nil, "the weekly rate limit isn't the allowance the read shows")
+
+        // Outages and the signed-out state aren't usage limits: a read with room leaves them.
+        let o = UsageReads(clock: t0)
+        o.limits.setUnavailable(.claudeCode, reason: "Claude Code isn't signed in on the Mac")
+        o.limits.markLimited(.claudeCode, message: "limit", report: refusal("five_hour", resets: fiveHour), now: t0)
+        o.limits.markOutage(.codex, reason: "HTTP 503", now: t0.addingTimeInterval(299))
+        o.limits.markOutage(.claudeCode, model: "claude-opus-5-5", modelSpecific: true, reason: "model unavailable", now: t0.addingTimeInterval(299))
+        o.claude = claude([("five_hour", 10)])
+        o.codex = .success(CodexAccountUsage(plan: "plus", windows: [codexWindow("primary", 12)]))
+        try await o.read()
+        precondition(o.limits.usageLimitedUntil(.claudeCode, now: o.clock) == nil
+                     && o.limits.limitedUntil(.claudeCode, now: o.clock) == .distantFuture
+                     && o.limits.routingBlock(.claudeCode, now: o.clock) == .signedOut("Claude Code isn't signed in on the Mac"),
+                     "the usage limit lifts; signed out stays signed out")
+        o.limits.setUnavailable(.claudeCode, reason: nil)
+        precondition(o.limits.outageState(.codex, now: o.clock)?.reason == "HTTP 503"
+                     && o.limits.outageState(.claudeCode, model: "claude-opus-5-5", now: o.clock) != nil
+                     && o.limits.activeOutages(now: o.clock).count == 2, "outages keep their cooldowns")
+        print("margin, order, cooldown, Copilot, outage and signed-out cases passed")
+
+        // The log names each lift's backend and scope in the usage-limit style.
+        try await Task.sleep(nanoseconds: 300_000_000) // Log writes on its own queue.
+        let log = ((try? String(contentsOf: Log.fileURL, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+        let lines = log.filter { $0.contains("usage-limit: ") && ($0.contains("limit lifted") || $0.contains("stays limited") || $0.contains("was refused after")) }
+        print(lines.suffix(24).map { String($0.drop { $0 != "]" }.dropFirst(2)) }.joined(separator: "\n"))
+        let until = ISODate.string(from: fiveHour)
+        precondition(lines.contains { $0.hasSuffix("usage-limit: Claude Code (all models) limit lifted: a usage read shows five_hour at 20% used; "
+                                                   + "it was set by a refused run until \(until)") }, "the incident's lift is logged")
+        precondition(lines.contains { $0.contains("usage-limit: Claude Code (opus models) limit lifted: a usage read shows seven_day_opus at 10% used") }
+                     && lines.contains { $0.contains("usage-limit: Antigravity (argon models) limit lifted: a usage read shows argon-weekly at 40% used") }
+                     && lines.contains { $0.contains("usage-limit: Codex (all models) limit lifted: a usage read shows codex/secondary at 30% used") }
+                     && lines.contains { $0.contains("usage-limit: Codex (all models) limit lifted: a usage read shows codex/secondary at 25% used; it was set by a refused run") }
+                     && lines.contains { $0.contains("usage-limit: Copilot (all models) limit lifted: a usage read shows premium_interactions at 60% used") },
+                     "each lift names its backend and scope")
+        precondition(lines.contains { $0.contains("usage-limit: Claude Code (all models) was refused after a usage read lifted its limit; "
+                                                  + "usage reads won't lift it again before \(until)") }
+                     && lines.contains { $0.contains("usage-limit: Claude Code (all models) stays limited until \(until): a usage read shows five_hour at 90% used, "
+                                                     + "but a run was refused after an earlier reading lifted this limit") }
+                     && lines.contains { $0.contains("a usage read shows five_hour at 97% used, but a refused run needs 5% of the window unused") },
+                     "a held-back lift says why, once")
+        print("Usage reads lift limits: refusal overruled once by clear room, scopes matched, missing data ignored, outages and sign-in untouched")
     }
 
     /// Paired clients read and set the fallbacks, and clear limits, through /api/v1/usage-fallback.

@@ -443,6 +443,19 @@ quota), Cantrip:
    monthly premium-request allowance is skipped until it resets on the 1st
    (00:00 UTC). Quitting Cantrip clears this, so the next message tries the
    original backend first.
+4. Goes back early when the quota has room again. The Usage Limits read (every
+   five minutes) lifts a limit as soon as it shows room in the same quota: the
+   same window (Claude's 5-hour limit, a Codex weekly limit, Copilot's
+   allowance) and the same models. So after a plan upgrade or an early reset
+   the backend is used again within one read, without **Try every backend
+   again**. A refused run counts for more than a reading: the read must come
+   after the refusal and show at least 5% of the window unused, and if a run
+   is refused again after a read lifted the limit, the limit then stays until
+   its reset time. A read that fails, or that doesn't include that quota,
+   changes nothing, and a limit whose error didn't say which quota it was
+   (matched by wording, or with no reset time) waits for its reset or its hour,
+   unless a read then shows a quota full and the limit runs to that quota's
+   reset: room in that quota lifts it.
 
 **Per-model limits.** Some backends keep a quota per model, so one model
 running out doesn't stop the others: Antigravity's model groups (Gemini 4

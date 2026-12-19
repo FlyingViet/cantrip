@@ -664,6 +664,10 @@ struct UsageLimitReport: Equatable {
     /// The model quota that's used up (`BackendLimitTracker.modelScope`), such as Claude's weekly
     /// Opus limit or Antigravity's Argon group; nil when the whole backend is (a shared quota).
     var scope: String? = nil
+    /// The quota window that's used up, as the backend's usage read names it ("five_hour",
+    /// "codex/primary", "gemini-5h", "premium_interactions"); nil when nothing says which. A usage
+    /// read can lift only a limit whose window it reports (`BackendLimitTracker.applyReadings`).
+    var window: String? = nil
 }
 
 struct BackendRequest {

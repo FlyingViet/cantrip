@@ -71,7 +71,7 @@ extension SessionTabTests {
         try await waitForJournalTest { turn.finished }
         precondition(!UsageLimit.isLimitError(turn.failure ?? ""), "The fixture's wording isn't a known phrase")
         precondition(turn.limitReports == [UsageLimitReport(code: "rate_limit/five_hour",
-                                                            resetsAt: Date(timeIntervalSince1970: 1_900_000_000))],
+                                                            resetsAt: Date(timeIntervalSince1970: 1_900_000_000), window: "five_hour")],
                      "The report carries the window and its reset time: \(turn.limitReports)")
         precondition(turn.log.suffix(2) == ["limit", "failure"], "The report comes just before the failure: \(turn.log)")
     }

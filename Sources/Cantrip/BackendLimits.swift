@@ -28,8 +28,10 @@ enum UsageLimit {
         if resets == nil, errorType == "quota", errorCode == "quota_exceeded" {
             resets = startOfNextMonthUTC(after: now)
         }
+        // `quota_exceeded` is the premium-request allowance the usage read shows as its main bucket.
         return UsageLimitReport(code: [errorType, errorCode].compactMap { $0 }.joined(separator: "/"),
-                                resetsAt: resets)
+                                resetsAt: resets,
+                                window: errorType == "quota" && errorCode == "quota_exceeded" ? "premium_interactions" : nil)
     }
 
     static func startOfNextMonthUTC(after date: Date) -> Date? {
@@ -302,12 +304,20 @@ enum BackendFailoverClassifier {
 /// Backends at their usage limit or experiencing a transient outage, app-wide (every tab shares
 /// the account), so new messages go straight to the configured fallback instead of failing first.
 /// Kept in memory only: after a relaunch each backend is tried again.
+///
+/// A usage limit ends at its reset time, or earlier when a successful usage read shows room in the
+/// quota window that set it (`applyReadings`): a plan upgrade or an early reset is picked up by the
+/// next read instead of waiting out the old reset.
 final class BackendLimitTracker {
     static let shared = BackendLimitTracker()
     /// How long a backend is skipped when its usage-limit error doesn't say when the limit lifts.
     static var defaultCooldown: TimeInterval = 60 * 60
     /// How long a backend (or model) is skipped after an outage, 5xx, crash, or timeout before probing again.
     static var defaultOutageCooldown: TimeInterval = 5 * 60
+    /// How much of a window a usage read must show unused, in percent, to overrule a refused run.
+    /// Usage endpoints trail and round (99% shown while runs are still refused), so a reading just
+    /// under full isn't proof of room; an upgrade or a reset leaves far more than this.
+    static var readOverruleRoom: Double = 5
 
     struct ScopeLimit: Equatable {
         let backend: BackendKind
@@ -347,11 +357,44 @@ final class BackendLimitTracker {
         let model: String
     }
 
+    /// One quota window as a successful usage read reported it. A window the read didn't carry,
+    /// or carried without an amount, is left out: missing data is not evidence of room.
+    struct QuotaReading: Equatable {
+        /// The window's ID, as `UsageLimitReport.window` names it ("five_hour", "codex/primary").
+        let window: String
+        /// The model scope the window counts against; nil for the whole backend.
+        var scope: String? = nil
+        /// Percent of the window still unused (0–100); nil when the read says only "not used up".
+        let roomPercent: Double?
+        /// The read itself calls the window used up (what makes it `markLimited(predicted:)`).
+        let exhausted: Bool
+    }
+
+    /// What set a limit, so a usage read can tell whether it speaks about the same quota.
+    private struct LimitOrigin {
+        /// The window that was used up; nil when nothing said which (wording-only refusals, the
+        /// default cooldown). A read never lifts such a limit: it can't match what it can't name.
+        var window: String?
+        /// When a run was last refused on it; nil for a limit only a usage read set.
+        var refusedAt: Date?
+        /// Why a reading with room didn't lift it is already in the log.
+        var noted = false
+    }
+
     private let lock = NSLock()
     private var limitedUntil: [BackendKind: Date] = [:]
     /// Limits only a usage read reported (scope "" for the whole backend), not a refused run.
     private var predictedLimits: Set<ScopeKey> = []
     private var scopeLimitedUntil: [ScopeKey: Date] = [:]
+    /// What set each limit above (scope "" for the whole backend).
+    private var origins: [ScopeKey: LimitOrigin] = [:]
+    /// Limits a usage read lifted, by window, until the time each would have ended anyway. A run
+    /// refused on that window before then proves the reading wrong (`pinned`).
+    private var readLifts: [ScopeKey: [String: Date]] = [:]
+    /// Windows a run was refused on after a usage read had lifted their limit, until that limit's
+    /// reset: the readings trail the provider, so no reading lifts a limit on that window again
+    /// before then. Only the reset time or the user's "Try every backend again" ends it.
+    private var pinned: [ScopeKey: [String: Date]] = [:]
     private var backendOutage: [BackendKind: OutageState] = [:]
     private var modelOutage: [ModelOutageKey: OutageState] = [:]
     /// Backends a check found signed out (BackendStatusMonitor), with why.
@@ -406,27 +449,136 @@ final class BackendLimitTracker {
     /// `predicted`: a usage read says the limit is used up, but no run was refused yet. Routing
     /// skips such a backend while another is usable; it never blocks the last one left
     /// (`blockedOnlyByReading`), since only a refusal proves a reading right. A refusal's limit
-    /// isn't downgraded by a later reading.
+    /// isn't downgraded by a later reading that still shows its window full; one that shows room
+    /// can lift it (`applyReadings`).
     func markLimited(_ kind: BackendKind, model: String? = nil, message: String, report: UsageLimitReport? = nil,
                      predicted: Bool = false, now: Date = Date()) {
         var until = report?.resetsAt.flatMap { $0 > now ? $0 : nil } ?? UsageLimit.resetDate(in: message, now: now)
+        var window = report?.window
         if until == nil, kind == .claudeCode, report?.scope == nil, let limit = UsageTracker.shared.rateLimit,
            limit.status == "rejected", limit.resetsAt > now {
             until = limit.resetsAt
+            // The window Claude last rejected is the one this refusal is about, when it covers every model.
+            if window == nil, Self.claudeScope(window: limit.type) == nil { window = limit.type }
         }
         var date = until ?? now.addingTimeInterval(Self.defaultCooldown)
         let key = ScopeKey(backend: kind, scope: report?.scope ?? "")
+        var refusedAfterLift = false
         let isPredicted: Bool = lock.withLock {
             let existing = key.scope.isEmpty ? limitedUntil[kind] : scopeLimitedUntil[key]
             let observed = existing.map { $0 > now } == true && !predictedLimits.contains(key)
+            let readingSetsEnd = existing.map { date >= $0 } ?? true
             if predicted && observed, let existing { date = max(date, existing) }
             if key.scope.isEmpty { limitedUntil[kind] = date } else { scopeLimitedUntil[key] = date }
             if predicted && !observed { predictedLimits.insert(key) } else { predictedLimits.remove(key) }
-            return predicted && !observed
+            if predicted {
+                if !observed {
+                    // A reading's limit names the reading's window.
+                    origins[key] = LimitOrigin(window: window)
+                } else if readingSetsEnd, origins[key]?.window == nil {
+                    // A refusal that named no window, and a reading that now shows one full and
+                    // sets when the limit ends: that window is what the limit waits on, so a
+                    // reading with room in it can lift it, on a refusal's terms.
+                    origins[key]?.window = window
+                }
+                return !observed
+            }
+            origins[key] = LimitOrigin(window: window, refusedAt: now)
+            guard let window else { return false }
+            if let lifted = readLifts[key]?[window], lifted > now {
+                // Refused on a window a usage read lifted, before that window's old reset: the
+                // reading was wrong, and one failed attempt is all it gets to cost.
+                readLifts[key]?[window] = nil
+                pinned[key, default: [:]][window] = date
+                refusedAfterLift = true
+            } else if let pin = pinned[key]?[window], pin > now {
+                pinned[key]?[window] = max(pin, date)
+            }
+            return false
         }
         Log.write("usage-limit\(isPredicted ? " (usage read)" : ""): \(kind.rawValue)\(report?.scope.map { " (\($0) models)" } ?? "") limited until "
             + ISODate.string(from: date) + (report.map { " (\($0.code))" } ?? "")
             + (model.map { $0.isEmpty ? "" : " while on \($0)" } ?? ""))
+        if refusedAfterLift {
+            Log.write("usage-limit: \(Self.limitLabel(kind, scope: key.scope)) was refused after a usage read lifted its limit; "
+                + "usage reads won't lift it again before " + ISODate.string(from: date))
+        }
+    }
+
+    /// "Claude Code (all models)", "Claude Code (opus models)": a limit's backend and scope, for the log.
+    private static func limitLabel(_ kind: BackendKind, scope: String) -> String {
+        "\(kind.rawValue) (\(scope.isEmpty ? "all" : scope) models)"
+    }
+
+    /// Lifts the limits a successful usage read shows room for, and returns them. `readings` are
+    /// the windows the read carried; `sentAt` is when the read was requested.
+    ///
+    /// The rule, per limit on `kind`:
+    /// - The reading must be about the quota that set the limit: the same window in the same
+    ///   scope. A limit whose window nobody named (a wording-only refusal, the one-hour default
+    ///   cooldown) is never lifted by a read, and a window the read left out says nothing. Such
+    ///   a limit gets a window only when a later read shows one full and extends the limit to
+    ///   that window's reset (`markLimited`).
+    /// - A limit only a usage read set is lifted as soon as a read no longer calls its window used
+    ///   up: the same kind of evidence, newer.
+    /// - A refused run is stronger evidence than a reading. A read overrules it only when it was
+    ///   requested after the refusal and shows at least `readOverruleRoom` percent of the window
+    ///   unused.
+    /// - Once per limit: if a run is refused on the window after a read lifted it, readings trail
+    ///   the provider, and no reading lifts that limit again. It ends at its reset time, or when
+    ///   the user tries every backend again.
+    @discardableResult
+    func applyReadings(_ kind: BackendKind, _ readings: [QuotaReading], sentAt: Date, now: Date = Date()) -> [ScopeLimit] {
+        var lines: [String] = []
+        let lifted: [ScopeLimit] = lock.withLock {
+            for key in Set(readLifts.keys).union(pinned.keys) {
+                readLifts[key] = readLifts[key].map { $0.filter { $0.value > now } }.flatMap { $0.isEmpty ? nil : $0 }
+                pinned[key] = pinned[key].map { $0.filter { $0.value > now } }.flatMap { $0.isEmpty ? nil : $0 }
+            }
+            var keys = scopeLimitedUntil.keys.filter { $0.backend == kind }.sorted { $0.scope < $1.scope }
+            if limitedUntil[kind] != nil { keys.insert(ScopeKey(backend: kind, scope: ""), at: 0) }
+            var lifted: [ScopeLimit] = []
+            for key in keys {
+                guard let until = key.scope.isEmpty ? limitedUntil[kind] : scopeLimitedUntil[key], until > now,
+                      var origin = origins[key], let window = origin.window,
+                      let reading = readings.first(where: { $0.window == window && ($0.scope ?? "") == key.scope }),
+                      !reading.exhausted else { continue }
+                let label = Self.limitLabel(kind, scope: key.scope)
+                let shown = "\(window) " + (reading.roomPercent.map { String(format: "at %.0f%% used", 100 - $0) } ?? "not used up")
+                if let refusedAt = origin.refusedAt {
+                    // Requested before the refusal: it describes the account as it was. The next read decides.
+                    if sentAt <= refusedAt { continue }
+                    var held: String?
+                    if pinned[key]?[window] != nil {
+                        held = "a run was refused after an earlier reading lifted this limit"
+                    } else if let room = reading.roomPercent {
+                        if room < Self.readOverruleRoom {
+                            held = String(format: "a refused run needs %.0f%% of the window unused to be overruled", Self.readOverruleRoom)
+                        }
+                    } else {
+                        held = "a reading without an amount can't overrule a refused run"
+                    }
+                    if let held {
+                        if !origin.noted {
+                            origin.noted = true
+                            origins[key] = origin
+                            lines.append("usage-limit: \(label) stays limited until \(ISODate.string(from: until)): a usage read shows \(shown), but \(held)")
+                        }
+                        continue
+                    }
+                }
+                if key.scope.isEmpty { limitedUntil[kind] = nil } else { scopeLimitedUntil[key] = nil }
+                predictedLimits.remove(key)
+                origins[key] = nil
+                readLifts[key, default: [:]][window] = until
+                lifted.append(ScopeLimit(backend: kind, scope: key.scope, until: until))
+                lines.append("usage-limit: \(label) limit lifted: a usage read shows \(shown); it was set by "
+                    + (origin.refusedAt == nil ? "a usage read" : "a refused run") + " until \(ISODate.string(from: until))")
+            }
+            return lifted
+        }
+        lines.forEach(Log.write)
+        return lifted
     }
 
     /// When `kind` can be used again: the whole backend's limit, and with `model` also that model's
@@ -570,12 +722,18 @@ final class BackendLimitTracker {
                 limitedUntil[kind] = nil
                 scopeLimitedUntil = scopeLimitedUntil.filter { $0.key.backend != kind }
                 predictedLimits = predictedLimits.filter { $0.backend != kind }
+                origins = origins.filter { $0.key.backend != kind }
+                readLifts = readLifts.filter { $0.key.backend != kind }
+                pinned = pinned.filter { $0.key.backend != kind }
                 backendOutage[kind] = nil
                 modelOutage = modelOutage.filter { $0.key.backend != kind }
             } else {
                 limitedUntil.removeAll()
                 scopeLimitedUntil.removeAll()
                 predictedLimits.removeAll()
+                origins.removeAll()
+                readLifts.removeAll()
+                pinned.removeAll()
                 backendOutage.removeAll()
                 modelOutage.removeAll()
             }

@@ -76,7 +76,7 @@ working or deliberately unsupported with a clear message.
 | Model tiers | Its real models for fast, standard and deep, first choice first, each with an effort; a model scope per quota so a used-up model moves to the tier's next one | `ModelTierMap.defaults` in `ModelTiers.swift`, `BackendLimitTracker.modelScope` | `ModelTierTests.swift` |
 | Child tabs | Inherit the parent's model; shared Simulator/build turns enforced in the tool check | `ChildTabCoordinator.swift`, `ChildTabResources.swift` | d1549c6 |
 | Council seats | Own session per seat and model; safest native mode | `ChatSession` council setup, `TabDefaults.council*` | 1c1b362, 6dd4ee5 |
-| Usage limit fallback | `.usageLimit(UsageLimitReport)` from a structured code, sent just before `.failure`; `scope` when the limit covers only some models | `BackendLimits.swift`, `ChatSession` | 825fcfb, 86abf76 |
+| Usage limit fallback | `.usageLimit(UsageLimitReport)` from a structured code, sent just before `.failure`; `scope` when the limit covers only some models; `window` naming the quota, so a usage read that shows room can lift the limit | `BackendLimits.swift`, `ChatSession` | 825fcfb, 86abf76 |
 | Usage Limits screens | Quota used and reset times, read without spending quota | `UsageTracker.swift`, `CopilotUsage.swift`, `CopilotUsageView.swift`, `QuotaFetcher.swift` | 5c08fdc, 3a04b3f |
 | Auto routing, queue plans, Done-when checks | A tool-free, fast one-shot call | `MessageRouter.swift`, `ChatSession.routerProvider` | daa63fe |
 | OpenAI-compatible API | A stateless, tool-free one-shot call with images, structured limit errors and token or premium-request counts | `OneShotCompletion.swift`, `OpenAIEndpoint.swift` | this guide's section 4, "Routing and other helper calls" |
@@ -222,8 +222,23 @@ live run.
 - Usage reads mark a used-up backend before a send with `markLimited(predicted: true)` (Copilot's
   allowance with no overage, Claude, Codex and Antigravity windows). Routing skips it while another
   backend can run; a reading alone never blocks the last one left (`BackendFallback.next(lastResort:)`),
-  and a refused run's limit isn't downgraded by a later reading. A model whose catalog context
-  window is smaller than the conversation's last reported context is skipped the same way.
+  and a refused run's limit isn't downgraded by a later reading that still shows its window full.
+  A model whose catalog context window is smaller than the conversation's last reported context
+  is skipped the same way.
+- A successful usage read that shows room in the window behind a limit lifts it
+  (`BackendLimitTracker.applyReadings`, logged as `usage-limit: <backend> (<scope> models) limit
+  lifted: …`), so a plan upgrade or an early reset is picked up by the next read instead of
+  waiting out the old reset. The reading must be about the quota that set the limit: the same
+  `UsageLimitReport.window` in the same scope. A reading's own limit lifts as soon as a read stops
+  calling the window used up. A refused run is stronger evidence: a read overrules it only when
+  it was requested after the refusal and shows at least 5% of the window unused
+  (`readOverruleRoom`; usage endpoints trail and round), and only once: a run refused after a
+  read's lift pins the limit until its reset time. A failed or signed-out read, a window the read
+  left out (a merged Codex update, a Copilot bucket with no amount), and a limit whose window
+  nobody named (a wording-only refusal, the one-hour default cooldown) lift nothing. An unnamed
+  limit gets a window only when a later read shows one full and extends the limit to that
+  window's reset; room in that window then lifts it, still on a refusal's terms. Outages and
+  the signed-out state are separate and never lifted by a read (`UsageLimitFallbackTests`).
 - Every failed attempt is logged (`failover-attempt: <backend · model> failed (<reason>) after Ns`)
   and the backup's telemetry turn carries `fallbackAttempts` (backend, model, a fixed reason
   category, duration; never the error text). `cantrip telemetry summary` and every client's
@@ -391,6 +406,12 @@ backend keeps the same abilities and rules)
   test that both agree (5c08fdc).
 - When the window the current model uses is full, mark the backend limited so new messages go
   to the fallback before the backend refuses one (5c08fdc, 3a04b3f).
+- Name the window. Set `UsageLimitReport.window` to the ID the usage read gives that quota
+  (`five_hour`, `codex/primary`, `gemini-5h`, `premium_interactions`), in the refusal's report
+  and in the read's own, and pass every window a successful read carries to
+  `BackendLimitTracker.applyReadings` before marking the full ones. Only then can a read with
+  room lift the limit; a limit with no window waits for its reset time. Leave out what the read
+  didn't say: a missing window or amount is not room.
 - In the Usage Limits screens, show only how much of each quota is used and when it resets
   (used, not remaining: a2832b6). Add the section to the paired usage API so remote clients
   show it too.
@@ -531,6 +552,7 @@ Checked against `main` on 2026-10-31; Copilot SDK compatibility updated for 1.0.
 | Commit attribution | Codex adds `Co-authored-by: Codex <noreply address>` when the account's server-side `commit_attribution_enabled` is on (`codex-rs/ext/git-attribution/src/policy.rs`); there's no `config.toml` key or `-c` override, and its injected instruction overrides prompts that disable it. Turn it off in the Codex/ChatGPT workspace settings; until then the commit-msg hook rejects those commits at commit time. Copilot adds the signed-in user's `…@users.noreply.github.com` co-author, which the scan allows. Antigravity's CLI has no attribution text. Repositories without `Scripts/git-hooks/commit-msg`, and a repository that already has its own commit-msg hook, get no hook |
 | Copilot, Codex, Antigravity, ACP | `.processExit`: a failed run's exit status and stderr aren't saved as a `backend_exit` session event (only Claude Code sends it); an empty turn is still caught by `emptyTurnFailure` when it reports 0 output tokens |
 | Failover (all backends) | Context windows come only from the Copilot and Claude Code catalogs (`BackendCapacity`): Codex, Antigravity, ACP and a local model in the fallback order have none, so they're never skipped for size (a local model needs a window setting before it joins the order); failed-attempt telemetry covers tabs (Home, child and project tabs), not tab ask, `cantrip` CLI runs, :11439 or voice, which log their attempts only |
+| Usage-limit lifting (all backends) | A usage read lifts only a limit whose refusal named its window. These name none and wait for their reset time or the one-hour default cooldown, unless a later read shows a window full and extends the limit to its reset: Antigravity's whole-backend limit from "Individual quota reached" when the last read showed the model's group with room (agy sends no error code or group); a Codex refusal whose rate-limit snapshot shows no full window; Copilot's `rate_limit` codes (the read shows only the allowance); Claude's `billing_error` and a `rate_limit` message with no rejected rate-limit event; every limit matched by wording alone. Copilot Remote's limits are never read. A window that disappears from the read after a plan change (a per-model weekly limit the new plan doesn't have) counts as missing data, not room. After a run is refused on a window a read had lifted, a second plan change inside the same window is picked up only at the reset time or with "Try every backend again". Not checked against live provider reads: how far each usage endpoint trails a refusal, and whether 5% is the right margin for each |
 | Copilot Remote | Delete Message can't reach the remote server's session; Cantrip only starts a new one |
 | ACP (generic JSON-RPC 2.0 stdio) | Live mid-turn steering (`injectMidTurn`), subagent cancel, structured provider usage/quota polling (`UsageTracker` / `CopilotUsage`), and tool-free one-shot routing / OpenAI endpoint calls depend on optional vendor extensions not standardized in core ACP v1 (each fails cleanly or falls back); Delete Message starts a fresh ACP session rather than mutating third-party agent storage; Windows local host support is macOS-only so far |
 | Agent policy | Reads that Codex runs on its own under `untrusted` (`cat`, `ls`) never reach Cantrip, so read and `any` path rules can't stop them on Codex; deletes done inside an interpreter (`python3 -c 'os.remove(…)'`) aren't matched by `deletesOutside`; a delete whose target is a variable (`rm -rf "$OUT"`) can't be checked; Claude Code and Codex in Terminal get only the deny rules they can express (plain command prefixes, whole MCP servers, `~` paths) |

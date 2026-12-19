@@ -94,7 +94,8 @@ extension SessionTabTests {
         let full: [String: Any] = ["primary": ["usedPercent": 100, "windowDurationMins": 300, "resetsAt": 1793491200]]
         precondition(CodexBackend.usageLimit(from: ["message": "You've hit your usage limit.", "codexErrorInfo": "usageLimitExceeded"],
                                              rateLimits: full)
-                     == UsageLimitReport(code: "codex/usageLimitExceeded", resetsAt: Date(timeIntervalSince1970: 1793491200))
+                     == UsageLimitReport(code: "codex/usageLimitExceeded", resetsAt: Date(timeIntervalSince1970: 1793491200),
+                                         window: "codex/primary")
                      && CodexBackend.usageLimit(from: ["codexErrorInfo": "rateLimitExceeded"], rateLimits: nil)?.resetsAt == nil
                      && CodexBackend.usageLimit(from: ["message": "The 'x' model is not supported", "codexErrorInfo": "modelNotFound"],
                                                 rateLimits: full) == nil
@@ -373,7 +374,8 @@ extension SessionTabTests {
         let limit = CodexTurnBox()
         try await turn(tab, "limit", collect: limit)
         precondition(limit.value.limits == [UsageLimitReport(code: "codex/usageLimitExceeded",
-                                                              resetsAt: Date(timeIntervalSince1970: 4102444800))]
+                                                              resetsAt: Date(timeIntervalSince1970: 4102444800),
+                                                              window: "codex/primary")]
                      && limit.value.failure == "You've hit your usage limit.",
                      "A Codex limit goes to the fallback with its reset time: \(limit.value.limits)")
         try await waitForJournalTest { BackendLimitTracker.shared.limitedUntil(.codex) != nil }

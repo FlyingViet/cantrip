@@ -209,6 +209,18 @@ struct SessionTabTests {
             try await testUsageLimitFallback()
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "usage-read-lift" {
+            try await testUsageReadLiftsLimits()
+            return
+        }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "usage-reads" {
+            try await testCopilotUsage()
+            try await testClaudeUsage()
+            try await testAntigravityUsage()
+            try await testCodexBackend()
+            try await testUsageReadLiftsLimits()
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "silent-backend" {
             try await testSilentBackendRuns()
             return

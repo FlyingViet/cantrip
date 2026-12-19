@@ -94,6 +94,14 @@ enum CodexUsage {
         return account.windows.filter(\.isExhausted).compactMap { copilotDate($0.resetsAt) }.max()
     }
 
+    /// The full window `limitedUntil` takes its time from, so a later usage read can tell when
+    /// that window has room again; nil when no full window says when it resets.
+    static func limitingWindow(_ rateLimits: [String: Any]?) -> String? {
+        guard let rateLimits, let account = parse(rateLimits) else { return nil }
+        return account.windows.filter { $0.isExhausted && copilotDate($0.resetsAt) != nil }
+            .max { (copilotDate($0.resetsAt) ?? .distantPast) < (copilotDate($1.resetsAt) ?? .distantPast) }?.id
+    }
+
     /// Reads the limits through a short-lived app server.
     static func fetch(executable: String, completion: @escaping (Result<CodexAccountUsage, Error>) -> Void) {
         Task.detached(priority: .utility) {

@@ -560,7 +560,8 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
         guard let code = error["codexErrorInfo"] as? String, ["usageLimitExceeded", "rateLimitExceeded"].contains(code) else {
             return nil
         }
-        return UsageLimitReport(code: "codex/\(code)", resetsAt: CodexUsage.limitedUntil(rateLimits))
+        return UsageLimitReport(code: "codex/\(code)", resetsAt: CodexUsage.limitedUntil(rateLimits),
+                                window: CodexUsage.limitingWindow(rateLimits))
     }
 
     // MARK: - Items

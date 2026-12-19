@@ -34,6 +34,8 @@ final class UsageTracker: ObservableObject {
     /// Asked on every refresh, like Antigravity's.
     private let codexLoader: () -> ((@escaping (Result<CodexAccountUsage, Error>) -> Void) -> Void)?
     private let quotaClock: () -> Date
+    /// Where the reads' limits go, and where a read that shows room lifts them.
+    private let limits: BackendLimitTracker
     private var autoRefresh: Timer?
 
     /// Mac and Remote share one single-flight, once-per-minute lookup of every backend's limits.
@@ -44,6 +46,8 @@ final class UsageTracker: ObservableObject {
         }
         guard !copilotUsage.isRefreshing, quotaClock().timeIntervalSince(lastQuotaRefresh) >= 60 else { return }
         lastQuotaRefresh = quotaClock()
+        // A reading can overrule a refused run only when it was asked for after the refusal.
+        let sentAt = lastQuotaRefresh
         copilotUsage.isRefreshing = true
         let group = DispatchGroup()
         group.enter()
@@ -56,12 +60,15 @@ final class UsageTracker: ObservableObject {
                     self.copilotUsage.account = account
                     self.copilotUsage.checkedAt = ISODate.string(from: self.quotaClock())
                     self.copilotUsage.error = nil
-                    // A used-up allowance with no overage sends new messages to the fallback first.
+                    // An allowance with room again lifts the limit it set; a used-up one with no
+                    // overage sends new messages to the fallback first.
+                    self.limits.applyReadings(.copilot, Self.copilotReadings(account), sentAt: sentAt, now: self.quotaClock())
                     if let report = Self.copilotExhaustion(account) {
-                        BackendLimitTracker.shared.markLimited(
+                        self.limits.markLimited(
                             .copilot, message: "Copilot \(account.primary?.title.lowercased() ?? "allowance") used up",
                             report: report, predicted: true, now: self.quotaClock())
                     }
+                // A failed, timed-out or signed-out read says nothing: it lifts no limit.
                 case .failure(let error):
                     self.copilotUsage.error = ((error as? CopilotQuotaError) ?? .response).localizedDescription
                 }
@@ -72,7 +79,7 @@ final class UsageTracker: ObservableObject {
             claudeLoader { [weak self] result in
                 DispatchQueue.main.async {
                     defer { group.leave() }
-                    self?.apply(claude: result)
+                    self?.apply(claude: result, sentAt: sentAt)
                 }
             }
         }
@@ -81,7 +88,7 @@ final class UsageTracker: ObservableObject {
             antigravityLoader { [weak self] result in
                 DispatchQueue.main.async {
                     defer { group.leave() }
-                    self?.apply(antigravity: result)
+                    self?.apply(antigravity: result, sentAt: sentAt)
                 }
             }
         }
@@ -90,7 +97,7 @@ final class UsageTracker: ObservableObject {
             codexLoader { [weak self] result in
                 DispatchQueue.main.async {
                     defer { group.leave() }
-                    self?.applyCodex(result)
+                    self?.applyCodex(result, sentAt: sentAt)
                 }
             }
         }
@@ -98,11 +105,17 @@ final class UsageTracker: ObservableObject {
     }
 
     /// Codex's limits, from a read or a running tab's update (`merging` keeps the other limits'
-    /// windows the update didn't carry). A full window sends new messages to the fallback first.
-    func applyCodex(_ result: Result<CodexAccountUsage, Error>, merging: Bool = false) {
+    /// windows the update didn't carry). A full window sends new messages to the fallback first;
+    /// a window with room lifts the limit it set, but only a window this result carries: one a
+    /// merged update left out says nothing. `sentAt` is when a read was requested (nil: now, for
+    /// an update Codex pushed).
+    func applyCodex(_ result: Result<CodexAccountUsage, Error>, merging: Bool = false, sentAt: Date? = nil) {
         var state = copilotUsage.codex ?? CodexUsageState()
         switch result {
         case .success(var account):
+            limits.applyReadings(.codex, account.windows.map {
+                .init(window: $0.id, roomPercent: min(100, max(0, 100 - $0.usedPercent)), exhausted: $0.isExhausted)
+            }, sentAt: sentAt ?? quotaClock(), now: quotaClock())
             if merging, let old = state.account {
                 let updated = Set(account.windows.map(\.id))
                 account.windows += old.windows.filter { !updated.contains($0.id) }
@@ -111,9 +124,9 @@ final class UsageTracker: ObservableObject {
             state = CodexUsageState(account: account, checkedAt: ISODate.string(from: quotaClock()), error: nil)
             if let full = account.windows.filter(\.isExhausted)
                 .max(by: { (copilotDate($0.resetsAt) ?? .distantPast) < (copilotDate($1.resetsAt) ?? .distantPast) }) {
-                BackendLimitTracker.shared.markLimited(
+                limits.markLimited(
                     .codex, message: "Codex \(full.title.lowercased()) reached",
-                    report: UsageLimitReport(code: "usage/\(full.id)", resetsAt: copilotDate(full.resetsAt)),
+                    report: UsageLimitReport(code: "usage/\(full.id)", resetsAt: copilotDate(full.resetsAt), window: full.id),
                     predicted: true, now: quotaClock()
                 )
             }
@@ -123,16 +136,24 @@ final class UsageTracker: ObservableObject {
         copilotUsage.codex = state
     }
 
-    private func apply(antigravity result: Result<AntigravityAccountUsage, Error>) {
+    private func apply(antigravity result: Result<AntigravityAccountUsage, Error>, sentAt: Date) {
         var state = copilotUsage.antigravity ?? AntigravityUsageState()
         switch result {
         case .success(let account):
             state = AntigravityUsageState(account: account, checkedAt: ISODate.string(from: quotaClock()), error: nil)
+            // A group's window with room lifts that group's limit. A whole-backend limit from a
+            // refused run names no group, so no reading here matches it.
+            limits.applyReadings(.antigravity, account.groups.flatMap { group in
+                group.buckets.map {
+                    .init(window: $0.id, scope: BackendLimitTracker.antigravityScope(group: group.name),
+                          roomPercent: min(100, max(0, $0.remainingPercent)), exhausted: $0.isExhausted)
+                }
+            }, sentAt: sentAt, now: quotaClock())
             // A model group at its limit (Argon, Gemini, Claude and GPT) sends that group's runs to
             // the next backup, another model on Antigravity included, before agy refuses one.
             for group in account.groups {
                 guard let report = Self.antigravityReport(group) else { continue }
-                BackendLimitTracker.shared.markLimited(
+                limits.markLimited(
                     .antigravity, message: "Antigravity \(group.name) limit reached", report: report, predicted: true,
                     now: quotaClock())
             }
@@ -142,20 +163,27 @@ final class UsageTracker: ObservableObject {
         copilotUsage.antigravity = state
     }
 
-    private func apply(claude result: Result<ClaudeAccountUsage, Error>) {
+    private func apply(claude result: Result<ClaudeAccountUsage, Error>, sentAt: Date) {
         var state = copilotUsage.claude ?? ClaudeUsageState()
         switch result {
         case .success(let account):
             state = ClaudeUsageState(account: account, checkedAt: ISODate.string(from: quotaClock()), error: nil)
+            // A window with room lifts the limit it set, a refused run's included: the 5-hour and
+            // weekly windows the whole backend's, the weekly Opus or Sonnet one only that scope's.
+            limits.applyReadings(.claudeCode, account.windows.map {
+                .init(window: $0.id, scope: BackendLimitTracker.claudeScope(window: $0.id),
+                      roomPercent: min(100, max(0, 100 - $0.percentUsed)), exhausted: $0.isExhausted)
+            }, sentAt: sentAt, now: quotaClock())
             // A window at its limit sends new messages to the fallback before Claude refuses one: the
             // 5-hour and weekly windows cover every model, the weekly Opus or Sonnet one only those.
             let full = Dictionary(grouping: account.windows.filter(\.isExhausted)) { BackendLimitTracker.claudeScope(window: $0.id) }
             for (scope, windows) in full {
                 guard let last = windows.max(by: { (copilotDate($0.resetsAt) ?? .distantPast) < (copilotDate($1.resetsAt) ?? .distantPast) })
                 else { continue }
-                BackendLimitTracker.shared.markLimited(
+                limits.markLimited(
                     .claudeCode, message: "Claude \(last.title.lowercased()) reached",
-                    report: UsageLimitReport(code: "usage/\(last.id)", resetsAt: copilotDate(last.resetsAt), scope: scope),
+                    report: UsageLimitReport(code: "usage/\(last.id)", resetsAt: copilotDate(last.resetsAt), scope: scope,
+                                             window: last.id),
                     predicted: true, now: quotaClock()
                 )
             }
@@ -170,7 +198,21 @@ final class UsageTracker: ObservableObject {
         guard let bucket = account.primary, !bucket.isUnlimited, bucket.overageAllowed != true,
               (bucket.remaining.map { $0 <= 0 } ?? false) || (bucket.remainingPercent.map { $0 <= 0 } ?? false)
         else { return nil }
-        return UsageLimitReport(code: "usage/\(bucket.id)", resetsAt: copilotDate(bucket.resetAt))
+        return UsageLimitReport(code: "usage/\(bucket.id)", resetsAt: copilotDate(bucket.resetAt), window: bucket.id)
+    }
+
+    /// Copilot's main allowance as a reading: unlimited is all room, a count or a percentage is
+    /// what it says, and a bucket with neither says nothing.
+    static func copilotReadings(_ account: CopilotAccountUsage) -> [BackendLimitTracker.QuotaReading] {
+        guard let bucket = account.primary else { return [] }
+        if bucket.isUnlimited { return [.init(window: bucket.id, roomPercent: 100, exhausted: false)] }
+        let percent = bucket.remainingPercent.flatMap { $0.isFinite ? $0 : nil }
+        guard bucket.remaining != nil || percent != nil else { return [] }
+        let room = percent ?? bucket.entitlement.flatMap { total in
+            bucket.remaining.flatMap { total > 0 ? $0 / total * 100 : nil }
+        }
+        return [.init(window: bucket.id, roomPercent: room.map { min(100, max(0, $0)) },
+                      exhausted: copilotExhaustion(account) != nil)]
     }
 
     /// An Antigravity group at its limit, as a limit on that group's models (latest reset wins).
@@ -178,7 +220,7 @@ final class UsageTracker: ObservableObject {
         guard let full = group.buckets.filter(\.isExhausted)
             .max(by: { (copilotDate($0.resetsAt) ?? .distantPast) < (copilotDate($1.resetsAt) ?? .distantPast) }) else { return nil }
         return UsageLimitReport(code: "usage/\(full.id)", resetsAt: copilotDate(full.resetsAt),
-                                scope: BackendLimitTracker.antigravityScope(group: group.name))
+                                scope: BackendLimitTracker.antigravityScope(group: group.name), window: full.id)
     }
 
     /// The last usage read's limit for the group `model` counts against, if that group is used up.
@@ -215,8 +257,10 @@ final class UsageTracker: ObservableObject {
             = UsageTracker.defaultAntigravityLoader,
         codexLoader: @escaping () -> ((@escaping (Result<CodexAccountUsage, Error>) -> Void) -> Void)?
             = UsageTracker.defaultCodexLoader,
-        quotaClock: @escaping () -> Date = Date.init
+        quotaClock: @escaping () -> Date = Date.init,
+        limits: BackendLimitTracker = .shared
     ) {
+        self.limits = limits
         self.quotaLoader = quotaLoader
         self.claudeLoader = claudeLoader
         self.antigravityLoader = antigravityLoader
