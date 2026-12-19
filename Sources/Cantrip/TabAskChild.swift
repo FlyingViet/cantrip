@@ -531,7 +531,7 @@ final class TabAskChild {
         let attemptLabel = effectiveModel.isEmpty ? activeSpec.kind.rawValue
             : "\(activeSpec.kind.rawValue) · \(AppSettings.shared.fallbackModelLabel(activeSpec.kind, effectiveModel))"
         let classification = BackendFailoverClassifier.classify(
-            errorText: message, usageLimitReport: report, isOnline: NetworkMonitor.shared.isOnline
+            errorText: message, usageLimitReport: report, isOnline: NetworkMonitor.shared.isOnline, failClosed: true
         )
         switch classification {
         case .usageLimit(let lim):
@@ -539,7 +539,8 @@ final class TabAskChild {
         case .modelUnavailable(let reason):
             BackendLimitTracker.shared.markOutage(activeSpec.kind, model: effectiveModel, modelSpecific: true, reason: reason)
         case .providerOutage(let reason):
-            BackendLimitTracker.shared.markOutage(activeSpec.kind, model: effectiveModel, modelSpecific: false, reason: reason)
+            BackendLimitTracker.shared.markOutage(activeSpec.kind, model: effectiveModel, modelSpecific: false, reason: reason,
+                                                  cooldown: BackendFailoverClassifier.outageCooldown(for: message))
         case .nonFailover:
             break
         }

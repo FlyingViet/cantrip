@@ -221,8 +221,13 @@ struct SessionTabTests {
             try await testOutageFailover()
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "gateway-failover" {
+            try await testGatewayFailover()
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "failover-suite" {
             try await testOutageFailover()
+            try await testGatewayFailover()
             try await testRunContinuity()
             try await testModelTiers()
             try await testBackendStatus()
@@ -686,6 +691,7 @@ struct SessionTabTests {
         try testComposerKeys()
         try await testCantripHomeDoneWhen()
         try await testDoneWhenRouterFallback()
+        try await testGatewayFailover()
         try await testCantripHomeDoneWhenRechecks()
         try await testCantripHomeNewTabs()
         try await testCantripHomeListsEveryOpenTab()

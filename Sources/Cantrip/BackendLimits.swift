@@ -215,8 +215,41 @@ enum BackendFailoverClassifier {
         }
     }
 
+    /// How long a backend is skipped after a failure no phrase or error code explains.
+    static var unrecognisedCooldown: TimeInterval = 2 * 60
+
+    /// `failClosed` is for an agent turn that failed: a failure nothing here recognises is still a
+    /// backend failure and fails over (`providerOutage`). Only the explicit non-failover cases
+    /// (context window full, the user's cancel, Cantrip's own refusals, the Mac offline) stay put;
+    /// phrases and error codes just refine the kind, cooldown and reset time.
     static func classify(errorText: String, usageLimitReport: UsageLimitReport? = nil,
-                         isOnline: Bool = true) -> BackendFailureKind {
+                         isOnline: Bool = true, failClosed: Bool = false) -> BackendFailureKind {
+        let kind = classifyKnown(errorText: errorText, usageLimitReport: usageLimitReport, isOnline: isOnline)
+        guard failClosed, kind == .nonFailover, !isExplicitNonFailover(errorText, isOnline: isOnline) else { return kind }
+        let blank = errorText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return .providerOutage(reason: blank ? "The backend failed without saying why." : shortReason(errorText))
+    }
+
+    /// True when `classify(failClosed: true)` failed over only because nothing recognised the error.
+    static func isUnrecognised(_ errorText: String, isOnline: Bool = true) -> Bool {
+        classifyKnown(errorText: errorText, usageLimitReport: nil, isOnline: isOnline) == .nonFailover
+            && !isExplicitNonFailover(errorText, isOnline: isOnline)
+    }
+
+    /// The outage cooldown for a failure: shorter when nothing recognised it (nil: the default).
+    static func outageCooldown(for errorText: String, isOnline: Bool = true) -> TimeInterval? {
+        isUnrecognised(errorText, isOnline: isOnline) ? unrecognisedCooldown : nil
+    }
+
+    private static func isExplicitNonFailover(_ errorText: String, isOnline: Bool) -> Bool {
+        let lowered = errorText.lowercased()
+        return nonFailoverPhrases.contains { lowered.contains($0) }
+            || (!isOnline && (networkOutagePhrases + ["network is unreachable", "network connection", "offline"])
+                .contains { lowered.contains($0) })
+    }
+
+    private static func classifyKnown(errorText: String, usageLimitReport: UsageLimitReport?,
+                                      isOnline: Bool) -> BackendFailureKind {
         let trimmed = errorText.trimmingCharacters(in: .whitespacesAndNewlines)
         if let report = usageLimitReport {
             return .usageLimit(report)

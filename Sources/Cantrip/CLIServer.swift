@@ -624,7 +624,7 @@ final class CLIServer {
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
                         let classification = BackendFailoverClassifier.classify(
-                            errorText: message, usageLimitReport: limit, isOnline: NetworkMonitor.shared.isOnline
+                            errorText: message, usageLimitReport: limit, isOnline: NetworkMonitor.shared.isOnline, failClosed: true
                         )
                         switch classification {
                         case .usageLimit(let report):
@@ -632,7 +632,8 @@ final class CLIServer {
                         case .modelUnavailable(let reason):
                             BackendLimitTracker.shared.markOutage(kind, model: model, modelSpecific: true, reason: reason)
                         case .providerOutage(let reason):
-                            BackendLimitTracker.shared.markOutage(kind, model: model, modelSpecific: false, reason: reason)
+                            BackendLimitTracker.shared.markOutage(kind, model: model, modelSpecific: false, reason: reason,
+                                                                  cooldown: BackendFailoverClassifier.outageCooldown(for: message))
                         case .nonFailover:
                             break
                         }

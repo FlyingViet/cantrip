@@ -323,10 +323,12 @@ extension ChatSession {
     func recordFailureInTracker(kind: BackendKind, model: String, errorText: String,
                                 report initialReport: UsageLimitReport?) -> BackendFailureKind {
         var report = initialReport
+        let online = NetworkMonitor.shared.isOnline
         let classification = BackendFailoverClassifier.classify(
             errorText: errorText,
             usageLimitReport: report,
-            isOnline: NetworkMonitor.shared.isOnline
+            isOnline: online,
+            failClosed: true
         )
         switch classification {
         case .usageLimit:
@@ -343,7 +345,11 @@ extension ChatSession {
             BackendLimitTracker.shared.markOutage(kind, model: model, modelSpecific: true, reason: reason)
             return .modelUnavailable(reason: reason)
         case .providerOutage(let reason):
-            BackendLimitTracker.shared.markOutage(kind, model: model, modelSpecific: false, reason: reason)
+            let unrecognised = BackendFailoverClassifier.isUnrecognised(errorText, isOnline: online)
+            if unrecognised { Log.write("failover: \(kind.rawValue) failed with an unrecognised error: \(reason.prefix(120))") }
+            BackendLimitTracker.shared.markOutage(
+                kind, model: model, modelSpecific: false, reason: reason,
+                cooldown: unrecognised ? BackendFailoverClassifier.unrecognisedCooldown : BackendLimitTracker.defaultOutageCooldown)
             return .providerOutage(reason: reason)
         case .nonFailover:
             return .nonFailover
@@ -366,7 +372,7 @@ extension ChatSession {
             // A local model backup in the chain can still fail over to subsequent cloud entries if configured,
             // while Private Local / localOnly tabs are already blocked by `allowsCloudFailover` above.
             let classified = BackendFailoverClassifier.classify(
-                errorText: errorText, usageLimitReport: nil, isOnline: NetworkMonitor.shared.isOnline
+                errorText: errorText, usageLimitReport: nil, isOnline: NetworkMonitor.shared.isOnline, failClosed: true
             )
             if case .usageLimit = classified { return .none }
             failureKind = classified
