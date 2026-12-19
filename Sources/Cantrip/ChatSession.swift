@@ -246,7 +246,13 @@ final class ChatSession: ObservableObject {
     var currentRunAttempts: [FailoverAttempt] = []
     var currentAttempt = 0
     var pendingTurnCompletion: (runID: UUID, status: String, summary: String)?
-    var runningBackendKind: BackendKind?
+    var runningBackendKind: BackendKind? {
+        // The MCP relay accepts this tab's processes as the backend the host actually started,
+        // which after a failover or a used-up skip isn't the configured one.
+        didSet {
+            if let runningBackendKind { WorkspaceSandboxRuntimeRegistry.shared.recordBackendLaunch(tabID: id, backend: runningBackendKind) }
+        }
+    }
     /// The prompt whose line shows this run's context and token use.
     var promptUsageMessageID: UUID?
     var activityStartedAt: [String: Date] = [:]

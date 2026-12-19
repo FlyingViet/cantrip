@@ -54,6 +54,7 @@ extension ChatSession {
             fresh = b
         }
         councilInstances[key] = fresh
+        WorkspaceSandboxRuntimeRegistry.shared.recordBackendLaunch(tabID: id, backend: member.kind ?? .claudeCode, running: false)
         return fresh
     }
 

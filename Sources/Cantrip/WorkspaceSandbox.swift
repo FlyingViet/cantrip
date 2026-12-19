@@ -1931,11 +1931,23 @@ final class WorkspaceSandboxRuntimeRegistry: @unchecked Sendable {
     struct TabState: Equatable, Sendable {
         var tabOverride: WorkspaceSandboxMode?
         var workdir: String = ""
+        /// The tab's configured backend.
         var backend: BackendKind? = nil
+        /// Backends the host itself started for this tab (failover, a used-up skip, a smart route,
+        /// council seats). Their processes may outlive the turn, so a launch stays until the tab closes.
+        var launchedBackends: Set<BackendKind> = []
+        /// The backend the host started most recently for this tab.
+        var runningBackend: BackendKind? = nil
         var verifiedActive: Bool = false
         var verifiedMode: WorkspaceSandboxMode = .off
         var activeProfileDigest: String?
         var violations: [SandboxViolationRecord] = []
+
+        /// Every backend a process in this tab may truthfully be: the configured one plus the ones
+        /// the host started. Empty when the host has never recorded one (the relay then keeps the claim).
+        var authorizedBackends: Set<BackendKind> {
+            launchedBackends.union(backend.map { [$0] } ?? [])
+        }
     }
 
     private let lock = NSLock()
@@ -1955,6 +1967,18 @@ final class WorkspaceSandboxRuntimeRegistry: @unchecked Sendable {
                 state.activeProfileDigest = nil
             }
             states[id] = state
+        }
+    }
+
+    /// Records a backend the host is starting for `tabID`. Only the host calls this, never a
+    /// child process, so it is the authority the MCP relay checks a claimed backend against.
+    /// `running` is false for a side process (a council seat) that doesn't replace the tab's run.
+    func recordBackendLaunch(tabID: UUID, backend: BackendKind, running: Bool = true) {
+        lock.withLock {
+            var state = states[tabID] ?? TabState()
+            state.launchedBackends.insert(backend)
+            if running { state.runningBackend = backend }
+            states[tabID] = state
         }
     }
 

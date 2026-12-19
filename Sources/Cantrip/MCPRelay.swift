@@ -225,11 +225,19 @@ final class MCPRelay: @unchecked Sendable {
             verified.tab = verifiedTabUUID.uuidString
             verified.hostCapability = nil
             let state = tabState(verifiedTabUUID)
-            if let authBackend = state.backend {
-                if let claimedBackend = hello.backend, !claimedBackend.isEmpty, claimedBackend != authBackend.rawValue {
-                    return .failure(PeerAuthError(message: "MCP relay rejected spoofed backend identity (claimed \(claimedBackend))."))
+            // A tab's processes may be any backend the host started for it, not only the configured
+            // one: a used-up or failed backend moves the turn to Claude Code, a smart route or council
+            // seat runs another. Anything the host never started for this tab stays refused.
+            let authorized = state.authorizedBackends
+            if !authorized.isEmpty {
+                if let claimedBackend = hello.backend, !claimedBackend.isEmpty {
+                    guard let claimed = BackendKind(rawValue: claimedBackend), authorized.contains(claimed) else {
+                        return .failure(PeerAuthError(message: "MCP relay rejected spoofed backend identity (claimed \(claimedBackend))."))
+                    }
+                    verified.backend = claimed.rawValue
+                } else {
+                    verified.backend = (state.runningBackend ?? state.backend ?? authorized.sorted { $0.rawValue < $1.rawValue }[0]).rawValue
                 }
-                verified.backend = authBackend.rawValue
             }
             let effectiveSandbox = (state.verifiedActive && state.verifiedMode.isActive)
                 || resolutionForTab(verifiedTabUUID, state.workdir).effectiveMode.isActive
@@ -459,6 +467,8 @@ final class MCPRelay: @unchecked Sendable {
                 case .failure(let error):
                     self.hello = parsedHello
                     refusal = error.message
+                    // Names only (server, backend, tab), never a credential: so a refusal is visible in the log.
+                    Log.write("mcp-relay: refused \(parsedHello.server) for peer \(peerPID): \(error.message)")
                     return
                 }
             } else {

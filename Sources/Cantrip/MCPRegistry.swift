@@ -228,7 +228,23 @@ enum MCPRegistry {
     static func load(from url: URL = file) -> Snapshot? {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return (try? Data(contentsOf: url)).flatMap { try? decoder.decode(Snapshot.self, from: $0) }
+        guard var snapshot = (try? Data(contentsOf: url)).flatMap({ try? decoder.decode(Snapshot.self, from: $0) }) else { return nil }
+        snapshot.servers = droppingCantripRelayEntries(snapshot.servers)
+        return snapshot
+    }
+
+    /// Whether `command` is Cantrip's own relay (`cantrip-mcp-relay` or `cantrip-mcp`).
+    static func isCantripRelayCommand(_ command: String?) -> Bool {
+        guard let command else { return false }
+        return ["cantrip-mcp-relay", "cantrip-mcp"].contains((command as NSString).lastPathComponent)
+    }
+
+    /// Drops entries that only run Cantrip's relay: a backend config read back (from an import made
+    /// before built-in names were skipped) holds them with that backend's `--backend` baked in
+    /// (`cantrip_code … --backend Copilot`), which the relay refuses from every other backend.
+    /// Cantrip writes those entries itself from the real server, so none is lost.
+    static func droppingCantripRelayEntries(_ servers: [MCPServer]) -> [MCPServer] {
+        servers.filter { !isCantripRelayCommand($0.command) }
     }
 
     static func save(_ snapshot: Snapshot, to url: URL = file) throws {
@@ -286,7 +302,7 @@ enum MCPRegistry {
                 // asked (`MCPMigration.run` probes it; Connect asks again).
                 server.oauth = server.secretHeaders.isEmpty
             } else {
-                guard let command = spec["command"] as? String, !command.isEmpty else { continue }
+                guard let command = spec["command"] as? String, !command.isEmpty, !isCantripRelayCommand(command) else { continue }
                 server.command = command
                 server.args = spec["args"] as? [String] ?? []
                 server.cwd = spec["cwd"] as? String
