@@ -666,6 +666,13 @@ enum ChildTabGit {
         guard added.succeeded else { throw ChildTabError.git("Git couldn't create the worktree: \(added.error.prefix(300))") }
         // Storage cleanup never removes a locked worktree.
         run(repo, ["worktree", "lock", "--reason", lockReason, path], timeout: 15)
+        // A commit message with an email address (a backend's co-author trailer) fails at commit time.
+        switch GitCommitHooks.install(worktree: path) {
+        case .installed(let hook): Log.write("child-tabs: installed the commit-msg privacy check at \(hook)")
+        case .foreignHook(let hook): Log.write("child-tabs: \(hook) isn't Cantrip's, so the commit-msg privacy check isn't installed")
+        case .failed(let reason): Log.write("child-tabs: couldn't install the commit-msg privacy check: \(reason)")
+        case .current, .notApplicable: break
+        }
         return (base, baseBranch)
     }
 

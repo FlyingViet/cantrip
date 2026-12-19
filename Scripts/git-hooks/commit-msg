@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""Rejects a commit message with an email address, at commit time.
+
+Same rule as Cantrip's public-repo privacy scan (`~/.cache/Cantrip/scrub/privacy_scan.py`,
+pattern "email address"): any address except `…noreply.github.com` and `…@example.com`.
+Backends add co-author trailers with addresses (`Co-Authored-By: Claude … <noreply address>`,
+`Co-authored-by: Codex <noreply address>`) that would otherwise fail only at merge time.
+Installed by `GitCommitHooks` when Cantrip creates a child-tab worktree, into the repository's
+shared hooks folder, so every worktree of the repository (and its main checkout) runs it.
+Usage: commit-msg <message file>   (or `--check -` to read the message from stdin)
+"""
+import re
+import sys
+
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+ALLOWED_SUFFIXES = ("noreply.github.com", "@example.com")
+
+
+def findings(message: str) -> list[tuple[int, str]]:
+    found = []
+    for number, line in enumerate(message.splitlines(), 1):
+        if line.startswith("#"):  # git strips comment lines from the final message
+            continue
+        for match in EMAIL.finditer(line):
+            value = match.group(0)
+            if value.lower().endswith(ALLOWED_SUFFIXES):
+                continue
+            found.append((number, value))
+    return found
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) >= 3 and argv[1] == "--check" and argv[2] == "-":
+        message = sys.stdin.read()
+    elif len(argv) >= 2:
+        with open(argv[1], encoding="utf-8", errors="replace") as handle:
+            message = handle.read()
+    else:
+        print("usage: commit-msg <message file>", file=sys.stderr)
+        return 2
+    found = findings(message)
+    if not found:
+        return 0
+    print("commit-msg: this commit message contains an email address, which Cantrip's public-repo "
+          "privacy scan rejects at merge:", file=sys.stderr)
+    for number, value in found:
+        print(f"  line {number}: {value}", file=sys.stderr)
+    print("Remove the address and commit again. For a co-author trailer, keep the name only, e.g. "
+          "`Co-Authored-By: Claude Opus 5.5` (addresses ending in noreply.github.com or @example.com are allowed).",
+          file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
