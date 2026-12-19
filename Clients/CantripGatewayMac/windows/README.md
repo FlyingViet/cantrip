@@ -27,7 +27,8 @@ so everything you send runs on the Mac, the same as the iPhone and Mac apps.
   is down, every 5 seconds otherwise, and at once when the window comes to the front.
 - **Chat.** Replies with Markdown and the Mac's image previews, reasoning steps, MCP App
   views, a live agent browser card (click for a larger view; Escape closes it), subagent cards (running ones pinned above the composer), handoff cards with
-  **Open tab**, child tab cards (the request, replies and files; merge state; the merge
+  **Open tab** (a failed handoff whose tab is resumed reads **Working in tab** again, then its real outcome, with
+  the earlier failure as a history line: *Failed 1:05 PM · resumed 1:20 PM*), child tab cards (the request, replies and files; merge state; the merge
   question on a conflict) and a child's banner with **Open parent**, thread tags in Home, drawn
   like inline replies in Messages (a reply from a different thread than the message above
   quotes its prompt, joined to it by a curved line that runs on past the replies right after it

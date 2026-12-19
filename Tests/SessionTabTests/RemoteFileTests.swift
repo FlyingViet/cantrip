@@ -271,7 +271,7 @@ extension SessionTabTests {
     /// The browser shows one card per handoff: once the tab reports back, its result card replaces
     /// the original card under Home's reply, and later states update that one card.
     @MainActor
-    private static func testHandoffCardsOnWeb() async throws {
+    static func testHandoffCardsOnWeb() async throws {
         let manager = SessionManager()
         let server = RemoteControlServer(manager: manager), port = Int.random(in: 20_000...45_000)
         server.start(port: port, token: UUID().uuidString)
@@ -318,7 +318,18 @@ extension SessionTabTests {
            parentTabTitle:"DropKart",summary:"Docs",state:"completed",detail:"Added.\\n\\nChild tab of DropKart · Merged into main",startedAt:now-120,updatedAt:now,finishedAt:now}}]:[])]});
         render(childTab("running"));const inChild=read();
         render(childTab("completed"));const inChildDone=read();
-        return {before,working,done,inChild,inChildDone};
+        // A handoff whose run failed and whose tab resumed it: the same card works again, then shows
+        // the resumed run's outcome, with the earlier failure as a history line under it.
+        const resumedCard=(state,extra)=>({id:"s",title:"Home",messages:[{id:"r3",role:"handoff",text:"**Handoff update**",thinking:"",activities:[],
+          handoffResult:{delegationID:delegation,tabID:tab,tabTitle:"DropKart",summary:"Delete DropKart",state,detail:"",startedAt:now-7200,updatedAt:now,
+           history:[{at:now-900,event:"failed"},{at:now-60,event:"resumed"}],...extra}}]});
+        const past=()=>[...document.querySelectorAll('#messages .handoff-history')].map(line=>line.textContent);
+        render(resumedCard("working",{}));const resumed={...read(),history:past()};
+        render(resumedCard("completed",{detail:"Deleted.",finishedAt:now}));const resumedDone={...read(),history:past()};
+        render(resumedCard("failed",{detail:"No response.",finishedAt:now}));const failedAgain={...read(),history:past()};
+        render(resumedCard("failed",{detail:"No response.",finishedAt:now-900,history:undefined}));const neverResumed={...read(),history:past()};
+        const expected=handoffHistory([{at:now-900,event:"failed"},{at:now-60,event:"resumed"}]);
+        return {before,working,done,inChild,inChildDone,resumed,resumedDone,failedAgain,neverResumed,expected};
         """, arguments: ["delegation": delegation, "other": other, "tab": tab], contentWorld: .page) as? [String: Any]
         func cards(_ key: String) -> [String] { ((rendered?[key] as? [String: Any])?["cards"] as? [String]) ?? [] }
         precondition(cards("before") == ["D:Working in tab", "D:Working in tab"], "\(String(describing: rendered))")
@@ -327,6 +338,37 @@ extension SessionTabTests {
         precondition(cards("done") == ["D:Working in tab", "R:Done in tab"], "\(String(describing: rendered))")
         precondition(cards("inChild") == ["D:Working in child tab"] && cards("inChildDone") == ["R:Done in child tab"],
                      "\(String(describing: rendered))")
+        func history(_ key: String) -> [String] { ((rendered?[key] as? [String: Any])?["history"] as? [String]) ?? [] }
+        let expected = rendered?["expected"] as? String ?? ""
+        precondition(expected.hasPrefix("Failed ") && expected.contains(" · resumed "), expected)
+        precondition(cards("resumed") == ["R:Working in tab"] && history("resumed") == [expected],
+                     "a resumed handoff's card works again and keeps the failure as history: \(String(describing: rendered))")
+        precondition(cards("resumedDone") == ["R:Done in tab"] && history("resumedDone") == [expected]
+                     && cards("failedAgain") == ["R:Failed in tab"] && history("failedAgain") == [expected],
+                     "the resumed run's outcome is the card's state: \(String(describing: rendered))")
+        precondition(cards("neverResumed") == ["R:Failed in tab"] && history("neverResumed").isEmpty,
+                     "a failure nobody resumed stays Failed without a history line: \(String(describing: rendered))")
+        if let directory = ProcessInfo.processInfo.environment["CANTRIP_HANDOFF_WEB_SHOTS"] {
+            // Screenshots of the browser's card for review (resumed and working, then done).
+            try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+            for (name, call) in [("web-resumed-working", #"resumedCard("working",{})"#),
+                                 ("web-resumed-done", #"resumedCard("completed",{detail:"Rewrote the commit message and merged the child.",finishedAt:Date.now()/1000})"#)] {
+                _ = try await webView.callAsyncJavaScript("""
+                const now=Date.now()/1000;
+                const resumedCard=(state,extra)=>({id:"s",title:"Home",messages:[{id:"r3",role:"handoff",text:"**Handoff update**",thinking:"",activities:[],
+                  handoffResult:{delegationID:"d",tabID:"",tabTitle:"Strip trailer, merge child",summary:"Fix the child tab's rejected commit message and merge it",state,detail:"",
+                   startedAt:now-7200,updatedAt:now,history:[{at:now-900,event:"failed"},{at:now-60,event:"resumed"}],...extra}}]});
+                document.getElementById("pair").classList.add("hidden");document.getElementById("app").classList.remove("hidden");
+                render(\(call));
+                """, arguments: [:], contentWorld: .page)
+                window.orderFrontRegardless()
+                try await Task.sleep(for: .milliseconds(300))
+                let image = try await webView.takeSnapshot(configuration: nil)
+                if let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                    try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent("\(name).png"))
+                }
+            }
+        }
         let prompts = (rendered?["before"] as? [String: Any])?["prompts"] as? [String] ?? []
         precondition(prompts.contains { $0.contains("📎 Lease.pdf") && !$0.contains("Attached file") },
                      "file prompts show their readable line: \(prompts)")

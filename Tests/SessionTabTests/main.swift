@@ -320,6 +320,12 @@ struct SessionTabTests {
             try await testCantripHomeDoneWhenRechecks()
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "handoff-resume" {
+            try await testCantripHomeHandoffResume()
+            try await testHandoffCardsOnWeb()
+            print("Handoff cards on the web passed")
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "composer-keys" {
             try testComposerKeys()
             return
@@ -711,6 +717,7 @@ struct SessionTabTests {
         try await testDoneWhenRouterFallback()
         try await testGatewayFailover()
         try await testCantripHomeDoneWhenRechecks()
+        try await testCantripHomeHandoffResume()
         try await testCantripHomeNewTabs()
         try await testCantripHomeListsEveryOpenTab()
         try testHomeLocalProfile()

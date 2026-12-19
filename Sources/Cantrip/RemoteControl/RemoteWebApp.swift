@@ -70,7 +70,7 @@ extension RemoteControlServer {
     .handoff-title strong{color:var(--secondary);font-size:12px}.handoff-card.needsInput .handoff-title strong{color:var(--text)}
     .handoff-tab{padding:0 6px;border-radius:999px;background:var(--surface-2);color:var(--secondary);font-size:11px;font-weight:600;overflow-wrap:anywhere}
     .handoff-summary{margin:3px 0 0 23px;font-weight:600;overflow-wrap:anywhere}
-    .handoff-detail{margin:4px 0 0 23px;white-space:pre-wrap;overflow-wrap:anywhere}
+    .handoff-detail{margin:4px 0 0 23px;white-space:pre-wrap;overflow-wrap:anywhere}.handoff-history{margin:4px 0 0 23px;color:var(--secondary);font-size:12px}
     .handoff-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 8px;margin:2px 0 0 23px;color:var(--secondary);font-size:12px;font-variant-numeric:tabular-nums}
     .handoff-open{min-height:36px;color:var(--accent);font-weight:600}
     :root{--child-ok:#1d7a33;--child-work:#9e5700;--child-bad:#c42b39;--child-lane:#06708f}@media(prefers-color-scheme:dark){:root{--child-ok:#35c759;--child-work:#ff9f0a;--child-bad:#ff6961;--child-lane:#64d2ff}}
@@ -2102,17 +2102,17 @@ extension RemoteControlServer {
     // Cantrip Home handoffs: one card per handoff. It starts under the reply that made it; once
     // the tab reports back (asks, finishes, fails, stops) the result card posted into Home's chat
     // takes over and the original is hidden. Tab output is shown as text only, never as markup.
-    function handoffClock(seconds){return seconds?new Date(seconds*1000).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):""}
+    function handoffClock(seconds){return seconds?new Date(seconds*1000).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):""}/* Earlier failed runs and the tab's resumes ("Failed 1:05 PM · resumed 1:20 PM"); the card's state is the latest run's. */function handoffHistory(events){if(!Array.isArray(events))return "";const today=new Date().toDateString(),line=events.filter(e=>e&&e.at&&e.event).map(e=>{const d=new Date(e.at*1000);return `${e.event} ${d.toDateString()===today?handoffClock(e.at):d.toLocaleString([],{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})}`}).join(" · ");return line?line[0].toUpperCase()+line.slice(1):""}
     function handoffDuration(start,end){const total=Math.max(0,Math.round(end-start));if(total<60)return `${total}s`;const minutes=Math.round(total/60);return minutes<60?`${minutes}m`:`${Math.floor(minutes/60)}h ${minutes%60}m`}
     function openHandoffTab(id){if(!sessionItems.some(s=>s.id===id)&&!agentSessionMap.has(id)){$("actionError").textContent="That tab is no longer open.";return}$("actionError").textContent="";selectTab(id);renderedPayload="";refresh()}
-    function handoffCardElement({state,label,tabID,tabTitle,summary,detail,time,result,isAgent,consultedAgents}){const card=document.createElement("section"),tab=tabTitle||(isAgent?"Specialist Agent":"Project tab");
+    function handoffCardElement({state,label,tabID,tabTitle,summary,detail,time,result,isAgent,consultedAgents,history}){const card=document.createElement("section"),tab=tabTitle||(isAgent?"Specialist Agent":"Project tab");
       card.className=`handoff-card ${state}${result?" result":""}`;card.setAttribute("role","group");card.setAttribute("aria-label",`${label}, ${tab}`);
       const head=document.createElement("div");head.className="handoff-head";const icon=document.createElement("span");icon.className=`handoff-icon ${state}`;icon.setAttribute("aria-hidden","true");
       icon.textContent={completed:"✓",failed:"!",cancelled:"–",needsInput:"?",queued:"◷",running:"•",working:"•"}[state]||"•";
       const title=document.createElement("div");title.className="handoff-title";const strong=document.createElement("strong");strong.textContent=label;const chip=document.createElement("span");chip.className="handoff-tab";chip.textContent=tab;title.append(strong,chip);head.append(icon,title);card.append(head);
       if(Array.isArray(consultedAgents)&&consultedAgents.length){const consulted=document.createElement("div");consulted.className="handoff-summary";consulted.textContent=`Consulted ${consultedAgents.map(a=>`@${a}`).join(", ")} (read-only)`;card.append(consulted)}
       if(summary){const line=document.createElement("div");line.className="handoff-summary";line.textContent=summary;card.append(line)}
-      if(detail){const text=document.createElement("p");text.className="handoff-detail";text.textContent=detail;card.append(text)}
+      if(detail){const text=document.createElement("p");text.className="handoff-detail";text.textContent=detail;card.append(text)}if(history){const past=document.createElement("p");past.className="handoff-history";past.textContent=history;card.append(past)}
       const foot=document.createElement("div");foot.className="handoff-foot";const when=document.createElement("span");when.textContent=time;foot.append(when);
       if(tabID){const open=document.createElement("button");open.className="control quiet handoff-open";open.textContent=isAgent?"Open chat":"Open tab";open.setAttribute("aria-label",isAgent?`Open ${tab} chat`:`Open ${tab} tab`);open.onclick=()=>openHandoffTab(tabID);foot.append(open)}
       card.append(foot);return card}
@@ -2125,7 +2125,7 @@ extension RemoteControlServer {
     function freshStartDivider(message){const divider=document.createElement("p");divider.className="fresh-start";divider.dataset.messageId=message.id;divider.textContent=message.text||"Started fresh — earlier messages aren't sent to the model";return divider}
     function handoffResultCard(result){if(result.isAgent===true)return agentResultCard(result);const label=(result.kind==="ask"?{working:"Asked tab",needsInput:"Needs your answer first",completed:"Answer from tab",failed:"Couldn't answer",cancelled:"Question stopped"}:{working:`Working in ${result.parentTabTitle!=null?"child tab":"tab"}`,needsInput:"Needs your answer",completed:`Done in ${result.parentTabTitle!=null?"child tab":"tab"}`,failed:`Failed in ${result.parentTabTitle!=null?"child tab":"tab"}`,cancelled:"Stopped"})[result.state]||"Handoff update";
       const time=result.finishedAt?`Finished ${handoffClock(result.finishedAt)} · took ${handoffDuration(result.startedAt,result.finishedAt)}`:`Updated ${handoffClock(result.updatedAt)}`;
-      return handoffCardElement({state:result.state,label,tabID:result.tabID,tabTitle:result.tabTitle,summary:result.summary,detail:result.detail,time,result:true,isAgent:false,consultedAgents:result.consultedAgents})}
+      return handoffCardElement({state:result.state,label,tabID:result.tabID,tabTitle:result.tabTitle,summary:result.summary,detail:result.detail,time,result:true,isAgent:false,consultedAgents:result.consultedAgents,history:handoffHistory(result.history)})}
     // Child tabs: a queued message runs in its own tab (and branch) and merges back; the parent shows
     // one card. Its tag opens the thread: the request, the child's replies and the files it changed.
     function branchGlyph(){const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");svg.setAttribute("viewBox","0 0 16 16");svg.setAttribute("aria-hidden","true");svg.setAttribute("class","branch-glyph");

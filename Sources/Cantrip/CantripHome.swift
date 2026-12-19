@@ -1919,6 +1919,7 @@ final class CantripHomeStore: ObservableObject {
         guard let index = backgroundRuns.firstIndex(where: { $0.id == runID }) else { return }
         let previous = backgroundRuns[index]
         backgroundRuns[index].handoffs = handoffs
+        backgroundRuns[index].followResumedHandoff()
         if previous.route == .tab, previous.status == "running",
            let handoff = handoffs.last, !handoff.isActive {
             switch handoff.status {

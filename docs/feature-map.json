@@ -1528,6 +1528,131 @@
           "Per-tab backend/profile switching preserves Continue-where-you-left-off transcript continuity across Copilot, Claude Code, Codex, Antigravity, and ACP across Mac, Home Window, iOS/iPad/Duo, and Web"
         ]
       }
+    },
+    {
+      "id": "macos-handoff-resume",
+      "platform": "macos",
+      "title": "Home Handoffs Follow a Failed Run's Resume (Record, Card, History & Done-When)",
+      "ownerPaths": [
+        "Sources/Cantrip/CantripHomeHandoffResume.swift",
+        "Sources/Cantrip/CantripHomeHandoffResult.swift",
+        "Sources/Cantrip/CantripHomeDelegation.swift",
+        "Sources/Cantrip/HandoffReport.swift",
+        "Sources/Cantrip/RemoteControl/RemoteWebApp.swift",
+        "Tests/SessionTabTests/CantripHomeHandoffResumeTests.swift",
+        "Clients/CantripGatewayMac/windows/src/gateway/ui/transcript/Message.tsx"
+      ],
+      "navigation": "Hand work to a tab from Cantrip Home -> its run fails (card: Failed in tab) -> resume the tab (Continue on the failed run, type the next message there, or let Cantrip resume it after a relaunch) -> the same card reads Working in tab with 'Failed 1:05 PM · resumed 1:20 PM', then the resumed run's outcome. `cantrip handoffs --days 1` shows the same record.",
+      "driver": "shell-test",
+      "spec": {
+        "command": [
+          "make",
+          "test-session-tabs"
+        ],
+        "env": {
+          "CANTRIP_TAB_TEST_ONLY": "handoff-resume"
+        }
+      },
+      "proof": {
+        "assertions": [
+          "One handoff record and one Home card go failed -> running -> completed (checked against Done when like a first run) or failed again, with the earlier failure kept as history",
+          "A failed handoff nobody resumed stays failed; messages queued before the failure, other handoffs, commands and Cantrip's notices never count as a resume",
+          "`cantrip handoffs` text and JSON, the handoff log, Home's own handoff list and the browser's card show the resumed state and the history"
+        ]
+      }
+    },
+    {
+      "id": "macos-home-handoff-resume",
+      "platform": "macos",
+      "title": "Mac Home Window: Resumed Handoff Card (Working, Done, Failed Again)",
+      "ownerPaths": [
+        "Clients/CantripGatewayMac/Tests/HandoffResumeMacRenderTests.swift",
+        "Clients/CantripIOS/Sources/CantripHomeHandoff.swift",
+        "Clients/CantripIOS/Sources/CantripHandoffCardFixture.swift",
+        "Clients/CantripIOS/Sources/Remote/CantripRemoteModels.swift"
+      ],
+      "navigation": "Cantrip Home window -> Home chat -> a handoff's result card after its tab was resumed following a failed run.",
+      "driver": "shell-test",
+      "spec": {
+        "command": [
+          "make",
+          "-C",
+          "Clients/CantripGatewayMac",
+          "test-handoff-cards"
+        ]
+      },
+      "proof": {
+        "assertions": [
+          "The card reads Working in tab, then Done in tab or Failed in tab, each with the history line 'Failed … · resumed …'; a failure nobody resumed has no history line",
+          "PNG of each state rendered in a Mac window is written to ~/.cache/Cantrip/verify/macos-home-handoff-resume/"
+        ]
+      }
+    },
+    {
+      "id": "ios-handoff-resumed-working",
+      "platform": "ios",
+      "title": "Cantrip Agent iOS: Resumed Handoff Card (Working Again)",
+      "ownerPaths": [
+        "Clients/CantripIOS/Sources/CantripHomeHandoff.swift",
+        "Clients/CantripIOS/Sources/CantripHandoffCardFixture.swift",
+        "Clients/CantripIOS/Sources/Remote/CantripRemoteModels.swift"
+      ],
+      "navigation": "Cantrip Home chat -> a handoff's result card after its tab's run failed and the tab was resumed (Continue on the failed run, the user's next message there, or Cantrip's resume after a relaunch).",
+      "driver": "sim-launch",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "Hermes",
+        "sdk": "iphonesimulator",
+        "appProduct": "Hermes.app",
+        "launchArgs": [
+          "-CantripUITestHandoffCard",
+          "resumed"
+        ],
+        "settleSeconds": 3.0
+      },
+      "proof": {
+        "screenshot": true,
+        "minWidth": 300,
+        "minHeight": 600,
+        "assertions": [
+          "The handoff's card reads Working in tab with the history line 'Failed … · resumed …' instead of Failed in tab"
+        ]
+      }
+    },
+    {
+      "id": "ios-handoff-resumed-done",
+      "platform": "ios",
+      "title": "Cantrip Agent iOS: Resumed Handoff Card (Final Outcome)",
+      "ownerPaths": [
+        "Clients/CantripIOS/Sources/CantripHomeHandoff.swift",
+        "Clients/CantripIOS/Sources/CantripHandoffCardFixture.swift",
+        "Clients/CantripIOS/Sources/Remote/CantripRemoteModels.swift"
+      ],
+      "navigation": "Cantrip Home chat -> a handoff's result card after its tab's run failed and the tab was resumed (Continue on the failed run, the user's next message there, or Cantrip's resume after a relaunch).",
+      "driver": "sim-launch",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "Hermes",
+        "sdk": "iphonesimulator",
+        "appProduct": "Hermes.app",
+        "launchArgs": [
+          "-CantripUITestHandoffCard",
+          "done"
+        ],
+        "settleSeconds": 3.0
+      },
+      "proof": {
+        "screenshot": true,
+        "minWidth": 300,
+        "minHeight": 600,
+        "assertions": [
+          "The same card reads Done in tab with the resumed run's outcome, its Done when line and the history line 'Failed … · resumed …'"
+        ]
+      }
     }
   ]
 }

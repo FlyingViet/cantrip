@@ -456,10 +456,33 @@ struct CantripRemoteHandoffResult: Decodable, Equatable {
     let updatedAt: TimeInterval?
     /// "ask": the card for a `tab ask` question another tab answers (`summary` is the question).
     var kind: String? = nil
+    /// Earlier failed runs and the tab's resumes after them, oldest first (nil from an older Mac).
+    /// `state` is the latest run's; this is only what came before it.
+    var history: [RunEvent]? = nil
     var isAgent: Bool? = nil
     var agentIcon: String? = nil
     var agentAccent: String? = nil
     var consultedAgents: [String]? = nil
+
+    /// One step before the current run: `failed`, `resumed`, or a kind from a newer Mac.
+    struct RunEvent: Decodable, Equatable {
+        let at: TimeInterval
+        let event: String
+    }
+
+    /// "Failed 1:05 PM · resumed 1:20 PM" (the Mac's `CantripHomeHandoffRunEvent.line`); an event
+    /// from another day than `now` carries its date. Nil without history.
+    func historyText(now: Date = Date(), calendar: Calendar = .current) -> String? {
+        guard let history, !history.isEmpty else { return nil }
+        let line = history.map { event -> String in
+            let date = Date(timeIntervalSince1970: event.at)
+            let time = calendar.isDate(date, inSameDayAs: now)
+                ? date.formatted(date: .omitted, time: .shortened)
+                : date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+            return "\(event.event) \(time)"
+        }.joined(separator: " · ")
+        return line.prefix(1).uppercased() + line.dropFirst()
+    }
 
     var isAsk: Bool { kind == "ask" }
     /// Preferred full formatted Markdown text for expandable/modal display, falling back to `detail`.
@@ -471,7 +494,7 @@ struct CantripRemoteHandoffResult: Decodable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case delegationID, tabID, tabTitle, summary, state, detail, fullOutput, startedAt, finishedAt, updatedAt, kind
-        case isAgent, agentIcon, agentAccent, consultedAgents
+        case isAgent, agentIcon, agentAccent, consultedAgents, history
     }
 
     init(
@@ -514,6 +537,7 @@ struct CantripRemoteHandoffResult: Decodable, Equatable {
             updatedAt: container.decodeLenient(TimeInterval.self, forKey: .updatedAt)
         )
         kind = container.decodeLenient(String.self, forKey: .kind)
+        history = try? container.decodeIfPresent([RunEvent].self, forKey: .history)
         isAgent = container.decodeLenient(Bool.self, forKey: .isAgent)
         agentIcon = container.decodeLenient(String.self, forKey: .agentIcon)
         agentAccent = container.decodeLenient(String.self, forKey: .agentAccent)

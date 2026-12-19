@@ -195,7 +195,9 @@ right swipe from the left edge returns to Home. The swipe drags the tab with you
 Home, like a navigation back swipe: let go past about a third of the width (or flick) to
 finish, or earlier to stay in the tab. A swipe that starts on a link, card or card button only
 opens the drawer or goes back; links and cards open on a tap. Home shows its latest look until its conversation has
-reloaded; with Reduce Motion, **‹ Home** switches without sliding. Handoff cards' **Open tab**, a tab's push
+reloaded; with Reduce Motion, **‹ Home** switches without sliding. A handoff's result card shows its latest
+run: when a failed handoff's tab is resumed it reads **Working in tab** again, then the resumed run's outcome,
+with the earlier failure as a history line under it (*Failed 1:05 PM · resumed 1:20 PM*). Handoff cards' **Open tab**, a tab's push
 notification and the Tabs widget open the tab the same way. On an iPhone Duo, folded or
 unfolded, a tab has no **‹ Home**: the right swipe from the left edge, or **Tabs** in the side bar
 when folded (the sidebar button when unfolded), brings out the tab list instead, so you

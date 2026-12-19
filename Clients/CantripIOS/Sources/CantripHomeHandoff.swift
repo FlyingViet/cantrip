@@ -325,6 +325,16 @@ struct CantripHandoffResultCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, stacksRows ? 0 : iconSize + 8)
                 }
+                // What came before the run the card shows now ("Failed 1:05 PM · resumed 1:20 PM").
+                if let history = result.historyText(now: now) {
+                    Label(history, systemImage: "clock.arrow.circlepath")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, stacksRows ? 0 : iconSize + 8)
+                        .accessibilityLabel("Earlier: \(history)")
+                        .accessibilityIdentifier("handoff.history")
+                }
                 footer(now: now)
                     .padding(.leading, stacksRows ? 0 : iconSize + 8)
             }

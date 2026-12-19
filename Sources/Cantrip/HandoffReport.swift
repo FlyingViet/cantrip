@@ -43,6 +43,9 @@ struct HandoffRecord: Codable, Equatable, Identifiable {
     var doneWhenNote: String?
     var doneWhenRechecks: Int?
     var doneWhenHistory: [CantripHomeDoneWhen.HistoryEntry]?
+    /// Earlier failed runs and the tab's resumes after them (when and what only), oldest first.
+    /// `status` is the latest run's.
+    var runHistory: [CantripHomeHandoffRunEvent]?
     let createdAt: Date
     var finishedAt: Date?
     var source: Source
@@ -72,6 +75,7 @@ struct HandoffRecord: Codable, Equatable, Identifiable {
             entry.note = $0.note.map { TabInsight.oneLine($0, HandoffReport.noteLimit) }
             return entry
         }
+        runHistory = delegation.runHistory?.map(\.withoutTabText)
         createdAt = delegation.createdAt
         finishedAt = delegation.finishedAt
         self.source = source
@@ -268,6 +272,7 @@ enum HandoffReport {
                     ["at": ISODate.string(from: entry.at), "state": entry.state,
                      "note": notes ? entry.note ?? NSNull() : NSNull(), "recheck": entry.recheck]
                 },
+                "runHistory": (record.runHistory ?? []).map { ["at": ISODate.string(from: $0.at), "event": $0.event] },
                 "createdAt": ISODate.string(from: record.createdAt), "finishedAt": iso(record.finishedAt),
                 "source": source, "target": target, "child": child, "current": current, "queuePosition": position,
             ]
@@ -346,6 +351,12 @@ enum HandoffReport {
             if handoff["needsInput"] as? Bool == true { status += ", needs your answer" }
             if let position = handoff["queuePosition"] as? Int { status += ", #\(position) in the queue" }
             if let check = handoff["doneWhen"] as? String { status += ", Done when \(check)" }
+            // The status is the latest run's; what failed and was resumed before it is history.
+            let earlier = (handoff["runHistory"] as? [[String: Any]] ?? []).compactMap { event -> String? in
+                guard let name = event["event"] as? String, let at = event["at"] as? String else { return nil }
+                return "\(name) \(at)"
+            }
+            if !earlier.isEmpty { status += " (earlier: \(earlier.joined(separator: ", ")))" }
             var line = "- \(handoff["createdAt"] as? String ?? "") \(status) · “\(handoff["summary"] as? String ?? "")” · "
                 + path.joined(separator: " → ")
             if let request = handoff["childTabRequest"] as? String { line += " · child tab request: \(request)" }

@@ -60,6 +60,19 @@ remote). Later states, including working again after an answer, update that
 card in place. It never interrupts a Home reply, and its tab text is shown as
 data that Home's model never reads back as its own words.
 
+A handoff whose run failed keeps following its tab for three days. When the work is
+taken up again there (**Continue** on the failed run, your next message in the
+tab right after it, or Cantrip resuming the run after a relaunch), the same
+handoff and the same card go back to **Working in tab**, and then show the
+resumed run's real outcome: done, checked against Done when like a first run, or
+failed again. The earlier failure stays as a history line on the card
+(*Failed 1:05 PM · resumed 1:20 PM*), in Home's own list of recent handoffs and
+in `cantrip handoffs` (`runHistory`), never as the current status. A message
+that was already queued behind the failed run, another handoff, a command or
+one of Cantrip's notices doesn't count as a resume, and a failure nobody resumes
+stays **Failed in tab**. Continue on an older failed run, after the tab has
+already moved on to other work, starts a new run the handoff doesn't follow.
+
 A queued handoff you start in a child tab (**Run in Child Tab**, or auto-fork)
 keeps being tracked there: its card shows it working in the child tab, and
 the result card reports the child's reply, checked against Done when like any

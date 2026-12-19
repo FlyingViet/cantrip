@@ -212,7 +212,10 @@ If a control shows an update notice, update and relaunch Cantrip on the host Mac
   `supportsClientLocation`.
 
 When a tab Home handed work to finishes, fails, stops or needs an answer, a result card in
-the chat shows its outcome; **Open tab** opens that tab right in the window. Not on the Mac:
+the chat shows its outcome; **Open tab** opens that tab right in the window. When a failed
+handoff's tab is resumed, the same card reads **Working in tab** again and then the resumed
+run's outcome, with the earlier failure as a history line (*Failed 1:05 PM · resumed 1:20 PM*;
+needs a host that sends `history`). Not on the Mac:
 the iPhone's Builds tab (its OTA install links only work on iPhone), push alerts, widgets and
 Live Activities. Tab ages and outcomes need Cantrip host e8e5c0b or later.
 

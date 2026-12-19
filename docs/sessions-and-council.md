@@ -553,7 +553,11 @@ such as Opsboard. It's read-only and answers in a few milliseconds.
   finished), whether it needs your answer, its Done when check (`met`,
   `notMet`, `unchecked`, or `waitingInstall`, `waitingSchedule`,
   `waitingUser`), how many times a later turn re-checked it and each check's
-  result, and its place in the tab's queue while it waits.
+  result, and its place in the tab's queue while it waits. The status is its
+  latest run's: a handoff whose run failed and whose tab was resumed reads
+  `running` again and then its real outcome, with the earlier failure and the
+  resume in `runHistory` (`failed` and `resumed`, each with its time; the text
+  list adds them as *(earlier: failed …, resumed …)*).
 - **Tabs:** every open tab with its state (`idle`, `busy`, `needsInput`) and
   how many messages it has queued.
 - **Child tabs** from that time, open or closed, with their parent, state and

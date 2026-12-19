@@ -13,7 +13,7 @@ XCODEBUILD := GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.bareRepository GIT_CONFIG
 	xcodebuild -project $(PROJECT) -scheme $(SCHEME) -destination 'platform=macOS' \
 	-clonedSourcePackagesDirPath "$(SPM_DIR)"
 
-.PHONY: project build build-for-testing test
+.PHONY: project build build-for-testing test test-handoff-cards
 
 # The shared Home code is Clients/CantripIOS (module Hermes), referenced by project.yml.
 project:
@@ -27,3 +27,11 @@ build-for-testing: project
 
 test: project
 	$(XCODEBUILD) -derivedDataPath "$(BUILD_DIR)/Debug" -collect-test-diagnostics never test
+
+# A resumed handoff's result card in the Home chat, rendered in a real window: its states are
+# asserted and each is saved as a PNG under $(HANDOFF_CARD_SHOTS)
+# (`Scripts/cantrip-verify run macos-home-handoff-resume`).
+HANDOFF_CARD_SHOTS ?= $(HOME)/.cache/Cantrip/verify/macos-home-handoff-resume
+test-handoff-cards: project
+	TEST_RUNNER_HANDOFF_CARD_SHOTS="$(HANDOFF_CARD_SHOTS)" $(XCODEBUILD) -derivedDataPath "$(BUILD_DIR)/Debug" \
+		-collect-test-diagnostics never -only-testing:CantripGatewayMacTests/HandoffResumeMacRenderTests test

@@ -32,7 +32,7 @@ import {
   type ThreadLine,
 } from "../src/gateway/state/threads";
 import { mascotName } from "../src/gateway/ui/pip/prefs";
-import { handoffResultStatus, MessageRow } from "../src/gateway/ui/transcript/Message";
+import { handoffHistoryText, handoffResultStatus, MessageRow } from "../src/gateway/ui/transcript/Message";
 import { ThreadBody, ThreadLaneRow, ThreadQuote, ThreadRepliesButton } from "../src/gateway/ui/transcript/ThreadTags";
 
 // MARK: A small VNode walker (no DOM): components are called with their props, like a shallow render.
@@ -355,5 +355,53 @@ describe("tab ask cards", () => {
     expect(handoffResultStatus({ state: "completed", isAgent: true })).toBe("Complete");
     expect(handoffResultStatus({ state: "completed", kind: "ask", isAgent: true })).toBe("Complete");
     expect(handoffResultStatus({ state: "failed", isAgent: true })).toBe("Failed");
+  });
+});
+
+describe("a handoff resumed after a failed run", () => {
+  const today = new Date(2026, 11, 19, 14, 0);
+  const at = (hour: number, minute: number, day = 19) => new Date(2026, 11, day, hour, minute).getTime() / 1000;
+  const clock = (seconds: number) => new Date(seconds * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const history = [{ at: at(13, 5), event: "failed" }, { at: at(13, 20), event: "resumed" }];
+  const card = (state: string, extra: Record<string, unknown> = {}) => render(row(message({
+    id: "H9", role: "handoff", text: "**Handoff update**",
+    handoffResult: {
+      delegationID: "D1", tabID: "T1", tabTitle: "Strip trailer, merge collapse child", summary: "Fix the rejected commit message",
+      state, detail: "", startedAt: at(11, 19), updatedAt: at(13, 20), ...extra,
+    } as never,
+  })));
+
+  it("reads as history, not as the current status", () => {
+    expect(handoffHistoryText(history, today)).toBe(`Failed ${clock(at(13, 5))} · resumed ${clock(at(13, 20))}`);
+    expect(handoffHistoryText(undefined, today)).toBe("");
+    expect(handoffHistoryText([], today)).toBe("");
+    // An event from another day carries its date; a kind from a newer Mac shows as it is.
+    const older = handoffHistoryText([{ at: at(23, 50, 18), event: "failed" }, { at: at(9, 0), event: "retried" }], today);
+    expect(older.startsWith("Failed ")).toBe(true);
+    expect(older).toContain("18");
+    expect(older.endsWith(`retried ${clock(at(9, 0))}`)).toBe(true);
+  });
+
+  it("shows the same card working again, then its real outcome, with the earlier failure underneath", () => {
+    const working = card("working", { history });
+    expect(text(byClass(working, "handoff-status"))).toContain("Working in tab");
+    expect(text(byClass(working, "handoff-status"))).not.toContain("Failed");
+    expect(text(byClass(working, "handoff-history"))).toBe(handoffHistoryText(history));
+    expect(byClass(working, "handoff-card")).toHaveLength(1);
+
+    const done = card("completed", { history, detail: "Rewrote the message and merged.", finishedAt: at(13, 40) });
+    expect(text(byClass(done, "handoff-status"))).toContain("Done in tab");
+    expect(text(byClass(done, "handoff-detail"))).toBe("Rewrote the message and merged.");
+    expect(text(byClass(done, "handoff-history"))).toBe(handoffHistoryText(history));
+
+    const again = card("failed", { history, detail: "No response for 15 minutes.", finishedAt: at(13, 40) });
+    expect(text(byClass(again, "handoff-status"))).toContain("Failed in tab");
+    expect(text(byClass(again, "handoff-history"))).toBe(handoffHistoryText(history));
+  });
+
+  it("leaves a failure nobody resumed as Failed, with no history line", () => {
+    const failed = card("failed", { detail: "All configured backends failed.", finishedAt: at(13, 5) });
+    expect(text(byClass(failed, "handoff-status"))).toContain("Failed in tab");
+    expect(byClass(failed, "handoff-history")).toHaveLength(0);
   });
 });

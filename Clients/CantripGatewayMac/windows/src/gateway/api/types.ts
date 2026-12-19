@@ -424,6 +424,14 @@ export interface RemoteMuseRequest {
   demo?: boolean;
 }
 
+/** One step before a handoff's current run (`CantripHomeHandoffRunEvent.snapshot`): `failed` or `resumed`. */
+export interface RemoteHandoffRunEvent {
+  /** UnixSeconds. */
+  at: UnixSeconds;
+  /** `failed`, `resumed`, or a kind from a newer Mac (shown as it is). */
+  event: string;
+}
+
 /** Home result card carried by a message with role `handoff` (`CantripHomeHandoffResult.snapshot`). */
 export interface RemoteHandoffResult {
   delegationID: UUIDString;
@@ -443,6 +451,8 @@ export interface RemoteHandoffResult {
   updatedAt: UnixSeconds;
   /** "ask": a `tab ask` question another tab answers (`summary` is the question, `detail` the reply). */
   kind?: string;
+  /** Earlier failed runs and the tab's resumes after them, oldest first; `state` is the latest run's. */
+  history?: RemoteHandoffRunEvent[];
   /** True when the handoff or ask targeted a Specialist Agent. */
   isAgent?: boolean;
   agentIcon?: string;

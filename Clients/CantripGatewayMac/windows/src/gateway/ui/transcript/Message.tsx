@@ -507,6 +507,23 @@ export function handoffResultStatus(result: Pick<RemoteHandoffResult, "state" | 
   return RESULT_TEXT[result.state] ?? "Handoff update";
 }
 
+/**
+ * What came before a handoff's current run, e.g. "Failed 1:05 PM · resumed 1:20 PM" (the Mac's
+ * `CantripHomeHandoffRunEvent.line`). The card's status is the latest run's; an event from another
+ * day carries its date.
+ */
+export function handoffHistoryText(history: RemoteHandoffResult["history"], today = new Date()): string {
+  if (!Array.isArray(history)) return "";
+  const line = history.filter((event) => event && event.at && event.event).map((event) => {
+    const date = new Date(event.at * 1000);
+    const time = date.toDateString() === today.toDateString()
+      ? clockTime(date)
+      : date.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    return `${event.event} ${time}`;
+  }).join(" · ");
+  return line ? line[0].toUpperCase() + line.slice(1) : "";
+}
+
 function AgentResultCard(props: { result: RemoteHandoffResult }): JSX.Element {
   const { result } = props;
   const statusText = handoffResultStatus(result);
@@ -598,6 +615,7 @@ function HandoffResultCard(props: { result: RemoteHandoffResult }): JSX.Element 
   const summary = plainMentions(trimmed(result.summary));
   const detail = plainMentions(trimmed(result.detail));
   const consulted = (result.consultedAgents ?? []).filter(Boolean);
+  const history = handoffHistoryText(result.history);
   let time = "";
   if (result.state === "working" && !result.finishedAt && result.startedAt) time = elapsed(result.startedAt, undefined, now.value / 1000);
   else if (result.finishedAt) {
@@ -617,6 +635,7 @@ function HandoffResultCard(props: { result: RemoteHandoffResult }): JSX.Element 
           </div>
         </div>
         {detail ? <p class="handoff-detail selectable">{detail}</p> : null}
+        {history ? <p class="handoff-history caption muted">{history}</p> : null}
         <div class="handoff-foot"><span class="caption muted">{time}</span><span class="grow" /><OpenTabButton tabID={result.tabID} title={tab} /></div>
       </div>
     </section>

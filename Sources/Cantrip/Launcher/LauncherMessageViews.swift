@@ -378,6 +378,9 @@ struct MessageRow: View {
                     if let detail = message.handoffResult?.detail, !detail.isEmpty {
                         Text(verbatim: detail).font(.callout).textSelection(.enabled)
                     }
+                    if let history = message.handoffResult?.historyLine {
+                        Text(verbatim: history).font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
