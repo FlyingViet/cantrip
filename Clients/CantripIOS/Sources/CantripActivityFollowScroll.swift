@@ -170,6 +170,8 @@ struct CantripStepDetailsToggle<Header: View>: View {
     }
 }
 
+enum DBGFollow { nonisolated(unsafe) static var n = 0 }
+
 private struct CantripFollowReading: Equatable {
     var contentHeight: CGFloat
     var distanceFromBottom: CGFloat
@@ -206,6 +208,8 @@ struct CantripFollowingScrollView<Content: View>: View {
                 offsetY: geometry.contentOffset.y
             )
         } action: { _, reading in
+            DBGFollow.n += 1
+            if DBGFollow.n < 600 { NSLog("DBGFOLLOW %d h=%.1f d=%.1f y=%.1f following=%d user=%d edge=%@ byUser=%d", DBGFollow.n, reading.contentHeight, reading.distanceFromBottom, reading.offsetY, follow.isFollowing ? 1 : 0, follow.userIsScrolling ? 1 : 0, String(describing: position.edge), position.isPositionedByUser ? 1 : 0) }
             if follow.geometryChanged(contentHeight: reading.contentHeight, distanceFromBottom: reading.distanceFromBottom) {
                 scrollToBottom()
             } else if !follow.isFollowing, !follow.userIsScrolling, !position.isPositionedByUser, position.edge != nil {
