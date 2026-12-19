@@ -179,9 +179,10 @@ private struct CantripFollowReading: Equatable {
     var bottomOffsetY: CGFloat { offsetY + distanceFromBottom }
 }
 
-/// The latest bottom offset, held by reference so recording it on every scroll doesn't re-render.
-private final class CantripFollowBottomOffset {
-    var y: CGFloat?
+/// Mutable scroll offsets held by reference so recording them on every scroll doesn't re-render.
+private final class CantripFollowScrollOffsets {
+    var bottomY: CGFloat?
+    var programmaticY: CGFloat?
 }
 
 /// Vertical scroll view that opens on its newest (bottom) content, follows new steps while
@@ -200,7 +201,7 @@ struct CantripFollowingScrollView<Content: View>: View {
     // changing, SwiftUI re-resolves that edge on every layout pass and can spin the main thread
     // forever. Following scrolls to a concrete offset (the current bottom) instead.
     @State private var position = ScrollPosition()
-    @State private var bottomOffset = CantripFollowBottomOffset()
+    @State private var offsets = CantripFollowScrollOffsets()
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
@@ -218,11 +219,17 @@ struct CantripFollowingScrollView<Content: View>: View {
                 offsetY: geometry.contentOffset.y
             )
         } action: { _, reading in
-            bottomOffset.y = reading.bottomOffsetY
-            // An offset target stays put when steps arrive, so a reader who moved off the bottom
-            // (drag, VoiceOver, keyboard) keeps their place without any extra pinning.
+            offsets.bottomY = reading.bottomOffsetY
+            if position.isPositionedByUser {
+                offsets.programmaticY = nil
+            }
             if follow.geometryChanged(contentHeight: reading.contentHeight, distanceFromBottom: reading.distanceFromBottom) {
                 scrollToBottom()
+            } else if !follow.userIsScrolling, !position.isPositionedByUser,
+                      let targetY = offsets.programmaticY, abs(targetY - reading.offsetY) > 0.5 {
+                // Moved without a drag (VoiceOver, keyboard, programmatic scroll): sync `position`
+                // so a view re-render doesn't snap back to the old programmatic offset.
+                scrollToOffset(reading.offsetY)
             }
         }
         .onChange(of: resetKey) { _, _ in
@@ -237,7 +244,12 @@ struct CantripFollowingScrollView<Content: View>: View {
 
     private func scrollToBottom() {
         // No geometry yet: the initial-offset anchor already opens at the bottom.
-        guard let y = bottomOffset.y else { return }
+        guard let y = offsets.bottomY else { return }
+        scrollToOffset(y)
+    }
+
+    private func scrollToOffset(_ y: CGFloat) {
+        offsets.programmaticY = y
         var instant = Transaction(animation: nil)
         instant.disablesAnimations = true
         withTransaction(instant) {
