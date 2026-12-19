@@ -765,6 +765,99 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
     same(actContext.activityDuration(54), "0:54", "Web activityDuration formats sub-minute elapsed");
     same(actContext.activityDuration(113), "1m 53s", "Web activityDuration formats multi-minute elapsed");
 
+    // Reasoning & Steps (Web): tool input/output collapsed per step; the view opens on the newest step,
+    // follows new steps, stops when scrolled up, and Jump to latest re-pins (CantripScrollFollowState rules).
+    {
+        const fMakeNode = tag => {
+            const classes = new Set();
+            return {
+                tagName: tag, children: [], style: {}, attributes: {}, dataset: {}, textContent: "", type: "",
+                scrollTop: 0, scrollHeight: 0, clientHeight: 0, onclick: null, onscroll: null,
+                get className() { return [...classes].join(" "); },
+                set className(v) { classes.clear(); for (const c of String(v).split(/\s+/).filter(Boolean)) classes.add(c); },
+                classList: {
+                    add: c => classes.add(c),
+                    remove: c => classes.delete(c),
+                    toggle: (c, f) => { if (f === undefined ? !classes.has(c) : f) classes.add(c); else classes.delete(c); },
+                    contains: c => classes.has(c),
+                },
+                append(...items) { this.children.push(...items); },
+                replaceChildren(...items) { this.children = [...items]; },
+                setAttribute(k, v) { this.attributes[k] = String(v); },
+            };
+        };
+        const textOf = node => !node ? "" : typeof node === "string" ? node : [node.textContent || "", ...(node.children || []).map(textOf)].join(" ");
+        const find = (node, pred) => { if (!node || typeof node !== "object") return null; if (pred(node)) return node; for (const c of node.children || []) { const hit = find(c, pred); if (hit) return hit; } return null; };
+        const fetched = [];
+        const fContext = vm.createContext({
+            document: { createElement: fMakeNode, body: fMakeNode("body"), querySelectorAll: () => [] },
+            $: () => null,
+            isAssistantReply: m => m.role === "assistant",
+            replyBlockStarts: () => [0],
+            subagentActive: () => false,
+            openAgentOutputModal() {},
+            appendProse(parent, text) { parent.append(text); },
+            api: async path => { fetched.push(path); return {}; },
+        });
+        vm.runInContext(swiftUnescape(templateInterpolations["RemoteControlServer.webAppActivityScript"]), fContext);
+        const t0 = 1765500000;
+        const shell = { id: "step:s1", kind: "step", title: "Launch 6 more sync-GPU reps", toolName: "Shell", state: "succeeded", startedAt: t0, finishedAt: t0 + 20, timelineAt: t0 + 20,
+            detail: '{ "command": "ssh studio run-bench" }', logText: "[verify-gate] PASS (62/62)" };
+        let refreshed = 0;
+        let row = fContext.renderWebStepRow(shell, "m1", "s1", "follow:test", () => { refreshed++; });
+        let rowText = textOf(row);
+        expect(rowText.includes("Launch 6 more sync-GPU reps") && rowText.includes("Shell") && rowText.includes("Step") && rowText.includes("0:20"),
+            "Web step row shows title, tool chip, kind and duration");
+        expect(!rowText.includes("ssh studio") && !rowText.includes("verify-gate") && !find(row, n => n.tagName === "pre"),
+            "Web step row hides INPUT/OUTPUT by default");
+        const toggle = find(row, n => n.tagName === "button" && n.classList.contains("step-toggle"));
+        same(toggle?.attributes["aria-expanded"], "false", "Web step header is a collapsed disclosure button");
+        toggle.onclick();
+        same(refreshed, 1, "Opening a step re-renders its body");
+        row = fContext.renderWebStepRow(shell, "m1", "s1", "follow:test", () => {});
+        rowText = textOf(row);
+        expect(rowText.includes("ssh studio") && rowText.includes("verify-gate") && find(row, n => n.tagName === "button")?.attributes["aria-expanded"] === "true",
+            "Web step shows INPUT/OUTPUT after tapping it, and stays open across re-renders");
+        const failed = { ...shell, id: "step:s2", state: "failed", logText: "Compiling\nmain.swift:3: error: missing return\n" };
+        const failedRow = fContext.renderWebStepRow(failed, "m1", "s1", "follow:test", () => {});
+        expect(textOf(failedRow).includes("error: missing return") && !find(failedRow, n => n.tagName === "pre"),
+            "Web failed step shows a one-line error summary without expanding");
+        same(fContext.webStepErrorSummary("a\nb\n"), "b", "Web error summary falls back to the last line");
+        const reasoningRow = fContext.renderWebStepRow({ id: "reasoning:1", kind: "note", title: "Note", detail: "Narrative", state: "completed" }, "m1", "s1", "follow:test", () => {});
+        expect(!find(reasoningRow, n => n.classList?.contains?.("step-toggle")), "Web non-tool rows keep no input/output disclosure");
+
+        // Follow the newest step.
+        const el = fMakeNode("div");
+        el.scrollHeight = 2000; el.clientHeight = 500;
+        let st = fContext.attachWebFollow(el, "follow:scroll");
+        same(el.scrollTop, 2000, "Web Reasoning & Steps opens scrolled to the newest step");
+        const jump = () => find(el, n => n.classList?.contains?.("follow-jump"));
+        expect(jump().classList.contains("hidden"), "Web Jump to latest hidden while following");
+        // Streaming: a new step arrives and the body re-renders.
+        el.children = []; el.scrollHeight = 2400;
+        st = fContext.attachWebFollow(el, "follow:scroll");
+        same(el.scrollTop, 2400, "Web auto-follows new steps during streaming");
+        // The user scrolls up: stop following, show Jump to latest.
+        el.scrollTop = 900; el.scrollHeight = 2400; el.onscroll();
+        expect(!st.following && !jump().classList.contains("hidden"), "Web stops following when scrolled up and shows Jump to latest");
+        el.children = []; el.scrollHeight = 2800;
+        fContext.attachWebFollow(el, "follow:scroll");
+        same(el.scrollTop, 900, "Web keeps the reader's place while new steps stream in");
+        jump().onclick();
+        expect(st.following && el.scrollTop === 2800 && jump().classList.contains("hidden"), "Web Jump to latest re-pins to the newest step");
+        el.children = []; el.scrollHeight = 3000;
+        fContext.attachWebFollow(el, "follow:scroll");
+        same(el.scrollTop, 3000, "Web follows again after Jump to latest");
+        el.scrollTop = 2000; el.onscroll();
+        el.scrollTop = 2480; el.onscroll();
+        expect(st.following, "Web scrolling back within 48px of the bottom re-pins");
+        // Opening a step's details keeps the reader's place.
+        fContext.webFollowKeepPlace("follow:scroll");
+        el.children = []; el.scrollHeight = 3600;
+        fContext.attachWebFollow(el, "follow:scroll");
+        same(el.scrollTop, 2480, "Web opening a step's details doesn't jump to the bottom");
+    }
+
     // Inspector -> Reasoning tab + inline turn Reasoning chip (Web RemoteWebApp+Activity).
     const rMakeNode = tag => {
         const classes = new Set();

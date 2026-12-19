@@ -291,6 +291,10 @@ struct SessionTabTests {
             try await testReplyWorkSplit()
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "reasoning-steps" {
+            try testLauncherFollowScroll()
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "code-mode" {
             try await testCodeMode()
             return
@@ -734,6 +738,7 @@ struct SessionTabTests {
         try testCantripHomeRunSummaries()
         try testSubagentPlacement()
         try await testReplyWorkSplit()
+        try testLauncherFollowScroll()
         try await testSubagentMonitor()
         try await testBackgroundWatcherContinuation()
         try await testQueuedHandoffAtPause()

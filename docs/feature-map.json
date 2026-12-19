@@ -367,6 +367,38 @@
       }
     },
     {
+      "id": "reasoning-steps-collapsed-io",
+      "platform": "ios",
+      "title": "Reasoning & Steps: Collapsed Tool Input/Output and Follow-the-Newest-Step Scrolling",
+      "ownerPaths": [
+        "Clients/CantripIOS/Sources/CantripActivityFollowScroll.swift",
+        "Clients/CantripIOS/Sources/CantripReasoningInspectorView.swift",
+        "Clients/CantripIOS/Sources/CantripTurnActivityViews.swift",
+        "Sources/Cantrip/Launcher/LauncherFollowScroll.swift",
+        "Sources/Cantrip/Launcher/LauncherActivityStrip.swift",
+        "Sources/Cantrip/RemoteControl/RemoteWebApp+Activity.swift",
+        "Clients/CantripGatewayMac/windows/src/gateway/ui/activity/ActivityEventCard.tsx",
+        "Clients/CantripGatewayMac/windows/src/gateway/ui/activity/scrollFollow.ts"
+      ],
+      "navigation": "Open a turn's Reasoning & Steps (or Inspector -> Activity): each tool step shows its title, tool chip, time and duration with INPUT/OUTPUT behind a per-step Details disclosure (failed steps show a one-line error); the view opens on the newest step, follows new steps while streaming, and shows Jump to latest after scrolling up.",
+      "driver": "xcuitest",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "Hermes",
+        "onlyTesting": [
+          "HermesTests/CantripActivityFollowScrollTests"
+        ]
+      },
+      "proof": {
+        "assertions": [
+          "Tool steps hide INPUT/OUTPUT until opened; reasoning narrative and progress notes stay visible; failed steps show a one-line error",
+          "Opens scrolled to the newest step, follows new steps while streaming, stops when scrolled up, and Jump to latest or scrolling back down re-pins (iPhone, Mac Home window, Mac panel, web and Windows Gateway tests)"
+        ]
+      }
+    },
+    {
       "id": "ios-duplex-voice",
       "platform": "ios",
       "title": "Cantrip Agent iOS Full-Duplex Audio & Interruption Recovery",

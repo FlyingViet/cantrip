@@ -419,7 +419,8 @@ struct CantripReasoningInspectorSegmentView: View {
                 emptyState
             } else {
                 ScrollViewReader { proxy in
-                    ScrollView {
+                    // Opens on the newest turn's last step and follows it while streaming.
+                    CantripFollowingScrollView(resetKey: session?.id ?? "", accessibilityPrefix: "inspector.reasoning") {
                         LazyVStack(alignment: .leading, spacing: 12) {
                             ForEach(turns) { turn in
                                 turnCard(turn)
@@ -466,13 +467,15 @@ struct CantripReasoningInspectorSegmentView: View {
 
     private func scrollToTarget(proxy: ScrollViewProxy, animated: Bool) {
         guard let target = activeTargetID else { return }
+        // The newest turn opens at its newest step (bottom); an older turn picked from chat opens at its top.
+        let anchor: UnitPoint = target == turns.last?.messageID ? .bottom : .top
         DispatchQueue.main.async {
             if animated {
                 withAnimation(.easeOut(duration: 0.2)) {
-                    proxy.scrollTo(target, anchor: .top)
+                    proxy.scrollTo(target, anchor: anchor)
                 }
             } else {
-                proxy.scrollTo(target, anchor: .top)
+                proxy.scrollTo(target, anchor: anchor)
             }
         }
     }
@@ -882,6 +885,8 @@ struct CantripInlineTurnReasoningDisclosure: View {
     @State private var loadingStepIDs: Set<String> = []
     @State private var queuedStepRefs: [(id: String, bytes: Int)] = []
     @State private var showResolvedFailures = false
+    /// Tool steps whose raw input/output the user opened; kept while the view is alive.
+    @State private var expandedStepIDs: Set<String> = []
     @State private var copied = false
     @State private var readingEvent: CantripTurnActivityEvent? = nil
     @State private var fetchCoalescer = CantripReasoningRefreshCoalescer()
@@ -896,6 +901,7 @@ struct CantripInlineTurnReasoningDisclosure: View {
         activityModel: CantripTurnActivityModel?,
         isSelectedInInspector: Bool = false,
         initiallyExpanded: Bool = false,
+        initiallyOpenStepIDs: Set<String> = [],
         onOpenInspector: (() -> Void)? = nil,
         onOpenTab: ((String) -> Void)? = nil
     ) {
@@ -908,6 +914,7 @@ struct CantripInlineTurnReasoningDisclosure: View {
         self.onOpenInspector = onOpenInspector
         self.onOpenTab = onOpenTab
         _expanded = State(initialValue: initiallyExpanded)
+        _expandedStepIDs = State(initialValue: initiallyOpenStepIDs)
     }
 
     private var hasReasoning: Bool {
@@ -1321,13 +1328,18 @@ struct CantripInlineTurnReasoningDisclosure: View {
                 // Virtualize oversized streaming/multi-step timelines inside a bounded viewport so
                 // expanding inside non-lazy ChatTranscriptScrollView never rasterizes tens of
                 // thousands of vertical points into CoreAnimation backing memory on iOS.
-                ScrollView(.vertical, showsIndicators: true) {
+                // Opens on the newest step and follows new ones while streaming; scrolling up
+                // stops following and shows "Jump to latest".
+                CantripFollowingScrollView(
+                    maxHeight: Self.virtualizedExpandedMaxHeight,
+                    resetKey: message.id,
+                    accessibilityPrefix: "cantrip.reasoning.inline.\(message.id)"
+                ) {
                     LazyVStack(alignment: .leading, spacing: 12) {
                         expandedTimelineContent(timeline)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxHeight: Self.virtualizedExpandedMaxHeight)
             } else {
                 VStack(alignment: .leading, spacing: timeline.isEmpty ? 10 : 12) {
                     expandedTimelineContent(timeline)
@@ -1440,8 +1452,57 @@ struct CantripInlineTurnReasoningDisclosure: View {
         let isLoadingStep = event.activityID.map { loadingStepIDs.contains($0) } == true
         let rowFill = colorScheme == .dark ? Color.white.opacity(0.035) : Color.black.opacity(0.028)
         let rowBorder = colorScheme == .dark ? Color.white.opacity(0.075) : Color.black.opacity(0.085)
+        let collapsible = CantripStepDetailPolicy.collapsesByDefault(kind: event.kind)
+        let hasDetails = !(inputText ?? "").isEmpty || !(outputText ?? "").isEmpty
+            || (event.detailBytes ?? event.activityID.flatMap { activityModel?.activitiesByID[$0]?.detailBytes } ?? 0) > 0
+        let showsDetails = !collapsible || expandedStepIDs.contains(event.id)
 
         VStack(alignment: .leading, spacing: 6) {
+            if collapsible && hasDetails {
+                CantripStepDetailsToggle(
+                    isOpen: showsDetails,
+                    closedLabel: event.kind == "build" ? "Log" : "Details",
+                    accessibilityID: "cantrip.reasoning.step.\(event.id)",
+                    action: { toggleStepDetails(event) }
+                ) {
+                    inlineStepHeader(event)
+                }
+            } else {
+                inlineStepHeader(event)
+            }
+
+            if !showsDetails, event.state == "failed",
+               let summary = CantripStepDetailPolicy.errorSummary(outputText, event.fullOutput) {
+                Text(summary)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(semanticRed)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .accessibilityLabel("Error: \(summary)")
+            }
+
+            if showsDetails {
+                inlineStepDetails(event, inputText: inputText, outputText: outputText, isLoadingStep: isLoadingStep)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(rowFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(rowBorder, lineWidth: 0.75))
+    }
+
+    @MainActor
+    private func toggleStepDetails(_ event: CantripTurnActivityEvent) {
+        if expandedStepIDs.contains(event.id) {
+            expandedStepIDs.remove(event.id)
+        } else {
+            expandedStepIDs.insert(event.id)
+            enqueuePendingStepDetails()
+        }
+    }
+
+    @ViewBuilder
+    private func inlineStepHeader(_ event: CantripTurnActivityEvent) -> some View {
             HStack(alignment: .firstTextBaseline, spacing: 7) {
                 stepStatusIcon(for: event)
                 VStack(alignment: .leading, spacing: 2) {
@@ -1497,7 +1558,15 @@ struct CantripInlineTurnReasoningDisclosure: View {
                     .buttonStyle(.plain)
                 }
             }
+    }
 
+    @ViewBuilder
+    private func inlineStepDetails(
+        _ event: CantripTurnActivityEvent,
+        inputText: String?,
+        outputText: String?,
+        isLoadingStep: Bool
+    ) -> some View {
             if isLoadingStep {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.mini)
@@ -1531,11 +1600,6 @@ struct CantripInlineTurnReasoningDisclosure: View {
                     .lineLimit(12)
                     .fixedSize(horizontal: false, vertical: true)
             }
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(rowFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(rowBorder, lineWidth: 0.75))
     }
 
     private func resolvedFailedBuildsDisclosure(_ failed: [CantripTurnActivityEvent]) -> some View {
@@ -1641,8 +1705,11 @@ struct CantripInlineTurnReasoningDisclosure: View {
         guard let sessionID, let activityModel else { return }
         let queuedIDs = Set(queuedStepRefs.map(\.id))
         let newRefs: [(id: String, bytes: Int)] = activityModel.timeline.compactMap { ev in
+            // Input/output stays collapsed until a step is opened, so only fetch what's shown:
+            // opened steps, and failed ones for their one-line error summary.
             guard (ev.kind == "step" || ev.kind == "build"),
                   !ev.isActive,
+                  expandedStepIDs.contains(ev.id) || ev.state == "failed",
                   let actID = ev.activityID,
                   loadedStepsByID[actID] == nil,
                   !loadingStepIDs.contains(actID),

@@ -1,6 +1,6 @@
 // Option 1 single quiet Activity strip + right Inspector -> Activity timeline for Windows Gateway.
 import type { JSX } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type {
   RemoteHandoffResult,
   RemoteReasoningStep,
@@ -24,6 +24,8 @@ import {
 import { Icon } from "../icons";
 import { Spinner } from "../kit";
 import { Markdown } from "../transcript/Markdown";
+import { ActivityEventCard, isToolEvent } from "./ActivityEventCard";
+import { useFollowBottom } from "./useFollowBottom";
 
 export {
   activitySummaryParts,
@@ -92,6 +94,8 @@ export function ActivityInspectorSegment(): JSX.Element {
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [loadedReasoning, setLoadedReasoning] = useState<Record<string, RemoteReasoningStep[]>>({});
   const [loadedStep, setLoadedStep] = useState<Record<string, { input?: string; output?: string }>>({});
+  const [loadingSteps, setLoadingSteps] = useState<Set<string>>(() => new Set());
+  const scrollRef = useRef<HTMLDivElement>(null);
   const nowSec = now.value / 1000;
 
   const messages = (session && "messages" in session && Array.isArray(session.messages)) ? session.messages : [];
@@ -114,11 +118,45 @@ export function ActivityInspectorSegment(): JSX.Element {
   if (idx < 0) idx = turns.length - 1;
   const model = turns[idx] ?? null;
 
-  // Automatically fetch full reasoning & tool step details when Full details mode is active.
+  // Open at the newest step and follow it while the turn streams (see ./scrollFollow).
+  const lastEvent = model?.timeline[model.timeline.length - 1];
+  const lastReasoning = model ? loadedReasoning[model.messageID] : undefined;
+  const follow = useFollowBottom(
+    scrollRef,
+    [
+      filter,
+      model?.timeline.length ?? 0,
+      lastEvent ? `${lastEvent.id}:${lastEvent.state}:${(lastEvent.detail ?? "").length}:${(lastEvent.logText ?? "").length}` : "",
+      lastReasoning ? `${lastReasoning.length}:${(lastReasoning[lastReasoning.length - 1]?.text ?? "").length}` : "",
+      model?.notesText.length ?? 0,
+    ].join("|"),
+    model?.messageID ?? "",
+  );
+
+  function loadStep(sessionID: string, messageID: string, activityID: string): void {
+    const key = `${messageID}:${activityID}`;
+    if (loadedStep[key] || loadingSteps.has(key)) return;
+    setLoadingSteps((prev) => new Set(prev).add(key));
+    void remote.stepDetail(sessionID, messageID, activityID)
+      .then((step) => {
+        if (step) setLoadedStep((prev) => ({ ...prev, [key]: step }));
+      })
+      .catch(() => { /* fallback to existing detail */ })
+      .finally(() => {
+        setLoadingSteps((prev) => {
+          const next = new Set(prev);
+          next.delete(key);
+          return next;
+        });
+      });
+  }
+
+  // Full details mode fetches reasoning text. Tool step Input/Output is fetched only when its step is expanded,
+  // or for a failed step with no log, whose first output line is its error summary.
   useEffect(() => {
-    if (!showFullDetails || !model) return;
+    if (!model) return;
     let cancelled = false;
-    if (model.reasoningBytes > 0 && (!loadedReasoning[model.messageID] || model.isLive)) {
+    if (showFullDetails && model.reasoningBytes > 0 && (!loadedReasoning[model.messageID] || model.isLive)) {
       void remote.reasoningSteps(model.sessionID, model.messageID, model.isLive)
         .then((steps) => {
           if (!cancelled) setLoadedReasoning((prev) => ({ ...prev, [model.messageID]: steps }));
@@ -126,15 +164,8 @@ export function ActivityInspectorSegment(): JSX.Element {
         .catch(() => { /* fallback to existing detail */ });
     }
     for (const ev of model.timeline) {
-      if ((ev.kind === "step" || ev.kind === "build") && ev.activityID && ev.detailBytes) {
-        const key = `${model.messageID}:${ev.activityID}`;
-        if (!loadedStep[key]) {
-          void remote.stepDetail(model.sessionID, model.messageID, ev.activityID)
-            .then((step) => {
-              if (!cancelled && step) setLoadedStep((prev) => ({ ...prev, [key]: step }));
-            })
-            .catch(() => { /* fallback to existing detail */ });
-        }
+      if (isToolEvent(ev) && ev.state === "failed" && !ev.logText && ev.activityID && ev.detailBytes) {
+        loadStep(model.sessionID, model.messageID, ev.activityID);
       }
     }
     return () => { cancelled = true; };
@@ -204,27 +235,34 @@ export function ActivityInspectorSegment(): JSX.Element {
     nav.sheet.value = { kind: "agentOutput", result };
   }
 
+  // Open/closed is kept per step (keyed by turn and event) for as long as the inspector is open, so polls and
+  // streaming re-renders never reset it. Tool steps start closed; reasoning starts open in Full details mode.
+  const eventKey = (ev: RemoteTurnActivityEvent) => `${model.messageID}:${ev.id}`;
+
   function isEventOpen(ev: RemoteTurnActivityEvent): boolean {
-    return showFullDetails ? !collapsed.has(ev.id) : expanded.has(ev.id);
+    if (isToolEvent(ev) || !showFullDetails) return expanded.has(eventKey(ev));
+    return !collapsed.has(eventKey(ev));
   }
 
   async function toggleExpand(ev: RemoteTurnActivityEvent): Promise<void> {
     const currentlyOpen = isEventOpen(ev);
-    if (showFullDetails) {
-      const next = new Set(collapsed);
-      if (currentlyOpen) next.add(ev.id);
-      else next.delete(ev.id);
-      setCollapsed(next);
+    const key = eventKey(ev);
+    if (showFullDetails && !isToolEvent(ev)) {
+      setCollapsed((prev) => {
+        const next = new Set(prev);
+        if (currentlyOpen) next.add(key);
+        else next.delete(key);
+        return next;
+      });
       if (currentlyOpen) return;
     } else {
-      const next = new Set(expanded);
-      if (currentlyOpen) {
-        next.delete(ev.id);
-        setExpanded(next);
-        return;
-      }
-      next.add(ev.id);
-      setExpanded(next);
+      setExpanded((prev) => {
+        const next = new Set(prev);
+        if (currentlyOpen) next.delete(key);
+        else next.add(key);
+        return next;
+      });
+      if (currentlyOpen) return;
     }
     if (ev.kind === "reasoning" && model!.reasoningBytes > 0 && !loadedReasoning[model!.messageID]) {
       try {
@@ -232,65 +270,33 @@ export function ActivityInspectorSegment(): JSX.Element {
         setLoadedReasoning((prev) => ({ ...prev, [model!.messageID]: steps }));
       } catch { /* fallback to existing detail */ }
     }
-    if ((ev.kind === "step" || ev.kind === "build") && ev.activityID && ev.detailBytes) {
-      const key = `${model!.messageID}:${ev.activityID}`;
-      if (!loadedStep[key]) {
-        try {
-          const step = await remote.stepDetail(model!.sessionID, model!.messageID, ev.activityID);
-          if (step) setLoadedStep((prev) => ({ ...prev, [key]: step }));
-        } catch { /* fallback to existing detail */ }
-      }
+    if (isToolEvent(ev) && ev.activityID && ev.detailBytes) {
+      loadStep(model!.sessionID, model!.messageID, ev.activityID);
     }
   }
 
   const renderEventCard = (ev: RemoteTurnActivityEvent) => {
-    const isOpen = isEventOpen(ev);
-    const active = isTimelineEventActive(ev);
-    const loadedStepData = ev.activityID ? loadedStep[`${model.messageID}:${ev.activityID}`] : undefined;
+    const stepKey = ev.activityID ? `${model.messageID}:${ev.activityID}` : "";
+    const loadedStepData = stepKey ? loadedStep[stepKey] : undefined;
     const loadedStepR = ev.kind === "reasoning"
       ? loadedReasoning[model.messageID]?.find((s) => s.number === ev.stepNumber)
       : undefined;
     const detail = loadedStepR?.text || (ev.kind === "step" ? loadedStepData?.input : undefined) || ev.detail || "";
     const log = loadedStepData?.output || ev.logText || "";
-    const dur = (active || ((ev.finishedAt ?? 0) - (ev.startedAt ?? 0) >= 1))
-      ? formatLiveDuration(ev.startedAt, ev.finishedAt, active ? nowSec : undefined)
-      : "";
-    const clk = formatActivityClock(ev.finishedAt ?? ev.startedAt ?? ev.timelineAt);
-    const kindLabel = ({ reasoning: "Reasoning", step: "Step", build: "Build", consultation: "Consult", subagent: "Subagent", note: "Note" } as const)[ev.kind] ?? "Activity";
-    const pillCls = active ? "working" : ev.state === "failed" ? "failed" : ev.kind === "build" ? "passed" : "complete";
-    const pillText = active ? (dur || "Working") : ev.state === "failed" ? ["Failed", dur].filter(Boolean).join(" · ") : [ev.kind === "build" ? "Passed" : "Complete", dur].filter(Boolean).join(" · ");
-
+    const expandable = Boolean(detail || log || (ev.kind === "reasoning" && model.reasoningBytes > 0) || (isToolEvent(ev) && ev.activityID && ev.detailBytes));
     return (
-      <div key={ev.id} class="insp-act-card">
-        <div class="insp-act-head">
-          <span class={`turn-activity-glyph ${active ? "running" : ev.state === "failed" ? "failed" : ev.state === "needsInput" ? "input" : "done"}`} aria-hidden="true">
-            {active ? <Spinner size="small" /> : ev.state === "failed" ? "×" : ev.state === "needsInput" ? "?" : ev.kind === "reasoning" ? "◈" : "✓"}
-          </span>
-          <span class="insp-act-title">{ev.title}</span>
-          {ev.kind === "build" || ev.kind === "consultation" || active ? (
-            <span class={`insp-act-pill ${pillCls}`}>{pillText}</span>
-          ) : null}
-        </div>
-        <div class="insp-act-meta">
-          {[kindLabel, clk, dur, ev.state === "failed" && ev.exitCode != null ? `exit ${ev.exitCode}` : ""].filter(Boolean).join(" · ")}
-        </div>
-        {!isOpen && ev.kind === "consultation" && detail ? <p class="insp-act-detail">{detail}</p> : null}
-        <div class="insp-act-actions">
-          {ev.kind === "consultation" && (ev.fullOutput || ev.detail) && !active ? (
-            <button type="button" class="insp-link-btn" onClick={() => openTranscript(ev)}>Read ›</button>
-          ) : (detail || log || (ev.kind === "reasoning" && model.reasoningBytes > 0) || ((ev.kind === "step" || ev.kind === "build") && Boolean(ev.activityID) && Boolean(ev.detailBytes))) ? (
-            <button type="button" class="insp-link-btn" onClick={() => void toggleExpand(ev)}>
-              {ev.kind === "build" ? (isOpen ? "Hide logs" : "Logs ›") : (isOpen ? "Hide" : "Details ›")}
-            </button>
-          ) : null}
-        </div>
-        {isOpen ? (
-          <>
-            {detail ? <p class="insp-act-detail">{detail}</p> : null}
-            {log ? <pre class="insp-act-log">{log}</pre> : null}
-          </>
-        ) : null}
-      </div>
+      <ActivityEventCard
+        key={ev.id}
+        ev={ev}
+        open={isEventOpen(ev)}
+        detail={detail}
+        log={log}
+        expandable={expandable}
+        loading={Boolean(stepKey) && loadingSteps.has(stepKey)}
+        nowSec={nowSec}
+        onToggle={() => void toggleExpand(ev)}
+        onRead={() => openTranscript(ev)}
+      />
     );
   };
 
@@ -302,7 +308,7 @@ export function ActivityInspectorSegment(): JSX.Element {
   ) : null;
 
   return (
-    <div class="inspector-scroll" data-id="inspector.activity">
+    <div class="inspector-scroll" data-id="inspector.activity" ref={scrollRef} onScroll={follow.onScroll}>
       <div class="insp-act-turn-bar">
         <strong>{model.title}</strong>
         {model.createdAt ? <span class="mono-digits muted">{formatActivityClock(model.createdAt)}</span> : null}
@@ -367,7 +373,7 @@ export function ActivityInspectorSegment(): JSX.Element {
             </div>
           ))}
           {model.notesText.trim() ? (
-            <details class="insp-act-resolved">
+            <details class="insp-act-resolved" open>
               <summary>Progress notes</summary>
               <div class="insp-act-notes"><Markdown text={model.notesText} remoteImages={false} /></div>
             </details>
@@ -423,6 +429,11 @@ export function ActivityInspectorSegment(): JSX.Element {
           {!mergedSteps.length ? <div class="insp-empty">No reasoning or tool steps recorded yet.</div> : mergedSteps.map(renderEventCard)}
         </div>
       )}
+      {follow.showJump ? (
+        <button type="button" class="insp-act-jump" data-id="inspector.activity.jumpToLatest" onClick={follow.jumpToLatest}>
+          Jump to latest <span aria-hidden="true">↓</span>
+        </button>
+      ) : null}
     </div>
   );
 }

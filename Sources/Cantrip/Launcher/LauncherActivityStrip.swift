@@ -272,6 +272,8 @@ struct LauncherActivityStrip: View {
     @State private var expanded = false
     @State private var showResolvedFailures = false
     @State private var readingEvent: TurnActivityEvent? = nil
+    /// Tool steps whose raw input/output the user opened (collapsed by default).
+    @State private var openStepIDs: Set<String> = []
 
     private var hasReasoning: Bool {
         model.timeline.contains { $0.kind == .reasoning }
@@ -409,8 +411,52 @@ struct LauncherActivityStrip: View {
 
     @ViewBuilder
     private func inlineEventView(_ event: TurnActivityEvent) -> some View {
+        let collapsible = LauncherStepDetailPolicy.collapsesByDefault(event.kind)
+        let hasDetails = !(event.detail ?? "").isEmpty || !(event.logText ?? "").isEmpty
+        let showsDetails = !collapsible || openStepIDs.contains(event.id)
         VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+            if collapsible && hasDetails {
+                Button {
+                    if openStepIDs.contains(event.id) { openStepIDs.remove(event.id) } else { openStepIDs.insert(event.id) }
+                } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        inlineEventHeader(event)
+                        Text(showsDetails ? "Hide" : (event.kind == .build ? "Log" : "Details"))
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Image(systemName: showsDetails ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(showsDetails ? "Hide this step's input and output" : "Show this step's input and output")
+                .accessibilityIdentifier("launcher.activity.step.\(event.id)")
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    inlineEventHeader(event)
+                }
+            }
+            if !showsDetails, event.state == "failed",
+               let summary = LauncherStepDetailPolicy.errorSummary(event.logText, event.fullOutput) {
+                Text(summary)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(.red)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            if showsDetails {
+                inlineEventDetails(event)
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(event.kind == .reasoning ? 0.02 : 0.038), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    @ViewBuilder
+    private func inlineEventHeader(_ event: TurnActivityEvent) -> some View {
                 Image(systemName: event.kind == .reasoning ? "brain" : (event.state == "failed" ? "xmark.circle.fill" : "terminal"))
                     .font(.system(size: 11))
                     .foregroundStyle(event.state == "failed" ? Color.red : (event.kind == .reasoning ? Color.secondary : Color.green))
@@ -433,7 +479,10 @@ struct LauncherActivityStrip: View {
                         .font(.caption2.weight(.semibold))
                         .buttonStyle(.borderless)
                 }
-            }
+    }
+
+    @ViewBuilder
+    private func inlineEventDetails(_ event: TurnActivityEvent) -> some View {
             if let detail = event.detail, !detail.isEmpty {
                 if event.kind == .reasoning {
                     Text(detail)
@@ -462,10 +511,6 @@ struct LauncherActivityStrip: View {
                 .padding(7)
                 .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
             }
-        }
-        .padding(8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(event.kind == .reasoning ? 0.02 : 0.038), in: RoundedRectangle(cornerRadius: 8))
     }
 
     @ViewBuilder
@@ -576,7 +621,9 @@ struct LauncherActivityInspectorView: View {
             if let model {
                 headerRow(model)
                 filterBar(model)
-                ScrollView {
+                // Opens on the newest step, follows new ones while the turn runs, and shows
+                // "Jump to latest" once the user scrolls up.
+                LauncherFollowingScrollView(resetKey: "\(model.messageID.uuidString)|\(filter.rawValue)", accessibilityPrefix: "launcher.activity.inspector") {
                     VStack(alignment: .leading, spacing: 8) {
                         switch filter {
                         case .all:
@@ -810,7 +857,9 @@ struct LauncherActivityInspectorView: View {
     }
 
     private func timelineRow(_ event: TurnActivityEvent) -> some View {
-        let isOpen = showFullDetails ? !collapsedIDs.contains(event.id) : expandedIDs.contains(event.id)
+        // A tool step's raw input/output stays behind its own "Details" even in full mode.
+        let fullMode = showFullDetails && !LauncherStepDetailPolicy.collapsesByDefault(event.kind)
+        let isOpen = fullMode ? !collapsedIDs.contains(event.id) : expandedIDs.contains(event.id)
         let hasExpandableDetail = !(event.detail ?? "").isEmpty || !(event.logText ?? "").isEmpty
         return VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .center, spacing: 7) {
@@ -838,8 +887,8 @@ struct LauncherActivityInspectorView: View {
                         .font(.caption2.weight(.semibold))
                         .buttonStyle(.borderless)
                 } else if hasExpandableDetail {
-                    Button {
-                        if showFullDetails {
+                    LauncherFollowLayoutButton {
+                        if fullMode {
                             if collapsedIDs.contains(event.id) { collapsedIDs.remove(event.id) } else { collapsedIDs.insert(event.id) }
                         } else {
                             if expandedIDs.contains(event.id) { expandedIDs.remove(event.id) } else { expandedIDs.insert(event.id) }
@@ -849,8 +898,16 @@ struct LauncherActivityInspectorView: View {
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.borderless)
                 }
+            }
+
+            if !isOpen, event.state == "failed", LauncherStepDetailPolicy.collapsesByDefault(event.kind),
+               let summary = LauncherStepDetailPolicy.errorSummary(event.logText, event.fullOutput) {
+                Text(summary)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(.red)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
 
             if isOpen {

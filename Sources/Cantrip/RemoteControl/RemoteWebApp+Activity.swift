@@ -36,6 +36,14 @@ extension RemoteControlServer {
     .reasoning-inline-body{padding:10px 12px 12px;border-top:1px solid var(--line);display:grid;gap:10px;user-select:text}
     .reasoning-inline-bar{display:flex;align-items:center;justify-content:flex-end;gap:10px;font-size:11.5px;color:var(--secondary)}
     .reasoning-inline-step{padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface-2);display:grid;gap:5px}
+    .reasoning-inline-body.scrolls{max-height:min(70vh,600px);overflow:auto;overscroll-behavior:contain}
+    .step-toggle{width:100%;padding:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;flex-wrap:wrap;align-items:baseline}
+    .step-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+    .tool-chip{padding:0 6px;border-radius:999px;background:color-mix(in srgb,var(--text) 8%,transparent);color:var(--secondary);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10.5px}
+    .step-chevron{margin-left:auto;color:var(--secondary);font-size:11.5px;font-weight:600;white-space:nowrap}
+    .step-error{color:var(--red);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .follow-jump{position:sticky;bottom:8px;justify-self:center;align-self:end;z-index:2;padding:6px 12px;border:0;border-radius:999px;background:var(--accent);color:#fff;font:inherit;font-size:12px;font-weight:600;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25)}
+    .follow-jump.hidden{display:none}
     .reasoning-chip{display:flex;align-items:center;gap:7px;width:100%;min-height:36px;margin:6px 0 2px;padding:7px 11px;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--text);font:inherit;text-align:left;cursor:pointer;transition:border-color .14s,background .14s}
     .reasoning-chip:hover{background:var(--surface-2)}
     .reasoning-chip.selected{border-color:color-mix(in srgb,var(--accent) 55%,transparent);background:var(--surface-2)}
@@ -98,6 +106,44 @@ extension RemoteControlServer {
       toggle.setAttribute("aria-expanded",String(open));toggle.setAttribute("aria-label",`Idle tabs, ${group.count}`)}
     let activityInspectorOpen=false,activityInspectorTab="activity",activityInspectorMessageID=null,activityInspectorFilter="timeline",activityFullDetails=true;
     const activityExpanded=new Set(),activityCollapsed=new Set(),inlineReasoningOpen=new Set(),activityReasoningCache=new Map(),activityReasoningRev=new Map(),activityReasoningInFlight=new Set(),activityStepCache=new Map(),activityStepInFlight=new Set();
+    // Reasoning & Steps: a tool step's raw input/output stays behind its own Details (opened per step, kept while the page lives);
+    // a failed one shows a one-line error. Same rules as CantripStepDetailPolicy (iOS/Mac) and Windows Gateway.
+    const openWebSteps=new Set();
+    function stepIOCollapses(kind){return kind==="step"||kind==="build"}
+    function webStepErrorSummary(...texts){for(const text of texts){if(!text)continue;const lines=String(text).split(/\\r?\\n/).map(l=>l.trim()).filter(l=>l&&l!=="{"&&l!=="}");if(!lines.length)continue;
+      const line=[...lines].reverse().find(l=>/error|fail|fatal|exception/i.test(l))||lines.at(-1);return line.length>160?`${line.slice(0,159)}…`:line}return null}
+    // Opens on the newest step and follows new ones; scrolling more than 48px up stops following and shows Jump to latest,
+    // which (or scrolling back down) re-pins. Opening a step's details keeps the reader's place. Same rules as CantripScrollFollowState.
+    const WEB_FOLLOW_THRESHOLD=48,webFollowStates=new Map();
+    function webFollowState(key){let st=webFollowStates.get(key);if(!st){st={following:true,top:0,keepPlace:false};webFollowStates.set(key,st);if(webFollowStates.size>200)webFollowStates.delete(webFollowStates.keys().next().value)}return st}
+    function webFollowOnScroll(st,distanceFromBottom){st.following=distanceFromBottom<=WEB_FOLLOW_THRESHOLD;return st}
+    function webFollowJump(st){st.following=true;st.keepPlace=false;return st}
+    function webFollowKeepPlace(key){webFollowState(key).keepPlace=true}
+    function attachWebFollow(el,key){if(!el)return null;const st=webFollowState(key),distance=()=>Math.max(0,(el.scrollHeight||0)-(el.clientHeight||0)-(el.scrollTop||0));
+      const jump=document.createElement("button");jump.type="button";jump.className="follow-jump";jump.textContent="↓ Jump to latest";jump.setAttribute("aria-label","Jump to the latest step");
+      const sync=()=>jump.classList.toggle("hidden",st.following);
+      jump.onclick=()=>{webFollowJump(st);el.scrollTop=el.scrollHeight;st.top=el.scrollTop;sync()};el.append(jump);
+      el.onscroll=()=>{webFollowOnScroll(st,distance());st.top=el.scrollTop;sync()};
+      if(st.keepPlace){st.keepPlace=false;el.scrollTop=st.top;webFollowOnScroll(st,distance())}
+      else if(st.following)el.scrollTop=el.scrollHeight;else el.scrollTop=st.top;
+      st.top=el.scrollTop;sync();return st}
+    function renderWebStepRow(ev,messageID,sessionID,followKey,refresh){const collapses=stepIOCollapses(ev.kind),stepKey=`${messageID}:${ev.id}`,open=!collapses||openWebSteps.has(stepKey);
+      if(collapses&&(open||ev.state==="failed")&&ev.activityID&&ev.detailBytes&&sessionID)ensureWebStepLoaded(sessionID,messageID,ev,refresh);
+      const sLoaded=ev.activityID?activityStepCache.get(`${messageID}:${ev.activityID}`):null;
+      const inp=sLoaded?.input||ev.detail||"",out=sLoaded?.output||ev.logText||ev.fullOutput||"",toggles=collapses&&Boolean(inp||out||ev.detailBytes);
+      const row=document.createElement("div");row.className="reasoning-inline-step";row.dataset.eventId=ev.id;
+      const rh=document.createElement(toggles?"button":"div");rh.className="insp-card-head";
+      if(toggles){rh.type="button";rh.classList.add("step-toggle");rh.setAttribute("aria-expanded",open?"true":"false");
+        rh.onclick=()=>{if(openWebSteps.has(stepKey))openWebSteps.delete(stepKey);else openWebSteps.add(stepKey);webFollowKeepPlace(followKey);refresh()}}
+      const rt=document.createElement("span");rt.className="insp-card-title";rt.textContent=ev.title;rh.append(rt);
+      if(ev.toolName&&!String(ev.title||"").toLowerCase().includes(String(ev.toolName).toLowerCase())){const chip=document.createElement("span");chip.className="tool-chip";chip.textContent=ev.toolName;rh.append(chip)}
+      const kind={step:"Step",build:"Build",consultation:"Consult",subagent:"Subagent",note:"Note"}[ev.kind]||"Step",dur=(isEventActive(ev)||((ev.finishedAt||0)-(ev.startedAt||0)>=1))?activityLiveDur(ev.startedAt,ev.finishedAt):"";
+      const meta=document.createElement("span");meta.className="insp-card-meta";meta.textContent=[kind,activityClock(ev.finishedAt||ev.startedAt||ev.timelineAt),dur].filter(Boolean).join(" · ");rh.append(meta);
+      if(toggles){const chev=document.createElement("span");chev.className="step-chevron";chev.textContent=open?"Hide ⌄":ev.kind==="build"?"Log ›":"Details ›";rh.append(chev)}
+      row.append(rh);
+      if(!open&&ev.state==="failed"){const summary=webStepErrorSummary(out,ev.fullOutput);if(summary){const e=document.createElement("div");e.className="step-error";e.textContent=summary;row.append(e)}}
+      if(open){if(inp){const pre=document.createElement("pre");pre.className="insp-log";pre.textContent=inp;row.append(pre)}if(out){const pre=document.createElement("pre");pre.className="insp-log";pre.textContent=out;row.append(pre)}}
+      return row}
     function activityClock(sec){if(!sec||!Number.isFinite(sec))return "";return new Date(sec*1000).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})}
     function activityDuration(sec){if(sec==null||!Number.isFinite(sec)||sec<0)return "";const total=Math.floor(sec);if(total<60)return `0:${String(total).padStart(2,"0")}`;const m=Math.floor(total/60),s=total%60;if(m<60)return `${m}m ${String(s).padStart(2,"0")}s`;return `${Math.floor(m/60)}h ${m%60}m`}
     function activityLiveDur(start,end){if(!start||!Number.isFinite(start))return "";const stop=(end&&Number.isFinite(end))?end:Date.now()/1000;return activityDuration(Math.max(0,stop-start))}
@@ -228,20 +274,13 @@ extension RemoteControlServer {
       updateSummary();
       const chev=document.createElement("span");chev.textContent=isOpen?"⌄":"›";right.append(chev);btn.append(right);
       if(model.isRunning&&!isOpen){const track=document.createElement("div");track.className="activity-progress-track";const bar=document.createElement("div");bar.className="activity-progress-bar";bar.style.width="58%";track.append(bar);btn.append(track)}
-      const body=document.createElement("div");body.id=bodyID;body.className=`reasoning-inline-body${isOpen?"":" hidden"}`;
+      const body=document.createElement("div");body.id=bodyID;body.className=`reasoning-inline-body scrolls${isOpen?"":" hidden"}`;
       const fillActivityBody=()=>{body.replaceChildren();const bar=document.createElement("div");bar.className="reasoning-inline-bar";
         const inspBtn=document.createElement("button");inspBtn.type="button";inspBtn.className="insp-link";inspBtn.textContent="Open in Inspector";inspBtn.onclick=()=>openActivityInspector(model.messageID);bar.append(inspBtn);body.append(bar);
         const hiddenFailed=new Set(model.resolvedFailed.map(e=>e.id));
-        for(const ev of model.timeline){if(hiddenFailed.has(ev.id))continue;
-          if((ev.kind==="step"||ev.kind==="build")&&ev.activityID&&ev.detailBytes&&model.sessionID)ensureWebStepLoaded(model.sessionID,model.messageID,ev,()=>{if(inlineReasoningOpen.has(key))fillActivityBody()});
-          const sLoaded=ev.activityID?activityStepCache.get(`${model.messageID}:${ev.activityID}`):null;
-          const inp=sLoaded?.input||ev.detail||"",out=sLoaded?.output||ev.logText||ev.fullOutput||"";
-          const row=document.createElement("div");row.className="reasoning-inline-step";
-          const rh=document.createElement("div");rh.className="insp-card-head";const rt=document.createElement("span");rt.className="insp-card-title";rt.textContent=ev.title;rh.append(rt);
-          const clk=activityClock(ev.finishedAt||ev.startedAt||ev.timelineAt);if(clk){const c=document.createElement("span");c.className="insp-card-meta";c.textContent=clk;rh.append(c)}row.append(rh);
-          if(inp){const pre=document.createElement("pre");pre.className="insp-log";pre.textContent=inp;row.append(pre)}
-          if(out){const pre=document.createElement("pre");pre.className="insp-log";pre.textContent=out;row.append(pre)}
-          body.append(row)}};
+        const refresh=()=>{if(inlineReasoningOpen.has(key))fillActivityBody()};
+        for(const ev of model.timeline){if(hiddenFailed.has(ev.id))continue;body.append(renderWebStepRow(ev,model.messageID,model.sessionID,`follow:${key}`,refresh))}
+        attachWebFollow(body,`follow:${key}`)};
       if(isOpen)fillActivityBody();
       wrap.updateActivity=next=>{model=next;updateSummary();if(inlineReasoningOpen.has(key))fillActivityBody()};
       btn.onclick=()=>{if(inlineReasoningOpen.has(key)){inlineReasoningOpen.delete(key);body.classList.add("hidden");btn.setAttribute("aria-expanded","false");chev.textContent="›";btn.classList.remove("selected")}
@@ -278,18 +317,11 @@ extension RemoteControlServer {
         if(ev.kind==="reasoning"){const num=ev.stepNumber||1,st=byNum.get(num)||{title:ev.title,text:ev.detail||"",number:num},tt=(st.title||"").trim(),bd=(st.text||"").trim();
           const wrap=document.createElement("div");if(tt){const sh=document.createElement("div");sh.className="insp-reasoning-step-head";const sn=document.createElement("span");sn.className="insp-reasoning-step-num";sn.textContent=`${num}.`;const sTitle=document.createElement("span");sTitle.textContent=tt;sh.append(sn,sTitle);wrap.append(sh)}
           if(bd){const p=document.createElement("p");p.className="insp-reasoning-body";p.textContent=bd;wrap.append(p)}body.append(wrap)}
-        else{if((ev.kind==="step"||ev.kind==="build")&&ev.activityID&&ev.detailBytes&&session.id)ensureWebStepLoaded(session.id,message.id,ev,body.refreshReasoning);
-          const sLoaded=ev.activityID?activityStepCache.get(`${message.id}:${ev.activityID}`):null;
-          const inp=sLoaded?.input||ev.detail||"",out=sLoaded?.output||ev.logText||ev.fullOutput||"";
-          const row=document.createElement("div");row.className="reasoning-inline-step";
-          const rh=document.createElement("div");rh.className="insp-card-head";const rt=document.createElement("span");rt.className="insp-card-title";rt.textContent=ev.title;rh.append(rt);
-          const clk=activityClock(ev.finishedAt||ev.startedAt||ev.timelineAt);if(clk){const c=document.createElement("span");c.className="insp-card-meta";c.textContent=clk;rh.append(c)}row.append(rh);
-          if(inp){const pre=document.createElement("pre");pre.className="insp-log";pre.textContent=inp;row.append(pre)}
-          if(out){const pre=document.createElement("pre");pre.className="insp-log";pre.textContent=out;row.append(pre)}
-          body.append(row)}}}
+        else body.append(renderWebStepRow(ev,message.id,session.id,`follow:reasoning:${message.id}`,()=>body.refreshReasoning?.()))}}
       else{merged.forEach((step,idx)=>{const num=step.number||idx+1,tt=(step.title||"").trim(),bd=(step.text||"").trim();const wrap=document.createElement("div");
         if(tt){const sh=document.createElement("div");sh.className="insp-reasoning-step-head";const sn=document.createElement("span");sn.className="insp-reasoning-step-num";sn.textContent=`${num}.`;const sTitle=document.createElement("span");sTitle.textContent=tt;sh.append(sn,sTitle);wrap.append(sh)}
-        if(bd){const p=document.createElement("p");p.className="insp-reasoning-body";p.textContent=bd;wrap.append(p)}body.append(wrap)})}}
+        if(bd){const p=document.createElement("p");p.className="insp-reasoning-body";p.textContent=bd;wrap.append(p)}body.append(wrap)})}
+      body.classList.add("scrolls");attachWebFollow(body,`follow:reasoning:${message.id}`)}
     function renderWebReasoningChip(message,isLive){const wrap=document.createElement("div");wrap.className="reasoning-inline-wrap";
       const isOpen=inlineReasoningOpen.has(message.id),bodyID=`inline-reasoning-${message.id}`;
       const btn=document.createElement("button");btn.type="button";btn.className=`reasoning-chip${isOpen||(activityInspectorOpen&&activityInspectorTab==="reasoning"&&activityInspectorMessageID===message.id)?" selected":""}`;btn.dataset.messageId=message.id;
@@ -326,20 +358,22 @@ extension RemoteControlServer {
       const kLabel={reasoning:"Reasoning",step:"Step",build:"Build",consultation:"Consult",subagent:"Subagent",note:"Note"}[ev.kind]||"Activity";
       const clk=activityClock(ev.finishedAt||ev.startedAt||ev.timelineAt),dur=(isEventActive(ev)||((ev.finishedAt||0)-(ev.startedAt||0)>=1))?activityLiveDur(ev.startedAt,ev.finishedAt):"";
       meta.textContent=[kLabel,clk,dur,ev.state==="failed"&&ev.exitCode!=null?`exit ${ev.exitCode}`:""].filter(Boolean).join(" · ");card.append(meta);
-      const open=activityFullDetails?!activityCollapsed.has(ev.id):activityExpanded.has(ev.id),rLoaded=activityReasoningCache.get(model.messageID),sLoaded=ev.activityID?activityStepCache.get(`${model.messageID}:${ev.activityID}`):null;
+      const fullMode=activityFullDetails&&!stepIOCollapses(ev.kind),open=fullMode?!activityCollapsed.has(ev.id):activityExpanded.has(ev.id),rLoaded=activityReasoningCache.get(model.messageID),sLoaded=ev.activityID?activityStepCache.get(`${model.messageID}:${ev.activityID}`):null;
       if(open&&ev.kind==="reasoning"&&model.reasoningBytes&&!activityReasoningCache.has(model.messageID)&&!activityReasoningInFlight.has(model.messageID)){
         activityReasoningInFlight.add(model.messageID);
         api(`/api/v1/sessions/${encodeURIComponent(model.sessionID)}/messages/${encodeURIComponent(model.messageID)}/reasoning`).then(d=>{activityReasoningCache.set(model.messageID,d.reasoning||[]);refreshWebActivityInspector(model.messageID)}).catch(()=>{}).finally(()=>{activityReasoningInFlight.delete(model.messageID)})}
-      if(open&&(ev.kind==="step"||ev.kind==="build")&&ev.activityID&&ev.detailBytes&&!sLoaded){ensureWebStepLoaded(model.sessionID,model.messageID,ev,()=>refreshWebActivityInspector(model.messageID))}
+      if((open||ev.state==="failed")&&(ev.kind==="step"||ev.kind==="build")&&ev.activityID&&ev.detailBytes&&!sLoaded){ensureWebStepLoaded(model.sessionID,model.messageID,ev,()=>refreshWebActivityInspector(model.messageID))}
       const detail=(ev.kind==="reasoning"&&rLoaded)?(rLoaded.find(s=>s.number===ev.stepNumber)?.text||ev.detail||""):(sLoaded?.input||ev.detail||"");
       const log=sLoaded?.output||ev.logText||"";
       if(!open&&ev.kind==="consultation"&&detail){const p=document.createElement("p");p.className="insp-card-detail";p.textContent=detail;card.append(p)}
       const actions=document.createElement("div");actions.className="insp-card-actions";
       if(ev.kind==="consultation"&&(ev.fullOutput||ev.detail)&&!isEventActive(ev)){const b=document.createElement("button");b.type="button";b.className="insp-link";b.textContent="Read ›";b.onclick=()=>openActivityEventModal(ev);actions.append(b)}
       else if(detail||log||(ev.kind==="reasoning"&&model.reasoningBytes)||((ev.kind==="step"||ev.kind==="build")&&ev.activityID&&ev.detailBytes)){const b=document.createElement("button");b.type="button";b.className="insp-link";b.textContent=ev.kind==="build"?(open?"Hide logs":"Logs ›"):(open?"Hide":"Details ›");
-        b.onclick=async()=>{if(activityFullDetails){if(activityCollapsed.has(ev.id))activityCollapsed.delete(ev.id);else activityCollapsed.add(ev.id)}else{if(activityExpanded.has(ev.id))activityExpanded.delete(ev.id);else activityExpanded.add(ev.id)}
+        if(stepIOCollapses(ev.kind)){b.setAttribute("aria-expanded",open?"true":"false");b.dataset.stepToggle=ev.id}
+        b.onclick=async()=>{webFollowKeepPlace(webInspectorFollowKey());if(fullMode){if(activityCollapsed.has(ev.id))activityCollapsed.delete(ev.id);else activityCollapsed.add(ev.id)}else{if(activityExpanded.has(ev.id))activityExpanded.delete(ev.id);else activityExpanded.add(ev.id)}
           renderActivityInspector(lastRenderedSession)};actions.append(b)}
       if(actions.childElementCount)card.append(actions);
+      if(!open&&ev.state==="failed"&&stepIOCollapses(ev.kind)){const summary=webStepErrorSummary(log,ev.fullOutput);if(summary){const e=document.createElement("div");e.className="step-error";e.textContent=summary;card.append(e)}}
       if(open){if(detail){const p=document.createElement("p");p.className="insp-card-detail";p.textContent=detail;card.append(p)}
         if(log){const pre=document.createElement("pre");pre.className="insp-log";pre.textContent=log;card.append(pre)}}
       return card}
@@ -353,7 +387,9 @@ extension RemoteControlServer {
       if(focused){
         const replacement=eventID?[...panel.querySelectorAll("[data-event-id]")].find(e=>e.dataset.eventId===eventID)?.querySelector("button"):panel.querySelectorAll("button")[control];
         replacement?.focus({preventScroll:true})}
-      const updated=$("insp-panel-body");if(updated)updated.scrollTop=top}
+      // attachWebFollow (in renderActivityInspector) keeps the reader's place, or the newest step while following.
+      void top}
+    function webInspectorFollowKey(){return `follow:insp:${activityInspectorMessageID||""}:${activityInspectorFilter}`}
     function renderActivityInspector(session){const panel=$("activityInspector");if(!panel)return;
       if(!activityInspectorOpen){panel.classList.add("hidden");return}
       panel.classList.remove("hidden");panel.replaceChildren();
@@ -416,7 +452,7 @@ extension RemoteControlServer {
               const sp=document.createElement("span");sp.className="insp-head-spacer";row.append(sp);
               if((r.fullOutput||r.detail)&&!isEventActive(r)){const b=document.createElement("button");b.type="button";b.className="insp-link";b.textContent="Read ›";b.onclick=()=>openActivityEventModal(r);row.append(b)}card.append(row)});body.append(card)}}}
       else{if(!stepsEvents.length){const p=document.createElement("p");p.className="muted";p.textContent="No reasoning or tool steps recorded yet.";body.append(p)}else for(const ev of stepsEvents)body.append(renderInspectorEventCard(ev,model))}
-      panel.append(body)}
+      panel.append(body);attachWebFollow(body,webInspectorFollowKey())}
     const webInspectorTerminalState=new Map();
     function renderLiveInspectorBody(session,panel){
       const body=document.createElement("div");body.id="insp-panel-body";body.setAttribute("role","tabpanel");body.setAttribute("aria-labelledby","insp-tab-live");body.className="insp-body";

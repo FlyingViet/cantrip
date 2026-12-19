@@ -453,6 +453,24 @@
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; line-height: 1.4;
   max-height: 190px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
 }
+.insp-act-head.clickable { cursor: pointer; border-radius: 6px; }
+.insp-act-head.clickable:focus-visible { outline: 2px solid var(--accent, #58a6ff); outline-offset: 2px; }
+.insp-act-chip {
+  flex: none; padding: 1px 7px; border-radius: 6px; font-size: 11px; font-weight: 600;
+  border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(255, 255, 255, 0.06); color: var(--text-secondary, rgba(235, 235, 245, 0.85));
+}
+.insp-act-chevron { flex: none; font-size: 13px; line-height: 1.3; color: var(--text-secondary, rgba(235, 235, 245, 0.72)); transition: transform 0.14s; }
+.insp-act-chevron.open { transform: rotate(90deg); }
+.insp-act-failure { margin: 0; font-size: 11.5px; color: #ff6b6b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.insp-act-io { display: flex; flex-direction: column; gap: 6px; }
+.insp-act-io-label { font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-secondary, rgba(235, 235, 245, 0.72)); }
+.insp-act-jump {
+  position: sticky; bottom: 4px; align-self: center; z-index: 2; margin-top: -8px;
+  padding: 5px 12px; border-radius: 999px; border: 1px solid rgba(88, 166, 255, 0.55);
+  background: #1f3b5c; color: #fff; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+.insp-act-jump:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .insp-act-resolved {
   padding: 8px 10px; border-radius: 10px; border: 1px solid var(--border, rgba(255, 255, 255, 0.09));
   background: var(--surface, rgba(255, 255, 255, 0.03)); font-size: 12px; color: var(--text-secondary, rgba(235, 235, 245, 0.78));
@@ -517,6 +535,9 @@
   .turn-activity-glyph.running, .turn-activity-summary .tone-active { color: #0b5fd4; }
   .inspector .insp-link-btn, .insp-act-actions .insp-link-btn, .insp-act-turn-bar .insp-link-btn, .insp-act-agent-run .insp-link-btn { color: #0b5fd4; }
   .insp-act-log { background: #eaecf0; color: #1d2939; }
+  .insp-act-chip { background: #eaecf0; border-color: rgba(16, 24, 40, 0.16); color: #344054; }
+  .insp-act-failure { color: #c41e1e; }
+  .insp-act-jump { background: #0b5fd4; border-color: #0b5fd4; color: #fff; }
 }
 :root[data-theme="light"] .inspector { background: #f2f4f8; color: #101828; }
 :root[data-theme="light"] .msg-clock, :root[data-theme="light"] .insp-act-meta, :root[data-theme="light"] .turn-activity-right, :root[data-theme="light"] .turn-activity-summary, :root[data-theme="light"] .insp-act-detail, :root[data-theme="light"] .insp-act-resolved, :root[data-theme="light"] .insp-act-agent-run,
@@ -534,4 +555,7 @@
 :root[data-theme="light"] .turn-activity-glyph.running, :root[data-theme="light"] .turn-activity-summary .tone-active { color: #0b5fd4; }
 :root[data-theme="light"] .inspector .insp-link-btn, :root[data-theme="light"] .insp-act-actions .insp-link-btn, :root[data-theme="light"] .insp-act-turn-bar .insp-link-btn, :root[data-theme="light"] .insp-act-agent-run .insp-link-btn { color: #0b5fd4; }
 :root[data-theme="light"] .insp-act-log { background: #eaecf0; color: #1d2939; }
+:root[data-theme="light"] .insp-act-chip { background: #eaecf0; border-color: rgba(16, 24, 40, 0.16); color: #344054; }
+:root[data-theme="light"] .insp-act-failure { color: #c41e1e; }
+:root[data-theme="light"] .insp-act-jump { background: #0b5fd4; border-color: #0b5fd4; color: #fff; }
 

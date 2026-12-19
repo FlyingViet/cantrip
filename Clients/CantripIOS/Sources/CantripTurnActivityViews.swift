@@ -830,7 +830,9 @@ struct CantripActivityInspectorSegmentView: View {
     }
 
     var body: some View {
-        ScrollView {
+        // Opens on the turn's newest step, follows new steps while it streams, and offers
+        // "Jump to latest" once the user scrolls up.
+        CantripFollowingScrollView(resetKey: activeModel?.messageID ?? "", accessibilityPrefix: "inspector.activity") {
             VStack(alignment: .leading, spacing: 12) {
                 if let model = activeModel, let idx = activeIndex {
                     turnHeader(model: model, index: idx, total: activityTurns.count)
@@ -1296,7 +1298,8 @@ struct CantripActivityInspectorSegmentView: View {
     }
 
     private func isEventExpanded(_ event: CantripTurnActivityEvent) -> Bool {
-        if showFullDetails {
+        // A tool step's raw input/output stays behind its own "Details" even in Full details.
+        if showFullDetails, !CantripStepDetailPolicy.collapsesByDefault(kind: event.kind) {
             return !collapsedIDs.contains(event.id)
         }
         return expandedIDs.contains(event.id)
@@ -1403,7 +1406,7 @@ struct CantripActivityInspectorSegmentView: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    Button {
+                    CantripFollowLayoutButton {
                         toggleEvent(event, in: model, needsReasoning: canLoadReasoning, needsStep: canLoadStep)
                     } label: {
                         let label: String = {
@@ -1417,8 +1420,18 @@ struct CantripActivityInspectorSegmentView: View {
                             .frame(minWidth: minTouchDimension, minHeight: minTouchDimension)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("inspector.activity.step.\(event.id)")
                 }
+            }
+
+            if !isOpen, event.state == "failed", CantripStepDetailPolicy.collapsesByDefault(kind: event.kind),
+               let summary = CantripStepDetailPolicy.errorSummary(resolvedLog, event.fullOutput) {
+                Text(summary)
+                    .font(.system(size: 11.5).monospaced())
+                    .foregroundStyle(semanticRed)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .accessibilityLabel("Error: \(summary)")
             }
 
             if isOpen {
@@ -1481,7 +1494,7 @@ struct CantripActivityInspectorSegmentView: View {
     }
 
     private func toggleEvent(_ event: CantripTurnActivityEvent, in model: CantripTurnActivityModel, needsReasoning: Bool, needsStep: Bool) {
-        if showFullDetails {
+        if showFullDetails, !CantripStepDetailPolicy.collapsesByDefault(kind: event.kind) {
             if collapsedIDs.contains(event.id) {
                 collapsedIDs.remove(event.id)
             } else {
@@ -1520,8 +1533,11 @@ struct CantripActivityInspectorSegmentView: View {
         guard let sessionID = model.sessionID else { return }
         let alreadyQueued = Set(queuedSteps.map(\.key))
         let pending: [(sessionID: String, messageID: String, id: String, key: String, bytes: Int)] = model.timeline.compactMap { ev in
+            // Tool input/output loads when its step is opened (toggleEvent); prefetch only failed
+            // steps, whose one-line error summary shows while collapsed.
             guard (ev.kind == "step" || ev.kind == "build"),
                   !ev.isActive,
+                  ev.state == "failed" || expandedIDs.contains(ev.id),
                   let actID = ev.activityID else { return nil }
             let key = "\(model.messageID):\(actID)"
             guard loadedStepOutputByKey[key] == nil,

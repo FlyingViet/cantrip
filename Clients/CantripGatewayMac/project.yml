@@ -190,6 +190,7 @@ targets:
       - path: ../CantripIOS/Tests/CantripFallbackRoutingTests.swift
       - path: ../CantripIOS/Tests/VoiceAuthorizationTests.swift
       - path: ../CantripIOS/Tests/CantripBrowserPreviewTests.swift
+      - path: ../CantripIOS/Tests/CantripActivityFollowScrollTests.swift
     dependencies:
       - target: CantripGatewayMac
     settings:

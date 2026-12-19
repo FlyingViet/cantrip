@@ -25,7 +25,11 @@ so everything you send runs on the Mac, the same as the iPhone and Mac apps.
   Redirect, Inject) and More. No refresh button: like the Mac app, it polls the Mac every
   1.5 seconds while the tab you're viewing is working, has queued messages or the connection
   is down, every 5 seconds otherwise, and at once when the window comes to the front.
-- **Chat.** Replies with Markdown and the Mac's image previews, reasoning steps, MCP App
+- **Chat.** Replies with Markdown and the Mac's image previews, reasoning steps, each turn's
+  Activity in the inspector (it opens at the newest step and follows new ones while the turn
+  streams; scroll up and **Jump to latest** brings you back; tool steps show their title, tool,
+  time and duration with Input and Output folded behind the step header or **Details ›**, a
+  failed step shows its first error line, and reasoning text and Progress notes stay open), MCP App
   views, a live agent browser card (click for a larger view; Escape closes it), subagent cards (running ones pinned above the composer), handoff cards with
   **Open tab** (a failed handoff whose tab is resumed reads **Working in tab** again, then its real outcome, with
   the earlier failure as a history line: *Failed 1:05 PM · resumed 1:20 PM*), child tab cards (the request, replies and files; merge state; the merge
