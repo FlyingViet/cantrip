@@ -21,13 +21,61 @@ enum MessageRouter {
         case antigravity(command: String, model: String = MessageRouter.antigravityModel)
         case local(baseURL: String, model: String, apiKey: String)
         case unavailable(String)
+        /// The backend fallback order: the next one answers when one fails (a usage limit, an
+        /// error exit, a timeout or an answer that isn't a decision).
+        case chain([Provider])
+
+        /// Names the backend and model in failures ("Copilot · claude-haiku-4.5").
+        var label: String {
+            switch self {
+            case .copilot(_, let model, _): return "Copilot · \(model)"
+            case .claude(_, let model, _): return "Claude Code · \(model)"
+            case .antigravity(_, let model): return "Antigravity · \(model)"
+            case .local(_, let model, _): return "Local model · \(model)"
+            case .unavailable: return "no router"
+            case .chain(let providers): return providers.map(\.label).joined(separator: " → ")
+            }
+        }
     }
 
     static func classify(
         _ snapshot: MessageRoutingSnapshot, provider: Provider
     ) async throws -> MessageRoutingDecision {
-        let response = try await completion(snapshot, provider: provider)
-        return try MessageRoutingDecision.parse(response)
+        try await decide(input: snapshot.encoded(), instructions: MessageRoutingPolicy.instructions,
+                         provider: provider, parse: MessageRoutingDecision.parse)
+    }
+
+    /// One tool-free decision: `parse` reads each provider's answer, and in a chain the next
+    /// provider runs when one fails, so an exhausted backend never decides for all of them.
+    /// When every provider fails the error names each one and its reason; nothing passes silently.
+    static func decide<T>(
+        input: String, instructions: String, provider: Provider, timeout: TimeInterval = 12,
+        maxTokens: Int = 200, parse: (String) throws -> T
+    ) async throws -> T {
+        guard case .chain(let providers) = provider else {
+            let answer = try await completion(input: input, instructions: instructions, provider: provider,
+                                              timeout: timeout, maxTokens: maxTokens)
+            do { return try parse(answer) } catch {
+                let shown = SecretRedaction.redact(answer).replacingOccurrences(of: "\n", with: " ")
+                Log.write("router: \(provider.label) answer isn't a valid decision (\(answer.utf8.count) bytes): \(shown.prefix(200))")
+                throw error
+            }
+        }
+        var failures: [String] = []
+        for candidate in providers {
+            try Task.checkCancellation()
+            do {
+                return try await decide(input: input, instructions: instructions, provider: candidate,
+                                        timeout: timeout, maxTokens: maxTokens, parse: parse)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                failures.append("\(candidate.label): \(error.localizedDescription)")
+                Log.write("router: \(candidate.label) failed: \(error.localizedDescription)")
+            }
+        }
+        guard !failures.isEmpty else { throw MessageRoutingError.unavailable("no router is configured.") }
+        throw MessageRoutingError.allFailed(failures)
     }
 
     static func completion(
@@ -41,10 +89,8 @@ enum MessageRouter {
     static func groupQueue(
         _ snapshot: QueueGroupingSnapshot, provider: Provider
     ) async throws -> QueueGroupingDecision {
-        let response = try await completion(input: snapshot.encoded(),
-                                            instructions: QueueGroupingPolicy.instructions,
-                                            provider: provider)
-        return try QueueGroupingDecision.parse(response)
+        try await decide(input: snapshot.encoded(), instructions: QueueGroupingPolicy.instructions,
+                         provider: provider, parse: QueueGroupingDecision.parse)
     }
 
     /// `timeout` bounds CLI inference: quick for routing a message as it arrives, longer for
@@ -63,6 +109,9 @@ enum MessageRouter {
                                                      instructions: instructions, timeout: timeout)
         case .unavailable(let reason):
             throw MessageRoutingError.unavailable(reason)
+        case .chain:
+            return try await decide(input: input, instructions: instructions, provider: provider,
+                                    timeout: timeout, maxTokens: maxTokens) { $0 }
         }
         return jsonAnswer(response)
     }
@@ -92,6 +141,27 @@ enum MessageRouter {
             index = trimmed.index(after: index)
         }
         return trimmed
+    }
+
+    /// Why a router CLI exited nonzero, in one line: Copilot's `session.error` message, else the
+    /// last stderr line that names an error, limit or quota, else stderr's last line; "" when silent.
+    static func failureReason(stdout: Data, stderr: Data) -> String {
+        var reason = ""
+        for line in String(decoding: stdout, as: UTF8.self).split(separator: "\n") {
+            guard line.contains("\"session.error\""),
+                  let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  let data = object["data"] as? [String: Any],
+                  let message = data["message"] as? String, !message.isEmpty else { continue }
+            reason = message
+        }
+        if reason.isEmpty {
+            let lines = String(decoding: stderr, as: UTF8.self).split(separator: "\n")
+                .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            let keywords = ["error", "limit", "quota", "denied", "not logged", "unauthorized", "invalid"]
+            reason = lines.last { line in keywords.contains { line.lowercased().contains($0) } } ?? lines.last ?? ""
+        }
+        let line = SecretRedaction.redact(reason).replacingOccurrences(of: "\n", with: " ")
+        return line.count > 200 ? String(line.prefix(199)) + "…" : line
     }
 
     private static func localCompletion(
@@ -256,7 +326,9 @@ private final class RouterProcess: @unchecked Sendable {
             p.environment = env
             p.currentDirectoryURL = scratch
             p.standardInput = FileHandle.nullDevice
-            p.standardError = FileHandle.nullDevice
+            let errorURL = scratch.appendingPathComponent("stderr.log")
+            FileManager.default.createFile(atPath: errorURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
+            p.standardError = (try? FileHandle(forWritingTo: errorURL)) ?? FileHandle.nullDevice
             let pipe = Pipe()
             let stdoutLock = NSLock()
             p.standardOutput = pipe
@@ -292,7 +364,10 @@ private final class RouterProcess: @unchecked Sendable {
                                     if case .activity = $0 { return true }
                                     return false
                                 }
-                                guard !malformed, !usedTools else { throw MessageRoutingError.invalidResponse }
+                                guard !malformed, !usedTools else {
+                                    Log.write("router: Copilot's answer was \(malformed ? "a malformed stream" : "tool use"), not a decision")
+                                    throw MessageRoutingError.invalidResponse
+                                }
                                 text = parser.answer
                             } else {
                                 text = String(decoding: self.output, as: UTF8.self)
@@ -302,7 +377,11 @@ private final class RouterProcess: @unchecked Sendable {
                             self.finish(.failure(error))
                         }
                     } else {
-                        self.finish(.failure(MessageRoutingError.processFailed(proc.terminationStatus)))
+                        let errors = (try? Data(contentsOf: errorURL)) ?? Data()
+                        let reason = MessageRouter.failureReason(stdout: self.output, stderr: errors)
+                        self.finish(.failure(reason.isEmpty
+                            ? MessageRoutingError.processFailed(proc.terminationStatus)
+                            : MessageRoutingError.exited(proc.terminationStatus, reason)))
                     }
                 }
             }

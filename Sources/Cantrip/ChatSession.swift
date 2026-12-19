@@ -821,41 +821,6 @@ final class ChatSession: ObservableObject {
         routingItemID = nil
     }
 
-    /// The tool-free router for this tab's backend (Auto routing, plans, Done when checks), on
-    /// that backend's fast tier.
-    var routerProvider: MessageRouter.Provider {
-        let kind = runningBackendKind ?? effectiveBackendKind
-        if kind == .localModel {
-            return .local(baseURL: settings.localBaseURL, model: settings.localModel,
-                          apiKey: settings.localAPIKey)
-        }
-        // Gemini Flash routes an Antigravity tab's own messages; other backends' messages go to
-        // Google only when the user opts in (agyAuxiliaryRouting).
-        if kind == .antigravity || settings.agyAuxiliaryRouting,
-           let agyCommand = AntigravityBackend.resolveExecutable(customPath: settings.agyPath) {
-            let fast = settings.resolveTier(.fast, on: .antigravity).model
-            return .antigravity(
-                command: agyCommand,
-                model: fast.isEmpty ? AntigravityTaskTier.smallModel(available: settings.agyAvailableModels) : fast
-            )
-        }
-        switch kind {
-        case .copilot:
-            let fast = settings.resolveTier(.fast, on: .copilot)
-            return .copilot(command: ToolLocator.shared.copilotCommand(configured: settings.copilotPath),
-                            model: fast.model.isEmpty ? MessageRouter.copilotModel : fast.model, effort: fast.effort)
-        case .claudeCode:
-            let fast = settings.resolveTier(.fast, on: .claudeCode)
-            return .claude(command: settings.claudePath.isEmpty ? "claude" : settings.claudePath,
-                           model: fast.model.isEmpty ? MessageRouter.claudeModel : fast.model, effort: fast.effort)
-        case .localModel:
-            return .local(baseURL: settings.localBaseURL, model: settings.localModel,
-                          apiKey: settings.localAPIKey)
-        case .codex, .copilotRemote, .antigravity, .acp:
-            return .unavailable("this backend does not expose isolated tool-free routing; use a manual override.")
-        }
-    }
-
     func receive(_ text: String, mode: MessageDeliveryMode, includesAmbientContext: Bool,
                  fromUser: Bool = false, replyTo: MessageReplyReference? = nil) {
         do { try validateBotMessage(text) }

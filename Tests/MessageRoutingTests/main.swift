@@ -19,6 +19,40 @@ struct MessageRoutingTests {
         )
     }
 
+    /// Copilot at its monthly quota (or answering with prose) hands the decision to the next
+    /// backend in the fallback order; when every backend fails, each one's reason surfaces.
+    private static func testFallbackChain(copilot: MessageRouter.Provider) async throws {
+        let fake = URL(fileURLWithPath: CommandLine.arguments[0]).path
+        let claude = MessageRouter.Provider.claude(command: fake)
+        do {
+            _ = try await MessageRouter.classify(snapshot("QUOTA_FIXTURE"), provider: copilot)
+            expect(false, "A quota exit must fail")
+        } catch MessageRoutingError.exited(1, let reason) {
+            expect(reason.contains("exceeded your monthly quota"), "The CLI's quota message is the reason: \(reason)")
+            print("Copilot alone: \(MessageRoutingError.exited(1, reason).localizedDescription)")
+        }
+        let chain = MessageRouter.Provider.chain([copilot, claude])
+        let fellBack = try await MessageRouter.classify(snapshot("QUOTA_FIXTURE The config lives in /config"), provider: chain)
+        expect(fellBack.intent == .context && fellBack.confidence == 0.97,
+               "Copilot at its quota: Claude Code decides instead (\(fellBack))")
+        print("Quota fallback: \(chain.label) -> \(fellBack.intent.rawValue) at \(fellBack.confidence) from Claude Code")
+        let afterProse = try await MessageRouter.classify(snapshot("INVALID_FIXTURE The config lives in /config"), provider: chain)
+        expect(afterProse.confidence == 0.97, "An answer that isn't a decision moves on to the next backend")
+        do {
+            _ = try await MessageRouter.classify(snapshot("QUOTA_FIXTURE CLAUDE_JUNK"), provider: chain)
+            expect(false, "Every backend failing must throw")
+        } catch MessageRoutingError.allFailed(let failures) {
+            let text = MessageRoutingError.allFailed(failures).localizedDescription
+            expect(failures.count == 2 && failures[0].hasPrefix("Copilot · ") && failures[0].contains("monthly quota")
+                   && failures[1].hasPrefix("Claude Code · ") && failures[1].contains("invalid decision"),
+                   "Each backend's reason surfaces: \(text)")
+            print("All failed: \(text)")
+        }
+        expect(MessageRouter.failureReason(stdout: Data(), stderr: Data("warning: x\nError: not logged in\nbye\n".utf8))
+               == "Error: not logged in", "stderr's error line is the reason")
+        expect(MessageRouter.failureReason(stdout: Data(), stderr: Data()).isEmpty, "A silent exit has no reason")
+    }
+
     static func main() async {
         do {
             try await run()
@@ -50,6 +84,18 @@ struct MessageRoutingTests {
                     : #"{"intent":"context","confidence":0.99,"evidence":"The config lives in /config"}"#)
                 return
             }
+            // Claude Code's tool-free router (`--safe-mode`): the fallback after Copilot.
+            if args.contains("--safe-mode") {
+                guard args.contains("--no-session-persistence"), let tools = args.firstIndex(of: "--tools"),
+                      args[tools + 1] == "" else { exit(9) }
+                if args[2].contains("CLAUDE_JUNK") {
+                    FileHandle.standardError.write(Data("Error: model overloaded, try again\n".utf8))
+                    print("I couldn't decide.")
+                    return
+                }
+                print(#"{"intent":"context","confidence":0.97,"evidence":"The config lives in /config"}"#)
+                return
+            }
             // An empty --available-tools= list is ignored by the CLI; only a list naming no real tool leaves none.
             guard args.contains(MessageRouter.copilotNoTools), !args.contains("--available-tools="),
                   args.contains("--disable-builtin-mcps"),
@@ -69,6 +115,19 @@ struct MessageRoutingTests {
                 : (model != MessageRouter.copilotModel || effort != nil) { exit(8) }
             if args[2].contains("DELAY_FIXTURE") { try await Task.sleep(nanoseconds: 20_000_000_000) }
             if args[2].contains("FAIL_FIXTURE") { exit(7) }
+            if args[2].contains("QUOTA_FIXTURE") {
+                // Copilot 1.0.129 at its monthly quota: a session.error event, then exit 1.
+                print(#"{"type":"session.start","data":{"selectedModel":"claude-haiku-4.5"}}"#)
+                print(#"{"type":"session.error","data":{"errorType":"quota","errorCode":"quota_exceeded","message":"You have exceeded your monthly quota (Request ID: FIXTURE)","statusCode":402}}"#)
+                print(#"{"type":"result","data":{}}"#)
+                exit(1)
+            }
+            if args[2].contains("INVALID_FIXTURE") {
+                let prose: [String: Any] = ["type": "assistant.message_delta",
+                                            "data": ["messageId": "fixture", "deltaContent": "Looks fine to me."]]
+                print(String(decoding: try JSONSerialization.data(withJSONObject: prose), as: UTF8.self))
+                return
+            }
             if args[2].contains("TOOLS_FIXTURE") {
                 print(#"{"type":"tool.execution_start","data":{"toolCallId":"unexpected","toolName":"bash"}}"#)
             }
@@ -203,6 +262,7 @@ struct MessageRoutingTests {
             _ = try await MessageRouter.classify(snapshot("TOOLS_FIXTURE"), provider: provider)
             expect(false, "Unexpected tool activity invalidates the decision")
         } catch MessageRoutingError.invalidResponse { }
+        try await testFallbackChain(copilot: provider)
         let task = Task { try await MessageRouter.classify(snapshot("DELAY_FIXTURE"), provider: provider) }
         try await Task.sleep(nanoseconds: 100_000_000)
         task.cancel()

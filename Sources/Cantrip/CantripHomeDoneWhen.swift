@@ -351,13 +351,14 @@ enum CantripHomeDoneWhen {
         catch { return .failure(error) }
     }
 
-    /// The real check: one tool-free inference with Home's router. Tests replace it.
+    /// The real check: one tool-free inference with Home's router, through its fallback order (a
+    /// backend at its quota, or one whose answer isn't a verdict, hands the check to the next).
+    /// Tests replace it.
     @MainActor static var check: (Input, MessageRouter.Provider) async throws -> Verdict = { input, provider in
         let data = try JSONEncoder().encode(input)
-        let response = try await MessageRouter.completion(
+        return try await MessageRouter.decide(
             input: String(decoding: data, as: UTF8.self), instructions: instructions,
             provider: provider, timeout: 45, maxTokens: 600
-        )
-        return try Verdict.parse(response, input: input)
+        ) { try Verdict.parse($0, input: input) }
     }
 }

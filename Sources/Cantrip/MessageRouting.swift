@@ -180,6 +180,12 @@ enum MessageRoutingPolicy {
 
 enum MessageRoutingError: LocalizedError {
     case invalidResponse, timeout, unavailable(String), processFailed(Int32), http(Int)
+    /// A nonzero exit with the CLI's own reason ("You have exceeded your monthly quota").
+    case exited(Int32, String)
+    /// Every provider in the fallback order failed: "Backend · model: reason" each.
+    case allFailed([String])
+    /// A well-formed answer that fails a check ("quoted evidence isn't in the replies: …").
+    case rejected(String)
 
     var errorDescription: String? {
         switch self {
@@ -187,7 +193,10 @@ enum MessageRoutingError: LocalizedError {
         case .timeout: return "the router timed out."
         case .unavailable(let reason): return reason
         case .processFailed(let status): return "the router exited with status \(status)."
+        case .exited(let status, let reason): return "the router exited with status \(status): \(reason)"
         case .http(let status): return "the router returned HTTP \(status)."
+        case .rejected(let reason): return "the router's verdict was rejected: \(reason)."
+        case .allFailed(let failures): return "every router in the fallback order failed (\(failures.joined(separator: "; ")))"
         }
     }
 }
