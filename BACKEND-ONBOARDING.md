@@ -219,6 +219,11 @@ live run.
   refusals and the Mac being offline stay put. Phrases and codes refine the kind and reset time;
   don't rely on them for the decision. A turn that already made progress continues on the backup
   through the interrupted-run path (its steps, "don't redo"), never a replay (`GatewayFailoverTests`).
+- Usage reads mark a used-up backend before a send with `markLimited(predicted: true)` (Copilot's
+  allowance with no overage, Claude, Codex and Antigravity windows). Routing skips it while another
+  backend can run; a reading alone never blocks the last one left (`BackendFallback.next(lastResort:)`),
+  and a refused run's limit isn't downgraded by a later reading. A model whose catalog context
+  window is smaller than the conversation's last reported context is skipped the same way.
 - When the process caused the failure, send `.processExit` (exit status, stderr, the CLI's
   reason) just before `.failure`, or alone when the backend recovered. It is saved as a
   `backend_exit` session event.
@@ -506,7 +511,7 @@ Checked against `main` on 2026-10-31; Copilot SDK compatibility updated for 1.0.
 | Claude Code | Stopping one foreground Task subagent (the CLI can stop only background agents); Delete Message scrubs only the tab's current session file, not earlier sessions' files or subagent transcripts; build cards get no `[n/m]` steps and transfer cards move only when the agent reads a background shell (`BashOutput`) or the command ends (stream-json sends no command output until the step ends) |
 | Codex | Delete Message scrubs only the tab's current thread's rollout file; `watch-`/`side-` background agents and wake-up turns (Codex's agents end with the turn); stopping one subagent (no API); Auto routing, queue plans, Done-when checks and memory upkeep (no tool-free one-shot mode wired); idle process release (each tab's app server stays up); shared servers that sign in through Cantrip's relay not yet run live (local `-c` servers were); Windows still runs `codex exec`; build cards not yet checked live |
 | Copilot, Codex, Antigravity, ACP | `.processExit`: a failed run's exit status and stderr aren't saved as a `backend_exit` session event (only Claude Code sends it); an empty turn is still caught by `emptyTurnFailure` when it reports 0 output tokens |
-| Failover (all backends) | Copilot's usage read doesn't mark the backend limited before a send (Claude, Codex and Antigravity reads do); no check of a backup's context window against the conversation's size; attempts record backend, model and reason but not how long each took |
+| Failover (all backends) | Context windows come only from the Copilot and Claude Code catalogs (`BackendCapacity`): Codex, Antigravity, ACP and a local model in the fallback order have none, so they're never skipped for size (a local model needs a window setting before it joins the order); attempts record backend, model and reason but not how long each took |
 | Copilot Remote | Delete Message can't reach the remote server's session; Cantrip only starts a new one |
 | ACP (generic JSON-RPC 2.0 stdio) | Live mid-turn steering (`injectMidTurn`), subagent cancel, structured provider usage/quota polling (`UsageTracker` / `CopilotUsage`), and tool-free one-shot routing / OpenAI endpoint calls depend on optional vendor extensions not standardized in core ACP v1 (each fails cleanly or falls back); Delete Message starts a fresh ACP session rather than mutating third-party agent storage; Windows local host support is macOS-only so far |
 | Agent policy | Reads that Codex runs on its own under `untrusted` (`cat`, `ls`) never reach Cantrip, so read and `any` path rules can't stop them on Codex; deletes done inside an interpreter (`python3 -c 'os.remove(…)'`) aren't matched by `deletesOutside`; a delete whose target is a variable (`rm -rf "$OUT"`) can't be checked; Claude Code and Codex in Terminal get only the deny rules they can express (plain command prefixes, whole MCP servers, `~` paths) |

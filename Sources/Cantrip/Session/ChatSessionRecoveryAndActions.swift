@@ -410,7 +410,7 @@ extension ChatSession {
 
         if let nextEntry = BackendFallback.next(after: failedKind, model: model, chain: fallbackChain,
                                                 homeRun: isCantripHomeBackground, excluding: attemptedTargetKeys,
-                                                model: chainModel) {
+                                                model: chainModel, fits: fitsConversation, lastResort: true) {
             return .switchTo(entry: nextEntry, isUsageLimit: isUsageLimit, failedLabel: attemptedLabel)
         }
 

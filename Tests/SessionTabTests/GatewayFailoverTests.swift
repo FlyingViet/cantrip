@@ -121,6 +121,104 @@ extension SessionTabTests {
                      "'Context limit reached' neither fails over nor marks a quota or outage")
         context.tab.cancel()
         print("Gateway failover: unknown errors, empty results and stalls fail over; partial progress continues; context limit stays")
+        try await testPreSendSkip()
+    }
+
+    /// Before a send: a backend a usage read reports used up, or whose context window is smaller
+    /// than the conversation, is skipped while another can run; a reading never blocks the last
+    /// backend left, and a refused run's limit isn't downgraded by a later reading.
+    @MainActor
+    static func testPreSendSkip() async throws {
+        let settings = AppSettings.shared
+        let saved = (settings.copilotModel, settings.copilotModelCatalog)
+        defer {
+            settings.copilotModel = saved.0
+            settings.copilotModelCatalog = saved.1
+            BackendLimitTracker.shared.clear()
+        }
+        let t0 = Date()
+        // The tracker: a reading's limit vs a refusal's.
+        let tracker = BackendLimitTracker()
+        tracker.markLimited(.codex, message: "Codex weekly limit reached", report: UsageLimitReport(
+            code: "usage/weekly", resetsAt: t0.addingTimeInterval(3_600)), predicted: true, now: t0)
+        precondition(tracker.routingBlock(.codex, now: t0) != nil && tracker.blockedOnlyByReading(.codex, now: t0))
+        tracker.markLimited(.claudeCode, message: "Claude AI usage limit reached", now: t0)
+        tracker.markLimited(.claudeCode, message: "Claude five-hour limit reached", report: UsageLimitReport(
+            code: "usage/five_hour", resetsAt: t0.addingTimeInterval(60)), predicted: true, now: t0)
+        precondition(!tracker.blockedOnlyByReading(.claudeCode, now: t0), "a later reading doesn't downgrade a refusal")
+        let chain = [FallbackEntry(backend: BackendKind.claudeCode.rawValue), FallbackEntry(backend: BackendKind.codex.rawValue)]
+        precondition(BackendFallback.next(after: .copilot, model: "", chain: chain, homeRun: false, tracker: tracker, now: t0) == nil,
+                     "before a send, a reading keeps a backend out while the run's own backend can still go")
+        precondition(BackendFallback.next(after: .copilot, model: "", chain: chain, homeRun: false, lastResort: true,
+                                          tracker: tracker, now: t0)?.kind == .codex,
+                     "after the run's backend failed, a backend blocked only by a reading is tried as the last one left")
+
+        // Copilot's reader: an allowance with nothing left and no overage is a reading-only limit.
+        func bucket(remaining: Double, overage: Bool?) -> CopilotQuotaBucket {
+            CopilotQuotaBucket(id: "premium_interactions", billingMode: "monthly", isUnlimited: false, remainingPercent: remaining > 0 ? 40 : 0,
+                               entitlement: 300, remaining: remaining, overage: 0, overageAllowed: overage,
+                               resetAt: "2027-01-01T00:00:00Z", observedAt: nil)
+        }
+        let spent = CopilotAccountUsage(login: nil, plan: "pro", buckets: [bucket(remaining: 0, overage: false)])
+        precondition(UsageTracker.copilotExhaustion(spent)?.resetsAt == copilotDate("2027-01-01T00:00:00Z"))
+        precondition(UsageTracker.copilotExhaustion(CopilotAccountUsage(login: nil, plan: "pro", buckets: [bucket(remaining: 120, overage: false)])) == nil)
+        precondition(UsageTracker.copilotExhaustion(CopilotAccountUsage(login: nil, plan: "pro", buckets: [bucket(remaining: 0, overage: true)])) == nil,
+                     "overage allowed: Copilot keeps working past the allowance")
+
+        func tab() -> (ChatSession, GatewayFixtureBackend, GatewayFixtureBackend, GatewayFixtureBackend) {
+            let copilot = GatewayFixtureBackend(), claude = GatewayFixtureBackend(), codex = GatewayFixtureBackend()
+            for backend in [copilot, claude, codex] {
+                backend.onSend = { _, sink in sink(.textDelta("ok")); sink(.done) }
+            }
+            return (ChatSession(copilotBackend: copilot, backendOverrides: [.claudeCode: claude, .codex: codex]), copilot, claude, codex)
+        }
+
+        // 1. Copilot's usage read says the allowance is spent: the first send starts on Claude Code.
+        BackendLimitTracker.shared.clear()
+        guard let report = UsageTracker.copilotExhaustion(spent) else { preconditionFailure("a spent allowance is a limit") }
+        BackendLimitTracker.shared.markLimited(.copilot, message: "Copilot premium requests used up", report: report, predicted: true)
+        let (read, readCopilot, readClaude, _) = tab()
+        read.submitRemote("Summarize the diff", mode: .queue)
+        try await waitForJournalTest { !read.isStreaming && readClaude.requests.count == 1 }
+        precondition(readCopilot.requests.isEmpty, "a used-up reading skips Copilot before dispatch")
+        print("Usage read skip: copilot=\(readCopilot.requests.count) claude=\(readClaude.requests.count) status=\(read.deliveryStatus ?? "nil")")
+        read.cancel()
+
+        // 2. The last backend left: every backup is out, so the reading doesn't block Copilot.
+        BackendLimitTracker.shared.markOutage(.claudeCode, reason: "HTTP 503")
+        BackendLimitTracker.shared.markOutage(.codex, reason: "HTTP 503")
+        let (last, lastCopilot, lastClaude, lastCodex) = tab()
+        last.submitRemote("Summarize the diff", mode: .queue)
+        try await waitForJournalTest { !last.isStreaming && lastCopilot.requests.count == 1 }
+        precondition(lastClaude.requests.isEmpty && lastCodex.requests.isEmpty, "a stale reading never blocks the last backend")
+        print("Last backend: copilot=\(lastCopilot.requests.count) claude=\(lastClaude.requests.count) codex=\(lastCodex.requests.count)")
+        last.cancel()
+
+        // 3. Context window: a 128K Copilot model and a 300K conversation start on Claude Code; a
+        //    50K conversation stays on Copilot.
+        BackendLimitTracker.shared.clear()
+        settings.copilotModel = "small-128k"
+        settings.copilotModelCatalog = [CopilotModelInfo(id: "small-128k", contextWindow: 128_000)]
+        for (tokens, expectCopilot) in [(300_000, false), (50_000, true)] {
+            let (big, bigCopilot, bigClaude, _) = tab()
+            var earlier = ChatMessage(role: .user, text: "Earlier work")
+            var usage = PromptUsage()
+            usage.contextTokens = tokens
+            earlier.promptUsage = usage
+            big.messages.append(earlier)
+            precondition(big.conversationTokens == tokens)
+            big.submitRemote("Keep going", mode: .queue)
+            try await waitForJournalTest { !big.isStreaming && bigCopilot.requests.count + bigClaude.requests.count == 1 }
+            precondition((bigCopilot.requests.count == 1) == expectCopilot,
+                         "\(tokens)-token conversation on a 128K model: copilot=\(bigCopilot.requests.count) claude=\(bigClaude.requests.count)")
+            print("Context \(tokens): copilot=\(bigCopilot.requests.count) claude=\(bigClaude.requests.count) status=\(big.deliveryStatus ?? "nil")")
+            big.cancel()
+        }
+        precondition(BackendCapacity.fits(need: 900_000, .claudeCode, model: "opus[1m]")
+                     && !BackendCapacity.fits(need: 1_200_000, .claudeCode, model: "opus[1m]")
+                     && BackendCapacity.fits(need: 900_000, .antigravity, model: "gemini-4-neon"),
+                     "an unknown window never blocks")
+        print("Pre-send skip: usage reads and context windows skip a backend; a reading never blocks the last one")
     }
 
     /// The classifier, fail-closed: anything unrecognised is a provider failure; the explicit

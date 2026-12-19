@@ -349,6 +349,8 @@ final class BackendLimitTracker {
 
     private let lock = NSLock()
     private var limitedUntil: [BackendKind: Date] = [:]
+    /// Limits only a usage read reported (scope "" for the whole backend), not a refused run.
+    private var predictedLimits: Set<ScopeKey> = []
     private var scopeLimitedUntil: [ScopeKey: Date] = [:]
     private var backendOutage: [BackendKind: OutageState] = [:]
     private var modelOutage: [ModelOutageKey: OutageState] = [:]
@@ -401,20 +403,28 @@ final class BackendLimitTracker {
         ["opus", "sonnet", "haiku"].first { id.lowercased().contains($0) }
     }
 
+    /// `predicted`: a usage read says the limit is used up, but no run was refused yet. Routing
+    /// skips such a backend while another is usable; it never blocks the last one left
+    /// (`blockedOnlyByReading`), since only a refusal proves a reading right. A refusal's limit
+    /// isn't downgraded by a later reading.
     func markLimited(_ kind: BackendKind, model: String? = nil, message: String, report: UsageLimitReport? = nil,
-                     now: Date = Date()) {
+                     predicted: Bool = false, now: Date = Date()) {
         var until = report?.resetsAt.flatMap { $0 > now ? $0 : nil } ?? UsageLimit.resetDate(in: message, now: now)
         if until == nil, kind == .claudeCode, report?.scope == nil, let limit = UsageTracker.shared.rateLimit,
            limit.status == "rejected", limit.resetsAt > now {
             until = limit.resetsAt
         }
-        let date = until ?? now.addingTimeInterval(Self.defaultCooldown)
-        if let scope = report?.scope {
-            lock.withLock { scopeLimitedUntil[ScopeKey(backend: kind, scope: scope)] = date }
-        } else {
-            lock.withLock { limitedUntil[kind] = date }
+        var date = until ?? now.addingTimeInterval(Self.defaultCooldown)
+        let key = ScopeKey(backend: kind, scope: report?.scope ?? "")
+        let isPredicted: Bool = lock.withLock {
+            let existing = key.scope.isEmpty ? limitedUntil[kind] : scopeLimitedUntil[key]
+            let observed = existing.map { $0 > now } == true && !predictedLimits.contains(key)
+            if predicted && observed, let existing { date = max(date, existing) }
+            if key.scope.isEmpty { limitedUntil[kind] = date } else { scopeLimitedUntil[key] = date }
+            if predicted && !observed { predictedLimits.insert(key) } else { predictedLimits.remove(key) }
+            return predicted && !observed
         }
-        Log.write("usage-limit: \(kind.rawValue)\(report?.scope.map { " (\($0) models)" } ?? "") limited until "
+        Log.write("usage-limit\(isPredicted ? " (usage read)" : ""): \(kind.rawValue)\(report?.scope.map { " (\($0) models)" } ?? "") limited until "
             + ISODate.string(from: date) + (report.map { " (\($0.code))" } ?? "")
             + (model.map { $0.isEmpty ? "" : " while on \($0)" } ?? ""))
     }
@@ -538,17 +548,34 @@ final class BackendLimitTracker {
         return nil
     }
 
+    /// True when the only thing keeping `kind` (and `model`) from routing is a usage read's limit.
+    func blockedOnlyByReading(_ kind: BackendKind, model: String? = nil, now: Date = Date()) -> Bool {
+        guard unavailableReason(kind) == nil, outageState(kind, model: model, now: now) == nil,
+              usageLimitedUntil(kind, model: model, now: now) != nil else { return false }
+        return lock.withLock {
+            var keys: [ScopeKey] = []
+            if let date = limitedUntil[kind], date > now { keys.append(ScopeKey(backend: kind, scope: "")) }
+            if let model, let scope = Self.modelScope(kind, model: model) {
+                let key = ScopeKey(backend: kind, scope: scope)
+                if let date = scopeLimitedUntil[key], date > now { keys.append(key) }
+            }
+            return !keys.isEmpty && keys.allSatisfy(predictedLimits.contains)
+        }
+    }
+
     /// Clears a backend's limits and outages, its model scopes' too, or every limit and outage.
     func clear(_ kind: BackendKind? = nil) {
         lock.withLock {
             if let kind {
                 limitedUntil[kind] = nil
                 scopeLimitedUntil = scopeLimitedUntil.filter { $0.key.backend != kind }
+                predictedLimits = predictedLimits.filter { $0.backend != kind }
                 backendOutage[kind] = nil
                 modelOutage = modelOutage.filter { $0.key.backend != kind }
             } else {
                 limitedUntil.removeAll()
                 scopeLimitedUntil.removeAll()
+                predictedLimits.removeAll()
                 backendOutage.removeAll()
                 modelOutage.removeAll()
             }
@@ -562,20 +589,34 @@ enum BackendFallback {
     /// `excluding`, and whose backend and model aren't signed out, usage-limited, or in outage
     /// cooldown — or nil to stay put. `model` resolves an entry's "" (default) model. Unattended
     /// Home runs skip Copilot Remote, whose tools Cantrip can't check per action.
+    /// `fits` says whether an entry's context window holds the conversation: a usable entry that
+    /// fits comes first, then one that doesn't. With `lastResort` (the run's own backend just
+    /// failed), an entry blocked only by a usage read is still tried when nothing else is left.
     static func next(after current: BackendKind, model currentModel: String, chain: [FallbackEntry], homeRun: Bool,
                      excluding: Set<FallbackEntry> = [],
                      model resolve: (BackendKind, String) -> String = { $1 },
+                     fits: (BackendKind, String) -> Bool = { _, _ in true }, lastResort: Bool = false,
                      tracker: BackendLimitTracker = .shared, now: Date = Date()) -> FallbackEntry? {
-        chain.first { entry in
-            guard let kind = entry.kind else { return false }
+        let candidates: [(entry: FallbackEntry, kind: BackendKind, model: String)] = chain.compactMap { entry in
+            guard let kind = entry.kind else { return nil }
             let model = resolve(kind, entry.model)
             let resolvedKey = FallbackEntry(backend: kind.rawValue, model: model)
-            return !(kind == current && model == currentModel)
-                && !excluding.contains(resolvedKey)
-                && !excluding.contains(FallbackEntry(backend: kind.rawValue, model: entry.model))
-                && tracker.routingBlock(kind, model: model, now: now) == nil
-                && !(homeRun && kind == .copilotRemote)
+            guard !(kind == current && model == currentModel),
+                  !excluding.contains(resolvedKey),
+                  !excluding.contains(FallbackEntry(backend: kind.rawValue, model: entry.model)),
+                  !(homeRun && kind == .copilotRemote) else { return nil }
+            return (entry, kind, model)
         }
+        let usable = candidates.filter { tracker.routingBlock($0.kind, model: $0.model, now: now) == nil }
+        if let fitting = usable.first(where: { fits($0.kind, $0.model) }) { return fitting.entry }
+        if let any = usable.first { return any.entry }
+        guard lastResort else { return nil }
+        let read = candidates.filter { tracker.blockedOnlyByReading($0.kind, model: $0.model, now: now) }
+        if let pick = read.first(where: { fits($0.kind, $0.model) }) ?? read.first {
+            Log.write("routing: only a usage read blocks \(pick.kind.rawValue); trying it as the last backend left")
+            return pick.entry
+        }
+        return nil
     }
 
     /// The backup backend for `primary` when backups are named by backend only.
@@ -591,5 +632,33 @@ enum BackendFallback {
         formatter.dateStyle = Calendar.current.isDate(date, inSameDayAs: now) ? .none : .short
         formatter.timeStyle = .short
         return formatter.string(from: date)
+    }
+}
+
+/// What a backend can take, from what Cantrip already knows: model catalogs' context windows.
+enum BackendCapacity {
+    /// The model's context window in tokens, when its catalog says; nil when unknown.
+    static func contextWindow(_ kind: BackendKind, model: String, settings: AppSettings = .shared) -> Int? {
+        let id = model.trimmingCharacters(in: .whitespaces)
+        guard !id.isEmpty else { return nil }
+        switch kind {
+        case .copilot, .copilotRemote:
+            return settings.copilotModelCatalog.first { $0.id == id }?.contextWindow
+        case .claudeCode:
+            return settings.claudeModelCatalog.first { $0.id == id }?.contextWindow
+                ?? (id.hasSuffix("[1m]") ? 1_000_000 : nil)
+        default:
+            return nil
+        }
+    }
+
+    /// Whether a conversation of `need` tokens fits; an unknown need or window always fits.
+    static func fits(need: Int?, _ kind: BackendKind, model: String, settings: AppSettings = .shared) -> Bool {
+        guard let need, need > 0, let window = contextWindow(kind, model: model, settings: settings), window > 0 else { return true }
+        return need <= window
+    }
+
+    static func tokenLabel(_ tokens: Int) -> String {
+        tokens >= 1_000_000 ? String(format: "%gM", Double(tokens) / 1_000_000) : "\(max(1, tokens / 1_000))K"
     }
 }

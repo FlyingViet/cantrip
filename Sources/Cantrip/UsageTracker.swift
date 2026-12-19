@@ -56,6 +56,12 @@ final class UsageTracker: ObservableObject {
                     self.copilotUsage.account = account
                     self.copilotUsage.checkedAt = ISODate.string(from: self.quotaClock())
                     self.copilotUsage.error = nil
+                    // A used-up allowance with no overage sends new messages to the fallback first.
+                    if let report = Self.copilotExhaustion(account) {
+                        BackendLimitTracker.shared.markLimited(
+                            .copilot, message: "Copilot \(account.primary?.title.lowercased() ?? "allowance") used up",
+                            report: report, predicted: true, now: self.quotaClock())
+                    }
                 case .failure(let error):
                     self.copilotUsage.error = ((error as? CopilotQuotaError) ?? .response).localizedDescription
                 }
@@ -108,7 +114,7 @@ final class UsageTracker: ObservableObject {
                 BackendLimitTracker.shared.markLimited(
                     .codex, message: "Codex \(full.title.lowercased()) reached",
                     report: UsageLimitReport(code: "usage/\(full.id)", resetsAt: copilotDate(full.resetsAt)),
-                    now: quotaClock()
+                    predicted: true, now: quotaClock()
                 )
             }
         case .failure(let error):
@@ -127,7 +133,8 @@ final class UsageTracker: ObservableObject {
             for group in account.groups {
                 guard let report = Self.antigravityReport(group) else { continue }
                 BackendLimitTracker.shared.markLimited(
-                    .antigravity, message: "Antigravity \(group.name) limit reached", report: report, now: quotaClock())
+                    .antigravity, message: "Antigravity \(group.name) limit reached", report: report, predicted: true,
+                    now: quotaClock())
             }
         case .failure(let error):
             state.error = ((error as? AntigravityUsageError) ?? .response).localizedDescription
@@ -149,13 +156,21 @@ final class UsageTracker: ObservableObject {
                 BackendLimitTracker.shared.markLimited(
                     .claudeCode, message: "Claude \(last.title.lowercased()) reached",
                     report: UsageLimitReport(code: "usage/\(last.id)", resetsAt: copilotDate(last.resetsAt), scope: scope),
-                    now: quotaClock()
+                    predicted: true, now: quotaClock()
                 )
             }
         case .failure(let error):
             state.error = ((error as? ClaudeUsageError) ?? .response).localizedDescription
         }
         copilotUsage.claude = state
+    }
+
+    /// Copilot's main allowance used up with no overage allowed, as a limit; nil while any is left.
+    static func copilotExhaustion(_ account: CopilotAccountUsage) -> UsageLimitReport? {
+        guard let bucket = account.primary, !bucket.isUnlimited, bucket.overageAllowed != true,
+              (bucket.remaining.map { $0 <= 0 } ?? false) || (bucket.remainingPercent.map { $0 <= 0 } ?? false)
+        else { return nil }
+        return UsageLimitReport(code: "usage/\(bucket.id)", resetsAt: copilotDate(bucket.resetAt))
     }
 
     /// An Antigravity group at its limit, as a limit on that group's models (latest reset wins).

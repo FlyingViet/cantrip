@@ -1620,13 +1620,15 @@ final class ChatSession: ObservableObject {
         var limitNotice: String?
         let resolvedOwnModel = target.map { chainModel($0.kind ?? backendKind, $0.model) } ?? ownModel(for: backendKind)
         if allowsCloudFailover,
-           let block = BackendLimitTracker.shared.routingBlock(backendKind, model: resolvedOwnModel),
+           let skip = preSendSkip(backendKind, model: resolvedOwnModel),
            let fallback = BackendFallback.next(after: backendKind, model: resolvedOwnModel, chain: fallbackChain,
                                                homeRun: isCantripHomeBackground, excluding: attemptedTargetKeys,
-                                               model: chainModel),
+                                               model: chainModel, fits: fitsConversation),
+           skip.block != nil || fitsConversation(fallback.kind ?? backendKind, chainModel(fallback.kind ?? backendKind, fallback.model)),
            let fallbackKind = fallback.kind {
-            limitNotice = routingBlockNotice(block, backend: backendKind, model: resolvedOwnModel,
-                                             nextLabel: backupRun(fallback).label)
+            let nextLabel = backupRun(fallback).label
+            limitNotice = skip.block.map { routingBlockNotice($0, backend: backendKind, model: resolvedOwnModel, nextLabel: nextLabel) }
+                ?? contextSkipNotice(backendKind, model: resolvedOwnModel, nextLabel: nextLabel)
             // A tier picks the backup's model itself; otherwise Antigravity sizes it from the model it stands in for.
             if fallbackKind == .antigravity, requestedBackend != .antigravity, backupRun(fallback).tier == nil {
                 antigravity.fallbackSourceModel = sourceModelName(for: requestedBackend)
@@ -2069,9 +2071,10 @@ final class ChatSession: ObservableObject {
 
         if forcedLocalBackend == nil, allowsCloudFailover {
             let ownModel = ownModel(for: backendKind)
-            if BackendLimitTracker.shared.routingBlock(backendKind, model: ownModel) != nil,
+            if let skip = preSendSkip(backendKind, model: ownModel),
                let fallback = BackendFallback.next(after: backendKind, model: ownModel, chain: fallbackChain,
-                                                   homeRun: false, model: chainModel),
+                                                   homeRun: false, model: chainModel, fits: fitsConversation),
+               skip.block != nil || fitsConversation(fallback.kind ?? backendKind, chainModel(fallback.kind ?? backendKind, fallback.model)),
                let fallbackKind = fallback.kind {
                 if fallbackKind == .antigravity, backendKind != .antigravity, backupRun(fallback).tier == nil {
                     antigravity.fallbackSourceModel = sourceModelName(for: backendKind)
