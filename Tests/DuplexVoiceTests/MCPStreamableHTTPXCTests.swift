@@ -3,8 +3,8 @@ import XCTest
 
 /// `HTTPUpstream` against a local fake MCP Streamable HTTP server (Python, 127.0.0.1): replies
 /// stream event by event, the idle rule replaces the 300 s cap, the GET stream carries server
-/// messages (405 = none), a dropped stream resumes with Last-Event-ID, and an expired session
-/// (404) renews once.
+/// messages (405 = none), a dropped stream resumes with Last-Event-ID, an expired session (404)
+/// renews once, and a 403 insufficient_scope asks for a sign-in with the needed scope.
 final class MCPStreamableHTTPXCTests: XCTestCase {
     private static let fakeServer = #"""
 import json, socket, sys, threading, time
@@ -404,5 +404,55 @@ server.serve_forever()
         XCTAssertEqual(inbox.all.filter { $0.object["result"] != nil && ($0.object["result"] as? [String: Any])?["protocolVersion"] != nil }.count, 1,
                        "the renewal's own initialize answer stays in the relay")
         XCTAssertNil(inbox.first { $0["error"] != nil })
+    }
+
+    // MARK: - (e) step-up authorization
+
+    func testInsufficientScopeAsksForAScopedSignIn() async throws {
+        try control("get405")
+        let token = "tok-\(UUID().uuidString)"
+        let signIns = MCPSignIns(secrets: .memory())
+        let endpoints = MCPOAuth.Endpoints(resource: "\(base)/mcp", issuer: "https://auth.example", authorizationEndpoint: "https://auth.example/authorize",
+                                           tokenEndpoint: "https://auth.example/token", registrationEndpoint: nil, scopes: ["files:read"])
+        try await signIns.store(MCPOAuth.Credential(endpoints: endpoints, clientID: "client", clientSecret: nil, redirectURI: "http://127.0.0.1:1/cb",
+                                                    accessToken: token, refreshToken: nil, expiresAt: nil, signedInAt: Date()), for: "fake")
+        final class Problems: @unchecked Sendable { var items: [(String, String)] = []; let lock = NSLock() }
+        let problems = Problems()
+        let inbox = Inbox()
+        let upstream = try makeUpstream(inbox, oauth: true, signIns: signIns) { name, message in
+            problems.lock.withLock { problems.items.append((name, message)) }
+        }
+        defer { upstream.stop() }
+        handshake(upstream, inbox)
+        upstream.send(rpc(["jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": ["name": "admin"]]), id: 9)
+        let reply = inbox.reply(9)
+        let message = (reply?["error"] as? [String: Any])?["message"] as? String ?? ""
+        print("STEP-UP error=\(message) signInProblem=\(problems.lock.withLock { problems.items })")
+        XCTAssertTrue(message.contains("needs more access (admin:write files:read)"), message)
+        XCTAssertEqual(problems.lock.withLock { problems.items.first?.0 }, "fake", "a re-sign-in is requested")
+        let saved = try await signIns.credential("fake")
+        XCTAssertEqual(saved?.requiredScopes, ["admin:write", "files:read"])
+        let scopes = await signIns.scopesForSignIn("fake", discovered: ["files:read"])
+        XCTAssertEqual(scopes, ["files:read", "admin:write"])
+        var next = endpoints
+        next.scopes = scopes
+        let authorize = MCPOAuth.authorizeURL(next, clientID: "client", redirectURI: "http://127.0.0.1:1/cb", state: "s", verifier: "v")
+        let scopeParam = URLComponents(url: authorize!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "scope" }?.value
+        print("STEP-UP next sign-in scope=\(scopeParam ?? "nil")")
+        XCTAssertEqual(scopeParam, "files:read admin:write")
+        // The token went to the server but never into anything the backend or the sign-in prompt sees.
+        XCTAssertTrue(serverLog().contains { $0["auth"] as? Bool == true })
+        XCTAssertFalse(inbox.all.contains { String(decoding: $0.raw, as: UTF8.self).contains(token) })
+        XCTAssertFalse(problems.lock.withLock { problems.items }.contains { $0.1.contains(token) })
+        // A connector asks only for what the server demanded.
+        let connectorScopes = await signIns.scopesForSignIn("fake", discovered: ["files:read", "everything"], connector: true)
+        XCTAssertEqual(connectorScopes, ["admin:write", "files:read"])
+    }
+
+    func testInsufficientScopeChallengeParsing() {
+        XCTAssertEqual(MCPOAuth.insufficientScope(fromChallenge: #"Bearer error="insufficient_scope", scope="a b", resource_metadata="https://x/y""#), ["a", "b"])
+        XCTAssertEqual(MCPOAuth.insufficientScope(fromChallenge: #"Bearer error="insufficient_scope""#), [])
+        XCTAssertNil(MCPOAuth.insufficientScope(fromChallenge: #"Bearer error="invalid_token", scope="a""#))
+        XCTAssertNil(MCPOAuth.insufficientScope(fromChallenge: nil))
     }
 }

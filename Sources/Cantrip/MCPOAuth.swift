@@ -99,6 +99,9 @@ enum MCPOAuth {
         var refreshToken: String?
         var expiresAt: Date?
         var signedInAt: Date
+        /// Scopes a server asked for in a 403 `insufficient_scope` challenge (step-up). The next
+        /// sign-in requests them; a new sign-in replaces this credential, which clears them.
+        var requiredScopes: [String]? = nil
 
         func isFresh(at now: Date, margin: TimeInterval = 120) -> Bool {
             expiresAt.map { $0.timeIntervalSince(now) > margin } ?? true
@@ -145,6 +148,17 @@ enum MCPOAuth {
         }
         let value = header[range].dropFirst("resource_metadata=\"".count).dropLast()
         return URL(string: String(value))
+    }
+
+    /// The scopes a 403's `WWW-Authenticate: Bearer error="insufficient_scope", scope="…"` asks for
+    /// (MCP step-up authorization); nil when the challenge isn't `insufficient_scope`.
+    static func insufficientScope(fromChallenge header: String?) -> [String]? {
+        guard let header,
+              header.range(of: #"error\s*=\s*"?insufficient_scope"?"#, options: .regularExpression) != nil else { return nil }
+        guard let range = header.range(of: #"(?<![a-z_])scope\s*=\s*"([^"]*)""#, options: .regularExpression) else { return [] }
+        let field = header[range]
+        guard let open = field.firstIndex(of: "\"") else { return [] }
+        return field[field.index(after: open)...].dropLast().split(separator: " ").map(String.init)
     }
 
     /// RFC 8414 / OIDC well-known addresses for an issuer, path-aware first.
@@ -610,6 +624,30 @@ actor MCPSignIns {
         guard !task.isCancelled, try credential(server) == stored else { throw CancellationError() }
         try store(fresh, for: server)
         return fresh
+    }
+
+    /// Step-up: remembers the scopes a server demanded (403 `insufficient_scope`) with the sign-in,
+    /// so the next Connect asks for them. Nothing changes when the server isn't signed in.
+    func requireScopes(_ server: String, _ scopes: [String]) throws {
+        guard !scopes.isEmpty, var stored = try credential(server) else { return }
+        let merged = Self.union(stored.requiredScopes ?? [], scopes)
+        guard merged != stored.requiredScopes else { return }
+        stored.requiredScopes = merged
+        try store(stored, for: server)
+    }
+
+    /// The scopes a new sign-in requests: those discovered, those the last sign-in had, and those a
+    /// server demanded since (step-up). A connector asks only for what the server demanded, so the
+    /// service's consent page keeps its own default access otherwise.
+    func scopesForSignIn(_ server: String, discovered: [String], connector: Bool = false) -> [String] {
+        let stored = try? credential(server)
+        let required = stored?.requiredScopes ?? []
+        return connector ? required : Self.union(Self.union(discovered, stored?.endpoints.scopes ?? []), required)
+    }
+
+    private static func union(_ first: [String], _ second: [String]) -> [String] {
+        var seen = Set<String>()
+        return (first + second).filter { !$0.isEmpty && seen.insert($0).inserted }
     }
 
     /// Exchanges an authorization code (from the loopback redirect) and saves the sign-in.

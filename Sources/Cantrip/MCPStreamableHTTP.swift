@@ -182,7 +182,7 @@ final class MCPIdleWatchdog: @unchecked Sendable {
 /// A remote server over Streamable HTTP, with its sign-in or credential headers added. Replies
 /// stream event by event; a server-initiated stream (GET) carries notifications and server
 /// requests; a dropped stream resumes with `Last-Event-ID`; an expired session (404) starts a new
-/// one and retries once.
+/// one and retries once; a 403 `insufficient_scope` asks for a sign-in with the needed scope.
 final class HTTPUpstream: Upstream, @unchecked Sendable {
     struct Timing: Equatable {
         /// Longest silence on a reply before it's given up (any byte restarts it).
@@ -357,11 +357,23 @@ final class HTTPUpstream: Upstream, @unchecked Sendable {
             return
         case 200..<300:
             break
-        case 401, 403:
+        case 403 where server.oauth:
+            reply.cancel()
+            if let scopes = MCPOAuth.insufficientScope(fromChallenge: reply.response.value(forHTTPHeaderField: "WWW-Authenticate")) {
+                try? await environment.signIns.requireScopes(server.name, scopes)
+                let named = scopes.isEmpty ? "" : " (\(scopes.joined(separator: " ")))"
+                throw MCPOAuth.Failure(kind: .needsSignIn,
+                                       message: "\(server.name) needs more access\(named). Connect it again in Cantrip to allow it.")
+            }
+            throw MCPOAuth.Failure(kind: .needsSignIn, message: "\(server.name) refused the sign-in. Connect it again in Cantrip.")
+        case 401:
             reply.cancel()
             throw MCPOAuth.Failure(kind: server.oauth ? .needsSignIn : .exchange,
                                    message: server.oauth ? "\(server.name) refused the sign-in. Connect it again in Cantrip."
-                                                         : "\(server.name) refused the credentials (HTTP \(status)).")
+                                                         : "\(server.name) refused the credentials (HTTP 401).")
+        case 403:
+            reply.cancel()
+            throw MCPOAuth.Failure(kind: .exchange, message: "\(server.name) refused the credentials (HTTP 403).")
         default:
             reply.cancel()
             throw MCPOAuth.Failure(kind: .exchange, message: "HTTP \(status)")

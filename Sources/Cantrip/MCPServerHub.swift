@@ -484,6 +484,8 @@ final class MCPServerHub: ObservableObject {
         let isConnector = server(name)?.connector != nil
         var endpoints = try await MCPOAuth.discover(server: address, transport: isConnector ? MCPOAuth.connectorTransport : MCPOAuth.defaultTransport)
         if isConnector { try endpoints.prepareConnectorConsent() }
+        // Step-up: a server that refused a call for missing scope gets those scopes requested too.
+        endpoints.scopes = await signIns.scopesForSignIn(name, discovered: endpoints.scopes, connector: isConnector)
         // Listen where the saved registration redirects, so it can be reused.
         let reusePort = (try? await signIns.registeredClient(name))?.port
         let callback: MCPOAuth.Callback
