@@ -88,6 +88,17 @@ final class CantripActivityFollowScrollTests: XCTestCase {
         XCTAssertFalse(follow.isFollowing)
     }
 
+    func testNonDragScrollWithLazyRowMeasurementStopsFollowingAndRepinsAtBottom() {
+        var follow = CantripScrollFollowState()
+        _ = follow.geometryChanged(contentHeight: 1_723, distanceFromBottom: 0, offsetY: 1_215)
+        // VoiceOver / keyboard / setContentOffset jumps to the top while LazyVStack re-measures upper rows.
+        XCTAssertFalse(follow.geometryChanged(contentHeight: 1_711, distanceFromBottom: 1_203, offsetY: 0))
+        XCTAssertFalse(follow.isFollowing)
+        // Scrolling back down to the bottom without a drag re-pins even if bottom rows re-measure.
+        XCTAssertFalse(follow.geometryChanged(contentHeight: 2_203, distanceFromBottom: 0, offsetY: 1_695))
+        XCTAssertTrue(follow.isFollowing)
+    }
+
     func testJumpToLatestRepins() {
         var follow = CantripScrollFollowState()
         _ = follow.geometryChanged(contentHeight: 3_000, distanceFromBottom: 0)

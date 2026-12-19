@@ -31,6 +31,11 @@ extension SessionTabTests {
         precondition(!follow.geometryChanged(contentHeight: 3_400, distanceFromBottom: 400), "opening details never jumps")
         follow.reset()
         precondition(follow.isFollowing)
+        _ = follow.geometryChanged(contentHeight: 1_723, distanceFromBottom: 0, offsetY: 1_215)
+        precondition(!follow.geometryChanged(contentHeight: 1_711, distanceFromBottom: 1_203, offsetY: 0) && !follow.isFollowing,
+                     "non-drag upward scroll stops following even when lazy rows re-measure")
+        precondition(!follow.geometryChanged(contentHeight: 2_203, distanceFromBottom: 0, offsetY: 1_695) && follow.isFollowing,
+                     "non-drag scroll back to bottom re-pins")
         print("Launcher Reasoning & Steps follow-scroll tests passed")
     }
 }
