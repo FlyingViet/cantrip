@@ -104,8 +104,11 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Effort").font(.caption).foregroundStyle(.secondary)
                     Picker("", selection: $settings.claudeEffort) {
-                        ForEach(AppSettings.claudeEffortLevels, id: \.value) { level in
-                            Text(level.label).tag(level.value)
+                        Text(settings.claudeSelectedEfforts == [] ? "Default (effort not supported)" : "Default").tag("")
+                        ForEach(settings.claudeEffortChoices, id: \.value) { level in
+                            Text(level.label + (level.supported ? "" : " (not supported)"))
+                                .foregroundStyle(level.supported ? .primary : .secondary)
+                                .tag(level.value)
                         }
                     }
                     .labelsHidden()
@@ -478,22 +481,35 @@ struct SettingsView: View {
     var claudeModelPicker: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("Model").font(.caption).foregroundStyle(.secondary)
-            Picker("", selection: $settings.claudeModel) {
-                Text("Default (account setting)").tag("")
-                ForEach(claudeModelOptions, id: \.self) { model in
-                    Text(model == "sonnet[1m]" ? "sonnet[1m] · 1M context" : model)
-                        .tag(model)
+            HStack(spacing: 6) {
+                Picker("", selection: $settings.claudeModel) {
+                    Text("Default (account setting)").tag("")
+                    ForEach(settings.claudeModelOptions, id: \.self) { model in
+                        Text(AppSettings.claudeModelLabel(model)).tag(model)
+                    }
                 }
+                .labelsHidden()
+                Button(action: { settings.refreshClaudeModels() }) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .disabled(settings.claudeRefreshInFlight)
+                .accessibilityLabel("Refresh Claude Code models")
+                .help("Refresh models and supported efforts from the signed-in Claude Code CLI. No chat or model request is made.")
             }
-            .labelsHidden()
+            if settings.claudeRefreshInFlight {
+                Text("Refreshing Claude Code models…").font(.caption).foregroundStyle(.secondary)
+            } else if let error = settings.claudeModelRefreshError {
+                Text("\(error) Previously cached models are unchanged.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if let date = settings.claudeCatalogUpdatedAt {
+                Text("Catalog refreshed \(date.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
-    }
-
-    var claudeModelOptions: [String] {
-        var options = AppSettings.claudeModelAliases
-        let current = settings.claudeModel.trimmingCharacters(in: .whitespaces)
-        if !current.isEmpty && !options.contains(current) { options.append(current) }
-        return options
+        .onAppear { settings.refreshClaudeModelsIfNeeded() }
     }
 
     /// Codex's model and effort pickers, from the app server's `model/list`.

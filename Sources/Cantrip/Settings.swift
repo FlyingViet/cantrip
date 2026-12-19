@@ -333,7 +333,8 @@ final class AppSettings: ObservableObject {
         ("low", "Low — fast & cheap"),
         ("medium", "Medium"),
         ("high", "High — deeper reasoning"),
-        ("max", "Max — thinks hardest (supported models)"),
+        ("xhigh", "Extra high"),
+        ("max", "Max — thinks hardest"),
     ]
     /// Claude Code --permission-mode. In headless runs nobody can approve
     /// prompts, so tools are denied unless this loosens the policy.

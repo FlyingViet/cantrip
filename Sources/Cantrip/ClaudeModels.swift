@@ -233,4 +233,31 @@ extension AppSettings {
             refreshClaudeModels()
         }
     }
+
+    /// Mac-wide Claude model choices: the known aliases, then the CLI's refreshed list, then the
+    /// current pick. `default` is left out because "Default (account setting)" already covers it.
+    var claudeModelOptions: [String] {
+        var seen: Set<String> = ["", "default"]
+        let current = claudeModel.trimmingCharacters(in: .whitespaces)
+        return (Self.claudeModelAliases + claudeModelCatalog.map(\.id) + [current]).filter { seen.insert($0).inserted }
+    }
+
+    /// Efforts the Mac's Claude model accepts, from the refreshed catalog (all levels before a refresh).
+    var claudeSelectedEfforts: [String]? {
+        tabModelCatalog(for: .claudeCode).info(claudeModel.trimmingCharacters(in: .whitespaces))?.reasoningEfforts
+    }
+
+    /// (value, label, supported) for the Mac's Claude effort picker; the current pick stays listed.
+    var claudeEffortChoices: [(value: String, label: String, supported: Bool)] {
+        let supported = claudeSelectedEfforts
+        let all = Self.claudeEffortLevels.map(\.value).filter { !$0.isEmpty }
+        return CopilotModelInfo.choices(supported: supported, fallback: all, selected: claudeEffort).map { value in
+            let label = Self.claudeEffortLevels.first { $0.value == value }?.label ?? value.capitalized
+            return (value, label, supported?.contains(value) ?? true)
+        }
+    }
+
+    static func claudeModelLabel(_ id: String) -> String {
+        id.hasSuffix("[1m]") ? "\(id) · 1M context" : id
+    }
 }

@@ -131,6 +131,9 @@ grep -rn "default:" Sources/Cantrip/ClaudeModels.swift Sources/Cantrip/SessionMo
 1. **Kind and settings.** Add a case to `BackendKind` in `Settings.swift`. Add settings for the
    path, model, effort and permission mode, plus the model catalog with its refresh error and
    in-flight state. Find the executable through `ToolLocator` (see section 4, "Launching").
+   Give the catalog a Refresh Models action in both `Launcher/LauncherSettingsView.swift` and
+   `SettingsManifest.swift` (`refresh<Name>Models`), and drive the model and effort pickers
+   from the catalog rather than a hard-coded list.
 2. **Backend class** in `Sources/Cantrip/Backends/<Name>Backend.swift` that conforms to
    `Backend`, and to `CantripHomeGuardedBackend` if it can check tools. Take `persistKey`,
    `readOnly`, `modelOverride` and `effortOverride` in its initializer, like `AntigravityBackend`.

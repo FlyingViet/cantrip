@@ -55,6 +55,7 @@ extension SessionTabTests {
         precondition(remoteFields["cantripHomeParallelRuns"]?["max"] as? Int == CantripHomeBackgroundRunner.maximumParallelLimit
                      && (remoteFields["cantripHomeParallelRuns"]?["visibleWhen"] as? [String: Any])?["key"] as? String == "cantripHomeEnabled")
         precondition((remoteFields["claudeEffort"]?["choices"] as? [[String: Any]])?.contains { $0["value"] as? String == "high" } == true)
+        try testClaudeModelRefreshField(fields: fields)
         precondition(remoteView["revision"] as? String == SettingsManifest.revision() && remoteView["version"] as? Int == 1)
         let data = try JSONSerialization.data(withJSONObject: localView)
         precondition(JSONSerialization.isValidJSONObject(remoteView) && data.count < 200_000)
@@ -196,6 +197,50 @@ extension SessionTabTests {
         precondition(notInConfig.isEmpty, "Every manifest setting is a `cantrip config` name: \(notInConfig.sorted())")
         try testSettingsManifestWeb()
         try testBackgroundEngineSetting(fields: fields, pageIDs: pageIDs)
+    }
+
+    /// Claude Code gets the same Refresh Models action as Copilot, and its pickers follow the refreshed catalog.
+    @MainActor
+    private static func testClaudeModelRefreshField(fields: ([String: Any]) -> [String: [String: Any]]) throws {
+        let settings = AppSettings.shared
+        let saved = (settings.claudeModelCatalog, settings.claudeModel, settings.claudeEffort)
+        defer { (settings.claudeModelCatalog, settings.claudeModel, settings.claudeEffort) = saved }
+        settings.claudeModelCatalog = [
+            CopilotModelInfo(id: "default", reasoningEfforts: ["low", "medium", "high", "xhigh", "max"], contextTiers: []),
+            CopilotModelInfo(id: "claude-opus-5", reasoningEfforts: ["low", "high", "xhigh"], contextTiers: []),
+            CopilotModelInfo(id: "claude-haiku-4-5-20251001", reasoningEfforts: [], contextTiers: []),
+        ]
+        func claude(_ local: Bool) -> [String: [String: Any]] { fields(SettingsManifest.manifest(local: local)) }
+        func values(_ field: [String: Any]?) -> [String] {
+            (field?["choices"] as? [[String: Any]] ?? []).compactMap { $0["value"] as? String }
+        }
+
+        (settings.claudeModel, settings.claudeEffort) = ("", "")
+        for local in [false, true] {
+            let refresh = claude(local)["refreshClaudeModels"]
+            precondition(refresh?["type"] as? String == "action" && refresh?["label"] as? String == "Refresh Models",
+                         "Every client can refresh Claude's models: \(String(describing: refresh))")
+        }
+        let models = values(claude(false)["claudeModel"])
+        precondition(models.first == "" && !models.contains("default") && models.contains("claude-opus-5")
+                     && models.contains("claude-haiku-4-5-20251001") && models.contains("opus"),
+                     "Model choices are the aliases plus the refreshed list: \(models)")
+        precondition(values(claude(false)["claudeEffort"]) == ["", "low", "medium", "high", "xhigh", "max"],
+                     "The CLI default's efforts, xhigh included: \(values(claude(false)["claudeEffort"]))")
+
+        (settings.claudeModel, settings.claudeEffort) = ("claude-opus-5", "max")
+        let opus = claude(false)["claudeEffort"]?["choices"] as? [[String: Any]] ?? []
+        precondition(opus.compactMap { $0["value"] as? String } == ["", "low", "high", "xhigh", "max"]
+                     && opus.last?["disabled"] as? Bool == true && opus[1]["disabled"] as? Bool != true,
+                     "Only the model's efforts are offered; a stale pick stays listed but disabled: \(opus)")
+
+        (settings.claudeModel, settings.claudeEffort) = ("claude-haiku-4-5-20251001", "")
+        let haiku = claude(false)["claudeEffort"]?["choices"] as? [[String: Any]] ?? []
+        precondition(haiku.count == 1 && haiku[0]["label"] as? String == "Default (effort not supported)", "\(haiku)")
+
+        (settings.claudeModel, settings.claudeEffort) = ("my-custom-model", "")
+        precondition(values(claude(false)["claudeModel"]).last == "my-custom-model"
+                     && values(claude(false)["claudeEffort"]).count == 6, "Unknown models keep every effort")
     }
 
     /// "Keep agents running when Cantrip quits" is the Mac's own (About › Startup); the engine's

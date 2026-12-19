@@ -390,10 +390,14 @@ enum SettingsManifest {
                             help: "Run what the agent policy doesn't block or ask about, without asking, on every backend. Every tool call is still checked against the policy.")
         var claudeModel = field("claudeModel", .choice, "Model")
         claudeModel.choices = [.init(value: .string(""), label: "Default (account setting)")]
-            + Self.unique(AppSettings.claudeModelAliases + s.claudeModelCatalog.map(\.id), current: s.claudeModel)
-                .map { .init(value: .string($0), label: $0 == "sonnet[1m]" ? "sonnet[1m] · 1M context" : $0) }
+            + s.claudeModelOptions.map { .init(value: .string($0), label: AppSettings.claudeModelLabel($0)) }
         var claudeEffort = field("claudeEffort", .choice, "Effort")
-        claudeEffort.choices = Self.labeled(AppSettings.claudeEffortLevels, current: s.claudeEffort)
+        claudeEffort.choices = [.init(value: .string(""), label: s.claudeSelectedEfforts == [] ? "Default (effort not supported)" : "Default")]
+            + s.claudeEffortChoices.map {
+                .init(value: .string($0.value), label: $0.label + ($0.supported ? "" : " (not supported)"), disabled: !$0.supported)
+            }
+        let refreshClaude = SettingsField(key: "refreshClaudeModels", kind: .action, label: "Refresh Models",
+                                          help: Self.refreshNote(s.claudeRefreshInFlight, s.claudeModelRefreshError, s.claudeCatalogUpdatedAt))
         var claudePermissions = field("claudePermissionMode", .choice, "Permissions")
         claudePermissions.choices = Self.labeled(AppSettings.claudePermissionModes, current: s.claudePermissionMode)
 
@@ -729,7 +733,7 @@ enum SettingsManifest {
                                 fields: [field("smartTierRoutingEnabled", .toggle, "Enable smart tier routing",
                                                help: "Off by default. Local execution telemetry can block a Fast downgrade.")]),
                 SettingsSection(id: "claude", title: "Claude Code", link: true,
-                                summary: Self.summary([s.claudeModel, s.claudeEffort]), fields: [claudeModel, claudeEffort, claudePermissions]),
+                                summary: Self.summary([s.claudeModel, s.claudeEffort]), fields: [claudeModel, claudeEffort, claudePermissions, refreshClaude]),
                 SettingsSection(id: "copilot", title: "Copilot", link: true,
                                 summary: Self.summary([s.copilotModel, s.copilotEffort]),
                                 fields: [copilotModel, copilotEffort, copilotContext, copilotTools, subagents, mcpApps, refreshCopilot]),
@@ -1350,6 +1354,9 @@ enum SettingsManifest {
         case "refreshCopilotModels":
             s.refreshCopilotModels()
             return ["message": "Refreshing Copilot's models."]
+        case "refreshClaudeModels":
+            s.refreshClaudeModels()
+            return ["message": "Refreshing Claude Code's models."]
         case "refreshCodexModels":
             s.refreshCodexModels()
             return ["message": "Refreshing Codex's models."]
