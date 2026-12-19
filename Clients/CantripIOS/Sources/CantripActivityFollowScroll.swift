@@ -170,12 +170,18 @@ struct CantripStepDetailsToggle<Header: View>: View {
     }
 }
 
-enum DBGFollow { nonisolated(unsafe) static var n = 0 }
-
 private struct CantripFollowReading: Equatable {
     var contentHeight: CGFloat
     var distanceFromBottom: CGFloat
     var offsetY: CGFloat
+
+    /// The content offset that shows the bottom edge right now.
+    var bottomOffsetY: CGFloat { offsetY + distanceFromBottom }
+}
+
+/// The latest bottom offset, held by reference so recording it on every scroll doesn't re-render.
+private final class CantripFollowBottomOffset {
+    var y: CGFloat?
 }
 
 /// Vertical scroll view that opens on its newest (bottom) content, follows new steps while
@@ -190,7 +196,11 @@ struct CantripFollowingScrollView<Content: View>: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var follow = CantripScrollFollowState()
-    @State private var position = ScrollPosition(edge: .bottom)
+    // Never a standing `edge: .bottom` target: with a LazyVStack whose estimated height keeps
+    // changing, SwiftUI re-resolves that edge on every layout pass and can spin the main thread
+    // forever. Following scrolls to a concrete offset (the current bottom) instead.
+    @State private var position = ScrollPosition()
+    @State private var bottomOffset = CantripFollowBottomOffset()
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
@@ -208,14 +218,11 @@ struct CantripFollowingScrollView<Content: View>: View {
                 offsetY: geometry.contentOffset.y
             )
         } action: { _, reading in
-            DBGFollow.n += 1
-            if DBGFollow.n < 600 { NSLog("DBGFOLLOW %d h=%.1f d=%.1f y=%.1f following=%d user=%d edge=%@ byUser=%d", DBGFollow.n, reading.contentHeight, reading.distanceFromBottom, reading.offsetY, follow.isFollowing ? 1 : 0, follow.userIsScrolling ? 1 : 0, String(describing: position.edge), position.isPositionedByUser ? 1 : 0) }
+            bottomOffset.y = reading.bottomOffsetY
+            // An offset target stays put when steps arrive, so a reader who moved off the bottom
+            // (drag, VoiceOver, keyboard) keeps their place without any extra pinning.
             if follow.geometryChanged(contentHeight: reading.contentHeight, distanceFromBottom: reading.distanceFromBottom) {
                 scrollToBottom()
-            } else if !follow.isFollowing, !follow.userIsScrolling, !position.isPositionedByUser, position.edge != nil {
-                // Moved off the bottom without a drag (VoiceOver, keyboard, code): hold this spot so
-                // SwiftUI doesn't re-anchor to the bottom edge when new steps arrive.
-                position.scrollTo(y: reading.offsetY)
             }
         }
         .onChange(of: resetKey) { _, _ in
@@ -229,10 +236,12 @@ struct CantripFollowingScrollView<Content: View>: View {
     }
 
     private func scrollToBottom() {
+        // No geometry yet: the initial-offset anchor already opens at the bottom.
+        guard let y = bottomOffset.y else { return }
         var instant = Transaction(animation: nil)
         instant.disablesAnimations = true
         withTransaction(instant) {
-            position.scrollTo(edge: .bottom)
+            position.scrollTo(y: y)
         }
     }
 

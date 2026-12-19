@@ -130,6 +130,14 @@ private struct LauncherFollowReading: Equatable {
     var contentHeight: CGFloat
     var distanceFromBottom: CGFloat
     var offsetY: CGFloat
+
+    /// The content offset that shows the bottom edge right now.
+    var bottomOffsetY: CGFloat { offsetY + distanceFromBottom }
+}
+
+/// The latest bottom offset, held by reference so recording it on every scroll doesn't re-render.
+private final class LauncherFollowBottomOffset {
+    var y: CGFloat?
 }
 
 @available(macOS 15.0, *)
@@ -140,7 +148,11 @@ private struct LauncherFollowingScrollViewModern<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     @State private var follow = LauncherScrollFollowState()
-    @State private var position = ScrollPosition(edge: .bottom)
+    // Never a standing `edge: .bottom` target: with a LazyVStack whose estimated height keeps
+    // changing, SwiftUI re-resolves that edge on every layout pass and can spin the main thread
+    // forever. Following scrolls to a concrete offset (the current bottom) instead.
+    @State private var position = ScrollPosition()
+    @State private var bottomOffset = LauncherFollowBottomOffset()
 
     var body: some View {
         ScrollView(.vertical) {
@@ -158,12 +170,11 @@ private struct LauncherFollowingScrollViewModern<Content: View>: View {
                 offsetY: geometry.contentOffset.y
             )
         } action: { _, reading in
+            bottomOffset.y = reading.bottomOffsetY
+            // An offset target stays put when steps arrive, so a reader who moved off the bottom
+            // (drag, VoiceOver, keyboard) keeps their place without any extra pinning.
             if follow.geometryChanged(contentHeight: reading.contentHeight, distanceFromBottom: reading.distanceFromBottom) {
                 scrollToBottom()
-            } else if !follow.isFollowing, !follow.userIsScrolling, !position.isPositionedByUser, position.edge != nil {
-                // Moved off the bottom without a drag (VoiceOver, keyboard, code): hold this spot so
-                // SwiftUI doesn't re-anchor to the bottom edge when new steps arrive.
-                position.scrollTo(y: reading.offsetY)
             }
         }
         .onChange(of: resetKey) { _, _ in
@@ -177,10 +188,12 @@ private struct LauncherFollowingScrollViewModern<Content: View>: View {
     }
 
     private func scrollToBottom() {
+        // No geometry yet: the initial-offset anchor already opens at the bottom.
+        guard let y = bottomOffset.y else { return }
         var instant = Transaction(animation: nil)
         instant.disablesAnimations = true
         withTransaction(instant) {
-            position.scrollTo(edge: .bottom)
+            position.scrollTo(y: y)
         }
     }
 
