@@ -262,6 +262,17 @@ extension SessionTabTests {
         print("Antigravity quota: classified as usage limit, fell back to Claude Code, cooled down until \(ISODate.string(from: until))")
         claude.sink?(.done)
         try await waitForJournalTest { !chat.isStreaming }
+
+        // Telemetry counts the switch: the turn that ran on Claude Code is a fallback turn.
+        let telemetry = HarnessTelemetryStore.shared
+        let key = telemetry.anonymizedID(chat.id.uuidString, prefix: "tab")
+        let turns = telemetry.loadRecords(since: failedAt.addingTimeInterval(-60)).filter { $0.kind == .turn && $0.tabKey == key }
+        precondition(turns.map(\.backend) == ["antigravity", "claude"]
+                     && turns.map { $0.fallbackCount ?? -1 } == [0, 1],
+                     "the backup turn is the fallback: \(turns.map { ($0.backend ?? "", $0.fallbackCount ?? -1) })")
+        let summary = telemetry.summary(days: 1)
+        precondition(summary.fallbackTurnCount >= 1, "Fallbacks > 0 in the summary: \(summary.fallbackTurnCount)")
+        print("Telemetry: turns \(turns.map { "\($0.backend ?? "")=\($0.fallbackCount ?? 0)" }.joined(separator: ", ")); summary Fallbacks: \(summary.fallbackTurnCount) (\(summary.fallbackRate.map { String(format: "%.1f%%", $0 * 100) } ?? "n/a"))")
     }
 
     /// A backend whose models have their own limits can be listed again with another model, and a

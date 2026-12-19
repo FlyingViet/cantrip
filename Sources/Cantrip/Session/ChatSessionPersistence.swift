@@ -701,6 +701,7 @@ extension ChatSession {
         currentRunMode = mode
         currentRunBackend = backend
         currentRunFallback = nil
+        currentRunStartedOnBackup = false
         reportedUsageLimit = nil
         currentRunAttempts = []
         currentAttempt = 1
@@ -1021,7 +1022,9 @@ extension ChatSession {
                 costUSD: currentRunHasCost ? currentRunCostUSD : nil,
                 wallClockMS: Int(now.timeIntervalSince(currentRunStartedAt ?? now) * 1000),
                 toolCallCount: turnProfiler?.toolCount,
-                fallbackCount: max(0, currentRunAttempts.count - 1),
+                // Only failed attempts are recorded, and a failover finishes the turn and resumes on the
+                // backup as a new turn, so a switch is counted on the turn that ran on the backup.
+                fallbackCount: max(0, currentRunAttempts.count - 1) + (currentRunStartedOnBackup ? 1 : 0),
                 sandboxMode: effectiveSandboxMode,
                 sandboxViolationCount: sandboxViolations.count,
                 succeeded: status == "succeeded", runID: runID, profile: snapshot?.0,

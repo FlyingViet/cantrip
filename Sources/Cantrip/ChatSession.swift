@@ -224,6 +224,10 @@ final class ChatSession: ObservableObject {
     /// The usage-limit/outage backup (backend, model and effort) the current run moved to; nil on the
     /// tab's own backend and model.
     var currentRunFallback: FallbackEntry?
+    /// The run started on a usage-limit/outage backup rather than the tab's own backend and model
+    /// (a turn resumed after a failover, or one sent while its backend is at its limit): telemetry
+    /// counts it as a fallback turn.
+    var currentRunStartedOnBackup = false
     /// The backend's own usage-limit report for the attempt that's about to fail, if it sent one.
     var reportedUsageLimit: UsageLimitReport?
     struct FailoverAttempt: Equatable {
@@ -1675,6 +1679,7 @@ final class ChatSession: ObservableObject {
         }
         runningBackendKind = backendKind
         currentRunFallback = target
+        currentRunStartedOnBackup = target != nil
         let isFirstOfConversation = messages.isEmpty && automatedRun == nil
         let previousTurns = automatedRun == nil
             ? completedConversationTurns(includeLocalOnly: isLocalPrivate || backendKind == .localModel)
@@ -2100,6 +2105,7 @@ final class ChatSession: ObservableObject {
         cantripHomeHeldFailures = []
         runningBackendKind = backendKind
         currentRunFallback = targetFallback
+        currentRunStartedOnBackup = targetFallback != nil
         activeConsolidationSourceMessageID = request.sourceMessageID
         activeConsolidationRequiresLocalOnly = request.requiresLocalOnly
 
