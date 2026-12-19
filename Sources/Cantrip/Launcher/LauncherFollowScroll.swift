@@ -34,29 +34,16 @@ struct LauncherScrollFollowState: Equatable {
 
     private(set) var isFollowing = true
     private(set) var lastContentHeight: CGFloat? = nil
-    private(set) var lastOffsetY: CGFloat? = nil
     private(set) var userIsScrolling = false
     private var userLayoutChangePending = false
 
     var showsJumpToLatest: Bool { !isFollowing }
 
     /// Returns `true` when the caller should scroll to the bottom.
-    mutating func geometryChanged(contentHeight: CGFloat, distanceFromBottom: CGFloat, offsetY: CGFloat? = nil) -> Bool {
-        let prevHeight = lastContentHeight
-        let prevOffsetY = lastOffsetY
-        let contentChanged = prevHeight.map { abs($0 - contentHeight) > 0.5 } ?? true
+    mutating func geometryChanged(contentHeight: CGFloat, distanceFromBottom: CGFloat) -> Bool {
+        let contentChanged = lastContentHeight.map { abs($0 - contentHeight) > 0.5 } ?? true
         lastContentHeight = contentHeight
-        if let offsetY { lastOffsetY = offsetY }
-
-        let nonDragMoved: Bool = {
-            guard let offsetY, let prevOffsetY else { return false }
-            let shrink = max(0, (prevHeight ?? contentHeight) - contentHeight)
-            let movedUpOffBottom = (prevOffsetY - offsetY) > shrink + 2.0 && distanceFromBottom > Self.threshold
-            let movedDownToBottom = !isFollowing && (offsetY - prevOffsetY) > 2.0 && distanceFromBottom <= Self.threshold
-            return movedUpOffBottom || movedDownToBottom
-        }()
-
-        if userIsScrolling || !contentChanged || nonDragMoved {
+        if userIsScrolling || !contentChanged {
             isFollowing = distanceFromBottom <= Self.threshold
             return false
         }
@@ -189,7 +176,7 @@ private struct LauncherFollowingScrollViewModern<Content: View>: View {
                 offsets.programmaticY = nil
             }
             let wasFollowing = follow.isFollowing
-            if follow.geometryChanged(contentHeight: reading.contentHeight, distanceFromBottom: reading.distanceFromBottom, offsetY: reading.offsetY) {
+            if follow.geometryChanged(contentHeight: reading.contentHeight, distanceFromBottom: reading.distanceFromBottom) {
                 scrollToBottom()
             } else if (!follow.isFollowing || !wasFollowing), !follow.userIsScrolling, !position.isPositionedByUser,
                       offsets.programmaticY.map({ abs($0 - reading.offsetY) > 0.5 }) ?? true {
