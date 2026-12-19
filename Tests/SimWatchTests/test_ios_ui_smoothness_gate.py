@@ -191,5 +191,47 @@ class ThresholdAndStampTests(unittest.TestCase):
             self.assertIsNotNone(expired_age)
 
 
+class SimulatorLeaseAndBuildFolderTests(unittest.TestCase):
+    def test_cantrip_bin_that_is_not_runnable_stops_instead_of_picking_a_simulator(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = str(Path(tmp) / "no-such-cantrip")
+            with self.assertRaises(gate.UISmoothnessGateError) as ctx:
+                gate._find_cantrip_binary({"CANTRIP_BIN": missing})
+            self.assertIn("no simulator can be leased", str(ctx.exception))
+
+    def test_cantrip_bin_is_used_when_runnable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / "Cantrip"
+            fake.write_text("#!/bin/sh\nexit 0\n")
+            fake.chmod(0o755)
+            self.assertEqual(gate._find_cantrip_binary({"CANTRIP_BIN": str(fake)}), fake)
+
+    def test_gate_cache_dir_gives_one_build_folder_for_every_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_a, out_b = Path(tmp) / "run-a", Path(tmp) / "run-b"
+            cache = Path(tmp) / "cache"
+            env = {"CANTRIP_GATE_CACHE_DIR": str(cache)}
+            self.assertEqual(gate.default_derived_data(out_a, env), cache / "ui-smoothness-DerivedData")
+            self.assertEqual(gate.default_derived_data(out_a, env), gate.default_derived_data(out_b, env))
+            # Without it (or with a relative path) each run builds in its own folder, as before.
+            self.assertEqual(gate.default_derived_data(out_a, {}), out_a / "DerivedData")
+            self.assertEqual(gate.default_derived_data(out_a, {"CANTRIP_GATE_CACHE_DIR": "relative"}), out_a / "DerivedData")
+
+    def test_old_build_folders_are_pruned_and_their_reports_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("20261217-010101", "20261218-010101", "20261219-010101"):
+                (root / name / "DerivedData" / "Build").mkdir(parents=True)
+                (root / name / "smoothness-probe.json").write_text("{}")
+            (root / "stray-file").write_text("x")
+            removed = gate.prune_artifact_builds(root, keep=2)
+            self.assertEqual([p.parent.name for p in removed], ["20261217-010101"])
+            self.assertFalse((root / "20261217-010101" / "DerivedData").exists())
+            self.assertTrue((root / "20261217-010101" / "smoothness-probe.json").exists())
+            self.assertTrue((root / "20261218-010101" / "DerivedData").exists())
+            self.assertTrue((root / "20261219-010101" / "DerivedData").exists())
+            self.assertEqual(gate.prune_artifact_builds(root / "missing"), [])
+
+
 if __name__ == "__main__":
     unittest.main()

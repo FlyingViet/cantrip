@@ -431,12 +431,37 @@ def write_pass_stamp(
         raise
 
 
+def primary_checkout(repo: Path, env: dict[str, str] | None = None) -> Path | None:
+    """The main checkout a git worktree belongs to (where the built Cantrip.app lives)."""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            capture_output=True, text=True, env=env, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    common = (proc.stdout or "").strip()
+    if proc.returncode != 0 or not common.startswith("/"):
+        return None
+    return Path(common).parent
+
+
 def find_cantrip_binary(env: dict[str, str] | None = None) -> Path | None:
+    """The Cantrip binary that leases simulators. `CANTRIP_BIN` (set by Cantrip's gate runner)
+    is a promise of a lease: when it names nothing runnable the check stops instead of picking a
+    simulator some other run may be using."""
     src_env = env if env is not None else os.environ
     env_bin = src_env.get("CANTRIP_BIN", "").strip()
+    if env_bin:
+        path = Path(env_bin)
+        if path.is_file() and os.access(path, os.X_OK):
+            return path
+        raise LaunchCheckError(f"CANTRIP_BIN={env_bin} is not runnable, so no simulator can be leased")
+    repo = Path(__file__).resolve().parent.parent
+    primary = primary_checkout(repo, env)
     candidates = [
-        Path(env_bin) if env_bin else None,
-        Path(__file__).resolve().parent.parent / "Cantrip.app/Contents/MacOS/Cantrip",
+        repo / "Cantrip.app/Contents/MacOS/Cantrip",
+        primary / "Cantrip.app/Contents/MacOS/Cantrip" if primary and primary != repo else None,
         Path("/Applications/Cantrip.app/Contents/MacOS/Cantrip"),
     ]
     for path in candidates:
@@ -767,7 +792,15 @@ def run_simulator_smoke_check(
     env: dict[str, str],
     say: Callable[[str], None] = _default_say,
 ) -> tuple[str, str]:
-    dd = Path(tempfile.mkdtemp(prefix="cantrip-launch-check-"))
+    # Cantrip's gate runner gives each repository one cache folder that outlives the run, so the
+    # Release build is incremental; anywhere else the build folder is temporary.
+    gate_cache = env.get("CANTRIP_GATE_CACHE_DIR", "").strip()
+    keep_build = bool(gate_cache) and Path(gate_cache).is_absolute()
+    if keep_build:
+        dd = Path(gate_cache) / "launch-check-DerivedData"
+        dd.mkdir(parents=True, exist_ok=True)
+    else:
+        dd = Path(tempfile.mkdtemp(prefix="cantrip-launch-check-"))
     try:
         lease = SimulatorLease(env, device=device, os_version=target_os)
         with lease as udid:
@@ -844,7 +877,8 @@ def run_simulator_smoke_check(
                 subprocess.run(["xcrun", "simctl", "uninstall", udid, bundle_id], capture_output=True, text=True, env=env, timeout=30)
         return lease.resolved_device, lease.resolved_os
     finally:
-        shutil.rmtree(dd, ignore_errors=True)
+        if not keep_build:
+            shutil.rmtree(dd, ignore_errors=True)
 
 
 def run_launch_check(

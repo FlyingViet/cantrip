@@ -1056,6 +1056,8 @@ final class GoalEngine {
                         return ["ok": true, "status": "passed", "gateID": gate.gateID, "label": label]
                     case .failed(let label, let detail):
                         return ["ok": false, "status": "failed", "gateID": gate.gateID, "label": label, "detail": detail]
+                    case .deferred(let label, let detail):
+                        return ["ok": false, "status": "deferred", "gateID": gate.gateID, "label": label, "detail": detail]
                     case .skipped:
                         return ["ok": true, "status": "skipped", "gateID": gate.gateID, "label": gate.label]
                     }

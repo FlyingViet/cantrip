@@ -188,6 +188,36 @@ Append one remote command to `ssh` and launch it once without `shell=True`.
 Do not cache this prefix across invocations. A failed selection exits 69
 without sending the caller's command. Treat diagnostic addresses as local.
 
+## Gates on other fleet machines
+
+A ship gate whose `.cantrip/gate-scheduling.json` entry has a `fleet` policy
+(`capability`, `toolchain`: `xcode`, `node` or `python`, and optional
+`dependencies` folders such as `node_modules`) can run on another Mac of the
+fleet when a child tab merges or with `cantrip gates run --fleet`. It is opt-in
+per worker: add `"gateOffload": {"enabled": true}` to that worker in
+`~/.cache/Cantrip/fleet/workers.json`. A worker is used only when all of this
+holds, checked just before the gate starts; otherwise the gate runs on this Mac:
+
+- no lease named `fleet-exclusive:<worker id>`, or named in its
+  `gateOffload.exclusiveLeases`, is held. Take one around a benchmark or A/B
+  run: `cantrip lease acquire fleet-exclusive:studio --ttl 7200`;
+- no process matching `neverInterruptProcesses` or
+  `gateOffload.protectedProcesses` runs there;
+- one SSH round trip takes at most a second (`gateOffload.maxProbeSeconds`), its
+  CPU is at most 75% busy, and 20 GB of disk and a fleet slot are free;
+- its toolchain is equivalent: the same Xcode build (so the same SDKs; a
+  matching install is selected with `DEVELOPER_DIR`), the same Node.js major
+  version, or the same Python minor version. A pass on another SDK never counts.
+
+The commit is pushed to the worker's own checkout
+(`~/.cache/Cantrip/gate-remote`), the gate runs there at low priority, and a
+watchdog stops it (only it) the moment a protected process starts. Only a clean
+pass there counts, and it is recorded with the machine and toolchain; a
+failure, timeout, dropped connection or interrupted run is decided by running
+the gate on this Mac, so another machine never fails a gate. Simulator gates
+never leave this Mac. Each decision is one `gates:` line in the host log:
+`[windows-client-ship] passed on studio · node v26.13.0 (here v26.12.0) · 14.2s`.
+
 ## Good to know
 
 - **Pairing token:** kept in the Keychain. When a headless host can't use the

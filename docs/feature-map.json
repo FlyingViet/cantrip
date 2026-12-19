@@ -55,6 +55,31 @@
       }
     },
     {
+      "id": "macos-ship-gate-scheduling",
+      "platform": "macos",
+      "title": "Ship gates on a frozen checkout: kept passes, CPU headroom, own Simulators, fleet machines",
+      "ownerPaths": [
+        "Sources/Cantrip/TieredGates+Scheduling.swift",
+        "Sources/Cantrip/TieredGates+Fleet.swift",
+        "Sources/Cantrip/TieredGatesCLI.swift",
+        ".cantrip/gate-scheduling.json",
+        "Tests/DuplexVoiceTests/SchedulingTieredGatesXCTests.swift"
+      ],
+      "navigation": "Run cantrip gates schedule, or cantrip gates run --tier ship --parallel --fleet; a finished child tab's merge runs its ship gates the same way.",
+      "driver": "shell-test",
+      "spec": {
+        "command": ["swift", "test", "-j", "3", "--filter", "SchedulingTieredGatesXCTests"]
+      },
+      "proof": {
+        "assertions": [
+          "A gate that passed on a frozen checkout is not run again for the same commit, and edits in the worktree during the run don't void the pass.",
+          "A timing gate waits for CPU headroom and is deferred, not failed, while the Mac stays busy; an outside kill defers, exit status 2 fails.",
+          "Two Simulator gates lease as different owners and never get the same Simulator; independent gates overlap.",
+          "A gate goes to a fleet worker only without a held lease or protected workload, over a fast link, with an equivalent toolchain; otherwise, and after any failure there, this Mac decides."
+        ]
+      }
+    },
+    {
       "id": "macos-duplex-voice",
       "platform": "macos",
       "title": "Host Full-Duplex Voice Gateway & Dual-Brain Orchestration",

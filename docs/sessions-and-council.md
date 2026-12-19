@@ -365,6 +365,26 @@ match ([details](updating-and-troubleshooting.md#new-worktrees-reuse-installed-p
   nothing while the parent works; at the parent's idle point the card asks how
   to merge it (below). A build the parent is running in its checkout may see
   the new files; the parent is told (below).
+- **Checks before the merge:** a project with `.cantrip/gates.json` has its
+  ship gates run first, on a frozen checkout of the exact commit that will
+  merge (`~/.cache/Cantrip/gate-snapshots`), never in the child's worktree.
+  Edits made in the worktree meanwhile change neither what is checked nor
+  whether a pass counts, and only the checked commit merges. Each pass is kept
+  for that gate's inputs: when one gate fails or has to wait, the next try
+  runs only the gates that haven't passed.
+  `.cantrip/gate-scheduling.json` says how gates may be scheduled (it never
+  changes what they run, and a merge reads it from the base commit): `light`
+  gates overlap, `build` gates take a build slot (Settings › Home & tabs:
+  two at once, one while the Mac is busy) before their timeout starts,
+  `timing` gates (frame pacing, stalls) run alone and only once the CPU has
+  been 60% busy or less for two samples in a row, and a `simulator` gate
+  leases its own Simulator, released when it ends. A gate that can't get the
+  Mac (no headroom, slot or Simulator in time), or that something outside
+  killed, is not a failure: the card reads *Waiting: pre-merge check (…)
+  hasn't finished: …*, and Cantrip tries again within two minutes. A gate
+  with a `fleet` entry may run on another fleet Mac instead
+  ([gates on other machines](headless.md#gates-on-other-fleet-machines)).
+  `cantrip gates schedule` shows where each gate would run right now and why.
 - **Merge only when idle:** a tab whose project needs merges at a safe point
   can keep the old behavior: **Merge Child Tabs Only When Idle** in the tab's
   menu on the Mac, the same checkbox in the browser Remote's tab settings, or

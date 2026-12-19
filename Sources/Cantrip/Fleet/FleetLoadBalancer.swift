@@ -37,6 +37,8 @@ struct FleetWorkerConfig: Codable, Equatable, Identifiable, Sendable {
     var minFreeDiskGB: Double?
     var enabled: Bool?
     var sshRoutes: FleetSSHRoutes?
+    /// Lets ship gates run on this worker when it has headroom (`GateFleetDispatcher`). Off unless set.
+    var gateOffload: FleetGateOffloadConfig?
 
     var activeRoutes: FleetSSHRoutes? {
         guard transport == .ssh, os == .macos, let sshRoutes, sshRoutes.alias == sshTarget else { return nil }
@@ -57,6 +59,18 @@ struct FleetWorkerConfig: Codable, Equatable, Identifiable, Sendable {
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: ".-_@:"))
         return target.unicodeScalars.allSatisfy { allowed.contains($0) }
     }
+}
+
+/// A worker's terms for running another Mac's ship gates.
+struct FleetGateOffloadConfig: Codable, Equatable, Sendable {
+    var enabled: Bool?
+    /// Process-name substrings (besides `neverInterruptProcesses`) that keep gates off the worker
+    /// while they run, and stop a gate already running there: benchmarks, A/B runs.
+    var protectedProcesses: [String]?
+    /// `cantrip lease` resources that keep gates off the worker while held, besides `fleet-exclusive:<id>`.
+    var exclusiveLeases: [String]?
+    /// The slowest SSH round trip, in seconds, at which gates still go there (1 when unset).
+    var maxProbeSeconds: Double?
 }
 
 struct FleetConfigFile: Codable, Equatable, Sendable {

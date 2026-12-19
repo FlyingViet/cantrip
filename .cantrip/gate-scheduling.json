@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "gates": {
+    "repo-check-and-privacy": { "lane": "light" },
+    "cli-routing-ship": { "lane": "light" },
+    "web-client-ship": { "lane": "light" },
+    "windows-client-ship": {
+      "lane": "light",
+      "fleet": {
+        "capability": "node",
+        "toolchain": "node",
+        "dependencies": ["Clients/CantripGatewayMac/windows/node_modules"]
+      }
+    },
+    "host-swift-ship": { "lane": "build" },
+    "gateway-mac-ship": {
+      "lane": "build",
+      "fleet": { "capability": "xcode", "toolchain": "xcode" }
+    },
+    "ios-release-launch-ship": { "lane": "serial", "simulator": true, "simulatorDevice": "iPhone Duo" },
+    "ios-ui-smoothness-ship": { "lane": "timing", "simulator": true, "simulatorDevice": "iPhone Duo" }
+  }
+}

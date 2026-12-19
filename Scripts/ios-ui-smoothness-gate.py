@@ -488,17 +488,70 @@ def validate_watch_report(
     return violations
 
 
+def _primary_checkout(repo: Path, env: dict[str, str]) -> Path | None:
+    """The main checkout a git worktree belongs to (where the built Cantrip.app lives)."""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            capture_output=True, text=True, env=env, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    common = (proc.stdout or "").strip()
+    if proc.returncode != 0 or not common.startswith("/"):
+        return None
+    return Path(common).parent
+
+
 def _find_cantrip_binary(env: dict[str, str]) -> Path | None:
+    """The Cantrip binary that leases simulators. `CANTRIP_BIN` (set by Cantrip's gate runner)
+    is a promise of a lease: when it names nothing runnable the gate stops instead of picking a
+    simulator some other run may be recording on."""
     env_bin = env.get("CANTRIP_BIN", "").strip()
+    if env_bin:
+        path = Path(env_bin)
+        if path.is_file() and os.access(path, os.X_OK):
+            return path
+        raise UISmoothnessGateError(f"CANTRIP_BIN={env_bin} is not runnable, so no simulator can be leased")
+    primary = _primary_checkout(REPO_ROOT, env)
     candidates = [
-        Path(env_bin) if env_bin else None,
         REPO_ROOT / "Cantrip.app/Contents/MacOS/Cantrip",
+        primary / "Cantrip.app/Contents/MacOS/Cantrip" if primary and primary != REPO_ROOT else None,
         Path("/Applications/Cantrip.app/Contents/MacOS/Cantrip"),
     ]
     for path in candidates:
         if path and path.is_file() and os.access(path, os.X_OK):
             return path
     return None
+
+
+ARTIFACT_BUILDS_KEPT = 2
+
+
+def prune_artifact_builds(artifacts_root: Path, keep: int = ARTIFACT_BUILDS_KEPT) -> list[Path]:
+    """Removes the build folder (`DerivedData`, a gigabyte or two each) from all but the newest
+    `keep` runs under `artifacts_root`. Their logs, probes and screenshots stay."""
+    removed: list[Path] = []
+    try:
+        runs = sorted((d for d in artifacts_root.iterdir() if d.is_dir() and not d.is_symlink()),
+                      key=lambda d: d.name, reverse=True)
+    except OSError:
+        return removed
+    for run in runs[max(keep, 0):]:
+        build = run / "DerivedData"
+        if build.is_dir() and not build.is_symlink():
+            shutil.rmtree(build, ignore_errors=True)
+            removed.append(build)
+    return removed
+
+
+def default_derived_data(out_dir: Path, env: dict[str, str]) -> Path:
+    """Where the gate builds: Cantrip's gate runner gives each repository one cache folder that
+    outlives the run (`CANTRIP_GATE_CACHE_DIR`), so the build is incremental; else the run's own."""
+    gate_cache = env.get("CANTRIP_GATE_CACHE_DIR", "").strip()
+    if gate_cache and Path(gate_cache).is_absolute():
+        return Path(gate_cache) / "ui-smoothness-DerivedData"
+    return out_dir / "DerivedData"
 
 
 def _pick_available_simulator(env: dict[str, str], prefer_duo: bool, target_os: str) -> tuple[str, str, bool]:
@@ -784,7 +837,11 @@ def run_gate(args: argparse.Namespace) -> int:
         out_dir = Path(args.out).expanduser().resolve()
     else:
         stamp = time.strftime("%Y%m%d-%H%M%S")
-        out_dir = Path.home() / ".cache" / "Cantrip" / "ui-smoothness-artifacts" / stamp
+        artifacts_root = Path.home() / ".cache" / "Cantrip" / "ui-smoothness-artifacts"
+        out_dir = artifacts_root / stamp
+        pruned = prune_artifact_builds(artifacts_root, keep=ARTIFACT_BUILDS_KEPT - 1)
+        if pruned:
+            _say(f"[ui-smoothness] removed {len(pruned)} old build folder(s) under {artifacts_root}")
     out_dir.mkdir(parents=True, exist_ok=True)
     watch_dir = out_dir / "watch"
     xcresult_path = out_dir / "smoothness.xcresult"
@@ -792,7 +849,8 @@ def run_gate(args: argparse.Namespace) -> int:
         shutil.rmtree(xcresult_path)
     probe_path = out_dir / "smoothness-probe.json"
     probe_path.unlink(missing_ok=True)
-    derived_data = Path(args.derived_data).expanduser().resolve() if args.derived_data else (out_dir / "DerivedData")
+    derived_data = Path(args.derived_data).expanduser().resolve() if args.derived_data else default_derived_data(out_dir, env)
+    derived_data.mkdir(parents=True, exist_ok=True)
 
     started_at = time.time()
     fixture_proc: subprocess.Popen[str] | None = None

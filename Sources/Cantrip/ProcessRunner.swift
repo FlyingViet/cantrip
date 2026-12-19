@@ -11,6 +11,8 @@ enum ProcessRunner {
         var output: Data
         var errorOutput: Data
         var timedOut = false
+        /// The signal that ended the command, when one did (its own timeout's SIGTERM included).
+        var signal: Int32? = nil
 
         var succeeded: Bool { !timedOut && status == 0 }
         /// Standard output (and standard error when merged), trimmed.
@@ -109,7 +111,8 @@ enum ProcessRunner {
         let outputData = output.collect(until: drained)
         let errorData = errors?.collect(until: drained) ?? Data()
         let status = process.isRunning ? -1 : process.terminationStatus
-        return Result(status: status, output: outputData, errorOutput: errorData, timedOut: timedOut)
+        let signal = !process.isRunning && process.terminationReason == .uncaughtSignal ? process.terminationStatus : nil
+        return Result(status: status, output: outputData, errorOutput: errorData, timedOut: timedOut, signal: signal)
     }
 
     /// Trimmed standard output of a command that started and exited 0; nil otherwise.

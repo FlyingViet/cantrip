@@ -122,6 +122,10 @@ enum TieredGateStatus: String, Codable, Sendable {
     case failed
     case cached
     case skipped
+    /// Didn't judge the code: the Mac stayed too busy for a timing gate, no build slot or Simulator
+    /// came free, or something outside ended it. Not a pass (nothing merges) and not a failure
+    /// (nothing is held for a fix): the run is tried again.
+    case deferred
 }
 
 struct TieredGateRunEntry: Codable, Equatable, Identifiable, Sendable {
@@ -136,6 +140,11 @@ struct TieredGateRunEntry: Codable, Equatable, Identifiable, Sendable {
     let rawLogPath: String?
     let stampKey: String?
     let matchedFiles: [String]
+    /// Where it ran (this Mac's or another fleet worker's ID) and the toolchain it used there.
+    var machine: String? = nil
+    var toolchain: String? = nil
+    /// Milliseconds it waited before its clock started (a build slot, CPU headroom, syncing to a worker).
+    var waitMS: Int? = nil
 }
 
 struct TieredGateRunReport: Codable, Equatable, Sendable {
@@ -152,6 +161,12 @@ struct TieredGateRunReport: Codable, Equatable, Sendable {
     let cachedCount: Int
     let skippedCount: Int
     let failedCount: Int
+    /// The frozen checkout the gates verified, when the run used one (`TieredGateRunOptions.snapshot`).
+    var snapshotPath: String? = nil
+    /// Scheduling decisions, one line each: where each gate ran, on which toolchain, what it waited for.
+    var log: [String]? = nil
+
+    var deferredCount: Int { entries.filter { $0.status == .deferred }.count }
 }
 
 // MARK: - Glob Matcher
@@ -308,6 +323,9 @@ struct TieredGatePassStamp: Codable, Equatable, Sendable {
     let createdAt: Date
     let durationMS: Int
     let summary: String
+    /// The fleet worker that ran the gate and the toolchain it used, when recorded.
+    var machine: String? = nil
+    var toolchain: String? = nil
 }
 
 final class TieredGateStampStore: @unchecked Sendable {
@@ -409,6 +427,24 @@ final class TieredGatesEngine: @unchecked Sendable {
         _ baseRef: String,
         _ headSHA: String
     ) async -> TieredSpecialistVerdict
+
+    // Scheduling seams (TieredGates+Scheduling.swift, TieredGates+Fleet.swift); tests replace them.
+    var fleetEnvironment: GateFleetEnvironment = .live
+    var headroomPolicy: GateHeadroomPolicy = .standard
+    var headroomSampler: @Sendable (TimeInterval) -> GateHeadroomSample = { GateHeadroom.sample(window: $0) }
+    /// Waits for a build slot (`exclusive`: every slot) for up to `budget` seconds; nil when none came.
+    var buildSlots: @Sendable (_ gateID: String, _ exclusive: Bool, _ budget: TimeInterval,
+                               _ log: @escaping (String) -> Void) -> GateBuildSlots.Hold? = TieredGatesEngine.defaultBuildSlots
+    /// Leases a Simulator of `device` for `owner` before a gate's clock starts; nil when none came free.
+    var leaseSimulator: @Sendable (_ device: String, _ owner: String, _ budget: TimeInterval,
+                                   _ log: @escaping (String) -> Void) -> String? = TieredGatesEngine.defaultLeaseSimulator
+    var releaseSimulatorLeases: @Sendable (_ owner: String) -> Void = { _ = try? SimulatorPool.release(tab: $0) }
+    /// The Cantrip binary gate scripts lease Simulators through (`CANTRIP_BIN`).
+    var cantripBinary: String? = TieredGatesEngine.hostBinary
+    var snapshotRoot: URL = GateSnapshotPool.rootDirectory
+    var logSink: (@Sendable (String) -> Void)? = { Log.write("gates: \($0)") }
+    let runLogLock = NSLock()
+    var runLog: [String] = []
 
     init(
         trustStore: TieredGatesTrustStore = .shared,
@@ -592,11 +628,19 @@ final class TieredGatesEngine: @unchecked Sendable {
         verbose: Bool = false,
         tabID: UUID? = nil,
         parentTabID: UUID? = nil,
-        sandboxModeOverride: WorkspaceSandboxMode? = nil
+        sandboxModeOverride: WorkspaceSandboxMode? = nil,
+        options: TieredGateRunOptions = .live
     ) async throws -> TieredGateRunReport {
         let started = Date()
         // Independently enforce 24h raw test-log retention on every gate run even when no new log is written.
         TestOutputCompactor.pruneExpiredLogs(in: testLogDirOverride)
+        if options.snapshot,
+           let report = try await runOnSnapshot(
+               in: directory, tier: tier, base: base, useCache: useCache, includeSpecialists: includeSpecialists,
+               requireTrust: requireTrust, baseCommitForTamperCheck: baseCommitForTamperCheck, verbose: verbose,
+               tabID: tabID, parentTabID: parentTabID, sandboxModeOverride: sandboxModeOverride, options: options) {
+            return report
+        }
         if let baseCommit = baseCommitForTamperCheck, !baseCommit.isEmpty {
             let repoRoot = try resolveRepoRoot(from: directory)
             let cfgPath = (repoRoot as NSString).appendingPathComponent(Self.configRelativePath)
@@ -622,8 +666,6 @@ final class TieredGatesEngine: @unchecked Sendable {
         let planResult = try plan(in: loaded.repoRoot, tier: tier, base: base, useCache: useCache)
         let commandGates = tier == .inner ? loaded.config.innerLoop : loaded.config.shipGate
         let commandByID = Dictionary(uniqueKeysWithValues: commandGates.map { ($0.id, $0) })
-        let specByID = Dictionary(uniqueKeysWithValues: loaded.config.specialistGates.map { ($0.id, $0) })
-
         var results: [TieredGateRunEntry] = []
         var ranCount = 0
         var cachedCount = 0
@@ -730,100 +772,13 @@ final class TieredGatesEngine: @unchecked Sendable {
 
         // 2. Run diff-triggered specialist sign-off gates ONCE IN PARALLEL (ship tier only, and only if command gates passed).
         if tier == .ship, includeSpecialists {
-            let specialistEntries = planResult.entries.filter { $0.kind == "specialist" }
-            var toDispatch: [(TieredGatePlanEntry, TieredSpecialistGate)] = []
-
-            for entry in specialistEntries {
-                guard let spec = specByID[entry.id] else { continue }
-                if entry.matchedFiles.isEmpty {
-                    skippedCount += 1
-                    results.append(TieredGateRunEntry(
-                        id: spec.id, label: spec.label, kind: "specialist", status: .skipped,
-                        durationMS: 0, exitCode: nil, summary: "skipped (no changed files matched)",
-                        output: nil, rawLogPath: nil, stampKey: nil, matchedFiles: []
-                    ))
-                    telemetryStore.recordGate(gateID: spec.id, tier: "specialist", status: "skip", durationMS: 0)
-                } else if entry.cached, let key = entry.stampKey, let stamp = stampStore.lookup(key: key) {
-                    cachedCount += 1
-                    results.append(TieredGateRunEntry(
-                        id: spec.id, label: spec.label, kind: "specialist", status: .cached,
-                        durationMS: 0, exitCode: 0,
-                        summary: "cached GO (\(key.prefix(10)) · \(stamp.summary))",
-                        output: nil, rawLogPath: nil, stampKey: key, matchedFiles: entry.matchedFiles
-                    ))
-                    telemetryStore.recordGate(gateID: spec.id, tier: "specialist", status: "cache_hit", durationMS: 0)
-                } else if failedCount > 0 {
-                    skippedCount += 1
-                    results.append(TieredGateRunEntry(
-                        id: spec.id, label: spec.label, kind: "specialist", status: .skipped,
-                        durationMS: 0, exitCode: nil, summary: "skipped (fix failing command gates before specialist review)",
-                        output: nil, rawLogPath: nil, stampKey: entry.stampKey, matchedFiles: entry.matchedFiles
-                    ))
-                    telemetryStore.recordGate(gateID: spec.id, tier: "specialist", status: "skip", durationMS: 0)
-                } else {
-                    toDispatch.append((entry, spec))
-                }
-            }
-
-            if !toDispatch.isEmpty {
-                let invoker = self.specialistInvoker
-                let root = loaded.repoRoot
-                let baseRef = planResult.baseRef
-                let headSHA = planResult.headSHA
-                let parallelResults: [(TieredGatePlanEntry, TieredSpecialistGate, TieredSpecialistVerdict, Int)] =
-                    await withTaskGroup(of: (TieredGatePlanEntry, TieredSpecialistGate, TieredSpecialistVerdict, Int).self) { group in
-                        for (entry, spec) in toDispatch {
-                            group.addTask {
-                                let t0 = Date()
-                                let verdict = await invoker(spec, entry.matchedFiles, root, baseRef, headSHA)
-                                let ms = max(1, Int(Date().timeIntervalSince(t0) * 1000))
-                                return (entry, spec, verdict, ms)
-                            }
-                        }
-                        var collected: [(TieredGatePlanEntry, TieredSpecialistGate, TieredSpecialistVerdict, Int)] = []
-                        for await item in group { collected.append(item) }
-                        return collected
-                    }
-
-                // Preserve declarative config order and always redact specialist summaries/outputs/stamps.
-                let orderMap = Dictionary(uniqueKeysWithValues: toDispatch.enumerated().map { ($0.element.0.id, $0.offset) })
-                for (entry, spec, verdict, ms) in parallelResults.sorted(by: { (orderMap[$0.0.id] ?? 0) < (orderMap[$1.0.id] ?? 0) }) {
-                    ranCount += 1
-                    let safeSummary = TestOutputCompactor.redactSecrets(verdict.summary)
-                    let safeRaw = TestOutputCompactor.redactSecrets(verdict.rawOutput)
-                    if verdict.passed {
-                        if let key = entry.stampKey, planResult.isCleanTree {
-                            stampStore.record(TieredGatePassStamp(
-                                schemaVersion: TieredGateStampStore.schemaVersion,
-                                gateID: spec.id,
-                                tier: "specialist",
-                                stampKey: key,
-                                headSHA: planResult.headSHA,
-                                createdAt: Date(),
-                                durationMS: ms,
-                                summary: safeSummary
-                            ))
-                        }
-                        telemetryStore.recordGate(gateID: spec.id, tier: "specialist", status: "pass", durationMS: ms)
-                    } else {
-                        failedCount += 1
-                        telemetryStore.recordGate(gateID: spec.id, tier: "specialist", status: "fail", durationMS: ms)
-                    }
-                    results.append(TieredGateRunEntry(
-                        id: spec.id,
-                        label: spec.label,
-                        kind: "specialist",
-                        status: verdict.passed ? .passed : .failed,
-                        durationMS: ms,
-                        exitCode: verdict.passed ? 0 : 1,
-                        summary: safeSummary,
-                        output: verdict.passed && !verbose ? nil : safeRaw,
-                        rawLogPath: nil,
-                        stampKey: entry.stampKey,
-                        matchedFiles: entry.matchedFiles
-                    ))
-                }
-            }
+            let tally = await runSpecialistGates(plan: planResult, specialists: loaded.config.specialistGates,
+                                                 repoRoot: loaded.repoRoot, blocked: failedCount > 0, verbose: verbose)
+            results += tally.entries
+            ranCount += tally.ran
+            cachedCount += tally.cached
+            skippedCount += tally.skipped
+            failedCount += tally.failed
         }
 
         let elapsed = max(1, Int(Date().timeIntervalSince(started) * 1000))
@@ -844,15 +799,135 @@ final class TieredGatesEngine: @unchecked Sendable {
         )
     }
 
+    struct SpecialistTally {
+        var entries: [TieredGateRunEntry] = []
+        var ran = 0
+        var cached = 0
+        var skipped = 0
+        var failed = 0
+    }
+
+    /// Diff-triggered specialist sign-off gates, once in parallel (ship tier, after the command
+    /// gates; `blocked` when one of those didn't pass).
+    func runSpecialistGates(
+        plan planResult: TieredGatePlan,
+        specialists: [TieredSpecialistGate],
+        repoRoot: String,
+        blocked: Bool,
+        verbose: Bool
+    ) async -> SpecialistTally {
+        var tally = SpecialistTally()
+        let specByID = Dictionary(specialists.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let specialistEntries = planResult.entries.filter { $0.kind == "specialist" }
+        var toDispatch: [(TieredGatePlanEntry, TieredSpecialistGate)] = []
+
+        for entry in specialistEntries {
+            guard let spec = specByID[entry.id] else { continue }
+            if entry.matchedFiles.isEmpty {
+                tally.skipped += 1
+                tally.entries.append(TieredGateRunEntry(
+                    id: spec.id, label: spec.label, kind: "specialist", status: .skipped,
+                    durationMS: 0, exitCode: nil, summary: "skipped (no changed files matched)",
+                    output: nil, rawLogPath: nil, stampKey: nil, matchedFiles: []
+                ))
+                telemetryStore.recordGate(gateID: spec.id, tier: "specialist", status: "skip", durationMS: 0)
+            } else if entry.cached, let key = entry.stampKey, let stamp = stampStore.lookup(key: key) {
+                tally.cached += 1
+                tally.entries.append(TieredGateRunEntry(
+                    id: spec.id, label: spec.label, kind: "specialist", status: .cached,
+                    durationMS: 0, exitCode: 0,
+                    summary: "cached GO (\(key.prefix(10)) · \(stamp.summary))",
+                    output: nil, rawLogPath: nil, stampKey: key, matchedFiles: entry.matchedFiles
+                ))
+                telemetryStore.recordGate(gateID: spec.id, tier: "specialist", status: "cache_hit", durationMS: 0)
+            } else if blocked {
+                tally.skipped += 1
+                tally.entries.append(TieredGateRunEntry(
+                    id: spec.id, label: spec.label, kind: "specialist", status: .skipped,
+                    durationMS: 0, exitCode: nil, summary: "skipped (fix failing command gates before specialist review)",
+                    output: nil, rawLogPath: nil, stampKey: entry.stampKey, matchedFiles: entry.matchedFiles
+                ))
+                telemetryStore.recordGate(gateID: spec.id, tier: "specialist", status: "skip", durationMS: 0)
+            } else {
+                toDispatch.append((entry, spec))
+            }
+        }
+
+        if !toDispatch.isEmpty {
+            let invoker = self.specialistInvoker
+            let root = repoRoot
+            let baseRef = planResult.baseRef
+            let headSHA = planResult.headSHA
+            let parallelResults: [(TieredGatePlanEntry, TieredSpecialistGate, TieredSpecialistVerdict, Int)] =
+                await withTaskGroup(of: (TieredGatePlanEntry, TieredSpecialistGate, TieredSpecialistVerdict, Int).self) { group in
+                    for (entry, spec) in toDispatch {
+                        group.addTask {
+                            let t0 = Date()
+                            let verdict = await invoker(spec, entry.matchedFiles, root, baseRef, headSHA)
+                            let ms = max(1, Int(Date().timeIntervalSince(t0) * 1000))
+                            return (entry, spec, verdict, ms)
+                        }
+                    }
+                    var collected: [(TieredGatePlanEntry, TieredSpecialistGate, TieredSpecialistVerdict, Int)] = []
+                    for await item in group { collected.append(item) }
+                    return collected
+                }
+
+            // Preserve declarative config order and always redact specialist summaries/outputs/stamps.
+            let orderMap = Dictionary(uniqueKeysWithValues: toDispatch.enumerated().map { ($0.element.0.id, $0.offset) })
+            for (entry, spec, verdict, ms) in parallelResults.sorted(by: { (orderMap[$0.0.id] ?? 0) < (orderMap[$1.0.id] ?? 0) }) {
+                tally.ran += 1
+                let safeSummary = TestOutputCompactor.redactSecrets(verdict.summary)
+                let safeRaw = TestOutputCompactor.redactSecrets(verdict.rawOutput)
+                if verdict.passed {
+                    if let key = entry.stampKey, planResult.isCleanTree {
+                        stampStore.record(TieredGatePassStamp(
+                            schemaVersion: TieredGateStampStore.schemaVersion,
+                            gateID: spec.id,
+                            tier: "specialist",
+                            stampKey: key,
+                            headSHA: planResult.headSHA,
+                            createdAt: Date(),
+                            durationMS: ms,
+                            summary: safeSummary
+                        ))
+                    }
+                    telemetryStore.recordGate(gateID: spec.id, tier: "specialist", status: "pass", durationMS: ms)
+                } else {
+                    tally.failed += 1
+                    telemetryStore.recordGate(gateID: spec.id, tier: "specialist", status: "fail", durationMS: ms)
+                }
+                tally.entries.append(TieredGateRunEntry(
+                    id: spec.id,
+                    label: spec.label,
+                    kind: "specialist",
+                    status: verdict.passed ? .passed : .failed,
+                    durationMS: ms,
+                    exitCode: verdict.passed ? 0 : 1,
+                    summary: safeSummary,
+                    output: verdict.passed && !verbose ? nil : safeRaw,
+                    rawLogPath: nil,
+                    stampKey: entry.stampKey,
+                    matchedFiles: entry.matchedFiles
+                ))
+            }
+        }
+        return tally
+    }
+
     // MARK: Command Validation & Execution
 
-    private struct CommandExecOutcome {
+    struct CommandExecOutcome {
         let status: TieredGateStatus
         let durationMS: Int
         let exitCode: Int32
         let summary: String
         let output: String?
         let rawLogPath: String?
+        /// The signal that ended the gate's own process, when one did (never set for a timeout).
+        var signal: Int32? = nil
+        /// It ran into its own timeout.
+        var timedOut = false
     }
 
     /// Scrubbed subprocess environment passed to tiered gate command runners.
@@ -939,7 +1014,7 @@ final class TieredGatesEngine: @unchecked Sendable {
         return kept.joined(separator: ":")
     }
 
-    private func executeCommandGate(
+    func executeCommandGate(
         _ gate: TieredCommandGate,
         repoRoot: String,
         tier: VerificationTier,
@@ -947,7 +1022,8 @@ final class TieredGatesEngine: @unchecked Sendable {
         verbose: Bool,
         tabID: UUID? = nil,
         parentTabID: UUID? = nil,
-        sandboxModeOverride: WorkspaceSandboxMode? = nil
+        sandboxModeOverride: WorkspaceSandboxMode? = nil,
+        extraEnvironment: [String: String] = [:]
     ) -> CommandExecOutcome {
         let t0 = Date()
         do {
@@ -981,6 +1057,7 @@ final class TieredGatesEngine: @unchecked Sendable {
                     workdir: resolved.workdir
                 )
                 for (k, v) in aug.extraEnvironment { env[k] = v }
+                for (k, v) in extraEnvironment { env[k] = v }
 
                 // Confine gate execution inside offline default-deny Seatbelt whenever WorkspaceSandbox is active
                 // for the tab or project (root-owned/Apple-signed system & Xcode roots + verified auxiliary runtime
@@ -1017,7 +1094,8 @@ final class TieredGatesEngine: @unchecked Sendable {
                     mode: .workspaceWriteOffline,
                     tabID: launchTabID,
                     backend: .localModel,
-                    extraAllowedEnvKeys: Set(["CANTRIP_GATE_TIER", "CANTRIP_GATE_ID", "PYTHONDONTWRITEBYTECODE"]).union(aug.extraAllowedEnvKeys),
+                    extraAllowedEnvKeys: Set(["CANTRIP_GATE_TIER", "CANTRIP_GATE_ID", "PYTHONDONTWRITEBYTECODE"])
+                        .union(aug.extraAllowedEnvKeys).union(extraEnvironment.keys),
                     extraReadOnlyLiterals: aug.extraReadOnlyLiterals,
                     extraReadOnlySubpaths: aug.extraReadOnlySubpaths,
                     extraWritableLiterals: aug.extraWritableLiterals,
@@ -1059,7 +1137,10 @@ final class TieredGatesEngine: @unchecked Sendable {
                 // WorkspaceSandbox is `.off` for this tab/project: trust (`.cantrip/gates.json` SHA),
                 // executable allowlist, repo-containment, AgentPolicyGate, TOCTOU staging, and clean-tree
                 // tamper checks are still enforced, while running trusted ship gates directly without Seatbelt.
-                let env = Self.commandGateEnvironment(tier: tier, gateID: gate.id, sandboxActive: false)
+                var env = Self.commandGateEnvironment(tier: tier, gateID: gate.id, sandboxActive: false)
+                // Gate scripts lease their Simulator through this binary instead of picking a booted one.
+                if let cantripBinary { env["CANTRIP_BIN"] = cantripBinary }
+                for (k, v) in extraEnvironment { env[k] = v }
                 res = try ProcessRunner.run(
                     execPath,
                     resolved.arguments,
@@ -1075,7 +1156,8 @@ final class TieredGatesEngine: @unchecked Sendable {
                 return CommandExecOutcome(
                     status: .failed, durationMS: ms, exitCode: 124,
                     summary: "✗ [\(gate.id)] timed out after \(Int(gate.effectiveTimeout))s",
-                    output: TestOutputCompactor.redactSecrets(String(res.text.suffix(2_000))), rawLogPath: nil
+                    output: TestOutputCompactor.redactSecrets(String(res.text.suffix(2_000))), rawLogPath: nil,
+                    timedOut: true
                 )
             }
             let commandDesc = ([URL(fileURLWithPath: resolved.executable).lastPathComponent] + resolved.arguments).joined(separator: " ")
@@ -1094,7 +1176,8 @@ final class TieredGatesEngine: @unchecked Sendable {
                 exitCode: res.status,
                 summary: compacted.summaryLine,
                 output: verbose ? TestOutputCompactor.redactSecrets(res.text) : (res.succeeded ? nil : compacted.compactedText),
-                rawLogPath: compacted.rawLogPath
+                rawLogPath: compacted.rawLogPath,
+                signal: res.signal
             )
         } catch {
             let ms = max(1, Int(Date().timeIntervalSince(t0) * 1000))
@@ -1346,7 +1429,7 @@ final class TieredGatesEngine: @unchecked Sendable {
         let changedFiles: [String]
     }
 
-    private func resolveRepoRoot(from directory: String) throws -> String {
+    func resolveRepoRoot(from directory: String) throws -> String {
         let canonicalDir = try WorkspaceSandbox.canonicalRealPath(directory, requireExisting: true)
         if let res = try? ProcessRunner.run("/usr/bin/git", ["-C", canonicalDir, "rev-parse", "--show-toplevel"],
                                             errorOutput: .discard, timeout: 10),
@@ -1461,6 +1544,8 @@ final class TieredGatesEngine: @unchecked Sendable {
         feed(gate.cwd ?? ".")
         feed(configSHA256)
         feed(ProcessInfo.processInfo.environment["DEVELOPER_DIR"] ?? "")
+        // The selected Xcode's build: a pass on one SDK never counts for another.
+        feed(GateToolchain.selectedXcode()?.build ?? "")
         if let resolved = try? resolveValidatedCommand(gate, repoRoot: repoRoot) {
             feed(fileSHA256OrPath(resolved.executable))
         }
@@ -1697,7 +1782,7 @@ final class TieredGatesEngine: @unchecked Sendable {
         return verified
     }
 
-    private func requireGitHEAD(repoRoot: String) throws -> String {
+    func requireGitHEAD(repoRoot: String) throws -> String {
         let headRes = try ProcessRunner.run("/usr/bin/git", ["-C", repoRoot, "rev-parse", "HEAD"],
                                             errorOutput: .discard, timeout: 10)
         guard headRes.succeeded else {
@@ -1853,7 +1938,7 @@ final class TieredGatesEngine: @unchecked Sendable {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    private func assertMatchesBaseCommit(relativePath: String, repoRoot: String, baseCommit: String) throws {
+    func assertMatchesBaseCommit(relativePath: String, repoRoot: String, baseCommit: String) throws {
         guard let res = try? ProcessRunner.run("/usr/bin/git", ["-C", repoRoot, "diff", "--name-only", "\(baseCommit)...HEAD", "--", relativePath],
                                                errorOutput: .discard, timeout: 10),
               res.succeeded else { return }

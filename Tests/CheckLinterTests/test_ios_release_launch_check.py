@@ -906,5 +906,34 @@ sys.exit(0)
             self.assertIn("xcrun:simctl launch", log4)
 
 
+class SimulatorLeaseAndBuildFolderTests(unittest.TestCase):
+    def test_cantrip_bin_that_is_not_runnable_stops_instead_of_picking_a_simulator(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = str(Path(tmp) / "no-such-cantrip")
+            with self.assertRaises(lc.LaunchCheckError) as ctx:
+                lc.find_cantrip_binary({"CANTRIP_BIN": missing})
+            self.assertIn("no simulator can be leased", str(ctx.exception))
+
+    def test_cantrip_bin_is_used_when_runnable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / "Cantrip"
+            fake.write_text("#!/bin/sh\nexit 0\n")
+            fake.chmod(0o755)
+            self.assertEqual(lc.find_cantrip_binary({"CANTRIP_BIN": str(fake)}), fake)
+
+    def test_worktree_finds_the_main_checkout(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            main = Path(tmp) / "main"
+            main.mkdir()
+            _git(main, "init", "-q", "-b", "main")
+            (main / "a.txt").write_text("a\n")
+            _git(main, "add", "a.txt")
+            _git(main, "commit", "-q", "-m", "init")
+            tree = Path(tmp) / "tree"
+            _git(main, "worktree", "add", "-q", str(tree), "-b", "child")
+            self.assertEqual(lc.primary_checkout(tree).resolve(), main.resolve())
+            self.assertIsNone(lc.primary_checkout(Path(tmp) / "not-a-repo"))
+
+
 if __name__ == "__main__":
     unittest.main()
