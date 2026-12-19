@@ -977,6 +977,10 @@ extension ChatSession {
                 deferredInjectionDone = true
                 return
             }
+            if let emptyTurn = emptyTurnFailure() {
+                handle(.failure(emptyTurn))
+                return
+            }
             if continueWithCantripHomeCorrection() { return }
             turnProfiler?.backendDone()
             finalizeRunningActivities(as: .succeeded)

@@ -265,6 +265,29 @@ extension ChatSession {
     /// Whether the interrupted run got anywhere (tool steps or partial
     /// text). A run that died before doing anything isn't "resumable" —
     /// there are no previous steps to pick up from.
+    /// Why a turn that just finished counts as failed: it ended with no reply text, no reasoning,
+    /// no tool call, and the backend reported 0 output tokens, so it never did anything (a CLI that
+    /// exited before starting, a session it couldn't open). It fails like any backend error, so the
+    /// user sees it and the fallback order applies, instead of a successful empty reply. Nil when
+    /// the turn produced something or its backend reported no token counts; local slash commands
+    /// (`/compact`, …) may legitimately say nothing.
+    func emptyTurnFailure() -> String? {
+        guard let runID = currentRunID, cantripHomeCorrection == nil, !councilRunning,
+              currentRunPrompt?.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/") != true else { return nil }
+        let silent = messages.allSatisfy { message in
+            message.runID != runID || message.role != .assistant
+                || (message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    && message.thinking.isEmpty && message.activities.isEmpty)
+        }
+        guard silent, currentRunOutputTokens == 0, (turnProfiler?.toolCount ?? 0) == 0 else { return nil }
+        let kind = runningBackendKind ?? currentRunBackend
+        let model = kind.map { runModel(for: $0) } ?? ""
+        let label = kind.map { model.isEmpty ? $0.rawValue : "\($0.rawValue) · \(settings.fallbackModelLabel($0, model))" }
+            ?? "The backend"
+        Log.write("empty-turn: \(label) finished with no text, tool calls or output tokens")
+        return "\(label) finished without an answer: no text, no tool calls and 0 output tokens."
+    }
+
     var lastRunHadProgress: Bool {
         messages.contains { message in
             message.runID == currentRunID && message.role == .assistant

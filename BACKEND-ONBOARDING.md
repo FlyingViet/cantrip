@@ -208,9 +208,11 @@ live run.
 - Send `.heartbeat` for progress-only events. A Claude build that sent only `tool_progress` for
   15 minutes was killed by the inactivity watchdog (751f6eb).
 - A turn that stops on a limit error ends as a failure, not a reply (86abf76).
-- Treat an error result with no reply text, or a process that exits mid-turn without its
-  result, as `.failure`. Three Claude Code turns on 2026-12-19 ended in 0.1 s with 0 tokens and
-  were saved as successful replies.
+- A turn that ends with no text, no reasoning, no tool call and 0 reported output tokens is a
+  failure for every backend (`ChatSession.emptyTurnFailure`): the user sees why and the fallback
+  order applies. Report real token counts, and treat an error result with no reply text, or a
+  process that exits mid-turn without its result, as `.failure`. Three Claude Code turns on
+  2026-12-19 ended in 0.1 s with 0 tokens and were saved as successful replies.
 - When the process caused the failure, send `.processExit` (exit status, stderr, the CLI's
   reason) just before `.failure`, or alone when the backend recovered. It is saved as a
   `backend_exit` session event.
@@ -497,7 +499,7 @@ Checked against `main` on 2026-10-31; Copilot SDK compatibility updated for 1.0.
 | Antigravity | Delete Message leaves agy's own conversation files unchanged (it only starts a new conversation); a system prompt: `ReplyVisibility`, card guidance for `weather` and `card` blocks (Home's protocol has it), `SimulatorPool` and `watch-`/`side-` guidance are missing, and Cantrip's folder rules go ahead of a conversation's first message instead (again when they change); per-tab MCP switches for local servers (agy reads MCP servers only from `~/.gemini/config/mcp_config.json`, which Cantrip writes); `RemoteAskpass`; `.usageLimit` from a run's error (limits are detected only from the usage read and phrase matching); `.heartbeat`; stopping one subagent; live steering (the CLI has none); build cards get no `[n/m]` steps and transfer cards no streamed progress, and neither is checked live |
 | Claude Code | Stopping one foreground Task subagent (the CLI can stop only background agents); Delete Message scrubs only the tab's current session file, not earlier sessions' files or subagent transcripts; build cards get no `[n/m]` steps and transfer cards move only when the agent reads a background shell (`BashOutput`) or the command ends (stream-json sends no command output until the step ends) |
 | Codex | Delete Message scrubs only the tab's current thread's rollout file; `watch-`/`side-` background agents and wake-up turns (Codex's agents end with the turn); stopping one subagent (no API); Auto routing, queue plans, Done-when checks and memory upkeep (no tool-free one-shot mode wired); idle process release (each tab's app server stays up); shared servers that sign in through Cantrip's relay not yet run live (local `-c` servers were); Windows still runs `codex exec`; build cards not yet checked live |
-| Copilot, Codex, Antigravity, ACP | `.processExit`: a failed run's exit status and stderr aren't saved as a `backend_exit` session event (only Claude Code sends it) |
+| Copilot, Codex, Antigravity, ACP | `.processExit`: a failed run's exit status and stderr aren't saved as a `backend_exit` session event (only Claude Code sends it); an empty turn is still caught by `emptyTurnFailure` when it reports 0 output tokens |
 | Copilot Remote | Delete Message can't reach the remote server's session; Cantrip only starts a new one |
 | ACP (generic JSON-RPC 2.0 stdio) | Live mid-turn steering (`injectMidTurn`), subagent cancel, structured provider usage/quota polling (`UsageTracker` / `CopilotUsage`), and tool-free one-shot routing / OpenAI endpoint calls depend on optional vendor extensions not standardized in core ACP v1 (each fails cleanly or falls back); Delete Message starts a fresh ACP session rather than mutating third-party agent storage; Windows local host support is macOS-only so far |
 | Agent policy | Reads that Codex runs on its own under `untrusted` (`cat`, `ls`) never reach Cantrip, so read and `any` path rules can't stop them on Codex; deletes done inside an interpreter (`python3 -c 'os.remove(…)'`) aren't matched by `deletesOutside`; a delete whose target is a variable (`rm -rf "$OUT"`) can't be checked; Claude Code and Codex in Terminal get only the deny rules they can express (plain command prefixes, whole MCP servers, `~` paths) |

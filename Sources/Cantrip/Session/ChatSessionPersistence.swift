@@ -707,6 +707,7 @@ extension ChatSession {
         currentAttempt = 1
         currentRunCostUSD = 0
         currentRunHasCost = false
+        currentRunOutputTokens = nil
         promptUsageMessageID = nil
         activityStartedAt.removeAll()
         journaledChildren.removeAll()
@@ -871,6 +872,7 @@ extension ChatSession {
 
     func recordUsage(_ usage: BackendUsage) {
         turnProfiler?.usage(usage)
+        if usage.reportsOutput { currentRunOutputTokens = (currentRunOutputTokens ?? 0) + usage.outputTokens }
         if usage.costUSD > 0, usage.costUSD.isFinite {
             currentRunCostUSD += usage.costUSD
             currentRunHasCost = true
@@ -1123,6 +1125,7 @@ extension ChatSession {
         currentRunSmartRouting = nil
         currentRunCostUSD = 0
         currentRunHasCost = false
+        currentRunOutputTokens = nil
         reportedUsageLimit = nil
         currentRunAttempts = []
         currentAttempt = 0

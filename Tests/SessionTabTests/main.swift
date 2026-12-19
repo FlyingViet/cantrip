@@ -213,6 +213,10 @@ struct SessionTabTests {
             try await testSilentBackendRuns()
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "empty-turn" {
+            try await testEmptyTurnFailsOver()
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "outage-failover" {
             try await testOutageFailover()
             return

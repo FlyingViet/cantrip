@@ -1,5 +1,18 @@
 import Foundation
 
+/// A backend that ends a turn without sending anything.
+private final class SilentBackend: Backend {
+    var requests: [BackendRequest] = []
+    var sink: ((BackendEvent) -> Void)?
+
+    func send(_ request: BackendRequest, workdir: String, onEvent: @escaping (BackendEvent) -> Void) {
+        requests.append(request)
+        sink = onEvent
+    }
+    func cancel() {}
+    func reset() {}
+}
+
 /// 2026-12-19 07:06Z, Home Network tab: three turns on Claude Code ended in ~0.1 s with no reply,
 /// 0 tokens and no tool calls, and were recorded as succeeded, so the tab went quietly idle. The
 /// CLI had been launched with `--resume` for a session whose transcript no longer existed: Claude
@@ -9,6 +22,7 @@ extension SessionTabTests {
     @MainActor
     static func testSilentBackendRuns() async throws {
         try await testClaudeStaleResume()
+        try await testEmptyTurnFailsOver()
     }
 
     /// A saved Claude session that no longer exists: the turn is retried once in a new session
@@ -87,6 +101,78 @@ extension SessionTabTests {
         precondition(vanished.failure?.contains("exited with status 0 before finishing the turn") == true
                         && !vanished.log.contains("done") && vanished.exits.first?.status == 0,
                      "A silent clean exit mid-turn fails the turn: \(vanished.log) \(vanished.failure ?? "")")
+    }
+
+    /// Any backend: a turn that ends with no text, no tool call and no output tokens is a failure.
+    /// The user sees why, the run moves to the next backend in the fallback order, and telemetry
+    /// records the empty turn as failed and the backup's turn as a fallback.
+    @MainActor
+    static func testEmptyTurnFailsOver() async throws {
+        let settings = AppSettings.shared
+        settings.memoryEnabled = false
+        settings.voiceMode = false
+        let savedBackend = settings.backend
+        settings.backend = .claudeCode
+        settings.limitFallbackBackends = [BackendKind.antigravity.rawValue]
+        BackendLimitTracker.shared.clear()
+        defer {
+            settings.backend = savedBackend
+            settings.limitFallbackBackends = []
+            BackendLimitTracker.shared.clear()
+        }
+        let claude = SilentBackend()
+        let antigravity = SilentBackend()
+        let chat = ChatSession(copilotBackend: SilentBackend(),
+                               backendOverrides: [.claudeCode: claude, .antigravity: antigravity])
+        defer { chat.cancel() }
+        let startedAt = Date()
+        chat.submitRemote("check the NAS", mode: .queue)
+        try await waitForJournalTest { claude.requests.count == 1 }
+        claude.sink?(.usage(BackendUsage(backend: "Claude Code", costUSD: 0, inputTokens: 0, outputTokens: 0)))
+        claude.sink?(.done)
+        try await waitForJournalTest { antigravity.requests.count == 1 }
+        let errors = chat.messages.filter { $0.role == .error }.map(\.text)
+        print("Empty turn: errors=\(errors) fallbackRequests=\(antigravity.requests.count)")
+        precondition(errors.contains { $0.contains("finished without an answer") },
+                     "The user sees that the backend returned nothing: \(errors)")
+        precondition(antigravity.requests.count == 1 && antigravity.requests[0].prompt.contains("check the NAS"),
+                     "The task continues on the next backend in the fallback order")
+        antigravity.sink?(.textDelta("The NAS is healthy."))
+        antigravity.sink?(.usage(BackendUsage(backend: "Antigravity", costUSD: 0, inputTokens: 10, outputTokens: 5)))
+        antigravity.sink?(.done)
+        try await waitForJournalTest { !chat.isStreaming }
+
+        // A backend's exit status and stderr are saved in the run's history.
+        chat.submitRemote("check the NAS again", mode: .queue)
+        try await waitForJournalTest { claude.requests.count == 2 || antigravity.requests.count == 2 }
+        let second = claude.requests.count == 2 ? claude : antigravity
+        second.sink?(.processExit(BackendProcessExit(backend: "Claude Code", status: 1,
+                                                     stderr: "No conversation found with session ID: x",
+                                                     reason: "resume_target_not_found")))
+        second.sink?(.failure("Claude Code exited with status 1 before starting the turn: No conversation found"))
+        let backupRequests = antigravity.requests.count
+        try await waitForJournalTest {
+            (!chat.isStreaming && !chat.autoResumePending) || antigravity.requests.count > backupRequests
+        }
+        try await chat.flushJournal()
+        let exits = RunJournal.loadSQLiteEvents(sessionID: chat.id).filter { $0.kind == .backendExit }
+        print("Backend exits in session_events: \(exits.map { "status=\($0.exitStatus ?? -1) stderr=\($0.stderr ?? "")" })")
+        precondition(exits.count == 1 && exits[0].exitStatus == 1
+                        && exits[0].stderr == "No conversation found with session ID: x"
+                        && exits[0].reason == "resume_target_not_found" && exits[0].status == "failed",
+                     "The exit status and stderr are in session_events: \(exits)")
+        for backend in [claude, antigravity] where backend.requests.count > 0 { backend.sink?(.done) }
+        chat.cancel()
+
+        let telemetry = HarnessTelemetryStore.shared
+        let tabKey = telemetry.anonymizedID(chat.id.uuidString, prefix: "tab")
+        let turns = telemetry.loadRecords(since: startedAt.addingTimeInterval(-1))
+            .filter { $0.kind == .turn && $0.tabKey == tabKey }
+        let shape = turns.map { "\($0.backend ?? "")/succeeded=\($0.succeeded.map(String.init) ?? "nil")/fallbacks=\($0.fallbackCount ?? -1)" }
+        print("Empty turn telemetry: \(shape)")
+        precondition(turns.count >= 2 && turns[0].succeeded == false && turns[1].succeeded == true
+                        && turns[1].fallbackCount == 1,
+                     "The empty turn is failed and the backup's turn counts as a fallback: \(shape)")
     }
 
     @MainActor
