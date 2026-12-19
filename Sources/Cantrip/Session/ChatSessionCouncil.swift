@@ -779,6 +779,12 @@ extension ChatSession {
                     self.armWatchdog()
                     return
                 }
+                // The agent is waiting on the user's answer: silence is expected, however long.
+                if !self.pendingInputs.isEmpty {
+                    Log.write("watchdog: waiting on the user's answer — keeping the run available")
+                    self.armWatchdog()
+                    return
+                }
                 Log.write("watchdog: no backend activity for \(Int(self.inactivityLimit))s — force-cancelling")
                 if let shell = self.shellProcess { // hung !/command runs too
                     shell.terminate()

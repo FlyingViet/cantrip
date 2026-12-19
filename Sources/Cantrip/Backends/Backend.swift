@@ -520,7 +520,9 @@ struct InputRequestSnapshot: Codable, Equatable, Identifiable {
 }
 
 struct InputRequestAnswer: Codable {
-    enum Decision: String, Codable { case approve, deny, submit, cancel }
+    /// `unanswered`: only Cantrip sends it, when a request with a fixed lifetime ran out before the
+    /// user replied. Agents must hear "no answer yet", never "dismissed" or "declined".
+    enum Decision: String, Codable { case approve, deny, submit, cancel, unanswered }
     let decision: Decision
     var text: String?
 }
@@ -546,20 +548,33 @@ final class BackendInputRequest {
         set { lock.withLock { resolvedCallback = newValue } }
     }
 
+    /// How long an open-ended request advertises itself to clients (`expiresAt`). Nothing times it
+    /// out: it waits until the user answers, the agent withdraws it, or its turn ends.
+    static let openEndedLifetime: TimeInterval = 30 * 86_400
+
+    /// False for open-ended requests (the default): no expiry timer runs for them.
+    let expires: Bool
+
+    /// `lifetime` nil (agent questions and approvals): the request never expires on its own, so a
+    /// prompt the user hasn't seen yet is never silently dismissed. Pass a lifetime only where the
+    /// other side has a hard limit of its own (a device-login code, a hook's timeout, a
+    /// fail-closed privacy or connector check); when it runs out the handler gets `.unanswered`.
     init(kind: InputRequestSnapshot.Kind, source: String, title: String, detail: String,
          choices: [String] = [], allowsFreeform: Bool = false, url: String? = nil, code: String? = nil,
-         lifetime: TimeInterval = 600, handler: @escaping (InputRequestAnswer) -> Void) {
+         lifetime: TimeInterval? = nil, handler: @escaping (InputRequestAnswer) -> Void) {
+        expires = lifetime != nil
         snapshot = InputRequestSnapshot(id: UUID(), kind: kind, source: String(source.prefix(160)),
             title: String(title.prefix(240)), detail: detail,
             choices: choices, allowsFreeform: allowsFreeform, url: url, code: code,
-            expiresAt: Date().addingTimeInterval(lifetime).timeIntervalSince1970)
+            expiresAt: Date().addingTimeInterval(lifetime ?? Self.openEndedLifetime).timeIntervalSince1970)
         self.handler = handler
     }
 
     var isPending: Bool { lock.withLock { handler != nil } }
 
     func respond(_ answer: InputRequestAnswer) throws {
-        guard Date().timeIntervalSince1970 < snapshot.expiresAt else { cancel(); throw InputRequestError.unavailable }
+        guard Date().timeIntervalSince1970 < snapshot.expiresAt else { expire(); throw InputRequestError.unavailable }
+        guard answer.decision != .unanswered else { throw InputRequestError.invalidAnswer }
         guard answer.text?.utf8.count ?? 0 <= 8192 else { throw InputRequestError.invalidAnswer }
         if answer.decision == .cancel || answer.decision == .deny {
             guard answer.text == nil else { throw InputRequestError.invalidAnswer }
@@ -582,9 +597,14 @@ final class BackendInputRequest {
         onResolved?()
     }
 
-    func cancel() {
+    func cancel() { close(.cancel) }
+
+    /// The request's fixed lifetime ran out with no reply: the asker hears "unanswered".
+    func expire() { close(.unanswered) }
+
+    private func close(_ decision: InputRequestAnswer.Decision) {
         let callback = lock.withLock { let value = handler; handler = nil; return value }
-        callback?(InputRequestAnswer(decision: .cancel))
+        callback?(InputRequestAnswer(decision: decision))
         if callback != nil { onResolved?() }
     }
 }

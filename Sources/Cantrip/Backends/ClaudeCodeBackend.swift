@@ -863,7 +863,8 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
             self?.queue.async {
                 guard let self, self.process === owner, self.inputRequests.removeValue(forKey: id) != nil else { return }
                 guard answer.decision == .submit, let value = answer.text else {
-                    self.sendControlResponse(id: id, response: ["behavior": "deny", "message": "User cancelled the question."])
+                    self.sendControlResponse(id: id, response: ["behavior": "deny",
+                                                                "message": Self.unansweredQuestionMessage(answer.decision)])
                     return
                 }
                 var answers = answers
@@ -873,6 +874,14 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
         }
         inputRequests[id] = pending
         currentOnEvent?(.inputRequired(pending))
+    }
+
+    /// What the agent hears when a question closes without an answer: an explicit cancel by the
+    /// user, or (only for requests with a fixed lifetime) no reply in time, which is not a dismissal.
+    static func unansweredQuestionMessage(_ decision: InputRequestAnswer.Decision) -> String {
+        decision == .unanswered
+            ? "The user hasn't answered yet: the question is unanswered, not dismissed. Don't assume an answer; ask again or wait for their reply."
+            : "User cancelled the question."
     }
 
     private func cancelInputs() {

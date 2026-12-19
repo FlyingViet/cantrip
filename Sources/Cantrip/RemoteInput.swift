@@ -42,16 +42,19 @@ extension ChatSession {
             WatchSurfaceStore.shared.publishInput(request.snapshot, sessionID: id, sessionTitle: title)
         }
         onInputNeeded?(request.snapshot)
+        // Agent questions and approvals are open-ended: they stay on screen until answered, the
+        // agent withdraws them, or the turn stops. Only requests with a hard outside limit expire.
+        guard request.expires else { return }
         let delay = max(0, request.snapshot.expiresAt - Date().timeIntervalSince1970)
         inputExpiryTasks[id] = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(delay)) }
+            do { try await Task.sleep(for: .seconds(delay)) } // check:allow-timer: fixed-lifetime input request
             catch is CancellationError { return }
             catch { Log.write("input: expiry timer failed"); return }
             guard let self, let pending = self.inputRequests[id] else { return }
-            pending.cancel()
-            WatchSurfaceStore.shared.markInputResolved(requestID: id, status: "expired", detail: "Request expired.")
+            pending.expire()
+            WatchSurfaceStore.shared.markInputResolved(requestID: id, status: "expired", detail: "No answer in time.")
             self.removeInput(id)
-            self.deliveryStatusForInput("Input request expired. The waiting action was cancelled.")
+            self.deliveryStatusForInput("No answer arrived before this request's time limit, so it closed as unanswered.")
         }
     }
 
@@ -63,6 +66,7 @@ extension ChatSession {
         case .deny: "denied"
         case .submit: "submitted"
         case .cancel: "cancelled"
+        case .unanswered: "expired"
         }
         WatchSurfaceStore.shared.markInputResolved(
             requestID: id,

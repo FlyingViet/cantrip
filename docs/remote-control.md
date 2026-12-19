@@ -737,6 +737,14 @@ deduplicated, and unsent retries are removed when resolved. Already-delivered
 Apple banners may remain. Older registration clients do not opt in to input
 alerts until updated. Unsaved Private tabs and Private Local are excluded.
 
+Agent questions and approvals never time out: they wait (and the run's inactivity
+watchdog waits with them) until you answer, the agent withdraws them, or the turn
+stops. Their `expiresAt` is 30 days out and only advertises that. Requests with a
+hard outside limit keep it: a device-login code, Antigravity's 600 s hook, and the
+fail-closed Privacy Gate and connector checks. When one of those runs out, the
+asker is told the request is **unanswered** (`decision: "unanswered"`, which
+clients can't send), never that you cancelled or dismissed it.
+
 Cantrip Home's background runs (scheduled tasks and incident investigations)
 run in hidden sessions that are never tabs. Their input pushes read **Cantrip
 Home needs your input** and open Cantrip Agent's Home Background list on that

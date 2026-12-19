@@ -74,7 +74,7 @@ extension RemoteControlServer {
             case .deny, .cancel:
                 _ = try ActionBroker.shared.cancel(id: actionCard.id, actor: "watch")
                 return "cancelled"
-            case .submit:
+            case .submit, .unanswered:
                 throw WatchSurfaceActionError.badRequest("Use Approve or Cancel on Apple Watch; edit on iPhone or Mac.")
             }
         }
@@ -98,6 +98,7 @@ extension RemoteControlServer {
                 case .deny: return "denied"
                 case .submit: return "submitted"
                 case .cancel: return "cancelled"
+                case .unanswered: return "expired" // respondToInput rejects it; kept exhaustive
                 }
             } catch let error as InputRequestError {
                 if error == .unavailable {

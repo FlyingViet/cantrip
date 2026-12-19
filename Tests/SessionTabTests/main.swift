@@ -361,6 +361,10 @@ struct SessionTabTests {
             try await testAgentPolicyRemote()
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "input" {
+            try await testOpenEndedPrompt()
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "notifications" {
             try await testRemoteNotifications()
             try await testRemoteBadges()

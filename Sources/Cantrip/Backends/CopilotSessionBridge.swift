@@ -198,7 +198,11 @@ enum CopilotSessionBridge {
       if (!runID || stopping) return Promise.resolve({ decision: 'cancel' });
       const id = randomUUID(), owner = runID;
       return new Promise(resolve => {
-        const timer = setTimeout(() => answerInput({ id, runID: owner, decision: 'cancel' }), 600000);
+        // Questions and approvals wait for the user however long it takes (Cantrip closes them
+        // when the turn stops); only Cantrip's own policy checks get a safety limit.
+        const timer = kind === 'policy'
+          ? setTimeout(() => answerInput({ id, runID: owner, decision: 'cancel' }), 600000)
+          : undefined;
         inputs.set(id, { owner, resolve, timer });
         emit({ kind: 'input', runID: owner, id, inputKind: kind, detail: String(detail), ...options });
       });
@@ -372,6 +376,7 @@ enum CopilotSessionBridge {
           title: 'Copilot needs your answer', choices: request.choices || [],
           allowsFreeform: request.allowFreeform !== false
         }).then(answer => {
+          if (answer.decision === 'unanswered') throw new Error("The user hasn't answered yet: the question is unanswered, not dismissed. Don't assume an answer.");
           if (answer.decision !== 'submit') throw new Error('User cancelled the input request.');
           return {answer:answer.text,wasFreeform:!(request.choices || []).includes(answer.text)};
         }),

@@ -20,6 +20,7 @@ extension SessionTabTests {
         let original = settings.backend, memory = settings.memoryEnabled
         settings.backend = .copilot; settings.memoryEnabled = false
         defer { settings.backend = original; settings.memoryEnabled = memory }
+        try await testOpenEndedPrompt()
         let backend = InputBackendFixture()
         let chat = ChatSession(copilotBackend: backend)
         chat.submitRemote("Input lifecycle fixture")
@@ -91,6 +92,59 @@ extension SessionTabTests {
         try await testInputPush()
         try testInputWeb()
         print("Remote input: lifecycle, single-use replies, expiry, Stop, secret isolation, API, SDK bridge, real askpass and APNs passed")
+    }
+
+    /// CrazyGame tab, 2026-12-19 00:13:43: an agent's AskUserQuestion closed at 00:23:43 (exactly
+    /// 600 s) as "User cancelled the question." although no one had answered or seen it. Agent
+    /// questions must stay pending, and the run must stay alive, until the user answers.
+    @MainActor
+    static func testOpenEndedPrompt() async throws {
+        let settings = AppSettings.shared
+        let original = settings.backend, memory = settings.memoryEnabled
+        settings.backend = .copilot; settings.memoryEnabled = false
+        defer { settings.backend = original; settings.memoryEnabled = memory }
+        let backend = InputBackendFixture()
+        let chat = ChatSession(copilotBackend: backend)
+        defer { chat.cancel() }
+        chat.submitRemote("Open-ended prompt fixture")
+        try await waitForJournalTest { backend.events != nil }
+        // Short enough to fire several times while the question waits.
+        chat.inactivityLimit = 0.05
+        var answers: [InputRequestAnswer] = []
+        let question = BackendInputRequest(kind: .question, source: "Claude Code", title: "Your answer is needed",
+            detail: "OK to restart Studio now?", choices: ["Restart now (Recommended)", "Not yet"],
+            allowsFreeform: true) { answers.append($0) }
+        backend.events?(.inputRequired(question))
+        try await waitForJournalTest { chat.pendingInputs.count == 1 }
+        let advertised = question.snapshot.expiresAt - Date().timeIntervalSince1970
+        precondition(advertised > 86_400,
+                     "An agent question advertises it closes in \(Int(advertised)) s; it must wait for the user")
+        precondition(chat.inputExpiryTasks[question.snapshot.id] == nil,
+                     "An expiry timer is armed for an agent question; it would dismiss it unanswered")
+        try await Task.sleep(for: .milliseconds(400))
+        precondition(chat.isStreaming && question.isPending && chat.pendingInputs.count == 1 && answers.isEmpty,
+                     "The run watchdog ended a turn that was waiting on the user's answer")
+        try chat.respondToInput(id: question.snapshot.id,
+                                answer: .init(decision: .submit, text: "Restart now (Recommended)"))
+        precondition(answers.map(\.text) == ["Restart now (Recommended)"] && chat.pendingInputs.isEmpty)
+        // Clients can never send "unanswered" themselves.
+        let approval = BackendInputRequest(kind: .approval, source: "fixture", title: "Allow?", detail: "") { answers.append($0) }
+        chat.receiveInput(approval)
+        do {
+            let forged = try JSONDecoder().decode(InputRequestAnswer.self, from: Data(#"{"decision":"unanswered"}"#.utf8))
+            try chat.respondToInput(id: approval.snapshot.id, answer: forged)
+            preconditionFailure("A client answered a prompt as unanswered")
+        } catch InputRequestError.invalidAnswer {
+        } catch is DecodingError {}
+        precondition(approval.isPending)
+        // Where an outside limit forces a lifetime, running out reaches the asker as "unanswered".
+        let limited = BackendInputRequest(kind: .approval, source: "fixture", title: "Limited",
+            detail: "", lifetime: 0.03) { answers.append($0) }
+        chat.receiveInput(limited)
+        try await waitForJournalTest { !limited.isPending }
+        precondition(answers.last?.decision.rawValue == "unanswered",
+                     "An expired prompt told the agent \(answers.last.map { "\($0.decision)" } ?? "nothing"), not unanswered")
+        print("Open-ended prompt: no expiry, watchdog holds the run, answered once, limited one closes as unanswered")
     }
 
     @MainActor

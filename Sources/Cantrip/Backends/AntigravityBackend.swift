@@ -1633,9 +1633,14 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
             kind: .approval,
             source: guardrail != nil ? "Cantrip Home" : "Antigravity",
             title: title,
-            detail: detail
+            detail: detail,
+            // agy gives up on its hook after `AntigravityHook.timeout`; close the prompt just before.
+            lifetime: TimeInterval(AntigravityHook.timeout - 15)
         ) { [weak self] answer in
-            if answer.decision == .approve {
+            if answer.decision == .unanswered {
+                respond("deny", "The user hasn't answered this approval yet (unanswered, not declined), so it was skipped. "
+                    + "Say so in your reply and ask again if it's still needed.")
+            } else if answer.decision == .approve {
                 if let scope, !scope.isEmpty {
                     self?.stateLock.withLock {
                         _ = self?.approvedGuardrailScopes.insert(scope)
