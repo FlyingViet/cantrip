@@ -240,12 +240,15 @@ struct CantripFollowingScrollView<Content: View>: View {
                 offsets.programmaticY = nil
             }
             let wasFollowing = follow.isFollowing
-            if follow.geometryChanged(contentHeight: reading.contentHeight, distanceFromBottom: reading.distanceFromBottom, offsetY: reading.offsetY) {
+            let shouldScroll = follow.geometryChanged(contentHeight: reading.contentHeight, distanceFromBottom: reading.distanceFromBottom, offsetY: reading.offsetY)
+            NSLog("TRACE_STALL [%@] h=%.1f d=%.1f y=%.1f wasF=%d nowF=%d should=%d progY=%@", accessibilityPrefix, reading.contentHeight, reading.distanceFromBottom, reading.offsetY, wasFollowing ? 1 : 0, follow.isFollowing ? 1 : 0, shouldScroll ? 1 : 0, String(describing: offsets.programmaticY))
+            if shouldScroll {
                 scrollToBottom()
             } else if (!follow.isFollowing || !wasFollowing), !follow.userIsScrolling, !position.isPositionedByUser,
                       offsets.programmaticY.map({ abs($0 - reading.offsetY) > 0.5 }) ?? true {
                 // Moved without a drag (VoiceOver, keyboard, programmatic scroll): sync `position`
                 // while unpinned (and on re-pin) so `.initialOffset` or a prior offset doesn't snap back.
+                NSLog("TRACE_STALL [%@] SYNC y=%.1f", accessibilityPrefix, reading.offsetY)
                 scrollToOffset(reading.offsetY)
             }
         }
