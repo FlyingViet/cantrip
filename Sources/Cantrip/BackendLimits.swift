@@ -41,30 +41,82 @@ enum UsageLimit {
 
     static func isLimitError(_ text: String) -> Bool {
         let lowered = text.lowercased()
-        return phrases.contains { lowered.contains($0) }
+        return phrases.contains { lowered.contains($0) } || saysQuotaReached(lowered)
     }
 
-    /// When the limit lifts, if the message says: Claude's `…limit reached|<epoch>` form or
-    /// "try again in 2 hours 5 minutes" (Copilot, Codex).
+    /// Quotas that belong to the machine or a service the task touches, not the AI plan
+    /// ("Disk quota reached" from a tool the run called).
+    private static let foreignQuotaWords = [
+        "disk quota", "storage quota", "file quota", "inode quota", "mailbox quota", "memory quota", "edquot",
+    ]
+
+    private static let quotaReachedRegex = try! NSRegularExpression(
+        pattern: #"\bquota\s+(?:has\s+been\s+|was\s+|is\s+)?reached\b"#
+    )
+
+    /// Plan-quota wording that isn't one fixed phrase, such as Antigravity's "Individual quota
+    /// reached. Please upgrade your subscription to increase your limits. Resets in 4h44m53s.":
+    /// a quota said to be reached, an upgrade offered to lift a limit, or a limit or quota that
+    /// "resets in" a stated time. `lowered` is already lowercased.
+    private static func saysQuotaReached(_ lowered: String) -> Bool {
+        guard lowered.contains("quota") || lowered.contains("limit"),
+              !foreignQuotaWords.contains(where: { lowered.contains($0) }) else { return false }
+        if lowered.contains("individual quota")
+            || quotaReachedRegex.firstMatch(in: lowered, range: NSRange(lowered.startIndex..., in: lowered)) != nil {
+            return true
+        }
+        if ["upgrade your subscription", "upgrade your plan", "upgrade to increase"].contains(where: { lowered.contains($0) }) {
+            return true
+        }
+        return duration(after: ["resets in ", "reset in "], in: lowered) != nil
+    }
+
+    /// When the limit lifts, if the message says: Claude's `…limit reached|<epoch>` form,
+    /// "try again in 2 hours 5 minutes" (Copilot, Codex) or "Resets in 4h44m53s" (Antigravity).
     static func resetDate(in text: String, now: Date = Date()) -> Date? {
         if let bar = text.lastIndex(of: "|"),
            let epoch = TimeInterval(text[text.index(after: bar)...].trimmingCharacters(in: .whitespacesAndNewlines)),
            epoch > now.timeIntervalSince1970 {
             return Date(timeIntervalSince1970: epoch)
         }
-        let lowered = text.lowercased()
-        guard let start = lowered.range(of: "try again in ") else { return nil }
-        let units: [(String, TimeInterval)] = [("day", 86_400), ("hour", 3_600), ("minute", 60), ("second", 1)]
-        var seconds: TimeInterval = 0
-        let words = lowered[start.upperBound...].split(whereSeparator: { !$0.isLetter && !$0.isNumber })
-        var index = 0
-        while index + 1 < words.count, let value = Double(words[index]),
-              let unit = units.first(where: { words[index + 1].hasPrefix($0.0) }) {
-            seconds += value * unit.1
-            index += 2
-            if index < words.count, words[index] == "and" { index += 1 }
+        return duration(after: ["try again in ", "resets in ", "reset in "], in: text.lowercased())
+            .map { now.addingTimeInterval($0) }
+    }
+
+    /// "4h44m53s", "45m", "1d 2h": each part optional, in day-hour-minute-second order.
+    private static let compactDurationRegex = try! NSRegularExpression(
+        pattern: #"^\s*(?:(\d+)\s*d(?![a-z]))?\s*(?:(\d+)\s*h(?![a-z]))?\s*(?:(\d+)\s*m(?![a-z]))?\s*(?:(\d+(?:\.\d+)?)\s*s(?![a-z]))?"#
+    )
+
+    /// Seconds named right after the first of `anchors` in `lowered`, spelled out ("2 hours and
+    /// 5 minutes") or compact ("4h44m53s"); nil when no anchor is followed by a positive duration.
+    private static func duration(after anchors: [String], in lowered: String) -> TimeInterval? {
+        for anchor in anchors {
+            guard let start = lowered.range(of: anchor) else { continue }
+            let rest = lowered[start.upperBound...]
+            let units: [(String, TimeInterval)] = [("day", 86_400), ("hour", 3_600), ("minute", 60), ("second", 1)]
+            var seconds: TimeInterval = 0
+            let words = rest.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+            var index = 0
+            while index + 1 < words.count, let value = Double(words[index]),
+                  let unit = units.first(where: { words[index + 1].hasPrefix($0.0) }) {
+                seconds += value * unit.1
+                index += 2
+                if index < words.count, words[index] == "and" { index += 1 }
+            }
+            if seconds == 0 {
+                let compact = String(rest)
+                if let match = compactDurationRegex.firstMatch(in: compact, range: NSRange(compact.startIndex..., in: compact)) {
+                    for (group, scale) in [(1, 86_400.0), (2, 3_600.0), (3, 60.0), (4, 1.0)] {
+                        if let range = Range(match.range(at: group), in: compact), let value = Double(compact[range]) {
+                            seconds += value * scale
+                        }
+                    }
+                }
+            }
+            if seconds > 0 { return seconds }
         }
-        return seconds > 0 ? now.addingTimeInterval(seconds) : nil
+        return nil
     }
 }
 

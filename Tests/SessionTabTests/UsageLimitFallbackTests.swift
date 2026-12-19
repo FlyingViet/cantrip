@@ -164,7 +164,104 @@ extension SessionTabTests {
         precondition(claude.requests.count == 2 && copilot.requests.count == 3 && codex.requests.count == 2)
         try await testUsageFallbackAPI()
         try await testPerModelFallback()
+        try await testAntigravityIndividualQuota()
         try await testOutageFailover()
+    }
+
+    /// Antigravity ends a run with "Individual quota reached. … Resets in 4h44m53s." (seen
+    /// 2026-12-18 on a CrazyGame run that had already fallen back from Copilot to Antigravity): it's
+    /// the plan's limit, so the run continues on the next backup and Antigravity is skipped until
+    /// the stated reset. Mentions of other quotas, or of quotas in general, aren't limits.
+    @MainActor
+    private static func testAntigravityIndividualQuota() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let exact = "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4h44m53s."
+        let stated: TimeInterval = 4 * 3_600 + 44 * 60 + 53
+        precondition(UsageLimit.isLimitError(exact))
+        precondition(BackendFailoverClassifier.classify(errorText: exact) == .usageLimit(nil))
+        precondition(UsageLimit.resetDate(in: exact, now: now) == now.addingTimeInterval(stated))
+
+        // Variants: no duration, parts of the duration missing, other wordings of the same meaning.
+        let noDuration = "Individual quota reached. Please upgrade your subscription to increase your limits."
+        precondition(BackendFailoverClassifier.classify(errorText: noDuration) == .usageLimit(nil))
+        precondition(UsageLimit.resetDate(in: noDuration, now: now) == nil)
+        precondition(UsageLimit.isLimitError("Quota reached."))
+        precondition(UsageLimit.isLimitError("Your quota has been reached for today."))
+        precondition(UsageLimit.isLimitError("Please upgrade your subscription to increase your limits."))
+        precondition(UsageLimit.isLimitError("Rate limit hit. Resets in 45m."))
+        precondition(UsageLimit.resetDate(in: "Quota reached. Resets in 45m.", now: now) == now.addingTimeInterval(45 * 60))
+        precondition(UsageLimit.resetDate(in: "Quota reached. Resets in 2h.", now: now) == now.addingTimeInterval(2 * 3_600))
+        precondition(UsageLimit.resetDate(in: "Quota reached. Resets in 1h30s", now: now) == now.addingTimeInterval(3_630))
+        precondition(UsageLimit.resetDate(in: "Quota reached. Resets in 1d 2h", now: now) == now.addingTimeInterval(26 * 3_600))
+        precondition(UsageLimit.resetDate(in: "Quota reached. Resets in 3 hours 10 minutes", now: now)
+            == now.addingTimeInterval(3 * 3_600 + 600))
+        precondition(UsageLimit.resetDate(in: "try again in 2 hours and 5 minutes.", now: now)
+            == now.addingTimeInterval(2 * 3_600 + 5 * 60), "Copilot and Codex wording still parses")
+
+        // Negatives: tool and model text that only mentions quotas or resets isn't the plan's limit.
+        for text in [
+            "Disk quota reached while writing build/out.o",
+            "write failed: EDQUOT: quota reached on /Volumes/Build",
+            "TypeError: Cannot read properties of undefined (reading 'quotaReached')",
+            "The README explains how API quotas work and when they reset.",
+            "Connection resets in progress; retrying",
+            "Upgrade your subscription to unlock image generation.",
+        ] {
+            precondition(!UsageLimit.isLimitError(text), "not a usage limit: \(text)")
+            if case .usageLimit = BackendFailoverClassifier.classify(errorText: text) {
+                preconditionFailure("not routed as a usage limit: \(text)")
+            }
+        }
+        precondition(!UsageLimit.isLimitError("You have exceeded your monthly quota (Request ID: X)"),
+                     "Copilot's monthly cap is still decided by its session.error report, not wording")
+
+        // The cooldown is the stated reset, not the default hour.
+        let tracker = BackendLimitTracker()
+        tracker.markLimited(.antigravity, model: "gemini-4-neon-xhigh", message: exact, now: now)
+        precondition(tracker.limitedUntil(.antigravity, model: "gemini-4-neon-xhigh", now: now) == now.addingTimeInterval(stated))
+        precondition(BackendFallback.next(after: .antigravity, model: "gemini-4-neon-xhigh",
+                                          chain: [FallbackEntry(backend: "Antigravity", model: "gemini-4-neon-xhigh"),
+                                                  FallbackEntry(backend: "Claude Code")],
+                                          homeRun: false, tracker: tracker, now: now) == FallbackEntry(backend: "Claude Code"))
+        let quiet = BackendLimitTracker()
+        quiet.markLimited(.antigravity, message: noDuration, now: now)
+        precondition(quiet.limitedUntil(.antigravity, now: now) == now.addingTimeInterval(BackendLimitTracker.defaultCooldown),
+                     "without a duration the default cooldown applies")
+
+        // End to end: a run on Antigravity hits the quota partway and continues on Claude Code.
+        let settings = AppSettings.shared
+        let savedBackend = settings.backend
+        settings.backend = .antigravity
+        settings.limitFallbackBackends = [BackendKind.claudeCode.rawValue, BackendKind.codex.rawValue]
+        BackendLimitTracker.shared.clear()
+        defer {
+            settings.backend = savedBackend
+            settings.limitFallbackBackends = []
+            BackendLimitTracker.shared.clear()
+        }
+        let copilot = LimitBackend(), agy = LimitBackend(), claude = LimitBackend(), codex = LimitBackend()
+        let chat = ChatSession(copilotBackend: copilot,
+                               backendOverrides: [.antigravity: agy, .claudeCode: claude, .codex: codex])
+        defer { chat.cancel() }
+        chat.submitRemote("port the renderer", mode: .queue)
+        try await waitForJournalTest { agy.requests.count == 1 }
+        agy.sink?(.textDelta("partial work"))
+        let failedAt = Date()
+        agy.sink?(.failure(exact))
+        try await waitForJournalTest { claude.requests.count == 1 }
+        precondition(claude.requests[0].prompt.contains("port the renderer"), "the interrupted task continues on the backup")
+        precondition(codex.requests.isEmpty && copilot.requests.isEmpty, "the first backup in config order is used")
+        precondition(chat.messages.contains { $0.role == .error && $0.text.hasPrefix(exact)
+                         && $0.text.contains("Continuing this task with Claude Code") })
+        guard let until = BackendLimitTracker.shared.limitedUntil(.antigravity) else {
+            preconditionFailure("Antigravity is cooled down after its quota error")
+        }
+        let expected = failedAt.addingTimeInterval(stated)
+        precondition(abs(until.timeIntervalSince(expected)) < 5,
+                     "cooldown ends about now+4h44m53s: \(until) vs \(expected)")
+        print("Antigravity quota: classified as usage limit, fell back to Claude Code, cooled down until \(ISODate.string(from: until))")
+        claude.sink?(.done)
+        try await waitForJournalTest { !chat.isStreaming }
     }
 
     /// A backend whose models have their own limits can be listed again with another model, and a
