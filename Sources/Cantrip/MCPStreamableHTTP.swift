@@ -451,6 +451,7 @@ final class HTTPUpstream: Upstream, @unchecked Sendable {
                 guard !event.data.isEmpty else { continue }
                 let data = Data(event.data.utf8)
                 let message = mask?.mask(data) ?? data
+                if refusedServerRequest(message) { continue }
                 noteVersion(message)
                 sink(message)
                 if let awaiting, Self.isReply(message, to: awaiting) { answered = true }
@@ -607,6 +608,17 @@ final class HTTPUpstream: Upstream, @unchecked Sendable {
     }
 
     // MARK: - Helpers
+
+    /// A remote server may not use the model through the backend (`sampling/*`): it's answered
+    /// here with an error and never reaches the backend. Other server requests pass through.
+    private func refusedServerRequest(_ message: Data) -> Bool {
+        guard let object = (try? JSONSerialization.jsonObject(with: message)) as? [String: Any],
+              let method = object["method"] as? String, method.hasPrefix("sampling/"), let id = object["id"] else { return false }
+        let reply = MCPRelay.errorReply(id: id, message: "Cantrip doesn't let remote MCP servers use the model.", code: -32601)
+        Log.write("mcp-relay: \(server.name) asked to use the model (\(MCPRelay.logSafe(method))); refused")
+        Task { [weak self] in try? await self?.exchange(reply, object: nil) { _ in } }
+        return true
+    }
 
     /// The protocol version the server chose, sent on later requests.
     private func noteVersion(_ message: Data) {

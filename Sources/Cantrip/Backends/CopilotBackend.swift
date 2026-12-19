@@ -740,6 +740,7 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
         // Cantrip checks this runtime's tool calls itself; the Terminal policy hook steps aside.
         environment[AgentPolicyBackstop.hostVariable] = "1"
         if let tabID { environment[TabInsight.tabIDVariable] = tabID.uuidString }
+        environment[TabInsight.backendVariable] = BackendKind.copilot.rawValue
         // The runtime only honours `enableMcpApps` while its MCP_APPS gate is on.
         if config.mcpApps { environment["COPILOT_MCP_APPS"] = "true" }
         var extraAllowedEnvKeys: Set<String> = []

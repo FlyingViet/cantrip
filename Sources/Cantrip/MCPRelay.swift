@@ -202,6 +202,7 @@ final class MCPRelay: @unchecked Sendable {
         peerPID: pid_t,
         hostPID: pid_t = getpid(),
         resolveCaller: (pid_t) -> CLIServer.VerifiedCaller = { CLIServer.resolveVerifiedCaller(peerPID: $0) },
+        resolveBackend: (pid_t) -> String? = { CLIServer.resolveVerifiedBackend(peerPID: $0) },
         tabState: (UUID) -> WorkspaceSandboxRuntimeRegistry.TabState = { WorkspaceSandboxRuntimeRegistry.shared.state(for: $0) },
         resolutionForTab: (UUID, String) -> WorkspaceSandboxResolution = {
             WorkspaceSandboxRuntimeRegistry.shared.resolution(for: $0, workdir: $1)
@@ -232,7 +233,14 @@ final class MCPRelay: @unchecked Sendable {
             // one: a used-up or failed backend moves the turn to Claude Code, a smart route or council
             // seat runs another. Anything the host never started for this tab stays refused.
             let authorized = state.authorizedBackends
-            if !authorized.isEmpty {
+            if let stamped = resolveBackend(peerPID).flatMap(BackendKind.init(rawValue:)) {
+                // The host named this process tree's backend when it started it: that's the identity,
+                // so a process can't borrow another backend the tab also ran.
+                if let claimedBackend = hello.backend, !claimedBackend.isEmpty, claimedBackend != stamped.rawValue {
+                    return .failure(PeerAuthError(message: "MCP relay rejected spoofed backend identity (claimed \(claimedBackend))."))
+                }
+                verified.backend = stamped.rawValue
+            } else if !authorized.isEmpty {
                 if let claimedBackend = hello.backend, !claimedBackend.isEmpty {
                     guard let claimed = BackendKind(rawValue: claimedBackend), authorized.contains(claimed) else {
                         return .failure(PeerAuthError(message: "MCP relay rejected spoofed backend identity (claimed \(claimedBackend))."))
@@ -252,6 +260,12 @@ final class MCPRelay: @unchecked Sendable {
             // sandboxed process cannot unset CANTRIP_TAB_ID, reparent to PID 1, and bypass tab policy.
             return .failure(PeerAuthError(message: "MCP relay refuses unidentified external or reparented callers without a verified Cantrip tab identity."))
         }
+    }
+
+    /// Caller-supplied text for one log line: control characters become spaces, and it's cut short.
+    static func logSafe(_ text: String, limit: Int = 80) -> String {
+        let flat = String(text.unicodeScalars.map { CharacterSet.controlCharacters.contains($0) ? " " : Character($0) })
+        return flat.count > limit ? String(flat.prefix(limit)) + "…" : flat
     }
 
     static func parseHello(_ line: Data) -> Hello? {
@@ -471,7 +485,7 @@ final class MCPRelay: @unchecked Sendable {
                     self.hello = parsedHello
                     refusal = error.message
                     // Names only (server, backend, tab), never a credential: so a refusal is visible in the log.
-                    Log.write("mcp-relay: refused \(parsedHello.server) for peer \(peerPID): \(error.message)")
+                    Log.write("mcp-relay: refused \(MCPRelay.logSafe(parsedHello.server)) for peer \(peerPID): \(MCPRelay.logSafe(error.message, limit: 240))")
                     return
                 }
             } else {

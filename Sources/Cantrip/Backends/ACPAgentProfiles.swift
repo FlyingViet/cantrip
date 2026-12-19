@@ -381,6 +381,7 @@ final class ACPAgentProfileStore: @unchecked Sendable {
         if let tabID {
             env[TabInsight.tabIDVariable] = tabID.uuidString
         }
+        env[TabInsight.backendVariable] = BackendKind.acp.rawValue
         return env
     }
 

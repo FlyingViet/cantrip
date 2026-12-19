@@ -354,6 +354,7 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
         if let profile { EnvironmentProfiles.apply(profile, to: &environment) }
         environment["NO_COLOR"] = "1"
         if let tabID { environment[TabInsight.tabIDVariable] = tabID.uuidString }
+        environment[TabInsight.backendVariable] = BackendKind.codex.rawValue
         let server: CodexAppServer
         if let makeServer {
             server = try makeServer(arguments, environment, workdir)

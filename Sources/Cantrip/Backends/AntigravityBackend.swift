@@ -506,6 +506,7 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
         var env = ToolPath.environment()
         EnvironmentProfiles.apply(to: &env, workdir: workdir)
         if let tabID { env[TabInsight.tabIDVariable] = tabID.uuidString }
+        env[TabInsight.backendVariable] = BackendKind.antigravity.rawValue
         env["NO_COLOR"] = "1"
         env.removeValue(forKey: AntigravityHook.socketVariable)
         env.removeValue(forKey: AntigravityHook.hostPIDVariable)

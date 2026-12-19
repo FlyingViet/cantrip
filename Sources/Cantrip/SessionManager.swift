@@ -601,6 +601,8 @@ final class SessionManager: ObservableObject {
         if session.isPrivate { session.deleteTranscript() }
         sessions.remove(at: index)
         MainTabGateRuntimeStore.shared.clear(sessionID: session.id)
+        // Its backends are stopped, so the MCP relay no longer accepts them for this tab.
+        WorkspaceSandboxRuntimeRegistry.shared.removeTab(id: session.id)
         LSPManager.shared.workspaceClosed(closedWorkdir, remainingOpenWorkdirs: sessions.map(\.workdir))
         childTabs?.sessionClosed(session.id)
         if sessions.isEmpty { adopt(ChatSession()) }

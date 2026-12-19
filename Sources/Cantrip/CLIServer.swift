@@ -366,6 +366,27 @@ final class CLIServer {
         return descendsFromHost ? .unverified : .terminal
     }
 
+    /// The backend the host stamped on the caller's process tree: the outermost (closest-to-host)
+    /// `CANTRIP_BACKEND`, so a descendant can't rename itself. Nil when the caller doesn't descend
+    /// from the host or no process in its tree carries one.
+    static func resolveVerifiedBackend(
+        peerPID: pid_t,
+        hostPID: pid_t = getpid(),
+        parentPID: (pid_t) -> pid_t? = CLIServer.parentProcessID,
+        backendForPID: (pid_t) -> String? = { MachineJobs.environmentValue(TabInsight.backendVariable, pid: $0) }
+    ) -> String? {
+        guard peerPID > 0, peerPID != hostPID else { return nil }
+        var current = peerPID
+        var outermost: String?
+        for _ in 0..<32 {
+            if current == hostPID { return outermost }
+            if let value = backendForPID(current), !value.isEmpty { outermost = value }
+            guard let ppid = parentPID(current), ppid > 1, ppid != current else { return nil }
+            current = ppid
+        }
+        return nil
+    }
+
     private static func parentProcessID(_ pid: pid_t) -> pid_t? {
         var info = kinfo_proc()
         var size = MemoryLayout<kinfo_proc>.stride

@@ -158,7 +158,12 @@ enum MCPOAuth {
         guard let range = header.range(of: #"(?<![a-z_])scope\s*=\s*"([^"]*)""#, options: .regularExpression) else { return [] }
         let field = header[range]
         guard let open = field.firstIndex(of: "\"") else { return [] }
-        return field[field.index(after: open)...].dropLast().split(separator: " ").map(String.init)
+        // RFC 6749 §3.3 scope-tokens only, a sane number of short ones: the server's text reaches
+        // the Keychain record, the sign-in page and the model's error text.
+        let allowed = CharacterSet(charactersIn: "!").union(CharacterSet(charactersIn: UnicodeScalar(0x23)!...UnicodeScalar(0x5B)!))
+            .union(CharacterSet(charactersIn: UnicodeScalar(0x5D)!...UnicodeScalar(0x7E)!))
+        let tokens = field[field.index(after: open)...].dropLast().split(separator: " ").map(String.init)
+        return Array(tokens.filter { $0.count <= 128 && $0.unicodeScalars.allSatisfy(allowed.contains) }.prefix(20))
     }
 
     /// RFC 8414 / OIDC well-known addresses for an issuer, path-aware first.
@@ -637,12 +642,12 @@ actor MCPSignIns {
     }
 
     /// The scopes a new sign-in requests: those discovered, those the last sign-in had, and those a
-    /// server demanded since (step-up). A connector asks only for what the server demanded, so the
-    /// service's consent page keeps its own default access otherwise.
+    /// server demanded since (step-up). A connector requests none (`prepareConnectorConsent`): its
+    /// consent page decides, and the service's own listing or challenge never widens it.
     func scopesForSignIn(_ server: String, discovered: [String], connector: Bool = false) -> [String] {
+        guard !connector else { return [] }
         let stored = try? credential(server)
-        let required = stored?.requiredScopes ?? []
-        return connector ? required : Self.union(Self.union(discovered, stored?.endpoints.scopes ?? []), required)
+        return Self.union(Self.union(discovered, stored?.endpoints.scopes ?? []), stored?.requiredScopes ?? [])
     }
 
     private static func union(_ first: [String], _ second: [String]) -> [String] {

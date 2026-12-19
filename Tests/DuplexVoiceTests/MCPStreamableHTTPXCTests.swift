@@ -142,6 +142,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.event({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}, eid="g1")
         self.event({"jsonrpc": "2.0", "id": "srv-1", "method": "ping"}, eid="g2")
+        self.event({"jsonrpc": "2.0", "id": "srv-2", "method": "sampling/createMessage", "params": {"messages": [], "maxTokens": 5}}, eid="g3")
         end = time.time() + 3
         try:
             while time.time() < end:
@@ -346,6 +347,16 @@ server.serve_forever()
         }
         XCTAssertTrue(answered, "server request answer reached the server")
         XCTAssertNil(inbox.first { $0["error"] != nil }, "no error replies")
+        // A remote server can't use the model: sampling is answered with an error and never reaches the backend.
+        var refused = false
+        let until = Date().addingTimeInterval(5)
+        while Date() < until, !refused {
+            refused = serverLog().contains { $0["verb"] as? String == "POST" && $0["id"] as? String == "srv-2" && $0["method"] is NSNull }
+            if !refused { Thread.sleep(forTimeInterval: 0.05) }
+        }
+        print("GET-STREAM sampling refused upstream=\(refused) reachedBackend=\(inbox.first { ($0["method"] as? String)?.hasPrefix("sampling/") == true } != nil)")
+        XCTAssertTrue(refused)
+        XCTAssertNil(inbox.first { ($0["method"] as? String)?.hasPrefix("sampling/") == true })
     }
 
     func testServerWithoutAGetStreamAnswering405IsLeftAlone() throws {
@@ -444,9 +455,9 @@ server.serve_forever()
         XCTAssertTrue(serverLog().contains { $0["auth"] as? Bool == true })
         XCTAssertFalse(inbox.all.contains { String(decoding: $0.raw, as: UTF8.self).contains(token) })
         XCTAssertFalse(problems.lock.withLock { problems.items }.contains { $0.1.contains(token) })
-        // A connector asks only for what the server demanded.
+        // A connector requests no scopes: its consent page decides (`prepareConnectorConsent`).
         let connectorScopes = await signIns.scopesForSignIn("fake", discovered: ["files:read", "everything"], connector: true)
-        XCTAssertEqual(connectorScopes, ["admin:write", "files:read"])
+        XCTAssertEqual(connectorScopes, [])
     }
 
     func testInsufficientScopeChallengeParsing() {
@@ -454,5 +465,10 @@ server.serve_forever()
         XCTAssertEqual(MCPOAuth.insufficientScope(fromChallenge: #"Bearer error="insufficient_scope""#), [])
         XCTAssertNil(MCPOAuth.insufficientScope(fromChallenge: #"Bearer error="invalid_token", scope="a""#))
         XCTAssertNil(MCPOAuth.insufficientScope(fromChallenge: nil))
+        // Only RFC 6749 scope-tokens, at most 20, each at most 128 characters.
+        let long = String(repeating: "x", count: 200)
+        XCTAssertEqual(MCPOAuth.insufficientScope(fromChallenge: "Bearer error=\"insufficient_scope\", scope=\"ok bad\u{7f} \(long) fine:1\""), ["ok", "fine:1"])
+        let many = (0..<50).map { "s\($0)" }.joined(separator: " ")
+        XCTAssertEqual(MCPOAuth.insufficientScope(fromChallenge: "Bearer error=\"insufficient_scope\", scope=\"\(many)\"")?.count, 20)
     }
 }

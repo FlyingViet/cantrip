@@ -13,6 +13,9 @@ import Combine
 enum TabInsight {
     /// Set in each tab's agent process, so `tab ask` knows who asks.
     nonisolated static let tabIDVariable = "CANTRIP_TAB_ID"
+    /// Set by the host in each backend process it starts (`BackendKind.rawValue`). The MCP relay
+    /// reads the outermost one in a caller's process tree as that caller's backend.
+    nonisolated static let backendVariable = "CANTRIP_BACKEND"
     nonisolated static let defaultTurns = 3
     nonisolated static let maximumTurns = 200
 

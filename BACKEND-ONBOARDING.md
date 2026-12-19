@@ -271,11 +271,13 @@ live run.
   backend's own: add the backend's config writer there, pass `CANTRIP_TAB_ID` to its MCP
   servers (the relay enforces tab switches with it) and honor a scheduled task's limits.
   Credentials stay in the Keychain; a backend config only ever names `Scripts/cantrip-mcp`.
-  The relay checks each connection's `--backend` against the backends the host started for the
-  kernel-verified tab (`WorkspaceSandboxRuntimeRegistry.recordBackendLaunch`, set through
-  `ChatSession.runningBackendKind` and council seats). A new launch path that skips both gets
+  Set `TabInsight.backendVariable` (`CANTRIP_BACKEND`) to the backend's `BackendKind` raw value
+  next to `CANTRIP_TAB_ID` in the process the host starts: the relay takes the outermost one in
+  the caller's kernel-verified process tree as its backend. Without it, the relay falls back to
+  the backends the host recorded for the tab (`WorkspaceSandboxRuntimeRegistry.recordBackendLaunch`,
+  via `ChatSession.runningBackendKind` and council seats); a launch path that does neither gets
   every relayed server refused as "spoofed backend identity" (seen 2026-12-19 after a Copilot
-  quota skip to Claude Code; fixed in `MCPRelayBackendIdentityXCTests`).
+  quota skip to Claude Code; `MCPRelayBackendIdentityXCTests`).
 - If the backend runs background agents, add the `watch-`/`side-` conventions in its own terms
   (see `ClaudeCodeBackend` and `CopilotBackend`).
 
@@ -524,7 +526,7 @@ Checked against `main` on 2026-10-31; Copilot SDK compatibility updated for 1.0.
 | Copilot Remote | Delete Message can't reach the remote server's session; Cantrip only starts a new one |
 | ACP (generic JSON-RPC 2.0 stdio) | Live mid-turn steering (`injectMidTurn`), subagent cancel, structured provider usage/quota polling (`UsageTracker` / `CopilotUsage`), and tool-free one-shot routing / OpenAI endpoint calls depend on optional vendor extensions not standardized in core ACP v1 (each fails cleanly or falls back); Delete Message starts a fresh ACP session rather than mutating third-party agent storage; Windows local host support is macOS-only so far |
 | Agent policy | Reads that Codex runs on its own under `untrusted` (`cat`, `ls`) never reach Cantrip, so read and `any` path rules can't stop them on Codex; deletes done inside an interpreter (`python3 -c 'os.remove(…)'`) aren't matched by `deletesOutside`; a delete whose target is a variable (`rm -rf "$OUT"`) can't be checked; Claude Code and Codex in Terminal get only the deny rules they can express (plain command prefixes, whole MCP servers, `~` paths) |
-| MCP relay, remote servers (all backends) | Streamable HTTP now streams replies event by event (idle rule: 300 s, 30 min for `tools/call`, reset by any byte), opens the server's GET stream (405 = none), resumes dropped streams with `Last-Event-ID`, renews a session the server forgot (404, once) and turns a 403 `insufficient_scope` into a sign-in that asks for the scope (`MCPStreamableHTTPXCTests`). Still missing: server requests (`sampling/createMessage`, `elicitation/create`) are passed to the backend CLI as-is, so whether they're answered depends on that CLI; the legacy HTTP+SSE transport (2024-11-05 `endpoint` event) isn't spoken; resumption isn't checked against a live third-party server yet |
+| MCP relay, remote servers (all backends) | Streamable HTTP now streams replies event by event (idle rule: 300 s, 30 min for `tools/call`, reset by any byte), opens the server's GET stream (405 = none), resumes dropped streams with `Last-Event-ID`, renews a session the server forgot (404, once) and turns a 403 `insufficient_scope` into a sign-in that asks for the scope (`MCPStreamableHTTPXCTests`). A remote server's `sampling/*` requests are refused in the relay. Still missing: other server requests (`elicitation/create`, `roots/list`) are passed to the backend CLI as-is, so whether they're answered depends on that CLI, and `roots/list` isn't withheld from sandboxed tabs; a connector's 403 `insufficient_scope` only asks for a plain sign-in again (connectors never request scopes); the legacy HTTP+SSE transport (2024-11-05 `endpoint` event) isn't spoken; resumption isn't checked against a live third-party server yet |
 | Windows (all) | Structured events, conversation resume, usage fallback, model tiers, the agent policy and build cards in its own tabs (see PARITY.md) |
 
 Last live check of Copilot SDK compatibility: 2026-11-17, CLI 1.0.113 with `gpt-6.1-sol`,

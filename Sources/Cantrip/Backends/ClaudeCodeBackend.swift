@@ -989,6 +989,7 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
         env["PATH"] = ToolPath.value(inherited: env["PATH"])
         EnvironmentProfiles.apply(to: &env, workdir: workdir)
         if let tabID { env[TabInsight.tabIDVariable] = tabID.uuidString }
+        env[TabInsight.backendVariable] = BackendKind.claudeCode.rawValue
         var extraAllowedEnvKeys: Set<String> = []
         if !readOnly {
             do {
