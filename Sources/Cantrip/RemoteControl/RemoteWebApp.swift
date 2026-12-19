@@ -721,7 +721,8 @@ extension RemoteControlServer {
           const nextStreaming=Boolean(u.isStreaming),nextQueued=Number(u.queuedCount)||0,nextPending=Number(u.pendingInputCount)||0,nextWaiting=Boolean(u.isWaiting),nextWaits=Number(u.activeWaitCount)||0,nextRev=u.historyRevision??s.historyRevision,nextStatus=u.status!==undefined?u.status:s.status;
           if(s.isStreaming===nextStreaming&&s.queuedCount===nextQueued&&(s.pendingInputCount||0)===nextPending&&Boolean(s.isWaiting)===nextWaiting&&(s.activeWaitCount||0)===nextWaits&&s.historyRevision===nextRev&&s.status===nextStatus)return s;
           changed=true;return {...s,isStreaming:nextStreaming,queuedCount:nextQueued,pendingInputCount:nextPending,isWaiting:nextWaiting,activeWaitCount:nextWaits,historyRevision:nextRev,status:nextStatus}});
-        if(changed)renderSessions(nextSessions);return}
+        // A prompt opening/closing on the open tab arrives only as its pendingInputCount: fetch the tab now, not at the 45 s heartbeat.
+        if(changed)renderSessions(nextSessions);const openTab=byID.get(selected),openCached=historyCache.get(selected);if(openTab&&openCached&&(Number(openTab.pendingInputCount)||0)!==(openCached.pendingInputs||[]).length)refresh();return}
       if(eventName==="homeRevisions"){webHomeRevisions=payload;
         if(tasksState&&((payload.tasksRevision&&payload.tasksRevision!==tasksState.revision)||(payload.viewsRevision&&payload.viewsRevision!==tasksState.viewsRevision)||(payload.goalsRevision&&payload.goalsRevision!==tasksState.goalsRevision)||(payload.decisionsRevision&&payload.decisionsRevision!==tasksState.decisionsRevision)||(payload.leasesRevision&&payload.leasesRevision!==tasksState.leasesRevision)||(payload.liveCardsRevision&&payload.liveCardsRevision!==tasksState.liveCards?.revision))){loadTasks()}
         return}

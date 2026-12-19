@@ -14,6 +14,7 @@ import json
 import queue
 import sys
 import threading
+import uuid
 import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -171,6 +172,9 @@ class FixtureState:
         self.stream2_finished = False
         self.older_pages_served = 0
         self.sse_subscribers: list[queue.Queue[str | None]] = []
+        self.tab_inputs: list[dict[str, Any]] = []
+        self.asked_at: float | None = None
+        self.tab_fetches_after_ask: list[float] = []
 
     def _next_seq_locked(self) -> int:
         self.seq += 1
@@ -241,8 +245,46 @@ class FixtureState:
             "historyRevision": f"tab-rev-{self.tab_rev_counter}",
             "historyStartID": self.tab_messages[0]["id"],
             "latestSeq": self.tab_seq,
-            "status": "Sending to Cantrip…" if self.tab_is_streaming else None,
+            "status": ("Waiting for your input" if self.tab_inputs
+                       else "Sending to Cantrip…" if self.tab_is_streaming else None),
+            "supportsInputRequests": True,
+            "supportsChatInputReplies": True,
+            "pendingInputCount": len(self.tab_inputs),
+            "pendingInputs": self.tab_inputs,
         }
+
+    def broadcast_tab_status_locked(self) -> None:
+        summary = self.tab_summary_locked()
+        self.broadcast_locked("sessionsStatus", {"sessions": [{
+            key: summary[key] for key in ("id", "isStreaming", "queuedCount", "pendingInputCount",
+                                          "historyRevision", "latestSeq", "status")
+        } | {"isWaiting": False, "activeWaitCount": 0}]})
+
+    def clear_tab_inputs(self) -> None:
+        """The question was answered elsewhere (another device): it closes on every client."""
+        with self.lock:
+            self.tab_inputs = []
+            self.tab_is_streaming = False
+            self.tab_rev_counter += 1
+            self.broadcast_tab_status_locked()
+
+    def ask_on_tab(self) -> str:
+        """Opens an agent question on the tab the way the Mac does: the question lands in the tab's
+        detail, and SSE clients hear only the tab's new pendingInputCount via `sessionsStatus`."""
+        with self.lock:
+            question_id = str(uuid.uuid4()).upper()
+            self.tab_inputs.append({
+                "id": question_id, "kind": "question", "source": "Claude Code",
+                "title": "Your answer is needed", "detail": "OK to restart Studio now?",
+                "choices": ["Restart now (Recommended)", "Not yet"], "allowsFreeform": True,
+                "expiresAt": time.time() + 30 * 86400,
+            })
+            self.tab_is_streaming = True
+            self.tab_rev_counter += 1
+            self.asked_at = time.time()
+            self.tab_fetches_after_ask = []
+            self.broadcast_tab_status_locked()
+            return question_id
 
     def tab_detail_locked(self, after_id: str | None, after_seq: str | None) -> dict[str, Any]:
         summary = self.tab_summary_locked()
@@ -668,6 +710,13 @@ def make_handler(state: FixtureState):
                 state.tab_progress(parsed.path.rsplit("/", 1)[-1])
                 self._send_json({"ok": True})
                 return
+            if parsed.path == "/api/v1/qa/clear-inputs":
+                state.clear_tab_inputs()
+                self._send_json({"ok": True})
+                return
+            if parsed.path == "/api/v1/qa/ask":
+                self._send_json({"ok": True, "id": state.ask_on_tab()})
+                return
             if parsed.path == "/api/v1/qa/finish-tab-thinking":
                 state.set_tab_thinking(False)
                 self._send_json({"ok": True})
@@ -700,6 +749,10 @@ def make_handler(state: FixtureState):
                             "recovered_delta": state.recovered_delta,
                             "older_pages_served": state.older_pages_served,
                             "latest_seq": state.seq,
+                            "pending_inputs": len(state.tab_inputs),
+                            "tab_fetches_after_ask_s": [round(t - state.asked_at, 3)
+                                                        for t in state.tab_fetches_after_ask]
+                            if state.asked_at else [],
                         }
                     )
                 return
@@ -735,6 +788,8 @@ def make_handler(state: FixtureState):
             if path == f"/api/v1/sessions/{TAB_ID}":
                 rev = (qs.get("revision") or [None])[0]
                 with state.lock:
+                    if state.asked_at:
+                        state.tab_fetches_after_ask.append(time.time())
                     cur_rev = f"tab-rev-{state.tab_rev_counter}"
                     if rev and rev == cur_rev:
                         self._send_json({"unchanged": True})

@@ -743,7 +743,12 @@ stops. Their `expiresAt` is 30 days out and only advertises that. Requests with 
 hard outside limit keep it: a device-login code, Antigravity's 600 s hook, and the
 fail-closed Privacy Gate and connector checks. When one of those runs out, the
 asker is told the request is **unanswered** (`decision: "unanswered"`, which
-clients can't send), never that you cancelled or dismissed it.
+clients can't send), never that you cancelled or dismissed it. A new or closed
+prompt on the tab you have open reaches SSE clients as that tab's
+`pendingInputCount` in `sessionsStatus`. When it differs from the prompts shown,
+the iPhone, iPad, Mac Home window and browser clients fetch the tab at once, and
+again after an SSE reconnect, instead of waiting for the 45 s heartbeat or a tab
+switch.
 
 Cantrip Home's background runs (scheduled tasks and incident investigations)
 run in hidden sessions that are never tabs. Their input pushes read **Cantrip

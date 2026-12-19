@@ -1248,5 +1248,38 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
     same([context.mounted.lastChild.data, frames.size], [target + " back again!", 0], "Disconnect commits pending text and cancels its frame");
 }
 
+// A question opening on the tab that's on screen (or still pending after an SSE reconnect) arrives only as
+// that tab's pendingInputCount in `sessionsStatus`: the tab must be fetched now so the prompt shows,
+// not at the 45 s heartbeat or the next tab switch (CrazyGame tab, 2026-12-19).
+{
+    const historyCache = new Map([["open", { id: "open", pendingInputs: [], messages: [] }]]);
+    let refreshes = 0, rendered = null;
+    const context = vm.createContext({
+        historyCache, selected: "open",
+        sessionItems: [
+            { id: "open", isStreaming: true, queuedCount: 0, pendingInputCount: 0, historyRevision: "r1", status: "Working" },
+            { id: "other", isStreaming: false, queuedCount: 0, pendingInputCount: 0, historyRevision: "o1", status: null },
+        ],
+        refresh: () => { refreshes++; }, renderSessions: next => { rendered = next; },
+    });
+    vm.runInContext(templateSlice("    function applyWebSSEEvent(", "    function syncWebSSE("), context);
+    const status = (open, other = 0) => context.applyWebSSEEvent("open", "sessionsStatus", { sessions: [
+        { id: "open", isStreaming: true, queuedCount: 0, pendingInputCount: open, historyRevision: `r${open + 2}`, status: "Waiting for your input" },
+        { id: "other", isStreaming: false, queuedCount: 0, pendingInputCount: other, historyRevision: "o1" },
+    ] });
+    status(1);
+    same(refreshes, 1, "A prompt opening on the open tab fetches the tab right away");
+    same(rendered?.find(s => s.id === "open")?.pendingInputCount, 1, "The tab list shows the open tab needs input");
+    status(1);
+    same(refreshes, 2, "Still missing after a reconnect's first sessionsStatus: fetch again");
+    historyCache.set("open", { id: "open", pendingInputs: [{ id: "q", kind: "question" }], messages: [] });
+    status(1);
+    same(refreshes, 2, "Once the prompt is shown, status updates don't refetch");
+    status(1, 1);
+    same(refreshes, 2, "A prompt on another tab only updates the list");
+    status(0, 1);
+    same(refreshes, 3, "A prompt answered elsewhere is cleared from the open tab right away");
+}
+
 console.log(failures === 0 ? `Web slash command tests passed (${passes})` : `${failures} web slash command tests failed`);
 process.exit(failures === 0 ? 0 : 1);

@@ -491,6 +491,122 @@ final class CantripSSETests: XCTestCase {
         model.homeTasksViewers = 0
     }
 
+    /// CrazyGame tab, 2026-12-19: an agent's question reached the open tab only as `sessionsStatus`
+    /// (`pendingInputCount: 1`). With SSE healthy the app polls every 45 s, and nothing fetched the
+    /// tab, so the question stayed hidden until the user switched tabs. It must show within seconds,
+    /// both live and from the first `sessionsStatus` after a reconnect.
+    func testPromptOnOpenTabShowsFromSSEWithoutSwitchingTabs() async throws {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [SSEHomeRevisionURLProtocol.self]
+        let client = URLSession(configuration: cfg)
+        defer { client.invalidateAndCancel() }
+        let suite = "CantripPromptSSETests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let profiles = ServerProfiles(
+            kind: .cantrip, defaults: defaults,
+            credentials: ServerCredentialStore(read: { _ in nil }, write: { _, _ in }, remove: { _ in })
+        )
+        let model = CantripRemoteModel(urlSession: client, servers: profiles)
+        let configured = await model.configure(url: "https://cantrip.example", pairingToken: "prompt-token",
+                                               tailscaleOnly: true, startPollingImmediately: false)
+        XCTAssertTrue(configured)
+        model.appIsActive = true
+        defer { model.setAppActive(false); model.clearConfiguration() }
+
+        let tabID = "e7a2cee3-0000-4000-8000-000000000013"
+        let questionID = UUID()
+        let lock = NSLock()
+        var hostRevision = "r1"
+        var hostInputs: [[String: Any]] = []
+        var paths: [String] = []
+        func session(messages: Bool) -> [String: Any] {
+            var s: [String: Any] = [
+                "id": tabID, "title": "CrazyGame", "workdir": "/tmp", "isStreaming": true, "canResume": false,
+                "councilMode": false, "queuedCount": 0, "supportsSSE": true, "supportsInputRequests": true,
+                "supportsChatInputReplies": true, "historyRevision": hostRevision,
+                "pendingInputCount": hostInputs.count, "pendingInputs": hostInputs,
+            ]
+            if messages { s["messages"] = [] }
+            return s
+        }
+        SSEHomeRevisionURLProtocol.handler = { request in
+            lock.lock(); defer { lock.unlock() }
+            let path = request.url?.path ?? ""
+            paths.append(path)
+            switch path {
+            case "/api/v1/sessions":
+                return (200, try JSONSerialization.data(withJSONObject: ["sessions": [session(messages: false)]]))
+            case "/api/v1/sessions/\(tabID)":
+                return (200, try JSONSerialization.data(withJSONObject: ["session": session(messages: true)]))
+            default:
+                return (200, Data("{}".utf8))
+            }
+        }
+
+        // The tab is open and current, with no prompt; SSE is live, so polling is a 45 s heartbeat.
+        model.selectedSessionID = tabID
+        await model.refresh()
+        for _ in 0..<100 where model.selectedSession?.pendingInputs == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(model.selectedSession?.pendingInputs?.count, 0)
+        model.sseConnectedSessionID = tabID
+        model.connectionState = .connected
+        model.isFrontmost = true
+        XCTAssertEqual(model.pollDelay, .seconds(45))
+        XCTAssertNil(model.chatInputRequest)
+
+        // The agent asks; the Mac broadcasts the tab's new pending count.
+        lock.withLock {
+            hostRevision = "r2"
+            hostInputs = [[
+                "id": questionID.uuidString, "kind": "question", "source": "Claude Code",
+                "title": "Your answer is needed", "detail": "OK to restart Studio now?",
+                "choices": ["Restart now (Recommended)", "Not yet"], "allowsFreeform": true,
+                "expiresAt": Date().timeIntervalSince1970 + 30 * 86_400,
+            ]]
+            paths.removeAll()
+        }
+        let status = { (count: Int, revision: String) in
+            model.applySSEEvent(.sessionsStatus(.init(
+                sessions: [.init(id: tabID, isStreaming: true, queuedCount: 0, pendingInputCount: count,
+                                 isWaiting: false, activeWaitCount: 0, status: "Waiting for your input",
+                                 historyRevision: revision, latestSeq: 20)],
+                home: nil, familiar: nil
+            )), expectedSessionID: tabID)
+        }
+        status(1, "r2")
+        let shownLive = Date()
+        for _ in 0..<100 where model.chatInputRequest == nil { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(model.chatInputRequest?.id, questionID,
+                       "The question must show on the open tab from SSE, without a tab switch (requests: \(lock.withLock { paths }))")
+        XCTAssertLessThan(Date().timeIntervalSince(shownLive), 2)
+
+        // Answered elsewhere while the stream was down; a new question replaced it. The first
+        // sessionsStatus after the reconnect carries the same count but must still re-sync the tab.
+        model.sseConnectedSessionID = nil
+        let second = UUID()
+        lock.withLock {
+            hostRevision = "r3"
+            hostInputs[0]["id"] = second.uuidString
+            hostInputs[0]["detail"] = "Restart Studio now?"
+            hostInputs.append(hostInputs[0].merging(["id": UUID().uuidString]) { _, new in new })
+        }
+        model.sseConnectedSessionID = tabID
+        status(2, "r3")
+        for _ in 0..<100 where model.pendingInputRequests.count != 2 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(model.pendingInputRequests.map(\.id).first, second,
+                       "After a reconnect the open tab must show the prompts still waiting")
+
+        // Once the prompts are shown, further status updates don't refetch the tab.
+        await model.refresh()
+        lock.withLock { paths.removeAll() }
+        status(2, "r3")
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertFalse(lock.withLock { paths }.contains("/api/v1/sessions/\(tabID)"))
+    }
+
     func testMultiplexedSSEUpdatesSidebarAndRelaxesPollDelayWithFastFallback() async throws {
         var parser = CantripSSEParser()
         // Parse a per-session event with `id: 9`, followed by a multiplexed broadcast without `id:`.

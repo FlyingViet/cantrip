@@ -120,6 +120,10 @@ extension CantripRemoteModel {
                             guard let self, generation == self.configurationGeneration,
                                   self.selectedSessionID == sessionID else { return }
                             self.sseConnectedSessionID = sessionID
+                            // After a drop, polling relaxes to the heartbeat again: re-check the
+                            // open tab once (a conditional read) so a prompt that opened, closed or
+                            // was replaced while disconnected shows now.
+                            if attempt > 0 { self.requestRefresh() }
                         }
                     }
                     for try await event in stream {
@@ -446,10 +450,31 @@ extension CantripRemoteModel {
                 || homeSummary?.isStreaming == true
                 || selectedSession?.isStreaming == true
         )
+        reconcileOpenTabInputs(payload, incomingByID: incomingByID)
         // If a non-private tab was added or closed on the Mac, run a single `/api/v1/sessions` fetch for full titles/sections.
         if !existingPublicIDs.isEmpty, existingPublicIDs != incomingIDs {
             Task { [weak self] in await self?.refresh() }
         }
+    }
+
+    /// A question or approval that opens (or closes) on the tab on screen reaches SSE only as that
+    /// tab's `pendingInputCount`; the prompt itself comes with the tab's detail. With SSE healthy,
+    /// polling relaxes to a 45 s heartbeat, so without this the prompt stayed hidden until the
+    /// heartbeat or a tab switch. Also covers the first `sessionsStatus` after a reconnect.
+    private func reconcileOpenTabInputs(
+        _ payload: CantripSSEEvent.SessionsStatusUpdate,
+        incomingByID: [String: CantripSSEEvent.SessionStatusEntry]
+    ) {
+        guard let selected = selectedSession, selected.id == selectedSessionID else { return }
+        let entry = incomingByID[selected.id]
+            ?? [payload.home, payload.familiar].compactMap { $0 }.first { $0.id == selected.id }
+        guard let entry else { return }
+        let shown = selected.pendingInputs?.count
+            ?? (inputContext?.sessionID == selected.id ? inputContext?.requests.count : nil)
+            ?? selected.pendingInputCount ?? 0
+        // Coalesced; once the detail lands, `shown` matches and this stops.
+        guard shown != entry.pendingInputCount else { return }
+        requestRefresh()
     }
 
     private func applySessionStatusEntry(
