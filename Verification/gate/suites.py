@@ -22,7 +22,7 @@ from . import fingerprint, store
 SWIFT_FILTER = "|".join([
     "VerificationTraceXCTests", "VerificationStampXCTests", "ChildTabMergeFuzzXCTests",
     "RemoteSSECatchUpPlanXCTests", "RemoteSSEResyncXCTests", "MCPRelayBackendIdentityXCTests",
-    "LogWriteFailureXCTests", "EngineRecoveryXCTests",
+    "LogWriteFailureXCTests", "EngineRecoveryXCTests", "FamiliarTeamMessageTotalXCTests",
 ])
 TRACE_FILES = ("limit_classification.json", "replay_window.json", "sse_traces.json", "failover_traces.json",
                "prompt_traces.json", "relay_decisions.json", "relay_traces.json", "log_write_failures.json",

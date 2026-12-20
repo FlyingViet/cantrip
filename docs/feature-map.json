@@ -1278,13 +1278,14 @@
     {
       "id": "familiar-island",
       "platform": "familiar",
-      "title": "Familiar Island Home (3D village, real-time sky, villager chats)",
+      "title": "Familiar Island Home (3D village, group-chat buildings, level, real-time sky)",
       "ownerPaths": [
         "Clients/CantripFamiliar/Sources/Island/",
         "Clients/CantripFamiliar/UITests/FamiliarIslandUITests.swift",
-        "Tests/DuplexVoiceTests/FamiliarIslandSimulatorHost.swift"
+        "Tests/DuplexVoiceTests/FamiliarIslandSimulatorHost.swift",
+        "Clients/CantripFamiliar/Tests/IslandTownTests.swift"
       ],
-      "navigation": "Open Familiar: the island is the home screen. Tap a villager (or its name tag) to open that bot's chat; long-press for voice; Talk to Pip opens the main conversation; Island returns. Roster chip context menu -> Edit look. -FamiliarIslandTime HH:mm overrides the clock for QA.",
+      "navigation": "Open Familiar: the island is the home screen. Tap a villager (or its name tag) to open that bot's chat; long-press for voice; Talk to Pip opens the main conversation. Tap a building (a group chat) to walk its members in and open the room plus chat; tap an open plot to start a group chat; Island returns. Roster chip context menu -> Edit look. -FamiliarIslandTime HH:mm overrides the clock for QA.",
       "driver": "xcuitest",
       "simDevice": "iPhone",
       "spec": {
@@ -1297,7 +1298,8 @@
       },
       "proof": {
         "assertions": [
-          "FamiliarIslandUITests passes against the isolated FamiliarIslandSimulatorHost fixture (TEST_RUNNER_FAMILIAR_ISLAND_FIXTURE_URL/_TOKEN)"
+          "FamiliarIslandUITests passes against the isolated FamiliarIslandSimulatorHost fixture (TEST_RUNNER_FAMILIAR_ISLAND_FIXTURE_URL/_TOKEN)",
+          "Buildings show their group chat and member count; the level card names its data source; tapping a building opens island.room.sign plus familiar.team.composer"
         ]
       }
     },

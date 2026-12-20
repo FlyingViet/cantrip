@@ -44,6 +44,12 @@ final class FamiliarStore: ObservableObject {
     /// The conversation was opened by tapping a villager, so Back returns to the island and the
     /// unfolded Duo keeps the island beside the chat.
     @Published var chatOpenedFromIsland = false
+    /// A group chat opened by walking into its building: show its room beside (or above) the chat.
+    @Published var roomOpenedFromIsland = false
+    /// Tapped an empty lot: Team opens its new-room sheet.
+    @Published var newRoomRequested = false
+    /// Team was reached from the island (building or lot), so its back button returns there.
+    @Published var teamOpenedFromIsland = false
     @Published var spaces: [CantripSpaceSummary] = []
     @Published var suggestions: [CantripSuggestion] = []
     @Published var snoozedCount: Int = 0
@@ -147,8 +153,25 @@ final class FamiliarStore: ObservableObject {
         if voice { showingVoiceMode = true }
     }
 
+    /// Walked into a group chat's building: open that room in Team, with its 3D room shown.
+    func openRoomFromIsland(_ roomID: String) {
+        selectedTeamRoomID = roomID
+        selectedTab = .team
+        roomOpenedFromIsland = true
+        teamOpenedFromIsland = true
+    }
+
+    func openNewRoomFromIsland() {
+        selectedTab = .team
+        roomOpenedFromIsland = false
+        teamOpenedFromIsland = true
+        newRoomRequested = true
+    }
+
     func returnToIsland() {
         chatOpenedFromIsland = false
+        roomOpenedFromIsland = false
+        teamOpenedFromIsland = false
         selectedTab = .island
     }
 

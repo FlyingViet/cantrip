@@ -176,6 +176,9 @@ struct FamiliarTeamRoom: Codable, Equatable, Identifiable, Sendable {
     var isDirectMessage: Bool
     var maxHops: Int
     var messages: [FamiliarTeamMessage]
+    /// Every message ever posted here (user and bots). `messages` keeps only the newest
+    /// `maximumMessagesPerRoom`, so Familiar's island level reads this running count instead.
+    var messageTotal: Int?
     var createdAt: Date
     var updatedAt: Date
 
@@ -399,7 +402,12 @@ final class FamiliarTeamStore: ObservableObject {
         }
         do {
             if let doc = try PrivateFile.read(FamiliarTeamDocument.self, from: fileURL, decoder: Self.decoder()) {
-                rooms = doc.rooms
+                // Rooms saved before the running count existed start from what they still hold.
+                rooms = doc.rooms.map { room in
+                    var room = room
+                    if room.messageTotal == nil { room.messageTotal = room.messages.count }
+                    return room
+                }
                 revision = doc.revision
             }
         } catch {
@@ -740,6 +748,7 @@ final class FamiliarTeamStore: ObservableObject {
     }
 
     private func appendMessage(_ msg: FamiliarTeamMessage, toIndex idx: Int) {
+        rooms[idx].messageTotal = (rooms[idx].messageTotal ?? rooms[idx].messages.count) + 1
         rooms[idx].messages.append(msg)
         if rooms[idx].messages.count > Self.maximumMessagesPerRoom {
             rooms[idx].messages.removeFirst(rooms[idx].messages.count - Self.maximumMessagesPerRoom)

@@ -88,13 +88,23 @@ existing chat (long press opens voice). On an unfolded Duo the chat opens right 
 the island left. Each bot's look comes from its role (finance, travel, home lab, music, career,
 garden, food, fitness) or a look generated from its ID, and can be edited per device.
 
+- **Town:** every group chat (not 1:1s) from the Mac's Team rooms is a building on its own lot,
+  styled by its lead bot's role. Names are templates on bot names (`{lead}'s Workshop`), so a
+  rename updates the sign. Chats with fewer than 5 messages are building sites with a crane.
+  Tapping a building walks its members in, then opens the room: the 3D room left of the fold and
+  the group chat right on an unfolded Duo, the room above the chat on iPhone. The newest speaker
+  gestures. Free lots read "Your next group chat builds here" and open the new-room sheet.
+- **Level:** from team-chat messages counted on the Mac. `FamiliarTeamRoom.messageTotal` is a
+  running count that outlives the 120-message history trim (older Macs fall back to the stored
+  messages). Thresholds are in `IslandTown.levelThresholds`; each level opens one more lot.
 - **Sky:** sun position from the local clock and location; the location is used only in memory,
   only when already authorised, rounded to 0.1°, and falls back to Santa Clara, CA. After dusk the
   lamps light up and bots go home; Pip stays out.
 - **Performance:** the display link runs at up to 30 fps only while a villager moves, sleeps until
   the next stroll, and stops completely when the island is hidden or the app leaves the
   foreground. `IslandFrameMeter` logs frames to the `island` category of the Familiar subsystem.
-- **QA:** `-FamiliarIslandTime HH:mm` fixes the clock. `FamiliarIslandSimulatorHost` is the opt-in
+- **QA:** `-FamiliarIslandTime HH:mm` fixes the clock; `-FamiliarIslandHold YES` (Debug only) keeps
+  villagers still to measure idle cost. The fixture seeds two group chats through the real team store. `FamiliarIslandSimulatorHost` is the opt-in
   loopback fixture (`FAMILIAR_ISLAND_FIXTURE_PORT`/`_TOKEN`, scratch `HOME`, stop file
   `finish-island-qa`); run `FamiliarIslandUITests` with `TEST_RUNNER_FAMILIAR_ISLAND_FIXTURE_URL`/`_TOKEN`.
 

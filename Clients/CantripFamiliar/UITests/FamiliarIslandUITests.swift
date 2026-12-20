@@ -74,4 +74,39 @@ final class FamiliarIslandUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [indoors], timeout: 90), .completed, "Bots go indoors at night")
         shot("island-night")
     }
+
+    /// Optional pause so unfolded-Duo screenshots of the inner display can be taken mid-test.
+    private func holdForCapture(_ marker: String) {
+        guard let seconds = ProcessInfo.processInfo.environment["FAMILIAR_ISLAND_HOLD"].flatMap(Double.init) else { return }
+        print("island-hold \(marker)")
+        let never = XCTNSPredicateExpectation(predicate: NSPredicate(value: false), object: nil)
+        _ = XCTWaiter.wait(for: [never], timeout: seconds)
+    }
+
+    func testTappingABuildingOpensItsRoomAndChat() throws {
+        try launch(time: "13:00")
+        let level = app.descendants(matching: .any)["island.level"].firstMatch
+        XCTAssertTrue(level.waitForExistence(timeout: 20))
+        XCTAssertTrue(level.label.contains("Level"), "Level card: \(level.label)")
+        XCTAssertTrue(level.label.contains("team-chat messages counted on your Mac"), "Level names its data source")
+        let building = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'island.building.' AND label CONTAINS 'Weekend planning'")).firstMatch
+        XCTAssertTrue(building.waitForExistence(timeout: 30), "The fixture's group chat is a building")
+        XCTAssertTrue(building.label.contains("3 members"), "Building shows its member count: \(building.label)")
+        shot("island-buildings")
+        holdForCapture("island")
+        building.tap()
+        let sign = app.descendants(matching: .any)["island.room.sign"].firstMatch
+        XCTAssertTrue(sign.waitForExistence(timeout: 15), "The building's room opens")
+        XCTAssertTrue(sign.label.contains("3 members"), "Room sign: \(sign.label)")
+        XCTAssertTrue(app.descendants(matching: .any)["familiar.team.composer"].firstMatch.waitForExistence(timeout: 10),
+                      "The group chat opens with the room")
+        XCTAssertTrue(app.descendants(matching: .any)["island.room.member.pip"].firstMatch.waitForExistence(timeout: 10),
+                      "Pip sits at the table")
+        shot("island-room-chat")
+        holdForCapture("room")
+        let back = app.buttons["familiar.back.island"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        back.tap()
+        XCTAssertTrue(building.waitForExistence(timeout: 15), "Back returns to the island")
+    }
 }

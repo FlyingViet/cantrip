@@ -153,6 +153,7 @@ struct FamiliarRootView: View {
         .onChange(of: store.selectedTab) { _, tab in
             FamiliarKeyboard.dismiss()
             if tab != .home { store.chatOpenedFromIsland = false }
+            if tab != .team { store.roomOpenedFromIsland = false; store.teamOpenedFromIsland = false }
             syncVisibleTab()
         }
         .onChange(of: store.activeAgentID) { _, _ in syncVisibleTab() }
@@ -390,14 +391,25 @@ struct FamiliarRootView: View {
             let split = FamiliarDuoLayoutMetrics.splitWidths(width: geo.size.width, fold: FamiliarDivisionReader.activeFold(in: geo))
             let pane = isUnfoldedWide ? store.duoRightPane : nil
             // A villager's chat opens beside the island: island left of the fold, chat right.
-            let islandBeside = isUnfoldedWide && pane == nil && store.chatOpenedFromIsland && store.selectedTab == .home
+            let villagerBeside = isUnfoldedWide && pane == nil && store.chatOpenedFromIsland && store.selectedTab == .home
+            // A group chat walked into from the island: its room left of the fold, the chat right.
+            let roomBeside = isUnfoldedWide && pane == nil && store.roomOpenedFromIsland && store.selectedTab == .team
+            let islandBeside = villagerBeside || roomBeside
             HStack(spacing: split.gap) {
-                if islandBeside {
+                if villagerBeside {
                     FamiliarIslandView(store: store, remote: remote, isVisible: store.activeSpaceID == nil && !store.showingVoiceMode)
                         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                         .padding([.leading, .bottom], 8)
                         .frame(width: split.left, height: geo.size.height)
                         .accessibilityIdentifier("familiar.island.beside")
+                } else if roomBeside, let roomID = store.selectedTeamRoomID {
+                    IslandRoomPanel(store: store, remote: remote, roomID: roomID,
+                                    isVisible: store.activeSpaceID == nil && !store.showingVoiceMode)
+                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .padding([.leading, .bottom], 8)
+                        .frame(width: split.left, height: geo.size.height)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("familiar.room.beside")
                 }
                 atmospherePages(isUnfoldedWide: isUnfoldedWide)
                     .frame(width: pane == nil && !islandBeside ? geo.size.width : (islandBeside ? split.right : split.left), height: geo.size.height)
@@ -430,6 +442,18 @@ struct FamiliarRootView: View {
             }
 
             if store.selectedTab == .team {
+                VStack(spacing: 0) {
+                    // iPhone / folded Duo: the building's room sits above its chat.
+                    if store.roomOpenedFromIsland && !isUnfoldedWide, let roomID = store.selectedTeamRoomID {
+                        IslandRoomPanel(store: store, remote: remote, roomID: roomID,
+                                        isVisible: store.activeSpaceID == nil && !store.showingVoiceMode)
+                            .frame(height: 250)
+                            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .padding(.horizontal, 8)
+                            .padding(.bottom, 4)
+                            .accessibilityElement(children: .contain)
+                            .accessibilityIdentifier("familiar.room.above")
+                    }
                 FamiliarTeamChatView(
                     remote: remote,
                     selectedRoomID: $store.selectedTeamRoomID,
@@ -441,8 +465,10 @@ struct FamiliarRootView: View {
                     },
                     onEditMascot: { agent in
                         store.mascotPickerAgent = agent
-                    }
+                    },
+                    newRoomRequest: $store.newRoomRequested
                 )
+                }
             }
 
             if store.selectedTab == .spaces {

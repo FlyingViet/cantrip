@@ -141,6 +141,18 @@ CONTRACTS = [
          'try await command("/usr/bin/make", ["verify-gate"], showOutput: true)', ""),
     ),
     Contract(
+        "contract-team-message-total-counts-before-trim",
+        "every Team room message bumps the running total before the history is trimmed to 120",
+        [("Sources/Cantrip/FamiliarTeam.swift",
+          ["private func appendMessage(_ msg: FamiliarTeamMessage, toIndex idx: Int)",
+           "rooms[idx].messageTotal = (rooms[idx].messageTotal ?? rooms[idx].messages.count) + 1",
+           "rooms[idx].messages.append(msg)",
+           "rooms[idx].messages.removeFirst("])],
+        ("Sources/Cantrip/FamiliarTeam.swift",
+         "rooms[idx].messageTotal = (rooms[idx].messageTotal ?? rooms[idx].messages.count) + 1",
+         "rooms[idx].messageTotal = rooms[idx].messages.count"),
+    ),
+    Contract(
         "contract-log-append-throws",
         "the log is appended with the throwing FileHandle calls, and a failed write is dropped and reported",
         [("Sources/Cantrip/Log.swift",

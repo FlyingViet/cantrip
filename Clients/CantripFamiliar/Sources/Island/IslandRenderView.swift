@@ -82,6 +82,10 @@ final class IslandRenderUIView: UIView {
 
     var scene: IslandScene? { didSet { if oldValue !== scene { requestFrames() } } }
     var onSelect: ((IslandResident, Bool) -> Void)?
+    var onOpenVenue: ((String) -> Void)?
+    var onOpenPlot: (() -> Void)?
+    var lastMessageID: String?
+    var showsInterior = false
     var hostVisible = false { didSet { updateRunning(reason: hostVisible ? "shown" : "hidden") } }
     var clockOverride: Date?
 
@@ -218,6 +222,9 @@ final class IslandRenderUIView: UIView {
 
     // MARK: tags (UIKit, cheap to move every frame; also the accessibility/XCUITest targets)
 
+    /// HUD cards drawn over the island (in this view's coordinates); tags steer around them.
+    var avoidRects: [CGRect] = [] { didSet { if avoidRects != oldValue, let scene { updateTags(scene) } } }
+
     private func updateTags(_ scene: IslandScene) {
         let anchors = scene.tagAnchors()
         let live = Set(anchors.map(\.id))
@@ -226,10 +233,25 @@ final class IslandRenderUIView: UIView {
         var placed: [CGRect] = []
         for a in anchors.sorted(by: { $0.point.y > $1.point.y }) {
             let button = tags[a.id] ?? makeTag(for: a)
-            if button.title(for: .normal) != a.name { button.setTitle(a.name, for: .normal); button.sizeToFit() }
+            if button.configuration?.title != a.name || button.configuration?.subtitle != a.detail {
+                button.configuration?.title = a.name
+                button.configuration?.subtitle = a.detail
+                button.sizeToFit()
+            }
             let size = button.bounds.size
             var frame = CGRect(x: a.point.x - size.width / 2, y: a.point.y - size.height - 2, width: size.width, height: size.height)
             if a.visible {
+                // Stay on screen.
+                frame.origin.x = min(max(6, frame.origin.x), max(6, bounds.width - size.width - 6))
+                let clashes = { (r: CGRect) in placed.contains { $0.insetBy(dx: -2, dy: -1).intersects(r) } }
+                if a.kind == .seated, clashes(frame) {
+                    // Seated guests don't move: use the nearest free spot beside a neighbour's tag.
+                    let start = frame
+                    let spots = placed.flatMap { [CGRect(origin: CGPoint(x: $0.minX - size.width - 3, y: start.minY), size: size),
+                                                  CGRect(origin: CGPoint(x: $0.maxX + 3, y: start.minY), size: size)] }
+                        .filter { $0.minX >= 4 && $0.maxX <= bounds.width - 4 && !clashes($0) }
+                    if let best = spots.min(by: { abs($0.midX - start.midX) < abs($1.midX - start.midX) }) { frame = best }
+                }
                 var moved = true
                 while moved {
                     moved = false
@@ -238,29 +260,72 @@ final class IslandRenderUIView: UIView {
                         moved = true
                     }
                 }
+                // Keep signs clear of the HUD cards: slide right of a card, or below it.
+                for card in avoidRects where card.insetBy(dx: -4, dy: -4).intersects(frame) {
+                    if card.maxX + 6 + size.width <= bounds.width { frame.origin.x = card.maxX + 6 }
+                    else { frame.origin.y = card.maxY + 6 }
+                }
                 placed.append(frame)
             }
             button.frame = frame
             button.isHidden = !a.visible
-            button.accessibilityLabel = "\(a.name). Opens chat."
+            button.accessibilityLabel = Self.label(a)
+        }
+    }
+
+    private static func label(_ a: IslandScene.TagAnchor) -> String {
+        switch a.kind {
+        case .villager: return "\(a.name). Opens chat."
+        case .venue: return "\(a.name), \(a.detail ?? ""). Opens the group chat."
+        case .plot: return "Open plot. \(a.detail ?? "")"
+        case .seated: return a.name
         }
     }
 
     private func makeTag(for a: IslandScene.TagAnchor) -> UIButton {
         var config = UIButton.Configuration.filled()
-        config.baseBackgroundColor = UIColor(red: 1, green: 0.976, blue: 0.94, alpha: 0.95)
-        config.baseForegroundColor = UIColor(red: 0.42, green: 0.29, blue: 0.18, alpha: 1)
-        config.cornerStyle = .capsule
-        config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10)
-        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attrs in
-            var a = attrs
-            a.font = UIFont.systemFont(ofSize: 13, weight: .bold).rounded
-            return a
+        let ink = UIColor(red: 0.42, green: 0.29, blue: 0.18, alpha: 1)
+        switch a.kind {
+        case .venue:
+            config.baseBackgroundColor = UIColor(red: 0.54, green: 0.37, blue: 0.24, alpha: 0.96)
+            config.baseForegroundColor = UIColor(red: 1, green: 0.96, blue: 0.9, alpha: 1)
+            config.cornerStyle = .medium
+            config.titleAlignment = .center
+        case .plot:
+            config.baseBackgroundColor = UIColor(red: 1, green: 0.976, blue: 0.94, alpha: 0.75)
+            config.baseForegroundColor = ink.withAlphaComponent(0.8)
+            config.cornerStyle = .medium
+            config.titleAlignment = .center
+        case .villager, .seated:
+            config.baseBackgroundColor = UIColor(red: 1, green: 0.976, blue: 0.94, alpha: 0.95)
+            config.baseForegroundColor = ink
+            config.cornerStyle = .capsule
         }
+        config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10)
+        config.titlePadding = 1
+        let titleSize: CGFloat = a.kind == .plot ? 11 : 13
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attrs in
+            var out = attrs
+            out.font = UIFont.systemFont(ofSize: titleSize, weight: .bold).rounded
+            return out
+        }
+        config.subtitleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attrs in
+            var out = attrs
+            out.font = UIFont.systemFont(ofSize: 10, weight: .semibold).rounded
+            return out
+        }
+        config.title = a.name
+        config.subtitle = a.detail
         let button = UIButton(configuration: config)
-        button.setTitle(a.name, for: .normal)
         button.sizeToFit()
-        button.accessibilityIdentifier = "island.bot.\(a.agentID ?? "pip")"
+        switch a.kind {
+        case .villager: button.accessibilityIdentifier = "island.bot.\(a.agentID ?? "pip")"
+        case .venue: button.accessibilityIdentifier = "island.building.\(a.id.dropFirst("venue.".count))"
+        case .plot: button.accessibilityIdentifier = "island.\(a.id)"
+        case .seated:
+            button.accessibilityIdentifier = "island.room.member.\(a.agentID ?? "pip")"
+            button.isUserInteractionEnabled = false
+        }
         button.layer.shadowColor = UIColor.black.cgColor
         button.layer.shadowOpacity = 0.12
         button.layer.shadowRadius = 3
@@ -274,6 +339,20 @@ final class IslandRenderUIView: UIView {
 
     private func select(id: String, voice: Bool) {
         guard let scene, let a = scene.tagAnchors().first(where: { $0.id == id }) else { return }
+        switch a.kind {
+        case .venue:
+            let venueID = String(id.dropFirst("venue.".count))
+            scene.enterVenue(venueID) { [weak self] in self?.onOpenVenue?(venueID) }
+            requestFrames()
+            return
+        case .plot:
+            onOpenPlot?()
+            return
+        case .seated:
+            return
+        case .villager:
+            break
+        }
         scene.greet(id)
         requestFrames()
         let resident = IslandResident(id: a.id, agentID: a.agentID, name: a.name, look: IslandVillagerLook())
@@ -283,8 +362,12 @@ final class IslandRenderUIView: UIView {
     // MARK: gestures
 
     @objc private func tapped(_ g: UITapGestureRecognizer) {
-        guard let scene, let r = scene.residentAt(g.location(in: self)) else { return }
-        select(id: r.id, voice: false)
+        guard let scene else { return }
+        if let r = scene.residentAt(g.location(in: self)) {
+            select(id: r.id, voice: false)
+        } else if let venueID = scene.venueAt(g.location(in: self)) {
+            select(id: "venue.\(venueID)", voice: false)
+        }
     }
 
     @objc private func pressed(_ g: UILongPressGestureRecognizer) {
@@ -293,7 +376,7 @@ final class IslandRenderUIView: UIView {
     }
 
     @objc private func panned(_ g: UIPanGestureRecognizer) {
-        guard let scene else { return }
+        guard let scene, scene.interior == nil else { return }
         let t = g.translation(in: self)
         g.setTranslation(.zero, in: self)
         scene.cameraYaw -= Float(t.x) * 0.006
@@ -303,7 +386,7 @@ final class IslandRenderUIView: UIView {
     }
 
     @objc private func pinched(_ g: UIPinchGestureRecognizer) {
-        guard let scene else { return }
+        guard let scene, scene.interior == nil else { return }
         scene.cameraZoom = min(1.35, max(0.45, scene.cameraZoom / Float(g.scale)))
         g.scale = 1
         scene.updateCamera()
@@ -323,6 +406,15 @@ struct IslandRenderContainer: UIViewRepresentable {
     let residents: [IslandResident]
     let isVisible: Bool
     let clockOverride: Date?
+    var venues: [IslandVenue] = []
+    var level = 1
+    /// Set when this view shows the inside of a building instead of the island.
+    var interior: (venue: IslandVenue, members: [IslandResident])? = nil
+    /// Newest message in the open room: its sender gestures.
+    var lastMessage: (id: String, speakerID: String?)? = nil
+    var onOpenVenue: (String) -> Void = { _ in }
+    var onOpenPlot: () -> Void = {}
+    var avoidRects: [CGRect] = []
     let onSelect: (IslandResident, Bool) -> Void
 
     func makeUIView(context: Context) -> IslandRenderUIView {
@@ -333,16 +425,34 @@ struct IslandRenderContainer: UIViewRepresentable {
 
     func updateUIView(_ view: IslandRenderUIView, context: Context) {
         view.onSelect = onSelect
+        view.onOpenVenue = onOpenVenue
+        view.onOpenPlot = onOpenPlot
+        view.avoidRects = avoidRects
         if view.clockOverride != clockOverride { view.clockOverride = clockOverride; view.resetSun() }
-        if let scene = view.scene {
+        if let scene = view.scene, isVisible {
             let before = scene.residentIDs
             scene.setResidents(residents)
-            if before != scene.residentIDs { view.requestFrames() }
+            let venuesBefore = scene.venues
+            scene.setVenues(venues, level: level)
+            view.showsInterior = interior != nil
+            if let interior {
+                if scene.interiorVenueID != interior.venue.id { view.requestFrames() }
+                scene.showInterior(of: interior.venue, members: interior.members)
+                if let last = lastMessage, last.id != view.lastMessageID {
+                    if view.lastMessageID != nil, let speaker = last.speakerID { scene.memberSpoke(speaker); view.requestFrames() }
+                    view.lastMessageID = last.id
+                }
+            } else if scene.interior != nil {
+                scene.leaveInterior()
+                view.requestFrames()
+            }
+            if before != scene.residentIDs || venuesBefore != scene.venues { view.requestFrames() }
         }
         if view.hostVisible != isVisible { view.hostVisible = isVisible }
     }
 
     static func dismantleUIView(_ view: IslandRenderUIView, coordinator: ()) {
         view.hostVisible = false
+        if view.showsInterior { view.scene?.leaveInterior() }
     }
 }

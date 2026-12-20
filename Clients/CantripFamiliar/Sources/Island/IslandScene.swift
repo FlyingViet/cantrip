@@ -10,6 +10,7 @@ struct IslandResident: Equatable, Identifiable, Sendable {
     var agentID: String?         // nil = Pip (main Familiar conversation)
     var name: String
     var look: IslandVillagerLook
+    var preset: String? = nil    // cast role this bot's look came from (picks its building kind)
     var isPip: Bool { agentID == nil }
 }
 
@@ -20,6 +21,8 @@ private enum WalkerMode: Equatable {
     case goingIndoors
     case indoors
     case waving(started: TimeInterval)
+    case enteringVenue(String)       // walking to a group chat's door
+    case inVenue(String)             // inside while that chat is open
 }
 
 @MainActor
@@ -50,9 +53,16 @@ private final class Walker {
         return Float(rng % 10_000) / 10_000
     }
 
+    var isHidden: Bool {
+        switch mode {
+        case .indoors, .inVenue: return true
+        default: return false
+        }
+    }
+
     var isMoving: Bool {
         switch mode {
-        case .walking, .goingIndoors: return true
+        case .walking, .goingIndoors, .enteringVenue: return true
         case .waving: return true
         default: return stride > 0.001
         }
@@ -72,12 +82,26 @@ final class IslandScene {
     private(set) var sunState: IslandSunState
     private var lastEnvironmentPalette: IslandSkyPalette?
 
+    // Group chats as buildings.
+    private let venueRoot = Entity()
+    private(set) var venues: [IslandVenue] = []
+    private var venueBuilds: [String: (key: String, entity: Entity, sign: Float)] = [:]
+    private var plots: [Int: Entity] = [:]
+    private var openLots = 0
+    private var venueObstacles: [(SIMD2<Float>, Float)] = []
+    private var entering: (venueID: String, deadline: TimeInterval, done: () -> Void)?
+    private let month: Int
+
+    // Inside a building (room + chat).
+    private(set) var interior: IslandRoomInterior?
+    private(set) var interiorVenueID: String?
+
     // Camera orbit (target + spherical offset); the mockup's framing is cam 17,16,23 → -0.5,0.5,-0.8.
     var cameraTarget = SIMD3<Float>(-0.5, 0.5, -0.8)
     var cameraYaw: Float = atan2(17.5, 23.8)
     var cameraPitch: Float = atan2(15.5, (17.5 * 17.5 + 23.8 * 23.8).squareRoot())
     var cameraZoom: Float = 1
-    let fovY: Float = 32
+    private(set) var fovY: Float = 32
     private(set) var viewSize = CGSize(width: 1, height: 1)
 
     /// Places villagers wander between (plaza, meadow, beach edge).
@@ -89,9 +113,11 @@ final class IslandScene {
 
     init(date: Date, place: IslandPlace) throws {
         renderer = try RealityRenderer()
-        world = IslandWorld(month: Calendar.current.component(.month, from: date))
+        month = Calendar.current.component(.month, from: date)
+        world = IslandWorld(month: month)
         sunState = IslandSky.state(at: date, place: place)
         anchor.addChild(world.root)
+        world.root.addChild(venueRoot)
         sun.light.intensity = 3000
         sun.shadow = DirectionalLightComponent.Shadow(maximumDistance: 46, depthBias: 2)
         anchor.addChild(sun)
@@ -132,6 +158,7 @@ final class IslandScene {
             next.append(w)
         }
         walkers = next
+        assignHomes()
         place(all: true)
     }
 
@@ -163,7 +190,8 @@ final class IslandScene {
         world.lightsNight.isEnabled = lights
         world.nightOnly.isEnabled = lights
         if let img = IslandWorld.skyImage(p) { IslandTextures.update("sky", image: img) }
-        renderer.cameraSettings.colorBackground = .color(UIColor(red: CGFloat(p.bottom.x), green: CGFloat(p.bottom.y), blue: CGFloat(p.bottom.z), alpha: 1).cgColor)
+        renderer.cameraSettings.colorBackground = interior != nil ? .color(UIColor(islandHex: 0x3A2A1E).cgColor)
+            : .color(UIColor(red: CGFloat(p.bottom.x), green: CGFloat(p.bottom.y), blue: CGFloat(p.bottom.z), alpha: 1).cgColor)
         if force || phaseChanged || lastEnvironmentPalette.map({ simd_distance($0.top, p.top) > 0.04 }) ?? true {
             lastEnvironmentPalette = p
             if let env = IslandScene.environmentImage(p), let resource = IslandScene.environment(env) {
@@ -218,6 +246,14 @@ final class IslandScene {
     }
 
     func updateCamera() {
+        if interior != nil {
+            // room.js framing (cam 2.3,2.9,5.4 → -0.45,0.75,-0.35), pulled back for narrow panes.
+            let target = SIMD3<Float>(-0.3, 0.8, -0.3)
+            let offset = SIMD3<Float>(2.75, 2.15, 5.75)
+            let aspect = Float(viewSize.width / viewSize.height)
+            camera.look(at: target, from: target + offset * min(1.9, max(1, 1.3 / aspect)), relativeTo: nil)
+            return
+        }
         camera.look(at: cameraTarget, from: cameraPosition, relativeTo: nil)
     }
 
@@ -233,28 +269,56 @@ final class IslandScene {
     }
 
     struct TagAnchor: Equatable {
+        enum Kind: Equatable { case villager, venue, plot, seated }
         var id: String
         var agentID: String?
         var name: String
         var point: CGPoint
         var visible: Bool
+        var kind: Kind = .villager
+        var detail: String? = nil
     }
 
-    /// Screen anchors above each visible villager's head (for name tags and taps).
+    /// Screen anchors for name tags and taps: villagers and buildings on the island, or the
+    /// members around the table when a building is open.
     func tagAnchors() -> [TagAnchor] {
+        if let interior {
+            return interior.headAnchors.map { a in
+                let pt = project(a.point)
+                return TagAnchor(id: a.resident.id, agentID: a.resident.agentID, name: a.resident.name,
+                                 point: pt ?? .zero, visible: pt != nil, kind: .seated)
+            }
+        }
+        return villagerAnchors() + venueAnchors()
+    }
+
+    private func villagerAnchors() -> [TagAnchor] {
         walkers.map { w in
             let h = IslandTerrain.height(w.position.x, w.position.y)
             let top = SIMD3(w.position.x, h + 0.12 + 1.02 * w.rig.scale, w.position.y)
             let pt = project(top)
             return TagAnchor(id: w.resident.id, agentID: w.resident.agentID, name: w.resident.name,
-                             point: pt ?? .zero, visible: pt != nil && w.mode != .indoors)
+                             point: pt ?? .zero, visible: pt != nil && !w.isHidden)
         }
+    }
+
+    /// Building under a tap (its walls, roughly), when no villager is closer.
+    func venueAt(_ point: CGPoint, radius: CGFloat = 60) -> String? {
+        guard interior == nil else { return nil }
+        var best: (String, CGFloat)?
+        for v in venues {
+            let site = IslandTown.lots[v.lot].site
+            guard let mid = project(SIMD3(site.x, IslandTerrain.height(site.x, site.y) + 1.2, site.y)) else { continue }
+            let d = hypot(mid.x - point.x, mid.y - point.y)
+            if d < radius, d < (best?.1 ?? .infinity) { best = (v.id, d) }
+        }
+        return best?.0
     }
 
     /// Nearest villager to a tap, within `radius` points of its body.
     func residentAt(_ point: CGPoint, radius: CGFloat = 46) -> IslandResident? {
         var best: (Walker, CGFloat)?
-        for w in walkers where w.mode != .indoors {
+        for w in walkers where !w.isHidden {
             let h = IslandTerrain.height(w.position.x, w.position.y)
             guard let mid = project(SIMD3(w.position.x, h + 0.12 + 0.5 * w.rig.scale, w.position.y)) else { continue }
             let d = hypot(mid.x - point.x, mid.y - point.y)
@@ -265,7 +329,7 @@ final class IslandScene {
 
     /// Wave and face the camera (tap feedback).
     func greet(_ residentID: String) {
-        guard let w = walkers.first(where: { $0.resident.id == residentID }), w.mode != .indoors else { return }
+        guard let w = walkers.first(where: { $0.resident.id == residentID }), !w.isHidden else { return }
         w.route = []
         w.mode = .waving(started: clock)
         let toCam = SIMD2(cameraPosition.x, cameraPosition.z) - w.position
@@ -275,11 +339,24 @@ final class IslandScene {
     // MARK: simulation
 
     /// True while anything on screen is changing (frames needed).
-    var needsFrames: Bool { walkers.contains { $0.isMoving } }
+    var needsFrames: Bool {
+        if let interior { return interior.isAnimating }
+        return walkers.contains { $0.isMoving }
+    }
+
+    /// QA only (`-FamiliarIslandHold YES`): nobody starts a stroll, to measure the island's true idle cost.
+    static let holdStill: Bool = {
+        #if DEBUG
+        return UserDefaults.standard.bool(forKey: "FamiliarIslandHold")
+        #else
+        return false
+        #endif
+    }()
 
     /// Seconds until the next scheduled change when nothing is moving (render loop can sleep).
     var secondsUntilNextEvent: TimeInterval {
         var soonest = TimeInterval(30)
+        if Self.holdStill { return soonest }
         for w in walkers { if case .idle(let until) = w.mode { soonest = min(soonest, max(0, until - clock)) } }
         return soonest
     }
@@ -287,14 +364,28 @@ final class IslandScene {
     /// Advance by dt seconds of wall time.
     func step(_ dt: TimeInterval) {
         clock += dt
+        if let interior {
+            interior.step(clock: clock)
+            return
+        }
         let night = isNight
         for w in walkers { stepWalker(w, dt: Float(dt), night: night) }
         place(all: false)
+        if let e = entering {
+            let inside = walkers.filter { w in if case .inVenue(e.venueID) = w.mode { return true } else { return false } }
+            let going = walkers.contains { w in if case .enteringVenue(e.venueID) = w.mode { return true } else { return false } }
+            if (!going && !inside.isEmpty) || clock >= e.deadline {
+                entering = nil
+                e.done()
+            }
+        }
     }
 
     private func stepWalker(_ w: Walker, dt: Float, night: Bool) {
         let pipStaysOut = w.resident.isPip
         switch w.mode {
+        case .inVenue:
+            return
         case .indoors:
             if !night {
                 // Morning: step out of the front door.
@@ -315,7 +406,7 @@ final class IslandScene {
             if night && !pipStaysOut {
                 w.route = route(from: w.position, to: w.home)
                 w.mode = .goingIndoors
-            } else if clock >= until {
+            } else if clock >= until && !Self.holdStill {
                 let target: SIMD2<Float>
                 if w.resident.isPip {
                     // Pip leads: strolls around the plaza and nearby lawn.
@@ -328,13 +419,16 @@ final class IslandScene {
                 w.route = route(from: w.position, to: target)
                 w.mode = .walking
             }
-        case .walking, .goingIndoors:
+        case .walking, .goingIndoors, .enteringVenue:
             if night && !pipStaysOut && w.mode == .walking {
                 w.route = route(from: w.position, to: w.home)
                 w.mode = .goingIndoors
             }
             guard let next = w.route.first else {
-                if w.mode == .goingIndoors {
+                if case .enteringVenue(let id) = w.mode {
+                    w.mode = .inVenue(id)
+                    w.rig.root.isEnabled = false
+                } else if w.mode == .goingIndoors {
                     w.mode = .indoors
                     w.rig.root.isEnabled = false
                 } else {
@@ -362,7 +456,7 @@ final class IslandScene {
     }
 
     private func place(all: Bool) {
-        for w in walkers where all || w.isMoving || w.mode != .indoors {
+        for w in walkers where all || w.isMoving || !w.isHidden {
             let h = IslandTerrain.height(w.position.x, w.position.y)
             w.rig.root.position = SIMD3(w.position.x, h + 0.12, w.position.y)
             w.rig.root.orientation = simd_quatf(angle: w.heading, axis: SIMD3(0, 1, 0))
@@ -392,11 +486,157 @@ final class IslandScene {
         let ab = b - a, len2 = simd_length_squared(ab)
         guard len2 > 1e-4 else { return nil }
         var best: ((SIMD2<Float>, Float), Float)?
-        for (c, r) in world.obstacles {
+        for (c, r) in world.obstacles + venueObstacles {
             let t = max(0, min(1, simd_dot(c - a, ab) / len2))
             let closest = a + ab * t
             if simd_distance(closest, c) < r + 0.25, simd_distance(b, c) > r, t < (best?.1 ?? 2) { best = ((c, r), t) }
         }
         return best?.0
     }
+
+    // MARK: group chats as buildings
+
+    /// Show each real group chat as a building, plus open lots up to the island level.
+    func setVenues(_ next: [IslandVenue], level: Int) {
+        let lots = IslandTown.openLots(level: level)
+        guard next != venues || lots != openLots else { return }
+        venues = next
+        openLots = lots
+        let december = month == 12
+        let live = Set(next.map(\.id))
+        for (id, build) in venueBuilds where !live.contains(id) { build.entity.removeFromParent(); venueBuilds[id] = nil }
+        venueObstacles = []
+        for v in next {
+            let key = "\(v.kind.rawValue)-\(v.isBuilt)-\(v.lot)"
+            let site = IslandTown.lots[v.lot].site
+            venueObstacles.append((site, 1.9))
+            if venueBuilds[v.id]?.key == key { continue }
+            venueBuilds[v.id]?.entity.removeFromParent()
+            let parts = v.isBuilt ? IslandBuildings.building(v.kind, name: v.id, december: december) : IslandBuildings.site()
+            let e = Entity()
+            e.addChild(parts.body)
+            world.lightsDay.addChild(placed(parts.dayGlass, lot: v.lot))
+            world.lightsNight.addChild(placed(parts.nightGlass, lot: v.lot))
+            if let light = parts.nightLight { world.nightOnly.addChild(placed(light, lot: v.lot)) }
+            placeOnLot(e, lot: v.lot)
+            venueRoot.addChild(e)
+            venueBuilds[v.id] = (key, e, parts.signHeight)
+        }
+        // Open lots waiting for the next group chat.
+        let taken = Set(next.map(\.lot))
+        for (lot, e) in plots where taken.contains(lot) || lot >= lots { e.removeFromParent(); plots[lot] = nil }
+        for lot in 0..<lots where !taken.contains(lot) && plots[lot] == nil {
+            let e = Entity()
+            e.addChild(IslandBuildings.plot().body)
+            placeOnLot(e, lot: lot)
+            venueRoot.addChild(e)
+            plots[lot] = e
+        }
+        world.setTrails([IslandTrail(from: IslandWorld.lighthouseSite * 0.25, to: IslandWorld.lighthouseDoor)]
+            + next.map { IslandTrail(from: IslandTown.lots[$0.lot].site * 0.3, to: IslandTown.door(lot: $0.lot)) })
+        assignHomes()
+    }
+
+    private func placeOnLot(_ e: Entity, lot: Int) {
+        let site = IslandTown.lots[lot].site
+        e.position = SIMD3(site.x, IslandTerrain.height(site.x, site.y) - 0.02, site.y)
+        e.orientation = simd_quatf(angle: atan2(-site.x, -site.y), axis: SIMD3(0, 1, 0))
+    }
+
+    /// Glass and lights live in the day/night sets, so they need the lot transform themselves.
+    private func placed(_ part: Entity, lot: Int) -> Entity {
+        let holder = Entity()
+        placeOnLot(holder, lot: lot)
+        holder.addChild(part)
+        return holder
+    }
+
+    /// Bots sleep in the first built group-chat building they belong to; otherwise the lighthouse.
+    private func assignHomes() {
+        for w in walkers {
+            guard let id = w.resident.agentID,
+                  let v = venues.first(where: { $0.isBuilt && $0.memberAgentIDs.contains(id) }) else {
+                w.home = IslandWorld.lighthouseDoor
+                continue
+            }
+            w.home = IslandTown.door(lot: v.lot)
+        }
+    }
+
+    private func venueAnchors() -> [TagAnchor] {
+        var out: [TagAnchor] = venues.map { v in
+            let site = IslandTown.lots[v.lot].site
+            let top = SIMD3(site.x, IslandTerrain.height(site.x, site.y) + (venueBuilds[v.id]?.sign ?? 3.3), site.y)
+            let pt = project(top)
+            let people = v.memberCount == 1 ? "1 member" : "\(v.memberCount) members"
+            let detail = v.isBuilt ? "\(v.roomName) · \(people)" : "\(v.roomName) · \(people) · \(v.percentBuilt)% built"
+            return TagAnchor(id: "venue.\(v.id)", agentID: nil, name: v.name, point: pt ?? .zero, visible: pt != nil,
+                             kind: .venue, detail: detail)
+        }
+        for lot in plots.keys.sorted() {
+            let site = IslandTown.lots[lot].site
+            let pt = project(SIMD3(site.x, IslandTerrain.height(site.x, site.y) + 1.1, site.y))
+            out.append(TagAnchor(id: "plot.\(lot)", agentID: nil, name: "Open plot", point: pt ?? .zero, visible: pt != nil,
+                                 kind: .plot, detail: "Your next group chat builds here"))
+        }
+        return out
+    }
+
+    /// Members (and Pip) walk to the building's door and go in; `done` runs once they are inside
+    /// (or after a few seconds if someone is far away).
+    func enterVenue(_ venueID: String, done: @escaping () -> Void) {
+        guard let v = venues.first(where: { $0.id == venueID }) else { done(); return }
+        let door = IslandTown.door(lot: v.lot)
+        var anyone = false
+        for w in walkers where w.resident.isPip || (w.resident.agentID.map { v.memberAgentIDs.contains($0) } ?? false) {
+            guard !w.isHidden else { continue }
+            w.route = route(from: w.position, to: door)
+            w.mode = .enteringVenue(venueID)
+            anyone = true
+        }
+        guard anyone else { done(); return }
+        entering = (venueID, clock + 4.5, done)
+    }
+
+    /// Open the room: the island is hidden and the camera looks into the building.
+    func showInterior(of venue: IslandVenue, members: [IslandResident]) {
+        if interiorVenueID != venue.id || interior?.kind != venue.kind {
+            interior?.root.removeFromParent()
+            let room = IslandRoomInterior(kind: venue.kind)
+            interior = room
+            interiorVenueID = venue.id
+            anchor.addChild(room.root)
+        }
+        interior?.setMembers(members)
+        world.root.isEnabled = false
+        for w in walkers { w.rig.root.isEnabled = false }
+        fovY = 44
+        camera.camera.fieldOfViewInDegrees = fovY
+        renderer.cameraSettings.colorBackground = .color(UIColor(islandHex: 0x3A2A1E).cgColor)
+        updateCamera()
+    }
+
+    /// Back to the island: members step out of the door they went in.
+    func leaveInterior() {
+        guard let interior else { return }
+        interior.root.removeFromParent()
+        self.interior = nil
+        interiorVenueID = nil
+        world.root.isEnabled = true
+        for w in walkers {
+            if case .inVenue(let id) = w.mode {
+                if let v = venues.first(where: { $0.id == id }) { w.position = IslandTown.door(lot: v.lot) }
+                w.mode = .idle(until: clock + Double(w.random() * 3))
+            }
+            w.rig.root.isEnabled = !w.isHidden
+        }
+        fovY = 32
+        camera.camera.fieldOfViewInDegrees = fovY
+        applySun(sunState, force: true)
+        place(all: true)
+        updateCamera()
+    }
+
+    /// A member just posted in the open chat.
+    func memberSpoke(_ residentID: String) { interior?.talk(residentID, now: clock) }
 }

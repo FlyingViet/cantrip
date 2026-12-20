@@ -27,7 +27,10 @@ struct FamiliarTopBar: View {
     }
 
     private var backToChat: Bool { store.selectedTab != .home && store.selectedTab != .island && !isSidebarOpen }
-    private var backToIsland: Bool { store.selectedTab == .home && store.chatOpenedFromIsland }
+    private var backToIsland: Bool {
+        (store.selectedTab == .home && store.chatOpenedFromIsland)
+            || (store.selectedTab == .team && store.teamOpenedFromIsland)
+    }
 
     var body: some View {
         HStack(spacing: 6) {

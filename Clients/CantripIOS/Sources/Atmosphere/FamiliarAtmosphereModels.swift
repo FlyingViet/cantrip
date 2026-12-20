@@ -205,8 +205,12 @@ struct FamiliarTeamRoomModel: Codable, Equatable, Identifiable, Sendable {
     var isDirectMessage: Bool
     var maxHops: Int
     var messages: [FamiliarTeamMessageModel]
+    /// Running count kept by the Mac (older hosts omit it; then only the stored messages count).
+    var messageTotal: Int? = nil
     var createdAt: String?
     var updatedAt: String?
+
+    var totalMessages: Int { max(messageTotal ?? 0, messages.count) }
 }
 
 struct FamiliarTeamSnapshotResponse: Decodable, Equatable, Sendable {

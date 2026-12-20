@@ -37,17 +37,33 @@ final class IslandLookStore: ObservableObject {
         var used = Set<String>()
         for agent in IslandLookStore.villagers(agents) {
             let look: IslandVillagerLook
+            var role: String?
+            if let preset = IslandCast.matchedPreset(name: agent.name, subtitle: agent.subtitle), !used.contains(preset) {
+                used.insert(preset)
+                role = preset
+            }
             if let saved = savedLook(agent.id) {
                 look = saved
-            } else if let preset = IslandCast.matchedPreset(name: agent.name, subtitle: agent.subtitle), !used.contains(preset) {
-                used.insert(preset)
-                look = IslandCast.presets[preset]!
+            } else if let role {
+                look = IslandCast.presets[role]!
             } else {
                 look = IslandCast.generatedLook(seed: agent.id)
             }
-            out.append(IslandResident(id: agent.id, agentID: agent.id, name: agent.name, look: look))
+            out.append(IslandResident(id: agent.id, agentID: agent.id, name: agent.name, look: look, preset: role))
         }
         return out
+    }
+
+    /// Buildings for the real group chats, and the island level from their message counts.
+    static func town(rooms: [FamiliarTeamRoomModel], residents: [IslandResident], pipName: String)
+        -> (venues: [IslandVenue], progress: IslandTown.Progress) {
+        let bots = residents.filter { !$0.isPip }.map { IslandTown.Bot(id: $0.id, name: $0.name, preset: $0.preset) }
+        let groups = rooms.map {
+            IslandTown.Room(id: $0.id, name: $0.name, memberAgentIDs: $0.memberAgentIDs,
+                            isDirectMessage: $0.isDirectMessage, messageCount: $0.totalMessages)
+        }
+        let progress = IslandTown.progress(messages: rooms.reduce(0) { $0 + $1.totalMessages })
+        return (IslandTown.venues(rooms: groups, villagers: bots, pipName: pipName), progress)
     }
 
     /// Same set as the bot switcher (coding consultants stay in Cantrip).
@@ -67,6 +83,7 @@ struct FamiliarIslandView: View {
     @State private var now = Date()
     @State private var editing: IslandResident?
     @State private var hudWidth: CGFloat = 400
+    @State private var hudFrames: [String: CGRect] = [:]
     @Environment(\.scenePhase) private var scenePhase
 
     private var pipName: String { CantripMascotName.display(storedPipName) }
@@ -84,9 +101,14 @@ struct FamiliarIslandView: View {
     var body: some View {
         let shownDate = clockOverride ?? now
         let sun = IslandSky.state(at: shownDate, place: IslandSceneHolder.shared.location.place)
+        let people = residents
+        let town = IslandLookStore.town(rooms: remote.familiarTeamRooms, residents: people, pipName: pipName)
         ZStack(alignment: .topLeading) {
-            IslandRenderContainer(residents: residents, isVisible: isVisible && scenePhase == .active,
-                                  clockOverride: clockOverride) { resident, voice in
+            IslandRenderContainer(residents: people, isVisible: isVisible && scenePhase == .active,
+                                  clockOverride: clockOverride, venues: town.venues, level: town.progress.level,
+                                  onOpenVenue: { store.openRoomFromIsland($0) },
+                                  onOpenPlot: { store.openNewRoomFromIsland() },
+                                  avoidRects: hudFrames.values.sorted { $0.minY < $1.minY }) { resident, voice in
                 store.openFromIsland(agentID: resident.agentID, voice: voice)
             }
             .ignoresSafeArea(edges: .bottom)
@@ -94,9 +116,13 @@ struct FamiliarIslandView: View {
             .accessibilityIdentifier("island.view")
 
             VStack(alignment: .leading, spacing: 0) {
-                IslandStatusCard(title: "\(pipName)’s Isle", date: shownDate, sun: sun)
-                    .padding(.leading, 12)
-                    .padding(.top, 10)
+                VStack(alignment: .leading, spacing: 8) {
+                    IslandStatusCard(title: "\(pipName)’s Isle", date: shownDate, sun: sun)
+                    IslandLevelCard(progress: town.progress, buildings: town.venues.count)
+                }
+                .islandHUDFrame("status", into: $hudFrames)
+                .padding(.leading, 12)
+                .padding(.top, 10)
                 Spacer(minLength: 0)
                 HStack(alignment: .bottom, spacing: 10) {
                     IslandRoster(residents: residents) { r in
@@ -104,17 +130,20 @@ struct FamiliarIslandView: View {
                     } onEdit: { r in
                         editing = r
                     }
+                    .islandHUDFrame("roster", into: $hudFrames)
                     Spacer(minLength: 0)
                     IslandTalkCard(name: pipName, night: sun.palette.phase == .night, compact: hudWidth < 560) {
                         store.openFromIsland(agentID: nil)
                     } onVoice: {
                         store.openFromIsland(agentID: nil, voice: true)
                     }
+                    .islandHUDFrame("talk", into: $hudFrames)
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 10)
             }
         }
+        .coordinateSpace(.named(IslandHUDFrameKey.space))
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { hudWidth = $0 }
         .onReceive(Timer.publish(every: 30, on: .main, in: .common).autoconnect()) { date in
             if isVisible { now = date }
@@ -158,7 +187,16 @@ private struct StitchedCard: ViewModifier {
     }
 }
 
+enum IslandHUDFrameKey { static let space = "island.hud" }
+
 extension View {
+    /// Reports this HUD card's frame so the island's floating tags steer around it.
+    func islandHUDFrame(_ key: String, into frames: Binding<[String: CGRect]>) -> some View {
+        onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(IslandHUDFrameKey.space)) }) { rect in
+            frames.wrappedValue[key] = rect
+        }
+    }
+
     func islandStitched(fill: Color = IslandHUDStyle.paper) -> some View { modifier(StitchedCard(fill: fill)) }
 }
 
@@ -194,6 +232,44 @@ struct IslandStatusCard: View {
         .islandStitched()
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("island.status")
+    }
+}
+
+/// Island level from real group-chat use, with where the number comes from.
+struct IslandLevelCard: View {
+    let progress: IslandTown.Progress
+    let buildings: Int
+
+    private var headline: String {
+        "Level \(progress.level) · \(progress.messages) message\(progress.messages == 1 ? "" : "s")"
+    }
+
+    private var detail: String {
+        if buildings == 0 { return "No group chats yet. Start one and it becomes a building." }
+        if let more = progress.toNext { return "\(more) more to level \(progress.level + 1)" }
+        return "Top level reached"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(headline)
+                .font(.system(.subheadline, design: .rounded).weight(.bold))
+                .foregroundStyle(IslandHUDStyle.ink)
+            ProgressView(value: progress.fraction)
+                .tint(IslandHUDStyle.leaf)
+                .frame(width: 150)
+            Text(detail)
+                .font(.system(.caption, design: .rounded).weight(.semibold))
+                .foregroundStyle(IslandHUDStyle.inkSoft)
+            Text("From \(IslandTown.dataSource)")
+                .font(.system(.caption2, design: .rounded))
+                .foregroundStyle(IslandHUDStyle.inkSoft.opacity(0.85))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .islandStitched()
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("island.level")
     }
 }
 

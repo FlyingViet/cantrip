@@ -108,6 +108,8 @@ struct FamiliarTeamChatView: View {
     let onInspectSharedContext: (FamiliarSharedContextModel) -> Void
     let onOpenDirectAgentChat: (String) -> Void
     var onEditMascot: ((CantripSpecialistAgent) -> Void)? = nil
+    /// Set from outside (Familiar's island lots) to open the new-room sheet once.
+    var newRoomRequest: Binding<Bool>? = nil
     @Environment(\.colorScheme) private var colorScheme
 
     @State private var draft = ""
@@ -177,6 +179,11 @@ struct FamiliarTeamChatView: View {
                 }
             )
             .presentationDetents([.medium, .large])
+        }
+        .onChange(of: newRoomRequest?.wrappedValue ?? false, initial: true) { _, requested in
+            guard requested else { return }
+            newRoomRequest?.wrappedValue = false
+            showingNewRoomSheet = true
         }
         .sheet(isPresented: $showingNewRoomSheet) {
             FamiliarCreateTeamRoomSheet(remote: remote) { created in

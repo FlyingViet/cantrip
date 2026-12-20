@@ -65,6 +65,7 @@ final class FamiliarIslandSimulatorHost: XCTestCase {
         for (name, subtitle) in Self.fixtureBots {
             _ = try agents.create(SpecialistAgentCreateInput(name: name, subtitle: subtitle, isFamiliarBot: true))
         }
+        try await seedGroupChats(bots: agents.agents)
         let server = RemoteControlServer(manager: manager)
         server.start(port: port, token: key, servesLAN: false)
         defer { server.stop() }
@@ -74,6 +75,24 @@ final class FamiliarIslandSimulatorHost: XCTestCase {
             try await Task.sleep(for: .milliseconds(300)) // check:allow-timer: fixture lifetime poll for a stop file
         }
         XCTAssertTrue(FileManager.default.fileExists(atPath: stop.path), "Fixture lifetime expired.")
-        XCTAssertEqual(agents.agents.count, Self.fixtureBots.count)
+        // UI tests may add bots of their own while the fixture runs.
+        XCTAssertGreaterThanOrEqual(agents.agents.count, Self.fixtureBots.count)
+    }
+
+    /// Two group chats through the real team store: one busy enough to be built, one still a
+    /// construction site. Replies come from the stub responder, so every message is a real post.
+    private func seedGroupChats(bots: [SpecialistAgent]) async throws {
+        let team = FamiliarTeamStore.shared
+        team.agentResponder = { agent, _, _ in "\(agent.name) is on it." }
+        let byName = Dictionary(bots.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
+        let planning = try team.createRoom(name: "Weekend planning",
+                                           memberAgentIDs: ["Ledger", "Wayfarer", "Sprout"].compactMap { byName[$0]?.id })
+        for text in ["Can we fit a beach day into the budget?", "Which Saturday works best?",
+                     "Pack list ideas?", "Let's lock it in."] {
+            _ = try await team.postUserMessage(roomID: planning.id, text: text, agents: bots)
+        }
+        let house = try team.createRoom(name: "House projects",
+                                        memberAgentIDs: ["Tinker", "Scribe"].compactMap { byName[$0]?.id })
+        _ = try await team.postUserMessage(roomID: house.id, text: "The porch light keeps flickering.", agents: [])
     }
 }

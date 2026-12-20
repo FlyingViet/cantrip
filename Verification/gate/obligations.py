@@ -519,4 +519,6 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
               "log writes that fail (closed descriptor, read-only handle, full volume)"),
         suite("suite-engine-recovery", ["EngineRecoveryXCTests"],
               "headless host recovery against a simulated launchd"),
+        suite("suite-familiar-team-message-total", ["FamiliarTeamMessageTotalXCTests"],
+              "Team room message totals outlive the 120-message trim and a reload"),
     ]
