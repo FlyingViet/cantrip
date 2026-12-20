@@ -81,7 +81,8 @@ struct MacHomeChatView: View {
                 .padding(.bottom, 4)
             }
             notices
-            transcript
+            ChatTranscriptIsland(remote: remote, vm: vm, inputs: transcriptInputs) { transcript }
+                .equatable()
                 .id(transcriptIdentity)
             CantripPinnedSubagents(
                 remote: remote,
@@ -151,6 +152,34 @@ struct MacHomeChatView: View {
     }
 
     // MARK: Transcript
+
+    /// Everything `transcript` shows that is this view's own (see `ChatTranscriptIsland`).
+    /// A value the transcript starts to show must be added here, or it goes stale.
+    private struct TranscriptInputs: Equatable {
+        let isTab: Bool
+        let isLauncher: Bool
+        let sideMargin: CGFloat
+        let jumpToTurnID: UUID?
+        let jumpToTurnNonce: Int
+        let showingInspector: Bool
+        let inspectorSegment: CantripInspectorSegment
+        let agentInspectorSegment: CantripAgentInspectorSegment
+        let inspectedActivityMessageID: String?
+        let mascotName: String
+        /// Not shown, but an older copy of the builder's actions would read an older value.
+        let colorScheme: ColorScheme
+    }
+
+    private var transcriptInputs: TranscriptInputs {
+        TranscriptInputs(
+            isTab: isTab, isLauncher: launcher.isActive, sideMargin: sideMargin,
+            jumpToTurnID: jumpToTurnID, jumpToTurnNonce: jumpToTurnNonce,
+            showingInspector: navigation.showingInspector, inspectorSegment: navigation.inspectorSegment,
+            agentInspectorSegment: navigation.agentInspectorSegment,
+            inspectedActivityMessageID: navigation.inspectedActivityMessageID, mascotName: mascotName,
+            colorScheme: colorScheme
+        )
+    }
 
     private var transcript: some View {
         ChatTranscriptScrollView(

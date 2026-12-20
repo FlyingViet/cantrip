@@ -276,6 +276,21 @@ CONTRACTS = [
         ("Clients/CantripIOS/Sources/Chat/ChatTranscriptCaches.swift",
          "index.inputs == inputs, index.snapshot.holds(transcript)", "index.inputs == inputs"),
     ),
+    Contract(
+        "contract-transcript-island-around-builders",
+        "both chat views build their transcript inside an equatable island keyed on the values it shows, so "
+        "composer state does not rebuild it",
+        [("Clients/CantripIOS/Sources/Chat/ChatTranscriptIsland.swift",
+          ["lhs.inputs == rhs.inputs && lhs.remote === rhs.remote && lhs.vm === rhs.vm"]),
+         ("Clients/CantripIOS/Sources/ChatView.swift",
+          ["ChatTranscriptIsland(remote: remote, vm: vm, inputs: transcriptInputs) { transcriptList } .equatable()",
+           "var transcriptInputs: TranscriptInputs {"]),
+         ("Clients/CantripGatewayMac/Sources/Home/MacHomeChatView.swift",
+          ["ChatTranscriptIsland(remote: remote, vm: vm, inputs: transcriptInputs) { transcript } .equatable()",
+           "private var transcriptInputs: TranscriptInputs {"])],
+        ("Clients/CantripGatewayMac/Sources/Home/MacHomeChatView.swift",
+         "{ transcript }\n                .equatable()", "{ transcript }"),
+    ),
 ]
 
 

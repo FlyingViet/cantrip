@@ -63,6 +63,7 @@
   "contract-home-search-off-write-connection": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "HomeFTS5Retrieval reads through readQuery and cachedRowCount and defers the blob cleanup; lastActivityDate reads the cached session time"},
   "contract-transcript-rows-hold-model": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "views inside transcript rows hold CantripRemoteModel with let; thread reply counts come from the row builder and the image gallery reads usageIdentity alone"},
   "contract-transcript-index-checked-per-read": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "remoteMessage(for:) reads a per-transcript index that is checked against the live transcript on every read; thread lines, folded consultations and the latest browser reply are worked out once per transcript"},
+  "contract-transcript-island-around-builders": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "ChatView and MacHomeChatView build the transcript inside ChatTranscriptIsland with .equatable(), keyed on the values the transcript shows"},
   "suite-log-write-failure": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "LogWriteFailureXCTests: appends to a closed descriptor, a read-only handle and a full disk image come back as errors"},
   "suite-verification-stamp": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "VerificationStampXCTests: the restart gate's embedded-stamp check and logged override"},
 
@@ -187,8 +188,8 @@
    "title": "The chat did far more work than it showed: views inside transcript rows observed the whole remote model, and every transcript build scanned the whole transcript once per turn",
    "refs": {"handoffs": [], "commits": []},
    "status": "unresolved",
-   "install": {"host": "n/a", "clients": "pending install", "evidence": "2026-12-20: client code on a perf branch, in no TestFlight or Home window build yet. CantripPublishedValueTests passes in the shared Mac suite (make test in Clients/CantripGatewayMac); with the box's changed-value guard removed its first test fails. ChatTranscriptCachesTests compares the index with a scan through 40 seeded runs of edits, appends, removals, duplicates, reorders and filter changes; with the storage check reduced to a count check all three of its tests fail."},
-   "obligations": ["contract-transcript-rows-hold-model", "contract-transcript-index-checked-per-read"]
+   "install": {"host": "n/a", "clients": "pending install", "evidence": "2026-12-20: client code on a perf branch, in no TestFlight or Home window build yet. CantripPublishedValueTests passes in the shared Mac suite (make test in Clients/CantripGatewayMac); with the box's changed-value guard removed its first test fails. ChatTranscriptCachesTests compares the index with a scan through 40 seeded runs of edits, appends, removals, duplicates, reorders and filter changes; with the storage check reduced to a count check all three of its tests fail. MacTranscriptIslandTests hosts the island in a window: 12 keystrokes rebuild the transcript 0 times, and 12 times with the island's equality forced false."},
+   "obligations": ["contract-transcript-rows-hold-model", "contract-transcript-index-checked-per-read", "contract-transcript-island-around-builders"]
   }
  ],
  "unresolved_failures": [

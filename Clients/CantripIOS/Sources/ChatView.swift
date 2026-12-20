@@ -565,7 +565,8 @@ struct ChatView: View {
                 remoteNotices
                     .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
             }
-            transcriptList
+            ChatTranscriptIsland(remote: remote, vm: vm, inputs: transcriptInputs) { transcriptList }
+                .equatable()
                 .id(transcriptIdentity)
                 .environment(\.cantripStepDetails, vm.activeLane.usesCantripRemote ? remote.stepDetailsLoader : nil)
                 .environment(\.cantripProseMaxWidth, usesWideReadingColumn ? CantripHomeTheme.proseMaxWidth : nil)
@@ -1424,6 +1425,36 @@ struct ChatView: View {
             )
             .id(spaceID)
         }
+    }
+
+    /// Everything `transcriptList` shows that is this view's own (see `ChatTranscriptIsland`).
+    /// A value the transcript starts to show must be added here, or it goes stale.
+    struct TranscriptInputs: Equatable {
+        let layout: ConversationReadingLayout
+        let jumpToTurnID: UUID?
+        let jumpToTurnNonce: Int
+        let showInspector: Bool
+        let inspectorSegment: CantripInspectorSegment
+        let agentInspectorSegment: CantripAgentInspectorSegment
+        let inspectedActivityMessageID: String?
+        let mascotName: String
+        let pairingOnboardingDeferred: Bool
+        let gatewayConfigured: Bool
+        /// Not shown, but an older copy of the builder's actions would read older values of these.
+        let scenePhase: ScenePhase
+        let colorScheme: ColorScheme
+        let reduceMotion: Bool
+    }
+
+    var transcriptInputs: TranscriptInputs {
+        TranscriptInputs(
+            layout: conversationLayout, jumpToTurnID: jumpToTurnID, jumpToTurnNonce: jumpToTurnNonce,
+            showInspector: showInspector, inspectorSegment: inspectorSegment,
+            agentInspectorSegment: agentInspectorSegment,
+            inspectedActivityMessageID: inspectedActivityMessageID, mascotName: mascotName,
+            pairingOnboardingDeferred: pairingOnboardingDeferred, gatewayConfigured: env.isConfigured,
+            scenePhase: scenePhase, colorScheme: colorScheme, reduceMotion: reduceMotion
+        )
     }
 
     @ViewBuilder
