@@ -865,12 +865,10 @@ final class TabAskCoordinator {
            let old = try? Data(contentsOf: logURL) {
             try? old.suffix(old.count / 2).drop(while: { $0 != 0x0A }).dropFirst().write(to: logURL, options: .atomic)
         }
-        if let handle = try? FileHandle(forWritingTo: logURL) {
-            handle.seekToEndOfFile()
-            handle.write(data)
-            try? handle.close()
-        } else {
-            try? data.write(to: logURL, options: .atomic)
+        do {
+            try FileAppend.append(data, to: logURL)
+        } catch {
+            Log.write("tab ask: couldn't add to \(logURL.lastPathComponent): \(FileAppend.describe(error))")
         }
     }
 

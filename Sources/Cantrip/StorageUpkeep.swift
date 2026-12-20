@@ -1348,11 +1348,13 @@ enum StorageUpkeep {
             try? FileManager.default.removeItem(at: previous)
             try? FileManager.default.moveItem(at: file, to: previous)
         }
+        // The throwing calls: the older `seekToEndOfFile()`/`write(_:)` raise when the disk is
+        // full, which is exactly when this log is written.
         if let handle = try? FileHandle(forWritingTo: file) {
-            handle.seekToEndOfFile()
-            handle.write(data)
-            try? handle.close()
-        } else {
+            defer { try? handle.close() }
+            guard (try? handle.seekToEnd()) != nil else { return }
+            try? handle.write(contentsOf: data)
+        } else if !FileManager.default.fileExists(atPath: file.path) {
             try? data.write(to: file)
         }
     }

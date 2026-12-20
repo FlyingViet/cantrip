@@ -336,12 +336,10 @@ final class MemoryStore {
         let cleanUser = ConversationContextBuilder.stripInjectedEnvelopes(user)
         let entry = "\n## \(Self.clock.string(from: now)) · \(backend)\n**User:** \(cleanUser)\n\n**Assistant:** \(assistant.prefix(3000))\n"
         guard let data = entry.data(using: .utf8) else { return }
-        if let handle = try? FileHandle(forWritingTo: file) {
-            handle.seekToEndOfFile()
-            handle.write(data)
-            try? handle.close()
-        } else {
-            try? data.write(to: file)
+        do {
+            try FileAppend.append(data, to: file)
+        } catch {
+            Log.write("memory: couldn't add to the session log \(file.lastPathComponent): \(FileAppend.describe(error))")
         }
     }
 

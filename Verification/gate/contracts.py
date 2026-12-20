@@ -140,6 +140,19 @@ CONTRACTS = [
         ("Sources/Cantrip/RemoteMaintenance.swift",
          'try await command("/usr/bin/make", ["verify-gate"], showOutput: true)', ""),
     ),
+    Contract(
+        "contract-log-append-throws",
+        "the log is appended with the throwing FileHandle calls, and a failed write is dropped and reported",
+        [("Sources/Cantrip/Log.swift",
+          ["static func append(_ data: Data, to handle: FileHandle) throws -> UInt64",
+           "let end = try handle.seekToEnd()", "try handle.write(contentsOf: data)",
+           "let size = try append(data, url)", "} catch {", "dropped += 1", "report(",
+           "queue.async {", "writer.write(data)"]),
+         ("Sources/Cantrip/CrashRecovery.swift",
+          ["private static func appendLog(_ message: String)", "try FileAppend.append(data, to: logURL)",
+           "Log.reportOutOfBand("])],
+        ("Sources/Cantrip/Log.swift", "try handle.write(contentsOf: data)", "handle.write(data)"),
+    ),
 ]
 
 

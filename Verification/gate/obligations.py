@@ -284,6 +284,25 @@ def rows_overlap(rows: List[dict]) -> Optional[str]:
     return None
 
 
+def log_write_problem(fixture: dict, observed: dict) -> Optional[str]:
+    """Why `observed` is not what a host that survives the fixture's failed writes does, or None."""
+    want = fixture["corrected"]
+    expected = ["written" if w == "ok" else "dropped" for w in fixture["writes"]]
+    if expected != want["outcomes"]:
+        return "the fixture's corrected outcomes do not follow from its writes"
+    if observed.get("process") != "running":
+        return f"the process is {observed.get('process', 'unknown')} after write {len(observed.get('outcomes') or [])}"
+    if observed.get("outcomes") != expected:
+        return f"outcomes {observed.get('outcomes')} instead of {expected}"
+    if observed.get("failure_reports") != want["failure_reports"]:
+        return f"{observed.get('failure_reports')} failure reports instead of {want['failure_reports']}"
+    if observed.get("note_lines_dropped") != want["note_lines_dropped"] or observed.get("note_written") is False:
+        return "the log does not say how many lines were dropped"
+    if observed.get("closed_descriptor_threw") is False:
+        return "a write to a closed descriptor did not come back as an error"
+    return None
+
+
 def _load(name: str) -> dict:
     return json.loads((FIXTURES / "traces" / name).read_text())
 
@@ -340,6 +359,22 @@ def replay_fixtures(swift: Optional[dict]) -> List[Result]:
     except (OSError, ValueError, KeyError) as error:
         results.append(Result("fixture-transcript-row-frames", "REPLAY FIXTURE", False, f"fixture unusable: {error}",
                               Control("stale-height frames", False, "fixture unusable")))
+
+    try:
+        fixture = _load("log_write_enospc.json")
+        real = ((swift or {}).get("artifacts") or {}).get("log_write_failures.json") or {}
+        good = log_write_problem(fixture, real) if real else "no recording of the real LogWriter"
+        bad = log_write_problem(fixture, fixture["recorded_bug"])
+        results.append(Result(
+            "fixture-log-write-enospc", "REPLAY FIXTURE", good is None,
+            (f"{fixture['title']}: the real LogWriter drops the {fixture['corrected']['note_lines_dropped']} lines that "
+             f"don't fit, reports once, keeps running and says what was lost when it can write again")
+            if good is None else good,
+            Control("the outcomes as the bug produced them (the process aborts on the first failed write)",
+                    bad is not None, bad or "the abort was accepted")))
+    except (OSError, ValueError, KeyError) as error:
+        results.append(Result("fixture-log-write-enospc", "REPLAY FIXTURE", False, f"fixture unusable: {error}",
+                              Control("the outcomes as the bug produced them", False, "fixture unusable")))
     return results
 
 
@@ -410,4 +445,6 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
         suite("suite-sse-regressions", ["RemoteSSECatchUpPlanXCTests", "RemoteSSEResyncXCTests"], "SSE catch-up and resync regressions"),
         suite("suite-relay-identity-regressions", ["MCPRelayBackendIdentityXCTests"], "MCP relay identity regressions"),
         suite("suite-verification-stamp", ["VerificationStampXCTests"], "restart gate (embedded stamp check)"),
+        suite("suite-log-write-failure", ["LogWriteFailureXCTests"],
+              "log writes that fail (closed descriptor, read-only handle, full volume)"),
     ]

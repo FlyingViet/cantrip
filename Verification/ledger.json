@@ -29,6 +29,7 @@
   "fixture-prompt-hidden-until-reopen": {"tier": "REPLAY FIXTURE", "exercises": "fixture", "summary": "a count change that arms no refresh is forbidden; the refreshing sequence is allowed"},
   "fixture-relay-failover-home": {"tier": "REPLAY FIXTURE", "exercises": "fixture", "summary": "rejecting the backend the host launched for Home after a failover is forbidden; accepting it is allowed"},
   "fixture-individual-quota-phrase": {"tier": "REPLAY FIXTURE", "exercises": "fixture", "summary": "the quota-reached wording is a usage limit with its reset time, for the reference and the real classifier"},
+  "fixture-log-write-enospc": {"tier": "REPLAY FIXTURE", "exercises": "real-code", "summary": "the real LogWriter, driven through a disk that fills and has room again, drops and reports instead of aborting"},
   "fixture-transcript-row-frames": {"tier": "REPLAY FIXTURE", "exercises": "fixture", "summary": "row frames laid out with a recycled cell's stale height intersect; the corrected frames do not"},
 
   "contract-failover-fail-closed-last-resort": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "automaticFailover keeps the call shape the failover trace recorder mirrors"},
@@ -40,12 +41,14 @@
   "contract-sse-no-gapped-replay": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "catchUpLocked replays from the ring only when the ring's floor is at or before the cursor"},
   "contract-transcript-recycled-row-reset": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a recycled transcript cell drops the previous row's content before measuring"},
   "contract-restart-checks-stamp": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the restart paths call the staged-build stamp check before anything else changes"},
+  "contract-log-append-throws": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Log.swift and the crash watcher append with seekToEnd / write(contentsOf:), and a failed write is dropped and reported instead of raised"},
   "contract-maintenance-gates-build": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "paired-device rebuild and update run make verify-gate before make app (the order make test-maintenance runs for real)"},
 
   "suite-make-check": {"tier": "EXISTING SUITE", "exercises": "suite", "summary": "make check (linters, parity, guards, privacy scan)"},
   "suite-fuzz-child-tab-merge": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ChildTabMergeFuzzXCTests (seeded state-machine fuzz with shrinking)"},
   "suite-sse-regressions": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "RemoteSSECatchUpPlanXCTests and RemoteSSEResyncXCTests"},
   "suite-relay-identity-regressions": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "MCPRelayBackendIdentityXCTests"},
+  "suite-log-write-failure": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "LogWriteFailureXCTests: appends to a closed descriptor, a read-only handle and a full disk image come back as errors"},
   "suite-verification-stamp": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "VerificationStampXCTests: the restart gate's embedded-stamp check and logged override"},
 
   "gate-fixtures-current": {"tier": "GOVERNANCE", "exercises": "fixture", "summary": "the committed fixtures and phrase corpus are exactly what their generators write"},
@@ -99,9 +102,25 @@
    "status": "unresolved",
    "install": {"host": "n/a", "clients": "unknown", "evidence": "The fix is client code. Whether the build on devices contains d675b3a6 cannot be read from the repository."},
    "obligations": ["fixture-transcript-row-frames", "contract-transcript-recycled-row-reset"]
+  },
+  {
+   "id": "log-write-aborts-host",
+   "title": "A log write that failed on a full disk aborted the host",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "fixed",
+   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-19 15:45: the engine (build before v1.1.36-45) aborted in Log.write on an uncaught NSFileHandleOperationException; the unified log gives the reason as `-[NSConcreteFileHandle writeData:]: No space left on device`. The fix is committed on a child branch and is in no installed build yet."},
+   "obligations": ["fixture-log-write-enospc", "suite-log-write-failure", "contract-log-append-throws"]
   }
  ],
  "unresolved_failures": [
+  {
+   "id": "log-write-fix-pending-install",
+   "entry": "log-write-aborts-host",
+   "kind": "external wait",
+   "summary": "The running host still appends its log with the calls that raise on a failed write.",
+   "evidence": "Pending install: the fix exists only in the sources this gate reads. The installed host is v1.1.36-45-gb5576787, built before it.",
+   "closes_when": "A host build containing the fix is installed and restarted, and `install.host` is updated with that build."
+  },
   {
    "id": "transcript-overlap-unproven-in-stamp",
    "entry": "ios-transcript-rows-overlap",

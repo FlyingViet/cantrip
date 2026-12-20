@@ -291,16 +291,12 @@ enum CrashRecovery {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let timestamp = ISODate.string(from: Date())
         guard let data = "[\(timestamp)] \(message)\n".data(using: .utf8) else { return }
-        if let handle = try? FileHandle(forWritingTo: logURL) {
-            do {
-                try handle.seekToEnd()
-                try handle.write(contentsOf: data)
-                try handle.close()
-            } catch {
-                try? handle.close()
-            }
-        } else {
-            try? data.write(to: logURL)
+        do {
+            try FileAppend.append(data, to: logURL)
+        } catch {
+            // A full disk took the host down and then swallowed the watcher's `crash:` line too.
+            Log.reportOutOfBand("Cantrip's crash watcher can't write its log (\(logURL.path)): "
+                + "\(FileAppend.describe(error)). Dropped: \(message)")
         }
     }
 

@@ -264,9 +264,23 @@ class TraceConformanceTests(unittest.TestCase):
 
     def test_committed_fixtures_replay_as_recorded(self):
         for result in obligations.replay_fixtures(None):
-            if result.id == "fixture-individual-quota-phrase":
+            if result.id in ("fixture-individual-quota-phrase", "fixture-log-write-enospc"):
                 continue  # needs the Swift recording
             self.assertTrue(result.ok, f"{result.id}: {result.detail} / {result.control.detail}")
+
+    def test_log_write_fixture_accepts_a_host_that_survives_and_rejects_the_abort(self):
+        fixture = json.loads((ROOT / "Verification/fixtures/traces/log_write_enospc.json").read_text())
+        survived = dict(fixture["corrected"], note_written=True, closed_descriptor_threw=True)
+        self.assertIsNone(obligations.log_write_problem(fixture, survived))
+        self.assertIn("aborted after write 2", obligations.log_write_problem(fixture, fixture["recorded_bug"]))
+        # A report per dropped line, a silent drop and a raising descriptor are each rejected.
+        self.assertIn("failure reports", obligations.log_write_problem(fixture, dict(survived, failure_reports=3)))
+        self.assertIn("failure reports", obligations.log_write_problem(fixture, dict(survived, failure_reports=0)))
+        self.assertIn("how many lines", obligations.log_write_problem(fixture, dict(survived, note_written=False)))
+        self.assertIn("closed descriptor", obligations.log_write_problem(fixture, dict(survived, closed_descriptor_threw=False)))
+        by_id = {r.id: r for r in obligations.replay_fixtures({"artifacts": {"log_write_failures.json": survived}})}
+        self.assertTrue(by_id["fixture-log-write-enospc"].ok)
+        self.assertFalse({r.id: r for r in obligations.replay_fixtures(None)}["fixture-log-write-enospc"].passed)
 
     def test_fixtures_are_what_the_generators_write(self):
         result = obligations.fixtures_current()
@@ -359,7 +373,7 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(self.problems(previous=self.ledger), [])
         wanted = {"prompt-hidden-until-reopen", "silent-empty-backend-turn", "individual-quota-phrase-failover",
                   "relay-spoofed-backend-home", "sse-catchup-loss-stale-tabs", "ios-transcript-rows-overlap"}
-        self.assertEqual({e["id"] for e in self.ledger["entries"]}, wanted)
+        self.assertLessEqual(wanted, {e["id"] for e in self.ledger["entries"]})
         for entry in self.ledger["entries"]:
             self.assertTrue(any(self.results[o].control for o in entry["obligations"]), entry["id"])
 

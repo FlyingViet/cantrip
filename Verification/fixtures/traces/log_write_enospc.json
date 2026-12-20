@@ -1,0 +1,33 @@
+{
+ "corrected": {
+  "failure_reports": 1,
+  "note_lines_dropped": 3,
+  "outcomes": [
+   "written",
+   "dropped",
+   "dropped",
+   "dropped",
+   "written"
+  ],
+  "process": "running"
+ },
+ "errno": 28,
+ "id": "fixture-log-write-enospc",
+ "ledger_entry": "log-write-aborts-host",
+ "provenance": "Reconstructed from the crash report: an append to the log failed with ENOSPC and the process aborted on the exception. Outcomes only, no log lines.",
+ "recorded_bug": {
+  "outcomes": [
+   "written",
+   "aborted"
+  ],
+  "process": "aborted"
+ },
+ "title": "The disk fills while the host is writing its log",
+ "writes": [
+  "ok",
+  "fail",
+  "fail",
+  "fail",
+  "ok"
+ ]
+}

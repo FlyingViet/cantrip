@@ -122,6 +122,18 @@ def build() -> dict:
         "recorded_bug": {"rows": laid_out([96, 96, 60])},
         "corrected": {"rows": laid_out([96, 212, 60])},
     }
+    files["log_write_enospc.json"] = {
+        "id": "fixture-log-write-enospc", "ledger_entry": "log-write-aborts-host",
+        "title": "The disk fills while the host is writing its log",
+        "provenance": "Reconstructed from the crash report: an append to the log failed with ENOSPC and "
+                      "the process aborted on the exception. Outcomes only, no log lines.",
+        "errno": 28,
+        # One entry per log line: does the volume have room for it?
+        "writes": ["ok", "fail", "fail", "fail", "ok"],
+        "recorded_bug": {"outcomes": ["written", "aborted"], "process": "aborted"},
+        "corrected": {"outcomes": ["written", "dropped", "dropped", "dropped", "written"], "process": "running",
+                      "failure_reports": 1, "note_lines_dropped": 3},
+    }
     return files
 
 
