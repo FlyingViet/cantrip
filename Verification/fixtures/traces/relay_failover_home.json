@@ -1,0 +1,159 @@
+{
+ "constants": {
+  "Backends": [
+   "ClaudeCode",
+   "Codex",
+   "Copilot"
+  ],
+  "Tabs": [
+   "home",
+   "project"
+  ]
+ },
+ "corrected": {
+  "steps": [
+   {
+    "action": "HostLaunchesBackend(home,Codex)",
+    "state": {
+     "acceptedBackend": "none",
+     "acceptedTab": "none",
+     "configured": {
+      "home": "ClaudeCode",
+      "project": "ClaudeCode"
+     },
+     "lastCallerKind": "none",
+     "lastClaimedBack": "none",
+     "lastClaimedTab": "none",
+     "lastOutcome": "none",
+     "lastStamp": "none",
+     "lastVerifiedTab": "none",
+     "launched": {
+      "home": {
+       "set": [
+        "Codex"
+       ]
+      },
+      "project": {
+       "set": []
+      }
+     }
+    }
+   },
+   {
+    "action": "AuthenticatePeer",
+    "state": {
+     "acceptedBackend": "Codex",
+     "acceptedTab": "home",
+     "configured": {
+      "home": "ClaudeCode",
+      "project": "ClaudeCode"
+     },
+     "lastCallerKind": "tab",
+     "lastClaimedBack": "Codex",
+     "lastClaimedTab": "home",
+     "lastOutcome": "accept",
+     "lastStamp": "Codex",
+     "lastVerifiedTab": "home",
+     "launched": {
+      "home": {
+       "set": [
+        "Codex"
+       ]
+      },
+      "project": {
+       "set": []
+      }
+     }
+    }
+   }
+  ]
+ },
+ "ghost": [
+  "lastLegitimate"
+ ],
+ "id": "fixture-relay-failover-home",
+ "init": {
+  "acceptedBackend": "none",
+  "acceptedTab": "none",
+  "configured": {
+   "home": "ClaudeCode",
+   "project": "ClaudeCode"
+  },
+  "lastCallerKind": "none",
+  "lastClaimedBack": "none",
+  "lastClaimedTab": "none",
+  "lastOutcome": "none",
+  "lastStamp": "none",
+  "lastVerifiedTab": "none",
+  "launched": {
+   "home": {
+    "set": []
+   },
+   "project": {
+    "set": []
+   }
+  }
+ },
+ "ledger_entry": "relay-spoofed-backend-home",
+ "provenance": "Reconstructed from the bug report as a sequence of spec-level states. Not a capture: it holds no user content.",
+ "recorded_bug": {
+  "steps": [
+   {
+    "action": "HostLaunchesBackend(home,Codex)",
+    "state": {
+     "acceptedBackend": "none",
+     "acceptedTab": "none",
+     "configured": {
+      "home": "ClaudeCode",
+      "project": "ClaudeCode"
+     },
+     "lastCallerKind": "none",
+     "lastClaimedBack": "none",
+     "lastClaimedTab": "none",
+     "lastOutcome": "none",
+     "lastStamp": "none",
+     "lastVerifiedTab": "none",
+     "launched": {
+      "home": {
+       "set": [
+        "Codex"
+       ]
+      },
+      "project": {
+       "set": []
+      }
+     }
+    }
+   },
+   {
+    "action": "AuthenticatePeer",
+    "state": {
+     "acceptedBackend": "none",
+     "acceptedTab": "none",
+     "configured": {
+      "home": "ClaudeCode",
+      "project": "ClaudeCode"
+     },
+     "lastCallerKind": "tab",
+     "lastClaimedBack": "Codex",
+     "lastClaimedTab": "home",
+     "lastOutcome": "reject",
+     "lastStamp": "Codex",
+     "lastVerifiedTab": "home",
+     "launched": {
+      "home": {
+       "set": [
+        "Codex"
+       ]
+      },
+      "project": {
+       "set": []
+      }
+     }
+    }
+   }
+  ]
+ },
+ "spec": "MCPRelayIdentity",
+ "title": "Home fails over to a second backend, which then connects to the MCP relay"
+}

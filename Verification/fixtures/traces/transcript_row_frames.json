@@ -1,0 +1,44 @@
+{
+ "corrected": {
+  "rows": [
+   {
+    "content": 96,
+    "id": "row-1",
+    "y": 0
+   },
+   {
+    "content": 212,
+    "id": "row-2",
+    "y": 104
+   },
+   {
+    "content": 60,
+    "id": "row-3",
+    "y": 324
+   }
+  ]
+ },
+ "id": "fixture-transcript-row-frames",
+ "ledger_entry": "ios-transcript-rows-overlap",
+ "provenance": "Synthetic frames in points: y is the row's top, content the height it draws. No transcript text.",
+ "recorded_bug": {
+  "rows": [
+   {
+    "content": 96,
+    "id": "row-1",
+    "y": 0
+   },
+   {
+    "content": 212,
+    "id": "row-2",
+    "y": 104
+   },
+   {
+    "content": 60,
+    "id": "row-3",
+    "y": 208
+   }
+  ]
+ },
+ "title": "A recycled transcript cell is laid out with the previous row's height"
+}

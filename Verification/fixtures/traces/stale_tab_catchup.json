@@ -1,0 +1,275 @@
+{
+ "constants": {
+  "MaxReplayGap": 3,
+  "MaxSeq": 5,
+  "RingCap": 2
+ },
+ "corrected": {
+  "steps": [
+   {
+    "action": "PublishDelta",
+    "state": {
+     "clientCursor": 1,
+     "clientDelivered": [
+      1
+     ],
+     "clientMode": "live",
+     "durableAvailable": false,
+     "lastCatchUpKind": "none",
+     "lastReplaySeqs": [],
+     "publishedSeq": 1,
+     "resyncBuffer": [],
+     "resyncPending": false,
+     "resyncSnapBase": 0,
+     "ringFloor": 1
+    }
+   },
+   {
+    "action": "ClientDisconnect",
+    "state": {
+     "clientCursor": 1,
+     "clientDelivered": [
+      1
+     ],
+     "clientMode": "disconnected",
+     "durableAvailable": false,
+     "lastCatchUpKind": "none",
+     "lastReplaySeqs": [],
+     "publishedSeq": 1,
+     "resyncBuffer": [],
+     "resyncPending": false,
+     "resyncSnapBase": 0,
+     "ringFloor": 1
+    }
+   },
+   {
+    "action": "PublishDelta",
+    "state": {
+     "clientCursor": 1,
+     "clientDelivered": [
+      1
+     ],
+     "clientMode": "disconnected",
+     "durableAvailable": false,
+     "lastCatchUpKind": "none",
+     "lastReplaySeqs": [],
+     "publishedSeq": 2,
+     "resyncBuffer": [],
+     "resyncPending": false,
+     "resyncSnapBase": 0,
+     "ringFloor": 1
+    }
+   },
+   {
+    "action": "PublishDelta",
+    "state": {
+     "clientCursor": 1,
+     "clientDelivered": [
+      1
+     ],
+     "clientMode": "disconnected",
+     "durableAvailable": false,
+     "lastCatchUpKind": "none",
+     "lastReplaySeqs": [],
+     "publishedSeq": 3,
+     "resyncBuffer": [],
+     "resyncPending": false,
+     "resyncSnapBase": 0,
+     "ringFloor": 2
+    }
+   },
+   {
+    "action": "PublishDelta",
+    "state": {
+     "clientCursor": 1,
+     "clientDelivered": [
+      1
+     ],
+     "clientMode": "disconnected",
+     "durableAvailable": false,
+     "lastCatchUpKind": "none",
+     "lastReplaySeqs": [],
+     "publishedSeq": 4,
+     "resyncBuffer": [],
+     "resyncPending": false,
+     "resyncSnapBase": 0,
+     "ringFloor": 3
+    }
+   },
+   {
+    "action": "ClientReconnect",
+    "state": {
+     "clientCursor": 1,
+     "clientDelivered": [
+      1
+     ],
+     "clientMode": "resyncing",
+     "durableAvailable": false,
+     "lastCatchUpKind": "resync",
+     "lastReplaySeqs": [],
+     "publishedSeq": 4,
+     "resyncBuffer": [],
+     "resyncPending": true,
+     "resyncSnapBase": 4,
+     "ringFloor": 3
+    }
+   },
+   {
+    "action": "CompleteResyncSnapshot",
+    "state": {
+     "clientCursor": 4,
+     "clientDelivered": [
+      1,
+      2,
+      3,
+      4
+     ],
+     "clientMode": "live",
+     "durableAvailable": false,
+     "lastCatchUpKind": "resync",
+     "lastReplaySeqs": [],
+     "publishedSeq": 4,
+     "resyncBuffer": [],
+     "resyncPending": false,
+     "resyncSnapBase": 4,
+     "ringFloor": 3
+    }
+   }
+  ]
+ },
+ "id": "fixture-stale-tab-catchup",
+ "init": {
+  "clientCursor": 0,
+  "clientDelivered": [],
+  "clientMode": "live",
+  "durableAvailable": false,
+  "lastCatchUpKind": "none",
+  "lastReplaySeqs": [],
+  "publishedSeq": 0,
+  "resyncBuffer": [],
+  "resyncPending": false,
+  "resyncSnapBase": 0,
+  "ringFloor": 1
+ },
+ "ledger_entry": "sse-catchup-loss-stale-tabs",
+ "provenance": "Reconstructed from the bug report as a sequence of spec-level states. Not a capture: it holds no user content.",
+ "recorded_bug": {
+  "steps": [
+   {
+    "action": "PublishDelta",
+    "state": {
+     "clientCursor": 1,
+     "clientDelivered": [
+      1
+     ],
+     "clientMode": "live",
+     "durableAvailable": false,
+     "lastCatchUpKind": "none",
+     "lastReplaySeqs": [],
+     "publishedSeq": 1,
+     "resyncBuffer": [],
+     "resyncPending": false,
+     "resyncSnapBase": 0,
+     "ringFloor": 1
+    }
+   },
+   {
+    "action": "ClientDisconnect",
+    "state": {
+     "clientCursor": 1,
+     "clientDelivered": [
+      1
+     ],
+     "clientMode": "disconnected",
+     "durableAvailable": false,
+     "lastCatchUpKind": "none",
+     "lastReplaySeqs": [],
+     "publishedSeq": 1,
+     "resyncBuffer": [],
+     "resyncPending": false,
+     "resyncSnapBase": 0,
+     "ringFloor": 1
+    }
+   },
+   {
+    "action": "PublishDelta",
+    "state": {
+     "clientCursor": 1,
+     "clientDelivered": [
+      1
+     ],
+     "clientMode": "disconnected",
+     "durableAvailable": false,
+     "lastCatchUpKind": "none",
+     "lastReplaySeqs": [],
+     "publishedSeq": 2,
+     "resyncBuffer": [],
+     "resyncPending": false,
+     "resyncSnapBase": 0,
+     "ringFloor": 1
+    }
+   },
+   {
+    "action": "PublishDelta",
+    "state": {
+     "clientCursor": 1,
+     "clientDelivered": [
+      1
+     ],
+     "clientMode": "disconnected",
+     "durableAvailable": false,
+     "lastCatchUpKind": "none",
+     "lastReplaySeqs": [],
+     "publishedSeq": 3,
+     "resyncBuffer": [],
+     "resyncPending": false,
+     "resyncSnapBase": 0,
+     "ringFloor": 2
+    }
+   },
+   {
+    "action": "PublishDelta",
+    "state": {
+     "clientCursor": 1,
+     "clientDelivered": [
+      1
+     ],
+     "clientMode": "disconnected",
+     "durableAvailable": false,
+     "lastCatchUpKind": "none",
+     "lastReplaySeqs": [],
+     "publishedSeq": 4,
+     "resyncBuffer": [],
+     "resyncPending": false,
+     "resyncSnapBase": 0,
+     "ringFloor": 3
+    }
+   },
+   {
+    "action": "ClientReconnect",
+    "state": {
+     "clientCursor": 4,
+     "clientDelivered": [
+      1,
+      3,
+      4
+     ],
+     "clientMode": "live",
+     "durableAvailable": false,
+     "lastCatchUpKind": "replay",
+     "lastReplaySeqs": [
+      3,
+      4
+     ],
+     "publishedSeq": 4,
+     "resyncBuffer": [],
+     "resyncPending": false,
+     "resyncSnapBase": 0,
+     "ringFloor": 3
+    }
+   }
+  ]
+ },
+ "spec": "SSEResyncReplay",
+ "title": "A tab reconnects after the in-memory ring dropped frames it never received"
+}

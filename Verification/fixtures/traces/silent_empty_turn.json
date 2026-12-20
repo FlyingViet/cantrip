@@ -1,0 +1,156 @@
+{
+ "constants": {
+  "NumBackends": 3
+ },
+ "corrected": {
+  "steps": [
+   {
+    "action": "StartTurn",
+    "state": {
+     "activeBackend": 1,
+     "attempted": {
+      "set": [
+       1
+      ]
+     },
+     "backendHealth": [
+      "healthy",
+      "healthy",
+      "healthy"
+     ],
+     "fallbackCount": 0,
+     "hasOutput": false,
+     "lastFailure": "none",
+     "turnState": "running"
+    }
+   },
+   {
+    "action": "BackendFinishes",
+    "state": {
+     "activeBackend": 2,
+     "attempted": {
+      "set": [
+       1,
+       2
+      ]
+     },
+     "backendHealth": [
+      "outage",
+      "healthy",
+      "healthy"
+     ],
+     "fallbackCount": 1,
+     "hasOutput": false,
+     "lastFailure": "silent_empty",
+     "turnState": "running"
+    }
+   },
+   {
+    "action": "EmitOutput",
+    "state": {
+     "activeBackend": 2,
+     "attempted": {
+      "set": [
+       1,
+       2
+      ]
+     },
+     "backendHealth": [
+      "outage",
+      "healthy",
+      "healthy"
+     ],
+     "fallbackCount": 1,
+     "hasOutput": true,
+     "lastFailure": "silent_empty",
+     "turnState": "running"
+    }
+   },
+   {
+    "action": "BackendFinishes",
+    "state": {
+     "activeBackend": 0,
+     "attempted": {
+      "set": [
+       1,
+       2
+      ]
+     },
+     "backendHealth": [
+      "outage",
+      "healthy",
+      "healthy"
+     ],
+     "fallbackCount": 1,
+     "hasOutput": true,
+     "lastFailure": "none",
+     "turnState": "completed"
+    }
+   }
+  ]
+ },
+ "id": "fixture-silent-empty-turn",
+ "init": {
+  "activeBackend": 0,
+  "attempted": {
+   "set": []
+  },
+  "backendHealth": [
+   "healthy",
+   "healthy",
+   "healthy"
+  ],
+  "fallbackCount": 0,
+  "hasOutput": false,
+  "lastFailure": "none",
+  "turnState": "idle"
+ },
+ "ledger_entry": "silent-empty-backend-turn",
+ "provenance": "Reconstructed from the bug report as a sequence of spec-level states. Not a capture: it holds no user content.",
+ "recorded_bug": {
+  "steps": [
+   {
+    "action": "StartTurn",
+    "state": {
+     "activeBackend": 1,
+     "attempted": {
+      "set": [
+       1
+      ]
+     },
+     "backendHealth": [
+      "healthy",
+      "healthy",
+      "healthy"
+     ],
+     "fallbackCount": 0,
+     "hasOutput": false,
+     "lastFailure": "none",
+     "turnState": "running"
+    }
+   },
+   {
+    "action": "BackendFinishes",
+    "state": {
+     "activeBackend": 0,
+     "attempted": {
+      "set": [
+       1
+      ]
+     },
+     "backendHealth": [
+      "healthy",
+      "healthy",
+      "healthy"
+     ],
+     "fallbackCount": 0,
+     "hasOutput": false,
+     "lastFailure": "none",
+     "turnState": "completed"
+    }
+   }
+  ]
+ },
+ "spec": "BackendFailoverLifecycle",
+ "title": "A backend ends its turn with no text, tool call or output tokens"
+}

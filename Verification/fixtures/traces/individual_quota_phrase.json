@@ -1,0 +1,8 @@
+{
+ "id": "fixture-individual-quota-phrase",
+ "ledger_entry": "individual-quota-phrase-failover",
+ "phrase": "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4h44m53s.",
+ "provenance": "The provider's error wording, with the reset time replaced by a fixed one.",
+ "reset_seconds": 17093,
+ "title": "A backend reports its plan quota in words the fixed phrase list did not hold"
+}

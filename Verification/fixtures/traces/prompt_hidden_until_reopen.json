@@ -1,0 +1,159 @@
+{
+ "constants": {
+  "MaxEvents": 3
+ },
+ "corrected": {
+  "steps": [
+   {
+    "action": "HostRaisesPrompt(open_ended)",
+    "state": {
+     "clientRefreshPending": false,
+     "clientShownCount": 0,
+     "clientSidebarCount": 0,
+     "clientTabOpen": true,
+     "eventCount": 1,
+     "hostPendingCount": 1,
+     "hostPromptState": "pending_open_ended",
+     "lastPromptKind": "open_ended",
+     "sseConnected": true,
+     "sseStatusDelivered": false,
+     "turnStreaming": true
+    }
+   },
+   {
+    "action": "DeliverSSESessionsStatus",
+    "state": {
+     "clientRefreshPending": true,
+     "clientShownCount": 0,
+     "clientSidebarCount": 1,
+     "clientTabOpen": true,
+     "eventCount": 1,
+     "hostPendingCount": 1,
+     "hostPromptState": "pending_open_ended",
+     "lastPromptKind": "open_ended",
+     "sseConnected": true,
+     "sseStatusDelivered": true,
+     "turnStreaming": true
+    }
+   },
+   {
+    "action": "CompleteTabDetailRefresh",
+    "state": {
+     "clientRefreshPending": false,
+     "clientShownCount": 1,
+     "clientSidebarCount": 1,
+     "clientTabOpen": true,
+     "eventCount": 1,
+     "hostPendingCount": 1,
+     "hostPromptState": "pending_open_ended",
+     "lastPromptKind": "open_ended",
+     "sseConnected": true,
+     "sseStatusDelivered": true,
+     "turnStreaming": true
+    }
+   }
+  ]
+ },
+ "id": "fixture-prompt-hidden-until-reopen",
+ "init": {
+  "clientRefreshPending": false,
+  "clientShownCount": 0,
+  "clientSidebarCount": 0,
+  "clientTabOpen": true,
+  "eventCount": 0,
+  "hostPendingCount": 0,
+  "hostPromptState": "none",
+  "lastPromptKind": "none",
+  "sseConnected": true,
+  "sseStatusDelivered": true,
+  "turnStreaming": true
+ },
+ "ledger_entry": "prompt-hidden-until-reopen",
+ "provenance": "Reconstructed from the bug report as a sequence of spec-level states. Not a capture: it holds no user content.",
+ "recorded_bug": {
+  "steps": [
+   {
+    "action": "HostRaisesPrompt(open_ended)",
+    "state": {
+     "clientRefreshPending": false,
+     "clientShownCount": 0,
+     "clientSidebarCount": 0,
+     "clientTabOpen": true,
+     "eventCount": 1,
+     "hostPendingCount": 1,
+     "hostPromptState": "pending_open_ended",
+     "lastPromptKind": "open_ended",
+     "sseConnected": true,
+     "sseStatusDelivered": false,
+     "turnStreaming": true
+    }
+   },
+   {
+    "action": "DeliverSSESessionsStatus",
+    "state": {
+     "clientRefreshPending": false,
+     "clientShownCount": 0,
+     "clientSidebarCount": 1,
+     "clientTabOpen": true,
+     "eventCount": 1,
+     "hostPendingCount": 1,
+     "hostPromptState": "pending_open_ended",
+     "lastPromptKind": "open_ended",
+     "sseConnected": true,
+     "sseStatusDelivered": true,
+     "turnStreaming": true
+    }
+   },
+   {
+    "action": "ClientSwitchesAway",
+    "state": {
+     "clientRefreshPending": false,
+     "clientShownCount": 0,
+     "clientSidebarCount": 1,
+     "clientTabOpen": false,
+     "eventCount": 1,
+     "hostPendingCount": 1,
+     "hostPromptState": "pending_open_ended",
+     "lastPromptKind": "open_ended",
+     "sseConnected": true,
+     "sseStatusDelivered": true,
+     "turnStreaming": true
+    }
+   },
+   {
+    "action": "ClientOpensTab",
+    "state": {
+     "clientRefreshPending": true,
+     "clientShownCount": 0,
+     "clientSidebarCount": 1,
+     "clientTabOpen": true,
+     "eventCount": 1,
+     "hostPendingCount": 1,
+     "hostPromptState": "pending_open_ended",
+     "lastPromptKind": "open_ended",
+     "sseConnected": true,
+     "sseStatusDelivered": true,
+     "turnStreaming": true
+    }
+   },
+   {
+    "action": "CompleteTabDetailRefresh",
+    "state": {
+     "clientRefreshPending": false,
+     "clientShownCount": 1,
+     "clientSidebarCount": 1,
+     "clientTabOpen": true,
+     "eventCount": 1,
+     "hostPendingCount": 1,
+     "hostPromptState": "pending_open_ended",
+     "lastPromptKind": "open_ended",
+     "sseConnected": true,
+     "sseStatusDelivered": true,
+     "turnStreaming": true
+    }
+   }
+  ]
+ },
+ "spec": "InputPromptDelivery",
+ "title": "An agent's question reaches the open tab only as a pending-input count"
+}
