@@ -79,6 +79,25 @@ In `Clients/CantripFamiliar`, generate the project, lease the iPhone and set
 Create `finish-bot-qa` inside the scratch host directory to end the fixture
 and release the simulator. Inspect the three `bot-*` XCTest attachments.
 
+### Island home
+
+Familiar opens on a 3D island (`Clients/CantripFamiliar/Sources/Island/`, RealityKit
+`RealityRenderer` drawn on demand). Pip (named after Cantrip's assistant) and every bot without
+coding access walk around as villagers; tapping a villager or its name tag opens that bot's
+existing chat (long press opens voice). On an unfolded Duo the chat opens right of the fold with
+the island left. Each bot's look comes from its role (finance, travel, home lab, music, career,
+garden, food, fitness) or a look generated from its ID, and can be edited per device.
+
+- **Sky:** sun position from the local clock and location; the location is used only in memory,
+  only when already authorised, rounded to 0.1°, and falls back to Santa Clara, CA. After dusk the
+  lamps light up and bots go home; Pip stays out.
+- **Performance:** the display link runs at up to 30 fps only while a villager moves, sleeps until
+  the next stroll, and stops completely when the island is hidden or the app leaves the
+  foreground. `IslandFrameMeter` logs frames to the `island` category of the Familiar subsystem.
+- **QA:** `-FamiliarIslandTime HH:mm` fixes the clock. `FamiliarIslandSimulatorHost` is the opt-in
+  loopback fixture (`FAMILIAR_ISLAND_FIXTURE_PORT`/`_TOKEN`, scratch `HOME`, stop file
+  `finish-island-qa`); run `FamiliarIslandUITests` with `TEST_RUNNER_FAMILIAR_ISLAND_FIXTURE_URL`/`_TOKEN`.
+
 ### iPhone Duo Adaptation & Space Auto-Scaling
 
 - **Native Duo navigation:** The compact header shares the camera-safe band with time and battery.

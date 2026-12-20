@@ -1276,6 +1276,32 @@
       }
     },
     {
+      "id": "familiar-island",
+      "platform": "familiar",
+      "title": "Familiar Island Home (3D village, real-time sky, villager chats)",
+      "ownerPaths": [
+        "Clients/CantripFamiliar/Sources/Island/",
+        "Clients/CantripFamiliar/UITests/FamiliarIslandUITests.swift",
+        "Tests/DuplexVoiceTests/FamiliarIslandSimulatorHost.swift"
+      ],
+      "navigation": "Open Familiar: the island is the home screen. Tap a villager (or its name tag) to open that bot's chat; long-press for voice; Talk to Pip opens the main conversation; Island returns. Roster chip context menu -> Edit look. -FamiliarIslandTime HH:mm overrides the clock for QA.",
+      "driver": "xcuitest",
+      "simDevice": "iPhone",
+      "spec": {
+        "project": "CantripFamiliar.xcodeproj",
+        "projectDir": "Clients/CantripFamiliar",
+        "scheme": "CantripFamiliarUITests",
+        "onlyTesting": [
+          "CantripFamiliarUITests/FamiliarIslandUITests"
+        ]
+      },
+      "proof": {
+        "assertions": [
+          "FamiliarIslandUITests passes against the isolated FamiliarIslandSimulatorHost fixture (TEST_RUNNER_FAMILIAR_ISLAND_FIXTURE_URL/_TOKEN)"
+        ]
+      }
+    },
+    {
       "id": "windows-unified-host-client",
       "platform": "windows",
       "title": "Unified Cantrip for Windows (Full Local Host + Remote Client Parity)",

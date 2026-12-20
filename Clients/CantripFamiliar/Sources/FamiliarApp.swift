@@ -84,6 +84,9 @@ struct FamiliarApp: App {
                                   let tab = FamiliarTab(rawValue: args[idx + 1]) {
                             store.selectedTab = tab
                         }
+                        if let idx = args.firstIndex(of: "-FamiliarUITestIslandOpen"), idx + 1 < args.count {
+                            store.openFromIsland(agentID: args[idx + 1] == "pip" ? nil : args[idx + 1])
+                        }
                         if args.contains("-FamiliarUITestOpenNewSpace") {
                             store.showingNewSpaceSheet = true
                         }

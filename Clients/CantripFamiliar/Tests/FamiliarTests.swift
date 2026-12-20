@@ -126,8 +126,8 @@ final class FamiliarTests: XCTestCase {
     @MainActor
     func testFamiliarStoreSpacePromptAndToastLifecycle() {
         let store = FamiliarStore()
-        XCTAssertEqual(FamiliarTab.allCases, [.home, .today, .team, .spaces, .connect])
-        XCTAssertEqual(store.selectedTab, .home)
+        XCTAssertEqual(FamiliarTab.allCases, [.island, .home, .today, .team, .spaces, .connect])
+        XCTAssertEqual(store.selectedTab, .island, "The island is Familiar's home screen")
 
         store.requestNewSpace(description: "a daily water tracker")
         XCTAssertEqual(store.selectedTab, .home)
@@ -1810,6 +1810,7 @@ final class FamiliarTests: XCTestCase {
         }
 
         let store = FamiliarStore()
+        store.selectedTab = .home  // this test measures the chat composer; the default tab is the island
         store.spaces = (0..<6).map { i in
             CantripSpaceSummary(
                 id: String(format: "00000000-0000-4000-8000-%012d", i + 1),

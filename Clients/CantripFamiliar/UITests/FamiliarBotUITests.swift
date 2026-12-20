@@ -12,7 +12,7 @@ final class FamiliarBotUITests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-CantripUITestRemoteURL", endpoint, "-CantripUITestRemoteToken", key,
-                               "-familiar.appearance", "light"]
+                               "-familiar.appearance", "light", "-FamiliarUITestTab", "home"]
         func shot(_ name: String) {
             let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
             attachment.name = name

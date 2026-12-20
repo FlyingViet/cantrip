@@ -26,21 +26,37 @@ struct FamiliarTopBar: View {
         return remote.agents.first { $0.id == id }
     }
 
-    private var backToChat: Bool { store.selectedTab != .home && !isSidebarOpen }
+    private var backToChat: Bool { store.selectedTab != .home && store.selectedTab != .island && !isSidebarOpen }
+    private var backToIsland: Bool { store.selectedTab == .home && store.chatOpenedFromIsland }
 
     var body: some View {
         HStack(spacing: 6) {
-            Button {
-                guard CantripSwipeTaps.allowsTap() else { return }
-                if backToChat { store.selectedTab = .home }
-                else { onToggleNavigation() }
-            } label: {
-                Image(systemName: backToChat ? "chevron.backward" : (isUnfolded ? "sidebar.left" : "line.3.horizontal"))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+            if backToIsland {
+                Button {
+                    guard CantripSwipeTaps.allowsTap() else { return }
+                    store.returnToIsland()
+                } label: {
+                    Label("Island", systemImage: "chevron.backward")
+                        .labelStyle(.titleAndIcon)
+                        .font(.body.weight(.semibold))
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Back to island")
+                .accessibilityIdentifier("familiar.back.island")
+            } else {
+                Button {
+                    guard CantripSwipeTaps.allowsTap() else { return }
+                    if backToChat { store.selectedTab = .home }
+                    else { onToggleNavigation() }
+                } label: {
+                    Image(systemName: backToChat ? "chevron.backward" : (isUnfolded ? "sidebar.left" : "line.3.horizontal"))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(backToChat ? "Back to chat" : (isSidebarOpen ? "Hide navigation" : "Show navigation"))
+                .accessibilityIdentifier(backToChat ? "familiar.back" : (isUnfolded ? "familiar.duo.sidebar" : "familiar.menu"))
             }
-            .accessibilityLabel(backToChat ? "Back to chat" : (isSidebarOpen ? "Hide navigation" : "Show navigation"))
-            .accessibilityIdentifier(backToChat ? "familiar.back" : (isUnfolded ? "familiar.duo.sidebar" : "familiar.menu"))
 
             if showsInlineClockAndBattery {
                 FamiliarClockAndBattery()
@@ -74,7 +90,7 @@ struct FamiliarTopBar: View {
                 }
                 .accessibilityLabel("Switch bot, \(agent?.name ?? "Familiar")")
                 .accessibilityIdentifier("familiar.bot.switch")
-            } else {
+            } else if store.selectedTab != .island {
                 Text(store.selectedTab.title)
                     .font(.headline)
                     .lineLimit(showsInlineClockAndBattery ? 1 : 2)

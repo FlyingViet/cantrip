@@ -150,8 +150,9 @@ struct FamiliarRootView: View {
             }
             syncVisibleTab()
         }
-        .onChange(of: store.selectedTab) { _, _ in
+        .onChange(of: store.selectedTab) { _, tab in
             FamiliarKeyboard.dismiss()
+            if tab != .home { store.chatOpenedFromIsland = false }
             syncVisibleTab()
         }
         .onChange(of: store.activeAgentID) { _, _ in syncVisibleTab() }
@@ -388,9 +389,18 @@ struct FamiliarRootView: View {
             // Keep the chat mounted when pinning or closing a pane, including its draft and scroll anchor.
             let split = FamiliarDuoLayoutMetrics.splitWidths(width: geo.size.width, fold: FamiliarDivisionReader.activeFold(in: geo))
             let pane = isUnfoldedWide ? store.duoRightPane : nil
+            // A villager's chat opens beside the island: island left of the fold, chat right.
+            let islandBeside = isUnfoldedWide && pane == nil && store.chatOpenedFromIsland && store.selectedTab == .home
             HStack(spacing: split.gap) {
+                if islandBeside {
+                    FamiliarIslandView(store: store, remote: remote, isVisible: store.activeSpaceID == nil && !store.showingVoiceMode)
+                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .padding([.leading, .bottom], 8)
+                        .frame(width: split.left, height: geo.size.height)
+                        .accessibilityIdentifier("familiar.island.beside")
+                }
                 atmospherePages(isUnfoldedWide: isUnfoldedWide)
-                    .frame(width: pane == nil ? geo.size.width : split.left, height: geo.size.height)
+                    .frame(width: pane == nil && !islandBeside ? geo.size.width : (islandBeside ? split.right : split.left), height: geo.size.height)
                 if let rightPane = pane {
                     FamiliarDuoRightPaneView(store: store, remote: remote, content: rightPane)
                         .padding([.trailing, .bottom], 8)
@@ -409,6 +419,11 @@ struct FamiliarRootView: View {
                 .allowsHitTesting(store.selectedTab == .home)
                 .accessibilityElement(children: .contain)
                 .accessibilityHidden(store.selectedTab != .home)
+
+            if store.selectedTab == .island {
+                FamiliarIslandView(store: store, remote: remote,
+                                   isVisible: store.activeSpaceID == nil && !store.showingVoiceMode)
+            }
 
             if store.selectedTab == .today {
                 FamiliarTodayView(store: store, remote: remote)

@@ -3,6 +3,7 @@ import Foundation
 import SwiftUI
 
 enum FamiliarTab: String, CaseIterable, Identifiable {
+    case island
     case home
     case today
     case team
@@ -13,6 +14,7 @@ enum FamiliarTab: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
+        case .island: return "Island"
         case .home: return "Familiar"
         case .today: return "Today"
         case .team: return "Team"
@@ -23,6 +25,7 @@ enum FamiliarTab: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
+        case .island: return "leaf"
         case .home: return "bubble.left"
         case .today: return "sun.max"
         case .team: return "person.2.wave.2"
@@ -36,7 +39,11 @@ enum FamiliarTab: String, CaseIterable, Identifiable {
 /// Duo 60/40 right pane, and Plug-and-Play Connect hub on top of CantripRemoteModel.
 @MainActor
 final class FamiliarStore: ObservableObject {
-    @Published var selectedTab: FamiliarTab = .home
+    /// The island is Familiar's home screen; `.home` is the conversation with Pip or a bot.
+    @Published var selectedTab: FamiliarTab = .island
+    /// The conversation was opened by tapping a villager, so Back returns to the island and the
+    /// unfolded Duo keeps the island beside the chat.
+    @Published var chatOpenedFromIsland = false
     @Published var spaces: [CantripSpaceSummary] = []
     @Published var suggestions: [CantripSuggestion] = []
     @Published var snoozedCount: Int = 0
@@ -126,11 +133,23 @@ final class FamiliarStore: ObservableObject {
         duoRightPane = nil
         presentedSharedContext = nil
         resetCache()
-        selectedTab = .home
+        selectedTab = .island
     }
 
     var pinnedSpaces: [CantripSpaceSummary] {
         spaces.filter(\.pinned)
+    }
+
+    /// Tap a villager: open that bot's existing conversation (nil = Pip / main Familiar), or voice.
+    func openFromIsland(agentID: String?, voice: Bool = false) {
+        selectAgent(agentID)
+        chatOpenedFromIsland = true
+        if voice { showingVoiceMode = true }
+    }
+
+    func returnToIsland() {
+        chatOpenedFromIsland = false
+        selectedTab = .island
     }
 
     func selectAgent(_ id: String?) {
