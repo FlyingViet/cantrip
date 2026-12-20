@@ -127,6 +127,9 @@ final class RemoteControlServer {
     let mvccHub = RemoteMVCCSnapshotHub()
     var mvccCancellables: Set<AnyCancellable> = []
     var mvccPublishScheduled = false
+    /// One-tab states built outside a full publish (`notifySessionMutated`), and full publishes.
+    var mvccSessionStateBuilds = 0
+    var mvccFullPublishes = 0
     let buildMonitor: GitHubBuildMonitor
     let usage: UsageTracker
     let notifications: RemoteNotifications

@@ -61,6 +61,8 @@
   "suite-familiar-roundups": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "FamiliarRoundUpXCTests: at most 3 notifications a day, none from 10 PM to 8 AM, held notes in the 8 AM round-up, per-bot autonomy persists across a reload"},
   "suite-state-read-connection": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "StateReadConnectionXCTests: a long read on the read connection blocks neither sessionUpdatedAt nor a write, cached row counts and cached session times follow every write and rollback, retrieval returns before the blob cleanup"},
   "contract-home-search-off-write-connection": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "HomeFTS5Retrieval reads through readQuery and cachedRowCount and defers the blob cleanup; lastActivityDate reads the cached session time"},
+  "suite-streamed-deltas": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "StreamedDeltaXCTests (differential and real handler): the kept reply offset equals String.count at every delta over 300 seeded replies cut inside flags, ZWJ sequences, CRLF and combining marks; 211 deltas through ChatSession.handle build no one-tab state and end in one publish holding the whole reply and its latest sequence number; other changes still show at once; the delta log accounts for every delta"},
+  "contract-streamed-delta-coalesced": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "text and thinking deltas append through the kept offset and mark the session for the turn's one publish; statusText notifies only when it changes; a private tab still leaves the hub at once"},
   "contract-transcript-rows-hold-model": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "views inside transcript rows hold CantripRemoteModel with let; thread reply counts come from the row builder and the image gallery reads usageIdentity alone"},
   "contract-transcript-index-checked-per-read": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "remoteMessage(for:) reads a per-transcript index that is checked against the live transcript on every read; thread lines, folded consultations and the latest browser reply are worked out once per transcript"},
   "contract-transcript-island-around-builders": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "ChatView and MacHomeChatView build the transcript inside ChatTranscriptIsland with .equatable(), keyed on the values the transcript shows"},
@@ -184,6 +186,14 @@
    "status": "fixed",
    "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-20, on a clone of a 1.3 GB state database: before, one search took 4045 ms (3743 ms of it the orphaned-blob scan inside a write transaction) and a concurrent sessionUpdatedAt waited 3726 ms; after, 467 ms and 17 ms, with the retrieved context byte-identical. Negative controls seen: with readQuery routed back to the write connection testLongReadOnReadConnectionDoesNotBlockSessionUpdatedAt fails; with the cleanup inline again testRetrievalLeavesBlobCleanupToTheBackground fails. Committed on a perf branch; in no installed build yet."},
    "obligations": ["suite-state-read-connection", "contract-home-search-off-write-connection"]
+  },
+  {
+   "id": "host-per-token-work-grows-with-reply",
+   "title": "Every streamed token cost more as the reply grew: the host recounted the whole reply for the delta's offset, rebuilt and re-serialised the tab's snapshot state two or three times, and wrote a log line",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "fixed",
+   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-20, timing harness on a 133,000-character reply with nine tabs open, 2,000 deltas: the delta handler took 8.54 ms per delta before and 0.03 ms after. With one delta per main-queue turn a turn took 16.6 ms before and 15.5 ms after: the turn's one publish still rebuilds every tab's summary, and the streaming tab's preview line re-reads the whole reply (61% of the publish in a sample). With five deltas per turn, as when the main thread is behind, a turn took 56.3 ms before and 16.6 ms after. Negative controls seen: with the offset kept by adding delta.count, testKeptOffsetMatchesAFullCountAtEveryDelta fails (4,487 assertion failures across the seeds); with noteRemoteMutation always notifying at once, testDeltasThroughTheHandlerPublishOncePerTurnAndOtherChangesAtOnce fails (211 one-tab builds for 211 deltas). Committed on a perf branch; in no installed build yet."},
+   "obligations": ["suite-streamed-deltas", "contract-streamed-delta-coalesced"]
   },
   {
    "id": "client-chat-redraws-on-every-model-change",

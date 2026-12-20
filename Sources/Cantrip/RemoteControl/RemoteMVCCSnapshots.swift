@@ -278,11 +278,30 @@ extension RemoteControlServer {
         server.scheduleMVCCPublish()
     }
 
+    /// A streamed text or thinking delta changed `session`. Its state in the hub is rebuilt by the
+    /// one full publish that ends this main-queue turn, not once (or more) per delta: that
+    /// publish reads the reply and `latestSeq` together, after the delta's SSE frame has its
+    /// sequence number. A tab turned private still leaves every hub at once.
+    @MainActor
+    static func noteSessionStreamed(_ session: ChatSession) {
+        guard let server = activeServer else { return }
+        guard !session.isPrivate else {
+            notifySessionMutated(session)
+            return
+        }
+        guard !session.isLocalPrivate, session.id != ChatSession.privateLocalID else { return }
+        if session.isCantripHomeRun {
+            server.mvccHub.invalidateListing()
+        }
+        server.scheduleMVCCPublish()
+    }
+
     @MainActor
     private func buildMVCCSessionState(_ session: ChatSession) -> RemoteMVCCSessionState? {
         guard !session.isPrivate, !session.isLocalPrivate, session.id != ChatSession.privateLocalID else {
             return nil
         }
+        mvccSessionStateBuilds &+= 1
         let dummyTrace = RemoteRequestTrace(log: { _ in })
         let summaryDict = snapshotDictionary(session, includeMessages: false, trace: dummyTrace)
         guard let summaryJSON = try? JSONSerialization.data(withJSONObject: summaryDict, options: [.sortedKeys]) else {
@@ -414,6 +433,7 @@ extension RemoteControlServer {
             mvccHub.clear()
             return
         }
+        mvccFullPublishes &+= 1
         let homeEnabled = AppSettings.shared.cantripHomeEnabled
         let memoryEnabled = AppSettings.shared.memoryEnabled
         let dummyTrace = RemoteRequestTrace(log: { _ in })

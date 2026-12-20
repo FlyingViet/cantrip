@@ -237,6 +237,29 @@ CONTRACTS = [
         ("Sources/Cantrip/State/HomeFTS5Retrieval.swift", "pruneBlobs: .inBackground", "pruneBlobs: .inline"),
     ),
     Contract(
+        "contract-streamed-delta-coalesced",
+        "a streamed delta appends through the kept offset, reaches the snapshot hub once per main-queue turn and "
+        "sets the status only when it changes",
+        [("Sources/Cantrip/ChatSession.swift",
+          ["didSet { remoteMessageRevision = UUID() noteRemoteMutation() }",
+           "didSet { if statusText != oldValue { noteRemoteMutation() } }"]),
+         ("Sources/Cantrip/Session/ChatSessionCouncil.swift",
+          ["case .textDelta(var delta):", "deltaStream.coalescing = true", "defer { deltaStream.coalescing = false }",
+           "let priorOffset = appendStreamedText(delta, toMessageAt: idx)",
+           "if statusText != currentActivity?.title { statusText = currentActivity?.title }",
+           "case .thinkingDelta(let delta):", "deltaStream.coalescing = true"]),
+         ("Sources/Cantrip/Session/ChatSessionStreamedDeltas.swift",
+          ["count += (String(last) + delta).count - 1",
+           "if deltaStream.coalescing { RemoteControlServer.noteSessionStreamed(self) } else { "
+           "RemoteControlServer.notifySessionMutated(self) }"]),
+         ("Sources/Cantrip/RemoteControl/RemoteMVCCSnapshots.swift",
+          ["static func noteSessionStreamed(_ session: ChatSession) {",
+           "guard !session.isPrivate else { notifySessionMutated(session) return }",
+           "server.scheduleMVCCPublish() }"])],
+        ("Sources/Cantrip/Session/ChatSessionStreamedDeltas.swift",
+         "if deltaStream.coalescing {", "if deltaStream.coalescing, false {"),
+    ),
+    Contract(
         "contract-transcript-rows-hold-model",
         "views inside transcript rows hold the model without observing it; thread reply counts and the image "
         "gallery's Mac identity reach them as values",

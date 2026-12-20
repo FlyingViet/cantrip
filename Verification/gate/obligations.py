@@ -539,4 +539,6 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
               "Familiar notifications: 3 a day, quiet 22-8, held notes in the 8 AM round-up, autonomy persists"),
         suite("suite-state-read-connection", ["StateReadConnectionXCTests"],
               "a Home search holds up neither the write connection nor a tab list's activity time"),
+        suite("suite-streamed-deltas", ["StreamedDeltaXCTests"],
+              "a streamed delta recounts nothing, rebuilds no tab state and is published once per turn"),
     ]

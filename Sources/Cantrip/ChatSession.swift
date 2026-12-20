@@ -8,10 +8,11 @@ final class ChatSession: ObservableObject {
     @Published var messages: [ChatMessage] = [] {
         didSet {
             remoteMessageRevision = UUID()
-            RemoteControlServer.notifySessionMutated(self)
+            noteRemoteMutation()
         }
     }
     var remoteMessageRevision = UUID()
+    var deltaStream = StreamedDeltaState()
     var remoteQueueRevision = UUID()
     @Published var isStreaming = false {
         didSet {
@@ -21,7 +22,7 @@ final class ChatSession: ObservableObject {
     }
     @Published var isWaitingOnBackgroundWatchers = false
     @Published var statusText: String? {
-        didSet { RemoteControlServer.notifySessionMutated(self) }
+        didSet { if statusText != oldValue { noteRemoteMutation() } }
     }
     @Published var focusRequested = false
     /// Image file paths pasted (⌘V) to attach to the next query.

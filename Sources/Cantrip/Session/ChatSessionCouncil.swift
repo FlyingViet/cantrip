@@ -805,12 +805,15 @@ extension ChatSession {
 
     func handle(_ event: BackendEvent) {
         armWatchdog()
+        if case .textDelta = event {} else if let line = deltaStream.log.flush() { Log.write(line) }
         switch event {
         case .inputRequired(let request):
             receiveInput(request)
         case .textDelta(var delta):
             if !delta.isEmpty { turnProfiler?.token() }
-            Log.write("ui: textDelta(\(delta.count) chars)")
+            if let line = deltaStream.log.line(for: delta, now: ProcessInfo.processInfo.systemUptime) { Log.write(line) }
+            deltaStream.coalescing = true
+            defer { deltaStream.coalescing = false }
             pauseDeliveryAwaitingResume = false
             acknowledgeSteeringIfNeeded()
             if let idx = messages.lastIndex(where: { $0.role == .assistant }) {
@@ -822,8 +825,7 @@ extension ChatSession {
                     let newlines = text.reversed().prefix { $0 == "\n" }.count + delta.prefix { $0 == "\n" }.count
                     if !text.isEmpty, newlines < 2 { delta = String(repeating: "\n", count: 2 - newlines) + delta }
                 }
-                let priorOffset = messages[idx].text.count
-                messages[idx].text += delta
+                let priorOffset = appendStreamedText(delta, toMessageAt: idx)
                 var eventSeq: UInt64?
                 if !isPrivate && !isLocalPrivate {
                     eventSeq = RemoteSSEBroker.shared.publishTextDelta(
@@ -841,9 +843,11 @@ extension ChatSession {
                     seq: isLocalPrivate ? nil : eventSeq
                 )
             }
-            statusText = currentActivity?.title
+            if statusText != currentActivity?.title { statusText = currentActivity?.title }
         case .thinkingDelta(let delta):
             if !delta.isEmpty { turnProfiler?.token() }
+            deltaStream.coalescing = true
+            defer { deltaStream.coalescing = false }
             if let idx = messages.lastIndex(where: { $0.role == .assistant }),
                // Skip a block-separator landing at the top of a fresh
                // bubble (e.g. right after a mid-turn injection).
@@ -862,7 +866,8 @@ extension ChatSession {
                     )
                 }
             }
-            statusText = currentActivity?.title ?? "Thinking…"
+            let thinkingStatus = currentActivity?.title ?? "Thinking…"
+            if statusText != thinkingStatus { statusText = thinkingStatus }
         case .status(let status):
             statusText = status
             if !isPrivate && !isLocalPrivate {
