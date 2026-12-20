@@ -100,7 +100,8 @@ extension CantripHomeDelegations {
         let cantripLine: String? = forFamiliar ? {
             let state = cantripSession.map { !$0.pendingInputs.isEmpty ? "waiting for input" : $0.isStreaming ? "working" : "idle" } ?? "idle"
             return "- \(ChatSession.cantripHomeID.uuidString): @Cantrip (\(state)) — the main Cantrip agent: coding, repos, builds, "
-                + "the Mac and its project tabs, and anything no personal agent covers; it decides where the work runs"
+                + "the Mac and its project tabs, and anything no personal agent covers; it decides where the work runs; "
+                + "reach it only with `cantrip-delegate`, never `tab ask`"
         }() : nil
         guard !agents.isEmpty || cantripLine != nil else { return "" }
         let lines = ([cantripLine].compactMap { $0 } + agents.map { agent -> String in
