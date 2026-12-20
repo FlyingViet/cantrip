@@ -1617,6 +1617,15 @@ struct ChatView: View {
 
     #if os(iOS)
     private func buildIOSTranscriptRows() -> [CantripTranscriptRow] {
+        #if DEBUG
+        // How often, and for how long, the rows are rebuilt (CantripTypingSmoothnessUITests).
+        let probeStart = CantripSmoothnessProbe.isEnabled ? CACurrentMediaTime() : 0
+        defer {
+            if probeStart > 0 {
+                CantripSmoothnessProbe.shared.recordPhase("transcriptRows", ms: (CACurrentMediaTime() - probeStart) * 1000)
+            }
+        }
+        #endif
         var rows: [CantripTranscriptRow] = []
         let usesRemote = vm.activeLane.usesCantripRemote
         let session = remote.selectedSession

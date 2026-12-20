@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import queue
 import sys
 import threading
@@ -149,12 +150,12 @@ def _stream_chunks() -> tuple[list[str], str]:
 
 
 class FixtureState:
-    def __init__(self, token: str, chunk_delay_s: float = 0.055) -> None:
+    def __init__(self, token: str, chunk_delay_s: float = 0.055, tab_exchanges: int = 18) -> None:
         self.token = token
         self.chunk_delay_s = chunk_delay_s
         self.lock = threading.Lock()
         self.all_messages = _build_initial_exchanges(20)
-        self.tab_messages = _build_tab_exchanges(18)
+        self.tab_messages = _build_tab_exchanges(max(1, tab_exchanges))
         self.tab_is_streaming = False
         self.tab_rev_counter = 1
         self.tab_seq = 10
@@ -904,9 +905,12 @@ def main() -> int:
     parser.add_argument("--token", default="smoothness-qa-token")
     parser.add_argument("--chunk-delay-ms", type=float, default=85.0)
     parser.add_argument("--ready-file", default="")
+    # A long project tab for the typing smoothness test; the streaming test expects 18.
+    parser.add_argument("--tab-exchanges", type=int, default=int(os.environ.get("CANTRIP_QA_TAB_EXCHANGES") or 18))
     args = parser.parse_args()
 
-    state = FixtureState(token=args.token, chunk_delay_s=max(0.015, args.chunk_delay_ms / 1000.0))
+    state = FixtureState(token=args.token, chunk_delay_s=max(0.015, args.chunk_delay_ms / 1000.0),
+                         tab_exchanges=args.tab_exchanges)
     server = ThreadingHTTPServer((args.host, args.port), make_handler(state))
     actual_port = server.server_address[1]
     info = {
