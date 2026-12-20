@@ -552,8 +552,13 @@ such as Opsboard. It's read-only and answers in a few milliseconds.
   `failed`, `cancelled`, or `unknown` when Home stopped following it before it
   finished), whether it needs your answer, its Done when check (`met`,
   `notMet`, `unchecked`, or `waitingInstall`, `waitingSchedule`,
-  `waitingUser`), how many times a later turn re-checked it and each check's
-  result, and its place in the tab's queue while it waits. The status is its
+  `waitingUser`, `waitingTime`, and `laterFailed` when a later proof was
+  observed to fail), how many times a later turn re-checked it and each check's
+  result, and its place in the tab's queue while it waits. `doneNow` is the
+  check of what the tab could prove in its own turn, `doneWhenSummary` the line
+  the card shows ("Done now ✓ · waiting on an install"), and `provedLater` each
+  later proof with its kind, state (`waiting`, `met`, `failed`), when Cantrip
+  checks it and how often it has. The status is its
   latest run's: a handoff whose run failed and whose tab was resumed reads
   `running` again and then its real outcome, with the earlier failure and the
   resume in `runHistory` (`failed` and `resumed`, each with its time; the text

@@ -59,6 +59,9 @@ struct CantripHomeDelegation: Codable, Equatable, Identifiable {
     var doneWhenCheckedThrough: UUID?
     /// Each check's result, oldest first (`CantripHomeDoneWhen.historyLimit`).
     var doneWhenHistory: [CantripHomeDoneWhen.HistoryEntry]?
+    /// Proofs that can only exist after the turn (`CantripHomeProvedLater`): never part of the
+    /// Done when check, each checked by Cantrip itself at its own time.
+    var provedLater: [CantripHomeProvedLater.Item]?
     /// Earlier runs that failed and the tab's resumes after them, oldest first (CantripHomeHandoffResume).
     var runHistory: [CantripHomeHandoffRunEvent]?
     /// What came of Home asking to run it in a child tab (`"childTab": true` or `cantrip handoffs
@@ -124,11 +127,14 @@ struct CantripHomeDelegation: Codable, Equatable, Identifiable {
             child["statusLine"] = childStatus
             item["childTab"] = child
         }
-        if let doneWhenState {
-            var check: [String: Any] = ["state": CantripHomeDoneWhen.label(doneWhenState, waiting: doneWhenWaiting) ?? ""]
+        if let state = CantripHomeProvedLater.label(doneWhenState, waiting: doneWhenWaiting, later: provedLater) {
+            var check: [String: Any] = ["state": state]
             check["note"] = doneWhenNote
             check["sendBacks"] = doneWhenSendBacks
             check["rechecks"] = doneWhenRechecks
+            check["doneNow"] = CantripHomeDoneWhen.label(doneWhenState, waiting: doneWhenWaiting)
+            check["summary"] = CantripHomeProvedLater.summary(doneWhenState, waiting: doneWhenWaiting, later: provedLater)
+            check["later"] = provedLater?.map(\.snapshot)
             item["doneWhen"] = check
         }
         return item
@@ -155,20 +161,25 @@ struct CantripHomeDelegationProposal: Decodable {
     var context: [String]?
     var constraints: [String]?
     var doneWhen: String?
+    /// Proofs that can only exist later (an install, a scheduled run, the user, time): kept out of
+    /// `doneWhen` and checked by Cantrip itself at `checkAfter`.
+    var provedLater: [CantripHomeProvedLater.Proposal]?
     var dependsOn: String?
     /// Start it now in a new child tab of a busy `tabID` instead of waiting in its queue.
     var childTab: Bool?
     /// Optional automatic follow-up hooks (`notify`, `triggerAgent`, `handoffToTab`).
     var onComplete: [CantripHandoffOnCompleteHook]?
 
-    init(tabID: UUID, summary: String?, prompt: String?) {
+    init(tabID: UUID, summary: String?, prompt: String?, provedLater: [CantripHomeProvedLater.Proposal]? = nil) {
         self.tabID = tabID
         self.summary = summary
         self.prompt = prompt
+        self.provedLater = provedLater
     }
 
     private enum CodingKeys: String, CodingKey {
-        case tabID, agentID, newTab, summary, prompt, goal, context, constraints, doneWhen, dependsOn, childTab, onComplete
+        case tabID, agentID, newTab, summary, prompt, goal, context, constraints, doneWhen, provedLater, dependsOn, childTab
+        case onComplete
     }
 
     init(from decoder: Decoder) throws {
@@ -191,6 +202,17 @@ struct CantripHomeDelegationProposal: Decodable {
         context = try Self.list(container, .context)
         constraints = try Self.list(container, .constraints)
         doneWhen = try container.decodeIfPresent(String.self, forKey: .doneWhen)
+        // A list of items, or one item (an object, or just its text).
+        if container.contains(.provedLater), (try? container.decodeNil(forKey: .provedLater)) != true {
+            if let items = try? container.decode([CantripHomeProvedLater.Proposal].self, forKey: .provedLater) {
+                provedLater = items
+            } else if let single = try? container.decode(CantripHomeProvedLater.Proposal.self, forKey: .provedLater) {
+                provedLater = [single]
+            } else {
+                throw CantripHomeError(422, "`provedLater` is a list of {\"text\":\"the proof\",\"kind\":\"install|schedule|user|time\","
+                    + "\"checkAfter\":\"+24h or a date, or null\"} items.")
+            }
+        }
         // A model may write a list of what it waits for.
         dependsOn = try Self.list(container, .dependsOn)?.joined(separator: "; ")
         // With `dependsOn` too, the handoff is still queued; the child tab is refused with the reason.
@@ -216,7 +238,7 @@ struct CantripHomeDelegationProposal: Decodable {
 
     var brief: CantripHomeHandoffBrief {
         .init(goal: goal, prompt: prompt, context: context ?? [], constraints: constraints ?? [],
-              doneWhen: doneWhen, dependsOn: dependsOn)
+              doneWhen: doneWhen, provedLater: provedLater ?? [], dependsOn: dependsOn)
     }
 
     /// Work for the tab; a `newTab` without any only opens the tab.
@@ -445,6 +467,7 @@ final class CantripHomeDelegations {
             anchorMessageID: target.messages.last?.id,
             originSessionID: ChatSession.cantripHomeID
         )
+        delegation.provedLater = CantripHomeProvedLater.items(from: proposal.provedLater)
         // Queue, not Auto: a busy tab finishes its current work before taking the handoff.
         target.submitRemote(prompt, mode: .queue)
         delegation.queueItemID = target.queued.last(where: { $0.text == prompt })?.id
@@ -563,6 +586,9 @@ final class CantripHomeDelegations {
             activeTabs.insert(handoff.tabID)
             startRecheck(handoff, among: handoffs, waitsForAnswer: fromHome.contains(handoff.id))
         }
+        // Later proofs of finished handoffs: each gets its scheduled check once, and one still
+        // waiting after that check is graded again when its tab says something new.
+        refreshProvedLater(handoffs, activeTabs: &activeTabs, now: now)
         for id in observers.keys where !activeTabs.contains(id) {
             observers[id] = nil
         }
@@ -967,7 +993,7 @@ final class CantripHomeDelegations {
               CantripHomeDoneWhen.criteria(in: next.prompt) != nil else { return next }
         let replies = target.map { Self.handoffReplies(next, in: $0.messages, waitsForAnswer: waitsForAnswer) }
             ?? child.map { Self.archivedReplies(next, child: $0) } ?? []
-        guard let input = CantripHomeDoneWhen.input(prompt: next.prompt, replies: replies) else {
+        guard var input = CantripHomeDoneWhen.input(prompt: next.prompt, replies: replies) else {
             var unchecked = next
             unchecked.doneWhenState = .unchecked
             unchecked.doneWhenNote = "No reply could be attributed to this handoff."
@@ -976,6 +1002,7 @@ final class CantripHomeDelegations {
                 to: next.doneWhenHistory)
             return unchecked
         }
+        input.provedLater = next.provedLater?.map(\.text)
         var checking = next
         checking.status = .running
         checking.finishedAt = nil
@@ -997,6 +1024,8 @@ final class CantripHomeDelegations {
 
     /// Re-checks running now (handoff IDs).
     private var doneWhenRechecksRunning: Set<UUID> = []
+    /// Later proofs being graded now (item IDs; CantripHomeProvedLaterChecks).
+    var provedLaterChecksRunning: Set<UUID> = []
 
     /// Checks a finished handoff that isn't met again once its tab has finished a later turn with a
     /// reply the last check didn't read. One model call, like the first check; never a send-back.
@@ -1454,11 +1483,17 @@ final class CantripHomeDelegations {
         "goal":"the outcome the user wants from that tab",
         "context":["each relevant fact from this conversation: names, paths, IDs, errors, findings, decisions"],
         "constraints":["limits the user stated or that clearly apply"],
-        "doneWhen":"each required outcome with its observable check and expected result",
+        "doneWhen":"each required outcome the tab can prove in its own turn, with its observable check and expected result",
+        "provedLater":[{"text":"a proof that can only exist later","kind":"install|schedule|user|time",
+        "checkAfter":"+24h, 22:35 or a date; null for a day after it finishes"}] or null,
         "dependsOn":"the queued or running work it must wait for, or null","prompt":"extra instructions or null",
         "childTab":true only to start it now in a child tab of a busy tab (independent work), else null}
         Scope checks to this task and revision. Name the behavior and boundary to verify, not just
-        a build. Distinguish in-turn proof from later installs, CI or consent. Keep required
+        a build. Keep in-turn proof in doneWhen and put what needs an install going live, a
+        scheduled run, the user's or an outside approval, or time (a day of use) in provedLater:
+        the check at the end of the turn grades only doneWhen and never sends a tab back over a
+        provedLater item; the card shows it as waiting, and Cantrip checks each one itself at
+        checkAfter (listed in Upcoming) from what the tab says by then. Keep required
         external outcomes pending until proven; never replace them with a status report.
         Specialist Agents — each active Specialist Agent listed below owns a domain or review
         specialty. Automatically route matching requests to the matching Specialist Agent(s) with
@@ -1600,6 +1635,11 @@ final class CantripHomeDelegations {
                         + "(\(handoff.doneWhenNote ?? "")). " + outcome
                 } else if handoff.doneWhenState == .notMet || handoff.doneWhenState == .unchecked {
                     outcome = "Done when NOT confirmed (\(handoff.doneWhenNote ?? "")). " + outcome
+                }
+                // Later proofs wait without being a miss; Cantrip checks them itself.
+                if !handoff.isActive, let later = CantripHomeProvedLater.summary(
+                    handoff.doneWhenState, waiting: handoff.doneWhenWaiting, later: handoff.provedLater) {
+                    outcome = later + ". " + outcome
                 }
                 let detail = outcome.isEmpty ? "" : ": "
                     + Self.excerpt(outcome, limit: 240).replacingOccurrences(of: "\n", with: " ")

@@ -494,7 +494,7 @@ enum CantripHomeProtocol {
         case .goal:
             return #"{"id":null or "existing goal UUID","action":null or "pause|resume|cancel","title":"short goal title","summary":"concise objective","budget":{"maxIterations":12,"maxWallMinutes":120,"maxConsecutiveSameError":3},"milestones":[{"id":"m1","title":"Milestone title","summary":"what this stage delivers","dependsOn":[],"requiredLeases":["build-slot"],"targetTabID":null,"workdir":null,"handoffPrompt":null,"predicates":[{"id":"p1","kind":"jsonMetric|handoffComplete|waiterComplete","label":"Exit check","jsonPath":null,"fieldPath":null,"op":null,"expectedNumber":null}]}],"telemetryCollectors":[{"id":"fps","label":"Frame Rate","unit":"fps","direction":"higherIsBetter|lowerIsBetter","tolerancePercent":5,"onRegression":"tripMilestone|warnOnly|triggerDiagnostic","jsonPath":null,"fieldPath":"metrics.fps","mcpServer":null,"mcpTool":null}],"decisions":[{"milestoneID":"m1","title":"Short decision prompt","contextSummary":"Why this choice matters","options":[{"id":"opt-a","label":"Option A","detail":"Recommended tradeoff","recommended":true}],"recommendedOptionID":"opt-a","riskLevel":"low|medium|high","timeoutMinutes":null,"allowTimeoutDefault":false}]}"#
         case .delegate:
-            return #"{"tabID":"tab UUID from the list" (or "agentID":"specialist agent UUID from the list", or only when the user asked for a new tab, "newTab":{"title":"tab name","section":"section name or null","folder":"existing absolute folder or null"}),"summary":"short label","goal":"what the tab or specialist should achieve","context":["facts, names, paths and IDs it needs"],"constraints":["limits"],"doneWhen":"what finished looks like","dependsOn":"other work in that tab it must wait for, or null","prompt":"optional extra instructions"}"#
+            return #"{"tabID":"tab UUID from the list" (or "agentID":"specialist agent UUID from the list", or only when the user asked for a new tab, "newTab":{"title":"tab name","section":"section name or null","folder":"existing absolute folder or null"}),"summary":"short label","goal":"what the tab or specialist should achieve","context":["facts, names, paths and IDs it needs"],"constraints":["limits"],"doneWhen":"what finished looks like, provable in the tab's own turn","provedLater":[{"text":"a proof that can only exist later","kind":"install|schedule|user|time","checkAfter":"+24h or a date, or null"}] or null,"dependsOn":"other work in that tab it must wait for, or null","prompt":"optional extra instructions"}"#
         case .queue:
             return #"{"action":"edit|merge|reorder|remove","tabID":"tab UUID","itemID":"queued item or handoff UUID (for edit/remove/move)","itemIDs":["id1","id2"] (for merge),"text":"new or consolidated prompt text","summary":"optional handoff summary","order":["id1","id2"] (for full reorder),"position":1 (1-based target for move),"beforeID":null,"afterID":null,"front":false,"clearDependsOn":false}"#
         case .restart:
@@ -595,6 +595,8 @@ struct CantripHomeHandoffBrief: Equatable {
     var context: [String] = []
     var constraints: [String] = []
     var doneWhen: String?
+    /// Proofs that can only exist after the turn; listed for the tab, never part of `doneWhen`.
+    var provedLater: [CantripHomeProvedLater.Proposal] = []
     /// Other work in that tab this must wait for. Without it, an independent handoff may start in
     /// a child tab on its own (auto-fork).
     var dependsOn: String?
@@ -621,7 +623,8 @@ struct CantripHomeHandoffBrief: Equatable {
 
     /// Home's own words, for checks and duplicate detection.
     var core: String {
-        ([goal, prompt] + context.map(Optional.some) + constraints.map(Optional.some) + [doneWhen])
+        ([goal, prompt] + context.map(Optional.some) + constraints.map(Optional.some) + [doneWhen]
+            + provedLater.map { Optional.some($0.text) })
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
             .joined(separator: "\n")
@@ -678,6 +681,8 @@ struct CantripHomeHandoffBrief: Equatable {
         if !constraints.isEmpty {
             sections.append("Constraints:\n" + constraints.map { "- \($0)" }.joined(separator: "\n"))
         }
+        // Before "Done when:", so the checker's criteria (every build's) never include them.
+        if !isSpecialistAgent, let later = CantripHomeProvedLater.section(provedLater) { sections.append(later) }
         if let doneWhen = clean(doneWhen) { sections.append("Done when: \(doneWhen)") }
         if let dependsOn = clean(dependsOn) {
             sections.append(Self.dependsOnLabel + dependsOn + " (it runs after that, not in a child tab)")

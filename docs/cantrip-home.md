@@ -188,6 +188,25 @@ waits for an install" (the change is built or staged and its proofs need it
 installed), "waits for a scheduled run" or "waits for you"; nothing is sent
 back for those.
 
+A handoff can also name proofs that can only exist later, in the delegate
+block's optional `provedLater` list: each has its text, a kind (`install`,
+`schedule`, `user` or `time`) and an optional `checkAfter` ("+24h", or a date;
+a day after the handoff finishes when left out, never sooner than five minutes
+or later than 30 days). The tab sees them in its brief under "Proved later (not
+part of this check…)", ahead of "Done when:", and the check at the end of its
+turn grades only the Done when items: a later proof is never counted as missing
+and never sent back to the tab. The card then reads "Done now ✓ · waiting on an
+install" (or "a scheduled run", "you", "time") with each later proof and when
+Cantrip checks it. Each later proof gets one step in **Tasks → Upcoming**
+("Checks a later proof of …"). When it's due Cantrip runs the check itself,
+with no message to any tab: it reads the handoff's last reply and the replies
+that came after it (in a child tab's case, its parent's too), grades just that
+proof and updates the card in place. A proof that still isn't shown keeps
+waiting and is looked at again after a later reply, at most three checks within
+72 hours of the scheduled one; only an observed failure with quoted evidence
+marks it failed. Cancelling the step in Upcoming leaves the proof waiting with
+"Its scheduled check was cancelled." Specialist Agents don't take later proofs.
+
 A finished handoff that isn't met, isn't confirmed or is waiting is checked
 again when its tab finishes a later turn within 72 hours, such as the turn a
 notifier starts once the install is live. That check reads the handoff's own

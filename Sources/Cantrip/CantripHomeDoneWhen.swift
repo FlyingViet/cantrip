@@ -171,6 +171,9 @@ enum CantripHomeDoneWhen {
         let goal: String?
         /// The tab's replies in this handoff, oldest first, newest last.
         let replies: [String]
+        /// Proofs Cantrip checks itself at a later time (`CantripHomeProvedLater`): named so the
+        /// checker never counts them as missing. Left out of the JSON without any.
+        var provedLater: [String]? = nil
     }
 
     /// What happens next for a handoff whose tab finished.
@@ -238,6 +241,11 @@ enum CantripHomeDoneWhen {
 
     static func input(prompt: String, replies: [String]) -> Input? {
         guard let doneWhen = criteria(in: prompt) else { return nil }
+        return input(doneWhen: doneWhen, goal: goal(in: prompt), replies: replies)
+    }
+
+    /// The same for criteria that aren't the prompt's own (one later proof).
+    static func input(doneWhen: String, goal: String?, replies: [String]) -> Input? {
         let recent = Array(replies.reversed().lazy.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }.prefix(3))
         // Spend spare space on the newest reply first. In long logs, rescue explicitly
@@ -261,7 +269,7 @@ enum CantripHomeDoneWhen {
             kept.append(lead + marker + String(reply[cut...]))
         }
         guard !kept.isEmpty else { return nil }
-        return Input(doneWhen: doneWhen, goal: goal(in: prompt), replies: kept.reversed())
+        return Input(doneWhen: doneWhen, goal: goal, replies: kept.reversed())
     }
 
     static let instructions = """
@@ -278,6 +286,8 @@ enum CantripHomeDoneWhen {
     alternatives and authorization limits: a blocker satisfies only a criterion that expressly
     accepts it instead of the result. Do not add unrelated CI, approvals or deployment to scope.
     Informational answers need no build or tests. Missing evidence means not met.
+    PROVED LATER, when present, lists proofs that are checked separately at a later time: they are
+    not part of DONE WHEN, so never count them as missing, failed or a reason to wait.
     Return ONLY one JSON object:
     {"met":false,"missing":"...","issue":"missingEvidence","evidence":[],"needsUser":false,"waitingFor":"","confidence":0.0}
     met: every DONE WHEN criterion is met.

@@ -256,6 +256,7 @@ struct SessionTabTests {
             try await testDoneWhenRouterFallback()
             try await testCantripHomeDoneWhen()
             try await testCantripHomeDoneWhenRechecks()
+            try await testCantripHomeProvedLater()
             return
         }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "prompt-efficiency" {
@@ -322,6 +323,7 @@ struct SessionTabTests {
             try await testCantripHomeListsEveryOpenTab()
             try await testCantripHomeDoneWhen()
             try await testCantripHomeDoneWhenRechecks()
+            try await testCantripHomeProvedLater()
             return
         }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "handoff-resume" {
@@ -721,6 +723,7 @@ struct SessionTabTests {
         try await testDoneWhenRouterFallback()
         try await testGatewayFailover()
         try await testCantripHomeDoneWhenRechecks()
+        try await testCantripHomeProvedLater()
         try await testCantripHomeHandoffResume()
         try await testCantripHomeNewTabs()
         try await testCantripHomeListsEveryOpenTab()

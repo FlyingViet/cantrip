@@ -26,12 +26,12 @@ SWIFT_FILTER = "|".join([
     "FamiliarRoundUpXCTests", "StateReadConnectionXCTests", "StreamedDeltaXCTests",
     "LogKeptFileXCTests", "EngineStartXCTests", "UpcomingMachineReadsXCTests",
     "RemoteStaticPageXCTests", "StreamAppendXCTests",
-    "FamiliarApprovalXCTests",
+    "FamiliarApprovalXCTests", "HandoffProvedLaterXCTests",
 ])
 TRACE_FILES = ("limit_classification.json", "replay_window.json", "sse_traces.json", "failover_traces.json",
                "prompt_traces.json", "relay_decisions.json", "relay_traces.json", "log_write_failures.json",
                "engine_recovery.json", "familiar_roundups.json",
-               "familiar_approvals.json")
+               "familiar_approvals.json", "handoff_proved_later.json")
 
 
 @dataclass

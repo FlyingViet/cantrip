@@ -77,6 +77,14 @@ final class HomeUpcoming {
     /// `ps` and launchd, read off the main thread for whoever can wait (`prepared`).
     var machine = UpcomingMachineReads()
     var now: () -> Date = Date.init
+    /// Runs a due step that checks one later proof of a Home handoff (tests replace it).
+    var runHandoffCheck: @MainActor (ScheduledStep.HandoffCheck) -> Void = { check in
+        CantripHomeDelegations.shared.checkProvedLater(handoffID: check.handoffID, itemID: check.itemID, scheduled: true)
+    }
+    /// Told when such a step is cancelled, so the handoff stops promising a check.
+    var cancelledHandoffCheck: @MainActor (ScheduledStep.HandoffCheck) -> Void = { check in
+        CantripHomeDelegations.shared.provedLaterCheckCancelled(handoffID: check.handoffID, itemID: check.itemID)
+    }
 
     /// Prefix of automated wake-up messages sent when a registered wait ends.
     static let waitWakePrefix = "(Automated: your wait "
@@ -155,16 +163,29 @@ final class HomeUpcoming {
         homeQuietSince = homeBusy ? nil : (homeQuietSince ?? date)
         let quiet = homeQuietSince.map { date.timeIntervalSince($0) >= 60 } ?? false
         var changed = false
+        var due: [ScheduledStep] = []
         for index in records.steps.indices {
             let step = records.steps[index]
             guard step.status == .scheduled, step.runAt <= date else { continue }
             let deadline = step.deadline ?? step.runAt.addingTimeInterval(3 * 3_600)
             if step.whenHomeIsQuiet, !quiet, date < deadline { continue }
-            records.steps[index].status = deliver(step, homeStillBusy: step.whenHomeIsQuiet && !quiet) ? .delivered : .failed
+            if step.handoffCheck == nil {
+                records.steps[index].status = deliver(step, homeStillBusy: step.whenHomeIsQuiet && !quiet) ? .delivered : .failed
+            } else {
+                // Cantrip's own check of a handoff's later proof: saved as done first, so a check
+                // that changes the handoff never runs twice.
+                records.steps[index].status = .delivered
+                due.append(step)
+            }
             records.steps[index].finishedAt = date
             changed = true
         }
         if changed { persist() }
+        for step in due {
+            guard let check = step.handoffCheck else { continue }
+            Log.write("upcoming: running scheduled step \(Self.short(step.id)) (a handoff's later proof)")
+            runHandoffCheck(check)
+        }
         reapWaits()
         _ = ResourceLeaseManager.shared.reapExpiredAndDead()
         Task { @MainActor in
@@ -469,7 +490,9 @@ final class HomeUpcoming {
                     ? "Once Home's background runs have finished" : nil,
                 nextRunAt: step.runAt, schedule: "Once", owner: who, ownerTabID: step.tabID.uuidString,
                 state: waitingForHome ? .waiting : .scheduled, cancelLabel: "Cancel",
-                confirm: "Cancel “\(step.title)”? \(who == "Cantrip Home" ? "Cantrip Home" : "The \(who)") won't get this step at \(Self.clock(step.runAt))."))
+                confirm: step.handoffCheck != nil
+                    ? "Cancel “\(step.title)”? Cantrip won't check this later proof at \(Self.clock(step.runAt)); the handoff keeps waiting."
+                    : "Cancel “\(step.title)”? \(who == "Cantrip Home" ? "Cantrip Home" : "The \(who)") won't get this step at \(Self.clock(step.runAt))."))
         }
 
         let rows = processes()
@@ -540,6 +563,7 @@ final class HomeUpcoming {
             records.steps[index].finishedAt = now()
             persist()
             Log.write("upcoming: cancelled scheduled step \(value.prefix(8))")
+            if let check = records.steps[index].handoffCheck { cancelledHandoffCheck(check) }
             return "Cancelled “\(records.steps[index].title)”."
         case "wait":
             guard let wait = records.waits.first(where: { $0.id.uuidString == value }) else { break }
@@ -663,7 +687,7 @@ final class HomeUpcoming {
         return info.pbi_uid
     }
 
-    static func clock(_ date: Date) -> String {
+    nonisolated static func clock(_ date: Date) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = Calendar.current.isDateInToday(date) ? "h:mm a" : "EEE MMM d, h:mm a"

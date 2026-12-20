@@ -43,6 +43,9 @@ struct HandoffRecord: Codable, Equatable, Identifiable {
     var doneWhenNote: String?
     var doneWhenRechecks: Int?
     var doneWhenHistory: [CantripHomeDoneWhen.HistoryEntry]?
+    /// Proofs that could only exist after the turn, each with how its own check stands (Home's
+    /// words for the proof, the checker's note; optional: older records lack it).
+    var provedLater: [CantripHomeProvedLater.Item]?
     /// Earlier failed runs and the tab's resumes after them (when and what only), oldest first.
     /// `status` is the latest run's.
     var runHistory: [CantripHomeHandoffRunEvent]?
@@ -74,6 +77,12 @@ struct HandoffRecord: Codable, Equatable, Identifiable {
             var entry = $0
             entry.note = $0.note.map { TabInsight.oneLine($0, HandoffReport.noteLimit) }
             return entry
+        }
+        provedLater = delegation.provedLater?.map {
+            var item = $0
+            item.text = TabInsight.oneLine($0.text, HandoffReport.noteLimit)
+            item.note = $0.note.map { TabInsight.oneLine($0, HandoffReport.noteLimit) }
+            return item
         }
         runHistory = delegation.runHistory?.map(\.withoutTabText)
         createdAt = delegation.createdAt
@@ -143,6 +152,19 @@ final class HandoffLog {
             let kept = next.values.sorted { $0.createdAt > $1.createdAt }.prefix(Self.maximumRecords)
             next = Dictionary(kept.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
         }
+        save(next)
+    }
+
+    /// Changes one kept record (a handoff Home no longer follows).
+    func update(_ id: UUID, _ change: (inout HandoffRecord) -> Void) {
+        guard var record = records[id] else { return }
+        change(&record)
+        var next = records
+        next[id] = record
+        save(next)
+    }
+
+    private func save(_ next: [UUID: HandoffRecord]) {
         guard next != records else { return }
         records = next
         let ordered = next.values.sorted { $0.createdAt < $1.createdAt }
@@ -159,9 +181,10 @@ final class HandoffLog {
 }
 
 /// `cantrip handoffs [--days N] [--json] [--notes]`: where handed-off work went, for dashboards such
-/// as Opsboard. Read-only. Titles, Home's labels and states only (with `--notes`, the Done when
-/// checker's notes too, for reviewing its verdicts): no prompts, replies, outcomes or questions, and
-/// private tabs (with any handoff or child tab naming one) are left out entirely.
+/// as Opsboard. Read-only. Titles, Home's labels (a later proof's text is Home's own) and states only
+/// (with `--notes`, the Done when checker's notes too, for reviewing its verdicts): no prompts,
+/// replies, outcomes or questions, and private tabs (with any handoff or child tab naming one) are
+/// left out entirely.
 /// Docs: sessions-and-council.md#see-where-handoffs-went.
 @MainActor
 enum HandoffReport {
@@ -229,6 +252,11 @@ enum HandoffReport {
             TabInsight.oneLine(open[id]?.title ?? saved, titleLimit)
         }
         func iso(_ date: Date?) -> Any { date.map(ISODate.string(from:)) ?? NSNull() }
+        /// The checker's words, only when the caller asked for notes.
+        func note(_ text: String?) -> Any {
+            if notes, let text { return text }
+            return NSNull()
+        }
 
         var handoffs: [[String: Any]] = []
         for record in records.values.sorted(by: { $0.createdAt > $1.createdAt }) {
@@ -265,12 +293,22 @@ enum HandoffReport {
             var entry: [String: Any] = [
                 "id": record.id.uuidString, "summary": record.summary, "status": status,
                 "needsInput": status == "running" && record.needsInput,
-                "doneWhen": CantripHomeDoneWhen.label(record.doneWhen, waiting: record.doneWhenWaiting) ?? NSNull(),
-                "doneWhenNote": notes ? record.doneWhenNote ?? NSNull() : NSNull(),
+                "doneWhen": CantripHomeProvedLater.label(record.doneWhen, waiting: record.doneWhenWaiting,
+                                                        later: record.provedLater) ?? NSNull(),
+                // The done-now check alone, and both in a line ("Done now ✓ · waiting on an install").
+                "doneNow": CantripHomeDoneWhen.label(record.doneWhen, waiting: record.doneWhenWaiting) ?? NSNull(),
+                "doneWhenSummary": CantripHomeProvedLater.summary(record.doneWhen, waiting: record.doneWhenWaiting,
+                                                                  later: record.provedLater) ?? NSNull(),
+                "provedLater": (record.provedLater ?? []).map { item -> [String: Any] in
+                    ["id": item.id.uuidString, "text": item.text, "kind": item.kind.rawValue, "state": item.state.rawValue,
+                     "checkAt": iso(item.checkAt), "checkedAt": iso(item.checkedAt), "checks": item.checks ?? 0,
+                     "note": note(item.note)]
+                },
+                "doneWhenNote": note(record.doneWhenNote),
                 "doneWhenRechecks": record.doneWhenRechecks ?? 0,
                 "doneWhenHistory": (record.doneWhenHistory ?? []).map { entry -> [String: Any] in
                     ["at": ISODate.string(from: entry.at), "state": entry.state,
-                     "note": notes ? entry.note ?? NSNull() : NSNull(), "recheck": entry.recheck]
+                     "note": note(entry.note), "recheck": entry.recheck]
                 },
                 "runHistory": (record.runHistory ?? []).map { ["at": ISODate.string(from: $0.at), "event": $0.event] },
                 "createdAt": ISODate.string(from: record.createdAt), "finishedAt": iso(record.finishedAt),
@@ -350,7 +388,8 @@ enum HandoffReport {
             var status = handoff["status"] as? String ?? ""
             if handoff["needsInput"] as? Bool == true { status += ", needs your answer" }
             if let position = handoff["queuePosition"] as? Int { status += ", #\(position) in the queue" }
-            if let check = handoff["doneWhen"] as? String { status += ", Done when \(check)" }
+            if let both = handoff["doneWhenSummary"] as? String { status += ", \(both)" }
+            else if let check = handoff["doneWhen"] as? String { status += ", Done when \(check)" }
             // The status is the latest run's; what failed and was resumed before it is history.
             let earlier = (handoff["runHistory"] as? [[String: Any]] ?? []).compactMap { event -> String? in
                 guard let name = event["event"] as? String, let at = event["at"] as? String else { return nil }
@@ -365,6 +404,12 @@ enum HandoffReport {
                 line += " · ID \(handoff["id"] as? String ?? "")"
             }
             lines.append(line)
+            // Each later proof that isn't met yet.
+            for item in handoff["provedLater"] as? [[String: Any]] ?? [] where item["state"] as? String != "met" {
+                let when = (item["checkedAt"] as? String).map { "checked \($0)" } ?? (item["checkAt"] as? String).map { "checks \($0)" }
+                let parts: [String?] = [item["kind"] as? String, item["state"] as? String, when, item["note"] as? String]
+                lines.append("    later: \(item["text"] as? String ?? "") (\(parts.compactMap { $0 }.joined(separator: ", ")))")
+            }
         }
         if handoffs.isEmpty { lines.append("- none") }
         let busy = tabs.filter { $0["state"] as? String != "idle" }.count

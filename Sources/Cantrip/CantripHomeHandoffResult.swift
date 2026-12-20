@@ -32,6 +32,9 @@ struct CantripHomeHandoffResult: Codable, Equatable {
     var doneWhenState: CantripHomeDoneWhen.State?
     var doneWhenNote: String?
     var doneWhenWaiting: CantripHomeDoneWhen.Waiting?
+    /// Proofs that could only exist after the turn, with how each one's own check stands
+    /// (optional: older cards lack it).
+    var provedLater: [CantripHomeProvedLater.Item]?
     /// Earlier failed runs and the tab's resumes after them (when and what only; optional: older
     /// cards lack it). The card's state is the latest run's.
     var history: [CantripHomeHandoffRunEvent]?
@@ -115,13 +118,18 @@ struct CantripHomeHandoffResult: Codable, Equatable {
             doneWhenState = delegation.doneWhenState
             doneWhenNote = delegation.doneWhenNote
             doneWhenWaiting = delegation.doneWhenWaiting
+            provedLater = delegation.provedLater
             // A missed finish line leads the card; a confirmed one follows the outcome.
             let check = CantripHomeDoneWhen.cardLine(state: delegation.doneWhenState, note: delegation.doneWhenNote,
                                                      waiting: delegation.doneWhenWaiting,
                                                      rechecked: (delegation.doneWhenRechecks ?? 0) > 0)
-            detail = [delegation.doneWhenState == .met ? outcome : check, delegation.doneWhenState == .met ? check : outcome,
-                      childStatus]
-                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
+            // Later proofs wait without being a miss ("Done now ✓ · waiting on an install"): their
+            // lines stand in for a met check's, and follow a missed one's outcome.
+            let later = CantripHomeProvedLater.cardLines(delegation.doneWhenState, waiting: delegation.doneWhenWaiting,
+                                                         later: delegation.provedLater)
+            let passed = delegation.doneWhenState == .met || (delegation.doneWhenState == nil && later != nil)
+            let lines: [String?] = (passed ? [outcome, later ?? check] : [check, outcome, later]) + [childStatus]
+            detail = lines.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
             fullOutput = delegation.fullOutput
         case .failed:
             detail = [delegation.error, childStatus].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
@@ -183,9 +191,12 @@ struct CantripHomeHandoffResult: Codable, Equatable {
             "updatedAt": updatedAt.timeIntervalSince1970,
         ]
         item["finishedAt"] = finishedAt?.timeIntervalSince1970
-        if let doneWhenState {
-            var check: [String: Any] = ["state": CantripHomeDoneWhen.label(doneWhenState, waiting: doneWhenWaiting) ?? ""]
+        if let state = CantripHomeProvedLater.label(doneWhenState, waiting: doneWhenWaiting, later: provedLater) {
+            var check: [String: Any] = ["state": state]
             check["note"] = doneWhenNote
+            check["doneNow"] = CantripHomeDoneWhen.label(doneWhenState, waiting: doneWhenWaiting)
+            check["summary"] = CantripHomeProvedLater.summary(doneWhenState, waiting: doneWhenWaiting, later: provedLater)
+            check["later"] = provedLater?.map(\.snapshot)
             item["doneWhen"] = check
         }
         item["kind"] = kind

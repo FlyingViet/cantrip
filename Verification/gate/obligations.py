@@ -16,7 +16,8 @@ VERIFICATION = Path(__file__).resolve().parent.parent
 if str(VERIFICATION) not in sys.path:
     sys.path.insert(0, str(VERIFICATION))
 
-from reference import engine_recovery, familiar_approvals, familiar_roundups, limit_phrases, replay_window  # noqa: E402
+from reference import (engine_recovery, familiar_approvals, familiar_roundups, handoff_proved_later,  # noqa: E402
+                       limit_phrases, replay_window)
 from specs import engine  # noqa: E402
 from specs.backend_failover import BackendFailoverLifecycle  # noqa: E402
 from specs.prompt_delivery import InputPromptDelivery  # noqa: E402
@@ -328,6 +329,48 @@ def differential(swift: Optional[dict]) -> List[Result]:
                 f"{len(caught)} decisions disagree with the reference" if caught else "no disagreement"),
         json.dumps(bad[0], sort_keys=True) if bad else "", "swift-host"))
 
+    later_rows = (artifacts.get("handoff_proved_later.json") or {}).get("rows") or []
+
+    def later_kind(kind):
+        return [r for r in later_rows if r["event"].get("kind") == kind]
+
+    standing_rows = later_kind("standing")
+    bad = handoff_proved_later.mismatches(standing_rows)
+    caught = handoff_proved_later.mismatches(standing_rows, split=False)
+    waiting = sum(1 for r in standing_rows if r["result"].get("standing") == "waiting")
+    results.append(Result(
+        "diff-handoff-standing-splits-waiting-from-failed", "DIFFERENTIAL", bool(standing_rows) and not bad,
+        f"{len(standing_rows)} handoffs (every done-now state, waiting reason and set of later proofs; {waiting} waiting): "
+        f"CantripHomeProvedLater counts and labels them as the reference does, and first-try acceptance only counts "
+        f"done-now verdicts"
+        if standing_rows and not bad else (f"{len(bad)} of {len(standing_rows)} disagree" if standing_rows else "no recording"),
+        Control("the behaviour before the split (an open later proof reads as not met and counts as a failure)",
+                bool(caught), f"{len(caught)} real results disagree with it, first: "
+                f"{json.dumps(caught[0]['event'], sort_keys=True)}" if caught else "no disagreement"),
+        json.dumps(bad[0], sort_keys=True) if bad else "", "swift-host"))
+    check_rows = later_kind("laterCheck")
+    bad = handoff_proved_later.mismatches(check_rows)
+    caught = handoff_proved_later.mismatches(check_rows, missing_is_failure=True)
+    results.append(Result(
+        "diff-handoff-later-check-decisions", "DIFFERENTIAL", bool(check_rows) and not bad,
+        f"{len(check_rows)} verdicts: one later check turns its item to met only when confirmed, to failed only on an "
+        f"observed failure with its quote, and otherwise leaves it waiting, as the reference does"
+        if check_rows and not bad else (f"{len(bad)} of {len(check_rows)} disagree" if check_rows else "no recording"),
+        Control("grading a later proof like a done-now criterion (missing proof is a miss)", bool(caught),
+                f"{len(caught)} real decisions disagree with it" if caught else "no disagreement"),
+        json.dumps(bad[0], sort_keys=True) if bad else "", "swift-host"))
+    turn_rows = later_kind("turnEnd")
+    bad = handoff_proved_later.mismatches(turn_rows)
+    caught = handoff_proved_later.mismatches(turn_rows, later_in_criteria=True)
+    results.append(Result(
+        "diff-handoff-turn-end-grades-done-when-only", "DIFFERENTIAL", bool(turn_rows) and not bad,
+        f"{len(turn_rows)} composed briefs: the turn-end check's criteria are doneWhen alone, the later proofs are named "
+        f"to the checker as not part of it and listed for the tab"
+        if turn_rows and not bad else (f"{len(bad)} of {len(turn_rows)} disagree" if turn_rows else "no recording"),
+        Control("a brief that puts the later proofs on the finish line", bool(caught),
+                f"{len(caught)} real briefs disagree with it" if caught else "no disagreement"),
+        json.dumps(bad[0], sort_keys=True) if bad else "", "swift-host"))
+
     # Probes of two open questions in the ledger: each is expected to fail while its item is open.
     strict = relay_mismatches(rows, MCPRelayIdentity(strict_stamp=True))
     example = strict[0]["hello"] if strict else {}
@@ -594,4 +637,8 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
               "for a client that holds it"),
         suite("suite-familiar-approvals", ["FamiliarApprovalXCTests"],
               "Familiar's Approve with an edit, refused edits, Dismiss suppression and the Scout's open scope"),
+        suite("suite-handoff-proved-later", ["HandoffProvedLaterXCTests"],
+              "a handoff's later proofs on the real delegations and Upcoming: done now met plus waiting (not notMet) "
+              "with nothing sent back, one step per proof however often Home refreshes, a due step runs Cantrip's "
+              "own check of that one proof once and delivers no message, stored items decode leniently"),
     ]

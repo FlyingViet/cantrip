@@ -581,6 +581,12 @@ extension StateStore {
                 let redactedSummary = SecretRedaction.redact(record.summary)
                 var cleanRecord = record
                 cleanRecord.summary = redactedSummary
+                cleanRecord.provedLater = record.provedLater?.map {
+                    var item = $0
+                    item.text = SecretRedaction.redact($0.text)
+                    item.note = $0.note.map(SecretRedaction.redact)
+                    return item
+                }
                 let data = try Self.domainEncoder.encode(cleanRecord)
                 let enc = try database.encodePayload(data, mimeType: "application/json")
                 try database.run(

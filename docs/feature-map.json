@@ -1570,6 +1570,39 @@
       }
     },
     {
+      "id": "macos-handoff-proved-later",
+      "platform": "macos",
+      "title": "Home Handoffs Keep Later Proofs Out of the Done-When Check (Waiting, Scheduled Check & Split Stats)",
+      "ownerPaths": [
+        "Sources/Cantrip/CantripHomeProvedLater.swift",
+        "Sources/Cantrip/CantripHomeProvedLaterChecks.swift",
+        "Sources/Cantrip/CantripHomeDelegation.swift",
+        "Sources/Cantrip/CantripHomeProtocolRegistry.swift",
+        "Sources/Cantrip/HomeUpcoming.swift",
+        "Sources/Cantrip/HandoffReport.swift",
+        "Tests/SessionTabTests/CantripHomeProvedLaterTests.swift",
+        "Tests/DuplexVoiceTests/HandoffProvedLaterXCTests.swift"
+      ],
+      "navigation": "Hand work to a tab from Cantrip Home with a `provedLater` item (a proof that needs an install, a scheduled run, you or time) -> the tab finishes -> the card reads 'Done now ✓ · waiting on an install' with the proof and when Cantrip checks it -> Tasks -> Upcoming lists 'Checks a later proof of …' -> when due, Cantrip checks it itself and the same card reads met.",
+      "driver": "shell-test",
+      "spec": {
+        "command": [
+          "make",
+          "test-session-tabs"
+        ],
+        "env": {
+          "CANTRIP_TAB_TEST_ONLY": "donewhen-router"
+        }
+      },
+      "proof": {
+        "assertions": [
+          "The delegate block's optional `provedLater` list reaches the tab ahead of 'Done when:', and the check at the end of its turn grades only Done when: later proofs are never missing, never sent back",
+          "Each later proof gets exactly one Upcoming step whose run is Cantrip's own check of that one proof, with no message to any tab; an unproven proof keeps waiting, and only an observed failure marks it failed",
+          "Handoff logs, Home chat cards and Upcoming records written with later proofs still decode on the previous build's types, and older records decode unchanged"
+        ]
+      }
+    },
+    {
       "id": "macos-handoff-resume",
       "platform": "macos",
       "title": "Home Handoffs Follow a Failed Run's Resume (Record, Card, History & Done-When)",

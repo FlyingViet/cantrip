@@ -88,6 +88,7 @@ extension ChatSession {
                     context: proposal.context ?? [],
                     constraints: proposal.constraints ?? [],
                     doneWhen: proposal.doneWhen,
+                    provedLater: proposal.provedLater ?? [],
                     dependsOn: resolvedDep.text
                 )
                 if lintBlocking,
@@ -141,7 +142,7 @@ extension ChatSession {
                     throw CantripHomeError(422, "Name the tab: `tabID` from the list, or `newTab`.")
                 }
                 var delegation = try CantripHomeDelegations.shared.dispatch(
-                    .init(tabID: tabID, summary: label, prompt: prompt),
+                    .init(tabID: tabID, summary: label, prompt: prompt, provedLater: proposal.provedLater),
                     fromFamiliar: isFamiliar || (isSpecialistAgent && specialistAgent?.canAccessCodingProjects != true)
                 )
                 if batchTotal > 1 {

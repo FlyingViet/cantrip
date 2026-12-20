@@ -31,6 +31,15 @@ struct ScheduledStep: Codable, Equatable, Identifiable {
     /// The wait whose waiter scheduled it: its own follow-up, so Cantrip doesn't also wake the tab
     /// when that wait ends.
     var waitID: UUID?
+    /// Set on a step Cantrip runs itself instead of delivering: the check of one later proof of a
+    /// Home handoff (`CantripHomeProvedLater`). No tab gets a message. A build without this field
+    /// delivers `message` to Home, which says what to check by hand.
+    var handoffCheck: HandoffCheck?
+
+    struct HandoffCheck: Codable, Equatable {
+        var handoffID: UUID
+        var itemID: UUID
+    }
 }
 
 /// A background wait a tab started through Cantrip (`cantrip schedule wait`) or registered by
