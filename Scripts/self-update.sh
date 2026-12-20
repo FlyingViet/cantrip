@@ -36,6 +36,19 @@ if [ "$STASHED" = "1" ]; then
     git stash pop || echo "NOTE: stash pop conflicted — your changes are safe in 'git stash list'."
 fi
 
+# `make app` builds only sources the verification gate has passed (Verification/README.md).
+# Unchanged sources reuse their stamp; pulled changes are verified here first.
+if [ -n "${CANTRIP_VERIFY_OVERRIDE:-}" ]; then
+    echo "— skipping verification (CANTRIP_VERIFY_OVERRIDE is set; the reason is logged)…"
+else
+    echo "— verifying…"
+    python3 Scripts/verify-gate || {
+        echo "The verification gate did not pass, so the update was not built. The running Cantrip is unchanged."
+        echo "Fix what it reports and update again. Emergency only: CANTRIP_VERIFY_OVERRIDE=\"why\" Scripts/self-update.sh (logged)."
+        exit 1
+    }
+fi
+
 echo "— building…"
 make app
 

@@ -217,6 +217,17 @@ if [ "$CLI_ONLY" -eq 0 ]; then
 
     # 3. Build: creates the signing cert (one password dialog possible),
     #    renders the icon, compiles, signs, bundles.
+    # 3a. The verification gate: `make app` builds only sources it has passed (Verification/README.md).
+    #     It reuses the stamp when the sources are unchanged; otherwise it runs TLC (needs Java),
+    #     the Swift suites (need Xcode's XCTest) and `make check`. An emergency override is logged.
+    echo ""
+    if [ -n "${CANTRIP_VERIFY_OVERRIDE:-}" ]; then
+        bold "Skipping verification (CANTRIP_VERIFY_OVERRIDE is set; the reason is logged)…"
+    else
+        bold "Verifying…"
+        python3 Scripts/verify-gate || fail "the verification gate did not pass, so nothing was built or installed (see above). Emergency only: CANTRIP_VERIFY_OVERRIDE=\"why\" ./install.sh, which is logged."
+    fi
+
     echo ""
     bold "Building…"
     make app

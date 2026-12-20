@@ -303,7 +303,10 @@ icon:
 home-window:
 	@bash Scripts/build-home-window.sh
 
-app: build cert icon home-window
+# verify-stamp comes first: nothing is compiled for sources the verification gate has not passed.
+# The stamp is written into the bundle before signing (so the signature seals it) and the signed
+# binary is recorded against it afterwards; `cantrip restart` checks both before installing.
+app: verify-stamp build cert icon home-window
 	@set -eu; \
 	APP="$(APP_BUNDLE)"; STAGING="$(APP_STAGING)"; BACKUP="$(APP_BACKUP)"; PENDING="$(APP_PENDING)"; \
 	cleanup() { \
@@ -315,6 +318,7 @@ app: build cert icon home-window
 	if [ ! -e "$$APP" ] && [ -e "$$BACKUP" ]; then mv "$$BACKUP" "$$APP"; fi; \
 	rm -rf "$$STAGING" "$$BACKUP"; \
 	BUILD_DIR="$(BUILD_DIR)" APP_NAME="$(APP_NAME)" bash Scripts/assemble-app.sh "$$STAGING"; \
+	python3 Scripts/verify-gate --embed-stamp "$$STAGING" --action "make app"; \
 	BUILD_ID=$$(plutil -extract CantripBuildIdentity raw "$$STAGING/Contents/Info.plist"); \
 	BUILD_DATE=$$(plutil -extract CantripBuildDate raw "$$STAGING/Contents/Info.plist"); \
 	IDENT=$$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' \
@@ -322,6 +326,7 @@ app: build cert icon home-window
 	[ -n "$$IDENT" ] || IDENT="-"; \
 	codesign --force --deep --sign "$$IDENT" "$$STAGING"; \
 	codesign --verify --deep --strict "$$STAGING"; \
+	python3 Scripts/verify-gate --record-build "$$STAGING"; \
 	if [ "$$IDENT" = "-" ]; then \
 		echo "WARNING: ad-hoc signed — cert creation failed, permissions will reset each build (see Scripts/make-cert.sh)."; \
 	fi; \
