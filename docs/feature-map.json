@@ -1580,10 +1580,11 @@
         "Sources/Cantrip/CantripHomeProtocolRegistry.swift",
         "Sources/Cantrip/HomeUpcoming.swift",
         "Sources/Cantrip/HandoffReport.swift",
+        "Sources/Cantrip/HarnessTelemetryCLI.swift",
         "Tests/SessionTabTests/CantripHomeProvedLaterTests.swift",
         "Tests/DuplexVoiceTests/HandoffProvedLaterXCTests.swift"
       ],
-      "navigation": "Hand work to a tab from Cantrip Home with a `provedLater` item (a proof that needs an install, a scheduled run, you or time) -> the tab finishes -> the card reads 'Done now ✓ · waiting on an install' with the proof and when Cantrip checks it -> Tasks -> Upcoming lists 'Checks a later proof of …' -> when due, Cantrip checks it itself and the same card reads met.",
+      "navigation": "Hand work to a tab from Cantrip Home with a `provedLater` item (a proof that needs an install, a scheduled run, you or time) -> the tab finishes -> the card reads 'Done now ✓ · waiting on an install' with the proof and when Cantrip checks it -> Tasks -> Upcoming lists 'Checks a later proof of …' -> when due, Cantrip checks it itself and the same card reads met. `cantrip handoffs` and `cantrip telemetry turns` end with met, failed, waiting and unchecked counts.",
       "driver": "shell-test",
       "spec": {
         "command": [
@@ -1598,7 +1599,8 @@
         "assertions": [
           "The delegate block's optional `provedLater` list reaches the tab ahead of 'Done when:', and the check at the end of its turn grades only Done when: later proofs are never missing, never sent back",
           "Each later proof gets exactly one Upcoming step whose run is Cantrip's own check of that one proof, with no message to any tab; an unproven proof keeps waiting, and only an observed failure marks it failed",
-          "Handoff logs, Home chat cards and Upcoming records written with later proofs still decode on the previous build's types, and older records decode unchanged"
+          "Handoff logs, Home chat cards and Upcoming records written with later proofs still decode on the previous build's types, and older records decode unchanged",
+          "Handoff and telemetry stats count met, failed, waiting and unchecked separately, with first try over graded handoffs only"
         ]
       }
     },

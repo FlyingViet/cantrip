@@ -11,6 +11,7 @@ extension SessionTabTests {
         try await testProvedLaterNotProvenKeepsWaitingThenFollowsUp()
         try testProvedLaterStoredFormatsStayCompatible()
         try testProvedLaterInTheHandoffReport()
+        try testHandoffStatsCountWaitingApart()
         print("Cantrip Home provedLater passed")
     }
 
@@ -385,6 +386,57 @@ extension SessionTabTests {
                      && text.contains("completed, Done when notMet · “Missed”")
                      && text.contains("    later: Proof that waits on a scheduled run. (schedule, failed, checks ")
                      && !text.contains("Failed check: the nightly run exited 1."), text)
+    }
+
+    /// (4) The handoff and telemetry stats count met, failed, waiting and unchecked apart, and
+    /// first-try acceptance is out of the graded handoffs only.
+    @MainActor
+    static func testHandoffStatsCountWaitingApart() throws {
+        let fixture = try LaterReportFixture()
+        defer { fixture.close() }
+        typealias Later = CantripHomeProvedLater
+        let json = fixture.report(notes: false)
+        let stats = laterNeed(json["doneWhenStats"] as? [String: Any])
+        precondition(stats["met"] as? Int == 3 && stats["failed"] as? Int == 2 && stats["waiting"] as? Int == 4
+                     && stats["unchecked"] as? Int == 1, "\(stats)")
+        precondition(stats["waitingBy"] as? [String: Int] == ["install": 1, "schedule": 1, "user": 1, "time": 1], "\(stats)")
+        // First try: of the 7 handoffs whose done-now check gave a verdict (6 met, 1 missed), 5 passed
+        // without a send-back. The 2 old-style waits and the undecided one are neither.
+        precondition(stats["firstTry"] as? [String: Int] == ["passed": 5, "graded": 7], "\(stats)")
+        let text = HandoffReport.text(try fixture.wire(json))
+        let expected = "Done when, finished handoffs: 3 met · 2 failed · 4 waiting (install 1, schedule 1, user 1, time 1)"
+            + " · 1 unchecked · first try 5 of 7 graded."
+        precondition(text.contains(expected), text)
+        print("  cantrip handoffs (sample): \(expected)")
+
+        // Telemetry: the same split, from each handoff's final record.
+        let now = fixture.now
+        let telemetry = HarnessTelemetryStore(fileURL: fixture.scratch.appendingPathComponent("telemetry.jsonl"),
+                                              keyURL: fixture.scratch.appendingPathComponent("telemetry.key"))
+        for handoff in fixture.handoffs {
+            let checked = handoff.doneWhenState != nil
+            let firstPass = handoff.doneWhenHistory?.first.map { $0.state == "met" } ?? false
+            telemetry.recordHandoff(
+                tabID: fixture.tab.id, handoffID: handoff.id, turnsToDone: 1, wallClockMS: 1_000, doneWhenChecked: checked,
+                doneWhenFirstPass: checked ? firstPass : nil, doneWhenAttempts: checked ? 1 : 0, acceptance: .partiallyVerified,
+                deferred: handoff.doneWhenWaiting != nil,
+                standing: Later.standing(handoff.doneWhenState, waiting: handoff.doneWhenWaiting, later: handoff.provedLater),
+                waitingFor: Later.waitingKind(handoff.doneWhenState, waiting: handoff.doneWhenWaiting, later: handoff.provedLater),
+                timestamp: now)
+        }
+        // A row from before the split: checked, not first-pass, no standing.
+        telemetry.recordHandoff(tabID: fixture.tab.id, handoffID: UUID(), turnsToDone: 2, wallClockMS: 1_000, doneWhenChecked: true,
+                                doneWhenFirstPass: false, doneWhenAttempts: 2, timestamp: now)
+        let summary = telemetry.summary(now: now.addingTimeInterval(1))
+        precondition(summary.doneWhenStandingCounts == ["met": 3, "failed": 2, "waiting": 4, "unchecked": 1, "legacy": 1],
+                     "\(String(describing: summary.doneWhenStandingCounts))")
+        precondition(summary.doneWhenWaitingCounts == ["install": 1, "schedule": 1, "user": 1, "time": 1])
+        // Graded: the 7 with a done-now verdict, plus the older row; waiting and undecided ones are out.
+        precondition(summary.doneWhenCheckedCount == 8 && summary.doneWhenFirstPassCount == 5, "\(summary.doneWhenCheckedCount) \(summary.doneWhenFirstPassCount)")
+        let line = laterNeed(summary.doneWhenLine)
+        precondition(line == "Done-When handoffs: 3 met · 2 failed · 4 waiting (install 1, schedule 1, user 1, time 1) · 1 unchecked"
+                     + " · 1 recorded before the split · 1st-pass 5/8 graded", line)
+        print("  cantrip telemetry (sample): \(line)")
     }
 
     /// Eleven finished handoffs, one of each kind the report tells apart.

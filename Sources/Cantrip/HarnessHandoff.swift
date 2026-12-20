@@ -35,6 +35,11 @@ extension CantripHomeDelegations {
         let tabID = task.tabID, id = task.id, start = task.createdAt
         let met = task.doneWhenState == .met && task.status == .completed
         let deferred = task.doneWhenWaiting != nil
+        let standing = CantripHomeProvedLater.standing(task.doneWhenState, waiting: task.doneWhenWaiting, later: task.provedLater)
+        let waitingFor = CantripHomeProvedLater.waitingKind(task.doneWhenState, waiting: task.doneWhenWaiting,
+                                                           later: task.provedLater)
+        // A later proof still open keeps the handoff from counting as verified.
+        let open = task.provedLater?.contains { $0.state != .met } == true
         let routeKind = ScopedContext.enabled && AppSettings.shared.memoryEnabled && firstPass
             && task.originSessionID == ChatSession.cantripHomeID && target != nil && runs?.count == 1
             ? ContextDirectory.kind(task.prompt) : nil
@@ -46,7 +51,7 @@ extension CantripHomeDelegations {
             let rows = keys.isEmpty ? [] : HarnessTelemetryStore.latest(
                 store.loadRecords(since: start.addingTimeInterval(-1)), kind: .turn, key: \.runKey
             ).filter { $0.runKey.map(keys.contains) == true }
-            let outcome = Self.handoffAcceptance(required: required, turns: rows, met: met, deferred: deferred)
+            let outcome = Self.handoffAcceptance(required: required, turns: rows, met: met, deferred: deferred || open)
             if let routeKind, outcome == .verified, let run = runs?.first, ScopedContext.enabled {
                 do {
                     try ContextKnowledge(vault: vault, now: now).recordRoute(routeKind, witness:
@@ -56,7 +61,8 @@ extension CantripHomeDelegations {
             store.recordHandoff(tabID: tabID, handoffID: id, turnsToDone: runs?.count,
                                 wallClockMS: Int(now.timeIntervalSince(start) * 1000), doneWhenChecked: checked,
                                 doneWhenFirstPass: checked ? firstPass : nil, doneWhenAttempts: attempts,
-                                acceptance: outcome, deferred: deferred, timestamp: now)
+                                acceptance: outcome, deferred: deferred, standing: standing, waitingFor: waitingFor,
+                                timestamp: now)
         }
     }
 

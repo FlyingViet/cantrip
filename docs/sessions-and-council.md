@@ -571,6 +571,16 @@ such as Opsboard. It's read-only and answers in a few milliseconds.
   says what moved it there even for a Home handoff: `homeRequest` (Home asked),
   `autoFork` or `runInChildTab`.
 
+`doneWhenStats` (and the text list's last line) counts finished handoffs four
+ways: **met**, **failed** (evidence missing or a failed check on what the tab
+could prove in its turn, or a later proof observed to fail), **waiting** (on an
+install, a scheduled run, you or time, counted per kind) and **unchecked**
+(no Done when, or the check didn't run). "First try" is out of the graded ones
+only (met or failed), so a handoff that waits on an install doesn't lower it.
+`cantrip telemetry turns` ends with the same four counts for its window
+(`doneWhenStandingCounts` and `doneWhenWaitingCounts` in `--json`); rows
+recorded before the split are counted apart.
+
 Each handoff also has `childTabRequest`: what came of Home asking for a child
 tab (the child it started in, or why it stays queued). The text list shows it,
 and the ID of each queued handoff for

@@ -103,6 +103,12 @@ struct HandoffRecord: Codable, Equatable, Identifiable {
     }
 
     var isActive: Bool { status == .queued || status == .running }
+
+    /// The done-now check passed the first time it ran, with nothing sent back before it.
+    var metOnFirstTry: Bool {
+        guard doneWhen == .met else { return false }
+        return doneWhenHistory?.first.map { $0.state == CantripHomeDoneWhen.State.met.rawValue && !$0.recheck } ?? true
+    }
 }
 
 /// Home's handoffs for `cantrip handoffs`, kept 30 days in `state.sqlite` (`handoffs` table;
@@ -259,6 +265,7 @@ enum HandoffReport {
         }
 
         var handoffs: [[String: Any]] = []
+        var stats = CantripHomeProvedLater.Stats()
         for record in records.values.sorted(by: { $0.createdAt > $1.createdAt }) {
             let followed = delegations[record.id] != nil
             // Still queued or running when Home stopped following it (its message was trimmed at a
@@ -316,6 +323,10 @@ enum HandoffReport {
             ]
             entry["childTabRequest"] = delegations[record.id]?.childTabRequest ?? NSNull()
             handoffs.append(entry)
+            if !record.isActive {
+                stats.add(record.doneWhen, waiting: record.doneWhenWaiting, later: record.provedLater,
+                          firstTry: record.metOnFirstTry)
+            }
         }
 
         let tabs: [[String: Any]] = manager.sessions.filter(TabInsight.isReadable).map { tab in
@@ -363,7 +374,7 @@ enum HandoffReport {
         }
 
         return ["version": version, "generatedAt": ISODate.string(from: now), "build": CrashRecovery.buildIdentity,
-                "days": days, "handoffs": handoffs, "tabs": tabs, "childTabs": children]
+                "days": days, "handoffs": handoffs, "doneWhenStats": stats.json, "tabs": tabs, "childTabs": children]
     }
 
     /// The same report as short lines for the terminal.
@@ -412,6 +423,9 @@ enum HandoffReport {
             }
         }
         if handoffs.isEmpty { lines.append("- none") }
+        if let stats = report["doneWhenStats"] as? [String: Any] {
+            lines.append("Done when, finished handoffs: " + CantripHomeProvedLater.Stats.line(stats) + ".")
+        }
         let busy = tabs.filter { $0["state"] as? String != "idle" }.count
         let open = children.filter { $0["open"] as? Bool == true }.count
         lines.append("Open tabs: \(tabs.count) (\(busy) busy or waiting). Child tabs in that time: \(children.count) (\(open) open). "

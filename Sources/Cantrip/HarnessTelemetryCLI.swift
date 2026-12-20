@@ -79,6 +79,9 @@ extension CantripCLI {
                         if !p.calls.isEmpty { print("  \(p.calls.count) calls sampled, \(p.omittedCalls) omitted; --json for numeric call details") }
                     }
                 }
+                // How the handoffs those turns served stand against their Done when.
+                let summary = HarnessTelemetryStore.shared.summary(days: days, groupBy: .model)
+                if let line = summary.doneWhenLine { print(line) }
             }
             return 0
         }
@@ -296,6 +299,7 @@ extension CantripCLI {
             "  Gates: \(s.gateRuns) ran (\(s.gatePasses) pass / \(s.gateFails) fail) · \(s.gateCacheHits) cache hits (\(fmtPct(s.gateCacheHitRate))) · \(s.gateSkips) skipped · avg inner=\(fmtMSOpt(s.avgInnerGateMS)) ship=\(fmtMSOpt(s.avgShipGateMS))"
         ]
 
+        if let line = s.doneWhenLine { lines.append("  " + line) }
         if let n = s.backendReportedCount, n > 0, let completed = s.backendCompletionCount {
             lines.append("  Backend completed: \(completed)/\(n) measured turns")
         }
@@ -352,5 +356,23 @@ extension CantripCLI {
             }
         }
         return lines.joined(separator: "\n")
+    }
+}
+
+extension HarnessTelemetrySummary {
+    /// "Done-When handoffs: 4 met · 3 failed · 12 waiting (install 5, …) · 11 unchecked · 1st-pass 4/7 graded":
+    /// waiting and undecided checks apart from real failures. Nil without any checked handoff.
+    var doneWhenLine: String? {
+        guard let counts = doneWhenStandingCounts, !counts.isEmpty else { return nil }
+        let waiting = doneWhenWaitingCounts ?? [:]
+        let kinds = CantripHomeProvedLater.Kind.allCases.compactMap { kind in
+            waiting[kind.rawValue].map { "\(kind.rawValue) \($0)" }
+        }
+        var parts = ["\(counts["met"] ?? 0) met", "\(counts["failed"] ?? 0) failed",
+                     "\(counts["waiting"] ?? 0) waiting" + (kinds.isEmpty ? "" : " (\(kinds.joined(separator: ", ")))"),
+                     "\(counts["unchecked"] ?? 0) unchecked"]
+        if let legacy = counts["legacy"], legacy > 0 { parts.append("\(legacy) recorded before the split") }
+        parts.append("1st-pass \(doneWhenFirstPassCount)/\(doneWhenCheckedCount) graded")
+        return "Done-When handoffs: " + parts.joined(separator: " · ")
     }
 }

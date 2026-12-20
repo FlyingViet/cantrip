@@ -221,8 +221,10 @@ enum CantripCLI {
       cantrip handoffs [--days N] [--json] [--notes]
                                   Where handed-off work went (default: 7 days, up to 30): Home chat, background-run
                                   and incident handoffs with the tab, child tab and status of each, open tabs, and
-                                  recent child tabs. Read-only; titles and states only (no prompts or replies), and
-                                  private tabs are never shown. --notes adds the Done when checker's notes
+                                  recent child tabs, then how the Done when checks stand: met, failed, waiting
+                                  (install, schedule, user or time) and unchecked. Read-only; titles and states
+                                  only (no prompts or replies), and private tabs are never shown. --notes adds
+                                  the Done when checker's notes
       cantrip handoffs fork HANDOFF_ID [--wait SECONDS] [--json]
                                   Start a queued handoff in a new child tab of its busy tab now, with the Run in
                                   Child Tab button's checks (child tab limits, private tabs, the tab's queue); one

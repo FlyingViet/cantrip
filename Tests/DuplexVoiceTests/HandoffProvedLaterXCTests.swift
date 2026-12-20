@@ -347,6 +347,44 @@ final class HandoffProvedLaterXCTests: XCTestCase {
         }
     }
 
+    /// Telemetry counts a handoff that waits apart from one that failed, and first-pass acceptance
+    /// is out of the handoffs whose done-now check gave a verdict.
+    func testTelemetryCountsWaitingApartFromFailed() throws {
+        let telemetry = HarnessTelemetryStore(fileURL: directory.appendingPathComponent("telemetry.jsonl"),
+                                              keyURL: directory.appendingPathComponent("telemetry.key"))
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let tab = UUID()
+        func record(_ state: CantripHomeDoneWhen.State, waiting: CantripHomeDoneWhen.Waiting? = nil, later: [Later.Item]? = nil,
+                    firstPass: Bool = true) {
+            telemetry.recordHandoff(
+                tabID: tab, handoffID: UUID(), turnsToDone: 1, wallClockMS: 1_000, doneWhenChecked: true,
+                doneWhenFirstPass: state == .met && firstPass, doneWhenAttempts: firstPass ? 1 : 2, acceptance: .partiallyVerified,
+                deferred: waiting != nil, standing: Later.standing(state, waiting: waiting, later: later),
+                waitingFor: Later.waitingKind(state, waiting: waiting, later: later), timestamp: now)
+        }
+        record(.met)
+        record(.met, firstPass: false)
+        record(.notMet)
+        record(.met, later: [Later.Item(text: "The installed build shows it.", kind: .install)])
+        record(.met, later: [Later.Item(text: "A day of use logs no errors.", kind: .time)])
+        record(.notMet, waiting: .user)
+        record(.unchecked)
+        record(.met, later: [Later.Item(text: "The nightly run passes.", kind: .schedule, state: .failed)])
+        // A row from before the split: checked, not first-pass, no standing.
+        telemetry.recordHandoff(tabID: tab, handoffID: UUID(), turnsToDone: 2, wallClockMS: 1_000, doneWhenChecked: true,
+                                doneWhenFirstPass: false, doneWhenAttempts: 2, timestamp: now)
+
+        let summary = telemetry.summary(now: now.addingTimeInterval(1))
+        XCTAssertEqual(summary.doneWhenStandingCounts, ["met": 2, "failed": 2, "waiting": 3, "unchecked": 1, "legacy": 1])
+        XCTAssertEqual(summary.doneWhenWaitingCounts, ["install": 1, "time": 1, "user": 1])
+        // Graded: 5 met done-now checks (two of them now wait on a later proof, one saw its later
+        // proof fail), 1 miss and the older row. The wait on the user and the undecided one are out.
+        XCTAssertEqual(summary.doneWhenCheckedCount, 7)
+        XCTAssertEqual(summary.doneWhenFirstPassCount, 4)
+        XCTAssertEqual(summary.doneWhenLine, "Done-When handoffs: 2 met · 2 failed · 3 waiting (install 1, user 1, time 1) · 1 unchecked"
+                       + " · 1 recorded before the split · 1st-pass 4/7 graded")
+    }
+
     /// Items survive what a newer build may write, and an older build's handoff has none.
     func testStoredItemsDecodeLeniently() throws {
         let future = #"[{"id":"not-a-uuid","text":"A proof.","kind":"moonPhase","state":"deferred","checks":"two","extra":{"a":1}}]"#

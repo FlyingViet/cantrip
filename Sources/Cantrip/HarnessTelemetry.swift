@@ -71,6 +71,10 @@ struct HarnessTelemetryRecord: Codable, Equatable, Sendable {
     var doneWhenChecked: Bool?
     var doneWhenFirstPass: Bool?
     var doneWhenAttempts: Int?
+    /// How the finish line stands (`CantripHomeProvedLater.Standing`: met, failed, waiting,
+    /// unchecked) and, when waiting, for what (install, schedule, user, time). Fixed words only.
+    var doneWhenStanding: String?
+    var doneWhenWaitingFor: String?
 
     // Hook / Gate metrics (allowlisted built-in IDs or HMAC-anonymized custom IDs)
     var hookKey: String?
@@ -211,6 +215,10 @@ struct HarnessTelemetrySummary: Codable, Equatable, Sendable {
     var trends: [HarnessProfileTrend]?
     var acceptanceCounts: [String: Int]?
     var handoffAcceptanceCounts: [String: Int]?
+    /// Handoffs by how their finish line stands (`met`, `failed`, `waiting`, `unchecked`; `legacy` for
+    /// rows recorded before the split), and the waiting ones by what they wait for.
+    var doneWhenStandingCounts: [String: Int]?
+    var doneWhenWaitingCounts: [String: Int]?
     var backendCompletionCount: Int?
     var backendReportedCount: Int?
     var profiledTurnCount: Int?
@@ -469,9 +477,11 @@ final class HarnessTelemetryStore: @unchecked Sendable {
         doneWhenAttempts: Int,
         acceptance: HarnessAcceptance? = nil,
         deferred: Bool? = nil,
+        standing: CantripHomeProvedLater.Standing? = nil,
+        waitingFor: CantripHomeProvedLater.Kind? = nil,
         timestamp: Date = Date()
     ) {
-        let rec = HarnessTelemetryRecord(
+        var rec = HarnessTelemetryRecord(
             schemaVersion: acceptance == nil ? 1 : 2,
             kind: .handoff,
             timestamp: timestamp,
@@ -483,6 +493,8 @@ final class HarnessTelemetryStore: @unchecked Sendable {
             doneWhenFirstPass: doneWhenFirstPass,
             doneWhenAttempts: max(0, doneWhenAttempts), acceptance: acceptance, deferred: deferred
         )
+        rec.doneWhenStanding = standing?.rawValue
+        rec.doneWhenWaitingFor = waitingFor?.rawValue
         append(rec)
     }
 
@@ -716,9 +728,16 @@ final class HarnessTelemetryStore: @unchecked Sendable {
         let consultMS = consults.compactMap(\.wallClockMS)
         let avgConsultMS: Int? = consultMS.isEmpty ? nil : consultMS.reduce(0, +) / consultMS.count
 
-        let checkedHandoffs = handoffs.filter { $0.doneWhenChecked == true }
+        // First-try acceptance counts real verdicts on the done-now check only: a handoff waiting on
+        // an install, a scheduled run, the user or time, or one the checker couldn't decide, is
+        // neither a pass nor a failure.
+        let checkedHandoffs = handoffs.filter(Self.gradedDoneWhen)
         let firstPassCount = checkedHandoffs.filter { $0.doneWhenFirstPass == true }.count
         let firstPassRate: Double? = checkedHandoffs.isEmpty ? nil : Double(firstPassCount) / Double(checkedHandoffs.count)
+        let standings = handoffs.filter { $0.doneWhenChecked == true || $0.doneWhenStanding != nil }
+        let standingCounts = Dictionary(grouping: standings) { $0.doneWhenStanding ?? ($0.deferred == true ? "waiting" : "legacy") }
+            .mapValues(\.count)
+        let waitingCounts = Dictionary(grouping: standings.compactMap(\.doneWhenWaitingFor)) { $0 }.mapValues(\.count)
 
         let sandboxedTurns = turns.filter { $0.sandboxMode == WorkspaceSandboxMode.workspaceWrite.rawValue || $0.sandboxMode == WorkspaceSandboxMode.workspaceWriteOffline.rawValue }.count
         let sandboxViolations = turns.compactMap(\.sandboxViolationCount).reduce(0, +)
@@ -820,7 +839,7 @@ final class HarnessTelemetryStore: @unchecked Sendable {
             }
             let sumTok: Int? = tokValues.isEmpty ? nil : tokValues.reduce(0, +)
             let walls = tRows.compactMap(\.wallClockMS).sorted()
-            let checked = hRows.filter { $0.doneWhenChecked == true }
+            let checked = hRows.filter(Self.gradedDoneWhen)
             let fpRate: Double? = checked.isEmpty ? nil : Double(checked.filter { $0.doneWhenFirstPass == true }.count) / Double(checked.count)
             return HarnessTabBreakdown(
                 tabKey: key,
@@ -901,6 +920,8 @@ final class HarnessTelemetryStore: @unchecked Sendable {
             trends: HarnessProfileTrend.aggregate(turns + consults),
             acceptanceCounts: Dictionary(grouping: turns.compactMap(\.acceptance), by: \.rawValue).mapValues(\.count),
             handoffAcceptanceCounts: Dictionary(grouping: handoffs.compactMap(\.acceptance), by: \.rawValue).mapValues(\.count),
+            doneWhenStandingCounts: standingCounts,
+            doneWhenWaitingCounts: waitingCounts,
             backendCompletionCount: turns.filter { $0.backendCompleted == true }.count,
             backendReportedCount: turns.filter { $0.backendCompleted != nil }.count,
             profiledTurnCount: turns.filter { $0.profile != nil }.count,
@@ -915,6 +936,17 @@ final class HarnessTelemetryStore: @unchecked Sendable {
     }
 
     // Interrupted runs and deferred handoffs append a replacement snapshot, never an extra trial.
+    /// A handoff whose done-now check gave a real verdict: met or failed. Rows from before the
+    /// split count when they were checked and weren't waiting.
+    static func gradedDoneWhen(_ row: HarnessTelemetryRecord) -> Bool {
+        guard row.doneWhenChecked == true else { return false }
+        if let standing = row.doneWhenStanding {
+            // A handoff whose done-now check passed and now waits on a later proof was still graded.
+            return standing == "met" || standing == "failed" || (standing == "waiting" && row.deferred != true)
+        }
+        return row.deferred != true
+    }
+
     static func latest(_ rows: [HarnessTelemetryRecord], kind: HarnessTelemetryEventKind,
                        key: KeyPath<HarnessTelemetryRecord, String?>) -> [HarnessTelemetryRecord] {
         var seen = Set<String>()
