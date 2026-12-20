@@ -237,6 +237,17 @@ CONTRACTS = [
         ("Sources/Cantrip/State/HomeFTS5Retrieval.swift", "pruneBlobs: .inBackground", "pruneBlobs: .inline"),
     ),
     Contract(
+        "contract-log-keeps-one-descriptor",
+        "the log writer appends through a kept O_APPEND descriptor that is reopened when the path names another "
+        "file, and never truncates",
+        [("Sources/Cantrip/Log.swift",
+          ["final class KeptLogFile {",
+           "if descriptor < 0 || !found || onDisk.st_dev != device || onDisk.st_ino != inode { onDisk = try open(url) }",
+           "Darwin.open(url.path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0o644)",
+           "let kept = append == nil ? KeptLogFile() : nil"])],
+        ("Sources/Cantrip/Log.swift", "O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC", "O_WRONLY | O_TRUNC | O_CREAT | O_CLOEXEC"),
+    ),
+    Contract(
         "contract-streamed-delta-coalesced",
         "a streamed delta appends through the kept offset, reaches the snapshot hub once per main-queue turn and "
         "sets the status only when it changes",

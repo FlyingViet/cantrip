@@ -541,4 +541,6 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
               "a Home search holds up neither the write connection nor a tab list's activity time"),
         suite("suite-streamed-deltas", ["StreamedDeltaXCTests"],
               "a streamed delta recounts nothing, rebuilds no tab state and is published once per turn"),
+        suite("suite-log-kept-file", ["LogKeptFileXCTests"],
+              "the log's kept descriptor writes what open-per-line wrote and follows the file when it is replaced"),
     ]

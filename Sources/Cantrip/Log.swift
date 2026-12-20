@@ -46,6 +46,80 @@ enum FileAppend {
     }
 }
 
+/// Appends to one file through a descriptor that stays open between lines.
+///
+/// The descriptor is opened with `O_APPEND`, so the kernel puts every write at the end of the
+/// file, also when another Cantrip process writes the same log, and with `O_CREAT` without
+/// `O_TRUNC`, so opening can create the file but never empty it. Before each line one `stat`
+/// checks that the path still names the file the descriptor has: after a rotation, a rewrite
+/// (`Log.redact`) or someone deleting the log, the path is opened again. Only POSIX calls,
+/// which report a failure as `errno`: nothing here can raise an exception.
+///
+/// Not thread-safe: `LogWriter` uses it on the log queue.
+final class KeptLogFile {
+    private var descriptor: Int32 = -1
+    private var device: dev_t = 0
+    private var inode: ino_t = 0
+    /// Times the path was opened: once, plus once for every time the file was replaced.
+    private(set) var opens = 0
+
+    deinit { closeDescriptor() }
+
+    /// Appends `data` to the file at `url`, creating it when it doesn't exist. Returns the
+    /// file's size afterwards.
+    @discardableResult
+    func append(_ data: Data, to url: URL) throws -> UInt64 {
+        var onDisk = stat()
+        let found = stat(url.path, &onDisk) == 0
+        if descriptor < 0 || !found || onDisk.st_dev != device || onDisk.st_ino != inode {
+            onDisk = try open(url)
+        }
+        try write(data)
+        return UInt64(max(0, onDisk.st_size)) + UInt64(data.count)
+    }
+
+    private func open(_ url: URL) throws -> stat {
+        closeDescriptor()
+        let opened = Darwin.open(url.path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0o644)
+        guard opened >= 0 else { throw Self.failure(errno) }
+        var info = stat()
+        guard fstat(opened, &info) == 0 else {
+            let code = errno
+            Darwin.close(opened)
+            throw Self.failure(code)
+        }
+        descriptor = opened
+        device = info.st_dev
+        inode = info.st_ino
+        opens += 1
+        return info
+    }
+
+    private func write(_ data: Data) throws {
+        try data.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in
+            var offset = 0
+            while offset < buffer.count {
+                let written = Darwin.write(descriptor, buffer.baseAddress! + offset, buffer.count - offset)
+                if written < 0 {
+                    if errno == EINTR { continue }
+                    throw Self.failure(errno)
+                }
+                offset += written
+            }
+        }
+    }
+
+    private func closeDescriptor() {
+        if descriptor >= 0 { Darwin.close(descriptor) }
+        descriptor = -1
+    }
+
+    private static func failure(_ code: Int32) -> NSError {
+        NSError(domain: NSPOSIXErrorDomain, code: Int(code),
+                userInfo: [NSLocalizedDescriptionKey: String(cString: strerror(code))])
+    }
+}
+
 /// One log file: appends lines, rotates past `maximumBytes`, and keeps going when a write fails.
 /// A failed line is dropped and reported out of band, at most once per `reportInterval`; the
 /// first line written afterwards says how many were dropped. Not thread-safe: `Log` calls it on
@@ -56,6 +130,9 @@ final class LogWriter {
     let url: URL
     let maximumBytes: UInt64
     let archiveCount: Int
+    /// The open file lines go to, unless `append` was given: a line is a `stat` and a `write`,
+    /// not an open, a seek, a write and a close.
+    let file: KeptLogFile?
     private let append: (Data, URL) throws -> UInt64
     private let report: (String) -> Void
     private let now: () -> Date
@@ -67,13 +144,15 @@ final class LogWriter {
     private var lastProblem = ""
 
     init(url: URL, maximumBytes: UInt64 = Log.maximumBytes, archiveCount: Int = Log.archiveCount,
-         append: @escaping (Data, URL) throws -> UInt64 = { try FileAppend.append($0, to: $1) },
+         append: ((Data, URL) throws -> UInt64)? = nil,
          report: @escaping (String) -> Void = Log.reportOutOfBand,
          now: @escaping () -> Date = Date.init) {
         self.url = url
         self.maximumBytes = maximumBytes
         self.archiveCount = archiveCount
-        self.append = append
+        let kept = append == nil ? KeptLogFile() : nil
+        self.file = kept
+        self.append = append ?? { data, url in try kept!.append(data, to: url) }
         self.report = report
         self.now = now
     }
