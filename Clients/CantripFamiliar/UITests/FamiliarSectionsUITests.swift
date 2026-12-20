@@ -50,13 +50,30 @@ final class FamiliarSectionsUITests: XCTestCase {
 
     func testDashboardTileDetail() throws {
         let app = try launch(section: "dashboard")
-        let tile = element(app, "familiar.tile.bills")
-        XCTAssertTrue(tile.waitForExistence(timeout: 30))
+        XCTAssertTrue(element(app, "familiar.dashboard").waitForExistence(timeout: 30))
         sleep(3) // check:allow-timer: records arrive with the first refresh
+        let tile = element(app, "familiar.tile.bills")
+        tile.swipeUpUntilVisible(app) // the tracker grid is lazy and sits below This week
+        XCTAssertTrue(tile.waitForExistence(timeout: 10))
         shot("dashboard-tiles")
         tile.tap()
         sleep(2) // check:allow-timer: sheet animation
         shot("dashboard-bills-detail")
+    }
+
+    /// Read-only: shows the week strip and the Coming up list; never taps Pause or Cancel.
+    func testDashboardWeekAndComingUp() throws {
+        let app = try launch(section: "dashboard")
+        let week = element(app, "familiar.week")
+        XCTAssertTrue(week.waitForExistence(timeout: 30))
+        XCTAssertTrue(element(app, "familiar.week.now").waitForExistence(timeout: 10))
+        sleep(3) // check:allow-timer: Home's upcoming list arrives with the first refresh
+        week.swipeUpUntilVisible(app)
+        shot("dashboard-week")
+        let comingUp = element(app, "familiar.comingUp")
+        comingUp.swipeUpUntilVisible(app, attempts: 10)
+        XCTAssertTrue(comingUp.waitForExistence(timeout: 10), "Coming up never appeared")
+        shot("dashboard-coming-up")
     }
 
     func testApproveSuggestion() throws {
@@ -104,7 +121,7 @@ final class FamiliarSectionsUITests: XCTestCase {
 private extension XCUIElement {
     func swipeUpUntilVisible(_ app: XCUIApplication, attempts: Int = 6) {
         var left = attempts
-        while !isHittable && left > 0 {
+        while !(exists && isHittable) && left > 0 {
             app.swipeUp()
             left -= 1
         }

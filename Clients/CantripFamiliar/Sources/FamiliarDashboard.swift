@@ -292,13 +292,16 @@ private extension String {
 /// Dated items for the week ahead, read from the same tracker records the tiles use.
 struct FamiliarWeekItem: Identifiable, Equatable {
     let id: String
-    let kind: FamiliarDashboardTile.Kind
+    /// The tile it came from; nil for a one-off item from Upcoming (a reminder).
+    let kind: FamiliarDashboardTile.Kind?
     let date: Date
     let label: String
     let hasTime: Bool
 
-    static func build(_ tiles: [FamiliarDashboardTile], now: Date = Date(), days: Int = 7,
-                      calendar: Calendar = .current) -> [FamiliarWeekItem] {
+    /// Dated tracker records, plus `reminders` (Coming up), from the start of today through `days`
+    /// days after it, soonest first.
+    static func build(_ tiles: [FamiliarDashboardTile], reminders: [CantripHomeUpcomingItem] = [],
+                      now: Date = Date(), days: Int = 7, calendar: Calendar = .current) -> [FamiliarWeekItem] {
         let start = calendar.startOfDay(for: now)
         guard let end = calendar.date(byAdding: .day, value: days + 1, to: start) else { return [] }
         var items: [FamiliarWeekItem] = []
@@ -334,10 +337,16 @@ struct FamiliarWeekItem: Identifiable, Equatable {
                                    label: FamiliarRedaction.redact(label), hasTime: timed))
             }
         }
+        for reminder in reminders {
+            guard let when = reminder.nextRunAt, when >= start, when < end else { continue }
+            items.append(.init(id: "reminder.\(reminder.id)", kind: nil, date: when,
+                               label: FamiliarRedaction.redact(reminder.title), hasTime: true))
+        }
         return items.sorted { $0.date < $1.date }
     }
 
     var symbol: String {
+        guard let kind else { return "bell" }
         switch kind {
         case .bills: return "creditcard"
         case .trips: return "airplane"

@@ -22,7 +22,7 @@ struct FamiliarDashboardSection: View {
         let p = FamiliarPalette.of(colorScheme)
         VStack(alignment: .leading, spacing: 12) {
             if showsSentence {
-                FamiliarDaylightSentence(next: FamiliarWeekItem.build(store.dashboardTiles).first,
+                FamiliarDaylightSentence(next: store.nextWeekItem,
                                          waiting: store.suggestions.count, palette: p)
                     .padding(.bottom, 4)
             } else {
@@ -38,8 +38,12 @@ struct FamiliarDashboardSection: View {
             }
             // Today spans the width (its headline is the longest); the trackers share the grid.
             ForEach(store.dashboardTiles.filter { $0.kind == .today }) { tile in tileView(tile) }
+            FamiliarWeekAhead(store: store)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: max(1, columns)), spacing: 12) {
                 ForEach(store.dashboardTiles.filter { $0.kind != .today }) { tile in tileView(tile) }
+            }
+            if store.upcoming != nil || store.upcomingError != nil {
+                FamiliarComingUp(store: store)
             }
             liveViews(p)
         }

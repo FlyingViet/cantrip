@@ -53,6 +53,11 @@ final class FamiliarStore: ObservableObject {
     @Published private(set) var dashboardTasks: [CantripHomeTask]?
     @Published private(set) var dashboardError: String?
     @Published var openedTile: FamiliarDashboardTile.Kind?
+    /// Home's Upcoming list as the Mac sent it; nil until read, or on a Mac without it.
+    @Published private(set) var upcoming: [CantripHomeUpcomingItem]?
+    @Published private(set) var upcomingError: String?
+    /// The Upcoming item a cancel is being sent for.
+    @Published private(set) var upcomingChangingID: String?
 
     @Published var isRefreshing: Bool = false
     @Published var toastMessage: String?
@@ -72,6 +77,7 @@ final class FamiliarStore: ObservableObject {
 
     private var suggestionsRevision: String?
     private var tasksRevision: String?
+    private var upcomingRevision: String?
     private var pollTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
     private weak var remote: CantripRemoteModel?
@@ -138,6 +144,9 @@ final class FamiliarStore: ObservableObject {
         supportsEditedApproval = false
         dashboardTasks = nil
         dashboardError = nil
+        upcoming = nil
+        upcomingError = nil
+        upcomingRevision = nil
     }
 
     func refreshAll(silent: Bool = false) async {
@@ -149,7 +158,8 @@ final class FamiliarStore: ObservableObject {
         async let tasksFetch: Void = refreshDashboard(remote: remote, force: !silent)
         async let viewsFetch: Void = remote.refreshHomeViews(force: !silent)
         async let connectFetch: Void = remote.refreshFamiliarConnect()
-        _ = await (suggestionsFetch, tasksFetch, viewsFetch, connectFetch)
+        async let upcomingFetch: Void = refreshUpcoming(remote: remote, force: !silent)
+        _ = await (suggestionsFetch, tasksFetch, viewsFetch, connectFetch, upcomingFetch)
         await remote.refreshHomeViewThumbnails()
         resolveApprovals(session: remote.selectedSession)
     }
@@ -183,6 +193,62 @@ final class FamiliarStore: ObservableObject {
         } catch {
             if dashboardTasks == nil { dashboardError = "Couldn't read your Mac: \(error.localizedDescription)" }
         }
+    }
+
+    private func refreshUpcoming(remote: CantripRemoteModel, force: Bool) async {
+        guard upcomingChangingID == nil else { return }
+        do {
+            if let snapshot = try await remote.familiarUpcoming(ifChangedFrom: force ? nil : upcomingRevision) {
+                upcomingRevision = snapshot.revision.isEmpty ? nil : snapshot.revision
+                if upcoming != snapshot.items { upcoming = snapshot.items }
+            }
+            upcomingError = nil
+        } catch CantripRemoteError.http(404, _) {
+            // An older Mac without Upcoming: Coming up stays hidden.
+            upcoming = nil
+            upcomingError = nil
+        } catch is CancellationError {
+            return
+        } catch {
+            if force { upcomingError = CantripHomeUpcoming.errorMessage(error) }
+        }
+    }
+
+    /// One-off things set up for you (a reminder Familiar created, a Home task that runs once), from
+    /// Upcoming: a Home task whose schedule is `once`, not paused. The Mac's own repeating jobs,
+    /// trackers and coding-tab steps stay out.
+    var comingUp: [CantripHomeUpcomingItem] { Self.comingUp(upcoming: upcoming, tasks: dashboardTasks) }
+
+    nonisolated static func comingUp(upcoming: [CantripHomeUpcomingItem]?, tasks: [CantripHomeTask]?) -> [CantripHomeUpcomingItem] {
+        guard let upcoming, let tasks else { return [] }
+        let once = Set(tasks.filter { $0.schedule.kind == .once }.map { "task:\($0.id.uuidString)" })
+        return upcoming.filter { $0.kind == "task" && $0.group != .paused && once.contains($0.id) }
+    }
+
+    /// Cancels (or pauses, in the Mac's words) an item after the row asked. The Mac's answer
+    /// replaces the list; what it did, or why it failed, shows as a toast.
+    func changeUpcoming(_ item: CantripHomeUpcomingItem, _ action: CantripHomeUpcoming.Action) async {
+        guard let remote, upcomingChangingID == nil else { return }
+        upcomingChangingID = item.id
+        let message = action == .cancel ? await remote.cancelHomeUpcoming(id: item.id) : await remote.resumeHomeUpcoming(id: item.id)
+        upcomingChangingID = nil
+        if let message {
+            upcoming = remote.homeUpcoming
+            upcomingRevision = nil
+            showToast(message)
+            await refreshDashboard(remote: remote, force: true)
+        } else if let problem = remote.homeUpcomingError {
+            showToast(problem)
+        }
+    }
+
+    /// The week ahead: dated tracker records and Coming up, soonest first.
+    var weekItems: [FamiliarWeekItem] { FamiliarWeekItem.build(dashboardTiles, reminders: comingUp) }
+
+    /// The next thing in the week that hasn't passed (all-day items count for their whole day).
+    var nextWeekItem: FamiliarWeekItem? {
+        let now = Date()
+        return weekItems.first { !$0.hasTime || $0.date >= now }
     }
 
     var dashboardTiles: [FamiliarDashboardTile] {

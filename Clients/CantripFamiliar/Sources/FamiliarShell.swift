@@ -158,7 +158,7 @@ struct FamiliarHomeScreen: View {
         let p = FamiliarPalette.of(colorScheme)
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                FamiliarDaylightSentence(next: FamiliarWeekItem.build(store.dashboardTiles).first,
+                FamiliarDaylightSentence(next: store.nextWeekItem,
                                          waiting: store.suggestions.count, palette: p)
                     .padding(.top, 8)
                 HStack(alignment: .top, spacing: 12) {

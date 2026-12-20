@@ -26,4 +26,10 @@ extension CantripRemoteModel {
     func familiarDashboardTasks(ifChangedFrom revision: String?) async throws -> CantripHomeTasksSnapshot? {
         try await performHistoryRead { try await $0.homeTasks(ifChangedFrom: revision) }
     }
+
+    /// Home's Upcoming list (what the Mac will run later), read-only; changes go through
+    /// `cancelHomeUpcoming` / `resumeHomeUpcoming`.
+    func familiarUpcoming(ifChangedFrom revision: String?) async throws -> CantripHomeUpcomingSnapshot? {
+        try await performHistoryRead { try await $0.homeUpcoming(ifChangedFrom: revision) }
+    }
 }

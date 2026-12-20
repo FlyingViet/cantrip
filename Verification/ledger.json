@@ -55,6 +55,7 @@
   "suite-engine-recovery": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "EngineRecoveryXCTests: confirm, register again, start directly, give up, daemon, test-home refusal"},
   "suite-familiar-team-message-total": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "FamiliarTeamMessageTotalXCTests: the real FamiliarTeamStore keeps counting past the 120-message trim and the count survives a reload"},
   "contract-familiar-root-observers-off-body": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "FamiliarRootView.body keeps its change observers in FamiliarRootObservers, off the body's own arm64 frame"},
+  "contract-familiar-coming-up-one-off-home-tasks": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Familiar's Coming up keeps only one-off Home tasks and changes them through Home's own confirmed cancel and resume"},
   "diff-familiar-roundup-decisions": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real HomeSuggestions push budget and FamiliarRoundUps, driven through three days of ticks and seeded notes from bots of each autonomy, decide as the reference does: 3 notifications a day, none 22-8, held notes in the 8 AM round-up"},
   "diff-duo-sdk-build-settings": {"tier": "DIFFERENTIAL", "exercises": "model", "summary": "the real Cantrip Agent and Familiar project.yml build settings, resolved for 30 SDKs by a model of Xcode's sdk conditions, define AGENTGATEWAY_DUO_SDK for the iPhone 27.1 SDK and every later one, and for no older or other-platform SDK"},
   "suite-familiar-roundups": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "FamiliarRoundUpXCTests: at most 3 notifications a day, none from 10 PM to 8 AM, held notes in the 8 AM round-up, per-bot autonomy persists across a reload"},
@@ -272,6 +273,14 @@
    "obligations": ["contract-familiar-edit-needs-host-support"]
   },
   {
+   "id": "familiar-week-and-coming-up",
+   "title": "Familiar's Dashboard shows This week (a 7-day strip with a now line: bills, trips and one-off reminders by day) and Coming up (one-off Home tasks with Home's own Pause or Cancel); Mac jobs, steps and repeating tasks stay out (behaviour change: new Dashboard cards)",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "unresolved",
+   "install": {"host": "n/a", "clients": "pending install", "evidence": "2026-12-20: FamiliarWeekAheadTests pass in familiar-suite on the pool iPhone simulator: comingUp keeps only the one-off task among once, daily and paused tasks and macJob, step and reminder items; the week places reminders by day, drops one past 7 days and puts the now line after this morning's. Negative control seen: without the one-off filter, testComingUpKeepsOnlyOneOffHomeTasks fails (the daily task is listed). FamiliarSectionsUITests.testDashboardWeekAndComingUp drove both cards against the paired Mac on loopback without tapping Pause or Cancel. The client proof runs on a simulator, outside the stamp. In no installed Familiar build yet."},
+   "obligations": ["contract-familiar-coming-up-one-off-home-tasks"]
+  },
+  {
    "id": "handoff-proved-later",
    "title": "A Home handoff failed its Done when check over proofs that could only exist later (an install, a scheduled run, the user, time): later proofs are now declared apart, wait on the handoff with one scheduled check each, are never sent back, and stats count waiting apart from failed; cantrip handoffs --json printed null for every Done when note (behaviour change and fix)",
    "refs": {"handoffs": ["94A97BFF"], "commits": []},
@@ -410,6 +419,14 @@
    "summary": "Nothing the stamp requires runs the Familiar client: the approval outcome resolver, redaction, dashboard tiles and layouts run only in FamiliarTests and the iOS launch check on a simulator.",
    "evidence": "CantripFamiliarTests 33/33 on the pool iPhone simulator, and FamiliarSectionsUITests against the paired Mac on loopback; both run outside the stamp.",
    "closes_when": "A real-code obligation runs the Familiar tests in the gate, and an installed build shows an approved suggestion's outcome on a device."
+  },
+  {
+   "id": "familiar-week-and-coming-up-outside-stamp",
+   "entry": "familiar-week-and-coming-up",
+   "kind": "missing proof",
+   "summary": "Nothing the stamp requires runs Familiar's Coming up filter or week placement: they run only in FamiliarWeekAheadTests and FamiliarSectionsUITests on a simulator; the stamp holds just the source contract.",
+   "evidence": "familiar-suite and familiar-sections-ui pass on the pool iPhone simulator, the latter against the paired Mac on loopback; both run outside the stamp.",
+   "closes_when": "A real-code obligation runs the Familiar tests in the gate, and an installed build shows a one-off Home task in Coming up on a device."
   },
   {
    "id": "handoff-proved-later-live-check-pending-install",
