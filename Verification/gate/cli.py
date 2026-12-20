@@ -139,9 +139,9 @@ def run(args) -> int:
         except (OSError, ValueError):
             ledger = {}
 
-    if args.full:
+    if args.full or args.suite:
         for suite in suites.SUITES:
-            if suite.referenced:
+            if suite.referenced and (args.full or suite.name in args.suite):
                 payload = suites.ensure(suite, root, fp["manifest"], not args.no_cache, say)
                 say(f"{TAG} referenced {suite.name}: {'ok' if payload['passed'] else 'FAILED'} "
                     f"({'cached' if payload.get('cache_hit') else str(payload.get('elapsed_s', 0)) + 's'})")
@@ -361,6 +361,10 @@ def main(argv=None) -> int:
                     "(or reuse the stamp for unchanged sources) and print PASS or FAIL.")
     parser.add_argument("--no-cache", action="store_true", help="cold run: ignore the stamp and every cached suite result")
     parser.add_argument("--full", action="store_true", help="also run the referenced suites (simulators, make test)")
+    parser.add_argument("--suite", action="append", default=[], metavar="NAME",
+                        choices=[s.name for s in suites.SUITES if s.referenced],
+                        help="also run one referenced suite (repeatable): " + ", ".join(
+                            s.name for s in suites.SUITES if s.referenced))
     parser.add_argument("--ledger", action="store_true", help="print the ledger with every obligation's result")
     parser.add_argument("--json", action="store_true", help="machine-readable result")
     parser.add_argument("--quiet", action="store_true", help="print only the PASS or FAIL line")

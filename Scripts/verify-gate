@@ -5,6 +5,7 @@
     Scripts/verify-gate --ledger     also print the ledger: each bug, its obligations, what is open
     Scripts/verify-gate --no-cache   cold run
     Scripts/verify-gate --full       also run the simulator suites and `make test`
+    Scripts/verify-gate --suite ios-fuzz-and-transcript    also run one of them
     Scripts/verify-gate --check-stamp --action "make app"
     Scripts/verify-gate --check-app Cantrip.app
 """
