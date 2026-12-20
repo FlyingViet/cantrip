@@ -77,6 +77,8 @@ use [the update instructions](updating-and-troubleshooting.md#update-on-mac).
 
 `./install.sh` refuses to run under `root`/`sudo`, builds and signs `Cantrip.app` in the checkout, installs the `~/.local/bin/cantrip` symlink without clobbering unrelated binaries, and only edits your shell rc file if you explicitly pass `--update-rc`. Keep this folder: the app's update and rebuild commands use it.
 
+Before building, `./install.sh` runs the [verification gate](../Verification/README.md), which needs full Xcode (for `swift test`) and Java (for the TLA+ model checker). If either is missing the install stops and says what failed. `CANTRIP_VERIFY_OVERRIDE="why" ./install.sh` builds without the gate and logs the reason in `~/.cache/Cantrip/verify-gate/overrides.log`.
+
 **Expected result:** a Cantrip sparkle icon appears in the macOS menu bar.
 
 ## 4. Complete the 60-second First-Run Setup Wizard

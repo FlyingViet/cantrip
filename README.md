@@ -310,8 +310,12 @@ cd ~/Coding/Cantrip
 ./install.sh
 ```
 
-The installer builds and signs `Cantrip.app`, installs the `cantrip` CLI and
-opens the app (a signing-certificate password dialog may appear). Keep the
+The installer runs the [verification gate](Verification/README.md), then builds
+and signs `Cantrip.app`, installs the `cantrip` CLI and opens the app (a
+signing-certificate password dialog may appear). The gate needs Xcode (for
+`swift test`) and Java (for the TLA+ model checker); without them the install
+stops and says so, and `CANTRIP_VERIFY_OVERRIDE="why" ./install.sh` builds
+anyway and logs the reason. Keep the
 checkout; updates rebuild from it. Press **Option+Space**, choose a
 **Backend** in Settings › Models (the gear), then type a question and press **Return**.
 See [Mac setup](docs/getting-started-macos.md) or the
@@ -385,6 +389,7 @@ the phone apps, [approvals and secure input](docs/remote-control.md#remote-appro
 | Familiar ([`Clients/CantripFamiliar/`](Clients/CantripFamiliar/)) | XcodeGen iOS personal companion project sharing `Clients/CantripIOS` |
 | Cantrip Home Window (macOS) ([`Clients/CantripGatewayMac/`](Clients/CantripGatewayMac/)) | Built into `Cantrip.app` via `make home-window` / `make app`; run unit tests from its folder with `make test` |
 | Cantrip for Windows ([`Clients/CantripGatewayMac/windows/`](Clients/CantripGatewayMac/windows/)) | From `Clients/CantripGatewayMac/windows/`: `npm ci`, then `npm run typecheck`, `npm test`, `npm run build` |
+| Verification gate ([`Verification/`](Verification/README.md)) | `Scripts/verify-gate` checks the real code against the TLA+ protocol specs, runs every obligation in the bug ledger and stamps a pass to a source fingerprint; `make app`, `./install.sh` and `cantrip restart` need that stamp |
 | Feature-mapped QA ([`docs/feature-map.json`](docs/feature-map.json)) | `make verify` / `Scripts/cantrip-verify` runs targeted host, client, simulator, Windows, and iOS Release launch checks for changed files |
 
 See the [plugin reference](PLUGINS.md), [backend onboarding guide](BACKEND-ONBOARDING.md),

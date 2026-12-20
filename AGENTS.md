@@ -15,6 +15,7 @@
 
 - `make check` — fast linter & cross-platform parity check (Swift/Windows mascot moods, styles, outfits & wire contracts, Windows `npm run typecheck` when Windows/mascot files change, watchOS TN3135 `NWConnection` & async audio activation guards, Siri ITMS-90626 Apple-name check, `asyncAfter`/`Task.sleep` baseline guard, `docs/feature-map.json` validation, domain module-boundary & 2,200-line file-size guards, `swiftui-stack-safety` iOS 1 MB Release stack guard, `macos-fullsize-window-init` titlebar z-order guard, `voice-mic-startup-auth` preflight/startup mic-prompt guard, and privacy scan hook)
 - `make check-formal` — runs TLC (`tla2tools.jar`, cached in `~/.cache/Cantrip/tools/`) over `Specs/tla/DuplexVoiceLifecycle.tla` and `Specs/tla/ChildTabMergeRollout.tla` and exports TLC-verified Mermaid statecharts under `Specs/tla/charts/`.
+- `Scripts/verify-gate` (`make verify-gate`) — the cumulative, fail-closed verification gate ([`Verification/README.md`](Verification/README.md)). Runs every obligation in `Verification/ledger.json` (TLC over `Specs/tla/`, real-code trace conformance, differential tests, replay fixtures, source contracts, plus `make check` and the seeded host fuzz suite) and stamps a pass to a SHA-256 fingerprint of the sources. `--ledger` prints each bug with its obligations and `unresolved_failures`; `--full` adds the simulator fuzz suites and `make test`; `make test-verify-gate` runs the gate's own tests.
 - `Scripts/cantrip-verify` — shared Feature Map (`docs/feature-map.json`) verification driver across macOS host, iOS/Duo, Familiar, and Watch. Run `Scripts/cantrip-verify list`, `Scripts/cantrip-verify show <feature-id>`, or `Scripts/cantrip-verify run <feature-id>` (automatically leases/releases simulators through `Cantrip sim acquire`/`release` and writes JSON reports + verified PNG screenshots; never invent one-off `simctl` harnesses).
 - Deterministic state-machine fuzz tests with delta-debugging shrinking (override seed via `CANTRIP_FUZZ_SEED`): `swift test --filter ChildTabMergeFuzzXCTests`, `CantripWatchTests/WatchDuplexFuzzTests`, and `HermesTests/DuplexVoiceFuzzTests`.
 - `make build`
@@ -53,6 +54,14 @@ Requires Windows 10/11 and Node.js 20.19+.
   `npm test`, `npm run build`
 
 Release tags: `vX.Y` / `vX.Y.Z` macOS host (embeds `CantripHomeWindow.bundle`), `windows-vX.Y.Z` Cantrip for Windows, `gateway-windows-vX.Y.Z` Cantrip Gateway for Windows installer (standalone `gateway-mac-v*` macOS DMGs are retired). iOS ships through `ios-testflight.yml`.
+
+## Mandatory verification gate
+
+- **Every bug fix and every behaviour change adds or extends an obligation** in `Verification/ledger.json`, at the strongest tier that fits (MODEL CHECKED, TRACE CONFORMANCE, DIFFERENTIAL, REPLAY FIXTURE, SOURCE CONTRACT), **with a negative control** you have seen fail against the bug or a deliberately broken implementation. A SOURCE CONTRACT alone is never enough for a fixed bug. How: `Verification/README.md`.
+- A fix that is not proven by real code, not installed, or not made yet goes under `unresolved_failures` with its evidence. Say "pending install" when the host or a client build does not have it yet. Never claim whole-app correctness from a pass.
+- Never delete or weaken an obligation, a negative control, a guard or a test to get a pass. Replace it with a stronger one and record the old id under `retired` with the reason.
+- `make app`, `./install.sh`, `Scripts/self-update.sh` and `cantrip restart` fail closed without a passing stamp for the exact sources (and, for a restart, for the staged binary). Run `Scripts/verify-gate` before building to install. The only bypass is the logged override (`CANTRIP_VERIFY_OVERRIDE="why"`, `cantrip restart --unverified "why"`); use it only when the user asks for it, and report that you did.
+- Fixtures and traces are sanitized: no real names, emails, phone numbers, tokens, paths or message content.
 
 ## Conventions
 
