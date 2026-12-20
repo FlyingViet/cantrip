@@ -115,6 +115,7 @@ extension CantripRemoteModel {
                 publicIDs.insert(unlistedSessionID)
             }
             detailCache = detailCache.filter { publicIDs.contains($0.key) }
+            dropSavedTabs(keeping: publicIDs)
             cacheOrder.removeAll { !publicIDs.contains($0) }
             expandedHistory.formIntersection(publicIDs)
             if olderHistoryFailures.keys.contains(where: { !publicIDs.contains($0) }) {
@@ -143,6 +144,7 @@ extension CantripRemoteModel {
             if selectedSessionID != chosenID { selectedSessionID = chosenID }
             if !isHomeSelected && !isFamiliarSelected { regularSelectedSessionID = chosenID }
             if selectedSession?.id != chosenID {
+                if let chosenID { takeSavedTab(chosenID) }
                 selectedSession = chosenID.flatMap { detailCache[$0] }
                 transcriptRevision += 1
             }
@@ -762,6 +764,7 @@ extension CantripRemoteModel {
     func resetHistory() {
         cancelDetailRefresh()
         detailCache.removeAll()
+        pendingSavedTabs.removeAll()
         stepDetailsCache.removeAll()
         reasoningCache.removeAll()
         cacheOrder.removeAll()

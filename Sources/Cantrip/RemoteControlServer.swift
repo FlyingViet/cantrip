@@ -239,6 +239,7 @@ final class RemoteControlServer {
 
         do {
             try startHTTPListener(port: port)
+            RemoteStaticPage.prepare()
             activePort = port
             activeLANPort = lanPort
             self.token = token
@@ -1203,6 +1204,7 @@ final class RemoteControlServer {
         contentType: String,
         body: Data,
         contentSecurityPolicy: String = "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' https: data:; frame-ancestors 'none'",
+        prepared: RemoteStaticPage? = nil,
         on connection: RemoteRequestConnection
     ) {
         let reason: String
@@ -1226,14 +1228,16 @@ final class RemoteControlServer {
         let compress = connection.trace.acceptsGzip && body.count >= HTTPCompression.minimumBytes
             && body.count <= HTTPCompression.maximumBytes
             && HTTPCompression.isCompressible(contentType: contentType)
-        let tagged = HTTPEntityTag.applies(status: status, isGet: connection.trace.isGet, contentType: contentType)
+        let tagged = prepared != nil
+            ? status == 200 && connection.trace.isGet
+            : HTTPEntityTag.applies(status: status, isGet: connection.trace.isGet, contentType: contentType)
         let eligibleKeepAliveStatus = status != 400 && status != 401 && status != 408 && status != 413 && status != 431 && status < 500
         let useKeepAlive = keepAliveEnabled && connection.allowsKeepAlive && eligibleKeepAliveStatus
         let connectionHeaders = useKeepAlive
             ? "Connection: keep-alive\r\nKeep-Alive: timeout=\(connection.keepAliveIdleTimeoutSeconds), max=\(connection.keepAliveRemainingRequests)\r\n\r\n"
             : "Connection: close\r\n\r\n"
         let respond = {
-            let entityTag = tagged ? HTTPEntityTag.tag(for: body) : nil
+            let entityTag = tagged ? prepared?.entityTag ?? HTTPEntityTag.tag(for: body) : nil
             if let entityTag, HTTPEntityTag.matches(connection.trace.ifNoneMatch, entityTag) {
                 // The client's copy is current: no body, only the tag it already holds.
                 let header = "HTTP/1.1 304 Not Modified\r\n"
@@ -1251,7 +1255,9 @@ final class RemoteControlServer {
             var encoding = ""
             if compress {
                 connection.trace.enter(.compress)
-                if let gzipped = HTTPCompression.gzip(body), gzipped.count < body.count {
+                // A prepared page was compressed once, when it was made.
+                let gzipped = prepared.map(\.gzipped) ?? HTTPCompression.gzip(body)
+                if let gzipped, gzipped.count < body.count {
                     payload = gzipped
                     encoding = "Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n"
                 }

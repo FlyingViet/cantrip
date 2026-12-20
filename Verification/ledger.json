@@ -68,6 +68,8 @@
   "contract-engine-start-off-main": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "ClientApp's timer starts the engine only through EngineStart.begin, a repair waits for a running start, and the saved error is cleared when an engine holds the host lock"},
   "suite-upcoming-machine-reads": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "UpcomingMachineReadsXCTests: the real /api/v1/home/upcoming route on a running server lists and stops from reads made off the main thread (none on it); polls share a read on its way; ps is read again after 10 s and launchd after 30 s; a stop gets its own fresh read; a failed read keeps the last one; the real readers give up on a command that never answers at their timeout, and still return a real command's output and exit status"},
   "contract-upcoming-reads-off-main": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the Upcoming route, the CLI's schedule command and the 15 s timer go through HomeUpcoming.prepared, and ps and launchctl run through ProcessRunner with a timeout"},
+  "suite-static-page-prepared": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "RemoteStaticPageXCTests: GET / and GET /familiar on a running server return the same bytes as before with an entity tag, answer 304 with no body to a client that names the tag, send the whole page for another tag or without gzip, and make each page once however often it is asked for"},
+  "contract-small-redraw-and-launch-costs": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the indeterminate progress sweep runs on a 30 fps schedule that is paused off screen; the thumbnail cache has a byte limit and both inserts pass a cost; the Home window's root pass sets the window background only when title, appearance or canvas colour changed; GET / and /familiar send a page prepared at server start; opening the saved copy decodes only the tab list, Home and Familiar, and a tab that is opened first is decoded at once"},
   "contract-tab-list-poll-revalidates": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the tab list read sends If-None-Match on the local-network route, a 304 for the tag in hand returns unchanged without decoding, the poll compares the list only after a write to it, and a status entry that moves only historyRevision or latestSeq is stored without objectWillChange"},
   "contract-streamed-delta-coalesced": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "text and thinking deltas append through the kept offset and mark the session for the turn's one publish; statusText notifies only when it changes; a private tab still leaves the hub at once"},
   "contract-transcript-rows-hold-model": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "views inside transcript rows hold CantripRemoteModel with let; thread reply counts come from the row builder and the image gallery reads usageIdentity alone"},
@@ -227,6 +229,14 @@
    "obligations": ["suite-upcoming-machine-reads", "contract-upcoming-reads-off-main"]
   },
   {
+   "id": "small-redraw-and-launch-costs",
+   "title": "Five small costs: a 60 fps progress sweep that never paused, an unbounded thumbnail cache, the Home window background set on every root pass, the browser page compressed again per request, and every saved tab decoded on the main thread at cold launch",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "unresolved",
+   "install": {"host": "pending install", "clients": "pending install", "evidence": "2026-12-20: read in the code, on a perf branch, in no installed build. (1) Progress sweep: 60 fps with no pause, now 30 fps and paused between onDisappear and onAppear (CantripCardTests reads the schedule's frames: 1/30 s apart, none when off screen). A row in a stack that is not lazy never disappears, so there the sweep still runs while mounted. (2) Thumbnails: count limit 200 and no byte limit, now also 96 MB by decoded size (CantripArtifactThumbnailTests, iOS suite). (3) Home window: updateNSView set the window background on every root pass; with the same title, appearance and colour on the same window it now sets nothing and still corrects what something else changed (MacHomeWindowChromeTests: 40 unchanged passes set the background 40 times before, 0 after). (4) Browser page: the audit said it was built and sent uncompressed on the main thread each time. Wrong in two parts: the HTML string was already built once and was already gzipped off the main thread for clients that accept gzip, and the copy into bytes on the main thread measures 0.01 ms. True: 797 KB was compressed again for every request (16 ms each, measured) and had no entity tag. Now the bytes, gzip (207 KB) and tag are made once at server start, and If-None-Match gets 304 (RemoteStaticPageXCTests on a running server). Responses stay Cache-Control: no-store, so a browser does not keep the page and will not send If-None-Match; changing that is a caching decision left to the user. (5) Cold launch: opening the saved copy decoded up to 16 tabs with their transcripts on the main thread; now only the tab list, Home and Familiar, with the tabs decoded off the main thread and a tab opened first decoded at once (CantripSavedCopyTests: 16 tabs of 400 messages, 744 KB, cost 29.7 ms on the main thread before and are not decoded there now). The saved files are still read synchronously. Negative controls seen: sweep back at .animation, background always set, tabs decoded up front, page sent the old way; the tests named above fail."},
+   "obligations": ["suite-static-page-prepared", "contract-small-redraw-and-launch-costs"]
+  },
+  {
    "id": "tab-list-polled-in-full",
    "title": "Every poll on the local network fetched and decoded the whole tab list, and sequence-only status events republished it",
    "refs": {"handoffs": [], "commits": []},
@@ -341,6 +351,14 @@
    "summary": "Nothing the stamp requires runs the Familiar client: grass settling, toy play and drag-to-invite are pinned by a source contract only.",
    "evidence": "IslandBeachTests (trail fades after 2.5 s, push cap, cleared paths and lots, slots, rally hits, ball rest persists) and FamiliarIslandUITests.testDraggingAToyOntoABotInvitesThemToPlay run on simulators against the island fixture, outside the stamp.",
    "closes_when": "A real-code obligation runs the Familiar island tests in the gate, and a build with grass and toys is confirmed on a device."
+  },
+  {
+   "id": "small-costs-unproven-in-stamp",
+   "entry": "small-redraw-and-launch-costs",
+   "kind": "missing proof",
+   "summary": "Four of the five parts are client code: the stamp only pins their source text, and their tests (CantripCardTests, CantripArtifactThumbnailTests, MacHomeWindowChromeTests, CantripSavedCopyTests) run in the Mac and iOS suites outside the stamp. None was timed on a device.",
+   "evidence": "2026-12-20: the shared Mac suite and the iOS unit classes pass with the change; the host part runs in the gate (suite-static-page-prepared).",
+   "closes_when": "The gate runs the client suites, or a build with the change is installed and a cold launch with saved tabs and a streaming card are profiled on a device."
   },
   {
    "id": "tab-list-poll-unproven-on-a-host",

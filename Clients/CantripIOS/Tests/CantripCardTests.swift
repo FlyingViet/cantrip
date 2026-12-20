@@ -173,6 +173,24 @@ final class CantripCardTests: XCTestCase {
         if disclosures.isOpen(key) { disclosures.toggle(key) }
     }
 
+    /// The sweep asks for 30 frames a second, and none while its card is off screen.
+    func testSweepRunsAtThirtyFramesAndStopsOffScreen() {
+        XCTAssertEqual(CantripCardProgressBar.sweepFramesPerSecond, 30)
+        let start = Date(timeIntervalSinceReferenceDate: 1_000)
+        var frames = CantripCardProgressBar.sweepSchedule(onScreen: true).entries(from: start, mode: .normal).makeIterator()
+        let first = frames.next(), second = frames.next(), third = frames.next()
+        XCTAssertNotNil(first)
+        if let first, let second, let third {
+            XCTAssertEqual(second.timeIntervalSince(first), 1.0 / 30, accuracy: 0.002)
+            XCTAssertEqual(third.timeIntervalSince(second), 1.0 / 30, accuracy: 0.002)
+        } else {
+            XCTFail("the sweep on screen asked for no frames")
+        }
+        var paused = CantripCardProgressBar.sweepSchedule(onScreen: false).entries(from: start, mode: .normal).makeIterator()
+        _ = paused.next()
+        XCTAssertNil(paused.next(), "the sweep off screen kept asking for frames")
+    }
+
     /// Without a fraction the bar's segment sweeps one way, in from past the left end and out past
     /// the right, from the clock: the same moment always draws the same place.
     func testIndeterminateBarSweepsOneWay() {

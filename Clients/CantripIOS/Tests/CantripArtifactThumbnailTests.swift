@@ -148,6 +148,44 @@ final class CantripArtifactThumbnailTests: XCTestCase {
         XCTAssertNil(relaunched.cached(replaced))
     }
 
+    /// The memory cache is bounded by what the decoded bitmaps hold, not only by their number:
+    /// a store allowed two thumbnails' worth never keeps twelve.
+    func testMemoryIsBoundedByDecodedSize() async throws {
+        let data = try jpeg([.systemTeal, .systemIndigo])
+        let decoded = try ChatImageDecoder.decode(data, maximumDimension: CantripArtifactThumbnailStore.maximumDimension,
+                                                  maximumBytes: CantripArtifactThumbnailStore.maximumBytes)
+        let cost = CantripArtifactThumbnailStore.memoryCost(of: decoded)
+        let pixels = try XCTUnwrap(decoded.cgImage)
+        XCTAssertEqual(cost, pixels.bytesPerRow * pixels.height)
+        XCTAssertGreaterThanOrEqual(cost, pixels.width * pixels.height * 4)
+        XCTAssertGreaterThanOrEqual(CantripArtifactThumbnailStore.maximumMemoryBytes,
+                                    40 * CantripArtifactThumbnailStore.maximumDimension * CantripArtifactThumbnailStore.maximumDimension * 4,
+                                    "a full grid of the largest thumbnails still fits")
+
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("thumbnail-cost-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let store = CantripArtifactThumbnailStore(directory: directory, memoryBytes: cost * 2)
+        let photos = (1...12).map { artifact($0, title: "Photo \($0)", path: "photo-\($0).png", kind: "image", mime: "image/png") }
+        for photo in photos {
+            let thumbnail = await store.thumbnail(for: photo) {
+                CantripHomeArtifactThumbnailPayload(data: data, width: 600, height: 400, durationSeconds: nil)
+            }
+            XCTAssertNotNil(thumbnail)
+        }
+        let kept = photos.filter { store.cached($0) != nil }.count
+        XCTAssertLessThanOrEqual(kept, 2, "\(kept) thumbnails stayed in a cache sized for two")
+        XCTAssertNotNil(store.cached(photos[11]), "the newest one is kept")
+
+        // With room for all of them, all stay.
+        let roomy = CantripArtifactThumbnailStore(directory: directory)
+        for photo in photos {
+            _ = await roomy.thumbnail(for: photo) {
+                CantripHomeArtifactThumbnailPayload(data: data, width: 600, height: 400, durationSeconds: nil)
+            }
+        }
+        XCTAssertEqual(photos.filter { roomy.cached($0) != nil }.count, 12)
+    }
+
     func testFailuresShowThePlaceholderUntilRefresh() async throws {
         let store = temporaryStore()
         let missing = artifact(2, title: "Old export", path: "old.png", kind: "image", mime: "image/png")

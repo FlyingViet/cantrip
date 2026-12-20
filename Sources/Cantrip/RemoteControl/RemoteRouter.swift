@@ -41,21 +41,11 @@ extension RemoteControlServer {
             return
         }
         if request.method == "GET", request.path == "/" {
-            send(
-                status: 200,
-                contentType: "text/html; charset=utf-8",
-                body: Data(Self.webApp.utf8),
-                on: connection
-            )
+            send(page: .webApp, on: connection)
             return
         }
         if request.method == "GET", request.path == "/familiar" {
-            send(
-                status: 200,
-                contentType: "text/html; charset=utf-8",
-                body: Data(Self.familiarWebApp.utf8),
-                on: connection
-            )
+            send(page: .familiar, on: connection)
             return
         }
         // Per-trigger HMAC-SHA256 webhook receiver (strictly 64 KiB cap, ±300s replay window, nonce cache).

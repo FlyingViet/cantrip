@@ -1272,10 +1272,21 @@ struct CantripCardProgressBar: View {
     let fraction: Double?
     let color: Color
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// False between `onDisappear` and the next `onAppear`: a card scrolled away stops asking for
+    /// frames. It starts true, so a host that never reports appearing still sweeps. Not the scene
+    /// phase: the Mac Home window is an embedded bundle whose scene always reads as background.
+    @State private var isOnScreen = true
 
     /// One pass, and the segment's share of the track (as the Mac, web and Windows draw it).
     static let sweepSeconds: TimeInterval = 1.6
     static let sweepWidth = 0.35
+    /// A 3 pt bar crossing its track in 1.6 s moves under a point a frame at 30 a second.
+    static let sweepFramesPerSecond: Double = 30
+
+    /// The sweep's clock: one frame per `sweepFramesPerSecond`, none while the bar is off screen.
+    static func sweepSchedule(onScreen: Bool) -> AnimationTimelineSchedule {
+        .animation(minimumInterval: 1.0 / sweepFramesPerSecond, paused: !onScreen)
+    }
 
     /// The segment's leading edge at `date`, as a share of the track: from −`sweepWidth`
     /// (hidden past the left end) to 1 (gone past the right), easing in and out.
@@ -1294,7 +1305,7 @@ struct CantripCardProgressBar: View {
                 } else if reduceMotion {
                     Capsule().fill(color.opacity(0.35))
                 } else {
-                    TimelineView(.animation(minimumInterval: 1.0 / 60)) { context in
+                    TimelineView(Self.sweepSchedule(onScreen: isOnScreen)) { context in
                         Capsule().fill(color)
                             .frame(width: proxy.size.width * Self.sweepWidth)
                             .offset(x: proxy.size.width * Self.sweepOffset(at: context.date))
@@ -1303,6 +1314,8 @@ struct CantripCardProgressBar: View {
             }
             .clipShape(Capsule())
         }
+        .onAppear { isOnScreen = true }
+        .onDisappear { isOnScreen = false }
         .accessibilityHidden(true)
     }
 }

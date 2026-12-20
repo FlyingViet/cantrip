@@ -47,6 +47,22 @@ final class CantripArtifactThumbnailStore {
     static let maximumBytes = 1 << 20
     static let maximumDimension = 600
     static let maximumDiskEntries = 300
+    /// Decoded thumbnails kept in memory. One is up to 600 × 600 × 4 bytes (1.4 MB), so the count
+    /// limit alone allowed 288 MB; this holds a full grid of them (66 at the largest size).
+    static let maximumMemoryBytes = 96 << 20
+
+    /// What a decoded thumbnail holds in memory: its bitmap, four bytes a pixel.
+    static func memoryCost(of image: UIImage) -> Int {
+        #if canImport(UIKit)
+        if let bitmap = image.cgImage { return max(1, bitmap.bytesPerRow * bitmap.height) }
+        return max(1, Int(image.size.width * image.scale * image.size.height * image.scale) * 4)
+        #else
+        if let bitmap = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            return max(1, bitmap.bytesPerRow * bitmap.height)
+        }
+        return max(1, Int(image.size.width * image.size.height) * 4)
+        #endif
+    }
 
     private final class Entry {
         let value: CantripArtifactThumbnail
@@ -70,11 +86,17 @@ final class CantripArtifactThumbnailStore {
     init(
         directory: URL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("CantripArtifactThumbnails", isDirectory: true),
-        concurrentFetches: Int = 3
+        concurrentFetches: Int = 3,
+        memoryBytes: Int = CantripArtifactThumbnailStore.maximumMemoryBytes
     ) {
         self.directory = directory
         limiter = CantripAsyncLimiter(limit: concurrentFetches)
         memory.countLimit = 200
+        memory.totalCostLimit = memoryBytes
+    }
+
+    private func remember(_ thumbnail: CantripArtifactThumbnail, for key: String) {
+        memory.setObject(Entry(thumbnail), forKey: key as NSString, cost: Self.memoryCost(of: thumbnail.image))
     }
 
     /// Changes whenever the artifact's file is replaced (size or modification date).
@@ -120,7 +142,7 @@ final class CantripArtifactThumbnailStore {
             defer { if self?.generation == generation { self?.inFlight[key] = nil } }
             if let disk = await Task.detached(priority: .utility, operation: { Self.readDisk(file) }).value {
                 guard let self, self.generation == generation else { return nil }
-                self.memory.setObject(Entry(disk), forKey: key as NSString)
+                self.remember(disk, for: key)
                 return disk
             }
             await limiter.acquire()
@@ -149,7 +171,7 @@ final class CantripArtifactThumbnailStore {
                 return nil
             }
             let value = CantripArtifactThumbnail(image: image, durationSeconds: payload.durationSeconds)
-            self.memory.setObject(Entry(value), forKey: key as NSString)
+            self.remember(value, for: key)
             let entry = DiskEntry(durationSeconds: payload.durationSeconds, jpeg: payload.data)
             Task { @MainActor [weak self] in
                 await Task.detached(priority: .utility) { Self.writeDisk(entry, to: file, directory: directory) }.value

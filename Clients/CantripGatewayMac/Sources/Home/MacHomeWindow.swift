@@ -896,23 +896,56 @@ struct MacHomeWindowChrome: NSViewRepresentable {
 
     func makeNSView(context: Context) -> ChromeObserverView {
         let view = ChromeObserverView()
-        view.apply = { window in
+        view.apply = { [weak view] window in
             Self.configure(window: window, title: windowTitle, isDark: isDark, canvasColor: canvasColor)
+            view?.applied = Applied(window: window, title: windowTitle, isDark: isDark, canvasColor: canvasColor)
         }
         return view
     }
 
     func updateNSView(_ view: ChromeObserverView, context: Context) {
-        view.apply = { window in
+        view.apply = { [weak view] window in
             Self.configure(window: window, title: windowTitle, isDark: isDark, canvasColor: canvasColor)
+            view?.applied = Applied(window: window, title: windowTitle, isDark: isDark, canvasColor: canvasColor)
         }
         if let window = view.window {
-            Self.configure(window: window, title: windowTitle, isDark: isDark, canvasColor: canvasColor)
+            Self.update(view, window: window, title: windowTitle, isDark: isDark, canvasColor: canvasColor)
         }
     }
 
+    /// What `configure` last set, and on which window.
+    struct Applied: Equatable {
+        let window: ObjectIdentifier
+        let title: String
+        let isDark: Bool
+        let canvasColor: NSColor
+
+        init(window: NSWindow, title: String, isDark: Bool, canvasColor: NSColor) {
+            self.window = ObjectIdentifier(window)
+            self.title = title
+            self.isDark = isDark
+            self.canvasColor = canvasColor
+        }
+    }
+
+    /// A root pass of the Home window. SwiftUI runs one for every change the window's root reads,
+    /// and each used to set the window's background again, which makes AppKit redraw the window.
+    /// With the same title, appearance and canvas colour as last time on this window, nothing is
+    /// set: the rest of `configure` only reads and corrects what something else changed.
     @MainActor
-    static func configure(window: NSWindow, title: String, isDark: Bool, canvasColor: NSColor) {
+    static func update(_ view: ChromeObserverView, window: NSWindow, title: String, isDark: Bool, canvasColor: NSColor) {
+        let wanted = Applied(window: window, title: title, isDark: isDark, canvasColor: canvasColor)
+        configure(
+            window: window, title: title, isDark: isDark, canvasColor: canvasColor,
+            settingBackground: view.applied != wanted
+        )
+        view.applied = wanted
+    }
+
+    @MainActor
+    static func configure(
+        window: NSWindow, title: String, isDark: Bool, canvasColor: NSColor, settingBackground: Bool = true
+    ) {
         if window.title != title { window.title = title }
         let desiredAppearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
         if window.appearance?.name != desiredAppearance?.name {
@@ -925,7 +958,7 @@ struct MacHomeWindowChrome: NSViewRepresentable {
         if window.titlebarSeparatorStyle != .none { window.titlebarSeparatorStyle = .none }
         if window.toolbarStyle != .unified { window.toolbarStyle = .unified }
         if window.toolbar?.showsBaselineSeparator == true { window.toolbar?.showsBaselineSeparator = false }
-        window.backgroundColor = canvasColor
+        if settingBackground { window.backgroundColor = canvasColor }
         if let rootVC = window.contentViewController {
             clearSplitTitlebarSeparators(in: rootVC)
         }
@@ -963,6 +996,8 @@ struct MacHomeWindowChrome: NSViewRepresentable {
 
     final class ChromeObserverView: NSView {
         var apply: ((NSWindow) -> Void)?
+        /// Nil until the window was configured, and again on another window.
+        var applied: Applied?
         private var windowObservers: [NSObjectProtocol] = []
 
         deinit {

@@ -295,6 +295,8 @@ final class CantripRemoteModel: ObservableObject {
     @Published var historyPrependRevision = 0
     var historyPrependAnchor: String?
     var detailCache: [String: CantripRemoteSession] = [:]
+    /// Saved tabs not decoded yet, by part name (`CantripRemoteModel+SavedTabs.swift`).
+    var pendingSavedTabs: [String: Data] = [:]
     var stepDetailsCache: [CantripRemoteStepRef: CantripRemoteActivity] = [:]
     /// Reasoning text loaded for replies that came with step titles only, by session and message.
     var reasoningCache: [String: [CantripRemoteReasoningStep]] = [:]
@@ -1272,6 +1274,7 @@ final class CantripRemoteModel: ObservableObject {
             savedCopyPairing = nil
             savedCopy.open(pairing: nil)
             savedCopyParts = []
+            pendingSavedTabs = [:]
             listingInHand = nil
             cancelOutboxTasks()
             stopSSEStream(clearUnsupported: true)
@@ -1530,6 +1533,7 @@ final class CantripRemoteModel: ObservableObject {
         selectionRevision += 1
         selectingSessionID = id
         selectedSessionID = id
+        takeSavedTab(id)
         selectedSession = detailCache[id]
         detailError = nil
         transcriptRevision += 1
@@ -1652,6 +1656,7 @@ final class CantripRemoteModel: ObservableObject {
 
     func confirmSaved(_ part: String) {
         if savedCopyParts.contains(part) { savedCopyParts.remove(part) }
+        if !pendingSavedTabs.isEmpty { pendingSavedTabs.removeValue(forKey: part) }
     }
 
     /// The chat on screen (Home or a tab) or the tab list still shows the saved copy.
@@ -1676,6 +1681,7 @@ final class CantripRemoteModel: ObservableObject {
             savedCopyPairing = nil
             savedCopy.open(pairing: nil)
             if !savedCopyParts.isEmpty { savedCopyParts = [] }
+            pendingSavedTabs = [:]
             cancelOutboxTasks()
             stopSSEStream(clearUnsupported: true)
             if !outboxItems.isEmpty { outboxItems = [] }
@@ -1701,7 +1707,9 @@ final class CantripRemoteModel: ObservableObject {
             supportsTabSections = listing.supportsTabSections == true
             parts.insert(Part.sessions)
         }
-        for (name, entry) in saved where name == Part.home || name == Part.familiar || Part.isTab(name) {
+        // Home and Familiar are what a launch shows. The tabs' transcripts are decoded off the main
+        // thread, or one at once when it is opened (`deferSavedTabs`).
+        for (name, entry) in saved where name == Part.home || name == Part.familiar {
             guard let session = CantripRemoteAPI.savedSession(entry.body), detailCache[session.id] == nil,
                   Self.savedPart(forSession: session.id) == name else { continue }
             detailCache[session.id] = session
@@ -1710,6 +1718,7 @@ final class CantripRemoteModel: ObservableObject {
         }
         if !parts.isEmpty { transcriptRevision += 1 }
         savedCopyParts = parts
+        deferSavedTabs(saved.filter { Part.isTab($0.key) }.mapValues(\.body), pairing: key)
         // Home's lists can be over a megabyte: they decode off the main thread so the first frame
         // (with the chat above) isn't held for them.
         let tasks = saved[Part.tasks]?.body, artifacts = saved[Part.artifacts]?.body, views = saved[Part.views]?.body

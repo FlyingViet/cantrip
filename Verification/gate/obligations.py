@@ -549,4 +549,7 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
         suite("suite-upcoming-machine-reads", ["UpcomingMachineReadsXCTests"],
               "the Upcoming list's ps and launchd reads have a timeout and are made off the main thread for the "
               "route, shared between polls and made again for a stop"),
+        suite("suite-static-page-prepared", ["RemoteStaticPageXCTests"],
+              "GET / and /familiar on a running server answer with the page made once, its entity tag, and 304 "
+              "for a client that holds it"),
     ]
