@@ -171,8 +171,14 @@ enum MacLaunchJobs {
     }
 
     static func currentState() -> State {
-        State(disabled: disabled(fromPrintDisabled: launchctl(["print-disabled", domain]).output),
-              loaded: loaded(fromList: launchctl(["list"]).output))
+        readState() ?? State(disabled: [], loaded: [])
+    }
+
+    /// Nil when launchd didn't answer one of the two in time.
+    static func readState(executable: String = "/bin/launchctl", timeout: TimeInterval = launchctlTimeout) -> State? {
+        guard let disabled = run(["print-disabled", domain], executable, timeout), !disabled.timedOut,
+              let loaded = run(["list"], executable, timeout), !loaded.timedOut else { return nil }
+        return State(disabled: Self.disabled(fromPrintDisabled: disabled.text), loaded: Self.loaded(fromList: loaded.text))
     }
 
     static var domain: String { "gui/\(getuid())" }
@@ -200,17 +206,20 @@ enum MacLaunchJobs {
         var errorDescription: String? { message }
     }
 
+    /// launchd answers these in milliseconds; one that doesn't is given up on.
+    static let launchctlTimeout: TimeInterval = 10
+
+    /// Output and errors together, read while it runs. Nil when launchctl couldn't start.
+    private static func run(_ arguments: [String], _ executable: String, _ timeout: TimeInterval) -> ProcessRunner.Result? {
+        try? ProcessRunner.run(executable, arguments, errorOutput: .merge, timeout: timeout, killAfter: 1)
+    }
+
+    /// `executable` and `timeout` are the tests', which stand a command that never answers in for launchctl.
     @discardableResult
-    static func launchctl(_ arguments: [String]) -> (status: Int32, output: String) {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-        process.arguments = arguments
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = pipe
-        do { try process.run() } catch { return (-1, error.localizedDescription) }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return (process.terminationStatus, String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+    static func launchctl(_ arguments: [String], executable: String = "/bin/launchctl",
+                          timeout: TimeInterval = launchctlTimeout) -> (status: Int32, output: String) {
+        guard let result = run(arguments, executable, timeout) else { return (-1, "launchctl couldn't start") }
+        if result.timedOut { return (-1, "launchctl didn't answer within \(Int(timeout)) s") }
+        return (result.status, result.text)
     }
 }

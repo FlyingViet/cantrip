@@ -248,6 +248,26 @@ CONTRACTS = [
         ("Sources/Cantrip/Log.swift", "O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC", "O_WRONLY | O_TRUNC | O_CREAT | O_CLOEXEC"),
     ),
     Contract(
+        "contract-upcoming-reads-off-main",
+        "Home's Upcoming route, cantrip schedule and the 15 s timer read ps and launchd through "
+        "HomeUpcoming.prepared, and both commands run with a timeout",
+        [("Sources/Cantrip/RemoteControl/RemoteHomeRoutes.swift",
+          ["func handleHomeUpcoming(", "upcoming.prepared { list() }", "upcoming.prepared(changing: id) { [self] in",
+           "upcoming.prepared { list(message: message) }"]),
+         ("Sources/Cantrip/CLIServer.swift",
+          ['if verifiedObj["command"] as? String == "schedule" {',
+           "HomeUpcoming.shared.prepared(forCLI: verifiedObj) {"]),
+         ("Sources/Cantrip/HomeUpcoming.swift",
+          ["MainActor.assumeIsolated { self?.timerFired() }",
+           "machine.prepared(reads: [], fresh: [.processes], now: now) { [weak self] in self?.tick() }"]),
+         ("Sources/Cantrip/MacLaunchJobs.swift",
+          ["ProcessRunner.run(executable, arguments, errorOutput: .merge, timeout: timeout, killAfter: 1)"]),
+         ("Sources/Cantrip/UpcomingMachineReads.swift",
+          ["ProcessRunner.run(executable, arguments, errorOutput: .discard, timeout: timeout, killAfter: 1)",
+           "queue.async {"])],
+        ("Sources/Cantrip/RemoteControl/RemoteHomeRoutes.swift", "upcoming.prepared { list() }", "list()"),
+    ),
+    Contract(
         "contract-engine-start-off-main",
         "the window app never starts the engine on its own thread: its timer goes through EngineStart, a repair "
         "waits for a start, and the saved error is cleared when an engine appears",

@@ -428,6 +428,19 @@ final class CLIServer {
                 }
                 return
             }
+            if verifiedObj["command"] as? String == "schedule" {
+                // Its list reads `ps` and launchd: off the main thread first, then the answer.
+                DispatchQueue.main.async { [weak self] in
+                    MainActor.assumeIsolated {
+                        HomeUpcoming.shared.prepared(forCLI: verifiedObj) {
+                            guard let self else { return }
+                            self.send(self.controlHandler?(verifiedObj) ?? ["error": "Cantrip is still starting. Try again in a moment."],
+                                      on: connection, close: true)
+                        }
+                    }
+                }
+                return
+            }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 let reply = MainActor.assumeIsolated { self.controlHandler?(verifiedObj) }

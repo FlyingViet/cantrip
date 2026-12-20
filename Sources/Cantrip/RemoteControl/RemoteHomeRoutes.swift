@@ -909,7 +909,8 @@ extension RemoteControlServer {
                 sendError(405, "method not allowed", on: connection)
                 return
             }
-            list()
+            // `ps` and launchd are read off the main thread when the list's copy is too old.
+            upcoming.prepared { list() }
             return
         }
         guard parts.count == 5, ["cancel", "resume"].contains(String(parts[4])) else {
@@ -924,14 +925,17 @@ extension RemoteControlServer {
             sendError(400, "Give the item's id.", on: connection)
             return
         }
-        do {
-            let message = parts[4] == "cancel" ? try upcoming.cancel(id) : try upcoming.resume(id)
-            Log.write("remote-control: Upcoming \(parts[4]) \(id.split(separator: ":").first ?? "")")
-            list(message: message)
-        } catch let error as HomeUpcoming.Failure {
-            sendError(error.status, error.message, on: connection)
-        } catch {
-            sendError(409, error.localizedDescription, on: connection)
+        let action = String(parts[4])
+        upcoming.prepared(changing: id) { [self] in
+            do {
+                let message = action == "cancel" ? try upcoming.cancel(id) : try upcoming.resume(id)
+                Log.write("remote-control: Upcoming \(action) \(id.split(separator: ":").first ?? "")")
+                upcoming.prepared { list(message: message) }
+            } catch let error as HomeUpcoming.Failure {
+                sendError(error.status, error.message, on: connection)
+            } catch {
+                sendError(409, error.localizedDescription, on: connection)
+            }
         }
     }
 

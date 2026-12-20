@@ -74,8 +74,8 @@ final class HomeUpcoming {
     private var isReapingWaits = false
     /// When Home last had no background runs, for steps that wait for a quiet Home.
     private var homeQuietSince: Date?
-    private var processCache: (at: Date, rows: [Int32: MachineJobs.ProcessRow])?
-    private var macCache: (at: Date, jobs: [MacLaunchJobs.Job], state: MacLaunchJobs.State)?
+    /// `ps` and launchd, read off the main thread for whoever can wait (`prepared`).
+    var machine = UpcomingMachineReads()
     var now: () -> Date = Date.init
 
     /// Prefix of automated wake-up messages sent when a registered wait ends.
@@ -88,9 +88,51 @@ final class HomeUpcoming {
         records = store.load()
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tick() }
+            MainActor.assumeIsolated { self?.timerFired() }
         }
         tick()
+    }
+
+    /// The 15 s timer. A wait past its deadline is stopped with its whole family, which takes a
+    /// fresh `ps`: read off the main thread first, like the list's.
+    private func timerFired() {
+        guard hasWaitPastDeadline else {
+            tick()
+            return
+        }
+        machine.prepared(reads: [], fresh: [.processes], now: now) { [weak self] in self?.tick() }
+    }
+
+    private var hasWaitPastDeadline: Bool {
+        let date = now()
+        return records.waits.contains { wait in wait.until.map { date > $0.addingTimeInterval(Self.deadlineGrace) } ?? false }
+    }
+
+    /// Runs `work` on the main thread once the `ps` and launchd reads behind the list are in:
+    /// at once when they're recent enough, otherwise after reading them off the main thread.
+    /// Home's poll and `cantrip schedule list` go through here, so neither waits on a command.
+    func prepared(_ work: @escaping @MainActor () -> Void) {
+        machine.prepared(reads: [.processes, .macJobs], fresh: hasWaitPastDeadline ? [.processes] : [], now: now, work)
+    }
+
+    /// The same before `cancel` or `resume` of one item: what its kind acts on is read again.
+    func prepared(changing id: String, _ work: @escaping @MainActor () -> Void) {
+        var fresh: Set<UpcomingMachineReads.Read> = hasWaitPastDeadline ? [.processes] : []
+        switch Self.split(id).0 {
+        case "wait", "job": fresh.insert(.processes)
+        case "mac": fresh.insert(.macJobs)
+        default: break
+        }
+        machine.prepared(reads: [], fresh: fresh, now: now, work)
+    }
+
+    /// `cantrip schedule`: the reads its action will use (none for `add`, `wait` and `describe`).
+    func prepared(forCLI request: [String: Any], _ work: @escaping @MainActor () -> Void) {
+        switch request["action"] as? String {
+        case "list", nil: prepared(work)
+        case "cancel", "resume": prepared(changing: request["id"] as? String ?? "", work)
+        default: work()
+        }
     }
 
     /// Stops delivering (the app quitting; tests standing in for a relaunch).
@@ -527,7 +569,7 @@ final class HomeUpcoming {
         case "mac":
             guard let job = macJobs(fresh: true).jobs.first(where: { $0.label == value }) else { break }
             try MacLaunchJobs.pause(job)
-            macCache = nil
+            machine.forgetMacJobs()
             Log.write("upcoming: paused LaunchAgent \(job.label)")
             return "Paused “\(records.macJobs[job.label]?.title ?? UpcomingNames.macJobTitle(label: job.label, ownNames: Self.ownNames))”."
         default:
@@ -546,7 +588,7 @@ final class HomeUpcoming {
         case "mac":
             guard let job = macJobs(fresh: true).jobs.first(where: { $0.label == value }) else { break }
             try MacLaunchJobs.resume(job)
-            macCache = nil
+            machine.forgetMacJobs()
             Log.write("upcoming: resumed LaunchAgent \(job.label)")
             return "Resumed “\(records.macJobs[job.label]?.title ?? UpcomingNames.macJobTitle(label: job.label, ownNames: Self.ownNames))”."
         default:
@@ -555,7 +597,7 @@ final class HomeUpcoming {
         throw Failure(status: 404, message: "Only paused Home tasks and Mac jobs can be resumed.")
     }
 
-    private static func split(_ id: String) -> (String, String) {
+    static func split(_ id: String) -> (String, String) {
         guard let colon = id.firstIndex(of: ":") else { return ("", "") }
         return (String(id[..<colon]), String(id[id.index(after: colon)...]))
     }
@@ -563,18 +605,11 @@ final class HomeUpcoming {
     // MARK: Processes and launchd
 
     private func processes(fresh: Bool = false) -> [Int32: MachineJobs.ProcessRow] {
-        if !fresh, let cache = processCache, now().timeIntervalSince(cache.at) < 10 { return cache.rows }
-        let rows = MachineJobs.parse(ps: Self.run("/bin/ps", MachineJobs.psArguments))
-        processCache = (now(), rows)
-        return rows
+        machine.processes(fresh: fresh, now: now())
     }
 
     private func macJobs(fresh: Bool = false) -> (jobs: [MacLaunchJobs.Job], state: MacLaunchJobs.State) {
-        if !fresh, let cache = macCache, now().timeIntervalSince(cache.at) < 30 { return (cache.jobs, cache.state) }
-        let jobs = MacLaunchJobs.scan()
-        let state = MacLaunchJobs.currentState()
-        macCache = (now(), jobs, state)
-        return (jobs, state)
+        machine.macJobs(fresh: fresh, now: now())
     }
 
     /// The account's own names, left out of LaunchAgent titles.
@@ -626,19 +661,6 @@ final class HomeUpcoming {
         let size = Int32(MemoryLayout<proc_bsdinfo>.size)
         guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
         return info.pbi_uid
-    }
-
-    private static func run(_ path: String, _ arguments: [String]) -> String {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: path)
-        process.arguments = arguments
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        do { try process.run() } catch { return "" }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return String(decoding: data, as: UTF8.self)
     }
 
     static func clock(_ date: Date) -> String {
