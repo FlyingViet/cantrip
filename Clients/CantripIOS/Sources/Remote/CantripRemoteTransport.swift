@@ -510,6 +510,8 @@ final class CantripLANBrowser {
 struct CantripLANResponse {
     let statusCode: Int
     let body: Data
+    /// The answer's entity tag, for the next read's If-None-Match.
+    var etag: String? = nil
 }
 
 final class CantripLANRequest: @unchecked Sendable {
@@ -723,7 +725,7 @@ final class CantripLANRequest: @unchecked Sendable {
                                           contentEncoding: fields["content-encoding"], limit: limit) else {
             throw CantripRemoteError.invalidResponse
         }
-        return CantripLANResponse(statusCode: statusCode, body: body)
+        return CantripLANResponse(statusCode: statusCode, body: body, etag: fields["etag"])
     }
 
     func finish(_ result: Result<CantripLANResponse, Error>) {

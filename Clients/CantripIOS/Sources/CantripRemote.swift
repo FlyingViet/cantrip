@@ -101,7 +101,26 @@ final class CantripRemoteModel: ObservableObject {
     @Published var configuredFallbackURL: String = ""
     @Published var hasStoredToken: Bool
     @Published var hasStoredAccessToken: Bool = false
-    @Published var sessions: [CantripRemoteSession] = []
+    /// The tab list. It and the two listed summaries are published by hand: the event stream
+    /// keeps bookkeeping in their rows (`historyRevision`, `latestSeq`) that no view shows, and
+    /// while a reply streams it moves many times a second. `keepListBookkeeping` stores it
+    /// without telling every view that reads the model to redraw.
+    var sessions: [CantripRemoteSession] = [] {
+        willSet {
+            sessionsWrites &+= 1
+            if !keepsListBookkeeping { objectWillChange.send() }
+        }
+    }
+    private(set) var keepsListBookkeeping = false
+    /// Every write to `sessions`, announced or not.
+    private(set) var sessionsWrites = 0
+    /// The tab list as last decoded, with the entity tag of the Mac's answer: a poll the Mac
+    /// answers "not modified" for that tag reuses it instead of decoding the same list again.
+    /// `comparedAt` is `sessionsWrites` when `sessions` was last brought to this list: while both
+    /// stand, the two are equal and the poll has nothing to compare.
+    var listingInHand: (etag: String, listing: CantripSessionsResponse, comparedAt: Int?)?
+    /// Times a poll compared the whole tab list with the Mac's (tests).
+    var listComparisons = 0
     @Published var selectedSessionID: String? {
         // The anchor belongs to the conversation that loaded older history; left set, it would
         // keep that tab's transcript from following its latest message when it's opened again.
@@ -128,9 +147,13 @@ final class CantripRemoteModel: ObservableObject {
     @Published var familiarConnect: FamiliarConnectSnapshotModel? = nil
     var familiarTeamRevision: String?
     /// Cantrip Home's latest listed summary, kept current while a project tab is open.
-    @Published var homeSummary: CantripRemoteSession?
+    var homeSummary: CantripRemoteSession? {
+        willSet { if !keepsListBookkeeping { objectWillChange.send() } }
+    }
     /// Familiar's latest listed summary, kept current alongside the tab list.
-    @Published var familiarSummary: CantripRemoteSession?
+    var familiarSummary: CantripRemoteSession? {
+        willSet { if !keepsListBookkeeping { objectWillChange.send() } }
+    }
     /// Cantrip Home's session: the open one while Home is selected, else its listed summary.
     var currentHomeSummary: CantripRemoteSession? { isHomeSelected ? selectedSession : homeSummary }
     @Published var homeTasks: [CantripHomeTask] = []
@@ -1249,6 +1272,7 @@ final class CantripRemoteModel: ObservableObject {
             savedCopyPairing = nil
             savedCopy.open(pairing: nil)
             savedCopyParts = []
+            listingInHand = nil
             cancelOutboxTasks()
             stopSSEStream(clearUnsupported: true)
             outboxItems = []
@@ -1616,6 +1640,14 @@ final class CantripRemoteModel: ObservableObject {
         if id == CantripHomeIdentity.sessionID { return CantripSavedCopy.Part.home }
         if id == CantripFamiliarIdentity.sessionID { return CantripSavedCopy.Part.familiar }
         return CantripSavedCopy.Part.tab(id)
+    }
+
+    /// Runs `write`, which may only move bookkeeping no view shows in `sessions`, `homeSummary`
+    /// or `familiarSummary` (`CantripListedRowChange.bookkeeping`), without announcing a change.
+    func keepListBookkeeping(_ write: () -> Void) {
+        keepsListBookkeeping = true
+        defer { keepsListBookkeeping = false }
+        write()
     }
 
     func confirmSaved(_ part: String) {

@@ -38,15 +38,33 @@ extension CantripRemoteModel {
         let selection = selectionRevision
         do {
             let generation = configurationGeneration
-            let listing = try await performAuthenticated(allowFallback: true) { api in
-                try await api.sessionListing()
+            let inHand = listingInHand
+            let fetched = try await performAuthenticated(allowFallback: true) { api in
+                try await api.sessionListing(holding: inHand?.etag)
+            }
+            guard generation == configurationGeneration else { throw CancellationError() }
+            let listing: CantripSessionsResponse
+            // The Mac's list is the one decoded last time, and nothing wrote `sessions` since it
+            // was brought to that list: the two are still equal, with nothing to compare.
+            var listIsCurrent = false
+            switch fetched {
+            case .unchanged:
+                guard let inHand else { throw CantripRemoteError.invalidResponse }
+                listing = inHand.listing
+                listIsCurrent = inHand.comparedAt == sessionsWrites
+            case .listing(let fresh, let etag):
+                listing = fresh
+                listingInHand = etag.map { ($0, fresh, nil) }
             }
             let listed = listing.sessions
-            guard generation == configurationGeneration else { throw CancellationError() }
             guard revision == mutationRevision else { return }
             // A poll that finds nothing new publishes nothing: every change redraws the open
             // conversation, and redrawing it every few seconds makes scrolling stutter.
-            if sessions != listed { sessions = listed }
+            if !listIsCurrent {
+                listComparisons += 1
+                if sessions != listed { sessions = listed }
+                listingInHand?.comparedAt = sessionsWrites
+            }
             confirmSaved(CantripSavedCopy.Part.sessions)
             if homeSummary != listing.home { homeSummary = listing.home }
             if familiarSummary != listing.familiar { familiarSummary = listing.familiar }

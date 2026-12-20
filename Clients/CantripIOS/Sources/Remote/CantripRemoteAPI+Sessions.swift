@@ -917,6 +917,34 @@ extension CantripRemoteAPI {
         return path
     }
 
+    /// The tab list, or `.unchanged` when the Mac answers that the list the caller already decoded
+    /// (`holding` its entity tag) is still the current one: nothing is decoded or compared again.
+    func sessionListing(holding heldTag: String?) async throws -> CantripSessionListingFetch {
+        let fetched = try await fetchBody(path: "/api/v1/sessions", method: "GET", body: nil,
+                                          includeRecentExchanges: false,
+                                          revalidating: CantripSavedCopy.Part.sessions)
+        let data: Data
+        let etag: String?
+        switch fetched {
+        case .notModified(let held):
+            // The tag is a hash of the answer, so the same tag is the same list.
+            if let heldTag, held.etag == heldTag { return .unchanged }
+            (data, etag) = (held.body, held.etag)
+        case .full(let body, let tag):
+            (data, etag) = (body, tag)
+        }
+        let listing: CantripSessionsResponse
+        do {
+            listing = try JSONDecoder().decode(CantripSessionsResponse.self, from: data)
+        } catch {
+            throw CantripRemoteError.decoding
+        }
+        if let savedCopy {
+            savedCopy.store.keep(CantripSavedCopy.Part.sessions, body: data, etag: etag, pairing: savedCopy.pairing)
+        }
+        return .listing(listing, etag: etag)
+    }
+
     /// `revalidating` names the saved part whose entity tag goes out as If-None-Match (a 304 answers
     /// with that part's body); `keepAs` names the part a full answer is kept as, if any.
     func request<Response: Decodable>(
@@ -971,6 +999,24 @@ extension CantripRemoteAPI {
         revalidating revalidatedPart: String?,
         extraHeaders: [String: String] = [:]
     ) async throws -> (Data, String?) {
+        switch try await fetchBody(path: path, method: method, body: body, includeRecentExchanges: includeRecentExchanges,
+                                   revalidating: revalidatedPart, extraHeaders: extraHeaders) {
+        case .full(let data, let etag): return (data, etag)
+        case .notModified(let held): return (held.body, held.etag)
+        }
+    }
+
+    /// One read or write on the route in use. A GET that names a saved part sends that part's
+    /// entity tag (If-None-Match) on every route, the local network included: the tab list alone
+    /// is 84 to 100 KB, and polled every few seconds it rarely changed.
+    func fetchBody(
+        path: String,
+        method: String,
+        body: Data?,
+        includeRecentExchanges: Bool,
+        revalidating revalidatedPart: String?,
+        extraHeaders: [String: String] = [:]
+    ) async throws -> CantripFetchedBody {
         try Task.checkCancellation()
         guard var target = URLComponents(string: path), target.host == nil else {
             throw CantripRemoteError.invalidResponse
@@ -986,19 +1032,24 @@ extension CantripRemoteAPI {
         }
         guard let path = target.string else { throw CantripRemoteError.invalidResponse }
         if case .lan(let endpoint) = transport {
-            // The local network is fast: no revalidation, but full answers are still kept.
+            let held = revalidatedPart.flatMap { savedCopy?.store.entry($0) }
+            var headers = extraHeaders
+            if let tag = held?.etag { headers["If-None-Match"] = tag }
             let maxAttempts = method == "GET" ? 1 + (networkProfile.usesWeakSignalTuning ? effectiveReadRetryLimit : 0) : 1
             var attempt = 0
             while true {
                 attempt += 1
                 do {
-                    return (try await requestLAN(
+                    let response = try await requestLANResponse(
                         endpoint: endpoint,
                         path: path,
                         method: method,
                         body: body,
-                        extraHeaders: extraHeaders
-                    ), nil)
+                        extraHeaders: headers,
+                        allowsNotModified: held?.etag != nil
+                    )
+                    if response.statusCode == 304, let held { return .notModified(held) }
+                    return .full(response.body, etag: response.etag)
                 } catch {
                     if attempt < maxAttempts, method == "GET", CantripRemoteError.isRouteFailure(error) {
                         // check:allow-timer: bounded silent GET retry backoff on direct LAN/cellular route
@@ -1111,7 +1162,7 @@ extension CantripRemoteAPI {
                 throw CantripRemoteError.authentication
             }
             if http.statusCode == 304, let held, held.etag != nil {
-                return (held.body, held.etag)
+                return .notModified(held)
             }
             if attempt < maxAttempts, method == "GET", [502, 503, 504].contains(http.statusCode) {
                 let delayNs: UInt64 = urlSession != nil ? 25_000_000 : (attempt == 1 ? 300_000_000 : 800_000_000)
@@ -1132,7 +1183,7 @@ extension CantripRemoteAPI {
                     ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
                 throw CantripRemoteError.http(http.statusCode, serverMessage)
             }
-            return (data, http.value(forHTTPHeaderField: "ETag"))
+            return .full(data, etag: http.value(forHTTPHeaderField: "ETag"))
         }
     }
 
@@ -1143,6 +1194,19 @@ extension CantripRemoteAPI {
         body: Data?,
         extraHeaders: [String: String] = [:]
     ) async throws -> Data {
+        try await requestLANResponse(endpoint: endpoint, path: path, method: method, body: body,
+                                     extraHeaders: extraHeaders, allowsNotModified: false).body
+    }
+
+    /// `allowsNotModified`: the request carried If-None-Match, so 304 is an answer, not an error.
+    func requestLANResponse(
+        endpoint: NWEndpoint,
+        path: String,
+        method: String,
+        body: Data?,
+        extraHeaders: [String: String],
+        allowsNotModified: Bool
+    ) async throws -> CantripLANResponse {
         let response = try await CantripLANRequest(
             endpoint: endpoint,
             token: token,
@@ -1155,6 +1219,7 @@ extension CantripRemoteAPI {
         if response.statusCode == 401 {
             throw CantripRemoteError.authentication
         }
+        if response.statusCode == 304, allowsNotModified { return response }
         guard (200..<300).contains(response.statusCode) else {
             if response.statusCode == 409,
                let conflict = try? JSONDecoder().decode(CantripRevertConflictPayload.self, from: response.body),
@@ -1169,7 +1234,7 @@ extension CantripRemoteAPI {
             )?.error ?? HTTPURLResponse.localizedString(forStatusCode: response.statusCode)
             throw CantripRemoteError.http(response.statusCode, serverMessage)
         }
-        return response.body
+        return response
     }
 
     func endpoint(path: String, baseURL: URL) throws -> URL {
@@ -1187,4 +1252,18 @@ extension CantripRemoteAPI {
         else { throw CantripRemoteError.invalidResponse }
         return url
     }
+}
+
+/// What a read that sent a saved part's entity tag brought back.
+enum CantripFetchedBody {
+    /// The Mac's answer and its tag.
+    case full(Data, etag: String?)
+    /// 304: the Mac's answer is the copy kept under the tag that was sent.
+    case notModified(CantripSavedCopy.Entry)
+}
+
+enum CantripSessionListingFetch {
+    case listing(CantripSessionsResponse, etag: String?)
+    /// The list the caller holds is current.
+    case unchanged
 }

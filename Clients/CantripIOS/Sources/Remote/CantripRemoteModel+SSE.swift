@@ -472,25 +472,30 @@ extension CantripRemoteModel {
         // Update matching sidebar tabs in-place without firing an HTTP poll.
         if !sessions.isEmpty {
             var updated = sessions
-            var changed = false
+            var change = CantripListedRowChange.none
             for idx in updated.indices {
                 guard let status = incomingByID[updated[idx].id] else { continue }
-                if applySessionStatusEntry(status, to: &updated[idx]) {
-                    changed = true
-                }
+                change = max(change, Self.applySessionStatusEntry(status, to: &updated[idx]))
             }
-            if changed {
-                sessions = updated
+            switch change {
+            case .visible: sessions = updated
+            // Only sequence numbers and revisions moved: kept, with nothing to redraw.
+            case .bookkeeping: keepListBookkeeping { sessions = updated }
+            case .none: break
             }
         }
         if let homeEntry = payload.home, var home = homeSummary, home.id == homeEntry.id {
-            if applySessionStatusEntry(homeEntry, to: &home) {
-                homeSummary = home
+            switch Self.applySessionStatusEntry(homeEntry, to: &home) {
+            case .visible: homeSummary = home
+            case .bookkeeping: keepListBookkeeping { homeSummary = home }
+            case .none: break
             }
         }
         if let famEntry = payload.familiar, var fam = familiarSummary, fam.id == famEntry.id {
-            if applySessionStatusEntry(famEntry, to: &fam) {
-                familiarSummary = fam
+            switch Self.applySessionStatusEntry(famEntry, to: &fam) {
+            case .visible: familiarSummary = fam
+            case .bookkeeping: keepListBookkeeping { familiarSummary = fam }
+            case .none: break
             }
         }
         liveStatus?.refreshIfDue(
@@ -525,50 +530,52 @@ extension CantripRemoteModel {
         requestRefresh()
     }
 
-    private func applySessionStatusEntry(
+    /// Brings a listed row up to a status entry, and says what kind of change that was: one a
+    /// view shows (`visible`), or only the revision and sequence number the sync keeps in the row.
+    static func applySessionStatusEntry(
         _ entry: CantripSSEEvent.SessionStatusEntry,
         to session: inout CantripRemoteSession
-    ) -> Bool {
-        var changed = false
+    ) -> CantripListedRowChange {
+        var change = CantripListedRowChange.none
         if session.isStreaming != entry.isStreaming {
             session.isStreaming = entry.isStreaming
-            changed = true
+            change = .visible
         }
         if session.queuedCount != entry.queuedCount {
             session.queuedCount = entry.queuedCount
-            changed = true
+            change = .visible
         }
         let nextPending = entry.pendingInputCount > 0 ? entry.pendingInputCount : nil
         if (session.pendingInputCount ?? 0) != entry.pendingInputCount {
             session.pendingInputCount = nextPending
-            changed = true
+            change = .visible
         }
         let nextWaiting: Bool? = entry.isWaiting ? true : nil
         if (session.isWaiting ?? false) != entry.isWaiting {
             session.isWaiting = nextWaiting
-            changed = true
+            change = .visible
         }
         let nextWaitCount: Int? = entry.activeWaitCount > 0 ? entry.activeWaitCount : nil
         if (session.activeWaitCount ?? 0) != entry.activeWaitCount {
             session.activeWaitCount = nextWaitCount
-            changed = true
+            change = .visible
         }
         if let rev = entry.historyRevision, !rev.isEmpty, session.historyRevision != rev {
             session.historyRevision = rev
-            changed = true
+            change = max(change, .bookkeeping)
         }
         if let seq = entry.latestSeq, seq > 0, (session.latestSeq ?? 0) < seq {
             session.latestSeq = seq
-            changed = true
+            change = max(change, .bookkeeping)
         }
         if let status = entry.status, session.status != status {
             session.status = status
-            changed = true
+            change = .visible
         } else if !entry.isStreaming, entry.status == nil, session.status != nil {
             session.status = nil
-            changed = true
+            change = .visible
         }
-        return changed
+        return change
     }
 
     private func applySSEHomeRevisions(_ revisions: CantripHomeSectionRevisions) {
@@ -684,4 +691,14 @@ extension CantripRemoteModel {
             }
         }
     }
+}
+
+/// What a status entry changed in a row of the tab list.
+enum CantripListedRowChange: Int, Comparable {
+    case none
+    /// `historyRevision` or `latestSeq`: what the sync compares, and no view shows.
+    case bookkeeping
+    case visible
+
+    static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
 }

@@ -248,6 +248,27 @@ CONTRACTS = [
         ("Sources/Cantrip/Log.swift", "O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC", "O_WRONLY | O_TRUNC | O_CREAT | O_CLOEXEC"),
     ),
     Contract(
+        "contract-tab-list-poll-revalidates",
+        "the tab list poll sends its entity tag on the local network too, reuses the decoded list on a 304, "
+        "compares only after a write, and keeps sequence-only status changes unpublished",
+        [("Clients/CantripIOS/Sources/Remote/CantripRemoteAPI+Sessions.swift",
+          ["func sessionListing(holding heldTag: String?) async throws -> CantripSessionListingFetch {",
+           "if let heldTag, held.etag == heldTag { return .unchanged }",
+           'if let tag = held?.etag { headers["If-None-Match"] = tag }',
+           "allowsNotModified: held?.etag != nil",
+           "if response.statusCode == 304, let held { return .notModified(held) }"]),
+         ("Clients/CantripIOS/Sources/Remote/CantripRemoteModel+Sync.swift",
+          ["try await api.sessionListing(holding: inHand?.etag)",
+           "listIsCurrent = inHand.comparedAt == sessionsWrites", "if !listIsCurrent {"]),
+         ("Clients/CantripIOS/Sources/Remote/CantripRemoteModel+SSE.swift",
+          ["case .bookkeeping: keepListBookkeeping { sessions = updated }",
+           "change = max(change, .bookkeeping)"]),
+         ("Clients/CantripIOS/Sources/CantripRemote.swift",
+          ["sessionsWrites &+= 1", "if !keepsListBookkeeping { objectWillChange.send() }"])],
+        ("Clients/CantripIOS/Sources/Remote/CantripRemoteAPI+Sessions.swift",
+         'if let tag = held?.etag { headers["If-None-Match"] = tag }', ""),
+    ),
+    Contract(
         "contract-upcoming-reads-off-main",
         "Home's Upcoming route, cantrip schedule and the 15 s timer read ps and launchd through "
         "HomeUpcoming.prepared, and both commands run with a timeout",

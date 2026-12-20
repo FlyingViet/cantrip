@@ -178,6 +178,7 @@ targets:
       - path: ../CantripIOS/Tests/CantripCardTests.swift
       - path: ../CantripIOS/Tests/CantripViewTests.swift
       - path: ../CantripIOS/Tests/CantripSSETests.swift
+      - path: ../CantripIOS/Tests/CantripListPollingTests.swift
       - path: ../CantripIOS/Tests/TranscriptSendStageTests.swift
       - path: ../CantripIOS/Tests/CantripHomeCardTests.swift
       - path: ../CantripIOS/Tests/CantripDeleteMessageTests.swift

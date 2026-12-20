@@ -68,6 +68,7 @@
   "contract-engine-start-off-main": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "ClientApp's timer starts the engine only through EngineStart.begin, a repair waits for a running start, and the saved error is cleared when an engine holds the host lock"},
   "suite-upcoming-machine-reads": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "UpcomingMachineReadsXCTests: the real /api/v1/home/upcoming route on a running server lists and stops from reads made off the main thread (none on it); polls share a read on its way; ps is read again after 10 s and launchd after 30 s; a stop gets its own fresh read; a failed read keeps the last one; the real readers give up on a command that never answers at their timeout, and still return a real command's output and exit status"},
   "contract-upcoming-reads-off-main": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the Upcoming route, the CLI's schedule command and the 15 s timer go through HomeUpcoming.prepared, and ps and launchctl run through ProcessRunner with a timeout"},
+  "contract-tab-list-poll-revalidates": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the tab list read sends If-None-Match on the local-network route, a 304 for the tag in hand returns unchanged without decoding, the poll compares the list only after a write to it, and a status entry that moves only historyRevision or latestSeq is stored without objectWillChange"},
   "contract-streamed-delta-coalesced": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "text and thinking deltas append through the kept offset and mark the session for the turn's one publish; statusText notifies only when it changes; a private tab still leaves the hub at once"},
   "contract-transcript-rows-hold-model": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "views inside transcript rows hold CantripRemoteModel with let; thread reply counts come from the row builder and the image gallery reads usageIdentity alone"},
   "contract-transcript-index-checked-per-read": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "remoteMessage(for:) reads a per-transcript index that is checked against the live transcript on every read; thread lines, folded consultations and the latest browser reply are worked out once per transcript"},
@@ -226,6 +227,14 @@
    "obligations": ["suite-upcoming-machine-reads", "contract-upcoming-reads-off-main"]
   },
   {
+   "id": "tab-list-polled-in-full",
+   "title": "Every poll on the local network fetched and decoded the whole tab list, and sequence-only status events republished it",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "unresolved",
+   "install": {"host": "n/a", "clients": "pending install", "evidence": "2026-12-20: client code on a perf branch, in no TestFlight or Home window build yet. The audit measured 84 to 100 KB tab lists sent in full on about 95% of polls; confirmed in the code that the local-network route sent no If-None-Match and that a 304 on the other routes handed the kept body back to the decoder. CantripListPollingTests (shared Mac suite): an unchanged poll answers 304, reuses the decoded list and compares nothing; 36 sequence-only status events announced the model 72 times before and 0 times after, with the rows still holding the new sequence numbers. Negative controls seen: with a 304 always decoded, the comparison never skipped, sequence changes counted as visible and the local-network tag dropped, all five tests fail. The local-network route itself was not exercised against a host: its request header and answer parsing are tested, the route's use of them is pinned by the contract only."},
+   "obligations": ["contract-tab-list-poll-revalidates"]
+  },
+  {
    "id": "client-chat-redraws-on-every-model-change",
    "title": "The chat did far more work than it showed: views inside transcript rows observed the whole remote model, and every transcript build scanned the whole transcript once per turn",
    "refs": {"handoffs": [], "commits": []},
@@ -332,6 +341,14 @@
    "summary": "Nothing the stamp requires runs the Familiar client: grass settling, toy play and drag-to-invite are pinned by a source contract only.",
    "evidence": "IslandBeachTests (trail fades after 2.5 s, push cap, cleared paths and lots, slots, rally hits, ball rest persists) and FamiliarIslandUITests.testDraggingAToyOntoABotInvitesThemToPlay run on simulators against the island fixture, outside the stamp.",
    "closes_when": "A real-code obligation runs the Familiar island tests in the gate, and a build with grass and toys is confirmed on a device."
+  },
+  {
+   "id": "tab-list-poll-unproven-on-a-host",
+   "entry": "tab-list-polled-in-full",
+   "kind": "missing proof",
+   "summary": "The stamp only pins the source text. CantripListPollingTests runs in the Mac and iOS suites outside the stamp, and no poll over the local-network route has been watched against a real host.",
+   "evidence": "2026-12-20: the shared Mac suite passes with the change. The host already tags every JSON read and answers 304 on every listener (HTTPEntityTag), so no host change is needed.",
+   "closes_when": "A build with the change is installed and the host's request log shows 304 answers to the tab list poll from a device on the local network, or the gate runs the client suites."
   },
   {
    "id": "client-redraw-fixes-unproven-in-stamp",
