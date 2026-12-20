@@ -180,7 +180,12 @@ If a control shows an update notice, update and relaunch Cantrip on the host Mac
   builds taking turns and other long work, each with a bar of its steps, under **Jobs**),
   delivery mode and one **More** menu everywhere: the open tab's actions (or
   Home's Model Settings and Start Fresh, or the local model's settings), then Back to Home and
-  Settings. Voice Mode opens from the composer's microphone (double-click it) or ⇧⌘V.
+  Settings. Voice Mode opens from the composer's microphone (double-click it) or ⇧⌘V. Left of
+  the buttons is the tab's title, its state and its folder (or what the agent is doing); the
+  backend and context use are in the composer's model chip and Model Settings, not here. The
+  text gives way to the buttons: the folder goes first, then the title is cut, and in a narrow
+  window the labelled buttons show only their icons, so the buttons never move into the
+  toolbar's **»** overflow menu.
 - **Menus:** **File** has New Tab (⌘T) and New Message (⌘N). **View** has Chat, Tasks and
   Artifacts (⌘1–⌘3), Local Model on This Mac (⌘4), Background (⌘B), GitHub Builds (⇧⌘B),
   Toggle Terminal (⌃`). **Tab** has Model Settings… (⌘;), Start Fresh and Voice Mode (⇧⌘V).

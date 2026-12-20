@@ -476,6 +476,211 @@ final class HomeRevampMacRenderTests: XCTestCase {
         }
     }
 
+    /// A long tab title or folder never pushes the top bar's buttons (Background, Inspector,
+    /// Terminal, More) into the toolbar's ">>" overflow menu, at any window width or when a
+    /// working tab adds Steer, Pause and Stop: the header text ends before the buttons instead.
+    func testTabTopBarKeepsItsButtonsBesideALongHeader() async throws {
+        let (remote, env, defaults) = try await fixtureModel()
+        let longTitle = "Speed up child-tab merge gates: sticky passes and a frozen snapshot for every lane"
+        let longFolder = NSHomeDirectory() + "/.cache/Cantrip/worktrees/795462E4-AFBF-47F8-927F-C9DA278A8DC1"
+        final class TabFixture { var session: [String: Any] = [:] }
+        let tab = TabFixture()
+        tab.session = [
+            "id": bassTabID,
+            "title": longTitle,
+            "workdir": longFolder,
+            "isStreaming": false,
+            "canResume": false,
+            "councilMode": false,
+            "queuedCount": 0,
+            "isLocked": true,
+            "backend": "Claude Code",
+            "supportsModelSettings": true,
+            "supportsTerminal": true,
+            "supportsTabSteering": true,
+            "supportsCleanPause": true,
+            "activeWaitCount": 1,
+            "activeWaitTitles": ["Waits for the benchmark to end, then runs one ship gate"],
+            "messages": [
+                [
+                    "id": "u1", "role": "user", "text": "Speed up the gates.", "thinking": "", "activities": [],
+                    "promptUsage": ["contextTokens": 247_000, "contextLimit": 1_000_000, "latestContextTokens": 247_000],
+                ],
+                ["id": "a1", "role": "assistant", "text": "Waiting on the benchmark.", "thinking": "", "activities": []],
+            ],
+            "queued": [],
+        ]
+        let base = try XCTUnwrap(StartFreshRequestProtocol.handler)
+        let tabID = bassTabID
+        let tabPath = "/api/v1/sessions/\(tabID)"
+        StartFreshRequestProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            if path == tabPath { return (200, try JSONSerialization.data(withJSONObject: ["session": tab.session])) }
+            if path == "/health" { return (200, Data(#"{"status":"ok"}"#.utf8)) }
+            let (status, data) = try await base(request)
+            guard path == "/api/v1/sessions",
+                  var list = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  var sessions = list["sessions"] as? [[String: Any]],
+                  let index = sessions.firstIndex(where: { $0["id"] as? String == tabID })
+            else { return (status, data) }
+            var summary = tab.session
+            summary["messages"] = nil
+            summary["queued"] = nil
+            summary["sectionID"] = sessions[index]["sectionID"]
+            sessions[index] = summary
+            list["sessions"] = sessions
+            return (status, try JSONSerialization.data(withJSONObject: list))
+        }
+        await remote.refresh()
+
+        let localStore = DirectLocalStore(
+            directory: FileManager.default.temporaryDirectory.appendingPathComponent("topbar-long-\(UUID().uuidString)"),
+            defaults: defaults
+        )
+        let navigation = MacHomeNavigation()
+        navigation.showingInspector = false
+        let hosting = NSHostingController(rootView: MacHomeWindow(
+            env: env, remote: remote, voice: VoiceController(), navigation: navigation,
+            directLocal: DirectLocalChat(store: localStore)
+        ).preferredColorScheme(.dark))
+        hosting.sceneBridgingOptions = [.toolbars, .title]
+        let window = NSWindow(contentViewController: hosting)
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        window.toolbarStyle = .unified
+        window.titlebarAppearsTransparent = true
+        window.setContentSize(NSSize(width: 1280, height: 760))
+        window.isReleasedWhenClosed = false
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        try await Task.sleep(for: .milliseconds(350))
+
+        navigation.openTab(bassTabID)
+        try await Task.sleep(for: .milliseconds(450))
+        await remote.refresh()
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(remote.selectedSession?.title, longTitle)
+        XCTAssertEqual(remote.selectedSession?.isWaitingOnWait, true)
+        XCTAssertEqual(remote.selectedSession?.conciseHeaderMetadata, "Claude Code · 247k / 1.0M (25%)")
+
+        let outDir = (ProcessInfo.processInfo.environment["HOME_REVAMP_ARTIFACT_DIR"]
+            ?? ProcessInfo.processInfo.environment["TEST_RUNNER_HOME_REVAMP_ARTIFACT_DIR"])
+            .flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+        if let outDir { try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true) }
+
+        // From roomy down to the window's minimum width, then back up: nothing may overflow.
+        var textEnds: [CGFloat] = []
+        for width in [1700, 1280, 1100, 1024, 900, 760, 1024] as [CGFloat] {
+            remote.connectionState = .connected
+            window.setContentSize(NSSize(width: width, height: 760))
+            window.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(300))
+            textEnds.append(try assertTopBarKeepsButtons(
+                in: window, label: "\(Int(width)) pt", minimumButtonsWidth: 200, headerIsCut: width <= 1100,
+                screenshot: outDir?.appendingPathComponent("macos-topbar-long-\(Int(width)).png")
+            ))
+        }
+        XCTAssertGreaterThan(textEnds[0], textEnds[1] + 100, "the folder must show in a window with room for it")
+
+        // The tab starts working: Steer, Pause and Stop join the buttons while the title is at its widest.
+        tab.session["isStreaming"] = true
+        tab.session["status"] = "Running the ship gates on the frozen snapshot and comparing them with the last pass"
+        tab.session["activeWaitCount"] = 0
+        tab.session["activeWaitTitles"] = [String]()
+        // Shown at once, as a live status does; the fixture above answers later polls the same way.
+        var working = try XCTUnwrap(remote.selectedSession)
+        working.isStreaming = true
+        working.status = tab.session["status"] as? String
+        working.activeWaitCount = 0
+        working.activeWaitTitles = []
+        remote.selectedSession = working
+        remote.transcriptRevision += 1
+        try await Task.sleep(for: .milliseconds(450))
+        XCTAssertEqual(remote.selectedSession?.isStreaming, true)
+        // At the minimum width the buttons no longer fit with their text: Background and Inspector
+        // show only their icons, and every button still shows.
+        for width in [1024, 900, 760, 1280] as [CGFloat] {
+            remote.connectionState = .connected
+            window.setContentSize(NSSize(width: width, height: 760))
+            window.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(300))
+            try assertTopBarKeepsButtons(
+                in: window, label: "working, \(Int(width)) pt", minimumButtonsWidth: width == 760 ? 260 : 380,
+                headerIsCut: true,
+                screenshot: outDir?.appendingPathComponent("macos-topbar-working-\(Int(width)).png")
+            )
+        }
+    }
+
+    /// Every top bar item is on the bar (none in the ">>" overflow menu), the buttons sit at the
+    /// right edge, and the header text is drawn up to the buttons without running into them.
+    /// Returns where the header text ends.
+    @discardableResult
+    private func assertTopBarKeepsButtons(in window: NSWindow, label: String, minimumButtonsWidth: CGFloat,
+                                          headerIsCut: Bool, screenshot: URL?) throws -> CGFloat {
+        let toolbar = try XCTUnwrap(window.toolbar)
+        let hidden = toolbar.items.filter { item in !(toolbar.visibleItems ?? []).contains { $0 === item } }
+        XCTAssertTrue(hidden.isEmpty, "\(label): \(hidden.count) top bar item(s) fell into the >> overflow menu")
+        let placed = toolbar.items.compactMap { item -> CGRect? in
+            guard let view = item.view, view.window != nil, view.bounds.width > 10 else { return nil }
+            return view.convert(view.bounds, to: nil)
+        }.sorted { $0.minX < $1.minX }
+        let rep = try captureBitmap(window, preferWindowServer: true)
+        if let screenshot {
+            try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: screenshot)
+        }
+        XCTAssertGreaterThanOrEqual(placed.count, 2, "\(label): expected the title and the buttons on the bar")
+        let title = try XCTUnwrap(placed.first)
+        let buttons = try XCTUnwrap(placed.last)
+        XCTAssertGreaterThanOrEqual(buttons.maxX, window.frame.width - 40, "\(label): the buttons must stay at the right edge")
+        XCTAssertGreaterThan(buttons.width, minimumButtonsWidth, "\(label): every button must show")
+
+        // The header text's right edge, from the pixels on its row that differ from the bar's own color.
+        let scaleX = CGFloat(rep.pixelsWide) / max(1, window.frame.width)
+        let scaleY = CGFloat(rep.pixelsHigh) / max(1, window.frame.height)
+        let rowTop = Int((window.frame.height - title.midY - 7) * scaleY)
+        let rowBottom = Int((window.frame.height - title.midY + 7) * scaleY)
+        let bar = try XCTUnwrap(rep.colorAt(x: Int((title.minX - 3) * scaleX), y: rowTop)?.usingColorSpace(.sRGB))
+        var textMaxX: CGFloat?
+        for px in stride(from: Int(buttons.minX * scaleX) - 1, through: Int(title.minX * scaleX), by: -1) {
+            let drawn = stride(from: rowTop, through: rowBottom, by: 1).contains { py in
+                guard let color = rep.colorAt(x: px, y: py)?.usingColorSpace(.sRGB) else { return false }
+                return max(abs(color.redComponent - bar.redComponent), abs(color.greenComponent - bar.greenComponent),
+                           abs(color.blueComponent - bar.blueComponent)) > 0.12
+            }
+            if drawn {
+                textMaxX = CGFloat(px) / scaleX
+                break
+            }
+        }
+        let textEnd = try XCTUnwrap(textMaxX, "\(label): the header text must show")
+        XCTAssertLessThanOrEqual(textEnd, buttons.minX - 6, "\(label): the header text must end before the buttons")
+        if headerIsCut {
+            XCTAssertGreaterThanOrEqual(textEnd, buttons.minX - 60, "\(label): a long header must use the room up to the buttons")
+        }
+        return textEnd
+    }
+
+    func testTopBarTitleWidthIsTheRoomBetweenTheTitleAndTheButtons() {
+        let detail = CGRect(x: 268, y: 0, width: 832, height: 700)
+        // Placed by the toolbar: from the title's left edge to the buttons, less the gap.
+        XCTAssertEqual(MacHomeTopBarMetrics.titleMaxWidth(detailFrame: detail, titleMinX: 276, actionsMinX: 800), 510)
+        // Before the toolbar has placed anything: the default bar's buttons at the right edge.
+        XCTAssertEqual(MacHomeTopBarMetrics.titleMaxWidth(detailFrame: detail, titleMinX: nil, actionsMinX: nil), 502)
+        // Sidebar hidden: the title starts after the window buttons.
+        XCTAssertEqual(
+            MacHomeTopBarMetrics.titleMaxWidth(detailFrame: CGRect(x: 0, y: 0, width: 900, height: 700),
+                                               titleMinX: nil, actionsMinX: nil), 446)
+        // Positions left over from another layout are ignored, and the width is never negative.
+        XCTAssertEqual(MacHomeTopBarMetrics.titleMaxWidth(detailFrame: detail, titleMinX: 40, actionsMinX: 200), 502)
+        XCTAssertEqual(MacHomeTopBarMetrics.titleMaxWidth(detailFrame: detail, titleMinX: 700, actionsMinX: 706), 0)
+        XCTAssertEqual(MacHomeTopBarMetrics.titleMaxWidth(detailFrame: .zero, titleMinX: 276, actionsMinX: 800), 0)
+        // The buttons may fill what is left right of the title's anchor; any width before the first layout.
+        XCTAssertEqual(MacHomeTopBarMetrics.buttonsMaxWidth(detailFrame: detail, titleMinX: 276), 760)
+        XCTAssertEqual(MacHomeTopBarMetrics.buttonsMaxWidth(detailFrame: detail, titleMinX: nil), 760)
+        XCTAssertEqual(MacHomeTopBarMetrics.buttonsMaxWidth(detailFrame: .zero, titleMinX: nil), .infinity)
+    }
+
     /// Set `TEST_RUNNER_HOME_REVAMP_ARTIFACT_DIR` to export verified macOS PNG screenshots.
     func testHomeRevampMacScreenshots() async throws {
         let directory = ProcessInfo.processInfo.environment["TEST_RUNNER_HOME_REVAMP_ARTIFACT_DIR"]

@@ -18,6 +18,8 @@ struct MacHomeWindow: View {
     @AppStorage(CantripMascotName.storageKey) private var mascotName = ""
     @State private var showingMaintenance = false
     @State private var confirmingDirectLocalClear = false
+    /// Plain state, not observed here: only the top bar's title redraws when the window resizes.
+    @State private var topBar = MacHomeTopBarMetrics()
 
     init(env: HermesEnv, remote: CantripRemoteModel, voice: VoiceController, navigation: MacHomeNavigation,
          directLocal: DirectLocalChat) {
@@ -49,6 +51,7 @@ struct MacHomeWindow: View {
             // in an AppKit display-cycle loop, and avoid animating nested `NSHostingView` frames.
             Color.clear
                 .frame(minWidth: 460, maxWidth: .infinity, minHeight: 400, maxHeight: .infinity)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { topBar.setDetailFrame($0) }
                 .overlay {
                     HStack(spacing: 0) {
                         NavigationStack { detail }
@@ -120,6 +123,7 @@ struct MacHomeWindow: View {
                 sidebarColor: NSColor(CantripHomeTheme.sidebarSurface(for: colorScheme))
             )
         )
+        .background(MacHomeTopBarOverflowGuard(metrics: topBar, remote: remote, navigation: navigation))
         .toolbar(removing: .title)
         .toolbarBackground(canvasSurface, for: .windowToolbar)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
@@ -234,18 +238,13 @@ struct MacHomeWindow: View {
         return navigation.section.title
     }
 
+    /// What the agent is doing, else an open tab's folder. The backend and context use aren't
+    /// repeated here: the composer's model chip and Model Settings show them.
     private var detailNavigationSubtitle: String {
         if navigation.showingDirectLocal { return "On this Mac · not synced" }
         if paused { return "Agent paused" }
         if vm.isWorking { return vm.runStatusText ?? "Working…" }
         if !remote.isConnected { return remote.connectionLabel }
-        if isTabOpen || navigation.section == .chat,
-           let metadata = remote.selectedSession?.conciseHeaderMetadata {
-            if isTabOpen, let folder = remote.selectedSession?.workdir, !folder.isEmpty {
-                return "\(metadata) · \((folder as NSString).abbreviatingWithTildeInPath)"
-            }
-            return metadata
-        }
         if isTabOpen, let folder = remote.selectedSession?.workdir, !folder.isEmpty {
             return (folder as NSString).abbreviatingWithTildeInPath
         }
@@ -332,13 +331,10 @@ struct MacHomeWindow: View {
             && remote.selectedSession?.isWaitingOnWait == true
     }
 
-    /// Single-line inline title + muted metadata aligned vertically with the window traffic lights (Concept 1).
+    /// Single-line inline title and a muted detail, aligned vertically with the window traffic
+    /// lights (Concept 1). `MacHomeTopBarTitle` keeps it beside the buttons, however long it is.
     private var inlineHeaderTitle: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(detailNavigationTitle)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
+        MacHomeTopBarTitle(metrics: topBar, title: detailNavigationTitle, detail: detailNavigationSubtitle) {
             if isSelectedTabWaiting {
                 HStack(spacing: 4) {
                     Image(systemName: "hourglass")
@@ -350,116 +346,113 @@ struct MacHomeWindow: View {
                 .help(remote.selectedSession?.activeWaitSummary() ?? "Waiting on an active wait")
                 .accessibilityIdentifier("home.header.waiting")
             }
-            if !detailNavigationSubtitle.isEmpty {
-                Text(detailNavigationSubtitle)
-                    .font(.system(size: 12.5, weight: .regular))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
         }
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(.leading, 4)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("home.header.title")
     }
 
     /// Direct local mode: its settings and conversation; nothing here talks to the paired host.
     @ToolbarContentBuilder private var directLocalToolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
-            HStack(spacing: 6) {
-                Button {
-                    navigation.showingDirectLocalSettings = true
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 12, weight: .medium))
-                        Text("Settings")
-                            .font(.system(size: 12, weight: .medium))
+            MacHomeTopBarButtons(metrics: topBar) {
+                HStack(spacing: 6) {
+                    Button {
+                        navigation.showingDirectLocalSettings = true
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.system(size: 12, weight: .medium))
+                            MacHomeTopBarButtonTitle("Settings")
+                        }
+                        .foregroundStyle(Color.primary.opacity(0.84))
+                        .padding(.horizontal, 10)
+                        .frame(height: 27)
+                        .background(
+                            CantripHomeTheme.toolbarPillFill(for: colorScheme),
+                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(CantripHomeTheme.toolbarPillBorder(for: colorScheme), lineWidth: 1)
+                        )
                     }
-                    .foregroundStyle(Color.primary.opacity(0.84))
-                    .padding(.horizontal, 10)
-                    .frame(height: 27)
-                    .background(
-                        CantripHomeTheme.toolbarPillFill(for: colorScheme),
-                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .strokeBorder(CantripHomeTheme.toolbarPillBorder(for: colorScheme), lineWidth: 1)
-                    )
+                    .buttonStyle(.plain)
+                    .help("Local model server, model, context and system prompt")
+                    .accessibilityLabel("Local Model Settings")
+                    moreMenu
                 }
-                .buttonStyle(.plain)
-                .help("Local model server, model, context and system prompt")
-                moreMenu
+                .padding(.trailing, 4)
             }
-            .padding(.trailing, 4)
         }
         .sharedBackgroundVisibility(.hidden)
     }
 
     /// A project tab: Stop (when working), Background, Inspector toggle, Terminal, and More menu.
     /// Delivery mode and Model/Backend controls live cleanly inside the floating composer card.
+    /// Short of room, the labelled buttons show only their icons (`MacHomeTopBarButtons`).
     @ToolbarContentBuilder private var tabToolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
-            HStack(spacing: 6) {
-                if let session = remote.selectedSession {
-                    CantripTabStatePill(session: session)
-                    CantripTabRunControls(remote: remote, session: session, compact: false)
-                }
-                CantripStopButton(
-                    session: remote.selectedSession,
-                    isConnected: remote.isConnected,
-                    isMutating: remote.isMutating,
-                    isStopping: remote.stoppingSessionID != nil
-                        && remote.stoppingSessionID == remote.selectedSessionID,
-                    onStop: vm.stopRemote
-                )
-                .disabled(vm.sending)
-                if let agent = remote.selectedAgent {
-                    Button {
-                        navigation.editingAgent = agent
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "slider.horizontal.3")
-                                .font(.system(size: 12, weight: .medium))
-                            Text("Edit Profile")
-                                .font(.system(size: 12, weight: .medium))
-                        }
-                        .foregroundStyle(Color.primary.opacity(0.88))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(CantripHomeTheme.toolbarPillFill(for: colorScheme), in: Capsule())
-                        .overlay(Capsule().strokeBorder(CantripHomeTheme.toolbarPillBorder(for: colorScheme), lineWidth: 1))
+            MacHomeTopBarButtons(metrics: topBar) {
+                HStack(spacing: 6) {
+                    if let session = remote.selectedSession {
+                        CantripTabStatePill(session: session)
+                        CantripTabRunControls(remote: remote, session: session, compact: false)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("toolbar.agent.editProfile")
+                    CantripStopButton(
+                        session: remote.selectedSession,
+                        isConnected: remote.isConnected,
+                        isMutating: remote.isMutating,
+                        isStopping: remote.stoppingSessionID != nil
+                            && remote.stoppingSessionID == remote.selectedSessionID,
+                        onStop: vm.stopRemote
+                    )
+                    .disabled(vm.sending)
+                    if let agent = remote.selectedAgent {
+                        Button {
+                            navigation.editingAgent = agent
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "slider.horizontal.3")
+                                    .font(.system(size: 12, weight: .medium))
+                                MacHomeTopBarButtonTitle("Edit Profile")
+                            }
+                            .foregroundStyle(Color.primary.opacity(0.88))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(CantripHomeTheme.toolbarPillFill(for: colorScheme), in: Capsule())
+                            .overlay(Capsule().strokeBorder(CantripHomeTheme.toolbarPillBorder(for: colorScheme), lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Edit this agent's profile")
+                        .accessibilityLabel("Edit Profile")
+                        .accessibilityIdentifier("toolbar.agent.editProfile")
+                    }
+                    if CantripBrowserPreviewLogic.shouldShowToolbarInspectButton(
+                        session: remote.selectedSession,
+                        browserStatus: remote.browserStatus
+                    ) {
+                        inspectPageToolbarButton
+                    }
+                    backgroundToolbarButton
+                    inspectorToolbarButton
+                    terminalToolbarButton
+                    moreMenu
                 }
-                if CantripBrowserPreviewLogic.shouldShowToolbarInspectButton(
-                    session: remote.selectedSession,
-                    browserStatus: remote.browserStatus
-                ) {
-                    inspectPageToolbarButton
-                }
-                backgroundToolbarButton
-                inspectorToolbarButton
-                terminalToolbarButton
-                moreMenu
+                .padding(.trailing, 4)
             }
-            .padding(.trailing, 4)
         }
         .sharedBackgroundVisibility(.hidden)
     }
 
     @ToolbarContentBuilder private var homeToolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
-            HStack(spacing: 6) {
-                backgroundToolbarButton
-                inspectorToolbarButton
-                terminalToolbarButton
-                moreMenu
+            MacHomeTopBarButtons(metrics: topBar) {
+                HStack(spacing: 6) {
+                    backgroundToolbarButton
+                    inspectorToolbarButton
+                    terminalToolbarButton
+                    moreMenu
+                }
+                .padding(.trailing, 4)
             }
-            .padding(.trailing, 4)
         }
         .sharedBackgroundVisibility(.hidden)
     }
@@ -475,8 +468,7 @@ struct MacHomeWindow: View {
                 Image(systemName: "clock")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(highlighted ? CantripHomeTheme.workingAmber : Color.primary.opacity(0.80))
-                Text("Background")
-                    .font(.system(size: 12, weight: .medium))
+                MacHomeTopBarButtonTitle("Background")
                     .foregroundStyle(highlighted ? Color.primary : Color.primary.opacity(0.82))
                 if inputCount > 0 {
                     Text("?")
@@ -529,8 +521,7 @@ struct MacHomeWindow: View {
                 Image(systemName: "viewfinder")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(active ? CantripHomeTheme.accentSky : Color.primary.opacity(0.82))
-                Text("Inspect Page")
-                    .font(.system(size: 12, weight: .medium))
+                MacHomeTopBarButtonTitle("Inspect Page")
                     .foregroundStyle(active ? CantripHomeTheme.accentSky : Color.primary.opacity(0.84))
             }
             .padding(.horizontal, 9)
@@ -567,8 +558,7 @@ struct MacHomeWindow: View {
                 Image(systemName: "sidebar.right")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(active ? CantripHomeTheme.accentSky : Color.primary.opacity(0.82))
-                Text("Inspector")
-                    .font(.system(size: 12, weight: .medium))
+                MacHomeTopBarButtonTitle("Inspector")
                     .foregroundStyle(
                         active
                             ? (colorScheme == .dark ? Color(red: 0.576, green: 0.773, blue: 0.992) : CantripHomeTheme.accentBlue)

@@ -398,25 +398,6 @@ struct MacHomeChatView: View {
         }
     }
 
-    /// Quieter chat header metadata: concise backend + real context usage, without duplicating the Tailscale URL.
-    private var subtitle: String {
-        if paused { return "Agent paused" }
-        if vm.isWorking { return vm.runStatusText ?? "Working…" }
-        if !remote.isConnected { return remote.connectionLabel }
-        if let metadata = remote.selectedSession?.conciseHeaderMetadata {
-            if isTab, let folder = remote.selectedSession?.workdir, !folder.isEmpty {
-                return "\(metadata) · \((folder as NSString).abbreviatingWithTildeInPath)"
-            }
-            return metadata
-        }
-        if isTab {
-            let state = CantripTabRowText.state(for: remote.selectedSession, connection: remote.connectionState).text
-            guard let folder = remote.selectedSession?.workdir, !folder.isEmpty else { return state }
-            return "\(state) · \((folder as NSString).abbreviatingWithTildeInPath)"
-        }
-        return ""
-    }
-
     // MARK: Input
 
     /// A tab's live background subagents (build/upload/download watchers), as iOS lists them
