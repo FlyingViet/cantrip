@@ -131,6 +131,15 @@ CONTRACTS = [
         ("Sources/Cantrip/GracefulRestart.swift",
          "try VerificationStamp.require(problem: stagedBuildProblem(), override: unverified", "_ = (stagedBuildProblem(), unverified"),
     ),
+    Contract(
+        "contract-maintenance-gates-build",
+        "a rebuild or update asked for from a paired device runs the verification gate before it builds",
+        [("Sources/Cantrip/RemoteMaintenance.swift",
+          ['try await command("/usr/bin/make", ["verify-gate"], showOutput: true)',
+           'try await command("/usr/bin/make", ["app"], showOutput: true)'])],
+        ("Sources/Cantrip/RemoteMaintenance.swift",
+         'try await command("/usr/bin/make", ["verify-gate"], showOutput: true)', ""),
+    ),
 ]
 
 

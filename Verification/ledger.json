@@ -40,6 +40,7 @@
   "contract-sse-no-gapped-replay": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "catchUpLocked replays from the ring only when the ring's floor is at or before the cursor"},
   "contract-transcript-recycled-row-reset": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a recycled transcript cell drops the previous row's content before measuring"},
   "contract-restart-checks-stamp": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the restart paths call the staged-build stamp check before anything else changes"},
+  "contract-maintenance-gates-build": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "paired-device rebuild and update run make verify-gate before make app (the order make test-maintenance runs for real)"},
 
   "suite-make-check": {"tier": "EXISTING SUITE", "exercises": "suite", "summary": "make check (linters, parity, guards, privacy scan)"},
   "suite-fuzz-child-tab-merge": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ChildTabMergeFuzzXCTests (seeded state-machine fuzz with shrinking)"},

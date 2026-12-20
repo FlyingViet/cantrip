@@ -58,7 +58,8 @@ stays disabled while any tab is running, queued, or running a shell command.
 A source build is made only from sources the [verification gate](../Verification/README.md)
 has passed. **Update and Restart** runs the gate after pulling (a few minutes when
 the sources changed; it needs Xcode and Java) and leaves the running Cantrip
-untouched if it fails. `make app` on its own stops with the list of files changed
+untouched if it fails. Update and Rebuild from a paired device do the same.
+`make app` on its own stops with the list of files changed
 since the last pass; run `Scripts/verify-gate` first. `cantrip restart` refuses a
 staged build whose stamp is missing or was made for another binary. The overrides
 (`CANTRIP_VERIFY_OVERRIDE="why"` for the build, `cantrip restart --unverified "why"`)

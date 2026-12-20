@@ -302,6 +302,11 @@ final class RemoteMaintenance {
             throw RemoteMaintenanceError(status: 409, message: "Resolve merge conflicts on the Mac before rebuilding.")
         }
         try requireIdle()
+        // `make app` builds only sources the verification gate has passed (Verification/README.md).
+        // Unchanged sources reuse their stamp; a failed gate ends the job here with its report.
+        try phase("building", "Running the verification gate. The current app stays open.")
+        try await command("/usr/bin/make", ["verify-gate"], showOutput: true)
+        try requireIdle()
         try phase("building", "Building and signing Cantrip. The current app stays open.")
         try await command("/usr/bin/make", ["app"], showOutput: true)
         guard installedBuild != nil else {

@@ -13,8 +13,8 @@ extension SessionTabTests {
         defer { try? fm.removeItem(at: root) }
         try PropertyListSerialization.data(fromPropertyList: ["CantripBuildIdentity": "built-test"],
             format: .xml, options: 0).write(to: app.appendingPathComponent("Contents/Info.plist"))
-        try "app:\n\t@printf 'fixture build complete\\n'\n".write(to: repo.appendingPathComponent("Makefile"),
-            atomically: true, encoding: .utf8)
+        try "verify-gate:\n\t@printf 'fixture gate passed\\n'\napp:\n\t@printf 'fixture build complete\\n'\n"
+            .write(to: repo.appendingPathComponent("Makefile"), atomically: true, encoding: .utf8)
         try "Cantrip.app/\n".write(to: repo.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
         func git(_ args: [String], in directory: URL) async throws {
             _ = try await RemoteMaintenance.runCommand("/usr/bin/git", args, directory) { _ in }
@@ -31,6 +31,7 @@ extension SessionTabTests {
         let manager = SessionManager()
         let stateFile = root.appendingPathComponent("state/state.json")
         var builds = 0, restarts = 0, failBuild = false, busyDuringRestart = false, homeRuns = 0
+        var gates = 0, failGate = false
         var verifiedBundles: [String] = []
         let runner: RemoteMaintenance.Runner = { executable, arguments, directory, output in
             if executable == "/usr/bin/codesign" {
@@ -38,7 +39,13 @@ extension SessionTabTests {
                 if busyDuringRestart { manager.active.isStreaming = true }
                 return ""
             }
-            if executable == "/usr/bin/make" {
+            if executable == "/usr/bin/make", arguments == ["verify-gate"] {
+                // The verification gate runs before every build; a build never starts without it.
+                gates += 1
+                precondition(gates == builds + 1, "the gate runs once before each build: \(gates) vs \(builds)")
+                if failGate { throw RemoteMaintenanceError(status: 422, message: "Fixture gate failure") }
+            } else if executable == "/usr/bin/make" {
+                precondition(arguments == ["app"] && gates == builds + 1, "a build follows a passed gate: \(arguments)")
                 builds += 1
                 await output(String(repeating: "build output\n", count: 2000))
                 if failBuild { throw RemoteMaintenanceError(status: 422, message: "Fixture build failure") }
@@ -100,6 +107,14 @@ extension SessionTabTests {
         precondition(service.snapshot().job?.phase == "failed" && builds == 0)
         let preserved = try String(contentsOf: edit, encoding: .utf8)
         precondition(preserved == "Keep this local work")
+        // A failed verification gate ends the job before anything is built.
+        failGate = true
+        _ = try service.start(action(.rebuild))
+        try await wait()
+        precondition(service.snapshot().job?.phase == "failed" && gates == 1 && builds == 0,
+                     "a failed gate must not build: \(String(describing: service.snapshot().job))")
+        failGate = false
+        gates = 0
         let rebuild = action(.rebuild)
         _ = try service.start(rebuild)
         try await wait()

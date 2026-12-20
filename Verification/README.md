@@ -86,6 +86,7 @@ under a hash of just their inputs, so an edit to a Python file does not re-run T
 |---|---|
 | `make app` | `verify-stamp` runs first: no stamp for the current sources, no build. The message names the files changed since the last pass. The stamp is written into the bundle before signing, and the signed binary's hash is recorded against it. |
 | `./install.sh`, `Scripts/self-update.sh` | Run the gate, then `make app`. |
+| Update or Rebuild from a paired device | Runs `make verify-gate`, then `make app`; a failed gate ends the job with its report and nothing is built. |
 | `cantrip restart`, `cantrip daemon restart` | Refuse to install a staged build whose embedded stamp is missing, failed, or was not made for that binary. Release (Developer ID) installs are outside the gate. |
 | `Scripts/verify-gate --check-app Cantrip.app` | Says whether an installed app's binary is one the gate vouched for, and whether this checkout has moved on since. |
 
@@ -93,6 +94,10 @@ The override is explicit and logged, never silent: `CANTRIP_VERIFY_OVERRIDE="why
 (or `./install.sh`), and `cantrip restart --unverified "why"`. Each use appends a line to
 `~/.cache/Cantrip/verify-gate/overrides.log`. A build made under an override carries that in
 its stamp, and `--check-app` never reports it as verified.
+
+Not checked against the stamp: the restart a paired device asks for, the **Restart to Install**
+button and the swap of a staged build at launch. They install what `make app` staged, and
+`make app` is gated; a build staged under an override goes through them without a second prompt.
 
 Stamps, suite results, build records and the override log live in
 `~/.cache/Cantrip/verify-gate` (`CANTRIP_VERIFY_CACHE` moves it). This is a process control, not
