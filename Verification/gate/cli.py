@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from . import SCHEMA, contracts, fingerprint, ledger as ledger_module, obligations, store, suites
+from . import SCHEMA, SUPPORT_TIERS, TIERS, contracts, fingerprint, ledger as ledger_module, obligations, store, suites
 from .model import Result
 
 TAG = "[verify-gate]"
@@ -162,7 +162,8 @@ def run(args) -> int:
         say()
     elif not args.quiet:
         tiers = stamp["obligations"].get("by_tier", {})
-        say(f"{TAG} " + ", ".join(f"{tier} {v['passed']}/{v['count']}" for tier, v in tiers.items()))
+        say(f"{TAG} " + ", ".join(f"{tier} {tiers[tier]['passed']}/{tiers[tier]['count']}"
+                                  for tier in TIERS + SUPPORT_TIERS if tier in tiers))
         for uid in stamp.get("unresolved", []):
             say(f"{TAG} unresolved: {uid}")
     if full_failures:
