@@ -1490,6 +1490,7 @@ struct ChatView: View {
             let canInspectPage = vm.activeLane.usesCantripRemote
                 && remote.selectedSession?.isLocalPrivate != true
                 && remote.selectedSession?.isMuse != true
+            let threadReplies = TurnThreadReplies.counts(in: remote)
             ForEach(vm.turns) { turn in
                 let remoteMessage = vm.activeLane.usesCantripRemote ? vm.remoteMessage(for: turn.id) : nil
                 if let remoteMessage, foldedConsultations.foldedIDs.contains(remoteMessage.id) {
@@ -1553,6 +1554,7 @@ struct ChatView: View {
                             && inspectedActivityMessageID == remoteMessage?.id,
                         threadLine: remoteMessage.flatMap { threadLines[$0.id] },
                         isLatestBrowserReply: remoteMessage != nil && remoteMessage?.id == latestBrowserReplyID,
+                        threadReplyCount: remoteMessage.flatMap { threadReplies[$0.id] } ?? 0,
                         onInspectPage: canInspectPage ? {
                             guard CantripSwipeTaps.allowsTap() else { return }
                             composerFocused = false
@@ -1659,7 +1661,7 @@ struct ChatView: View {
         let canInspectPage = usesRemote
             && session?.isLocalPrivate != true
             && session?.isMuse != true
-        let threadReplies = session?.threadReplies ?? [:]
+        let threadReplies = TurnThreadReplies.counts(in: remote)
 
         rows.reserveCapacity(rows.count + vm.turns.count + outboxItems.count + 2)
         for turn in vm.turns {
@@ -1759,6 +1761,7 @@ struct ChatView: View {
                     isReasoningInspected: isReasoningInspected,
                     threadLine: line,
                     isLatestBrowserReply: isLatestBrowserReply,
+                    threadReplyCount: replyCount,
                     onInspectPage: canInspectPage ? {
                         guard CantripSwipeTaps.allowsTap() else { return }
                         composerFocused = false

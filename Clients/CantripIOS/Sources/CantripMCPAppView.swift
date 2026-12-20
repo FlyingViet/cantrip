@@ -13,7 +13,7 @@ struct MCPAppActions {
 }
 
 struct CantripMCPAppStack: View {
-    @ObservedObject var remote: CantripRemoteModel
+    let remote: CantripRemoteModel
     let sessionID: String?
     let apps: [CantripRemoteMCPAppSummary]
 
@@ -84,7 +84,7 @@ private final class CantripMCPAppPayloadCache {
 }
 
 private struct CantripMCPAppRemoteInlineView: View {
-    @ObservedObject var remote: CantripRemoteModel
+    let remote: CantripRemoteModel
     let sessionID: String
     let summary: CantripRemoteMCPAppSummary
 

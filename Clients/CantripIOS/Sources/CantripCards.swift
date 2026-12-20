@@ -576,7 +576,7 @@ struct CantripCardIcon: View {
 
 struct CantripCardStack: View {
     let cards: [CantripCard]
-    @ObservedObject var remote: CantripRemoteModel
+    let remote: CantripRemoteModel
     /// Cards out of date that the Mac is rebuilding: they say so instead of passing as current.
     var updating: Set<String> = []
 
@@ -599,7 +599,7 @@ struct CantripCardStack: View {
 /// stacked inside, the source's update time and attribution at the bottom.
 struct CantripCardPanel: View {
     let card: CantripCard
-    @ObservedObject var remote: CantripRemoteModel
+    let remote: CantripRemoteModel
     /// 680 pt under a reply; a view's own screen fills its readable width.
     var maxWidth: CGFloat = 680
     /// Out of date while the Mac rebuilds it: the footer says "Updating…" after its time.
@@ -803,7 +803,7 @@ struct CantripCardPanel: View {
 struct CantripCardBlockView: View {
     let block: CantripCard.Block
     let isFirst: Bool
-    @ObservedObject var remote: CantripRemoteModel
+    let remote: CantripRemoteModel
     /// The card's ID and this block's place, for a collapsed list's open state.
     var stateKey: String? = nil
     @ObservedObject private var disclosures = CantripCardDisclosures.shared
@@ -1438,7 +1438,7 @@ struct CantripCardItemRow: View {
 struct CantripCardItemThumbnail: View {
     let imageID: String
     let symbol: String?
-    @ObservedObject var remote: CantripRemoteModel
+    let remote: CantripRemoteModel
     @State private var image: UIImage?
 
     var body: some View {
@@ -1461,7 +1461,7 @@ struct CantripCardItemThumbnail: View {
                 .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
         )
         .accessibilityHidden(true)
-        .task(id: "\(remote.usageIdentity)/\(imageID)") {
+        .cantripUsageTask(remote, id: imageID) {
             image = try? await remote.linkPreviewImage(id: imageID)
         }
     }
@@ -1470,7 +1470,7 @@ struct CantripCardItemThumbnail: View {
 struct CantripCardImage: View {
     let imageID: String
     let label: String?
-    @ObservedObject var remote: CantripRemoteModel
+    let remote: CantripRemoteModel
     @State private var image: UIImage?
 
     var body: some View {
@@ -1486,7 +1486,7 @@ struct CantripCardImage: View {
         .accessibilityElement()
         .accessibilityLabel(label ?? "")
         .accessibilityHidden(label == nil)
-        .task(id: "\(remote.usageIdentity)/\(imageID)") {
+        .cantripUsageTask(remote, id: imageID) {
             image = try? await remote.linkPreviewImage(id: imageID)
         }
     }

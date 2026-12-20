@@ -1384,13 +1384,15 @@ struct CantripSpaceRunnerScreen: View {
 
 struct CantripLiveChatSpaceLaunchCards: View {
     let messageText: String
-    @ObservedObject var remote: CantripRemoteModel
+    let remote: CantripRemoteModel
     let onOpenSpace: (String) -> Void
 
     var body: some View {
-        let matched = CantripSpaceSummary.mentioned(in: messageText, spaces: remote.homeSpaces)
-        if !matched.isEmpty {
-            CantripChatSpaceLaunchCards(spaces: matched, onOpenSpace: onOpenSpace)
+        CantripPublishedValue(remote.$homeSpaces, initial: remote.homeSpaces) { spaces in
+            let matched = CantripSpaceSummary.mentioned(in: messageText, spaces: spaces)
+            if !matched.isEmpty {
+                CantripChatSpaceLaunchCards(spaces: matched, onOpenSpace: onOpenSpace)
+            }
         }
     }
 }

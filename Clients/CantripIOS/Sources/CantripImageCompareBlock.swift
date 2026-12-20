@@ -12,7 +12,7 @@ struct CantripImageCompareBlock: View {
     }
 
     let block: CantripCard.Block
-    @ObservedObject var remote: CantripRemoteModel
+    let remote: CantripRemoteModel
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif

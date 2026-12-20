@@ -309,7 +309,7 @@ enum ChatImageClipboard {
 
 struct ChatGeneratedImagePreview: View {
     let source: ChatMessageImage
-    @ObservedObject var remote: CantripRemoteModel
+    let remote: CantripRemoteModel
     @State private var image: UIImage?
     @State private var errorMessage: String?
     @State private var retry = 0
@@ -384,7 +384,7 @@ struct ChatGeneratedImagePreview: View {
         .accessibilityValue(errorMessage ?? (image == nil ? "Loading" : ""))
         .accessibilityHint(errorMessage == nil ? "View full image. Pinch to zoom." : "Double-tap to retry loading")
         .accessibilityIdentifier("chat.generatedPreview")
-        .task(id: "\(remote.usageIdentity)/\(source.sessionID ?? "")/\(source.id)/\(retry)") {
+        .cantripUsageTask(remote, id: "\(source.sessionID ?? "")/\(source.id)/\(retry)") {
             image = nil
             errorMessage = nil
             do {
@@ -417,25 +417,27 @@ struct ChatGeneratedImagePreview: View {
 
 struct ChatImageGallery: View {
     let images: [ChatMessageImage]
-    @ObservedObject var remote: CantripRemoteModel
+    let remote: CantripRemoteModel
 
     var body: some View {
         if !images.isEmpty {
-            // A wrapping grid keeps all four attachments reachable on narrow phones.
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 88, maximum: 104))], alignment: .leading) {
-                ForEach(Array(images.enumerated()), id: \.element.id) { index, image in
-                    ChatImageThumbnail(source: image, remote: remote, index: index, size: 88)
+            CantripPublishedValue(remote.$usageIdentity, initial: remote.usageIdentity) { identity in
+                // A wrapping grid keeps all four attachments reachable on narrow phones.
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 88, maximum: 104))], alignment: .leading) {
+                    ForEach(Array(images.enumerated()), id: \.element.id) { index, image in
+                        ChatImageThumbnail(source: image, remote: remote, index: index, size: 88)
+                    }
                 }
+                .frame(maxWidth: 220, alignment: .leading)
+                .id(identity)
             }
-            .frame(maxWidth: 220, alignment: .leading)
-            .id(remote.usageIdentity)
         }
     }
 }
 
 struct ChatImageThumbnail: View {
     let source: ChatMessageImage
-    @ObservedObject var remote: CantripRemoteModel
+    let remote: CantripRemoteModel
     let index: Int
     var size: CGFloat = 104
     @State private var image: UIImage?
@@ -493,7 +495,7 @@ struct ChatImageThumbnail: View {
         .accessibilityLabel("Attached image \(index + 1)")
         .accessibilityValue(errorMessage ?? (image == nil ? "Loading" : ""))
         .accessibilityHint(errorMessage == nil ? "View full image" : "Double-tap to retry loading")
-        .task(id: "\(remote.usageIdentity)/\(source.sessionID ?? "")/\(source.id)/\(retry)") {
+        .cantripUsageTask(remote, id: "\(source.sessionID ?? "")/\(source.id)/\(retry)") {
             image = nil
             errorMessage = nil
             do {

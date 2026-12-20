@@ -108,7 +108,7 @@ struct CantripPlaceCard: Codable, Equatable, Sendable {
 
 struct CantripLinkPreviewCardView: View {
     let card: CantripLinkPreview
-    @ObservedObject var remote: CantripRemoteModel
+    let remote: CantripRemoteModel
     @Environment(\.openURL) private var openURL
     @State private var image: UIImage?
     @State private var icon: UIImage?
@@ -172,14 +172,14 @@ struct CantripLinkPreviewCardView: View {
         .accessibilityLabel("\(card.title), \(card.domain)")
         .accessibilityAddTraits(.isLink)
         .accessibilityIdentifier("chat.linkPreview.\(card.domain)")
-        .task(id: "\(remote.usageIdentity)/\(card.imageID ?? "")") {
+        .cantripUsageTask(remote, id: card.imageID ?? "") {
             guard let imageID = card.imageID, !imageID.isEmpty else {
                 image = nil
                 return
             }
             image = try? await remote.linkPreviewImage(id: imageID)
         }
-        .task(id: "\(remote.usageIdentity)/icon/\(card.iconID ?? "")") {
+        .cantripUsageTask(remote, id: "icon/\(card.iconID ?? "")") {
             guard let iconID = card.iconID, CantripLinkPreview.validImageID(iconID) else {
                 icon = nil
                 return

@@ -178,6 +178,7 @@ struct MacHomeChatView: View {
             let latestBrowserReplyID = CantripBrowserPreviewLogic.latestBrowserReplyID(in: transcriptMessages)
             let canInspectPage = remote.selectedSession?.isLocalPrivate != true
                 && remote.selectedSession?.isMuse != true
+            let threadReplies = TurnThreadReplies.counts(in: remote)
             ForEach(vm.turns) { turn in
                 let message = vm.remoteMessage(for: turn.id)
                 if let message, foldedConsultations.foldedIDs.contains(message.id) {
@@ -238,6 +239,7 @@ struct MacHomeChatView: View {
                             && navigation.inspectedActivityMessageID == message?.id,
                         threadLine: message.flatMap { threadLines[$0.id] },
                         isLatestBrowserReply: message != nil && message?.id == latestBrowserReplyID,
+                        threadReplyCount: message.flatMap { threadReplies[$0.id] } ?? 0,
                         onInspectPage: canInspectPage ? {
                             remote.openBrowserInspector(for: remote.selectedSessionID)
                         } : nil,

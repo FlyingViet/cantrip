@@ -236,6 +236,28 @@ CONTRACTS = [
           ["var lastActivityDate: Date? {", "StateStore.shared.cachedSessionUpdatedAt(id)"])],
         ("Sources/Cantrip/State/HomeFTS5Retrieval.swift", "pruneBlobs: .inBackground", "pruneBlobs: .inline"),
     ),
+    Contract(
+        "contract-transcript-rows-hold-model",
+        "views inside transcript rows hold the model without observing it; thread reply counts and the image "
+        "gallery's Mac identity reach them as values",
+        [("Clients/CantripIOS/Sources/CantripCards.swift",
+          ["struct CantripCardStack: View { let cards: [CantripCard] let remote: CantripRemoteModel",
+           "struct CantripCardPanel: View { let card: CantripCard let remote: CantripRemoteModel",
+           "struct CantripCardBlockView: View { let block: CantripCard.Block let isFirst: Bool "
+           "let remote: CantripRemoteModel"]),
+         ("Clients/CantripIOS/Sources/ChatImages.swift",
+          ["struct ChatImageGallery: View { let images: [ChatMessageImage] let remote: CantripRemoteModel",
+           "CantripPublishedValue(remote.$usageIdentity, initial: remote.usageIdentity)"]),
+         ("Clients/CantripIOS/Sources/Chat/ChatTurnViews.swift",
+          ["TurnThreadReplies(remote: remote, message: message, sessionID: sessionID, count: threadReplyCount)",
+           "ChatImageGallery(images: images, remote: remote)",
+           "struct TurnThreadReplies: View { let remote: CantripRemoteModel"]),
+         ("Clients/CantripIOS/Sources/CantripPublishedValue.swift",
+          ["guard let self, self.value != next else { return }"])],
+        ("Clients/CantripIOS/Sources/CantripCards.swift",
+         "struct CantripCardStack: View {\n    let cards: [CantripCard]\n    let remote: CantripRemoteModel",
+         "struct CantripCardStack: View {\n    let cards: [CantripCard]\n    @ObservedObject var remote: CantripRemoteModel"),
+    ),
 ]
 
 

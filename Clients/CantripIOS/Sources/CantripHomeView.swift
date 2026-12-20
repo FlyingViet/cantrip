@@ -1917,7 +1917,7 @@ struct CantripArtifactCardLabel: View {
 /// Cards in a Home list (Tasks, a workspace, a record): edge to edge, no row chrome.
 struct CantripHomeCardsRow: View {
     let cards: [CantripCard]
-    @ObservedObject var remote: CantripRemoteModel
+    let remote: CantripRemoteModel
 
     var body: some View {
         CantripCardStack(cards: cards, remote: remote)
@@ -1939,13 +1939,15 @@ struct CantripHomeCardsRowStyle: ViewModifier {
 /// version and says it's updating while it's out of date, rechecked each minute.
 struct CantripHomeRunCardsRow: View {
     let run: CantripHomeTaskRun
-    @ObservedObject var remote: CantripRemoteModel
+    let remote: CantripRemoteModel
 
     var body: some View {
         if run.cards?.contains(where: { $0.live == true }) == true {
-            TimelineView(.periodic(from: .now, by: 60)) { context in
-                let shown = CantripHomeLiveCards.shown(run, live: remote.homeLiveCards, now: context.date)
-                CantripCardStack(cards: shown.cards, remote: remote, updating: shown.updating)
+            CantripPublishedValue(remote.$homeLiveCards, initial: remote.homeLiveCards) { live in
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    let shown = CantripHomeLiveCards.shown(run, live: live, now: context.date)
+                    CantripCardStack(cards: shown.cards, remote: remote, updating: shown.updating)
+                }
             }
             .modifier(CantripHomeCardsRowStyle())
         } else {

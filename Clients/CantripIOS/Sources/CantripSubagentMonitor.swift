@@ -324,7 +324,7 @@ struct CantripBackgroundTasksView: View {
 }
 
 struct CantripSubagentStack: View {
-    @ObservedObject var remote: CantripRemoteModel
+    let remote: CantripRemoteModel
     let sessionID: String?
     let subagents: [CantripRemoteSubagent]
     private let finishedInitiallyExpanded: Bool
@@ -372,7 +372,7 @@ struct CantripSubagentStack: View {
 }
 
 private struct CantripSubagentFinishedGroup: View {
-    @ObservedObject var remote: CantripRemoteModel
+    let remote: CantripRemoteModel
     let sessionID: String?
     let subagents: [CantripRemoteSubagent]
     @State private var expanded: Bool
@@ -410,7 +410,7 @@ private struct CantripSubagentFinishedGroup: View {
 }
 
 struct CantripSubagentCard: View {
-    @ObservedObject var remote: CantripRemoteModel
+    let remote: CantripRemoteModel
     let sessionID: String?
     let subagent: CantripRemoteSubagent
     /// Collapsed, the card is one row: the name, then what it's doing and for how long, with Stop.

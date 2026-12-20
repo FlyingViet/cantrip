@@ -4,7 +4,7 @@ import SwiftUI
 /// (`activity.browser`). Follows the page while browsing is active and hides automatically once
 /// the agent finishes browsing or the reply ends. Tap to open the interactive inspector view.
 struct CantripBrowserPreviewCard: View {
-    @ObservedObject var remote: CantripRemoteModel
+    let remote: CantripRemoteModel
     let live: Bool
     var activityKey: String = ""
     var onAttach: ((CantripBrowserContextAttachment) -> Void)? = nil

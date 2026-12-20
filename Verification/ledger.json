@@ -61,6 +61,7 @@
   "suite-familiar-roundups": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "FamiliarRoundUpXCTests: at most 3 notifications a day, none from 10 PM to 8 AM, held notes in the 8 AM round-up, per-bot autonomy persists across a reload"},
   "suite-state-read-connection": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "StateReadConnectionXCTests: a long read on the read connection blocks neither sessionUpdatedAt nor a write, cached row counts and cached session times follow every write and rollback, retrieval returns before the blob cleanup"},
   "contract-home-search-off-write-connection": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "HomeFTS5Retrieval reads through readQuery and cachedRowCount and defers the blob cleanup; lastActivityDate reads the cached session time"},
+  "contract-transcript-rows-hold-model": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "views inside transcript rows hold CantripRemoteModel with let; thread reply counts come from the row builder and the image gallery reads usageIdentity alone"},
   "suite-log-write-failure": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "LogWriteFailureXCTests: appends to a closed descriptor, a read-only handle and a full disk image come back as errors"},
   "suite-verification-stamp": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "VerificationStampXCTests: the restart gate's embedded-stamp check and logged override"},
 
@@ -179,6 +180,14 @@
    "status": "fixed",
    "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-20, on a clone of a 1.3 GB state database: before, one search took 4045 ms (3743 ms of it the orphaned-blob scan inside a write transaction) and a concurrent sessionUpdatedAt waited 3726 ms; after, 467 ms and 17 ms, with the retrieved context byte-identical. Negative controls seen: with readQuery routed back to the write connection testLongReadOnReadConnectionDoesNotBlockSessionUpdatedAt fails; with the cleanup inline again testRetrievalLeavesBlobCleanupToTheBackground fails. Committed on a perf branch; in no installed build yet."},
    "obligations": ["suite-state-read-connection", "contract-home-search-off-write-connection"]
+  },
+  {
+   "id": "client-chat-redraws-on-every-model-change",
+   "title": "The chat redrew far more than it showed: views inside transcript rows observed the whole remote model, so every poll and published change re-ran their bodies",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "unresolved",
+   "install": {"host": "n/a", "clients": "pending install", "evidence": "2026-12-20: client code on a perf branch, in no TestFlight or Home window build yet. CantripPublishedValueTests passes in the shared Mac suite (make test in Clients/CantripGatewayMac); with the box's changed-value guard removed its first test fails."},
+   "obligations": ["contract-transcript-rows-hold-model"]
   }
  ],
  "unresolved_failures": [
@@ -279,6 +288,14 @@
    "summary": "Nothing the stamp requires runs the Familiar client: grass settling, toy play and drag-to-invite are pinned by a source contract only.",
    "evidence": "IslandBeachTests (trail fades after 2.5 s, push cap, cleared paths and lots, slots, rally hits, ball rest persists) and FamiliarIslandUITests.testDraggingAToyOntoABotInvitesThemToPlay run on simulators against the island fixture, outside the stamp.",
    "closes_when": "A real-code obligation runs the Familiar island tests in the gate, and a build with grass and toys is confirmed on a device."
+  },
+  {
+   "id": "client-redraw-fixes-unproven-in-stamp",
+   "entry": "client-chat-redraws-on-every-model-change",
+   "kind": "missing proof",
+   "summary": "The stamp only pins the source text. The client unit tests run in the Mac and iOS suites outside the stamp, and no test counts how often a row's body runs in a live window.",
+   "evidence": "2026-12-20: the shared Mac suite (601 tests) passes with the change. Hitch ratio and main-thread stalls before and after are not in the repository.",
+   "closes_when": "A build with the change is installed and a profile of the Home window or the smoothness probe on a device is recorded, or the gate runs the client suites."
   }
  ],
  "referenced_suites": ["ios-fuzz-and-transcript", "watch-fuzz", "make-test", "feature-map"],

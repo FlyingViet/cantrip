@@ -33,6 +33,9 @@ struct TurnView: View, Equatable {
     var threadLine: CantripThreadLine? = nil
     /// True when this is the newest assistant reply that used browser tools (shows `Inspect Page` after streaming ends).
     var isLatestBrowserReply: Bool = false
+    /// Cantrip Home: how many replies this prompt's thread has in the open tab ("N Replies"), read
+    /// by whoever builds the row so the row itself doesn't observe the model.
+    var threadReplyCount: Int = 0
     /// Only true for hostless standalone surfaces (such as Mac Direct Local) that have no bottom
     /// activity bar mascot; Cantrip Chat & Mac Home show a single mascot in the bottom status row.
     var showsInlineThinkingIndicator: Bool = false
@@ -117,8 +120,8 @@ struct TurnView: View, Equatable {
                         remote: remote
                     )
                     .modifier(messageMenu(previewCornerRadius: 11))
-                    if let message = remoteMessage, let sessionID = cantripSessionID {
-                        TurnThreadReplies(remote: remote, message: message, sessionID: sessionID)
+                    if threadReplyCount > 0, let message = remoteMessage, let sessionID = cantripSessionID {
+                        TurnThreadReplies(remote: remote, message: message, sessionID: sessionID, count: threadReplyCount)
                     }
                     if let usage = remoteMessage?.promptUsage {
                         CantripPromptUsageLine(usage: usage)
@@ -143,7 +146,9 @@ struct TurnView: View, Equatable {
                         Spacer(minLength: dynamicTypeSize.isAccessibilitySize ? 8 : 40)
                         VStack(alignment: .leading, spacing: 8) {
                             if !turn.text.isEmpty { PromptTextView(text: turn.text, mentionStyle: .onAccent) }
-                            ChatImageGallery(images: turn.images ?? [], remote: remote)
+                            if let images = turn.images, !images.isEmpty {
+                                ChatImageGallery(images: images, remote: remote)
+                            }
                         }
                         .padding(.horizontal, 15).padding(.vertical, 10)
                         .background(
@@ -170,8 +175,8 @@ struct TurnView: View, Equatable {
                         .frame(maxWidth: 640, alignment: .trailing)
                         .modifier(messageMenu(previewCornerRadius: 16))
                     }
-                    if let message = remoteMessage, let sessionID = cantripSessionID {
-                        TurnThreadReplies(remote: remote, message: message, sessionID: sessionID)
+                    if threadReplyCount > 0, let message = remoteMessage, let sessionID = cantripSessionID {
+                        TurnThreadReplies(remote: remote, message: message, sessionID: sessionID, count: threadReplyCount)
                     }
                     if let clock = CantripActivityTimeFormat.clock(remoteMessage?.createdAt) {
                         Text(clock)
@@ -497,6 +502,7 @@ struct TurnView: View, Equatable {
             && lhs.isActivityInspected == rhs.isActivityInspected
             && lhs.isReasoningInspected == rhs.isReasoningInspected
             && lhs.isLatestBrowserReply == rhs.isLatestBrowserReply
+            && lhs.threadReplyCount == rhs.threadReplyCount
             && lhs.showsInlineThinkingIndicator == rhs.showsInlineThinkingIndicator
             && (lhs.onInspectPage == nil) == (rhs.onInspectPage == nil)
             && (lhs.onAttachBrowserContext == nil) == (rhs.onAttachBrowserContext == nil)
@@ -545,19 +551,27 @@ struct TurnView: View, Equatable {
 }
 
 /// "N Replies" under a Home prompt whose thread other messages split up. The count comes with
-/// the conversation, so prompts in older pages stay current too.
+/// the conversation, so prompts in older pages stay current too; the row's builder reads it
+/// (`counts(in:)`) and passes it in.
 struct TurnThreadReplies: View {
-    @ObservedObject var remote: CantripRemoteModel
+    let remote: CantripRemoteModel
     let message: CantripRemoteMessage
     let sessionID: String
+    let count: Int
 
     var body: some View {
-        if let session = remote.selectedSession, session.id == sessionID,
-           let count = session.threadReplies?[message.id], count > 0 {
+        if count > 0 {
             CantripThreadRepliesButton(count: count, promptID: message.id, prompt: message.presentedText,
                                        sessionID: sessionID, remote: remote)
                 .padding(.trailing, 6)
         }
+    }
+
+    /// Reply counts by prompt ID for the open tab; none while the loaded conversation is another tab's.
+    @MainActor
+    static func counts(in remote: CantripRemoteModel) -> [String: Int] {
+        guard let session = remote.selectedSession, session.id == remote.selectedSessionID else { return [:] }
+        return session.threadReplies ?? [:]
     }
 }
 
