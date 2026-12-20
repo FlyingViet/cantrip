@@ -149,8 +149,17 @@ final class CantripListPollingTests: XCTestCase {
         let decoded = try XCTUnwrap(model.listingInHand)
         XCTAssertEqual(decoded.etag, tag(current))
 
-        // One poll settles what opening the first tab did to its row; the next ones find nothing new.
-        await model.refresh()
+        // Opening the first tab rewrites its row when its answer lands, and the poll after that
+        // compares the list once more. Wait for both; the polls after them find nothing new.
+        for _ in 0..<300 where model.selectedSession?.id != tabA || model.selectingSessionID != nil || model.isRefreshing {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(model.selectedSession?.id, tabA)
+        for _ in 0..<5 {
+            let writes = model.sessionsWrites, comparisons = model.listComparisons
+            await model.refresh()
+            if model.sessionsWrites == writes, model.listComparisons == comparisons { break }
+        }
         let before = listingAnswers.count
         let published = storage(model.sessions)
         let compared = model.listComparisons
