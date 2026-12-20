@@ -1,0 +1,156 @@
+{
+ "schema": 1,
+ "scope": "This ledger lists the bugs Cantrip keeps checking for and what checks each one. A passing gate means every obligation below passed and every negative control was caught for the fingerprinted sources. It is not a claim that the app is correct: bounded models, hand-written abstractions and synthetic inputs prove only what each obligation says.",
+ "obligations": {
+  "tlc-BackendFailoverLifecycle": {"tier": "MODEL CHECKED", "exercises": "model", "summary": "TLC: failover never records a silent empty turn as a reply, never halts while a usable backup exists, never loops"},
+  "tlc-SSEResyncReplay": {"tier": "MODEL CHECKED", "exercises": "model", "summary": "TLC: no lost or duplicated SSE events at any client lag, ring size or reconnect order in the model"},
+  "tlc-InputPromptDelivery": {"tier": "MODEL CHECKED", "exercises": "model", "summary": "TLC: a pending prompt is shown on an attached open tab, or a refresh that will show it is armed"},
+  "tlc-MCPRelayIdentity": {"tier": "MODEL CHECKED", "exercises": "model", "summary": "TLC: every legitimate backend hello is accepted; terminals, other tabs and impersonated siblings are rejected"},
+  "tlc-DuplexVoiceLifecycle": {"tier": "MODEL CHECKED", "exercises": "model", "folded": true, "summary": "TLC over the existing duplex voice lifecycle spec (make check-formal)"},
+  "tlc-ChildTabMergeRollout": {"tier": "MODEL CHECKED", "exercises": "model", "folded": true, "summary": "TLC over the existing child-tab merge rollout spec (make check-formal)"},
+  "exec-spec-BackendFailoverLifecycle": {"tier": "MODEL CHECKED", "exercises": "model", "summary": "the executable form used for trace checks explores exactly the state space TLC does"},
+  "exec-spec-SSEResyncReplay": {"tier": "MODEL CHECKED", "exercises": "model", "summary": "the executable form used for trace checks explores exactly the state space TLC does"},
+  "exec-spec-InputPromptDelivery": {"tier": "MODEL CHECKED", "exercises": "model", "summary": "the executable form used for trace checks explores exactly the state space TLC does"},
+  "exec-spec-MCPRelayIdentity": {"tier": "MODEL CHECKED", "exercises": "model", "summary": "the executable form used for trace checks explores exactly the state space TLC does"},
+
+  "trace-failover-kernel": {"tier": "TRACE CONFORMANCE", "exercises": "real-code", "summary": "seeded runs of the real classifier, limit tracker, fallback picker and empty-turn check stay inside BackendFailoverLifecycle"},
+  "trace-sse-broker": {"tier": "TRACE CONFORMANCE", "exercises": "real-code", "summary": "seeded publish/disconnect/reconnect runs of the real RemoteSSEBroker stay inside SSEResyncReplay"},
+  "trace-prompt-host": {"tier": "TRACE CONFORMANCE", "exercises": "real-code", "summary": "seeded runs of the real ChatSession input requests (raise, answer, timed expiry, turn stop) stay inside InputPromptDelivery"},
+  "trace-relay-registry": {"tier": "TRACE CONFORMANCE", "exercises": "real-code", "summary": "seeded launch/configure/hello runs of the real sandbox registry and MCPRelay.authenticatePeer stay inside MCPRelayIdentity"},
+
+  "diff-limit-classification": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "failover class, limit verdict and reset time of every corpus phrase match an independent reference"},
+  "diff-replay-window": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the broker's replay-or-resync choice matches an independent reference for every cursor, ring size and gap limit in the grid"},
+  "diff-relay-decisions": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "every hello in the model's input space gets the decision the spec's decision function gives"},
+  "probe-relay-strict-backend": {"tier": "DIFFERENTIAL", "exercises": "real-code", "probe": true, "summary": "probe of an open question: would the relay also pass the stricter rule (a stamped backend must be one the registry holds for that tab)?"},
+  "probe-relay-unknown-tab-claim": {"tier": "DIFFERENTIAL", "exercises": "real-code", "probe": true, "summary": "probe of an open gap: does the relay reject an unstamped backend claim for a tab the registry does not know?"},
+
+  "fixture-silent-empty-turn": {"tier": "REPLAY FIXTURE", "exercises": "fixture", "summary": "the silent-empty-turn sequence is forbidden; the failed-over sequence is allowed"},
+  "fixture-stale-tab-catchup": {"tier": "REPLAY FIXTURE", "exercises": "fixture", "summary": "the gapped replay to a stale tab is forbidden; resync from one snapshot is allowed"},
+  "fixture-prompt-hidden-until-reopen": {"tier": "REPLAY FIXTURE", "exercises": "fixture", "summary": "a count change that arms no refresh is forbidden; the refreshing sequence is allowed"},
+  "fixture-relay-failover-home": {"tier": "REPLAY FIXTURE", "exercises": "fixture", "summary": "rejecting the backend the host launched for Home after a failover is forbidden; accepting it is allowed"},
+  "fixture-individual-quota-phrase": {"tier": "REPLAY FIXTURE", "exercises": "fixture", "summary": "the quota-reached wording is a usage limit with its reset time, for the reference and the real classifier"},
+  "fixture-transcript-row-frames": {"tier": "REPLAY FIXTURE", "exercises": "fixture", "summary": "row frames laid out with a recycled cell's stale height intersect; the corrected frames do not"},
+
+  "contract-failover-fail-closed-last-resort": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "automaticFailover keeps the call shape the failover trace recorder mirrors"},
+  "contract-empty-turn-fails-turn": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the turn-finish path calls emptyTurnFailure before marking the turn succeeded"},
+  "contract-individual-quota-rule": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "isLimitError keeps the quota-wording rule"},
+  "contract-open-ended-prompt-no-timer": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "receiveInput starts an expiry timer only for requests that expire"},
+  "contract-open-tab-prompt-refresh": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the iOS/Mac Home model and the web app fetch the open tab when its pending-input count differs from what is shown"},
+  "contract-relay-authorized-backends": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "authenticatePeer reads the tab's authorized set and treats a stamp as the caller's only identity"},
+  "contract-sse-no-gapped-replay": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "catchUpLocked replays from the ring only when the ring's floor is at or before the cursor"},
+  "contract-transcript-recycled-row-reset": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a recycled transcript cell drops the previous row's content before measuring"},
+  "contract-restart-checks-stamp": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the restart paths call the staged-build stamp check before anything else changes"},
+
+  "suite-make-check": {"tier": "EXISTING SUITE", "exercises": "suite", "summary": "make check (linters, parity, guards, privacy scan)"},
+  "suite-fuzz-child-tab-merge": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ChildTabMergeFuzzXCTests (seeded state-machine fuzz with shrinking)"},
+  "suite-sse-regressions": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "RemoteSSECatchUpPlanXCTests and RemoteSSEResyncXCTests"},
+  "suite-relay-identity-regressions": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "MCPRelayBackendIdentityXCTests"},
+  "suite-verification-stamp": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "VerificationStampXCTests: the restart gate's embedded-stamp check and logged override"},
+
+  "gate-fixtures-current": {"tier": "GOVERNANCE", "exercises": "fixture", "summary": "the committed fixtures and phrase corpus are exactly what their generators write"},
+  "ledger-coverage": {"tier": "GOVERNANCE", "exercises": "ledger", "summary": "every ledger obligation ran and passed, fixed entries keep real-code coverage, nothing was dropped since the last commit"}
+ },
+ "entries": [
+  {
+   "id": "prompt-hidden-until-reopen",
+   "title": "A question or approval from an agent did not appear until the tab was reopened",
+   "refs": {"handoffs": ["26919398"], "commits": ["2215e829", "6df5b728"]},
+   "status": "fixed",
+   "install": {"host": "installed", "clients": "unknown", "evidence": "2026-12-19: the maintainer's host build v1.1.36-45-gb5576787 contains both commits by subject. Whether the iPhone/iPad build on devices contains 2215e829 cannot be read from the repository."},
+   "obligations": ["tlc-InputPromptDelivery", "exec-spec-InputPromptDelivery", "trace-prompt-host", "fixture-prompt-hidden-until-reopen", "contract-open-ended-prompt-no-timer", "contract-open-tab-prompt-refresh"]
+  },
+  {
+   "id": "silent-empty-backend-turn",
+   "title": "A backend turn that produced nothing was recorded as a finished reply",
+   "refs": {"handoffs": ["A5A30B71"], "commits": ["a9d246e7"]},
+   "status": "fixed",
+   "install": {"host": "installed", "clients": "n/a", "evidence": "2026-12-19: the maintainer's host build v1.1.36-45-gb5576787 contains the commit by subject."},
+   "obligations": ["tlc-BackendFailoverLifecycle", "exec-spec-BackendFailoverLifecycle", "trace-failover-kernel", "fixture-silent-empty-turn", "contract-empty-turn-fails-turn"]
+  },
+  {
+   "id": "individual-quota-phrase-failover",
+   "title": "A quota-reached message with a reset time was not treated as a usage limit, so the turn did not fail over",
+   "refs": {"handoffs": ["C4F571A7"], "commits": ["326c9602", "db1a0ecf", "057f9cb6"]},
+   "status": "fixed",
+   "install": {"host": "installed", "clients": "n/a", "evidence": "2026-12-19: the maintainer's host build v1.1.36-45-gb5576787 contains the three commits by subject."},
+   "obligations": ["tlc-BackendFailoverLifecycle", "trace-failover-kernel", "diff-limit-classification", "fixture-individual-quota-phrase", "contract-individual-quota-rule", "contract-failover-fail-closed-last-resort"]
+  },
+  {
+   "id": "relay-spoofed-backend-home",
+   "title": "The MCP relay rejected Home's own backend as a spoofed identity after a failover",
+   "refs": {"handoffs": [], "commits": ["52ee63fa", "2c8f7e68", "31264ce5"]},
+   "status": "fixed",
+   "install": {"host": "installed", "clients": "n/a", "evidence": "2026-12-19: the maintainer's host build v1.1.36-45-gb5576787 contains all three commits by subject, and its relay accepts this tab's backend. 52ee63fa and 2c8f7e68 are not ancestors of the branch this ledger was seeded on; 31264ce5 carries the fix there."},
+   "obligations": ["tlc-MCPRelayIdentity", "exec-spec-MCPRelayIdentity", "trace-relay-registry", "diff-relay-decisions", "fixture-relay-failover-home", "contract-relay-authorized-backends", "suite-relay-identity-regressions"]
+  },
+  {
+   "id": "sse-catchup-loss-stale-tabs",
+   "title": "A tab that had been away lost events when it caught up over SSE",
+   "refs": {"handoffs": [], "commits": ["fc1e4b6e"]},
+   "status": "fixed",
+   "install": {"host": "installed", "clients": "unknown", "evidence": "2026-12-19: the maintainer's host build v1.1.36-45-gb5576787 contains the commit by subject."},
+   "obligations": ["tlc-SSEResyncReplay", "exec-spec-SSEResyncReplay", "trace-sse-broker", "diff-replay-window", "fixture-stale-tab-catchup", "contract-sse-no-gapped-replay", "suite-sse-regressions"]
+  },
+  {
+   "id": "ios-transcript-rows-overlap",
+   "title": "Transcript rows drew over each other on iPhone after a cell was recycled",
+   "refs": {"handoffs": [], "commits": ["d675b3a6"]},
+   "status": "unresolved",
+   "install": {"host": "n/a", "clients": "unknown", "evidence": "The fix is client code. Whether the build on devices contains d675b3a6 cannot be read from the repository."},
+   "obligations": ["fixture-transcript-row-frames", "contract-transcript-recycled-row-reset"]
+  }
+ ],
+ "unresolved_failures": [
+  {
+   "id": "transcript-overlap-unproven-in-stamp",
+   "entry": "ios-transcript-rows-overlap",
+   "kind": "missing proof",
+   "summary": "Nothing the stamp requires lays out real transcript rows.",
+   "evidence": "The stamp covers this bug with a synthetic frame fixture and a source contract only. Real cells are measured by CantripCollectionTranscriptTests, which needs an iPhone simulator and runs with `Scripts/verify-gate --full` (suite ios-fuzz-and-transcript). No report since d675b3a6 says whether the overlap is gone on a device.",
+   "closes_when": "A real-code obligation for row layout is part of the stamp, and a build containing d675b3a6 is confirmed on a device."
+  },
+  {
+   "id": "prompt-client-refresh-unproven-in-stamp",
+   "entry": "prompt-hidden-until-reopen",
+   "kind": "missing proof",
+   "summary": "The client half of the fix (fetch the open tab when its pending count changes) is model-checked and pinned by a source contract, not executed by the stamp.",
+   "evidence": "The real client path runs in CantripSSETests.testPromptOnOpenTabShowsFromSSEWithoutSwitchingTabs, which needs an iPhone simulator and runs with `Scripts/verify-gate --full`. The host half is executed by trace-prompt-host.",
+   "closes_when": "The client reconcile path is executed by an obligation the stamp requires."
+  },
+  {
+   "id": "client-builds-on-devices-unknown",
+   "entry": "prompt-hidden-until-reopen",
+   "kind": "external wait",
+   "summary": "The iPhone/iPad fixes reach devices through TestFlight; the repository cannot show which build a device runs.",
+   "evidence": "2215e829 and d675b3a6 change Clients/CantripIOS. iOS ships through ios-testflight.yml, outside this gate.",
+   "closes_when": "A TestFlight build containing both commits is confirmed installed."
+  },
+  {
+   "id": "relay-backend-without-registry-backing",
+   "entry": "relay-spoofed-backend-home",
+   "kind": "open gap",
+   "probe": "probe-relay-strict-backend",
+   "summary": "A host stamp is taken as the caller's backend even when the registry does not hold that backend for the tab. This looks intended, and is waiting for the maintainer to say so.",
+   "evidence": "probe-relay-strict-backend compares every recorded decision of the real MCPRelay.authenticatePeer with the stricter rule and reports how many differ. The stamp is read from the verified process tree, a caller cannot set it, and a hello that claims a different backend than its stamp is rejected. No exploit identified. Checking the stamp against the registry could bring back the bug in fixture-relay-failover-home whenever the registry lags a launch. A read-only consult with the security auditor tab on 2026-12-19 reached the same view; it was not a formal review. The spec states the looser rule as an assumption (Specs/tla/MCPRelayIdentity.tla).",
+   "closes_when": "The maintainer records the stamp-only rule as intended (this item and the probe are then retired and the spec's assumption becomes its rule), or the relay checks the stamp against a registry that cannot lag a launch."
+  },
+  {
+   "id": "relay-unknown-tab-keeps-claim",
+   "entry": "relay-spoofed-backend-home",
+   "kind": "open gap",
+   "probe": "probe-relay-unknown-tab-claim",
+   "summary": "For a tab the registry does not know, an unstamped caller's own backend claim is kept.",
+   "evidence": "probe-relay-unknown-tab-claim counts such hellos in the recorded decisions of the real MCPRelay.authenticatePeer. The caller has already passed the relay's process-ancestry check for that tab and cannot cross tabs; it can only label itself as another backend within its own tab. WorkspaceSandbox.swift documents the behaviour as intended. No exploit identified. Whether any per-backend policy or tool allowlist depends on that label has not been traced.",
+   "closes_when": "authenticatePeer rejects those claims (the probe passes; the gate then fails until this item is removed), or the label is shown not to gate anything and the maintainer accepts it."
+  }
+ ],
+ "referenced_suites": ["ios-fuzz-and-transcript", "watch-fuzz", "make-test", "feature-map"],
+ "assumptions": [
+  "Each trace recorder maps real Swift state to the spec's variables by hand; a wrong mapping could hide a divergence.",
+  "The SSE and prompt traces drive the real host code against the spec's model of a client, not the iPhone app.",
+  "TLC explores bounded models (3 backends, 5 SSE frames, 3 prompt events, 2 tabs and 3 backends for the relay).",
+  "The limit-phrase corpus is synthetic. A provider wording outside it is not covered until it is added.",
+  "The stamp and its cache are a process control, not a security boundary: whoever can write the cache folder can write a stamp."
+ ],
+ "retired": []
+}

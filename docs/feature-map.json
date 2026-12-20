@@ -1340,7 +1340,7 @@
         "Sources/Cantrip/RemoteControl/RemoteQueueRoutes.swift",
         "Sources/Cantrip/RunJournal.swift"
       ],
-      "navigation": "Use `cantrip queue list|edit|merge|reorder|remove`, `cantrip restart [--when-idle|--now|status|cancel]`, Home `cantrip-queue`/`cantrip-restart` blocks, or the Queued Messages sheet across macOS, iOS/Duo, and Windows.",
+      "navigation": "Use `cantrip queue list|edit|merge|reorder|remove`, `cantrip restart [--when-idle|--now|status|cancel]` (a staged build without a passing verification stamp needs `--unverified \"why\"`), Home `cantrip-queue`/`cantrip-restart` blocks, or the Queued Messages sheet across macOS, iOS/Duo, and Windows.",
       "driver": "shell-test",
       "spec": {
         "command": ["make", "test-run-journal"]
@@ -1349,6 +1349,64 @@
         "assertions": [
           "Queue edits, merges (including Home handoff lineage and Depends on preservation), and reorders persist across RunJournal replay and compaction",
           "Graceful restart enforces AgentPolicy quiet windows, keeps abrupt-kill guardrails intact, checkpoints running tabs cleanly, and resumes interrupted turns strictly before dequeuing queued prompts"
+        ]
+      }
+    },
+    {
+      "id": "macos-verification-gate",
+      "platform": "macos",
+      "title": "Cumulative Verification Gate, Ledger & Stamped Installs",
+      "ownerPaths": [
+        "Scripts/verify-gate",
+        "Verification/ledger.json",
+        "Verification/gate/cli.py",
+        "Verification/gate/ledger.py",
+        "Verification/gate/obligations.py",
+        "Sources/Cantrip/VerificationStamp.swift",
+        "Tests/VerifyGateTests/test_verify_gate.py"
+      ],
+      "navigation": "Run `Scripts/verify-gate` (`--ledger` prints every bug, its obligations and what is unresolved). `make app`, `./install.sh` and `cantrip restart` refuse sources or a staged build without a passing stamp; `CANTRIP_VERIFY_OVERRIDE=\"why\"` and `cantrip restart --unverified \"why\"` are the logged overrides.",
+      "driver": "shell-test",
+      "spec": {
+        "command": ["make", "test-verify-gate"]
+      },
+      "proof": {
+        "assertions": [
+          "A missing or stale stamp blocks with a message naming the changed files; an override needs a reason and is appended to the override log",
+          "A trace with an injected out-of-spec step is rejected at that step; a ledger that lost an obligation, a real-code proof or a negative control fails",
+          "A stamp copied onto a different binary is not a verified build"
+        ]
+      }
+    },
+    {
+      "id": "ios-verification-gate-suites",
+      "platform": "ios",
+      "title": "Verification Gate: Duplex Voice Fuzz, Open-Tab Prompt & Recycled Transcript Rows",
+      "ownerPaths": [
+        "Clients/CantripIOS/Tests/DuplexVoiceFuzzTests.swift",
+        "Clients/CantripIOS/Sources/Remote/CantripRemoteModel+SSE.swift",
+        "Clients/CantripIOS/Sources/CantripTranscriptCollectionView.swift",
+        "Verification/ledger.json"
+      ],
+      "navigation": "Run `Scripts/verify-gate --full`: the client-side suites the ledger references for the prompt-on-open-tab and transcript-overlap bugs.",
+      "driver": "xcuitest",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "Hermes",
+        "onlyTesting": [
+          "HermesTests/DuplexVoiceFuzzTests",
+          "HermesTests/CantripSSETests/testPromptOnOpenTabShowsFromSSEWithoutSwitchingTabs",
+          "HermesTests/CantripCollectionTranscriptTests/testRecycledCellFitsCompletedAnswerAndThreadQuoteOnFirstPass",
+          "HermesTests/CantripCollectionTranscriptTests/testReturningToChangedReplyDoesNotReuseOldHeightAboveStatusCard"
+        ]
+      },
+      "proof": {
+        "assertions": [
+          "The seeded duplex voice fuzz suite passes on a leased iPhone simulator",
+          "A question raised on the open tab shows from SSE without switching tabs",
+          "A recycled transcript cell fits its new row on the first pass"
         ]
       }
     },

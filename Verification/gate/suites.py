@@ -1,0 +1,180 @@
+"""The slow parts of the gate: TLC, the Swift recorders and suites, `make check`.
+
+Each suite names the files it depends on. Its result (verdict plus the artifacts the Python
+obligations read) is cached under a hash of those files, so an edit elsewhere doesn't re-run it.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Dict, Optional, Tuple
+
+from . import fingerprint, store
+
+SWIFT_FILTER = "|".join([
+    "VerificationTraceXCTests", "VerificationStampXCTests", "ChildTabMergeFuzzXCTests",
+    "RemoteSSECatchUpPlanXCTests", "RemoteSSEResyncXCTests", "MCPRelayBackendIdentityXCTests",
+])
+TRACE_FILES = ("limit_classification.json", "replay_window.json", "sse_traces.json", "failover_traces.json",
+               "prompt_traces.json", "relay_decisions.json", "relay_traces.json")
+
+
+@dataclass
+class Suite:
+    name: str
+    title: str
+    inputs: Optional[Tuple[str, ...]]  # path prefixes; None: every fingerprinted file
+    run: Callable[[Path, Path], dict]
+    referenced: bool = False  # run only with --full; shown, never required for the stamp
+
+
+def _run(command, cwd: Path, log: Path, env: Optional[dict] = None, timeout: int = 3600) -> int:
+    log.parent.mkdir(parents=True, exist_ok=True)
+    merged = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+    merged.update(env or {})
+    with open(log, "w") as handle:
+        handle.write("$ " + " ".join(command) + "\n")
+        handle.flush()
+        try:
+            return subprocess.run(command, cwd=str(cwd), stdout=handle, stderr=subprocess.STDOUT,
+                                  env=merged, timeout=timeout).returncode
+        except subprocess.TimeoutExpired:
+            handle.write(f"\n[verify-gate] timed out after {timeout}s\n")
+            return 124
+        except OSError as error:
+            handle.write(f"\n[verify-gate] could not start: {error}\n")
+            return 127
+
+
+def _tail(log: Path, lines: int = 25) -> str:
+    try:
+        return "\n".join(log.read_text(errors="replace").splitlines()[-lines:])
+    except OSError:
+        return ""
+
+
+def run_tlc(root: Path, work: Path) -> dict:
+    out = work / "formal"
+    out.mkdir(parents=True, exist_ok=True)
+    log = work / "tlc.log"
+    code = _run(["bash", "Scripts/check-formal.sh"], root, log,
+                env={"CANTRIP_FORMAL_OUT_DIR": str(out), "TLC_WORKERS": "4"})
+    summary = {}
+    try:
+        summary = json.loads((out / "tlc-summary.json").read_text())
+    except (OSError, ValueError):
+        pass
+    return {"passed": code == 0 and bool(summary.get("specs")), "exit": code,
+            "detail": f"{len(summary.get('specs', []))} specs model-checked, "
+                      f"{len(summary.get('negativeControls', []))} broken variants rejected",
+            "artifacts": {"summary": summary}, "log_tail": "" if code == 0 else _tail(log)}
+
+
+def run_swift_host(root: Path, work: Path) -> dict:
+    traces = work / "traces"
+    traces.mkdir(parents=True, exist_ok=True)
+    home = Path(tempfile.mkdtemp(prefix="cantrip-verify-home-"))
+    log = work / "swift-host.log"
+    try:
+        # A temporary home: the recorders and suites never touch the user's Cantrip state.
+        code = _run(["swift", "test", "-j", "4", "--filter", SWIFT_FILTER], root, log,
+                    env={"HOME": str(home), "CFFIXED_USER_HOME": str(home),
+                         "CANTRIP_VERIFY_TRACE_DIR": str(traces)})
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+    text = log.read_text(errors="replace") if log.exists() else ""
+    classes: Dict[str, Dict[str, int]] = {}
+    for match in re.finditer(r"Test Case '-\[\w+\.(\w+) (\w+)\]' (passed|failed)", text):
+        entry = classes.setdefault(match.group(1), {"passed": 0, "failed": 0})
+        entry[match.group(3)] += 1
+    artifacts = {"classes": classes}
+    missing = []
+    for name in TRACE_FILES:
+        try:
+            artifacts[name] = json.loads((traces / name).read_text())
+        except (OSError, ValueError):
+            missing.append(name)
+    total = sum(c["passed"] + c["failed"] for c in classes.values())
+    failed = sum(c["failed"] for c in classes.values())
+    return {"passed": code == 0 and not missing and total > 0 and failed == 0, "exit": code,
+            "detail": f"{total - failed}/{total} XCTest cases in {len(classes)} classes"
+                      + (f"; missing recordings: {', '.join(missing)}" if missing else ""),
+            "artifacts": artifacts, "log_tail": "" if code == 0 and not missing else _tail(log, 40)}
+
+
+def run_make_check(root: Path, work: Path) -> dict:
+    log = work / "make-check.log"
+    code = _run(["make", "check"], root, log, timeout=1800)
+    return {"passed": code == 0, "exit": code, "detail": "make check " + ("passed" if code == 0 else f"exit {code}"),
+            "artifacts": {}, "log_tail": "" if code == 0 else _tail(log, 40)}
+
+
+def _shell_suite(command: str, timeout: int = 5400):
+    def run(root: Path, work: Path) -> dict:
+        log = work / "referenced.log"
+        code = _run(["bash", "-c", command], root, log, timeout=timeout)
+        return {"passed": code == 0, "exit": code, "detail": "passed" if code == 0 else f"exit {code}",
+                "artifacts": {}, "log_tail": "" if code == 0 else _tail(log, 40)}
+    return run
+
+
+APPLE_CLIENT_INPUTS = ("Clients/CantripIOS/",)
+FEATURE_MAP_INPUTS = ("docs/feature-map.json", "Scripts/cantrip-verify")
+
+SUITES = [
+    Suite("tlc", "TLC model checking (make check-formal)",
+          ("Specs/tla/", "Scripts/check-formal.sh", "Scripts/export_tla_statechart.py"), run_tlc),
+    Suite("swift-host", "Swift recorders and host suites (swift test)",
+          ("Sources/Cantrip/", "Tests/DuplexVoiceTests/", "Package.swift", "Verification/fixtures/corpus/"),
+          run_swift_host),
+    Suite("make-check", "make check", None, run_make_check),
+    # Referenced suites: simulators and full builds. `--full` runs them; the stamp doesn't need them.
+    # Both go through Scripts/cantrip-verify, which leases and releases the simulator.
+    Suite("ios-fuzz-and-transcript",
+          "Hermes DuplexVoiceFuzzTests, open-tab prompt and recycled transcript rows (cantrip-verify, iPhone simulator)",
+          APPLE_CLIENT_INPUTS + FEATURE_MAP_INPUTS,
+          _shell_suite("python3 Scripts/cantrip-verify run ios-verification-gate-suites"), referenced=True),
+    Suite("watch-fuzz", "CantripWatchTests incl. WatchDuplexFuzzTests (cantrip-verify, Apple Watch simulator)",
+          APPLE_CLIENT_INPUTS + FEATURE_MAP_INPUTS,
+          _shell_suite("python3 Scripts/cantrip-verify run watch-suite"), referenced=True),
+    Suite("make-test", "make test", None, _shell_suite("make test", timeout=7200), referenced=True),
+    Suite("feature-map", "Scripts/cantrip-verify list (docs/feature-map.json loads)", FEATURE_MAP_INPUTS,
+          _shell_suite("python3 Scripts/cantrip-verify list >/dev/null", timeout=120), referenced=True),
+]
+
+
+def inputs_sha(suite: Suite, manifest: Dict[str, str]) -> str:
+    return fingerprint.digest_of(manifest, suite.inputs)
+
+
+def ensure(suite: Suite, root: Path, manifest: Dict[str, str], use_cache: bool, progress=print) -> dict:
+    """The suite's result for the current inputs: from the cache, or by running it now."""
+    sha = inputs_sha(suite, manifest)
+    if use_cache:
+        cached = store.read_suite(suite.name, sha)
+        if cached and cached.get("passed"):
+            return dict(cached, cache_hit=True)
+    work = store.cache_root() / "work" / f"{suite.name}-{sha[:16]}"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True, exist_ok=True)
+    progress(f"[verify-gate] running {suite.title} ...")
+    started = time.perf_counter()
+    payload = suite.run(root, work)
+    payload["elapsed_s"] = round(time.perf_counter() - started, 1)
+    payload["log"] = str(work)
+    # Only a pass is worth keeping: a failure is re-run next time.
+    if payload["passed"]:
+        store.write_suite(suite.name, sha, payload)
+    return dict(payload, cache_hit=False, inputs=sha)
+
+
+def last_result(suite: Suite, manifest: Dict[str, str]) -> Optional[dict]:
+    return store.read_suite(suite.name, inputs_sha(suite, manifest))

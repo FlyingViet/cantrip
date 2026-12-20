@@ -11,7 +11,7 @@ CERT_NAME = AgentSpotlight Dev
 # Never pollute working trees or child worktrees with Python bytecode during make recipes.
 export PYTHONDONTWRITEBYTECODE := 1
 
-.PHONY: all build home-window check check-formal verify test test-check test-verify test-cli-routing test-mcp-relay test-prune prune-builds test-architectures test-tool-path test-process-runner test-iso-date test-cantrip-paths test-context test-features test-copilot-parser test-package-tracking test-recovery test-run-journal test-state-store test-acp test-message-deletion test-remote-images test-mac-context test-github-auth test-remote-routing test-message-routing test-session-tabs test-settings-manifest test-claude-model-names test-maintenance test-release-updater test-github-builds test-mcp-on-demand test-cli-routing test-consolidation test-voice-vocabulary test-backend-commands test-web-slash test-storage-upkeep test-build-caches test-simulator-pool test-sim-watch test-browser-preview test-browser-preview-live test-rich-cards test-agent-policy test-specialist-agents test-skills test-secrets test-environments test-upcoming test-gateway-mac-build test-ios-release-launch test-ios-ui-smoothness cert artwork icon app run clean test-memory-index
+.PHONY: all build home-window check check-formal verify verify-gate verify-stamp test test-check test-verify test-verify-gate test-cli-routing test-mcp-relay test-prune prune-builds test-architectures test-tool-path test-process-runner test-iso-date test-cantrip-paths test-context test-features test-copilot-parser test-package-tracking test-recovery test-run-journal test-state-store test-acp test-message-deletion test-remote-images test-mac-context test-github-auth test-remote-routing test-message-routing test-session-tabs test-settings-manifest test-claude-model-names test-maintenance test-release-updater test-github-builds test-mcp-on-demand test-cli-routing test-consolidation test-voice-vocabulary test-backend-commands test-web-slash test-storage-upkeep test-build-caches test-simulator-pool test-sim-watch test-browser-preview test-browser-preview-live test-rich-cards test-agent-policy test-specialist-agents test-skills test-secrets test-environments test-upcoming test-gateway-mac-build test-ios-release-launch test-ios-ui-smoothness cert artwork icon app run clean test-memory-index
 
 all: app
 
@@ -27,13 +27,25 @@ check-formal:
 verify:
 	@PYTHONDONTWRITEBYTECODE=1 python3 Scripts/cantrip-verify $(VERIFY_ARGS)
 
+# The cumulative verification gate (Verification/README.md): every obligation in
+# Verification/ledger.json, stamped to a fingerprint of the sources. GATE_ARGS=--ledger prints the ledger.
+verify-gate:
+	@PYTHONDONTWRITEBYTECODE=1 python3 Scripts/verify-gate $(GATE_ARGS)
+
+# `make app` builds only sources the gate passed. Fails closed, naming what changed since the last pass.
+verify-stamp:
+	@PYTHONDONTWRITEBYTECODE=1 python3 Scripts/verify-gate --check-stamp --action "make app"
+
+test-verify-gate:
+	@PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s Tests/VerifyGateTests -p 'test_*.py'
+
 test-check:
 	@PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s Tests/CheckLinterTests -p 'test_*.py' -v
 
 test-verify:
 	@PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s Tests/VerifyCLITests -p 'test_*.py' -v
 
-test: test-check test-verify test-prune test-mcp-relay test-architectures test-tool-path test-process-runner test-machine-jobs test-iso-date test-cantrip-paths test-context test-features test-copilot-parser test-package-tracking test-recovery test-background-engine test-release-updater test-run-journal test-state-store test-acp test-message-deletion test-remote-images test-mac-context test-github-auth test-remote-routing test-message-routing test-session-tabs test-github-builds test-mcp-on-demand test-consolidation test-voice-vocabulary test-backend-commands test-web-slash test-storage-upkeep test-build-caches test-simulator-pool test-sim-watch test-browser-preview test-rich-cards test-agent-policy test-specialist-agents test-skills test-secrets test-environments test-memory-index test-upcoming
+test: test-check test-verify test-verify-gate test-prune test-mcp-relay test-architectures test-tool-path test-process-runner test-machine-jobs test-iso-date test-cantrip-paths test-context test-features test-copilot-parser test-package-tracking test-recovery test-background-engine test-release-updater test-run-journal test-state-store test-acp test-message-deletion test-remote-images test-mac-context test-github-auth test-remote-routing test-message-routing test-session-tabs test-github-builds test-mcp-on-demand test-consolidation test-voice-vocabulary test-backend-commands test-web-slash test-storage-upkeep test-build-caches test-simulator-pool test-sim-watch test-browser-preview test-rich-cards test-agent-policy test-specialist-agents test-skills test-secrets test-environments test-memory-index test-upcoming
 
 test-state-store:
 	@HOME_DIR="$$(mktemp -d)"; \

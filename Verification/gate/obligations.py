@@ -1,0 +1,413 @@
+"""The obligations the gate evaluates from the suites' artifacts and the committed fixtures.
+
+Every obligation carries a negative control: the same check run against a deliberately broken
+spec, implementation or trace, which it must reject. An obligation whose control is not caught
+does not count as passed.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import Callable, Dict, List, Optional
+
+VERIFICATION = Path(__file__).resolve().parent.parent
+if str(VERIFICATION) not in sys.path:
+    sys.path.insert(0, str(VERIFICATION))
+
+from reference import limit_phrases, replay_window  # noqa: E402
+from specs import engine  # noqa: E402
+from specs.backend_failover import BackendFailoverLifecycle  # noqa: E402
+from specs.prompt_delivery import InputPromptDelivery  # noqa: E402
+from specs.relay_identity import MCPRelayIdentity  # noqa: E402
+from specs.sse_resync import SSEResyncReplay  # noqa: E402
+
+from .model import Control, Result  # noqa: E402
+
+FIXTURES = VERIFICATION / "fixtures"
+
+# spec name -> factory(constants, **variant)
+SPECS: Dict[str, Callable] = {
+    "BackendFailoverLifecycle": lambda c, **v: BackendFailoverLifecycle(c.get("NumBackends", 3), **v),
+    "SSEResyncReplay": lambda c, **v: SSEResyncReplay(c.get("MaxSeq", 5), c.get("RingCap", 2), c.get("MaxReplayGap", 3), **v),
+    "InputPromptDelivery": lambda c, **v: InputPromptDelivery(c.get("MaxEvents", 3), **v),
+    "MCPRelayIdentity": lambda c, **v: MCPRelayIdentity(c.get("Tabs", ("home", "project")),
+                                                        c.get("Backends", ("ClaudeCode", "Codex", "Copilot")), **v),
+}
+BROKEN_INVARIANT = {
+    "BackendFailoverLifecycle": "NoSilentEmptySuccess",
+    "SSEResyncReplay": "NoLostOrDuplicatedEvents",
+    "InputPromptDelivery": "PendingPromptVisibleOrRefreshArmed",
+    "MCPRelayIdentity": "EveryLegitimateSpawnAccepted",
+}
+FOLDED_SPECS = ("DuplexVoiceLifecycle", "ChildTabMergeRollout")
+
+
+# --- MODEL CHECKED ----------------------------------------------------------------------------
+
+def model_checked(tlc: Optional[dict]) -> List[Result]:
+    summary = ((tlc or {}).get("artifacts") or {}).get("summary") or {}
+    specs = {s["spec"]: s for s in summary.get("specs", [])}
+    controls = {c["spec"]: c for c in summary.get("negativeControls", [])}
+    results = []
+    for name in list(SPECS) + list(FOLDED_SPECS):
+        checked = specs.get(name)
+        passed = bool(checked) and checked.get("invariantViolations") == 0 and checked.get("distinctStates", 0) > 0
+        detail = (f"TLC: {checked['distinctStates']} distinct states, {checked['statesGenerated']} generated, "
+                  f"depth {checked['searchDepth']}, 0 invariant violations") if checked else "TLC did not report this spec"
+        control = None
+        if name in SPECS:
+            caught = controls.get(f"{name}Broken")
+            control = Control(
+                f"Specs/tla/broken/{name}Broken.tla", bool(caught and caught.get("counterexampleFound")),
+                (f"TLC counterexample of {caught['counterexampleStates']} states violating "
+                 f"{caught['violatedInvariant']}") if caught else "TLC reported no counterexample")
+        results.append(Result(f"tlc-{name}", "MODEL CHECKED", passed, detail, control, suite="tlc"))
+    for name, make in SPECS.items():
+        explored = engine.explore(make({}))
+        tlc_states = specs.get(name, {}).get("distinctStates")
+        passed = explored["violation"] is None and tlc_states == explored["distinct"]
+        detail = (f"executable form explores {explored['distinct']} distinct states with no violation; "
+                  f"TLC reports {tlc_states}")
+        broken = engine.explore(make({}, broken=True))
+        control = Control(
+            "executable form of the broken variant", broken["violation"] == BROKEN_INVARIANT[name],
+            f"violates {broken['violation']} after {len(broken['trace'])} states" if broken["violation"]
+            else "no violation found")
+        results.append(Result(f"exec-spec-{name}", "MODEL CHECKED", passed, detail, control, suite="tlc"))
+    return results
+
+
+# --- TRACE CONFORMANCE ------------------------------------------------------------------------
+
+def inject_forbidden_step(trace: dict) -> Optional[dict]:
+    """A copy of a conforming trace cut at the first state where the broken variant of the spec
+    can take a step the real spec forbids, with that step appended. None when no state of the
+    trace offers one."""
+    name, constants = trace["spec"], trace.get("constants", {})
+    spec, broken = SPECS[name](constants), SPECS[name](constants, broken=True)
+    ghost = set(trace.get("ghost", []))
+
+    def seen(state):
+        return engine.freeze({k: v for k, v in state.items() if k not in ghost})
+
+    current = spec.init()
+    states = [current]
+    for step in trace["steps"]:
+        post = engine.canonical_state(step["state"])
+        match = [s for _, s in spec.next(current) if seen(s) == seen(post)]
+        if seen(post) != seen(current) and match:
+            current = match[0]
+        states.append(current)
+    for index, state in enumerate(states):
+        allowed = {seen(s) for _, s in spec.next(state)} | {seen(state)}
+        for label, bad in broken.next(state):
+            if seen(bad) not in allowed:
+                return dict(trace, steps=trace["steps"][:index] + [{
+                    "action": label, "injected": True, "state": engine.state_to_json(bad, ghost)}])
+    return None
+
+
+def check_traces(traces: List[dict]) -> Dict:
+    steps, actions = 0, set()
+    for trace in traces:
+        spec = SPECS[trace["spec"]](trace.get("constants", {}))
+        failure = engine.check_trace(spec, trace)
+        if failure:
+            return {"ok": False, "failure": dict(failure, seed=trace.get("seed"))}
+        steps += len(trace["steps"])
+        actions |= {s["action"].split("(")[0] for s in trace["steps"]}
+    return {"ok": True, "steps": steps, "actions": sorted(actions)}
+
+
+TRACE_OBLIGATIONS = [
+    ("trace-failover-kernel", "failover_traces.json", "BackendFailoverLifecycle",
+     "classifier, BackendLimitTracker, BackendFallback.next and ChatSession.emptyTurnFailure"),
+    ("trace-sse-broker", "sse_traces.json", "SSEResyncReplay", "RemoteSSEBroker ring and catch-up decisions"),
+    ("trace-prompt-host", "prompt_traces.json", "InputPromptDelivery", "ChatSession input requests"),
+    ("trace-relay-registry", "relay_traces.json", "MCPRelayIdentity",
+     "WorkspaceSandboxRuntimeRegistry and MCPRelay.authenticatePeer"),
+]
+
+
+def trace_conformance(swift: Optional[dict]) -> List[Result]:
+    artifacts = (swift or {}).get("artifacts") or {}
+    results = []
+    for oid, file, spec_name, what in TRACE_OBLIGATIONS:
+        traces = (artifacts.get(file) or {}).get("traces") or []
+        if not traces:
+            results.append(Result(oid, "TRACE CONFORMANCE", False, f"no recording {file} from the Swift suite",
+                                  Control("injected out-of-spec step", False, "nothing to inject into"),
+                                  suite="swift-host"))
+            continue
+        verdict = check_traces(traces)
+        if verdict["ok"]:
+            detail = (f"{len(traces)} recorded traces, {verdict['steps']} steps of real {what}: every step is a "
+                      f"{spec_name} transition ({', '.join(verdict['actions'])})")
+            counterexample = ""
+        else:
+            failure = verdict["failure"]
+            detail = (f"seed {failure['seed']} step {failure['step']} ({failure['action']}): {failure['reason']}")
+            counterexample = json.dumps(failure, sort_keys=True)
+        control = Control("an out-of-spec step injected into a recorded trace", False, "no state offers a forbidden step")
+        for trace in traces:
+            mutated = inject_forbidden_step(trace)
+            if mutated is None:
+                continue
+            rejected = engine.check_trace(SPECS[spec_name](trace.get("constants", {})), mutated)
+            at = len(mutated["steps"])
+            caught = bool(rejected) and rejected["step"] == at
+            control = Control(
+                f"{mutated['steps'][-1]['action']} from the broken variant injected at step {at} of seed {trace.get('seed')}",
+                caught, f"rejected: {rejected['reason']}" if rejected else "the checker accepted the injected step")
+            break
+        results.append(Result(oid, "TRACE CONFORMANCE", verdict["ok"], detail, control, counterexample, "swift-host"))
+    return results
+
+
+# --- DIFFERENTIAL -----------------------------------------------------------------------------
+
+COARSE = {"modelUnavailable": "failover", "providerOutage": "failover"}
+
+
+def limit_mismatches(rows: List[dict], limit_rule=limit_phrases.is_limit_error) -> List[dict]:
+    out = []
+    for row in rows:
+        want = limit_phrases.expected_row(row["text"])
+        got = (COARSE.get(row["kind"], row["kind"]), row["isLimit"], row.get("resetSeconds"))
+        if got != (want["class"], want["isLimit"], want["resetSeconds"]):
+            out.append({"text": row["text"], "implementation": got,
+                        "reference": (want["class"], want["isLimit"], want["resetSeconds"])})
+    return out
+
+
+def window_mismatches(cases: List[dict]) -> List[dict]:
+    out = []
+    for case in cases:
+        want = replay_window.select(case["published"], case["ringCap"], case["maxGap"], case["cursor"],
+                                    case.get("frameBudget"))
+        got = {k: case[k] for k in ("kind", "frames", "reason", "latest") if k in case}
+        if got != want:
+            out.append({"case": {k: case[k] for k in ("published", "ringCap", "maxGap", "cursor") if k in case},
+                        "implementation": got, "reference": want})
+    return out
+
+
+def relay_mismatches(rows: List[dict], spec: MCPRelayIdentity) -> List[dict]:
+    out = []
+    for row in rows:
+        authorized = ({row["configured"]} | set(row["launched"])) if row["kind"] == "tab" else set()
+        outcome, tab, backends = spec.decide(row["configured"], authorized, row["kind"], row["verifiedTab"],
+                                             row["stamp"], row["claimedTab"], row["claimedBackend"])
+        if (row["outcome"], row["acceptedTab"]) != (outcome, tab) or row["acceptedBackend"] not in backends:
+            out.append({"hello": row, "spec": [outcome, tab, sorted(backends)]})
+    return out
+
+
+def differential(swift: Optional[dict]) -> List[Result]:
+    artifacts = (swift or {}).get("artifacts") or {}
+    results = []
+
+    rows = (artifacts.get("limit_classification.json") or {}).get("rows") or []
+    bad = limit_mismatches(rows)
+    # The broken implementation: the fixed phrase list alone, as shipped before db1a0ecf.
+    broken_rows = [dict(text=r["text"], kind=limit_phrases.classify(r["text"], limit_phrases.is_limit_error_before_quota_fix),
+                        isLimit=limit_phrases.is_limit_error_before_quota_fix(r["text"]),
+                        **({"resetSeconds": r["resetSeconds"]} if "resetSeconds" in r else {})) for r in rows]
+    caught = limit_mismatches(broken_rows)
+    results.append(Result(
+        "diff-limit-classification", "DIFFERENTIAL", bool(rows) and not bad,
+        f"{len(rows)} phrases: BackendFailoverClassifier, UsageLimit.isLimitError and reset times agree with the reference"
+        if rows and not bad else (f"{len(bad)} of {len(rows)} phrases disagree" if rows else "no recording"),
+        Control("the pre-fix phrase list (no quota-wording rule) in place of the real classifier", bool(caught),
+                f"{len(caught)} phrases disagree with the reference, first: {caught[0]['text']!r}" if caught else "no disagreement"),
+        json.dumps(bad[0], sort_keys=True) if bad else "", "swift-host"))
+
+    cases = (artifacts.get("replay_window.json") or {}).get("cases") or []
+    bad = window_mismatches(cases)
+    broken_cases = []
+    for case in cases:
+        got = replay_window.select_ring_tail_bug(case["published"], case["ringCap"], case["maxGap"], case["cursor"])
+        broken_cases.append(dict({k: v for k, v in case.items() if k not in ("kind", "frames", "reason", "latest")}, **got))
+    caught = window_mismatches(broken_cases)
+    results.append(Result(
+        "diff-replay-window", "DIFFERENTIAL", bool(cases) and not bad,
+        f"{len(cases)} reconnects (ring size, gap limit, budget, every cursor): RemoteSSEBroker's catch-up matches the reference"
+        if cases and not bad else (f"{len(bad)} of {len(cases)} reconnects disagree" if cases else "no recording"),
+        Control("a broker that replays the ring's tail even when frames before it are gone", bool(caught),
+                f"{len(caught)} reconnects disagree, first: {json.dumps(caught[0]['case'], sort_keys=True)}" if caught else "no disagreement"),
+        json.dumps(bad[0], sort_keys=True) if bad else "", "swift-host"))
+
+    decisions = artifacts.get("relay_decisions.json") or {}
+    rows = decisions.get("rows") or []
+    bad = relay_mismatches(rows, MCPRelayIdentity())
+    caught = relay_mismatches(rows, MCPRelayIdentity(broken=True))
+    results.append(Result(
+        "diff-relay-decisions", "DIFFERENTIAL", bool(rows) and not bad,
+        f"{len(rows)} hellos (every registry state and caller in the model): MCPRelay.authenticatePeer decides as the spec does"
+        if rows and not bad else (f"{len(bad)} of {len(rows)} decisions disagree" if rows else "no recording"),
+        Control("the pre-fix rule (only the tab's configured backend is accepted) in place of the spec", bool(caught),
+                f"{len(caught)} real decisions disagree with it" if caught else "no disagreement"),
+        json.dumps(bad[0], sort_keys=True) if bad else "", "swift-host"))
+
+    # Probes of two open questions in the ledger: each is expected to fail while its item is open.
+    strict = relay_mismatches(rows, MCPRelayIdentity(strict_stamp=True))
+    example = strict[0]["hello"] if strict else {}
+    results.append(Result(
+        "probe-relay-strict-backend", "DIFFERENTIAL", bool(rows) and not strict,
+        (f"{len(strict)} of {len(rows)} hellos are accepted on a host stamp for a backend the registry does not hold "
+         f"for that tab (the stricter rule would reject them)") if strict
+        else ("the relay now checks a stamped backend against the registry" if rows else "no recording"),
+        None, json.dumps({k: example.get(k) for k in ("configured", "launched", "stamp", "claimedBackend", "acceptedBackend")},
+                         sort_keys=True) if example else "", "swift-host", probe=True))
+    unsynced = decisions.get("unsynced") or []
+    loose = [u for u in unsynced if u["outcome"] == "accept" and u["stamp"] in ("none", "InvalidStamp")
+             and u["claimedBackend"] != "none"]
+    results.append(Result(
+        "probe-relay-unknown-tab-claim", "DIFFERENTIAL", bool(unsynced) and not loose,
+        (f"{len(loose)} of {len(unsynced)} hellos for a tab the registry does not know are accepted on the caller's "
+         f"own unstamped backend claim") if loose
+        else ("an unstamped claim for an unknown tab is now rejected" if unsynced else "no recording"),
+        None, json.dumps(loose[0], sort_keys=True) if loose else "", "swift-host", probe=True))
+    return results
+
+
+# --- REPLAY FIXTURE ---------------------------------------------------------------------------
+
+def rows_overlap(rows: List[dict]) -> Optional[str]:
+    """First pair of transcript rows whose drawn frames intersect, or None."""
+    ordered = sorted(rows, key=lambda r: r["y"])
+    for upper, lower in zip(ordered, ordered[1:]):
+        if upper["y"] + upper["content"] > lower["y"] + 0.5:
+            return f"{upper['id']} (y {upper['y']}, drawn {upper['content']}) covers {lower['id']} at y {lower['y']}"
+    return None
+
+
+def _load(name: str) -> dict:
+    return json.loads((FIXTURES / "traces" / name).read_text())
+
+
+def replay_fixtures(swift: Optional[dict]) -> List[Result]:
+    results = []
+    for oid, file in (("fixture-silent-empty-turn", "silent_empty_turn.json"),
+                      ("fixture-stale-tab-catchup", "stale_tab_catchup.json"),
+                      ("fixture-prompt-hidden-until-reopen", "prompt_hidden_until_reopen.json"),
+                      ("fixture-relay-failover-home", "relay_failover_home.json")):
+        try:
+            fixture = _load(file)
+            spec = SPECS[fixture["spec"]](fixture.get("constants", {}))
+            good = engine.check_trace(spec, dict(fixture, **fixture["corrected"]))
+            bad = engine.check_trace(spec, dict(fixture, **fixture["recorded_bug"]))
+            results.append(Result(
+                oid, "REPLAY FIXTURE", good is None,
+                f"{fixture['title']}: the corrected sequence ({len(fixture['corrected']['steps'])} steps) is allowed by {fixture['spec']}"
+                if good is None else f"corrected sequence rejected at step {good['step']}: {good['reason']}",
+                Control("the sequence as the bug produced it", bad is not None,
+                        f"rejected at step {bad['step']} ({bad['action']}): {bad['reason']}" if bad
+                        else "the buggy sequence was accepted")))
+        except (OSError, ValueError, KeyError) as error:
+            results.append(Result(oid, "REPLAY FIXTURE", False, f"fixture {file} unusable: {error}",
+                                  Control("the sequence as the bug produced it", False, "fixture unusable")))
+
+    try:
+        fixture = _load("individual_quota_phrase.json")
+        phrase = fixture["phrase"]
+        want = limit_phrases.expected_row(phrase)
+        rows = ((swift or {}).get("artifacts") or {}).get("limit_classification.json", {}).get("rows") or []
+        real = next((r for r in rows if r["text"] == phrase), None)
+        ok = (want["class"], want["resetSeconds"]) == ("usageLimit", fixture["reset_seconds"]) and bool(real) \
+            and real["kind"] == "usageLimit" and real.get("resetSeconds") == fixture["reset_seconds"]
+        before = limit_phrases.classify(phrase, limit_phrases.is_limit_error_before_quota_fix)
+        results.append(Result(
+            "fixture-individual-quota-phrase", "REPLAY FIXTURE", ok,
+            f"the quota-reached phrase is a usage limit that lifts in {fixture['reset_seconds']} s, for the reference and the real classifier"
+            if ok else f"reference {want}, real classifier {real}",
+            Control("the pre-fix phrase list", before != "usageLimit", f"classifies it as {before}")))
+    except (OSError, ValueError, KeyError) as error:
+        results.append(Result("fixture-individual-quota-phrase", "REPLAY FIXTURE", False, f"fixture unusable: {error}",
+                              Control("the pre-fix phrase list", False, "fixture unusable")))
+
+    try:
+        fixture = _load("transcript_row_frames.json")
+        good, bad = rows_overlap(fixture["corrected"]["rows"]), rows_overlap(fixture["recorded_bug"]["rows"])
+        results.append(Result(
+            "fixture-transcript-row-frames", "REPLAY FIXTURE", good is None,
+            f"{fixture['title']}: {len(fixture['corrected']['rows'])} corrected row frames do not intersect"
+            if good is None else f"corrected frames overlap: {good}",
+            Control("frames where a recycled row keeps its predecessor's measured height", bad is not None,
+                    bad or "no overlap detected")))
+    except (OSError, ValueError, KeyError) as error:
+        results.append(Result("fixture-transcript-row-frames", "REPLAY FIXTURE", False, f"fixture unusable: {error}",
+                              Control("stale-height frames", False, "fixture unusable")))
+    return results
+
+
+# --- GOVERNANCE -------------------------------------------------------------------------------
+
+def _load_script(path: Path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def expected_fixture_files() -> Dict[str, str]:
+    """Every generated fixture file -> the text its generator writes."""
+    fixtures = _load_script(FIXTURES / "make_fixtures.py")
+    corpus = _load_script(VERIFICATION / "reference" / "make_corpus.py")
+    out = {f"traces/{name}": json.dumps(payload, indent=1, sort_keys=True) + "\n"
+           for name, payload in fixtures.build().items()}
+    out["corpus/limit_phrases.json"] = json.dumps({"seed": 20261219, "phrases": corpus.build()}, indent=1) + "\n"
+    return out
+
+
+def stale_fixtures(expected: Dict[str, str], read: Callable[[str], Optional[str]]) -> List[str]:
+    return sorted(name for name, text in expected.items() if read(name) != text)
+
+
+def fixtures_current() -> Result:
+    expected = expected_fixture_files()
+
+    def read(name: str) -> Optional[str]:
+        try:
+            return (FIXTURES / name).read_text()
+        except OSError:
+            return None
+
+    stale = stale_fixtures(expected, read)
+    extra = sorted(str(p.relative_to(FIXTURES)) for p in FIXTURES.glob("*/*.json")
+                   if str(p.relative_to(FIXTURES)) not in expected)
+    victim = sorted(expected)[0]
+    edited = stale_fixtures(expected, lambda name: (read(name) or "") + (" " if name == victim else ""))
+    return Result(
+        "gate-fixtures-current", "GOVERNANCE", not stale and not extra,
+        f"{len(expected)} fixture files are exactly what make_fixtures.py and make_corpus.py write"
+        if not stale and not extra else "hand-edited or stale: " + ", ".join(stale + extra),
+        Control(f"{victim} with one byte added", edited == [victim],
+                "reported as stale" if edited == [victim] else f"reported {edited}"))
+
+
+# --- EXISTING SUITES --------------------------------------------------------------------------
+
+def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[Result]:
+    classes = ((swift or {}).get("artifacts") or {}).get("classes") or {}
+
+    def suite(oid: str, names: List[str], what: str) -> Result:
+        ran = {n: classes.get(n) for n in names}
+        passed = all(c and c["failed"] == 0 and c["passed"] > 0 for c in ran.values())
+        count = sum(c["passed"] for c in ran.values() if c)
+        return Result(oid, "EXISTING SUITE", passed,
+                      f"{what}: {count} tests passed ({', '.join(names)})" if passed
+                      else f"{what}: " + ", ".join(f"{n} {c or 'did not run'}" for n, c in ran.items()),
+                      suite="swift-host")
+
+    return [
+        Result("suite-make-check", "EXISTING SUITE", bool(make_check and make_check.get("passed")),
+               (make_check or {}).get("detail", "make check did not run"), suite="make-check"),
+        suite("suite-fuzz-child-tab-merge", ["ChildTabMergeFuzzXCTests"], "seeded child-tab merge fuzz"),
+        suite("suite-sse-regressions", ["RemoteSSECatchUpPlanXCTests", "RemoteSSEResyncXCTests"], "SSE catch-up and resync regressions"),
+        suite("suite-relay-identity-regressions", ["MCPRelayBackendIdentityXCTests"], "MCP relay identity regressions"),
+        suite("suite-verification-stamp", ["VerificationStampXCTests"], "restart gate (embedded stamp check)"),
+    ]

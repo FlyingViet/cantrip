@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""Cantrip's cumulative verification gate. See Verification/README.md.
+
+    Scripts/verify-gate              run every obligation, or reuse the stamp for unchanged sources
+    Scripts/verify-gate --ledger     also print the ledger: each bug, its obligations, what is open
+    Scripts/verify-gate --no-cache   cold run
+    Scripts/verify-gate --full       also run the simulator suites and `make test`
+    Scripts/verify-gate --check-stamp --action "make app"
+    Scripts/verify-gate --check-app Cantrip.app
+"""
+
+import os
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+os.environ.setdefault("PYTHONDONTWRITEBYTECODE", "1")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "Verification"))
+
+from gate.cli import main  # noqa: E402
+
+if __name__ == "__main__":
+    sys.exit(main())

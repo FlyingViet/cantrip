@@ -1,0 +1,401 @@
+"""The verification gate's own tests (`make test-verify-gate`): seconds, no Swift, no TLC.
+
+They cover what must fail closed: a stale or missing stamp, an out-of-spec trace step, a ledger
+that lost coverage, a stamp copied onto another binary, and that an override is logged.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import copy
+import io
+import json
+import os
+import random
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.dont_write_bytecode = True
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "Verification"))
+
+from gate import SCHEMA, cli, contracts, fingerprint, ledger, obligations, store  # noqa: E402
+from gate.model import Control, Result  # noqa: E402
+from reference import limit_phrases, replay_window  # noqa: E402
+from specs import engine  # noqa: E402
+
+
+def git(cwd: Path, *argv: str) -> None:
+    subprocess.run(["git", *argv], cwd=str(cwd), check=True, capture_output=True,
+                   env=dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull,
+                            GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@invalid", GIT_COMMITTER_NAME="t",
+                            GIT_COMMITTER_EMAIL="t@invalid"))
+
+
+class Sandbox(unittest.TestCase):
+    """A throwaway checkout and gate cache; nothing touches the real ones."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        base = Path(self.tmp.name).resolve()
+        self.repo, self.cache = base / "repo", base / "cache"
+        (self.repo / "Sources").mkdir(parents=True)
+        (self.repo / "Sources" / "a.swift").write_text("let a = 1\n")
+        (self.repo / "notes.md").write_text("docs\n")
+        (self.repo / ".gitignore").write_text("*.app/\nbuild/\n")
+        git(self.repo, "init", "-q")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "seed")
+        patches = [mock.patch.dict(os.environ, {"CANTRIP_VERIFY_CACHE": str(self.cache)}),
+                   mock.patch.object(cli, "repo_root", lambda: self.repo)]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        os.environ.pop(store.OVERRIDE_ENV, None)
+
+    def stamp_current_sources(self) -> dict:
+        fp = fingerprint.source_fingerprint(self.repo)
+        stamp = {"schema": SCHEMA, "passed": True, "created_at": store.now_iso(), "source": fp,
+                 "obligations": {"count": 3, "passed": 3, "by_tier": {}}, "results": [], "unresolved": []}
+        store.write_stamp(self.repo, stamp)
+        return stamp
+
+    def call(self, *argv: str):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def make_app(self, name: str = "Cantrip.app", binary: bytes = b"binary-one") -> Path:
+        app = self.repo / name
+        (app / "Contents" / "MacOS").mkdir(parents=True)
+        (app / "Contents" / "MacOS" / "Cantrip").write_bytes(binary)
+        return app
+
+
+class FingerprintTests(Sandbox):
+    def test_uncommitted_edits_and_new_files_change_the_fingerprint(self):
+        first = fingerprint.source_fingerprint(self.repo)
+        (self.repo / "Sources" / "a.swift").write_text("let a = 2\n")
+        edited = fingerprint.source_fingerprint(self.repo)
+        self.assertNotEqual(first["sha256"], edited["sha256"])
+        (self.repo / "Sources" / "new.swift").write_text("let b = 1\n")
+        added = fingerprint.source_fingerprint(self.repo)
+        self.assertNotEqual(edited["sha256"], added["sha256"])
+        diff = fingerprint.changes(first["manifest"], added["manifest"])
+        self.assertEqual(diff, {"changed": ["Sources/a.swift"], "added": ["Sources/new.swift"], "removed": []})
+
+    def test_docs_ignored_files_and_build_output_do_not(self):
+        first = fingerprint.source_fingerprint(self.repo)
+        (self.repo / "notes.md").write_text("other docs\n")
+        (self.repo / "build").mkdir()
+        (self.repo / "build" / "out.o").write_text("x")
+        self.make_app()
+        self.assertEqual(first["sha256"], fingerprint.source_fingerprint(self.repo)["sha256"])
+
+    def test_deleting_a_file_changes_it(self):
+        first = fingerprint.source_fingerprint(self.repo)
+        (self.repo / "Sources" / "a.swift").unlink()
+        self.assertNotEqual(first["sha256"], fingerprint.source_fingerprint(self.repo)["sha256"])
+
+
+class StampGateTests(Sandbox):
+    def test_no_stamp_blocks_with_a_clear_message(self):
+        code, out, err = self.call("--check-stamp", "--action", "make app")
+        self.assertEqual(code, 1)
+        self.assertIn("BLOCKED: make app needs a passing verification stamp", err)
+        self.assertIn("has not passed in this checkout yet", err)
+        self.assertIn("Scripts/verify-gate", err)
+        self.assertFalse(store.override_log_path().exists())
+
+    def test_current_stamp_passes_and_an_edit_invalidates_it_naming_the_file(self):
+        self.stamp_current_sources()
+        code, out, _ = self.call("--check-stamp", "--action", "make app")
+        self.assertEqual(code, 0, out)
+        self.assertIn("stamp ok", out)
+        (self.repo / "Sources" / "a.swift").write_text("let a = 3\n")
+        code, _, err = self.call("--check-stamp", "--action", "make app")
+        self.assertEqual(code, 1)
+        self.assertIn("1 file changed since the last pass", err)
+        self.assertIn("M Sources/a.swift", err)
+
+    def test_a_failed_or_mislabelled_stamp_is_not_accepted(self):
+        stamp = self.stamp_current_sources()
+        sha = stamp["source"]["sha256"]
+        path = store.stamp_path(sha)
+        path.write_text(json.dumps(dict(stamp, passed=False)))
+        self.assertIsNone(store.read_stamp(sha))
+        path.write_text(json.dumps(dict(stamp, source=dict(stamp["source"], sha256="0" * 64))))
+        self.assertIsNone(store.read_stamp(sha))
+        path.write_text("{not json")
+        self.assertIsNone(store.read_stamp(sha))
+        self.assertEqual(self.call("--check-stamp")[0], 1)
+
+    def test_override_is_allowed_only_with_a_reason_and_is_logged(self):
+        with mock.patch.dict(os.environ, {store.OVERRIDE_ENV: "   "}):
+            self.assertEqual(self.call("--check-stamp", "--action", "make app")[0], 1)
+        self.assertFalse(store.override_log_path().exists())
+        with mock.patch.dict(os.environ, {store.OVERRIDE_ENV: "gate host offline, shipping a hotfix"}):
+            code, out, _ = self.call("--check-stamp", "--action", "make app")
+        self.assertEqual(code, 0)
+        self.assertIn("OVERRIDE", out)
+        entries = [json.loads(line) for line in store.override_log_path().read_text().splitlines()]
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]["action"], "make app")
+        self.assertEqual(entries[0]["reason"], "gate host offline, shipping a hotfix")
+        self.assertEqual(entries[0]["source_sha256"], fingerprint.source_fingerprint(self.repo)["sha256"])
+        self.assertIn("No passing stamp", entries[0]["blocked_because"])
+
+
+class BuiltAppTests(Sandbox):
+    def test_stamp_is_embedded_recorded_and_bound_to_the_binary(self):
+        stamp = self.stamp_current_sources()
+        app = self.make_app()
+        self.assertEqual(self.call("--embed-stamp", str(app), "--action", "make app")[0], 0)
+        embedded = json.loads((app / cli.EMBEDDED).read_text())
+        self.assertTrue(embedded["passed"])
+        self.assertEqual(embedded["source"]["sha256"], stamp["source"]["sha256"])
+        self.assertNotIn("manifest", embedded["source"])
+        self.assertIsNotNone(cli.app_problem(app)[0], "no build record yet")
+        self.assertEqual(self.call("--record-build", str(app))[0], 0)
+        self.assertIsNone(cli.app_problem(app)[0])
+        code, out, _ = self.call("--check-app", str(app))
+        self.assertEqual(code, 0, out)
+        self.assertIn("VERIFIED", out)
+        self.assertIn("same source fingerprint", out)
+
+        # The same stamp on a different binary is not a verified build.
+        (app / "Contents" / "MacOS" / "Cantrip").write_bytes(b"binary-two")
+        code, out, _ = self.call("--check-app", str(app))
+        self.assertEqual(code, 1)
+        self.assertIn("NOT VERIFIED", out)
+        self.assertIn("no build record", out)
+
+    def test_app_without_a_stamp_is_not_verified(self):
+        code, out, _ = self.call("--check-app", str(self.make_app()))
+        self.assertEqual(code, 1)
+        self.assertIn("no verification stamp", out)
+
+    def test_embedding_fails_closed_without_a_stamp(self):
+        app = self.make_app()
+        code, _, err = self.call("--embed-stamp", str(app), "--action", "make app")
+        self.assertEqual(code, 1)
+        self.assertIn("BLOCKED", err)
+        self.assertFalse((app / cli.EMBEDDED).exists())
+
+    def test_override_build_is_marked_as_one(self):
+        app = self.make_app()
+        with mock.patch.dict(os.environ, {store.OVERRIDE_ENV: "simulator pool down"}):
+            self.assertEqual(self.call("--embed-stamp", str(app), "--action", "make app")[0], 0)
+        embedded = json.loads((app / cli.EMBEDDED).read_text())
+        self.assertFalse(embedded["passed"])
+        self.assertEqual(embedded["override"]["reason"], "simulator pool down")
+        self.assertEqual(self.call("--record-build", str(app))[0], 0)
+        code, out, _ = self.call("--check-app", str(app))
+        self.assertEqual(code, 1, "an override build is installable, but never reported as gate-verified")
+        self.assertIn("logged override", out)
+
+    def test_checkout_that_moved_on_is_reported(self):
+        self.stamp_current_sources()
+        app = self.make_app()
+        self.call("--embed-stamp", str(app))
+        self.call("--record-build", str(app))
+        (self.repo / "Sources" / "a.swift").write_text("let a = 9\n")
+        code, out, _ = self.call("--check-app", str(app))
+        self.assertEqual(code, 0)
+        self.assertIn("moved on", out)
+
+
+def random_walk(spec, steps: int, seed: int) -> dict:
+    rng = random.Random(seed)
+    state = spec.init()
+    trace = {"spec": spec.name, "constants": {}, "seed": seed, "init": engine.state_to_json(state), "steps": []}
+    for _ in range(steps):
+        label, state = rng.choice(list(spec.next(state)))
+        trace["steps"].append({"action": label, "state": engine.state_to_json(state)})
+    return trace
+
+
+class TraceConformanceTests(unittest.TestCase):
+    def test_spec_walks_conform_and_an_injected_out_of_spec_step_is_rejected(self):
+        for name in ("BackendFailoverLifecycle", "SSEResyncReplay", "InputPromptDelivery"):
+            injected = 0
+            for seed in range(24):
+                spec = obligations.SPECS[name]({})
+                trace = random_walk(spec, 40, seed)
+                self.assertIsNone(engine.check_trace(spec, trace), f"{name} seed {seed}")
+                mutated = obligations.inject_forbidden_step(trace)
+                if mutated is None:
+                    continue  # this walk never reached a state where the broken variant differs
+                injected += 1
+                verdict = engine.check_trace(spec, mutated)
+                self.assertIsNotNone(verdict, f"{name} seed {seed}: the injected step was accepted")
+                self.assertEqual(verdict["step"], len(mutated["steps"]))
+                self.assertTrue(mutated["steps"][-1]["injected"])
+            self.assertGreaterEqual(injected, 1, f"{name}: no walk offered a forbidden step")
+
+    def test_gapped_replay_injected_into_a_stale_tab_trace_is_rejected_at_that_step(self):
+        fixture = json.loads((ROOT / "Verification/fixtures/traces/stale_tab_catchup.json").read_text())
+        spec = obligations.SPECS["SSEResyncReplay"](fixture["constants"])
+        conforming = dict(fixture, steps=fixture["corrected"]["steps"][:5])
+        self.assertIsNone(engine.check_trace(spec, conforming))
+        mutated = obligations.inject_forbidden_step(conforming)
+        self.assertEqual(mutated["steps"][-1]["action"], "ClientReconnect")
+        self.assertEqual(mutated["steps"][-1]["state"]["clientDelivered"], [1, 3, 4], "frame 2 is lost")
+        verdict = engine.check_trace(spec, mutated)
+        self.assertEqual((verdict["step"], verdict["action"]), (6, "ClientReconnect"))
+
+    def test_a_step_under_the_wrong_action_name_is_rejected(self):
+        spec = obligations.SPECS["SSEResyncReplay"]({})
+        trace = random_walk(spec, 6, 3)
+        trace["steps"][0]["action"] = "CompleteResyncSnapshot"
+        self.assertIn("allowed only as", engine.check_trace(spec, trace)["reason"])
+
+    def test_wrong_initial_state_is_rejected(self):
+        spec = obligations.SPECS["InputPromptDelivery"]({})
+        trace = random_walk(spec, 3, 1)
+        trace["init"]["hostPendingCount"] = 1
+        self.assertEqual(engine.check_trace(spec, trace)["step"], 0)
+
+    def test_committed_fixtures_replay_as_recorded(self):
+        for result in obligations.replay_fixtures(None):
+            if result.id == "fixture-individual-quota-phrase":
+                continue  # needs the Swift recording
+            self.assertTrue(result.ok, f"{result.id}: {result.detail} / {result.control.detail}")
+
+    def test_fixtures_are_what_the_generators_write(self):
+        result = obligations.fixtures_current()
+        self.assertTrue(result.ok, result.detail)
+
+
+class ExecutableSpecTests(unittest.TestCase):
+    def test_specs_hold_and_broken_variants_violate_the_named_invariant(self):
+        for name, make in obligations.SPECS.items():
+            self.assertIsNone(engine.explore(make({}))["violation"], name)
+            broken = engine.explore(make({}, broken=True))
+            self.assertEqual(broken["violation"], obligations.BROKEN_INVARIANT[name], name)
+            self.assertGreater(len(broken["trace"]), 1)
+
+
+class ReferenceTests(unittest.TestCase):
+    PHRASE = "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4h44m53s."
+
+    def test_quota_phrase_is_a_usage_limit_only_with_the_quota_rule(self):
+        self.assertEqual(limit_phrases.classify(self.PHRASE), "usageLimit")
+        self.assertEqual(limit_phrases.expected_row(self.PHRASE)["resetSeconds"], 17093)
+        self.assertEqual(limit_phrases.classify(self.PHRASE, limit_phrases.is_limit_error_before_quota_fix), "failover")
+        self.assertEqual(limit_phrases.classify("Disk quota reached"), "failover")
+
+    def test_replay_window_never_skips_a_frame(self):
+        for published in range(0, 7):
+            for ring in range(1, 5):
+                for gap in range(1, 6):
+                    for cursor in range(0, published + 2):
+                        got = replay_window.select(published, ring, gap, cursor)
+                        if got["kind"] == "replay" and got["frames"]:
+                            self.assertEqual(got["frames"], list(range(cursor + 1, published + 1)))
+        lossy = replay_window.select_ring_tail_bug(4, 2, 3, 1)
+        self.assertEqual(lossy["frames"], [3, 4], "the broken reference drops frame 2")
+        self.assertEqual(replay_window.select(4, 2, 3, 1)["kind"], "resync")
+
+
+class FailClosedEvaluationTests(unittest.TestCase):
+    def test_without_suite_results_nothing_that_needs_them_passes(self):
+        results, _ = cli.evaluate(ROOT, {})
+        by_id = {r.id: r for r in results}
+        for oid in ("tlc-SSEResyncReplay", "exec-spec-SSEResyncReplay", "trace-sse-broker", "diff-replay-window",
+                    "diff-limit-classification", "diff-relay-decisions", "suite-make-check",
+                    "suite-fuzz-child-tab-merge", "ledger-coverage"):
+            self.assertFalse(by_id[oid].ok, oid)
+
+    def test_source_contracts_hold_on_this_checkout_and_catch_their_mutations(self):
+        for result in contracts.run_all(ROOT):
+            self.assertTrue(result.passed, f"{result.id}: {result.detail}")
+            self.assertTrue(result.control.caught, f"{result.id}: {result.control.detail}")
+
+
+class LedgerTests(unittest.TestCase):
+    def setUp(self):
+        self.ledger = ledger.load(ROOT)
+        self.results = {}
+        for oid, spec in self.ledger["obligations"].items():
+            probe = bool(spec.get("probe"))
+            self.results[oid] = Result(oid, spec["tier"], not probe, "synthetic",
+                                       None if probe or spec.get("folded") else Control("broken", True), probe=probe)
+
+    def problems(self, book=None, results=None, previous=None):
+        return ledger.validate(book or self.ledger, results or self.results, previous)
+
+    def test_seeded_ledger_is_consistent(self):
+        self.assertEqual(self.problems(previous=self.ledger), [])
+        wanted = {"prompt-hidden-until-reopen", "silent-empty-backend-turn", "individual-quota-phrase-failover",
+                  "relay-spoofed-backend-home", "sse-catchup-loss-stale-tabs", "ios-transcript-rows-overlap"}
+        self.assertEqual({e["id"] for e in self.ledger["entries"]}, wanted)
+        for entry in self.ledger["entries"]:
+            self.assertTrue(any(self.results[o].control for o in entry["obligations"]), entry["id"])
+
+    def test_an_obligation_that_did_not_run_or_failed_fails_the_ledger(self):
+        missing = dict(self.results)
+        del missing["trace-sse-broker"]
+        self.assertTrue(any("trace-sse-broker: in the ledger but did not run" in p for p in self.problems(results=missing)))
+        failed = dict(self.results, **{"diff-replay-window": Result("diff-replay-window", "DIFFERENTIAL", False, "3 differ",
+                                                                    Control("broken", True))})
+        self.assertTrue(any(p.startswith("diff-replay-window: FAILED") for p in self.problems(results=failed)))
+
+    def test_a_missed_or_missing_negative_control_fails_the_ledger(self):
+        missed = dict(self.results, **{"trace-sse-broker": Result("trace-sse-broker", "TRACE CONFORMANCE", True, "ok",
+                                                                  Control("injected step", False, "accepted"))})
+        self.assertTrue(any("negative control not caught" in p for p in self.problems(results=missed)))
+        none = dict(self.results, **{"trace-sse-broker": Result("trace-sse-broker", "TRACE CONFORMANCE", True, "ok")})
+        self.assertTrue(any("needs a negative control" in p for p in self.problems(results=none)))
+
+    def test_fixed_entry_needs_real_code_coverage(self):
+        book = copy.deepcopy(self.ledger)
+        entry = next(e for e in book["entries"] if e["id"] == "sse-catchup-loss-stale-tabs")
+        entry["obligations"] = ["tlc-SSEResyncReplay", "contract-sse-no-gapped-replay"]
+        self.assertTrue(any("marked fixed without an obligation that executes real code" in p for p in self.problems(book)))
+
+    def test_unresolved_entry_needs_evidence(self):
+        book = copy.deepcopy(self.ledger)
+        book["unresolved_failures"] = [u for u in book["unresolved_failures"] if u.get("entry") != "ios-transcript-rows-overlap"]
+        self.assertTrue(any("ios-transcript-rows-overlap: unresolved, but no unresolved_failures item" in p
+                            for p in self.problems(book)))
+
+    def test_a_probe_that_starts_passing_fails_until_the_ledger_is_updated(self):
+        closed = dict(self.results, **{"probe-relay-strict-backend": Result(
+            "probe-relay-strict-backend", "DIFFERENTIAL", True, "strict rule holds", probe=True)})
+        self.assertTrue(any("probe of an open gap now passes" in p for p in self.problems(results=closed)))
+
+    def test_coverage_dropped_since_the_last_commit_fails(self):
+        book = copy.deepcopy(self.ledger)
+        del book["obligations"]["fixture-stale-tab-catchup"]
+        entry = next(e for e in book["entries"] if e["id"] == "sse-catchup-loss-stale-tabs")
+        entry["obligations"].remove("fixture-stale-tab-catchup")
+        results = {k: v for k, v in self.results.items() if k != "fixture-stale-tab-catchup"}
+        found = self.problems(book, results, previous=self.ledger)
+        self.assertTrue(any("was in the committed ledger and is gone" in p for p in found), found)
+        self.assertTrue(any("lost obligation fixture-stale-tab-catchup" in p for p in found), found)
+        book["retired"] = [{"id": "fixture-stale-tab-catchup", "reason": "replaced by a recorded trace"}]
+        self.assertEqual(self.problems(book, results, previous=self.ledger), [])
+
+    def test_the_ledgers_own_control_is_caught(self):
+        result = ledger.coverage_result(self.ledger, self.results, self.ledger)
+        self.assertTrue(result.passed, result.detail)
+        self.assertTrue(result.control.caught, result.control.detail)
+
+    def test_render_lists_every_seeded_bug_and_the_unresolved_ones(self):
+        text = ledger.render(self.ledger, self.results, [])
+        for entry in self.ledger["entries"]:
+            self.assertIn(entry["id"], text)
+        self.assertIn("unresolved_failures", text)
+        self.assertIn("relay-backend-without-registry-backing", text)
+        self.assertIn("relay-unknown-tab-keeps-claim", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

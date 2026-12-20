@@ -1,0 +1,162 @@
+"""SOURCE CONTRACT obligations: text that must stay in the live sources.
+
+The weakest tier. A contract pins a line that a stronger obligation relies on (the call order a
+trace recorder mirrors, a client-side fix no host test can run), and the ledger never accepts
+one as an entry's only coverage. Each has a negative control: the same check on a copy of the
+source with the pinned text broken must fail.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import List, Tuple
+
+from .model import Control, Result
+
+
+@dataclass
+class Contract:
+    id: str
+    summary: str
+    # (file, snippets that must appear in this order)
+    clauses: List[Tuple[str, List[str]]]
+    # (file, text to replace, replacement): the deliberately broken source
+    mutation: Tuple[str, str, str]
+
+
+def _squash(text: str) -> str:
+    return " ".join(text.split())
+
+
+def missing_snippets(text: str, snippets: List[str]) -> List[str]:
+    flat = _squash(text)
+    at, missing = 0, []
+    for snippet in snippets:
+        found = flat.find(_squash(snippet), at)
+        if found < 0:
+            missing.append(snippet)
+        else:
+            at = found + 1
+    return missing
+
+
+RECOVERY = "Sources/Cantrip/Session/ChatSessionRecoveryAndActions.swift"
+LIMITS = "Sources/Cantrip/BackendLimits.swift"
+REMOTE_SSE_MODEL = "Clients/CantripIOS/Sources/Remote/CantripRemoteModel+SSE.swift"
+
+CONTRACTS = [
+    Contract(
+        "contract-failover-fail-closed-last-resort",
+        "automaticFailover classifies fail-closed and asks for the next backup with the last-resort rule",
+        [(RECOVERY, ["func recordFailureInTracker", "failClosed: true",
+                     "func automaticFailover(after errorText: String)",
+                     "BackendFallback.next(after: failedKind", "excluding: attemptedTargetKeys", "lastResort: true"])],
+        (RECOVERY, "lastResort: true", "lastResort: false"),
+    ),
+    Contract(
+        "contract-empty-turn-fails-turn",
+        "a finished turn with no text, tool call or output tokens is handled as a failure before it can succeed",
+        [("Sources/Cantrip/Session/ChatSessionCouncil.swift",
+          ["if let emptyTurn = emptyTurnFailure() {", "handle(.failure(emptyTurn))",
+           "finalizeRunningActivities(as: .succeeded)"]),
+         (RECOVERY, ["func emptyTurnFailure() -> String?", "guard silent, currentRunOutputTokens == 0"])],
+        ("Sources/Cantrip/Session/ChatSessionCouncil.swift", "handle(.failure(emptyTurn))", "_ = emptyTurn"),
+    ),
+    Contract(
+        "contract-individual-quota-rule",
+        "isLimitError accepts plan-quota wording beyond the fixed phrase list",
+        [(LIMITS, ["phrases.contains { lowered.contains($0) } || saysQuotaReached(lowered)",
+                   'lowered.contains("individual quota")', 'duration(after: ["resets in ", "reset in "], in: lowered)'])],
+        (LIMITS, " || saysQuotaReached(lowered)", ""),
+    ),
+    Contract(
+        "contract-open-ended-prompt-no-timer",
+        "an open-ended question or approval never starts an expiry timer",
+        [("Sources/Cantrip/RemoteInput.swift",
+          ["func receiveInput(_ request: BackendInputRequest)", "guard request.expires else { return }",
+           "inputExpiryTasks[id] = Task"])],
+        ("Sources/Cantrip/RemoteInput.swift", "guard request.expires else { return }", ""),
+    ),
+    Contract(
+        "contract-open-tab-prompt-refresh",
+        "a pending-input count that differs from what the open tab shows fetches the tab (iOS/Mac Home and web)",
+        [(REMOTE_SSE_MODEL, ["reconcileOpenTabInputs(payload, incomingByID: incomingByID)",
+                             "private func reconcileOpenTabInputs(",
+                             "guard shown != entry.pendingInputCount else { return }", "requestRefresh()"]),
+         ("Sources/Cantrip/RemoteControl/RemoteWebApp.swift",
+          ["(Number(openTab.pendingInputCount)||0)!==(openCached.pendingInputs||[]).length)refresh()"])],
+        (REMOTE_SSE_MODEL, "reconcileOpenTabInputs(payload, incomingByID: incomingByID)", ""),
+    ),
+    Contract(
+        "contract-relay-authorized-backends",
+        "the relay accepts a claimed backend from the set the host configured or launched, and a stamp only as itself",
+        [("Sources/Cantrip/MCPRelay.swift",
+          ["let authorized = state.authorizedBackends", "claimedBackend != stamped.rawValue",
+           "authorized.contains(claimed)"]),
+         ("Sources/Cantrip/WorkspaceSandbox.swift", ["var authorizedBackends: Set<BackendKind>",
+                                                     "launchedBackends.union(backend.map { [$0] } ?? [])"])],
+        ("Sources/Cantrip/MCPRelay.swift", "let authorized = state.authorizedBackends",
+         "let authorized = Set([state.backend].compactMap { $0 })"),
+    ),
+    Contract(
+        "contract-sse-no-gapped-replay",
+        "the ring replays only when it holds everything after the cursor; otherwise the client resyncs",
+        [("Sources/Cantrip/RemoteControl/RemoteSSEBroker.swift",
+          ["private func catchUpLocked(", 'return .resync(reason: "gap", latestSeq: latest)',
+           "let floor = replayFloorBySession[sessionID], floor <= afterSeq",
+           'return .resync(reason: "truncated", latestSeq: latest)'])],
+        ("Sources/Cantrip/RemoteControl/RemoteSSEBroker.swift",
+         "let floor = replayFloorBySession[sessionID], floor <= afterSeq",
+         "let floor = replayFloorBySession[sessionID], floor <= latest"),
+    ),
+    Contract(
+        "contract-transcript-recycled-row-reset",
+        "a recycled transcript cell drops the previous row's hosting configuration before it is measured",
+        [("Clients/CantripIOS/Sources/CantripTranscriptCollectionView.swift",
+          ["if !sameItem {", "if boundItemID != nil { contentConfiguration = nil }", "needsLayoutBeforeMeasure = true"])],
+        ("Clients/CantripIOS/Sources/CantripTranscriptCollectionView.swift",
+         "if boundItemID != nil { contentConfiguration = nil }", ""),
+    ),
+    Contract(
+        "contract-restart-checks-stamp",
+        "a restart that would install a staged build checks its verification stamp first, on every path",
+        [("Sources/Cantrip/GracefulRestart.swift",
+          ["func request(", 'throw GracefulRestartError(409, "A graceful restart is already in progress.")',
+           "try VerificationStamp.require(problem: stagedBuildProblem(), override: unverified",
+           "let decision = policyDecision(at: now)"]),
+         ("Sources/Cantrip/CantripCLI.swift",
+          ['case "restart":', "try VerificationStamp.require(", "problem: VerificationStamp.stagedBuildProblem(),",
+           "guard Daemon.isInstalled else {"])],
+        ("Sources/Cantrip/GracefulRestart.swift",
+         "try VerificationStamp.require(problem: stagedBuildProblem(), override: unverified", "_ = (stagedBuildProblem(), unverified"),
+    ),
+]
+
+
+def run_all(root: Path) -> List[Result]:
+    results = []
+    for contract in CONTRACTS:
+        texts, problems = {}, []
+        for rel, snippets in contract.clauses:
+            try:
+                texts[rel] = (root / rel).read_text()
+            except OSError:
+                problems.append(f"{rel}: file missing")
+                continue
+            for snippet in missing_snippets(texts[rel], snippets):
+                problems.append(f"{rel}: missing or out of order: {snippet}")
+        rel, old, new = contract.mutation
+        control = Control(f"{rel} with `{old.strip()}` broken", False, "the source has no such text to break")
+        if rel in texts and old in texts[rel]:
+            broken = texts[rel].replace(old, new)
+            snippets = next(s for r, s in contract.clauses if r == rel)
+            lost = missing_snippets(broken, snippets)
+            control = Control(control.description, bool(lost),
+                              f"contract fails on the broken source ({len(lost)} clause lost)" if lost
+                              else "contract still passes on the broken source")
+        results.append(Result(
+            contract.id, "SOURCE CONTRACT", not problems,
+            contract.summary if not problems else "; ".join(problems), control,
+        ))
+    return results
