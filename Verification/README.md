@@ -15,7 +15,7 @@ Scripts/verify-gate --full     # also the simulator suites and `make test`
 The last line is the verdict:
 
 ```
-[verify-gate] PASS obligations=39/39 cache_hit=yes source=062040d21cf2 unresolved=4 time=0.4s
+[verify-gate] PASS obligations=40/40 cache_hit=yes source=46992f532e44 unresolved=5 time=0.1s
 ```
 
 **A pass is not a claim that Cantrip is correct.** It says that every obligation in
