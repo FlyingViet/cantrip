@@ -16,8 +16,8 @@ VERIFICATION = Path(__file__).resolve().parent.parent
 if str(VERIFICATION) not in sys.path:
     sys.path.insert(0, str(VERIFICATION))
 
-from reference import (engine_recovery, familiar_approvals, familiar_roundups, handoff_proved_later,  # noqa: E402
-                       limit_phrases, replay_window)
+from reference import (duo_sdk_settings, engine_recovery, familiar_approvals, familiar_roundups,  # noqa: E402
+                       handoff_proved_later, limit_phrases, replay_window)
 from specs import engine  # noqa: E402
 from specs.backend_failover import BackendFailoverLifecycle  # noqa: E402
 from specs.prompt_delivery import InputPromptDelivery  # noqa: E402
@@ -391,6 +391,35 @@ def differential(swift: Optional[dict]) -> List[Result]:
         else ("an unstamped claim for an unknown tab is now rejected" if unsynced else "no recording"),
         None, json.dumps(loose[0], sort_keys=True) if loose else "", "swift-host", probe=True))
     return results
+
+
+# The XcodeGen projects whose Swift sources are gated by AGENTGATEWAY_DUO_SDK.
+DUO_PROJECTS = ("Clients/CantripIOS/project.yml", "Clients/CantripFamiliar/project.yml")
+
+
+def duo_sdk_build_settings(root: Path) -> List[Result]:
+    """Each project's real build settings, resolved for every SDK in the grid, against the rule
+    "the iOS 27.1 SDK and every later one". Needs no suite: the project files are read as they are."""
+    bad, caught, checked = [], [], 0
+    for project in DUO_PROJECTS:
+        try:
+            text = (root / project).read_text()
+        except OSError as error:
+            bad.append({"project": project, "problem": str(error)})
+            continue
+        checked += len(duo_sdk_settings.SDK_GRID)
+        bad += [dict(m, project=project) for m in duo_sdk_settings.mismatches(text)]
+        caught += [dict(m, project=project)
+                   for m in duo_sdk_settings.mismatches(duo_sdk_settings.pinned_to_27_1_and_27_2(text))]
+    return [Result(
+        "diff-duo-sdk-build-settings", "DIFFERENTIAL", checked > 0 and not bad,
+        f"{len(DUO_PROJECTS)} projects x {len(duo_sdk_settings.SDK_GRID)} SDKs: AGENTGATEWAY_DUO_SDK is defined for the "
+        f"iPhone 27.1 SDK and every later one, and for no older or other-platform SDK"
+        if checked and not bad else f"{len(bad)} of {checked} project and SDK pairs disagree with the reference",
+        Control("the flag pinned to the 27.1 and 27.2 SDKs by name, as shipped before the fix", bool(caught),
+                f"{len(caught)} pairs disagree, first: {caught[0]['project']} with {caught[0]['sdk']}"
+                if caught else "no disagreement"),
+        json.dumps(bad[0], sort_keys=True) if bad else "")]
 
 
 # --- REPLAY FIXTURE ---------------------------------------------------------------------------

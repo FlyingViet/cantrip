@@ -39,6 +39,7 @@ def evaluate(root: Path, payloads: Dict[str, dict]) -> Tuple[List[Result], dict]
     results += obligations.model_checked(tlc)
     results += obligations.trace_conformance(swift)
     results += obligations.differential(swift)
+    results += obligations.duo_sdk_build_settings(root)
     results += obligations.replay_fixtures(swift)
     results += contracts.run_all(root)
     results += obligations.existing_suites(swift, check)

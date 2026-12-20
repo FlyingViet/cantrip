@@ -7,8 +7,13 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphone*27.1*]": "$(inherited) AGENTGATEWAY_DUO_SDK"
-    "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphone*27.2*]": "$(inherited) AGENTGATEWAY_DUO_SDK"
+    # iPhone Duo APIs ship in the iOS 27.1 SDK and every later one. A build-setting condition
+    # cannot say "27.1 or newer", so the flag is on for every iPhone SDK except the older ones
+    # named here. Never pin it to SDK versions: the next Xcode then compiles Duo out silently.
+    DUO_SDK_FLAG: AGENTGATEWAY_DUO_SDK
+    "DUO_SDK_FLAG[sdk=iphone*26.*]": ""
+    "DUO_SDK_FLAG[sdk=iphone*27.0*]": ""
+    "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphone*]": "$(inherited) $(DUO_SDK_FLAG)"
     MARKETING_VERSION: "1.0"
     CURRENT_PROJECT_VERSION: "1"
     DEVELOPMENT_TEAM: "9M3XNFG4J7"

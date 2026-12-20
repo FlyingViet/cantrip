@@ -669,22 +669,37 @@ class RepoAndWorkflowIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
-    def test_ios_testflight_workflow_resolves_xcode_27_2_dynamically(self) -> None:
+    def test_ios_testflight_workflow_resolves_xcode_27_3_dynamically(self) -> None:
         wf = (REPO_ROOT / ".github/workflows/ios-testflight.yml").read_text(encoding="utf-8")
         self.assertNotIn("Xcode-27.1-beta.app", wf, "Must not hardcode removed Xcode-27.1-beta.app path")
-        self.assertIn("xcode-27.2", wf, "Must pin TestFlight job to runners with the xcode-27.2 label")
+        self.assertNotIn("Xcode-27.2", wf, "Must not hardcode the removed ~/Applications/Xcode-27.2 copy")
+        self.assertIn("runs-on: [self-hosted, macOS, xcode-27.3]", wf,
+                      "Must pin TestFlight job to runners with the xcode-27.3 label")
+        self.assertNotIn("xcode-27.2", wf, "The xcode-27.2 runner label no longer exists")
         self.assertIn("xcrun --sdk iphoneos --show-sdk-version", wf)
-        self.assertIn('REQUIRED_SDK="27.2"', wf)
-        self.assertIn('test "$SDK" = "iphoneos27.2"', wf)
+        self.assertIn('REQUIRED_SDK="27.3"', wf)
+        self.assertIn('test "$(xcrun --sdk iphoneos --show-sdk-version)" = "27.3"', wf)
+        self.assertIn('test "$SDK" = "iphoneos27.3"', wf)
         self.assertIn('test "$MINIMUM" = "26.0"', wf)
         self.assertIn('--device "iPhone Duo"', wf, "Release smoke check must exercise Duo shell when available")
         self.assertIn("--audit-archive", wf, "TestFlight CI must audit Release arm64 SwiftUI stack frames before upload")
-        project_yml = (REPO_ROOT / "Clients/CantripIOS/project.yml").read_text(encoding="utf-8")
-        self.assertIn(
-            '"SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphone*27.2*]": "$(inherited) AGENTGATEWAY_DUO_SDK"',
-            project_yml,
-            "CantripIOS project.yml must enable AGENTGATEWAY_DUO_SDK for iOS 27.2 SDK",
-        )
+
+    def test_duo_sdk_flag_is_not_pinned_to_sdk_versions(self) -> None:
+        # Pinned to the 27.1 and 27.2 SDKs by name, the flag vanished from the first Xcode 27.3
+        # build. Verification/reference/duo_sdk_settings.py checks the resolved value per SDK.
+        for project in ("Clients/CantripIOS/project.yml", "Clients/CantripFamiliar/project.yml"):
+            project_yml = (REPO_ROOT / project).read_text(encoding="utf-8")
+            self.assertIn("    DUO_SDK_FLAG: AGENTGATEWAY_DUO_SDK\n", project_yml, project)
+            self.assertIn(
+                '"SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphone*]": "$(inherited) $(DUO_SDK_FLAG)"',
+                project_yml,
+                f"{project} must enable AGENTGATEWAY_DUO_SDK for every iPhone SDK that has the Duo APIs",
+            )
+            self.assertNotRegex(
+                project_yml,
+                r"SWIFT_ACTIVE_COMPILATION_CONDITIONS\[sdk=iphone\*\d",
+                f"{project} must not switch the Duo flag on per SDK version",
+            )
 
     def test_ci_workflow_covers_make_check_and_swift_host_verification(self) -> None:
         ci = (REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")

@@ -56,6 +56,7 @@
   "suite-familiar-team-message-total": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "FamiliarTeamMessageTotalXCTests: the real FamiliarTeamStore keeps counting past the 120-message trim and the count survives a reload"},
   "contract-familiar-root-observers-off-body": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "FamiliarRootView.body keeps its change observers in FamiliarRootObservers, off the body's own arm64 frame"},
   "diff-familiar-roundup-decisions": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real HomeSuggestions push budget and FamiliarRoundUps, driven through three days of ticks and seeded notes from bots of each autonomy, decide as the reference does: 3 notifications a day, none 22-8, held notes in the 8 AM round-up"},
+  "diff-duo-sdk-build-settings": {"tier": "DIFFERENTIAL", "exercises": "model", "summary": "the real Cantrip Agent and Familiar project.yml build settings, resolved for 30 SDKs by a model of Xcode's sdk conditions, define AGENTGATEWAY_DUO_SDK for the iPhone 27.1 SDK and every later one, and for no older or other-platform SDK"},
   "suite-familiar-roundups": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "FamiliarRoundUpXCTests: at most 3 notifications a day, none from 10 PM to 8 AM, held notes in the 8 AM round-up, per-bot autonomy persists across a reload"},
   "diff-familiar-suggestion-private-by-default": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real HomeSuggestions makes finance and message cards private whatever the Scout flags, and a card without the flag private, as the reference does, so the widened Scout can't leak those details through a push"},
   "diff-familiar-reapproval-refused": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real HomeSuggestions refuses (409) to approve a card again after it was approved or dismissed, as the reference does, so a suggestion's work can't start twice"},
@@ -277,6 +278,14 @@
    "status": "fixed",
    "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-20: on branch cantrip/child/defer-proof-dependent-done-when-1084a3, in no installed host build yet. HandoffProvedLaterXCTests 7/7 pass and the recorded decisions agree with the reference (154 standings, 73 later checks, 4 briefs). Negative controls seen against deliberately broken code: with the later proofs appended to the brief's Done when, 3 of 4 recorded briefs disagree with the reference and CantripHomeProvedLaterTests stops at its brief check; with a step scheduled on every refresh, testEachLaterProofGetsOneStepWhoseCheckGradesOnlyThatProof finds 8 steps for 2 proofs; with missing later proof graded as a failure, 4 of 73 recorded checks disagree and the session-tab test stops at 'missing proof keeps waiting'; with an open later proof counted as failed, 24 of 154 standings disagree and testDoneNowMetWithALaterProofOpenIsWaitingNotNotMet fails; with the step delivered as a message like any other, testALaterProofStepRunsItsCheckOnceAndDeliversNoMessage fails; with telemetry grading every checked handoff, testTelemetryCountsWaitingApartFromFailed counts 9 graded instead of 7; with --json leaving the notes out as before, testHandoffsJSONHasTheNotesUnlessToldNot fails. Outside the stamp, CANTRIP_TAB_TEST_ONLY=home-handoffs, donewhen-router, handoffs and child-tabs pass: they add the frozen previous-build types decoding new handoff-log.json, Home chat and Upcoming records, the follow-up checks, and the cantrip handoffs text list."},
    "obligations": ["diff-handoff-standing-splits-waiting-from-failed", "diff-handoff-later-check-decisions", "diff-handoff-turn-end-grades-done-when-only", "suite-handoff-proved-later"]
+  },
+  {
+   "id": "duo-compiled-out-by-newer-xcode",
+   "title": "A build with Xcode 27.3 compiled every iPhone Duo feature out without a warning, because the flag was switched on per SDK version (27.1 and 27.2 by name)",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "unresolved",
+   "install": {"host": "n/a", "clients": "pending install", "evidence": "2026-12-20: with Xcode 27.3 (27C47), xcodebuild -showBuildSettings -sdk iphoneos and -sdk iphonesimulator on the generated Hermes and CantripFamiliar projects list AGENTGATEWAY_DUO_SDK in SWIFT_ACTIVE_COMPILATION_CONDITIONS, and the Watch target does not. No TestFlight build has been made from the fixed sources."},
+   "obligations": ["diff-duo-sdk-build-settings"]
   }
  ],
  "unresolved_failures": [
@@ -409,6 +418,22 @@
    "summary": "No installed build has run a later proof's scheduled check: the tests replace the checker's model call with recorded verdicts, so whether the real checker grades a real later reply well is unseen. Reading the parent tab's later replies for a child-tab handoff, the stored-format compatibility and the stats lines are checked only by the session-tab tests, outside the stamp.",
    "evidence": "2026-12-20: HandoffProvedLaterXCTests in the gate and CantripHomeProvedLaterTests under make test-session-tabs, both with stubbed verdicts. Pending install.",
    "closes_when": "On an installed host a real Home handoff with a provedLater item shows 'Done now ✓ · waiting on …', its step is listed in Upcoming, and the scheduled check turns it to met with nothing sent to the tab."
+  },
+  {
+   "id": "duo-sdk-settings-resolved-by-a-model",
+   "entry": "duo-compiled-out-by-newer-xcode",
+   "kind": "missing proof",
+   "summary": "The gate resolves the project files with its own model of Xcode's build-setting conditions. Nothing the stamp requires asks Xcode itself, or builds the app and looks for the Duo code.",
+   "evidence": "Checked by hand on 2026-12-20: xcodebuild -showBuildSettings with Xcode 27.3 and with Xcode 27.2 agrees with the model for the iphoneos and iphonesimulator SDKs, and a scratch project that names the 27.3 SDK among the excluded ones loses the flag under 27.3 only. The TestFlight workflow checks the archive's SDK name, not the flag.",
+   "closes_when": "An obligation runs xcodebuild -showBuildSettings on the generated projects with the installed Xcode, or checks a Release build for a Duo-only symbol."
+  },
+  {
+   "id": "duo-sdk-fix-pending-testflight",
+   "entry": "duo-compiled-out-by-newer-xcode",
+   "kind": "external wait",
+   "summary": "No TestFlight build has been archived with the fixed flag and the Xcode 27.3 pins.",
+   "evidence": "The workflow requires the xcode-27.3 runner label and the iphoneos27.3 SDK since 2026-12-20. Its toolchain selection step, run by hand on the build Mac, selects the system Xcode with SDK 27.3. The workflow itself has not run since.",
+   "closes_when": "The next TestFlight run archives with iphoneos27.3 and that build shows the Duo layout on an iPhone Duo."
   }
  ],
  "referenced_suites": ["ios-fuzz-and-transcript", "watch-fuzz", "make-test", "feature-map"],

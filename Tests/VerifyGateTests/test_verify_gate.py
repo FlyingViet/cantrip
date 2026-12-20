@@ -25,7 +25,7 @@ sys.path.insert(0, str(ROOT / "Verification"))
 
 from gate import SCHEMA, cli, contracts, fingerprint, ledger, obligations, store, suites  # noqa: E402
 from gate.model import Control, Result  # noqa: E402
-from reference import engine_recovery, limit_phrases, replay_window  # noqa: E402
+from reference import duo_sdk_settings, engine_recovery, limit_phrases, replay_window  # noqa: E402
 from specs import engine  # noqa: E402
 
 
@@ -403,6 +403,41 @@ class FailClosedEvaluationTests(unittest.TestCase):
         for result in contracts.run_all(ROOT):
             self.assertTrue(result.passed, f"{result.id}: {result.detail}")
             self.assertTrue(result.control.caught, f"{result.id}: {result.control.detail}")
+
+
+class DuoSDKSettingsTests(unittest.TestCase):
+    def test_flag_follows_the_sdk_and_per_version_pins_lose_it_on_the_next_xcode(self):
+        for project in obligations.DUO_PROJECTS:
+            text = (ROOT / project).read_text()
+            self.assertEqual(duo_sdk_settings.mismatches(text), [], project)
+            for sdk in ("iphoneos27.1", "iphoneos27.3", "iphonesimulator27.3", "iphoneos28.0"):
+                self.assertIs(duo_sdk_settings.compiles_duo(text, sdk), True, f"{project} {sdk}")
+            for sdk in ("iphoneos26.5", "iphonesimulator27.0", "watchos27.3", "macosx27.3"):
+                self.assertIs(duo_sdk_settings.compiles_duo(text, sdk), False, f"{project} {sdk}")
+            lost = {m["sdk"] for m in duo_sdk_settings.mismatches(duo_sdk_settings.pinned_to_27_1_and_27_2(text))}
+            self.assertLessEqual({"iphoneos27.3", "iphonesimulator27.3", "iphoneos28.0"}, lost, project)
+            self.assertFalse({"iphoneos27.1", "iphoneos27.2", "iphoneos27.0"} & lost, project)
+
+    def test_obligation_passes_and_its_control_is_caught(self):
+        (result,) = obligations.duo_sdk_build_settings(ROOT)
+        self.assertTrue(result.passed, result.detail)
+        self.assertTrue(result.control.caught, result.control.detail)
+        with tempfile.TemporaryDirectory() as empty:
+            (missing,) = obligations.duo_sdk_build_settings(Path(empty))
+        self.assertFalse(missing.passed)
+
+    def test_two_applicable_conditions_without_inherited_are_not_guessed(self):
+        text = ("settings:\n  base:\n"
+                '    "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphone*]": AGENTGATEWAY_DUO_SDK\n'
+                '    "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphone*27.0*]": ""\n')
+        self.assertIsNone(duo_sdk_settings.compiles_duo(text, "iphoneos27.0"))
+        self.assertIs(duo_sdk_settings.compiles_duo(text, "iphoneos27.3"), True)
+        self.assertIn("iphoneos27.0", {m["sdk"] for m in duo_sdk_settings.mismatches(text)})
+
+    def test_target_settings_and_other_sections_are_not_read_as_project_settings(self):
+        text = ("settings:\n  base:\n    SWIFT_VERSION: \"5.0\"\ntargets:\n  App:\n    settings:\n      base:\n"
+                "        DUO_SDK_FLAG: AGENTGATEWAY_DUO_SDK\n")
+        self.assertEqual(duo_sdk_settings.base_settings(text), [("SWIFT_VERSION", None, "5.0")])
 
 
 class LedgerTests(unittest.TestCase):
