@@ -69,7 +69,8 @@ enum CantripCLI {
     Usage:
       cantrip daemon start        Run Cantrip in the background now and at every login (no windows)
       cantrip daemon stop         Stop it and don't start it at login
-      cantrip daemon restart      Restart it (installs a staged update)
+      cantrip daemon restart      Restart it (installs a staged update; one the verification gate
+                                  did not pass needs --unverified "WHY", which is logged)
       cantrip daemon run          Run in this terminal (for tmux, screen or containers)
       cantrip daemon logs [-f]    Show the host log
       cantrip status [--json]     Is Cantrip running, and is Remote reachable?
@@ -1926,6 +1927,15 @@ enum CantripCLI {
             try Daemon.stop()
             print(wasService ? "Stopped Cantrip's background service; it won't start at login." : "Stopped Cantrip.")
         case "restart":
+            // This installs a staged build too: the same verification gate as `cantrip restart`.
+            do {
+                try VerificationStamp.require(
+                    problem: VerificationStamp.stagedBuildProblem(),
+                    override: arguments.firstIndex(of: "--unverified").flatMap { arguments.dropFirst($0 + 1).first },
+                    action: "cantrip daemon restart")
+            } catch let refusal as VerificationStamp.OverrideRequired {
+                throw Failure(message: refusal.message)
+            }
             guard Daemon.isInstalled else {
                 // Started with `cantrip daemon run`, or Cantrip.app's background agents: it restarts
                 // itself with the same arguments.

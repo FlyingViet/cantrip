@@ -17,11 +17,13 @@ extension CantripCLI {
 
     static let restartUsage = """
     Usage:
-      cantrip restart [--when-idle | --now] [--reason "WHY"] [--json]
+      cantrip restart [--when-idle | --now] [--reason "WHY"] [--unverified "WHY"] [--json]
           Safely restart Cantrip with active-turn checkpointing and quiet-window policy enforcement.
           --when-idle (default): wait for busy tabs, background jobs, and any active quiet window to clear.
           --now: finish Home's active reply, checkpoint running tabs + queues to RunJournal, and restart now
                  (still refuses if an active quiet-window AgentPolicy rule blocks restarts).
+          --unverified "WHY": install a staged build the verification gate (Scripts/verify-gate) did not pass.
+                 Without it such a restart is refused; the reason is logged.
       cantrip restart status [--json]
           Check whether a graceful restart is armed, what holds it, and the last checkpoint receipt.
       cantrip restart cancel [--json]
@@ -308,6 +310,7 @@ extension CantripCLI {
 
         var mode = GracefulRestartCoordinator.Mode.whenIdle.rawValue
         var reason: String?
+        var unverified: String?
         var json = false
         var index = 0
         while index < arguments.count {
@@ -329,6 +332,12 @@ extension CantripCLI {
                     throw Failure(message: "--reason needs text.\n\(restartUsage)", code: 2)
                 }
                 reason = arguments[index]
+            case "--unverified":
+                index += 1
+                guard index < arguments.count, !arguments[index].trimmingCharacters(in: .whitespaces).isEmpty else {
+                    throw Failure(message: "--unverified needs the reason.\n\(restartUsage)", code: 2)
+                }
+                unverified = arguments[index]
             case "--json":
                 json = true
             default:
@@ -342,6 +351,7 @@ extension CantripCLI {
             "mode": mode,
         ]
         payload["reason"] = reason
+        payload["unverified"] = unverified
         payload["from"] = from
         let reply = try request(payload)
         if json { printJSON(reply) } else { print(reply["text"] as? String ?? "") }

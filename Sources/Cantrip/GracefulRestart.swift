@@ -59,6 +59,8 @@ final class GracefulRestartCoordinator {
     var pollInterval: TimeInterval = 5
     var replyGraceDelay: TimeInterval = 1.5
     var relaunchHandler: ((Bool) throws -> Void)?
+    /// Why the staged build may not be installed (see `VerificationStamp`); nil when it may.
+    var stagedBuildProblem: () -> String? = { VerificationStamp.stagedBuildProblem() }
 
     private init() {}
 
@@ -112,12 +114,15 @@ final class GracefulRestartCoordinator {
     ///   - from: Calling tab ID (`nil` = terminal, `cantripHomeID` = attended Home chat).
     ///   - fromBlock: True when invoked from a fenced `cantrip-restart` Home block (which runs
     ///                at the end of Home's reply turn, so no separate CLI approval dialog ran).
+    ///   - unverified: The caller's reason for installing a staged build the verification gate
+    ///                 did not pass. Without one such a restart is refused; with one it is logged.
     @discardableResult
     func request(
         mode: Mode = .whenIdle,
         reason: String = "Requested by Cantrip Home",
         from callerID: UUID?,
-        fromBlock: Bool = false
+        fromBlock: Bool = false,
+        unverified: String? = nil
     ) throws -> [String: Any] {
         guard let manager else {
             throw GracefulRestartError(503, "Cantrip host isn't ready to restart yet.")
@@ -132,6 +137,11 @@ final class GracefulRestartCoordinator {
         }
         guard !executing else {
             throw GracefulRestartError(409, "A graceful restart is already in progress.")
+        }
+        do {
+            try VerificationStamp.require(problem: stagedBuildProblem(), override: unverified, action: "cantrip restart")
+        } catch let refusal as VerificationStamp.OverrideRequired {
+            throw GracefulRestartError(412, refusal.message)
         }
 
         let cleanedReason = reason.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -358,7 +368,8 @@ final class GracefulRestartCoordinator {
                     throw GracefulRestartError(400, "Restart mode must be `when-idle` or `now`.")
                 }
                 let reason = request["reason"] as? String ?? "Graceful restart requested"
-                return try self.request(mode: mode, reason: reason, from: from, fromBlock: false)
+                return try self.request(mode: mode, reason: reason, from: from, fromBlock: false,
+                                        unverified: request["unverified"] as? String)
             default:
                 throw GracefulRestartError(400, "Unknown restart action. Use `cantrip restart [--when-idle|--now] | status | cancel`.")
             }
