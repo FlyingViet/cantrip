@@ -543,4 +543,7 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
               "a streamed delta recounts nothing, rebuilds no tab state and is published once per turn"),
         suite("suite-log-kept-file", ["LogKeptFileXCTests"],
               "the log's kept descriptor writes what open-per-line wrote and follows the file when it is replaced"),
+        suite("suite-engine-start-off-main", ["EngineStartXCTests"],
+              "the window app's engine start runs off the main thread, one at a time, and an accepted kickstart "
+              "is not a success until an engine appears"),
     ]

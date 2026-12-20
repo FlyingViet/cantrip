@@ -36,6 +36,7 @@ final class ClientAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, 
     private var lastRepair: Date?
     private var repairs = 0
     private var repairing = false
+    private let engineStart = EngineStart()
     private var loggedWaiting = false
     private var settingsOpen = false
     /// A window asked for before the engine answered, and when.
@@ -280,6 +281,7 @@ final class ClientAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, 
             return
         }
         if let downSince = engineDownSince {
+            engineStart.engineAppeared()
             if repairs > 0, let pid = BackgroundEngine.runningPID {
                 Log.write("recovery: the background engine is running again as pid \(pid), "
                     + "\(Int(Date().timeIntervalSince(downSince))) s after it went down (after registering its login agent again)")
@@ -351,7 +353,7 @@ final class ClientAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, 
     /// executable no longer matches its launch constraint, `EngineRecovery`), and reports every
     /// kickstart as a success. Registering the agent again is what brings the engine back.
     private func repairEngineIfDue() {
-        guard !repairing, let downSince = engineDownSince, HostLock.holder() == nil else { return }
+        guard !repairing, !engineStart.running, let downSince = engineDownSince, HostLock.holder() == nil else { return }
         let now = Date()
         guard EngineRecovery.appRepairDue(downFor: now.timeIntervalSince(downSince),
                                           sinceLastRepair: lastRepair.map { now.timeIntervalSince($0) },
@@ -372,8 +374,10 @@ final class ClientAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         }
     }
 
+    /// Off the main thread (`EngineStart`): registering the agent and `launchctl kickstart` can
+    /// take seconds, and this runs from the 2 s timer that also serves the menu and the windows.
     private func startEngineIfDue() {
-        if repairing { return }
+        if repairing || engineStart.running { return }
         if let lastStart, Date().timeIntervalSince(lastStart) < 10 { return }
         lastStart = Date()
         if let holder = HostLock.holder() {
@@ -381,15 +385,16 @@ final class ClientAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, 
             setStatus("Cantrip is already running (pid \(holder.pid)); quit it to use the background agents")
             return
         }
-        do {
-            try BackgroundEngine.start()
-            BackgroundEngine.lastError = nil
-            setStatus("Starting the background agents…")
-        } catch {
-            let message = error.localizedDescription
-            BackgroundEngine.lastError = message
-            setStatus(message, needsApproval: message.contains(BackgroundEngine.approvalMessage))
-            Log.write("client: \(message)")
+        engineStart.begin { [weak self] outcome in
+            guard let self else { return }
+            switch outcome {
+            case .requested:
+                // The engine may have answered while launchd was being asked.
+                if self.connection == nil, !self.switching { self.setStatus("Starting the background agents…") }
+            case .failed(let message):
+                self.setStatus(message, needsApproval: message.contains(BackgroundEngine.approvalMessage))
+                Log.write("client: \(message)")
+            }
         }
     }
 

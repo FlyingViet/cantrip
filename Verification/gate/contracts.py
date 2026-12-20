@@ -248,6 +248,23 @@ CONTRACTS = [
         ("Sources/Cantrip/Log.swift", "O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC", "O_WRONLY | O_TRUNC | O_CREAT | O_CLOEXEC"),
     ),
     Contract(
+        "contract-engine-start-off-main",
+        "the window app never starts the engine on its own thread: its timer goes through EngineStart, a repair "
+        "waits for a start, and the saved error is cleared when an engine appears",
+        [("Sources/Cantrip/ClientApp.swift",
+          ["private let engineStart = EngineStart()",
+           "engineStart.engineAppeared()",
+           "guard !repairing, !engineStart.running, let downSince = engineDownSince",
+           "private func startEngineIfDue() {", "if repairing || engineStart.running { return }",
+           "engineStart.begin { [weak self] outcome in"]),
+         ("Sources/Cantrip/EngineStart.swift",
+          ["guard !running else { return false }", "queue.async {", "try start()", "outcome = .requested",
+           "if case .failed(let message) = outcome { self.saveError(message) }"])],
+        ("Sources/Cantrip/ClientApp.swift", "engineStart.begin { [weak self] outcome in",
+         "({ (report: (EngineStart.Outcome) -> Void) in try? BackgroundEngine.start(); report(.requested) }) "
+         "{ [weak self] outcome in"),
+    ),
+    Contract(
         "contract-streamed-delta-coalesced",
         "a streamed delta appends through the kept offset, reaches the snapshot hub once per main-queue turn and "
         "sets the status only when it changes",
