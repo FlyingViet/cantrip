@@ -174,6 +174,28 @@ final class IslandVillagerRig {
         discoPhones?.isEnabled = on
     }
 
+    /// Beach volleyball: ready stance with forearms together; `hit` 0…1 swings them up through the
+    /// ball (1 = contact) and straightens the knees.
+    func bump(_ hit: Float) {
+        let forward = 35 + 100 * hit
+        pose(arms: (SIMD2(10, forward), SIMD2(10, forward)), legs: (10 * (1 - hit), 10 * (1 - hit)), bob: -0.035 * (1 - hit))
+        head.orientation = simd_quatf(angle: -0.25 * hit, axis: SIMD3(1, 0, 0))
+    }
+
+    /// Sandcastle: crouched, patting the sand with alternating hands.
+    func pat(_ t: Float) {
+        let a = sin(t * 7)
+        pose(arms: (SIMD2(12, 70 + 28 * a), SIMD2(12, 70 - 28 * a)), legs: (45, 45), bob: -0.08)
+        head.orientation = simd_quatf(angle: 0.25, axis: SIMD3(1, 0, 0))
+    }
+
+    /// Swim ring: arms over the ring, paddling slowly.
+    func paddle(_ t: Float) {
+        let a = sin(t * 3)
+        pose(arms: (SIMD2(60 + 10 * a, 25 + 20 * a), SIMD2(60 - 10 * a, 25 - 20 * a)), legs: (0, 0))
+        head.orientation = simd_quatf(angle: sin(t * 1.3) * 0.08, axis: SIMD3(0, 0, 1))
+    }
+
     /// Wave hello (tap feedback) at t seconds into the gesture.
     func wave(_ t: Float) {
         let a = 150 + 18 * sin(t * 12)

@@ -1283,9 +1283,10 @@
         "Clients/CantripFamiliar/Sources/Island/",
         "Clients/CantripFamiliar/UITests/FamiliarIslandUITests.swift",
         "Tests/DuplexVoiceTests/FamiliarIslandSimulatorHost.swift",
-        "Clients/CantripFamiliar/Tests/IslandTownTests.swift"
+        "Clients/CantripFamiliar/Tests/IslandTownTests.swift",
+        "Clients/CantripFamiliar/Tests/IslandBeachTests.swift"
       ],
-      "navigation": "Open Familiar: the island is the home screen. Tap a villager (or its name tag) to open that bot's chat; long-press for voice; Talk to Pip opens the main conversation. Tap a building (a group chat) to walk its members in and open the room plus chat; tap an open plot to start a group chat; Island returns. Roster chip context menu -> Edit look. Status card sliders -> Island settings -> Village / Pip's Fest. -FamiliarIslandTime HH:mm overrides the clock; -familiar.island.theme fest pins the theme for QA.",
+      "navigation": "Open Familiar: the island is the home screen. Tap a villager (or its name tag) to open that bot's chat; long-press for voice; Talk to Pip opens the main conversation. Tap a building (a group chat) to walk its members in and open the room plus chat; tap an open plot to start a group chat; Island returns. Roster chip context menu -> Edit look. Status card sliders -> Island settings -> Village / Pip's Fest. Drag a beach toy's tag onto a bot to invite them to play. -FamiliarIslandTime HH:mm overrides the clock; -familiar.island.theme fest pins the theme; -FamiliarIslandHold YES keeps bots still; -FamiliarIslandCamera beach and -FamiliarIslandPlay YES (DEBUG) frame and start beach play for recordings.",
       "driver": "xcuitest",
       "simDevice": "iPhone",
       "spec": {
@@ -1300,7 +1301,8 @@
         "assertions": [
           "FamiliarIslandUITests passes against the isolated FamiliarIslandSimulatorHost fixture (TEST_RUNNER_FAMILIAR_ISLAND_FIXTURE_URL/_TOKEN)",
           "Buildings show their group chat and member count; the level card names its data source; tapping a building opens island.room.sign plus familiar.team.composer",
-          "Switching to Pip's Fest in Island settings keeps island.level unchanged and renames buildings (Token Booth)"
+          "Switching to Pip's Fest in Island settings keeps island.level unchanged and renames buildings (Token Booth)",
+          "Dragging island.toy.volleyball onto a bot's tag changes the toy tag to '<bot> · volleyball' (empty toys say Nobody's playing)"
         ]
       }
     },

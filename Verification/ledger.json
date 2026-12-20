@@ -45,6 +45,7 @@
   "contract-restart-checks-stamp": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the restart paths call the staged-build stamp check before anything else changes"},
   "contract-team-message-total-counts-before-trim": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "FamiliarTeamStore.appendMessage bumps messageTotal before it appends and trims the history"},
   "contract-island-level-ignores-theme": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the island level reads team-chat message totals only; the Village/Fest theme changes names and art, never the level"},
+  "contract-island-grass-and-toys-only-while-drawing": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "island grass trail points expire so the render loop can stop, grass bends only inside IslandScene.step, and beach toys stop and refuse invites after dark"},
   "contract-log-append-throws": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Log.swift and the crash watcher append with seekToEnd / write(contentsOf:), and a failed write is dropped and reported instead of raised"},
   "contract-watcher-confirms-engine": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the crash watcher and the window app are wired to EngineRecovery, and the repair boots out, unregisters and registers the agent (never under a test home)"},
   "contract-maintenance-gates-build": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "paired-device rebuild and update run make verify-gate before make app (the order make test-maintenance runs for real)"},
@@ -141,6 +142,14 @@
    "status": "unresolved",
    "install": {"host": "n/a", "clients": "pending install", "evidence": "2026-12-19: client code on the familiar-island branch; in no installed Familiar build yet."},
    "obligations": ["contract-island-level-ignores-theme"]
+  },
+  {
+   "id": "island-grass-and-beach-toys",
+   "title": "Familiar's island grass and beach toys must animate only while the island is drawn, settle so drawing stops, and rest after dark (behaviour change: grass, toys, drag-to-play)",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "unresolved",
+   "install": {"host": "n/a", "clients": "pending install", "evidence": "2026-12-19: client code on the familiar-island branch; in no installed Familiar build yet."},
+   "obligations": ["contract-island-grass-and-toys-only-while-drawing"]
   }
  ],
  "unresolved_failures": [
@@ -217,6 +226,14 @@
    "summary": "Nothing the stamp requires runs the Familiar client: the theme/level invariance is pinned by a source contract only.",
    "evidence": "IslandTownTests (testSwitchingThemeKeepsLevelBuildingsAndLots, quiet hours, Fest names) and FamiliarIslandUITests.testThemeSwitchKeepsTheLevel pass on an iPhone simulator against the island fixture (2026-12-19), outside the stamp.",
    "closes_when": "A real-code obligation runs the Familiar island tests in the gate, and a build with the theme switch is confirmed on a device."
+  },
+  {
+   "id": "island-grass-toys-unproven-in-stamp",
+   "entry": "island-grass-and-beach-toys",
+   "kind": "missing proof",
+   "summary": "Nothing the stamp requires runs the Familiar client: grass settling, toy play and drag-to-invite are pinned by a source contract only.",
+   "evidence": "IslandBeachTests (trail fades after 2.5 s, push cap, cleared paths and lots, slots, rally hits, ball rest persists) and FamiliarIslandUITests.testDraggingAToyOntoABotInvitesThemToPlay run on simulators against the island fixture, outside the stamp.",
+   "closes_when": "A real-code obligation runs the Familiar island tests in the gate, and a build with grass and toys is confirmed on a device."
   }
  ],
  "referenced_suites": ["ios-fuzz-and-transcript", "watch-fuzz", "make-test", "feature-map"],

@@ -5,7 +5,7 @@ import XCTest
 final class FamiliarIslandUITests: XCTestCase {
     private var app: XCUIApplication!
 
-    private func launch(time: String? = nil, theme: String? = nil) throws {
+    private func launch(time: String? = nil, theme: String? = nil, extra: [String] = []) throws {
         let env = ProcessInfo.processInfo.environment
         guard let endpoint = env["FAMILIAR_ISLAND_FIXTURE_URL"], let url = URL(string: endpoint),
               url.scheme == "http", url.host == "127.0.0.1", url.port != nil,
@@ -20,6 +20,7 @@ final class FamiliarIslandUITests: XCTestCase {
         // Pinning the theme in the argument domain makes the in-app switch a no-op, so only tests
         // that don't switch themes pin it.
         if let theme { app.launchArguments += ["-familiar.island.theme", theme] }
+        app.launchArguments += extra
         app.launch()
         let deny = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Don’t Allow"].firstMatch
         if deny.waitForExistence(timeout: 2) { deny.tap() }
@@ -45,6 +46,11 @@ final class FamiliarIslandUITests: XCTestCase {
         // Tap the villager itself (its tag follows it as it walks).
         ledger.tap()
         let title = app.buttons["familiar.bot.switch"].firstMatch
+        if !title.waitForExistence(timeout: 5) {
+            // Tags restack as bots crowd the plaza; under load the tag can move between the
+            // query and the tap. Re-resolve it and tap once more.
+            villager(named: "Ledger").tap()
+        }
         XCTAssertTrue(title.waitForExistence(timeout: 10), "Chat opened")
         let opened = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'Ledger'"), object: title)
         XCTAssertEqual(XCTWaiter.wait(for: [opened], timeout: 10), .completed, "Tapping Ledger opens Ledger's chat")
@@ -140,5 +146,32 @@ final class FamiliarIslandUITests: XCTestCase {
         let villageTitle = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'Isle'"), object: status)
         XCTAssertEqual(XCTWaiter.wait(for: [villageTitle], timeout: 10), .completed)
         XCTAssertEqual(level.label, before)
+    }
+
+    func testDraggingAToyOntoABotInvitesThemToPlay() throws {
+        // Bots hold still so the drop lands on a tag that isn't walking away.
+        try launch(time: "13:00", theme: "village", extra: ["-FamiliarIslandHold", "YES"])
+        let island = app.descendants(matching: .any)["island.view"].firstMatch
+        XCTAssertTrue(island.waitForExistence(timeout: 20))
+        let ball = app.buttons["island.toy.volleyball"].firstMatch
+        XCTAssertTrue(villager(named: "Pip").waitForExistence(timeout: 30), "Island is drawn")
+        // Toy tags hide while their toy is off screen (portrait iPhone crops the near-left beach).
+        if !ball.waitForExistence(timeout: 5) || !ball.isHittable {
+            // Portrait iPhone crops the near-left beach: orbit the camera toward it.
+            let start = island.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.62))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 150, dy: 0)))
+        }
+        let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: ball)
+        XCTAssertEqual(XCTWaiter.wait(for: [shown], timeout: 10), .completed, "Volleyball tag on screen")
+        XCTAssertTrue(ball.label.contains("Nobody's playing"), "Empty toys say so: \(ball.label)")
+        let ledger = villager(named: "Ledger")
+        XCTAssertTrue(ledger.waitForExistence(timeout: 20))
+        shot("toys-before")
+        holdForCapture("toys-before")
+        ball.press(forDuration: 0.6, thenDragTo: ledger)
+        let invited = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'Ledger · volleyball'"), object: ball)
+        XCTAssertEqual(XCTWaiter.wait(for: [invited], timeout: 10), .completed, "Dropping the ball on Ledger invites them: \(ball.label)")
+        shot("toys-invited")
+        holdForCapture("toys-invited")
     }
 }

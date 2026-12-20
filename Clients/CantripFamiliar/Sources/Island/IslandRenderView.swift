@@ -77,7 +77,7 @@ private final class DrawableBox: @unchecked Sendable {
 }
 
 /// UIKit host: Metal layer + display link + name tags. Renders on demand only.
-final class IslandRenderUIView: UIView {
+final class IslandRenderUIView: UIView, UIGestureRecognizerDelegate {
     override class var layerClass: AnyClass { CAMetalLayer.self }
     private var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
 
@@ -115,8 +115,11 @@ final class IslandRenderUIView: UIView {
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped(_:))))
         let press = UILongPressGestureRecognizer(target: self, action: #selector(pressed(_:)))
         press.minimumPressDuration = 0.45
+        press.delegate = self
         addGestureRecognizer(press)
-        addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(panned(_:))))
+        let orbit = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
+        orbit.delegate = self
+        addGestureRecognizer(orbit)
         addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:))))
         accessibilityIdentifier = "island.scene"
     }
@@ -237,8 +240,16 @@ final class IslandRenderUIView: UIView {
         for (id, button) in tags where !live.contains(id) { button.removeFromSuperview(); tags[id] = nil }
         // Nearest villagers (lowest on screen) keep their spot; tags behind them stack upward.
         var placed: [CGRect] = []
-        for a in anchors.sorted(by: { $0.point.y > $1.point.y }) {
+        let now = Date()
+        toyNotices = toyNotices.filter { $0.value.until > now }
+        // Signs on things that don't move (buildings, plots, toys) are placed first so their spot
+        // never depends on who walks by; then villagers, nearest (lowest on screen) first.
+        func rank(_ a: IslandScene.TagAnchor) -> Int { a.kind == .villager ? 1 : 0 }
+        let ordered = anchors.sorted { rank($0) != rank($1) ? rank($0) < rank($1) : $0.point.y > $1.point.y }
+        for var a in ordered {
+            if a.kind == .toy, let notice = toyNotices[a.id] { a.detail = notice.text }
             let button = tags[a.id] ?? makeTag(for: a)
+            if a.kind == .toy { updateInviteActions(button, toyID: a.id, scene: scene) }
             if button.configuration?.title != a.name || button.configuration?.subtitle != a.detail {
                 button.configuration?.title = a.name
                 button.configuration?.subtitle = a.detail
@@ -246,6 +257,7 @@ final class IslandRenderUIView: UIView {
             }
             let size = button.bounds.size
             var frame = CGRect(x: a.point.x - size.width / 2, y: a.point.y - size.height - 2, width: size.width, height: size.height)
+            var shown = a.visible
             if a.visible {
                 // Stay on screen.
                 frame.origin.x = min(max(6, frame.origin.x), max(6, bounds.width - size.width - 6))
@@ -258,23 +270,33 @@ final class IslandRenderUIView: UIView {
                         .filter { $0.minX >= 4 && $0.maxX <= bounds.width - 4 && !clashes($0) }
                     if let best = spots.min(by: { abs($0.midX - start.midX) < abs($1.midX - start.midX) }) { frame = best }
                 }
-                var moved = true
-                while moved {
+                // Stack above tags already placed and keep clear of the HUD cards (slide right of a
+                // card, or below it), until neither overlaps; a few passes settle it.
+                // Once a card has pushed a tag below it, later clashes stack downward too.
+                var moved = true, passes = 0, downward = false
+                while moved && passes < 12 {
                     moved = false
+                    passes += 1
                     for other in placed where other.insetBy(dx: -2, dy: -1).intersects(frame) {
-                        frame.origin.y = other.minY - size.height - 2
+                        frame.origin.y = downward ? other.maxY + 2 : other.minY - size.height - 2
+                        moved = true
+                    }
+                    for card in avoidRects where card.insetBy(dx: -4, dy: -4).intersects(frame) {
+                        if card.maxX + 6 + size.width <= bounds.width { frame.origin.x = card.maxX + 6 }
+                        else { frame.origin.y = card.maxY + 6; downward = true }
                         moved = true
                     }
                 }
-                // Keep signs clear of the HUD cards: slide right of a card, or below it.
-                for card in avoidRects where card.insetBy(dx: -4, dy: -4).intersects(frame) {
-                    if card.maxX + 6 + size.width <= bounds.width { frame.origin.x = card.maxX + 6 }
-                    else { frame.origin.y = card.maxY + 6 }
+                // A building's sign that had to travel far (its building is behind a HUD card)
+                // would label the wrong place: hide it until the building is in view.
+                if a.kind != .villager, a.kind != .seated, abs(frame.maxY - (a.point.y - 2)) > 110 {
+                    shown = false
+                } else {
+                    placed.append(frame)
                 }
-                placed.append(frame)
             }
             button.frame = frame
-            button.isHidden = !a.visible
+            button.isHidden = !shown
             button.accessibilityLabel = Self.label(a)
         }
     }
@@ -285,6 +307,7 @@ final class IslandRenderUIView: UIView {
         case .venue: return "\(a.name), \(a.detail ?? ""). Opens the group chat."
         case .plot: return "Open plot. \(a.detail ?? "")"
         case .seated: return a.name
+        case .toy: return "\(a.name), \(a.detail ?? ""). Drag onto a bot to invite them to play."
         }
     }
 
@@ -306,10 +329,15 @@ final class IslandRenderUIView: UIView {
             config.baseBackgroundColor = UIColor(red: 1, green: 0.976, blue: 0.94, alpha: 0.95)
             config.baseForegroundColor = ink
             config.cornerStyle = .capsule
+        case .toy:
+            config.baseBackgroundColor = UIColor(red: 1, green: 0.95, blue: 0.84, alpha: 0.95)
+            config.baseForegroundColor = ink
+            config.cornerStyle = .medium
+            config.titleAlignment = .center
         }
         config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10)
         config.titlePadding = 1
-        let titleSize: CGFloat = a.kind == .plot ? 11 : 13
+        let titleSize: CGFloat = a.kind == .plot ? 11 : a.kind == .toy ? 12 : 13
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attrs in
             var out = attrs
             out.font = UIFont.systemFont(ofSize: titleSize, weight: .bold).rounded
@@ -331,6 +359,10 @@ final class IslandRenderUIView: UIView {
         case .seated:
             button.accessibilityIdentifier = "island.room.member.\(a.agentID ?? "pip")"
             button.isUserInteractionEnabled = false
+        case .toy:
+            button.accessibilityIdentifier = "island.\(a.id)"
+            let drag = UIPanGestureRecognizer(target: self, action: #selector(toyDragged(_:)))
+            button.addGestureRecognizer(drag)
         }
         button.layer.shadowColor = UIColor.black.cgColor
         button.layer.shadowOpacity = 0.12
@@ -355,6 +387,9 @@ final class IslandRenderUIView: UIView {
             onOpenPlot?()
             return
         case .seated:
+            return
+        case .toy:
+            showToyNotice(id, "Drag onto a bot to invite them to play")
             return
         case .villager:
             break
@@ -389,6 +424,104 @@ final class IslandRenderUIView: UIView {
         scene.cameraPitch = min(1.1, max(0.32, scene.cameraPitch + Float(t.y) * 0.004))
         scene.updateCamera()
         requestFrames()
+    }
+
+    // MARK: beach toys (drag a toy's tag onto a bot)
+
+    private var toyNotices: [String: (text: String, until: Date)] = [:]
+    private var noticeTimer: Timer?
+    private var dragGhost: UILabel?
+    private var inviteActionKeys: [String: String] = [:]
+
+    /// Island orbit and long-press stay out of the way while a toy tag is dragged.
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        !(touch.view.map { v in tags.contains { $0.key.hasPrefix("toy.") && $0.value === v } } ?? false)
+    }
+
+    private func toyID(for view: UIView?) -> String? {
+        tags.first { $0.key.hasPrefix("toy.") && $0.value === view }?.key
+    }
+
+    @objc private func toyDragged(_ g: UIPanGestureRecognizer) {
+        guard let id = toyID(for: g.view), let toy = IslandToy(rawValue: String(id.dropFirst("toy.".count))) else { return }
+        let p = g.location(in: self)
+        switch g.state {
+        case .began:
+            let ghost = UILabel()
+            ghost.text = toy.emoji
+            ghost.font = .systemFont(ofSize: 34)
+            ghost.sizeToFit()
+            ghost.center = p
+            ghost.isUserInteractionEnabled = false
+            addSubview(ghost)
+            dragGhost = ghost
+            g.view?.alpha = 0.55
+        case .changed:
+            dragGhost?.center = p
+        case .ended:
+            finishDrag(g)
+            drop(toy, toyID: id, at: p)
+        default:
+            finishDrag(g)
+        }
+    }
+
+    private func finishDrag(_ g: UIGestureRecognizer) {
+        dragGhost?.removeFromSuperview()
+        dragGhost = nil
+        g.view?.alpha = 1
+    }
+
+    /// The bot under a drop point: its name tag first (that's what people aim at), then its body.
+    private func resident(at p: CGPoint) -> String? {
+        if let hit = tags.first(where: { $0.value.accessibilityIdentifier?.hasPrefix("island.bot.") == true && !$0.value.isHidden
+            && $0.value.frame.insetBy(dx: -10, dy: -10).contains(p) }) { return hit.key }
+        return scene?.residentAt(p, radius: 56)?.id
+    }
+
+    private func drop(_ toy: IslandToy, toyID: String, at p: CGPoint) {
+        guard let residentID = resident(at: p) else {
+            showToyNotice(toyID, "Drop it on a bot to invite them")
+            return
+        }
+        invite(residentID, to: toy, toyID: toyID)
+    }
+
+    private func invite(_ residentID: String, to toy: IslandToy, toyID: String) {
+        guard let scene else { return }
+        switch scene.invite(residentID, to: toy) {
+        case .onTheWay:
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            toyNotices[toyID] = nil
+        case .dark: showToyNotice(toyID, "It's dark · the toys rest till morning")
+        case .unavailable(let name): showToyNotice(toyID, "\(name) is inside right now")
+        case .unknown: showToyNotice(toyID, "Drop it on a bot to invite them")
+        }
+        requestFrames()
+        updateTags(scene)
+    }
+
+    private func showToyNotice(_ toyID: String, _ text: String) {
+        toyNotices[toyID] = (text, Date().addingTimeInterval(3))
+        if let scene { updateTags(scene) }
+        noticeTimer?.invalidate()
+        noticeTimer = Timer.scheduledTimer(withTimeInterval: 3.1, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { if let self, let scene = self.scene { self.updateTags(scene) } }
+        }
+    }
+
+    /// VoiceOver can't drag: each toy offers "Invite <bot> to play" for the bots on screen.
+    private func updateInviteActions(_ button: UIButton, toyID: String, scene: IslandScene) {
+        let residents = scene.invitableResidents
+        let key = residents.map(\.id).joined(separator: ",")
+        guard inviteActionKeys[toyID] != key, let toy = IslandToy(rawValue: String(toyID.dropFirst("toy.".count))) else { return }
+        inviteActionKeys[toyID] = key
+        button.accessibilityCustomActions = residents.map { r in
+            UIAccessibilityCustomAction(name: "Invite \(r.name) to play") { [weak self] _ in
+                self?.invite(r.id, to: toy, toyID: toyID)
+                return true
+            }
+        }
     }
 
     @objc private func pinched(_ g: UIPinchGestureRecognizer) {

@@ -24,6 +24,10 @@ final class IslandWorld {
     let skyDome: ModelEntity
     private(set) var trails: [IslandTrail] = []
     private(set) var theme: IslandTheme = .village
+    /// Beach toys (shared by both themes).
+    let beach: IslandBeach
+    /// Interactive grass (nil when Metal compute isn't available).
+    let grass: IslandGrass?
 
     // Theme layer: rebuilt when the theme changes. Its lights sit inside the shared light sets.
     private let themeLayer = Entity()
@@ -53,6 +57,8 @@ final class IslandWorld {
         self.month = month
         IslandWorld.registerTextures()
         skyDome = IslandWorld.makeSkyDome()
+        beach = IslandBeach()
+        grass = IslandGrass()
         root.addChild(skyDome)
         root.addChild(lightsDay)
         root.addChild(lightsNight)
@@ -67,8 +73,18 @@ final class IslandWorld {
         buildGround()
         buildSea()
         buildNature()
+        root.addChild(beach.root)
+        for o in beach.obstacles { obstacle(o) }
+        if let grass { root.addChild(grass.entity) }
         buildNightSky()
         buildThemeLayer(theme)
+    }
+
+    /// Keep grass off the plaza, paths, Pip's home, props, toys and the given building lots.
+    func clearGrass(lots: [(SIMD2<Float>, Float)]) {
+        guard let grass else { return }
+        let props = obstacles.map { ($0.0, $0.1 * 0.8) }
+        grass.clear(circles: props + lots + beach.clearings + [(IslandWorld.lighthouseSite, 2.4)], trails: trails)
     }
 
     /// Swap the themed scenery (shared ground, nature and sky stay).
@@ -156,6 +172,25 @@ final class IslandWorld {
         }
         IslandTextures.register("lighthouse") {
             IslandTextures.image(width: 8, height: 96) { _, y in (y / 16) % 2 == 1 ? 0xE8655A : 0xFFF8EE }
+        }
+        IslandTextures.register("leaves") {
+            // Dappled leaf clusters, near white so the canopy colour tints it.
+            IslandTextures.drawn(width: 128, height: 128) { g in
+                g.setFillColor(UIColor(white: 0.95, alpha: 1).cgColor)
+                g.fill(CGRect(x: 0, y: 0, width: 128, height: 128))
+                for i in 0..<140 {
+                    let fi = Float(i)
+                    let x = CGFloat(T.hash(fi, 1) * 128), y = CGFloat(T.hash(fi, 2) * 128)
+                    let w = CGFloat(5 + T.hash(fi, 3) * 7), a = CGFloat(T.hash(fi, 4)) * .pi
+                    let shade = i % 3 == 0 ? 1.0 : 0.8 + CGFloat(T.hash(fi, 5)) * 0.08
+                    g.saveGState()
+                    g.translateBy(x: x, y: y)
+                    g.rotate(by: a)
+                    g.setFillColor(UIColor(white: shade, alpha: 1).cgColor)
+                    g.fillEllipse(in: CGRect(x: -w / 2, y: -w / 4, width: w, height: w / 2))
+                    g.restoreGState()
+                }
+            }
         }
         IslandTextures.register("umbrella") {
             IslandTextures.image(width: 64, height: 4) { x, _ in (x / 8) % 2 == 1 ? 0xFFFFFF : 0xFF7A66 }
@@ -306,7 +341,8 @@ final class IslandWorld {
         fence(b, [SIMD2(6.8, 7.4), SIMD2(3.6, 7.4)])
         if december { christmasTree(b, 0.5, -2.8) }
         campfire(b, 7.2, 11.6)
-        umbrella(b, -3.5, 14.2, "umbrella")
+        let shade = T.shore(angle: IslandBeach.deg(120), offset: -2.2)   // beside the toys
+        umbrella(b, shade.x, shade.y, "umbrella")
         umbrella(b, 12.0, -8.4, "umbrella-blue")
         crates(b, 4.0, -5.6)
         crates(b, -9.6, 1.6)
@@ -482,11 +518,13 @@ final class IslandWorld {
     private func buildNature() {
         let b = IslandMeshBuilder()
         let palms: [(Float, Float, Float, Float, Float)] = [(-14, 4, 1.05, 0.4, 0.2), (-13.5, -4.5, 1.0, 0.3, 1.5), (12.5, 6, 1.1, 0.45, 3.5), (14, -1, 0.95, 0.35, 2.2), (12.8, 9.6, 1.05, 0.4, 4.4),
-                                                            (-5.8, 13.3, 1.0, 0.35, 5.1), (-10.5, -12, 1.0, 0.3, 2.9), (10.5, -10.5, 1.0, 0.4, 1.1), (15, -7, 0.9, 0.3, 4.0), (-16, 0.5, 0.95, 0.4, 5.8)]
+                                                            (-10.2, 13.1, 1.0, 0.35, 5.1), (-10.5, -12, 1.0, 0.3, 2.9), (10.5, -10.5, 1.0, 0.4, 1.1), (15, -7, 0.9, 0.3, 4.0), (-16, 0.5, 0.95, 0.4, 5.8)]
         for p in palms { palm(b, p.0, p.1, p.2, p.3, p.4) }
         let trees: [(Float, Float, Float, String, Int)] = [(-4.5, -5.6, 1.0, "round", 1), (2.6, -4.4, 0.85, "round", 2), (11.6, 5.4, 0.9, "pine", 0), (-11, -5, 0.95, "round", 1),
                                                            (-3.6, -2.6, 1.25, "round", 2), (8.6, -7.8, 1.0, "pine", 0), (-5.5, 9.6, 0.85, "round", 1), (1.8, 11.2, 0.85, "pine", 0),
-                                                           (-11.3, 1, 0.9, "round", 0), (5.4, -11.2, 0.95, "pine", 0), (-8.6, 9.8, 0.8, "pine", 0), (10.6, -1.8, 0.8, "round", 1)]
+                                                           (-11.3, 1, 0.9, "round", 0), (5.4, -11.2, 0.95, "pine", 0), (-8.6, 9.8, 0.8, "pine", 0), (10.6, -1.8, 0.8, "round", 1),
+                                                           (-9.2, -4.8, 0.9, "round", 0), (-12.0, 8.6, 0.95, "round", 1), (12.4, 1.0, 0.9, "pine", 0),
+                                                           (2.4, -13.8, 0.85, "pine", 0)]
         for t in trees { tree(b, t.0, t.1, t.2, t.3, t.4) }
         let bushes: [(Float, Float, UInt32?)] = [(3.0, 3.0, 0xFF8FB8), (-3.5, 3.6, 0xFFE066), (6.4, 5.4, 0xFFFFFF), (-6.0, -0.2, nil), (2.8, -2.6, 0xC59BFF), (-2.6, -9.6, nil), (7.2, -1.2, 0xFF8FB8)]
         for bu in bushes { bush(b, bu.0, bu.1, 0.9, bu.2) }
@@ -501,13 +539,14 @@ final class IslandWorld {
     }
 
     private func canopy(_ b: IslandMeshBuilder, _ base: simd_float4x4, _ cy: Float, _ r: Float, _ cols: [UInt32], _ seed: Float) {
-        let flat: Float = 0.86
-        b.add(S.blob(r * 0.92, seed: seed), K.toon(cols[0]), at: SIMD3(0, cy, 0), scale: SIMD3(1, flat, 1), parent: base)
-        for i in 0..<16 {
-            let y = 1 - (Float(i) + 0.5) / 16 * 1.55, rr = max(0, 1 - y * y).squareRoot(), th = Float(i) * 2.39996 + seed
-            let lr = r * (0.42 + T.hash(Float(i), seed) * 0.16)
+        // Filled core plus 26 overlapping leaf lobes (dark underneath, light on top), leaf-textured.
+        let flat: Float = 0.86, lobes = 26
+        b.add(S.blob(r * 0.95, seed: seed), K.texture("leaves", tint: cols[0]), at: SIMD3(0, cy, 0), scale: SIMD3(1, flat, 1), parent: base)
+        for i in 0..<lobes {
+            let y = 1 - (Float(i) + 0.5) / Float(lobes) * 1.6, rr = max(0, 1 - y * y).squareRoot(), th = Float(i) * 2.39996 + seed
+            let lr = r * (0.45 + T.hash(Float(i), seed) * 0.17)
             let col = y > 0.35 ? cols[2] : y > -0.2 ? cols[1] : cols[0]
-            b.add(S.blob(lr, seed: seed + Float(i), 10, 8), K.toon(col), at: SIMD3(cos(th) * rr * r * 0.78, cy + y * r * 0.72 * flat, sin(th) * rr * r * 0.78),
+            b.add(S.blob(lr, seed: seed + Float(i), 10, 8), K.texture("leaves", tint: col), at: SIMD3(cos(th) * rr * r * 0.82, cy + y * r * 0.74 * flat, sin(th) * rr * r * 0.82),
                   scale: SIMD3(1, 0.88, 1), parent: base)
         }
     }
@@ -523,8 +562,8 @@ final class IslandWorld {
         obstacle((SIMD2(x, z), 0.5 * s))
         if kind == "pine" {
             let cs: [UInt32] = [0x2F7F4A, 0x3A9156, 0x47A562]
-            for (k, t) in [(Float(0.95), Float(0.75), Float(0.95)), (0.82, 0.7, 1.3), (0.68, 0.65, 1.65), (0.52, 0.6, 1.98), (0.34, 0.55, 2.3)].enumerated() {
-                var cone = S.cone(t.0, t.1, 14)
+            for (k, t) in [(Float(1.02), Float(0.72), Float(0.9)), (0.9, 0.7, 1.2), (0.77, 0.66, 1.5), (0.63, 0.62, 1.8), (0.48, 0.58, 2.1), (0.32, 0.52, 2.4)].enumerated() {
+                var cone = S.cone(t.0, t.1, 18)
                 for i in cone.positions.indices where cone.positions[i].y < -t.1 / 2 + 0.01 {
                     let fi = Float(i)
                     cone.positions[i] = SIMD3(cone.positions[i].x * (1 + sin(fi * 2.3) * 0.12), cone.positions[i].y - 0.08 * (1 + sin(fi * 1.7)),
@@ -535,7 +574,11 @@ final class IslandWorld {
             return
         }
         let cols: [UInt32] = fruit == 2 ? [0xF2A8C4, 0xFFC2D9, 0xFFDCEA] : [0x3F9A4C, 0x55B457, 0x74C966]
-        canopy(b, base, 1.75, 0.82, cols, floor(x * 3 + z))
+        for (a, tilt) in [(Float(0.6), Float(0.75)), (2.7, 0.7), (4.6, 0.8)] {
+            b.add(S.cylinder(0.04, 0.07, 0.6, 6), bark, at: SIMD3(cos(a) * 0.16, 1.25, sin(a) * 0.16),
+                  rotation: S.rotationY(-a) * S.rotationZ(-tilt), parent: base)
+        }
+        canopy(b, base, 1.8, 0.9, cols, floor(x * 3 + z))
         if fruit == 1 {
             for i in 0..<9 {
                 let a = Float(i) * 2.2, el = -0.2 + Float(i % 3) * 0.35
@@ -591,8 +634,9 @@ final class IslandWorld {
         let base = S.translation(x, T.height(x, z), z) * S.scale(s, s, s)
         let cols: [UInt32] = [0x3F9A4C, 0x4FA94E, 0x66BE5C]
         let lobes: [(Float, Float, Float, Float, Int)] = [(0, 0.24, 0, 0.32, 1), (0.28, 0.17, 0.05, 0.25, 0), (-0.26, 0.18, 0.02, 0.26, 0), (0.12, 0.36, -0.1, 0.22, 2),
-                                                          (-0.12, 0.34, 0.12, 0.21, 2), (0.05, 0.14, 0.26, 0.2, 1), (-0.05, 0.15, -0.26, 0.21, 0)]
-        for (k, l) in lobes.enumerated() { b.add(S.blob(l.3, seed: Float(k) + z, 10, 8), K.toon(cols[l.4]), at: SIMD3(l.0, l.1, l.2), parent: base) }
+                                                          (-0.12, 0.34, 0.12, 0.21, 2), (0.05, 0.14, 0.26, 0.2, 1), (-0.05, 0.15, -0.26, 0.21, 0),
+                                                          (0.22, 0.3, 0.18, 0.18, 2), (-0.24, 0.29, -0.14, 0.18, 1), (0.0, 0.44, 0.0, 0.19, 2)]
+        for (k, l) in lobes.enumerated() { b.add(S.blob(l.3, seed: Float(k) + z, 10, 8), K.texture("leaves", tint: cols[l.4]), at: SIMD3(l.0, l.1, l.2), parent: base) }
         if let flower {
             for i in 0..<7 {
                 let a = Float(i) * 0.9

@@ -104,6 +104,18 @@ garden, food, fitness) or a look generated from its ID, and can be edited per de
   neon floor and lasers come on and everyone dances (Pip spins at the stage); from 10 PM to 8 AM
   it is a silent disco: blue floor and screen, headphones, 💤 on venue signs. Dancing alone
   renders at 15 fps.
+- **Grass and trees:** blade grass in both themes. A Metal compute pass bends one merged blade
+  mesh (`IslandGrass`, a RealityKit `LowLevelMesh`) with two wind waves plus the push of every
+  walker and their fading trail, so grass parts around bots and springs back within 2.5 s. It
+  only runs inside a drawn frame: when nobody moves and the trail has faded, drawing stops and
+  the last pose stays. Grass keeps off the plaza, paths, lots, props and the toys. Trees have
+  fuller leaf-textured canopies.
+- **Beach toys:** volleyball (net and ball), a sandcastle and a swim ring on the near-left beach,
+  each with a tag naming who is playing (`Ledger & Tinker · volleyball`) or saying nobody is.
+  Bots sometimes wander over in the day. Drag a toy's tag onto a bot (or its tag) to invite them;
+  VoiceOver offers "Invite … to play" actions instead. Volleyball bumps the ball over the net
+  (keep-ups alone), the castle gets patted, the ring floats. After dusk play stops and the toys
+  stay where they were left; the ball's resting spot is saved on the device.
 - **Sky:** sun position from the local clock and location; the location is used only in memory,
   only when already authorised, rounded to 0.1°, and falls back to Santa Clara, CA. After dusk the
   lamps light up and bots go home; Pip stays out.

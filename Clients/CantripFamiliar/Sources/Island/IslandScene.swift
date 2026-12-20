@@ -25,6 +25,8 @@ private enum WalkerMode: Equatable {
     case inVenue(String)             // inside while that chat is open
     case toFloor                     // Fest after dark: heading to the dance floor (Pip: the DJ booth)
     case dancing(since: TimeInterval)
+    case toToy(IslandToy, Int)       // walking to a beach toy's slot
+    case playing(IslandToy, Int, since: TimeInterval, until: TimeInterval)
 }
 
 @MainActor
@@ -37,6 +39,7 @@ private final class Walker {
     var mode: WalkerMode
     var phase: Float = 0
     var stride: Float = 0          // 0…1 blend between rest and walk cycle
+    var lift: Float = 0            // extra height (bobbing in the swim ring sits lower)
     var home: SIMD2<Float>
     var rng: UInt64
 
@@ -63,11 +66,12 @@ private final class Walker {
     }
 
     var isDancing: Bool { if case .dancing = mode { return true } else { return false } }
+    var isPlaying: Bool { if case .playing = mode { return true } else { return false } }
 
     var isMoving: Bool {
         switch mode {
-        case .walking, .goingIndoors, .enteringVenue, .toFloor: return true
-        case .waving, .dancing: return true
+        case .walking, .goingIndoors, .enteringVenue, .toFloor, .toToy: return true
+        case .waving, .dancing, .playing: return true
         default: return stride > 0.001
         }
     }
@@ -104,6 +108,8 @@ final class IslandScene {
     private var openLots = 0
     private var venueObstacles: [(SIMD2<Float>, Float)] = []
     private var entering: (venueID: String, deadline: TimeInterval, done: () -> Void)?
+    /// Who is at which beach toy.
+    private(set) var beachPlay = IslandBeachPlay()
     private let month: Int
     private var level = 1
     private(set) var theme: IslandTheme
@@ -150,8 +156,34 @@ final class IslandScene {
         renderer.cameraSettings.antialiasing = .multisample4X
         renderer.cameraSettings.colorBackground = .color(UIColor(islandHex: 0x8FD0FF).cgColor)
         applySun(sunState, force: true)
+        #if DEBUG
+        if UserDefaults.standard.string(forKey: "FamiliarIslandCamera") == "meadow" {
+            // QA recording framing: the lawn the players cross on the way to the beach.
+            cameraTarget = SIMD3(-1.8, 0.9, 7.4)
+            cameraZoom = 0.3
+        }
+        if UserDefaults.standard.string(forKey: "FamiliarIslandCamera") == "beach" {
+            // QA recording framing: the lawn between the plaza and the beach toys, close up.
+            let c = world.beach.tagPoint(.volleyball)
+            cameraTarget = SIMD3(c.x - 0.8, 0.5, c.z - 1.0)
+            cameraZoom = 0.5
+        }
+        #endif
         updateCamera()
     }
+
+    #if DEBUG
+    private var qaPlayStarted = false
+    /// QA only (`-FamiliarIslandPlay YES`): send the bots to the toys right away for recordings.
+    private func startQAPlay() {
+        guard !qaPlayStarted, UserDefaults.standard.bool(forKey: "FamiliarIslandPlay"), !isNight else { return }
+        let bots = walkers.filter { !$0.resident.isPip }
+        guard !bots.isEmpty else { return }
+        qaPlayStarted = true
+        let toys: [IslandToy] = [.volleyball, .volleyball, .sandcastle, .swimRing]
+        for (w, toy) in zip(bots, toys) { goPlay(w, toy, minutes: 10) }
+    }
+    #endif
 
     // MARK: residents
 
@@ -159,7 +191,10 @@ final class IslandScene {
         let current = walkers.map(\.resident)
         guard current != residents else { return }
         let keep = Dictionary(uniqueKeysWithValues: walkers.map { ($0.resident.id, $0) })
-        for w in walkers where !residents.contains(where: { $0 == w.resident }) { w.rig.root.removeFromParent() }
+        for w in walkers where !residents.contains(where: { $0 == w.resident }) {
+            w.rig.root.removeFromParent()
+            beachPlay.leave(w.resident.id)   // a rebuilt villager starts fresh
+        }
         var next: [Walker] = []
         for (i, r) in residents.enumerated() {
             if let existing = keep[r.id], existing.resident == r {
@@ -180,6 +215,9 @@ final class IslandScene {
         walkers = next
         assignHomes()
         place(all: true)
+        #if DEBUG
+        startQAPlay()
+        #endif
     }
 
     /// Where the bot's front door is; walkers go there at night.
@@ -307,7 +345,7 @@ final class IslandScene {
     }
 
     struct TagAnchor: Equatable {
-        enum Kind: Equatable { case villager, venue, plot, seated }
+        enum Kind: Equatable { case villager, venue, plot, seated, toy }
         var id: String
         var agentID: String?
         var name: String
@@ -327,7 +365,7 @@ final class IslandScene {
                                  point: pt ?? .zero, visible: pt != nil, kind: .seated)
             }
         }
-        return villagerAnchors() + venueAnchors()
+        return villagerAnchors() + venueAnchors() + toyAnchors()
     }
 
     private func villagerAnchors() -> [TagAnchor] {
@@ -379,7 +417,7 @@ final class IslandScene {
     /// True while anything on screen is changing (frames needed).
     var needsFrames: Bool {
         if let interior { return interior.isAnimating }
-        return walkers.contains { $0.isMoving }
+        return walkers.contains { $0.isMoving } || (world.grass?.isSettling ?? false) || world.beach.isMoving
     }
 
     /// QA only (`-FamiliarIslandHold YES`): nobody starts a stroll, to measure the island's true idle cost.
@@ -392,7 +430,9 @@ final class IslandScene {
     }()
 
     /// Only dancing (no one walking or gesturing): the render loop can drop to a lower frame rate.
-    var ambientOnly: Bool { interior == nil && walkers.allSatisfy { !$0.isMoving || $0.isDancing } }
+    var ambientOnly: Bool {
+        interior == nil && !(world.grass?.isSettling ?? false) && walkers.allSatisfy { !$0.isMoving || $0.isDancing || $0.isPlaying }
+    }
 
     /// Seconds until the next scheduled change when nothing is moving (render loop can sleep).
     var secondsUntilNextEvent: TimeInterval {
@@ -411,6 +451,13 @@ final class IslandScene {
         }
         let night = isNight
         for w in walkers { stepWalker(w, dt: Float(dt), night: night) }
+        world.beach.update(clock: clock, volleyers: walkers.compactMap { w in
+            if case .playing(.volleyball, let slot, _, _) = w.mode { return slot } else { return nil }
+        })
+        for w in walkers { if case .playing(let toy, let slot, let since, _) = w.mode { animatePlay(w, toy, slot, since: since) } }
+        world.grass?.update(time: Float(clock), actors: walkers.filter { !$0.isHidden }.map {
+            IslandGrassTrail.Actor(id: $0.resident.id, position: $0.position, moving: $0.stride > 0.05)
+        })
         if world.partyOnly.isEnabled, let lasers = world.lasers {
             let site = IslandWorld.lighthouseSite
             lasers.orientation = simd_quatf(angle: atan2(-site.x, -site.y) + sin(Float(clock) * 0.5) * 0.35, axis: SIMD3(0, 1, 0))
@@ -437,6 +484,11 @@ final class IslandScene {
     private func stepWalker(_ w: Walker, dt: Float, night: Bool) {
         let pipStaysOut = w.resident.isPip
         let party = theme == .fest && night
+        switch w.mode {
+        case .toToy, .playing:
+            if night { stopPlaying(w) }   // toys rest after dark; the ball stays where it was left
+        default: break
+        }
         if party, case .idle = w.mode {
             // Fest after dark: everyone heads to the floor.
             w.route = route(from: w.position, to: danceSpot(w))
@@ -473,6 +525,9 @@ final class IslandScene {
                 w.mode = .idle(until: clock + Double(w.random() * 4))
             }
             return
+        case .playing(_, _, _, let until):
+            if clock >= until { stopPlaying(w) }
+            return
         case .waving(let started):
             let t = Float(clock - started)
             w.rig.wave(t)
@@ -490,6 +545,10 @@ final class IslandScene {
                 if w.resident.isPip {
                     // Pip leads: strolls around the plaza and nearby lawn.
                     target = spots[Int(w.random() * 9) % 9]
+                } else if w.random() < 0.2, let toy = IslandToy.allCases.first(where: { beachPlay.freeSlot($0) != nil && w.random() < 0.6 }) {
+                    // Wander down to the beach and play for a while.
+                    goPlay(w, toy, minutes: Double(0.4 + w.random() * 0.3))
+                    return
                 } else if w.random() < 0.3, let pip = walkers.first(where: { $0.resident.isPip }) {
                     target = pip.position + SIMD2(w.random() * 2.4 - 1.2, w.random() * 2.4 - 1.2)
                 } else {
@@ -498,7 +557,7 @@ final class IslandScene {
                 w.route = route(from: w.position, to: target)
                 w.mode = .walking
             }
-        case .walking, .goingIndoors, .enteringVenue, .toFloor:
+        case .walking, .goingIndoors, .enteringVenue, .toFloor, .toToy:
             if w.mode == .toFloor && !party {
                 w.mode = .idle(until: clock)
                 return
@@ -514,6 +573,11 @@ final class IslandScene {
                 } else if w.mode == .goingIndoors {
                     w.mode = .indoors
                     w.rig.root.isEnabled = false
+                } else if case .toToy(let toy, let slot) = w.mode {
+                    w.heading = world.beach.heading(toy, slot: slot)
+                    let minutes = playMinutes[w.resident.id] ?? 0.6
+                    w.mode = .playing(toy, slot, since: clock, until: clock + minutes * 60)
+                    w.stride = 0
                 } else if w.mode == .toFloor {
                     // Face the floor's centre (Pip faces the crowd) and start dancing.
                     let to = w.resident.isPip ? -IslandWorld.lighthouseSite : -w.position
@@ -546,7 +610,7 @@ final class IslandScene {
     private func place(all: Bool) {
         for w in walkers where all || w.isMoving || !w.isHidden {
             let h = IslandTerrain.height(w.position.x, w.position.y)
-            w.rig.root.position = SIMD3(w.position.x, h + 0.12, w.position.y)
+            w.rig.root.position = SIMD3(w.position.x, h + 0.12 + w.lift, w.position.y)
             w.rig.root.orientation = simd_quatf(angle: w.heading, axis: SIMD3(0, 1, 0))
         }
     }
@@ -629,6 +693,8 @@ final class IslandScene {
         }
         world.setTrails([IslandTrail(from: IslandWorld.lighthouseSite * 0.25, to: world.pipHome)]
             + next.map { IslandTrail(from: IslandTown.lots[$0.lot].site * 0.3, to: IslandTown.door(lot: $0.lot)) })
+        world.clearGrass(lots: next.map { (IslandTown.lots[$0.lot].site, Float(1.9)) }
+            + plots.keys.map { (IslandTown.lots[$0].site, Float(1.3)) })
         assignHomes()
     }
 
@@ -735,4 +801,85 @@ final class IslandScene {
 
     /// A member just posted in the open chat.
     func memberSpoke(_ residentID: String) { interior?.talk(residentID, now: clock) }
+
+    // MARK: beach toys
+
+    enum InviteResult: Equatable {
+        case onTheWay(name: String)
+        case dark                       // toys rest after dusk
+        case unavailable(name: String)  // inside a building or asleep
+        case unknown
+    }
+
+    private var playMinutes: [String: Double] = [:]
+
+    /// Drag-and-drop invite: the bot drops what it's doing and heads to the toy.
+    func invite(_ residentID: String, to toy: IslandToy) -> InviteResult {
+        guard interior == nil, let w = walkers.first(where: { $0.resident.id == residentID }) else { return .unknown }
+        if isNight { return .dark }
+        switch w.mode {
+        case .indoors, .inVenue, .enteringVenue, .goingIndoors: return .unavailable(name: w.resident.name)
+        default: break
+        }
+        goPlay(w, toy, minutes: 0.75)
+        return .onTheWay(name: w.resident.name)
+    }
+
+    private func goPlay(_ w: Walker, _ toy: IslandToy, minutes: Double) {
+        let seat = beachPlay.invite(w.resident.id, to: toy)
+        if let bumped = seat.bumped, let other = walkers.first(where: { $0.resident.id == bumped }) {
+            release(other)
+        }
+        rest(w)
+        playMinutes[w.resident.id] = minutes
+        w.route = route(from: w.position, to: world.beach.spot(toy, slot: seat.slot))
+        w.mode = .toToy(toy, seat.slot)
+    }
+
+    private func stopPlaying(_ w: Walker) {
+        beachPlay.leave(w.resident.id)
+        release(w)
+    }
+
+    /// Back to strolling (the toy's slot is already free).
+    private func release(_ w: Walker) {
+        rest(w)
+        w.mode = .idle(until: clock + Double(1 + w.random() * 3))
+    }
+
+    private func rest(_ w: Walker) {
+        w.lift = 0
+        w.rig.walk(phase: 0, amount: 0)
+    }
+
+    private func animatePlay(_ w: Walker, _ toy: IslandToy, _ slot: Int, since: TimeInterval) {
+        let t = Float(clock - since)
+        switch toy {
+        case .volleyball:
+            w.rig.bump(world.beach.hit(slot: slot, clock: clock))
+        case .sandcastle:
+            w.rig.pat(t)
+        case .swimRing:
+            // Sit in the ring: the sea hides everything below the waist.
+            let ground = IslandTerrain.height(w.position.x, w.position.y)
+            w.lift = (0.03 + world.beach.ringBob - 0.32) - (ground + 0.12)
+            w.rig.paddle(t)
+        }
+    }
+
+    /// Tags over the toys (hidden while off screen), saying who is playing right now.
+    private func toyAnchors() -> [TagAnchor] {
+        let names = Dictionary(uniqueKeysWithValues: walkers.map { ($0.resident.id, $0.resident.name) })
+        let bounds = CGRect(origin: .zero, size: viewSize).insetBy(dx: -4, dy: -4)
+        return IslandToy.allCases.map { toy in
+            let pt = project(world.beach.tagPoint(toy))
+            let players = beachPlay.players(toy).compactMap { names[$0] }
+            return TagAnchor(id: "toy.\(toy.rawValue)", agentID: nil, name: "\(toy.emoji) \(toy.title)", point: pt ?? .zero,
+                             visible: pt.map { bounds.contains($0) } ?? false, kind: .toy,
+                             detail: IslandBeachPlay.detail(toy, names: players, night: isNight))
+        }
+    }
+
+    /// Visible villagers that could be invited (VoiceOver's "Invite … to play" actions).
+    var invitableResidents: [IslandResident] { walkers.filter { !$0.isHidden }.map(\.resident) }
 }
