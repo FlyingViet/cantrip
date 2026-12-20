@@ -791,6 +791,13 @@ private struct FamiliarMessageRow: View {
         row.modifier(CantripThreadRail(line: threadLine))
     }
 
+    /// Replies in this prompt's thread, for the open conversation only. `TurnThreadReplies` read
+    /// this from the model itself until it stopped observing it; this row observes the model.
+    private func threadReplyCount(in sessionID: String) -> Int {
+        guard let session = remote.selectedSession, session.id == sessionID else { return 0 }
+        return session.threadReplies?[message.id] ?? 0
+    }
+
     @ViewBuilder private var row: some View {
         if message.isFreshStart {
             CantripFreshStartDivider(text: message.text)
@@ -843,7 +850,8 @@ private struct FamiliarMessageRow: View {
                     remote: remote
                 )
                 if let sessionID {
-                    TurnThreadReplies(remote: remote, message: message, sessionID: sessionID)
+                    TurnThreadReplies(remote: remote, message: message, sessionID: sessionID,
+                                      count: threadReplyCount(in: sessionID))
                 }
                 if let privacy = message.privacy, privacy.isVisible {
                     CantripPrivacyBadgeView(badge: privacy)
@@ -875,7 +883,8 @@ private struct FamiliarMessageRow: View {
                 .padding(.leading, 32)
 
                 if let sessionID {
-                    TurnThreadReplies(remote: remote, message: message, sessionID: sessionID)
+                    TurnThreadReplies(remote: remote, message: message, sessionID: sessionID,
+                                      count: threadReplyCount(in: sessionID))
                 }
 
                 if let privacy = message.privacy, privacy.isVisible {
