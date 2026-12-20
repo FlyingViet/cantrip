@@ -197,10 +197,11 @@ enum GateSnapshotPool {
         "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "Package.resolved", "Podfile.lock", "Cargo.lock",
     ]
 
-    private static func git(_ arguments: [String], timeout: TimeInterval = 60) -> ProcessRunner.Result? {
+    private static func git(_ arguments: [String], timeout: TimeInterval = 60,
+                            file: StaticString = #fileID, line: UInt = #line) -> ProcessRunner.Result? {
         try? ProcessRunner.run("/usr/bin/git", arguments,
                                environment: GoalPredicateEvaluator.scrubbedCommandEnvironment(),
-                               errorOutput: .merge, timeout: timeout, outputLimit: 256_000)
+                               errorOutput: .merge, timeout: timeout, outputLimit: 256_000, file: file, line: line)
     }
 
     static func repoKey(commonGitDirectory: String) -> String {

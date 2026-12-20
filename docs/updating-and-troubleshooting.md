@@ -628,6 +628,14 @@ The log rotates at 10 MB; older lines are in `Cantrip.log.1` to `.3`.
 that kept its main thread busy for a quarter of a second or longer. The steps
 after a Home background run and the snapshot for remote clients are timed.
 
+The background engine and a headless host record what keeps their main thread
+busy. `main-block: kind=process caller=<file>:<line> exe=<name> ms=<duration>`
+is a command that was run on the main thread. `main-stall: start sample=<path>`
+and `main-stall: end ms=<duration>` mark a stretch of 2 seconds or more in which
+the main thread took no work; the sample is one second of every thread's stack,
+in `~/Library/Logs/Cantrip-main-stalls/` (at most 6 an hour, the newest 20 kept;
+`sample=none` when that limit is reached).
+
 When a log line can't be written (a full disk, a log folder Cantrip can't write
 to), Cantrip keeps running and drops the line. It says so at most once a minute
 on standard error and in the system log (category `log` under Cantrip's bundle

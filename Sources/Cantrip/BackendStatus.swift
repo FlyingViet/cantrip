@@ -219,10 +219,11 @@ enum BackendProbes {
         return environment
     }
 
-    static func run(_ path: String, _ arguments: [String], timeout: TimeInterval) -> ProcessRunner.Result? {
+    static func run(_ path: String, _ arguments: [String], timeout: TimeInterval,
+                    file: StaticString = #fileID, line: UInt = #line) -> ProcessRunner.Result? {
         try? ProcessRunner.run(path, arguments, environment: environment,
                                directory: FileManager.default.homeDirectoryForCurrentUser,
-                               errorOutput: .merge, timeout: timeout, outputLimit: 1_000_000)
+                               errorOutput: .merge, timeout: timeout, outputLimit: 1_000_000, file: file, line: line)
     }
 
     static func version(_ backend: MonitoredBackend, path: String) -> String? {

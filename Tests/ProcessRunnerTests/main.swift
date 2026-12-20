@@ -109,6 +109,32 @@ do {
     expect(echoed == "a 'b' $HOME `x`", "a quoted string reaches the command unchanged: \(echoed ?? "nil")")
 }
 
+// MARK: Runs on the main thread name their caller
+
+do {
+    final class Seen: @unchecked Sendable {
+        let lock = NSLock()
+        var blocks: [ProcessRunner.MainThreadBlock] = []
+    }
+    let seen = Seen()
+    ProcessRunner.observeMainThreadBlocks { block in seen.lock.withLock { seen.blocks.append(block) } }
+    let line: UInt = #line + 1
+    _ = try? ProcessRunner.run("/bin/sh", ["-c", "sleep 0.1"])
+    let offMain = DispatchSemaphore(value: 0)
+    Thread.detachNewThread {
+        _ = try? ProcessRunner.run("/usr/bin/true")
+        offMain.signal()
+    }
+    offMain.wait()
+    ProcessRunner.observeMainThreadBlocks(nil)
+    _ = try? ProcessRunner.run("/usr/bin/true")
+    let blocks = seen.lock.withLock { seen.blocks }
+    expect(blocks.count == 1, "only the run on the main thread, while observed, is reported: \(blocks)")
+    expect(blocks.first?.file == "main.swift" && blocks.first?.line == line && blocks.first?.executable == "sh",
+           "the report names the caller and the command: \(blocks)")
+    expect((blocks.first?.milliseconds ?? 0) >= 100, "the report carries how long the main thread waited: \(blocks)")
+}
+
 if failures == 0 {
     print("Process runner tests passed")
 } else {

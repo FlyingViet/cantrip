@@ -94,6 +94,7 @@
   "contract-smart-tier-inherited-pin-not-owner-pin": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "inherited pins are not owner pins, child tabs copy pins as inherited, and smart routing runs before the backup chain and no longer skips automated turns"},
   "suite-tab-model-cli": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "TabModelCLIXCTests: cantrip tab model get and set through the real CLI socket and HostControl, revision-checked, refusals for stale revisions, unknown models and backends and unrelated tabs; inherited pins survive a same-selection re-save and stay off the wire"},
   "contract-tab-model-revision-checked-and-guarded": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "cantrip tab model resolves the tab with the steer/pause authorization, saves through the revision-checked updateModelSettings, refuses unverified callers, keeps a re-saved inherited pin inherited and keeps inherited off the wire"},
+  "suite-main-thread-watch": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "MainThreadWatchXCTests: a real command run on the main thread is reported once with the caller's file and line, the command's name without its arguments and the time waited, and one run off the main thread is not; a ping left unanswered for 2 s is one stall until it is answered, with at most 6 samples an hour and none while one is being written; a really blocked main thread logs one start with a sample file and one end; /usr/bin/sample of the test process writes every thread's stack; only the newest 20 sample files are kept"},
   "contract-familiar-approve-route-passes-edit": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the suggestions route passes the request's edited prompt to HomeSuggestions.accept and starts the work from the suggestion it returns"},
   "contract-familiar-edit-needs-host-support": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Familiar approves an edit in place only when the Mac reports supportsEditedApproval; otherwise Edit hands the text to the companion"},
   "suite-state-read-connection": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "StateReadConnectionXCTests: a long read on the read connection blocks neither sessionUpdatedAt nor a write, cached row counts and cached session times follow every write and rollback, retrieval returns before the blob cleanup"},
@@ -261,6 +262,14 @@
    "status": "fixed",
    "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-20: read in the code, not timed on a live host (kickstart is bounded by a 15 s timeout, and the agent's registration by macOS). The start now runs on a background queue through EngineStart, one at a time, and a repair of the agent waits for it. A start that returns no longer clears the saved error: it is cleared when an engine holds the host lock or answers. The audit's other point, that the re-register fallback never runs when the spawn fails after an exit 0, was already covered on main since fd03dd8d (EngineRecovery: the app registers the agent again once the engine has been down 30 s); suite-engine-recovery still passes. Negative controls seen: with the start run inline, testStartRunsOffTheMainThreadAndOneAtATime fails (begin took 5.0 s, the start ran on the main thread); with the error cleared on an accepted kickstart, testARequestedStartIsNotASuccessUntilTheEngineAppears fails. Not exercised against the real launchd. Committed on a perf branch; in no installed build yet."},
    "obligations": ["suite-engine-start-off-main", "contract-engine-start-off-main"]
+  },
+  {
+   "id": "engine-main-thread-waits-over-a-second",
+   "title": "Engine requests waited over a second for the main thread (131 of 17,863 in 16 hours, worst 70 s), and nothing recorded what the main thread was doing",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "unresolved",
+   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-20: measurement only, on a branch, in no installed build. Every ProcessRunner.run made on the main thread now logs main-block with its caller's file and line, the command's name and the time waited. A detector pings the main queue every second and, for a ping unanswered after 2 s, logs main-stall start with one /usr/bin/sample of the process (at most 6 an hour, newest 20 files kept) and main-stall end with the duration. No caller has been ranked and this change moves nothing off the main thread. Negative controls seen: with runs off the main thread reported too, testACommandRunOffTheMainThreadIsNotReported fails; with the two-second limit never reached, 5 tests fail, the really blocked main thread among them; with the hourly sample limit ignored, 2 tests fail."},
+   "obligations": ["suite-main-thread-watch"]
   },
   {
    "id": "upcoming-reads-block-main-thread",
@@ -661,6 +670,14 @@
    "summary": "The stamp runs the appending and measuring code in the host's copy, and pins the views' source text. The real text views (pixels and heights against a view given the text whole) are only exercised by CantripStreamAppendTests in the Mac and iOS suites, outside the stamp, and no stream was profiled on a device.",
    "evidence": "2026-12-20: CantripStreamAppendTests passes on the Mac target (7 tests) and on the iPhone simulator (7 tests); ios-streaming-replies passes. The iPhone view is unchanged, so only the Mac window and the Mac panel need a profile.",
    "closes_when": "The gate runs the client suites, or a build with the change is installed and a streaming reply is profiled on a device and on the Mac."
+  },
+  {
+   "id": "engine-main-thread-callers-unranked",
+   "entry": "engine-main-thread-waits-over-a-second",
+   "kind": "external wait",
+   "summary": "No instrumented build has run on a host: the callers that block the engine's main thread are not ranked, and no fix has been chosen from data.",
+   "evidence": "2026-12-20: the suite proves the two log lines and a sample of the test process. The engine has not run with them.",
+   "closes_when": "An instrumented build runs for a day on a host, the callers are ranked by blocked time from main-block, main-stall and the samples, each ranked fix lands, and a further day shows no remote-request with main_wait_ms over 1000 and no main-stall."
   },
   {
    "id": "small-costs-unproven-in-stamp",

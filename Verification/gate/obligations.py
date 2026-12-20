@@ -914,4 +914,7 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
               "cantrip tab model reads and sets a tab's model through the real CLI socket and HostControl with no "
               "pairing token: pin, tier and default, revision-checked, unknown models and backends refused, another "
               "tab refused; re-saving an inherited model keeps it inherited and the wire selection has no new keys"),
+        suite("suite-main-thread-watch", ["MainThreadWatchXCTests"],
+              "a command run on the main thread is reported with its caller, and a main thread that leaves a ping "
+              "unanswered logs one stall with one sample"),
     ]

@@ -36,6 +36,7 @@ enum HeadlessHost {
         restart.resume()
         signalSources.append(restart)
         if HostMode.isEngine { watchForUpdates(services) }
+        MainThreadWatch.install()
         Log.write("\(HostMode.isEngine ? "engine" : "headless"): started pid=\(getpid())")
         while true { RunLoop.main.run() }
     }
@@ -95,6 +96,7 @@ enum HeadlessHost {
     @MainActor
     static func restartInPlace(gracefulRestart: Bool = false, alreadyCheckpointed: Bool = false) -> Never {
         Log.write("headless: restarting in place\(gracefulRestart ? " (graceful)" : "")")
+        MainThreadWatch.uninstall()
         current?.stop(gracefulRestart: gracefulRestart, alreadyCheckpointed: alreadyCheckpointed)
         HostLock.release()
         Log.flush()

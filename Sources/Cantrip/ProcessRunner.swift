@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Runs a command to completion and collects what it prints.
 ///
@@ -30,12 +31,42 @@ enum ProcessRunner {
         case merge
     }
 
+    /// One `run` that kept the main thread waiting for a command.
+    struct MainThreadBlock: Equatable, Sendable {
+        /// The caller's `#fileID` without its module, e.g. `HomeUpcoming.swift`.
+        var file: String
+        var line: UInt
+        /// The command's file name only: its arguments can hold paths and secrets.
+        var executable: String
+        var milliseconds: Double
+
+        /// `main-block: kind=process caller=<file>:<line> exe=<name> ms=<duration>`
+        var logLine: String {
+            "main-block: kind=process caller=\(file):\(line) exe=\(executable) ms=\(String(format: "%.1f", milliseconds))"
+        }
+
+        init(file: StaticString, line: UInt, executable: String, milliseconds: Double) {
+            self.file = String(describing: file).split(separator: "/").last.map(String.init) ?? String(describing: file)
+            self.line = line
+            self.executable = (executable as NSString).lastPathComponent
+            self.milliseconds = milliseconds
+        }
+    }
+
+    private static let mainThreadObserver = OSAllocatedUnfairLock<(@Sendable (MainThreadBlock) -> Void)?>(initialState: nil)
+
+    /// Told about every `run` made on the main thread, once the command is over. Nil (the default) reports nothing.
+    static func observeMainThreadBlocks(_ observer: (@Sendable (MainThreadBlock) -> Void)?) {
+        mainThreadObserver.withLock { $0 = observer }
+    }
+
     /// Runs `executable` and waits for it. Throws only when it can't start.
     ///
     /// - Parameters:
     ///   - timeout: After this the command gets SIGTERM, then SIGKILL `killAfter` seconds later.
     ///   - outputLimit: Bytes kept per stream; the rest is read and dropped so the command never stalls.
     ///   - launched: Called with the running process, e.g. to stop it from elsewhere.
+    ///   - file, line: The caller, named when this run keeps the main thread waiting (`observeMainThreadBlocks`).
     @discardableResult
     static func run(
         _ executable: String,
@@ -47,8 +78,18 @@ enum ProcessRunner {
         timeout: TimeInterval? = nil,
         killAfter grace: TimeInterval = 2,
         outputLimit: Int = 16_000_000,
-        launched: ((Process) -> Void)? = nil
+        launched: ((Process) -> Void)? = nil,
+        file: StaticString = #fileID,
+        line: UInt = #line
     ) throws -> Result {
+        let blockedSince: DispatchTime? = Thread.isMainThread ? .now() : nil
+        defer {
+            if let blockedSince, let observer = mainThreadObserver.withLock({ $0 }) {
+                let nanoseconds = DispatchTime.now().uptimeNanoseconds - blockedSince.uptimeNanoseconds
+                observer(MainThreadBlock(file: file, line: line, executable: executable,
+                                         milliseconds: Double(nanoseconds) / 1_000_000))
+            }
+        }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
@@ -121,10 +162,12 @@ enum ProcessRunner {
         _ arguments: [String] = [],
         environment: [String: String]? = nil,
         directory: URL? = nil,
-        timeout: TimeInterval? = nil
+        timeout: TimeInterval? = nil,
+        file: StaticString = #fileID,
+        line: UInt = #line
     ) -> String? {
         guard let result = try? run(executable, arguments, environment: environment, directory: directory,
-                                    errorOutput: .discard, timeout: timeout),
+                                    errorOutput: .discard, timeout: timeout, file: file, line: line),
               result.succeeded else { return nil }
         return result.text
     }
