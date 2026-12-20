@@ -132,43 +132,12 @@ struct FamiliarRootView: View {
         .cantripSwipesCancelTaps()
         .animation(store.dismissedSpaceBySwipe || reduceMotion ? nil : .easeInOut(duration: 0.22), value: store.activeSpaceID)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: store.toastMessage)
-        .onChange(of: usesDrawerNavigation) { _, _ in showingDrawer = false }
-        .onChange(of: sidebarOverlays) { _, _ in
-            overlaySidebarOpen = false
-        }
-        .onAppear {
-            syncVisibleTab()
-        }
-        .onChange(of: store.activeSpaceID) { _, newID in
-            FamiliarKeyboard.dismiss()
-            if newID != nil {
-                showingDrawer = false
-                overlaySidebarOpen = false
-            } else {
-                showingSpaceEditSheet = false
-                showingSpaceDeleteConfirm = false
-            }
-            syncVisibleTab()
-        }
-        .onChange(of: store.selectedTab) { _, tab in
-            FamiliarKeyboard.dismiss()
-            if tab != .home { store.chatOpenedFromIsland = false }
-            if tab != .team { store.roomOpenedFromIsland = false; store.teamOpenedFromIsland = false }
-            syncVisibleTab()
-        }
-        .onChange(of: store.activeAgentID) { _, _ in syncVisibleTab() }
-        .onChange(of: remote.isConfigured) { _, _ in
-            syncVisibleTab()
-        }
-        .onChange(of: showingDrawer) { _, open in
-            if open { FamiliarKeyboard.dismiss() }
-        }
-        .onChange(of: overlaySidebarOpen) { _, open in
-            if open { FamiliarKeyboard.dismiss() }
-        }
-        .onChange(of: store.showingVoiceMode) { _, open in
-            if open { FamiliarKeyboard.dismiss() }
-        }
+        .modifier(FamiliarRootObservers(store: store, remote: remote, usesDrawerNavigation: usesDrawerNavigation,
+                                        sidebarOverlays: sidebarOverlays, showingDrawer: $showingDrawer,
+                                        overlaySidebarOpen: $overlaySidebarOpen,
+                                        showingSpaceEditSheet: $showingSpaceEditSheet,
+                                        showingSpaceDeleteConfirm: $showingSpaceDeleteConfirm,
+                                        syncVisibleTab: syncVisibleTab))
         .familiarDismissKeyboardOnTap()
         .modifier(FamiliarAtmosphereSheets(env: env, remote: remote, store: store))
         .modifier(FamiliarAgentSheets(store: store, remote: remote))
@@ -1134,5 +1103,48 @@ extension View {
         #else
         self
         #endif
+    }
+}
+
+/// The root view's change observers, kept out of `FamiliarRootView.body` so its arm64 frame stays
+/// under the Release stack audit's limit (chained modifiers each add a stack slot).
+private struct FamiliarRootObservers: ViewModifier {
+    @ObservedObject var store: FamiliarStore
+    @ObservedObject var remote: CantripRemoteModel
+    let usesDrawerNavigation: Bool
+    let sidebarOverlays: Bool
+    @Binding var showingDrawer: Bool
+    @Binding var overlaySidebarOpen: Bool
+    @Binding var showingSpaceEditSheet: Bool
+    @Binding var showingSpaceDeleteConfirm: Bool
+    let syncVisibleTab: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: usesDrawerNavigation) { _, _ in showingDrawer = false }
+            .onChange(of: sidebarOverlays) { _, _ in overlaySidebarOpen = false }
+            .onAppear { syncVisibleTab() }
+            .onChange(of: store.activeSpaceID) { _, newID in
+                FamiliarKeyboard.dismiss()
+                if newID != nil {
+                    showingDrawer = false
+                    overlaySidebarOpen = false
+                } else {
+                    showingSpaceEditSheet = false
+                    showingSpaceDeleteConfirm = false
+                }
+                syncVisibleTab()
+            }
+            .onChange(of: store.selectedTab) { _, tab in
+                FamiliarKeyboard.dismiss()
+                if tab != .home { store.chatOpenedFromIsland = false }
+                if tab != .team { store.roomOpenedFromIsland = false; store.teamOpenedFromIsland = false }
+                syncVisibleTab()
+            }
+            .onChange(of: store.activeAgentID) { _, _ in syncVisibleTab() }
+            .onChange(of: remote.isConfigured) { _, _ in syncVisibleTab() }
+            .onChange(of: showingDrawer) { _, open in if open { FamiliarKeyboard.dismiss() } }
+            .onChange(of: overlaySidebarOpen) { _, open in if open { FamiliarKeyboard.dismiss() } }
+            .onChange(of: store.showingVoiceMode) { _, open in if open { FamiliarKeyboard.dismiss() } }
     }
 }

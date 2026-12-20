@@ -116,6 +116,16 @@ garden, food, fitness) or a look generated from its ID, and can be edited per de
   VoiceOver offers "Invite … to play" actions instead. Volleyball bumps the ball over the net
   (keep-ups alone), the castle gets patted, the ring floats. After dusk play stops and the toys
   stay where they were left; the ball's resting spot is saved on the device.
+- **Round-ups and autonomy:** Familiar notifications go through Pip. Each bot (and Pip) has an
+  autonomy in Island settings → Getting your attention: *Knock when urgent* (default; an urgent
+  note notifies at once), *Round-ups only* (notes wait for Pip) or *Quiet* (notes stay in the
+  app). The Mac keeps it (`FamiliarRoundUps`, `~/.cache/Cantrip/home/familiar-roundups.json`;
+  `GET /api/v1/familiar/roundups`, `POST /api/v1/familiar/roundups/autonomy`, owner token only).
+  Every Familiar notification spends HomeSuggestions' one daily budget: at most `dailyPushLimit`
+  (3) a day and none in quiet hours (10 PM–8 AM). Whatever can't notify is held: the 8 AM
+  round-up carries every held note as one notification, and the 10 PM round-up is shown in the
+  app only (it starts quiet hours) and leaves the notes for the morning. A note belongs to the
+  bot that owns the task that produced it; anything else is Pip's.
 - **Sky:** sun position from the local clock and location; the location is used only in memory,
   only when already authorised, rounded to 0.1°, and falls back to Santa Clara, CA. After dusk the
   lamps light up and bots go home; Pip stays out.

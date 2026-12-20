@@ -60,7 +60,7 @@ test-acp:
 test-specialist-agents:
 	@HOME_DIR="$$(mktemp -d)"; \
 	trap 'rm -rf "$$HOME_DIR"' EXIT; \
-	HOME="$$HOME_DIR" CFFIXED_USER_HOME="$$HOME_DIR" swift test -j 4 --filter 'SpecialistAgentsXCTests|FamiliarBotsXCTests|FamiliarAtmosphereXCTests'
+	HOME="$$HOME_DIR" CFFIXED_USER_HOME="$$HOME_DIR" swift test -j 4 --filter 'SpecialistAgentsXCTests|FamiliarBotsXCTests|FamiliarAtmosphereXCTests|FamiliarRoundUpXCTests'
 
 test-agent-policy:
 	@BIN="$${TMPDIR:-/tmp}/cantrip-agent-policy-tests-$$$$"; HOME_DIR="$$(mktemp -d)"; \

@@ -171,6 +171,7 @@ final class CantripHomeBackgroundRunner {
     func tick(now: Date) {
         reapStalledRuns()
         guard let manager, AppSettings.shared.cantripHomeEnabled else { return }
+        FamiliarRoundUps.shared.tick(now: now)
         enqueueDueTasks(now: now)
         enqueueDueScout(now: now)
         startReadyJobs(now: now, manager: manager)

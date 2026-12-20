@@ -16,7 +16,7 @@ VERIFICATION = Path(__file__).resolve().parent.parent
 if str(VERIFICATION) not in sys.path:
     sys.path.insert(0, str(VERIFICATION))
 
-from reference import engine_recovery, limit_phrases, replay_window  # noqa: E402
+from reference import engine_recovery, familiar_roundups, limit_phrases, replay_window  # noqa: E402
 from specs import engine  # noqa: E402
 from specs.backend_failover import BackendFailoverLifecycle  # noqa: E402
 from specs.prompt_delivery import InputPromptDelivery  # noqa: E402
@@ -277,6 +277,20 @@ def differential(swift: Optional[dict]) -> List[Result]:
                 if caught else "no disagreement"),
         json.dumps(bad[0], sort_keys=True) if bad else "", "swift-host"))
 
+    roundup_rows = (artifacts.get("familiar_roundups.json") or {}).get("rows") or []
+    bad = familiar_roundups.mismatches(roundup_rows)
+    caught = familiar_roundups.mismatches(roundup_rows, hold_for_round_ups=False)
+    notified = sum(1 for r in roundup_rows if r["result"].get("outcome") == "notify" or r["result"].get("pushed"))
+    results.append(Result(
+        "diff-familiar-roundup-decisions", "DIFFERENTIAL", bool(roundup_rows) and not bad,
+        f"{len(roundup_rows)} notes and ticks over 3 days ({notified} notifications): HomeSuggestions' budget and "
+        f"FamiliarRoundUps decide as the reference does (3 a day, none 22-8, held notes in the 8 AM round-up)"
+        if roundup_rows and not bad else (f"{len(bad)} of {len(roundup_rows)} decisions disagree" if roundup_rows else "no recording"),
+        Control("the behaviour before round-ups (notes that can't notify are never delivered)", bool(caught),
+                f"{len(caught)} decisions disagree with the reference, first: {json.dumps(caught[0]['event'], sort_keys=True)}"
+                if caught else "no disagreement"),
+        json.dumps(bad[0], sort_keys=True) if bad else "", "swift-host"))
+
     # Probes of two open questions in the ledger: each is expected to fail while its item is open.
     strict = relay_mismatches(rows, MCPRelayIdentity(strict_stamp=True))
     example = strict[0]["hello"] if strict else {}
@@ -521,4 +535,6 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
               "headless host recovery against a simulated launchd"),
         suite("suite-familiar-team-message-total", ["FamiliarTeamMessageTotalXCTests"],
               "Team room message totals outlive the 120-message trim and a reload"),
+        suite("suite-familiar-roundups", ["FamiliarRoundUpXCTests"],
+              "Familiar notifications: 3 a day, quiet 22-8, held notes in the 8 AM round-up, autonomy persists"),
     ]

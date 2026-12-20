@@ -1284,9 +1284,11 @@
         "Clients/CantripFamiliar/UITests/FamiliarIslandUITests.swift",
         "Tests/DuplexVoiceTests/FamiliarIslandSimulatorHost.swift",
         "Clients/CantripFamiliar/Tests/IslandTownTests.swift",
-        "Clients/CantripFamiliar/Tests/IslandBeachTests.swift"
+        "Clients/CantripFamiliar/Tests/IslandBeachTests.swift",
+        "Sources/Cantrip/FamiliarRoundUps.swift",
+        "Tests/DuplexVoiceTests/FamiliarRoundUpXCTests.swift"
       ],
-      "navigation": "Open Familiar: the island is the home screen. Tap a villager (or its name tag) to open that bot's chat; long-press for voice; Talk to Pip opens the main conversation. Tap a building (a group chat) to walk its members in and open the room plus chat; tap an open plot to start a group chat; Island returns. Roster chip context menu -> Edit look. Status card sliders -> Island settings -> Village / Pip's Fest. Drag a beach toy's tag onto a bot to invite them to play. -FamiliarIslandTime HH:mm overrides the clock; -familiar.island.theme fest pins the theme; -FamiliarIslandHold YES keeps bots still; -FamiliarIslandCamera beach and -FamiliarIslandPlay YES (DEBUG) frame and start beach play for recordings.",
+      "navigation": "Open Familiar: the island is the home screen. Tap a villager (or its name tag) to open that bot's chat; long-press for voice; Talk to Pip opens the main conversation. Tap a building (a group chat) to walk its members in and open the room plus chat; tap an open plot to start a group chat; Island returns. Roster chip context menu -> Edit look. Status card sliders -> Island settings -> Village / Pip's Fest, and Getting your attention (per-bot autonomy: Knock when urgent / Round-ups only / Quiet) plus Round-ups (today's notifications, notes waiting). Drag a beach toy's tag onto a bot to invite them to play. -FamiliarIslandTime HH:mm overrides the clock; -familiar.island.theme fest pins the theme; -FamiliarIslandHold YES keeps bots still; -FamiliarIslandCamera beach and -FamiliarIslandPlay YES (DEBUG) frame and start beach play for recordings.",
       "driver": "xcuitest",
       "simDevice": "iPhone",
       "spec": {
@@ -1302,7 +1304,8 @@
           "FamiliarIslandUITests passes against the isolated FamiliarIslandSimulatorHost fixture (TEST_RUNNER_FAMILIAR_ISLAND_FIXTURE_URL/_TOKEN)",
           "Buildings show their group chat and member count; the level card names its data source; tapping a building opens island.room.sign plus familiar.team.composer",
           "Switching to Pip's Fest in Island settings keeps island.level unchanged and renames buildings (Token Booth)",
-          "Dragging island.toy.volleyball onto a bot's tag changes the toy tag to '<bot> · volleyball' (empty toys say Nobody's playing)"
+          "Dragging island.toy.volleyball onto a bot's tag changes the toy tag to '<bot> · volleyball' (empty toys say Nobody's playing)",
+          "Setting island.autonomy.Ledger to Round-ups only in Island settings is still Round-ups only after the sheet reopens and asks the Mac again"
         ]
       }
     },

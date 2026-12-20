@@ -56,6 +56,9 @@
   "suite-relay-identity-regressions": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "MCPRelayBackendIdentityXCTests"},
   "suite-engine-recovery": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "EngineRecoveryXCTests: confirm, register again, start directly, give up, daemon, test-home refusal"},
   "suite-familiar-team-message-total": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "FamiliarTeamMessageTotalXCTests: the real FamiliarTeamStore keeps counting past the 120-message trim and the count survives a reload"},
+  "contract-familiar-root-observers-off-body": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "FamiliarRootView.body keeps its change observers in FamiliarRootObservers, off the body's own arm64 frame"},
+  "diff-familiar-roundup-decisions": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real HomeSuggestions push budget and FamiliarRoundUps, driven through three days of ticks and seeded notes from bots of each autonomy, decide as the reference does: 3 notifications a day, none 22-8, held notes in the 8 AM round-up"},
+  "suite-familiar-roundups": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "FamiliarRoundUpXCTests: at most 3 notifications a day, none from 10 PM to 8 AM, held notes in the 8 AM round-up, per-bot autonomy persists across a reload"},
   "suite-log-write-failure": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "LogWriteFailureXCTests: appends to a closed descriptor, a read-only handle and a full disk image come back as errors"},
   "suite-verification-stamp": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "VerificationStampXCTests: the restart gate's embedded-stamp check and logged override"},
 
@@ -150,9 +153,41 @@
    "status": "unresolved",
    "install": {"host": "n/a", "clients": "pending install", "evidence": "2026-12-19: client code on the familiar-island branch; in no installed Familiar build yet."},
    "obligations": ["contract-island-grass-and-toys-only-while-drawing"]
+  },
+  {
+   "id": "familiar-roundups-and-autonomy",
+   "title": "Familiar must notify at most 3 times a day per island, never from 10 PM to 8 AM, put held notes into Pip's 8 AM round-up, and keep each bot's autonomy (behaviour change: round-ups)",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "fixed",
+   "install": {"host": "pending install", "clients": "pending install", "evidence": "2026-12-19: FamiliarRoundUps holds what can't notify and runs the 8 AM (one notification) and 10 PM (in the app only) round-ups on HomeSuggestions' own quiet hours and daily budget. Negative controls seen: with held notes dropped from the morning round-up two FamiliarRoundUpXCTests fail and 9 recorded decisions disagree with the reference; with the quiet-hours check removed from the budget two tests fail and 19 decisions disagree. Committed on the familiar-island branch; in no installed build yet."},
+   "obligations": ["diff-familiar-roundup-decisions", "suite-familiar-roundups"]
+  },
+  {
+   "id": "familiar-root-body-stack-frame",
+   "title": "Familiar's root view body must stay under the Release arm64 stack audit (27 allocas against a limit of 24 after the island's tab observers were added)",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "unresolved",
+   "install": {"host": "n/a", "clients": "pending install", "evidence": "2026-12-20: ios-release-launch-check.py --audit-archive on the 0dcdb32b archive failed: allocas=27 (max 24) in FamiliarRootView.body. The change observers moved into FamiliarRootObservers; the same audit on the rebuilt archive is the proof."},
+   "obligations": ["contract-familiar-root-observers-off-body"]
   }
  ],
  "unresolved_failures": [
+  {
+   "id": "familiar-root-stack-audit-outside-stamp",
+   "entry": "familiar-root-body-stack-frame",
+   "kind": "missing proof",
+   "summary": "The arm64 stack audit runs only on a Release archive (ios-release-launch-check.py --audit-archive), not in the stamp; the source contract only pins where the observers live.",
+   "evidence": "Negative control: the 0dcdb32b archive, with the observers inline, failed the audit at 27 allocas.",
+   "closes_when": "The gate runs the Release archive audit for Familiar, or a later audit of an installed build is recorded."
+  },
+  {
+   "id": "familiar-autonomy-ui-unproven-in-stamp",
+   "entry": "familiar-roundups-and-autonomy",
+   "kind": "missing proof",
+   "summary": "The stamp proves the Mac's rules (budget, quiet hours, round-ups, autonomy storage); nothing it requires runs Familiar's Island settings autonomy rows, and no round-up has reached a real device.",
+   "evidence": "FamiliarIslandUITests.testAutonomyIsSavedOnTheMac passes on iPhone and the unfolded Duo simulators against the fixture host (set Ledger to Round-ups only, reopen, the Mac returns it), outside the stamp.",
+   "closes_when": "A host and Familiar build with round-ups are installed and an 8 AM round-up is seen on a device."
+  },
   {
    "id": "engine-recovery-unproven-on-launchd",
    "entry": "engine-not-respawned-after-rebuild",

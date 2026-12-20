@@ -137,6 +137,8 @@ extension RemoteControlServer {
                 || request.path.hasPrefix("/api/v1/familiar/team/")
                 || request.path == "/api/v1/familiar/connect"
                 || request.path.hasPrefix("/api/v1/familiar/connect/")
+                || request.path == "/api/v1/familiar/roundups"
+                || request.path.hasPrefix("/api/v1/familiar/roundups/")
                 || request.path == "/api/v1/rules"
                 || request.path.hasPrefix("/api/v1/rules/")
                 || request.path == "/api/v1/github/builds"
@@ -238,6 +240,10 @@ extension RemoteControlServer {
         }
         if request.path == "/api/v1/familiar/team" || request.path.hasPrefix("/api/v1/familiar/team/") {
             handleFamiliarTeam(request, json: json, on: connection)
+            return
+        }
+        if request.path == "/api/v1/familiar/roundups" || request.path.hasPrefix("/api/v1/familiar/roundups/") {
+            handleFamiliarRoundUps(request, json: json, on: connection)
             return
         }
         if request.path == "/api/v1/familiar/connect" || request.path.hasPrefix("/api/v1/familiar/connect/") {

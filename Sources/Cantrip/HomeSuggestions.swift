@@ -231,6 +231,11 @@ final class HomeSuggestions {
     var onHighUrgencyPush: ((_ title: String, _ body: String) -> Void)?
     /// Fires alongside `onHighUrgencyPush` with the full suggestion item so APNs can track its ID.
     var onHighUrgencySuggestionPush: ((_ suggestion: HomeSuggestion, _ title: String, _ body: String) -> Void)?
+    /// Familiar: how much the bot behind a suggestion may notify on its own (nil = may knock).
+    var noteAutonomy: ((_ suggestion: HomeSuggestion) -> FamiliarAutonomy)?
+    /// Familiar: a high-urgency suggestion that didn't notify now (quiet hours, the daily limit, or
+    /// its bot waits for round-ups) and should go into Pip's next round-up. Title/body are redacted.
+    var onHighUrgencySuggestionHeld: ((_ suggestion: HomeSuggestion, _ title: String, _ body: String) -> Void)?
     var onChange: (() -> Void)?
 
     struct Applied {
@@ -409,11 +414,12 @@ final class HomeSuggestions {
             expiresAt: validated.expiresAt
         )
 
-        let shouldPush = maybeRecordPush(for: &item, now: now, calendar: calendar)
+        let autonomy = item.urgency == "high" ? (noteAutonomy?(item) ?? .fallback) : .fallback
+        let shouldPush = autonomy == .knock && maybeRecordPush(for: &item, now: now, calendar: calendar)
         disk.suggestions.append(item)
         try save()
         onChange?()
-        if shouldPush {
+        if item.urgency == "high", shouldPush || autonomy != .quiet {
             // Never leak private mail/finance/message details or sensitive tokens through APNs.
             let combinedScan = PrivacyDetectors.scan("\(item.title)\n\(item.summary)")
             let hasSensitive = [PrivacyDetector.secret, .ssn, .card, .account]
@@ -421,8 +427,12 @@ final class HomeSuggestions {
             let redact = item.private || hasSensitive
             let pushTitle = redact ? "Familiar" : item.title
             let pushBody = redact ? "You have a private suggestion waiting in Familiar." : item.summary
-            onHighUrgencyPush?(pushTitle, pushBody)
-            onHighUrgencySuggestionPush?(item, pushTitle, pushBody)
+            if shouldPush {
+                onHighUrgencyPush?(pushTitle, pushBody)
+                onHighUrgencySuggestionPush?(item, pushTitle, pushBody)
+            } else {
+                onHighUrgencySuggestionHeld?(item, pushTitle, pushBody)
+            }
         }
         Log.write("suggestions: saved suggestion \(item.id.uuidString) topic=\(item.topicKey) urgency=\(item.urgency)")
         return Applied(suggestion: item, suppressed: false, notice: "Suggestion added: **\(item.title)**")
@@ -557,7 +567,14 @@ final class HomeSuggestions {
     }
 
     private func maybeRecordPush(for item: inout HomeSuggestion, now: Date, calendar: Calendar) -> Bool {
-        guard item.urgency == "high", disk.config.dailyPushLimit > 0 else { return false }
+        guard item.urgency == "high", takePushSlot(now: now, calendar: calendar) else { return false }
+        item.pushedAt = now
+        return true
+    }
+
+    /// The one daily push budget: no pushes in quiet hours, at most `dailyPushLimit` a calendar day.
+    private func takePushSlot(now: Date, calendar: Calendar) -> Bool {
+        guard disk.config.dailyPushLimit > 0 else { return false }
         guard !isInQuietHours(now: now, calendar: calendar) else { return false }
         let today = dayStamp(now, calendar: calendar)
         if disk.config.pushCountDay != today {
@@ -566,8 +583,22 @@ final class HomeSuggestions {
         }
         guard disk.config.pushesSentToday < disk.config.dailyPushLimit else { return false }
         disk.config.pushesSentToday += 1
-        item.pushedAt = now
         return true
+    }
+
+    /// Claims one push from the daily budget for something that isn't a single suggestion (Pip's
+    /// morning round-up). False in quiet hours or once today's limit is used.
+    func claimPush(now: Date = Date(), calendar: Calendar = .current) -> Bool {
+        ensureLoaded()
+        guard takePushSlot(now: now, calendar: calendar) else { return false }
+        do { try save() } catch { Log.write("suggestions: couldn't save the push count: \(error.localizedDescription)") }
+        return true
+    }
+
+    /// Pushes sent so far today (0 once the day has turned).
+    func pushesSent(now: Date = Date(), calendar: Calendar = .current) -> Int {
+        ensureLoaded()
+        return disk.config.pushCountDay == dayStamp(now, calendar: calendar) ? disk.config.pushesSentToday : 0
     }
 
     /// Standalone prompt for a Proactive Scout pass. Runs inside Home's background runner so

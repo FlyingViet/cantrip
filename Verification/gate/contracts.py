@@ -179,6 +179,17 @@ CONTRACTS = [
          "points.removeAll { $0.age >= .infinity }"),
     ),
     Contract(
+        "contract-familiar-root-observers-off-body",
+        "FamiliarRootView.body hands its change observers to FamiliarRootObservers so its Release arm64 frame stays under the stack audit's 24-alloca limit",
+        [("Clients/CantripFamiliar/Sources/FamiliarRootView.swift",
+          [".modifier(FamiliarRootObservers(store: store, remote: remote,",
+           "private struct FamiliarRootObservers: ViewModifier {",
+           ".onChange(of: store.selectedTab) { _, tab in"])],
+        ("Clients/CantripFamiliar/Sources/FamiliarRootView.swift",
+         "private struct FamiliarRootObservers: ViewModifier {",
+         "private struct FamiliarRootObserversUnused {"),
+    ),
+    Contract(
         "contract-log-append-throws",
         "the log is appended with the throwing FileHandle calls, and a failed write is dropped and reported",
         [("Sources/Cantrip/Log.swift",

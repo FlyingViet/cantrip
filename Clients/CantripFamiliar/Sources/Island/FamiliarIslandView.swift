@@ -158,7 +158,8 @@ struct FamiliarIslandView: View {
             IslandSceneHolder.shared.location.refresh()
         }
         .sheet(isPresented: $showingSettings) {
-            IslandSettingsSheet(themeRaw: $themeRaw, progress: town.progress, pipName: pipName)
+            IslandSettingsSheet(themeRaw: $themeRaw, progress: town.progress, pipName: pipName,
+                                remote: remote, residents: people)
                 .presentationDetents([.medium, .large])
         }
         .sheet(item: $editing) { r in
@@ -261,11 +262,14 @@ struct IslandStatusCard: View {
     }
 }
 
-/// Island settings: the art theme (more island options land here later).
+/// Island settings: the art theme, who may get your attention, and Pip's round-ups.
 struct IslandSettingsSheet: View {
     @Binding var themeRaw: String
     let progress: IslandTown.Progress
     let pipName: String
+    let remote: CantripRemoteModel
+    let residents: [IslandResident]
+    @StateObject private var roundUps = IslandRoundUpsModel()
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -300,7 +304,9 @@ struct IslandSettingsSheet: View {
                 } footer: {
                     Text("Both themes show the same bots, group chats and level (now Level \(progress.level), \(progress.messages) messages). Only the art changes.")
                 }
+                IslandRoundUpsSection(model: roundUps, remote: remote, residents: residents, pipName: pipName)
             }
+            .task { await roundUps.load(remote) }
             .navigationTitle("Island")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

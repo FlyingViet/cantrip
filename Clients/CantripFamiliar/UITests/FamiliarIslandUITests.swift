@@ -148,6 +148,70 @@ final class FamiliarIslandUITests: XCTestCase {
         XCTAssertEqual(level.label, before)
     }
 
+    /// Pulls the settings sheet up to full height (a half-height sheet hides the autonomy rows).
+    private func expandSheet() {
+        let grabber = app.buttons["Sheet Grabber"].firstMatch
+        guard grabber.waitForExistence(timeout: 3) else { return }
+        for _ in 0..<2 where (grabber.value as? String)?.lowercased().contains("half") == true {
+            grabber.tap()
+            Thread.sleep(forTimeInterval: 0.8) // check:allow-timer: let the sheet finish resizing before reading its detent
+        }
+    }
+
+    /// The form builds rows lazily: scroll up in small steps (never down, which would pull the
+    /// sheet closed) until the row exists. Taps scroll a loaded row into view by themselves.
+    private func reveal(_ element: XCUIElement) -> Bool {
+        for _ in 0..<8 where !element.waitForExistence(timeout: 1) {
+            let pip = app.buttons["island.autonomy.pip"].firstMatch
+            let from = pip.exists ? pip.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+                : app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -140)),
+                       withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        return element.exists
+    }
+
+    func testAutonomyIsSavedOnTheMac() throws {
+        try launch(time: "13:00")
+        let settings = app.buttons["island.settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 20))
+        settings.tap()
+        XCTAssertTrue(app.buttons["island.autonomy.pip"].firstMatch.waitForExistence(timeout: 15), "Autonomy rows come from the Mac")
+        expandSheet()
+        let ledger = app.buttons["island.autonomy.Ledger"].firstMatch
+        XCTAssertTrue(reveal(ledger), "Each bot has an autonomy row")
+        shot("autonomy-before")
+        holdForCapture("autonomy-before")
+        ledger.tap()
+        let roundUpsOnly = app.buttons["Round-ups only"].firstMatch
+        XCTAssertTrue(roundUpsOnly.waitForExistence(timeout: 5))
+        roundUpsOnly.tap()
+        let saved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'Round-ups only' OR value CONTAINS 'Round-ups only'"),
+                                              object: app.buttons["island.autonomy.Ledger"].firstMatch)
+        XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 10), .completed, "Ledger now waits for round-ups")
+        app.buttons["island.settings.done"].firstMatch.tap()
+        // Reopen: the sheet asks the Mac again, so what shows is what the Mac saved.
+        settings.tap()
+        XCTAssertTrue(app.buttons["island.autonomy.pip"].firstMatch.waitForExistence(timeout: 15))
+        expandSheet()
+        let reopened = app.buttons["island.autonomy.Ledger"].firstMatch
+        XCTAssertTrue(reveal(reopened))
+        let persisted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'Round-ups only' OR value CONTAINS 'Round-ups only'"),
+                                                  object: reopened)
+        XCTAssertEqual(XCTWaiter.wait(for: [persisted], timeout: 10), .completed, "Autonomy persists on the Mac: \(reopened.label)")
+        shot("autonomy-after")
+        holdForCapture("autonomy-after")
+        // Back to the default so later runs start clean.
+        reopened.tap()
+        let knock = app.buttons["Knock when urgent"].firstMatch
+        XCTAssertTrue(knock.waitForExistence(timeout: 5))
+        knock.tap()
+        let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'Knock when urgent' OR value CONTAINS 'Knock when urgent'"),
+                                                 object: app.buttons["island.autonomy.Ledger"].firstMatch)
+        XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 10), .completed)
+        app.buttons["island.settings.done"].firstMatch.tap()
+    }
+
     func testDraggingAToyOntoABotInvitesThemToPlay() throws {
         // Bots hold still so the drop lands on a tag that isn't walking away.
         try launch(time: "13:00", theme: "village", extra: ["-FamiliarIslandHold", "YES"])

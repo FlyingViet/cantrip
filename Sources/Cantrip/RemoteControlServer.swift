@@ -251,6 +251,11 @@ final class RemoteControlServer {
                     self?.notifyNotice(title: title, body: body, kind: "proactiveSuggestion",
                                        sessionID: suggestion.id, topic: RemotePushTopic.familiar, seen: false)
                 }
+                FamiliarRoundUps.shared.attach()
+                FamiliarRoundUps.shared.onNotify = { [weak self] title, body, id in
+                    self?.notifyNotice(title: title, body: body, kind: "proactiveSuggestion",
+                                       sessionID: id, topic: RemotePushTopic.familiar, seen: false)
+                }
             }
             if servesLAN { startLANListener(token: token, pinnedPort: lanPort) }
         } catch {
