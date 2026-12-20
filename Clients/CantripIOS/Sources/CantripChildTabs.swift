@@ -622,8 +622,12 @@ struct CantripChildTabGlyph: View {
 
 extension View {
     /// Child tabs sit indented under their parent with a guide line, like the Mac and browser lists.
-    @ViewBuilder func cantripChildTabIndent(_ session: CantripRemoteSession, by indent: CGFloat = 18) -> some View {
-        if session.isChildTab {
+    func cantripChildTabIndent(_ session: CantripRemoteSession, by indent: CGFloat = 18) -> some View {
+        cantripChildTabIndent(isChild: session.isChildTab, by: indent)
+    }
+
+    @ViewBuilder func cantripChildTabIndent(isChild: Bool, by indent: CGFloat = 18) -> some View {
+        if isChild {
             padding(.leading, indent)
                 .overlay(alignment: .leading) {
                     Capsule()

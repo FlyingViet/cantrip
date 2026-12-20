@@ -345,6 +345,8 @@ struct CantripTabList<Actions: View>: View {
             // row. Here touch and hold, then move, drags a tab or section (no ≡ handles) and a
             // still hold opens its menu. Not lazy: a LazyVStack missed redraws (iOS 27.1).
             ScrollView {
+                // The shown order, once for the whole list: each row gets its own neighbours.
+                let moves = onMove == nil ? CantripTabMoveTargets.none : CantripTabMoveTargets(displayOrder)
                 VStack(spacing: 0) {
                     if let header {
                         header()
@@ -354,12 +356,12 @@ struct CantripTabList<Actions: View>: View {
                             let collapsed = collapse.isCollapsed(group.id, scope: sectionModel.tabSectionScope)
                             sectionHeader(group, collapsed: collapsed, model: sectionModel)
                             ForEach(CantripTabGrouping.visible(group, collapsed: collapsed, selectedID: selectedSessionID)) { session in
-                                tabRow(session)
+                                tabRow(session, moves: moves)
                             }
                         }
                     } else {
                         ForEach(sessions) { session in
-                            tabRow(session)
+                            tabRow(session, moves: moves)
                         }
                     }
                     if let sectionModel, sectionModel.supportsTabSections {
@@ -380,17 +382,14 @@ struct CantripTabList<Actions: View>: View {
         .accessibilityIdentifier("cantrip-tab-list")
     }
 
-    private func tabRow(_ session: CantripRemoteSession) -> some View {
+    private func tabRow(_ session: CantripRemoteSession, moves: CantripTabMoveTargets) -> some View {
         row(session)
             .cantripDraggable(canMove(session) ? CantripTabDrag.payload(tab: session.id) : nil)
             .cantripDropTarget { payload in drop(payload, onTab: session) }
             .accessibilityActions {
-                if canMove(session) {
-                    let order = displayOrder
-                    if let index = order.firstIndex(where: { $0.id == session.id }) {
-                        if index > 0 { Button("Move Tab Up") { move(session.id, beside: order[index - 1].id, after: false) } }
-                        if index < order.count - 1 { Button("Move Tab Down") { move(session.id, beside: order[index + 1].id, after: true) } }
-                    }
+                if canMove(session), let neighbours = moves[session.id] {
+                    if let above = neighbours.above { Button("Move Tab Up") { move(session.id, beside: above, after: false) } }
+                    if let below = neighbours.below { Button("Move Tab Down") { move(session.id, beside: below, after: true) } }
                 }
             }
             .id(session.id)

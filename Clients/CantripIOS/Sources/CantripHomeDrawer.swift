@@ -32,9 +32,7 @@ enum CantripRelativeTime {
 
     static func spoken(_ date: Date, now: Date = Date()) -> String {
         guard now.timeIntervalSince(date) >= 60 else { return "just now" }
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .full
-        return formatter.localizedString(for: date, relativeTo: now)
+        return CantripSharedFormatters.shared.spokenRelative(date, to: now)
     }
 }
 
@@ -48,7 +46,7 @@ enum CantripTabRowText {
         var isWaiting: Bool = false
     }
 
-    static func detail(for session: CantripRemoteSession) -> Detail? {
+    static func detail(for session: CantripRemoteSession, now: Date = Date()) -> Detail? {
         if (session.pendingInputCount ?? 0) > 0 {
             return Detail(text: "Needs your input", isActive: true)
         }
@@ -56,7 +54,7 @@ enum CantripTabRowText {
             return Detail(text: nonEmpty(session.status) ?? "Working…", isActive: true)
         }
         if session.isWaitingOnWait {
-            var parts: [String] = [session.activeWaitSummary() ?? "Waiting"]
+            var parts: [String] = [session.activeWaitSummary(now: now) ?? "Waiting"]
             if session.queuedCount > 0 { parts.append("\(session.queuedCount) queued") }
             return Detail(text: parts.joined(separator: " · "), isActive: false, isWaiting: true)
         }
@@ -96,23 +94,50 @@ enum CantripTabRowText {
 /// A tab's spinner while working, a question mark while it waits on the user, an hourglass while
 /// waiting on a registered wait, else a dot.
 struct CantripTabStatusIndicator: View {
-    let session: CantripRemoteSession
+    /// Which of the four it shows (precedence: needs input, working, waiting, idle).
+    enum Kind: Equatable {
+        case needsInput, working, waiting, idle
+
+        init(_ session: CantripRemoteSession) {
+            if (session.pendingInputCount ?? 0) > 0 {
+                self = .needsInput
+            } else if session.isStreaming {
+                self = .working
+            } else if session.isWaitingOnWait {
+                self = .waiting
+            } else {
+                self = .idle
+            }
+        }
+    }
+
+    let kind: Kind
     var isSelected = false
+
+    init(session: CantripRemoteSession, isSelected: Bool = false) {
+        self.init(kind: Kind(session), isSelected: isSelected)
+    }
+
+    init(kind: Kind, isSelected: Bool = false) {
+        self.kind = kind
+        self.isSelected = isSelected
+    }
 
     var body: some View {
         Group {
-            if (session.pendingInputCount ?? 0) > 0 {
+            switch kind {
+            case .needsInput:
                 Image(systemName: "questionmark.circle.fill")
                     .foregroundStyle(CantripHomeBackgroundStyle.activeTint)
-            } else if session.isStreaming {
+            case .working:
                 ProgressView()
                     .controlSize(.small)
                     .tint(CantripHomeBackgroundStyle.activeTint)
-            } else if session.isWaitingOnWait {
+            case .waiting:
                 Image(systemName: "hourglass")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(isSelected ? Color.white : CantripHomeTheme.waitingIndigo)
-            } else {
+            case .idle:
                 Circle()
                     .fill(Color.secondary.opacity(0.7))
                     .frame(width: 8, height: 8)
@@ -146,13 +171,19 @@ struct CantripTabAgeText: View {
 extension CantripRemoteSession {
     /// Name, state, latest line and age, read as one row by VoiceOver.
     var tabRowAccessibilityValue: String {
+        let now = Date()
+        return tabRowAccessibilityValue(detail: CantripTabRowText.detail(for: self, now: now), now: now)
+    }
+
+    /// The same, with the row's second line already worked out.
+    func tabRowAccessibilityValue(detail: CantripTabRowText.Detail?, now: Date) -> String {
         var parts: [String] = []
         if isLocalPrivate == true { parts.append("Self-hosted, saved") } else if isLocked == true { parts.append("Locked") }
-        if let detail = CantripTabRowText.detail(for: self) { parts.append(detail.text) }
+        if let detail { parts.append(detail.text) }
         if let background = backgroundTaskCount, background > 0 {
             parts.append(CantripTabBackgroundNote.accessibilityText(background))
         }
-        if let date = lastActivityDate { parts.append(CantripRelativeTime.spoken(date)) }
+        if let date = lastActivityDate { parts.append(CantripRelativeTime.spoken(date, now: now)) }
         return parts.joined(separator: ", ")
     }
 }

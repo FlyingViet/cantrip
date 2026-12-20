@@ -423,7 +423,7 @@ struct CantripDuoSidebar: View {
             .padding(.bottom, 4)
             .accessibilityAddTraits(.isHeader)
         ForEach(matches) { session in
-            tabRow(session)
+            tabRow(session, moves: .none)
         }
         if matches.isEmpty {
             Text("No tabs match “\(query)”")
@@ -435,12 +435,14 @@ struct CantripDuoSidebar: View {
     }
 
     @ViewBuilder private var tabs: some View {
+        // The shown order, once for the whole list: each row gets its own neighbours.
+        let moves = CantripTabMoveTargets(tabOrder)
         if let groups = CantripTabGrouping.groups(model.sessions, sections: model.tabSections) {
             ForEach(groups) { group in
-                sectionedTabs(group)
+                sectionedTabs(group, moves: moves)
             }
         } else {
-            flatTabs
+            flatTabs(moves: moves)
         }
         if model.supportsTabSections {
             CantripNewSectionButton(model: model)
@@ -449,7 +451,7 @@ struct CantripDuoSidebar: View {
     }
 
     /// One section (or Tabs, the unfiled ones): a collapsible header with its own + and menu.
-    @ViewBuilder private func sectionedTabs(_ group: CantripTabGrouping.Group) -> some View {
+    @ViewBuilder private func sectionedTabs(_ group: CantripTabGrouping.Group, moves: CantripTabMoveTargets) -> some View {
         let collapsed = collapse.isCollapsed(group.id, scope: model.tabSectionScope)
         let working = CantripHomeTabCounts.working(in: group.sessions)
         let waiting = CantripHomeTabCounts.waiting(in: group.sessions)
@@ -500,14 +502,14 @@ struct CantripDuoSidebar: View {
         let selectedID = isHomeShown ? nil : model.selectedSessionID
         if collapsed {
             ForEach(CantripTabGrouping.visible(group, collapsed: true, selectedID: selectedID)) { session in
-                tabRow(session)
+                tabRow(session, moves: moves)
             }
         } else {
-            partitionedTabRows(group.sessions, groupKey: group.id, selectedID: selectedID)
+            partitionedTabRows(group.sessions, groupKey: group.id, selectedID: selectedID, moves: moves)
         }
     }
 
-    @ViewBuilder private var flatTabs: some View {
+    @ViewBuilder private func flatTabs(moves: CantripTabMoveTargets) -> some View {
         let selectedID = isHomeShown ? nil : model.selectedSessionID
         sectionHeader(
             title: "Tabs · \(model.sessions.count)",
@@ -540,16 +542,17 @@ struct CantripDuoSidebar: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
             } else {
-                partitionedTabRows(model.sessions, groupKey: "flat", selectedID: selectedID)
+                partitionedTabRows(model.sessions, groupKey: "flat", selectedID: selectedID, moves: moves)
             }
         }
     }
 
     @ViewBuilder
-    private func partitionedTabRows(_ sessions: [CantripRemoteSession], groupKey: String, selectedID: String?) -> some View {
+    private func partitionedTabRows(_ sessions: [CantripRemoteSession], groupKey: String, selectedID: String?,
+                                    moves: CantripTabMoveTargets) -> some View {
         let partitioned = CantripTabActivityPartition.partition(sessions, selectedID: selectedID)
         ForEach(partitioned.active) { session in
-            tabRow(session)
+            tabRow(session, moves: moves)
         }
         if !partitioned.idle.isEmpty {
             let idleOpen = expandedIdleGroups.contains(groupKey)
@@ -590,46 +593,18 @@ struct CantripDuoSidebar: View {
 
             if idleOpen {
                 ForEach(partitioned.idle) { session in
-                    tabRow(session)
+                    tabRow(session, moves: moves)
                 }
             }
         }
     }
 
-    private func tabRow(_ session: CantripRemoteSession) -> some View {
+    private func tabRow(_ session: CantripRemoteSession, moves: CantripTabMoveTargets) -> some View {
         let selected = !isHomeShown && session.id == model.selectedSessionID
+        let content = CantripTabRowContent(session)
         return Button { onSelectTab(session.id) } label: {
-            HStack(spacing: 8) {
-                CantripTabStatusIndicator(session: session, isSelected: selected)
-                    .frame(width: 16)
-                HStack(spacing: 4) {
-                    if session.isChildTab {
-                        CantripChildTabGlyph()
-                    }
-                    if session.isLocalPrivate == true {
-                        Image(systemName: "lock.shield.fill")
-                            .font(.caption2)
-                            .foregroundStyle(CantripHomeTheme.connectedGreen)
-                    }
-                    Text(session.title)
-                        .font(.system(size: 13.5, weight: session.isStreaming ? .medium : .regular))
-                        .foregroundStyle(session.isStreaming ? Color.white : Color.primary.opacity(0.86))
-                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
-                        .truncationMode(.tail)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                CantripTabBackgroundNote(count: session.backgroundTaskCount ?? 0, compact: true)
-                if session.isStreaming {
-                    Text("now")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(CantripHomeTheme.workingAmber)
-                        .fixedSize()
-                } else {
-                    CantripTabAgeText(date: session.lastActivityDate)
-                }
-            }
-            .sidebarRow(selected: selected)
-            .cantripChildTabIndent(session, by: 16)
+            CantripDuoSidebarTabLabel(content: content, selected: selected)
+                .equatable()
         }
         .buttonStyle(.plain)
         .contextMenu {
@@ -645,21 +620,21 @@ struct CantripDuoSidebar: View {
             return true
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(CantripSessionPicker.accessibilityTitle(for: session))
-        .accessibilityValue(session.tabRowAccessibilityValue)
+        .accessibilityLabel(content.accessibilityLabel)
+        .accessibilityValue(content.accessibilityValue)
         .accessibilityHint("Opens this tab. Touch and hold for tab actions.")
         .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
         .accessibilityIdentifier(id("tab.\(session.id)"))
         .accessibilityActions {
-            if canMove(session), let index = tabOrder.firstIndex(where: { $0.id == session.id }) {
-                if index > 0 {
+            if canMove(session), let neighbours = moves[session.id] {
+                if let above = neighbours.above {
                     Button("Move Tab Up") {
-                        Task { await model.moveTab(session.id, relativeTo: tabOrder[index - 1].id, after: false) }
+                        Task { await model.moveTab(session.id, relativeTo: above, after: false) }
                     }
                 }
-                if index < tabOrder.count - 1 {
+                if let below = neighbours.below {
                     Button("Move Tab Down") {
-                        Task { await model.moveTab(session.id, relativeTo: tabOrder[index + 1].id, after: true) }
+                        Task { await model.moveTab(session.id, relativeTo: below, after: true) }
                     }
                 }
             }
@@ -807,6 +782,52 @@ struct CantripDuoSidebarBackground: Equatable {
     init(_ summary: CantripBackgroundJobsSummary) {
         self.init(text: summary.status, isActive: summary.isActive, details: summary.details,
                   accessibilityValue: summary.accessibilityValue)
+    }
+}
+
+/// What a tab's row shows in the sidebar. Equatable on exactly that, so a poll that changes none
+/// of it doesn't redraw the row.
+private struct CantripDuoSidebarTabLabel: View, Equatable {
+    let content: CantripTabRowContent
+    let selected: Bool
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.content == rhs.content && lhs.selected == rhs.selected
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            CantripTabStatusIndicator(kind: content.indicator, isSelected: selected)
+                .frame(width: 16)
+            HStack(spacing: 4) {
+                if content.isChildTab {
+                    CantripChildTabGlyph()
+                }
+                if content.isLocalPrivate {
+                    Image(systemName: "lock.shield.fill")
+                        .font(.caption2)
+                        .foregroundStyle(CantripHomeTheme.connectedGreen)
+                }
+                Text(content.title)
+                    .font(.system(size: 13.5, weight: content.isStreaming ? .medium : .regular))
+                    .foregroundStyle(content.isStreaming ? Color.white : Color.primary.opacity(0.86))
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
+                    .truncationMode(.tail)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            CantripTabBackgroundNote(count: content.backgroundTaskCount, compact: true)
+            if content.isStreaming {
+                Text("now")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(CantripHomeTheme.workingAmber)
+                    .fixedSize()
+            } else {
+                CantripTabAgeText(date: content.lastActivityDate)
+            }
+        }
+        .sidebarRow(selected: selected)
+        .cantripChildTabIndent(isChild: content.isChildTab, by: 16)
     }
 }
 

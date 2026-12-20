@@ -293,6 +293,7 @@ struct MacHomeSidebar: View {
     private func tabRows(_ sessions: [CantripRemoteSession]) -> some View {
         ForEach(sessions) { session in
             MacHomeTabRow(session: session, isSelected: session.id == selectedTabID)
+                .equatable()
                 .tag(MacHomeDestination.tab(session.id))
                 .contextMenu {
                     CantripTabActions(
@@ -586,47 +587,52 @@ struct MacHomeSidebar: View {
 
 /// One project tab: spinner or dot, name, and how long ago it last ran.
 /// Hides repeated lock icons by default (keeping Private Local's shield and lock metadata in tooltip/VoiceOver).
-struct MacHomeTabRow: View {
-    let session: CantripRemoteSession
+struct MacHomeTabRow: View, Equatable {
+    /// Only what the row shows and says, so a poll that changes none of it leaves the row alone.
+    let content: CantripTabRowContent
     var isSelected = false
+
+    init(session: CantripRemoteSession, isSelected: Bool = false, now: Date = Date()) {
+        content = CantripTabRowContent(session, now: now)
+        self.isSelected = isSelected
+    }
 
     var body: some View {
         HStack(spacing: 8) {
-            CantripTabStatusIndicator(session: session, isSelected: isSelected)
+            CantripTabStatusIndicator(kind: content.indicator, isSelected: isSelected)
                 .frame(width: 14)
             HStack(spacing: 4) {
-                if session.isChildTab {
+                if content.isChildTab {
                     CantripChildTabGlyph()
                 }
-                if session.isLocalPrivate == true {
+                if content.isLocalPrivate {
                     Image(systemName: "lock.shield.fill")
                         .font(.caption2)
                         .foregroundStyle(CantripHomeTheme.connectedGreen)
                 }
-                Text(session.title)
-                    .font(.system(size: 12.8, weight: session.isStreaming ? .medium : .regular))
-                    .foregroundStyle(session.isStreaming ? Color.white : Color.primary.opacity(0.84))
+                Text(content.title)
+                    .font(.system(size: 12.8, weight: content.isStreaming ? .medium : .regular))
+                    .foregroundStyle(content.isStreaming ? Color.white : Color.primary.opacity(0.84))
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            CantripTabBackgroundNote(count: session.backgroundTaskCount ?? 0, compact: true)
-            if session.isStreaming {
+            CantripTabBackgroundNote(count: content.backgroundTaskCount, compact: true)
+            if content.isStreaming {
                 Text("now")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(CantripHomeTheme.workingAmber)
                     .fixedSize()
             } else {
-                CantripTabAgeText(date: session.lastActivityDate)
+                CantripTabAgeText(date: content.lastActivityDate)
             }
         }
-        .cantripChildTabIndent(session, by: 14)
-        .help(session.child.map { "Child tab of \($0.parentTitle) · \($0.statusLine)" }
-              ?? CantripTabRowText.detail(for: session)?.text ?? session.title)
+        .cantripChildTabIndent(isChild: content.isChildTab, by: 14)
+        .help(content.help)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(CantripSessionPicker.accessibilityTitle(for: session))
-        .accessibilityValue(session.tabRowAccessibilityValue)
-        .accessibilityIdentifier("sidebar.tab.\(session.id)")
+        .accessibilityLabel(content.accessibilityLabel)
+        .accessibilityValue(content.accessibilityValue)
+        .accessibilityIdentifier("sidebar.tab.\(content.id)")
     }
 }
 

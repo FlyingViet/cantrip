@@ -303,6 +303,29 @@ CONTRACTS = [
          "@State var backTransition = CantripTabBackTransition()",
          "@StateObject var backTransition = CantripTabBackTransition()"),
     ),
+    Contract(
+        "contract-sidebar-rows-cheap-per-pass",
+        "tab lists reuse their date formatters, work out the shown order once per pass and redraw a row only "
+        "when what it shows changes",
+        [("Clients/CantripIOS/Sources/Remote/CantripRemoteModels.swift",
+          ["static func formatWaitDeadline(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {",
+           "CantripSharedFormatters.shared.waitDeadline("]),
+         ("Clients/CantripIOS/Sources/CantripHomeDrawer.swift",
+          ["return CantripSharedFormatters.shared.spokenRelative(date, to: now)"]),
+         ("Clients/CantripIOS/Sources/CantripDuoSidebar.swift",
+          ["let moves = CantripTabMoveTargets(tabOrder)",
+           "CantripDuoSidebarTabLabel(content: content, selected: selected) .equatable()",
+           "if canMove(session), let neighbours = moves[session.id] {"]),
+         ("Clients/CantripIOS/Sources/CantripTabDrawer.swift",
+          ["let moves = onMove == nil ? CantripTabMoveTargets.none : CantripTabMoveTargets(displayOrder)",
+           "if canMove(session), let neighbours = moves[session.id] {"]),
+         ("Clients/CantripGatewayMac/Sources/Home/MacHomeSidebar.swift",
+          ["MacHomeTabRow(session: session, isSelected: session.id == selectedTabID) .equatable()",
+           "struct MacHomeTabRow: View, Equatable {", "let content: CantripTabRowContent"])],
+        ("Clients/CantripGatewayMac/Sources/Home/MacHomeSidebar.swift",
+         "isSelected: session.id == selectedTabID)\n                .equatable()",
+         "isSelected: session.id == selectedTabID)"),
+    ),
 ]
 
 

@@ -1164,15 +1164,9 @@ struct CantripRemoteSession: Decodable, Equatable, Identifiable {
 
     /// Formats a wait deadline ("10:30 PM" today, "Dec 13, 10:30 PM" on another day).
     static func formatWaitDeadline(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
-        let formatter = DateFormatter()
-        formatter.calendar = calendar
-        if calendar.isDate(date, inSameDayAs: now) {
-            formatter.dateStyle = .none
-            formatter.timeStyle = .short
-        } else {
-            formatter.setLocalizedDateFormatFromTemplate("MMMd jm")
-        }
-        return formatter.string(from: date)
+        CantripSharedFormatters.shared.waitDeadline(
+            date, sameDay: calendar.isDate(date, inSameDayAs: now), calendar: calendar
+        )
     }
 
     /// Concise summary of active registered wait(s), including deadline when exposed by the host.
