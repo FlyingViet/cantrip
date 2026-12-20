@@ -45,7 +45,7 @@ SoftOrHardBlocked(h) == h \in {"predicted_limited", "refused_limited", "outage"}
 
 MinInSet(S) == CHOOSE x \in S : \A y \in S : x <= y
 
-\* Two-pass chain selection over remaining candidates:
+\* Two-pass chain selection after a failure (`BackendFallback.next(lastResort: true)`):
 \* Pass 1 picks the first healthy candidate (skipping predicted_limited).
 \* Pass 2 (last resort) allows predicted_limited so a usage reading never blocks
 \* the last usable backend before an actual refusal proves it limited.
@@ -91,25 +91,27 @@ ExpireCooldown(b) ==
     /\ backendHealth' = [backendHealth EXCEPT ![b] = "healthy"]
     /\ UNCHANGED <<turnState, activeBackend, hasOutput, attempted, lastFailure, fallbackCount>>
 
+\* Pre-send routing (`ChatSession.preSendSkip` + `BackendFallback.next` without
+\* `lastResort`): a run starts on the primary unless the primary is blocked AND a
+\* usable backup exists. With nothing usable it still starts on the primary, and
+\* the failure path (`FailOverOrExhaust`, which does apply the last-resort rule)
+\* decides what happens next. Recorded implementation traces showed the earlier
+\* form of this action (exhaust before sending) was not what the code does.
+StartPick(health) ==
+    IF ~SoftOrHardBlocked(health[1]) THEN 1
+    ELSE LET usable == {b \in Backends : b /= 1 /\ ~SoftOrHardBlocked(health[b])}
+         IN IF usable /= {} THEN MinInSet(usable) ELSE 1
+
 StartTurn ==
     /\ turnState = "idle"
-    /\ LET pick == SelectCandidate(backendHealth, {})
-       IN IF pick = 0 THEN
-              /\ turnState' = "exhausted"
-              /\ activeBackend' = 0
-              /\ hasOutput' = FALSE
-              /\ attempted' = {}
-              /\ lastFailure' = "usage_limit"
-              /\ fallbackCount' = 0
-              /\ UNCHANGED <<backendHealth>>
-          ELSE
-              /\ turnState' = "running"
-              /\ activeBackend' = pick
-              /\ hasOutput' = FALSE
-              /\ attempted' = {pick}
-              /\ lastFailure' = "none"
-              /\ fallbackCount' = IF pick > 1 THEN 1 ELSE 0
-              /\ UNCHANGED <<backendHealth>>
+    /\ LET pick == StartPick(backendHealth)
+       IN /\ turnState' = "running"
+          /\ activeBackend' = pick
+          /\ hasOutput' = FALSE
+          /\ attempted' = {pick}
+          /\ lastFailure' = "none"
+          /\ fallbackCount' = IF pick > 1 THEN 1 ELSE 0
+          /\ UNCHANGED <<backendHealth>>
 
 EmitOutput ==
     /\ turnState = "running"
@@ -164,7 +166,10 @@ BackendErrors(err) ==
            /\ lastFailure' = err
            /\ UNCHANGED <<hasOutput, backendHealth, attempted, fallbackCount>>
        ELSE IF err \in {"usage_limit", "individual_quota"} THEN
-           LET nextHealth == [backendHealth EXCEPT ![activeBackend] = "refused_limited"]
+           \* `BackendLimitTracker` can hold a limit and an outage for one backend at
+           \* once; this single health value reports the outage while both are active.
+           LET nextHealth == [backendHealth EXCEPT ![activeBackend] =
+                                  IF @ = "outage" THEN "outage" ELSE "refused_limited"]
            IN FailOverOrExhaust(nextHealth, err)
        ELSE
            LET nextHealth == [backendHealth EXCEPT ![activeBackend] = "outage"]

@@ -1,5 +1,5 @@
 %% Cantrip Backend Failover, Limit Classification & Empty-Turn Guard (TLC-Verified)
-%% TLC verified: 1367 distinct states, 4211 states generated, depth 13, 0 invariant violations
+%% TLC verified: 1435 distinct states, 4477 states generated, depth 13, 0 invariant violations
 %% Projected onto (turnState, hasOutput, lastFailure)
 stateDiagram-v2
     [*] --> idle_FALSE_none
@@ -40,7 +40,6 @@ stateDiagram-v2
     exhausted_TRUE_usage_limit --> idle_FALSE_none: ResetToIdle
     failed_non_failover_FALSE_explicit_non_failover --> idle_FALSE_none: ResetToIdle
     failed_non_failover_TRUE_explicit_non_failover --> idle_FALSE_none: ResetToIdle
-    idle_FALSE_none --> exhausted_FALSE_usage_limit: StartTurn
     idle_FALSE_none --> running_FALSE_none: StartTurn
     running_FALSE_individual_quota --> exhausted_FALSE_individual_quota: BackendErrors
     running_FALSE_individual_quota --> exhausted_FALSE_outage: BackendErrors

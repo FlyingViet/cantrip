@@ -17,8 +17,25 @@ Every newly added protocol specification also pairs with a deliberately broken n
 | [`BackendFailoverLifecycle.tla`](BackendFailoverLifecycle.tla) | [`BackendFailoverLifecycleBroken.tla`](broken/BackendFailoverLifecycleBroken.tla) | Primary + fallback backend chain, usage-limit / `"Individual quota reached"` / fail-closed classification, `predicted_limited` last-resort routing, and 0-token `emptyTurnFailure` | `NoSilentEmptySuccess`, `ExplicitNonFailoverStaysPut`, `FailClosedNeverHaltsWithUsableBackup`, `PredictedLimitNeverBlocksLastResort`, `BoundedAttemptsNoLoops` |
 | [`SSEResyncReplay.tla`](SSEResyncReplay.tla) | [`SSEResyncReplayBroken.tla`](broken/SSEResyncReplayBroken.tla) | `RemoteSSEBroker.catchUpLocked` ring vs durable SQLite replay vs batched `resync`, live delta buffering during pending snapshot, and client offset-deduplicated merge | `CursorNeverExceedsPublished`, `NoGappedReplay`, `NoLostOrDuplicatedEvents`, `LiveClientMatchesHostTranscript` |
 | [`InputPromptDelivery.tla`](InputPromptDelivery.tla) | [`InputPromptDeliveryBroken.tla`](broken/InputPromptDeliveryBroken.tla) | `ChatSession.receiveInput` open-ended vs timed lifetimes, `sessionsStatus` `pendingInputCount` broadcasts, and `CantripRemoteModel.reconcileOpenTabInputs` / post-reconnect refresh | `HostCountConsistent`, `OpenEndedPromptNeverAutoDismisses`, `PendingPromptVisibleOrRefreshArmed`, `SettledOpenTabAlwaysShowsPendingPrompt` |
-| [`MCPRelayIdentity.tla`](MCPRelayIdentity.tla) | [`MCPRelayIdentityBroken.tla`](broken/MCPRelayIdentityBroken.tla) | `MCPRelay.authenticatePeer` kernel peer PID tab verification, outermost `CANTRIP_BACKEND` process-tree stamp, and `WorkspaceSandboxRuntimeRegistry` host-launched backend tracking across failover | `EveryLegitimateSpawnAccepted`, `UnlaunchedBackendAlwaysRejected`, `StampedCallerCannotImpersonateSibling`, `UnauthorizedCallersAlwaysRejected` |
+| [`MCPRelayIdentity.tla`](MCPRelayIdentity.tla) | [`MCPRelayIdentityBroken.tla`](broken/MCPRelayIdentityBroken.tla) | `MCPRelay.authenticatePeer` kernel peer PID tab verification, outermost `CANTRIP_BACKEND` process-tree stamp, and `WorkspaceSandboxRuntimeRegistry` host-launched backend tracking across failover | `EveryLegitimateSpawnAccepted`, `AcceptedBackendIsAuthorizedOrStamped`, `StampedCallerCannotImpersonateSibling`, `UnauthorizedCallersAlwaysRejected` |
+
+## Checked against the code
+
+The four protocol specs with a negative control are not only model-checked. `Scripts/verify-gate`
+([`Verification/README.md`](../../Verification/README.md)) records seeded runs of the real Swift
+code and replays them through an executable form of each spec (`Verification/specs/`), which must
+reach exactly the state count TLC reports. Doing that changed two specs to say what the code does:
+
+- `BackendFailoverLifecycle`: a turn with nothing usable still starts on the primary (it is never
+  "exhausted" before sending), and a usage-limit error on a backend already in an outage leaves it
+  in the outage state.
+- `MCPRelayIdentity`: a host stamp is the caller's backend identity and is not checked against the
+  backends recorded for the tab; an unrecognised stamp counts as none; an unstamped caller that
+  claims nothing is given a backend from the tab's authorized set. The first of these is stated as
+  an assumption in the spec and tracked as `relay-backend-without-registry-backing` under
+  `unresolved_failures` in `Verification/ledger.json`. `UnlaunchedBackendAlwaysRejected` became
+  `AcceptedBackendIsAuthorizedOrStamped` for that reason.
 
 ## Generated Artifacts
 
-Running `make check-formal` (or `Scripts/check-formal.sh`) runs TLC with `-dump dot,actionlabels` across all 6 specs, verifies counterexamples on all 4 broken negative-control models, and projects each verified reachable state graph into Mermaid `stateDiagram-v2` diagrams under [`charts/`](charts/) alongside [`charts/tlc-summary.json`](charts/tlc-summary.json).
+Running `make check-formal` (or `Scripts/check-formal.sh`) runs TLC across all 6 specs, verifies counterexamples on all 4 broken negative-control models, and projects each verified reachable state graph (`-dump dot,actionlabels`) into Mermaid `stateDiagram-v2` diagrams under [`charts/`](charts/) alongside [`charts/tlc-summary.json`](charts/tlc-summary.json). `MCPRelayIdentity` is checked without a dump or chart: its graph has about 60 million transitions, and dumping it takes TLC from under three minutes to over ten. `CANTRIP_FORMAL_OUT_DIR=<dir>` writes the charts and summary there instead of into the repository.

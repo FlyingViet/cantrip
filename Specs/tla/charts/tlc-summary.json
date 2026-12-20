@@ -15,6 +15,67 @@
       "searchDepth": 17,
       "invariantViolations": 0,
       "chart": "Specs/tla/charts/ChildTabMergeRollout.mmd"
+    },
+    {
+      "spec": "BackendFailoverLifecycle",
+      "statesGenerated": 4477,
+      "distinctStates": 1435,
+      "searchDepth": 13,
+      "invariantViolations": 0,
+      "chart": "Specs/tla/charts/BackendFailoverLifecycle.mmd"
+    },
+    {
+      "spec": "SSEResyncReplay",
+      "statesGenerated": 1117,
+      "distinctStates": 426,
+      "searchDepth": 13,
+      "invariantViolations": 0,
+      "chart": "Specs/tla/charts/SSEResyncReplay.mmd"
+    },
+    {
+      "spec": "InputPromptDelivery",
+      "statesGenerated": 3680,
+      "distinctStates": 861,
+      "searchDepth": 12,
+      "invariantViolations": 0,
+      "chart": "Specs/tla/charts/InputPromptDelivery.mmd"
+    },
+    {
+      "spec": "MCPRelayIdentity",
+      "statesGenerated": 60792049,
+      "distinctStates": 184896,
+      "searchDepth": 10,
+      "invariantViolations": 0
+    }
+  ],
+  "negativeControls": [
+    {
+      "spec": "BackendFailoverLifecycleBroken",
+      "expectedInvariant": "NoSilentEmptySuccess",
+      "violatedInvariant": "NoSilentEmptySuccess",
+      "counterexampleFound": true,
+      "counterexampleStates": 3
+    },
+    {
+      "spec": "SSEResyncReplayBroken",
+      "expectedInvariant": "NoLostOrDuplicatedEvents",
+      "violatedInvariant": "NoLostOrDuplicatedEvents",
+      "counterexampleFound": true,
+      "counterexampleStates": 6
+    },
+    {
+      "spec": "InputPromptDeliveryBroken",
+      "expectedInvariant": "PendingPromptVisibleOrRefreshArmed",
+      "violatedInvariant": "PendingPromptVisibleOrRefreshArmed",
+      "counterexampleFound": true,
+      "counterexampleStates": 3
+    },
+    {
+      "spec": "MCPRelayIdentityBroken",
+      "expectedInvariant": "EveryLegitimateSpawnAccepted",
+      "violatedInvariant": "EveryLegitimateSpawnAccepted",
+      "counterexampleFound": true,
+      "counterexampleStates": 3
     }
   ]
 }

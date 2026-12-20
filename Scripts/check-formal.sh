@@ -5,6 +5,8 @@ set -euo pipefail
 # in Specs/tla/broken/*Broken.tla using OpenJDK (/usr/bin/java), caches tla2tools.jar
 # outside git (~/.cache/Cantrip/tools/tla2tools.jar), and exports TLC-verified Mermaid
 # statecharts + counterexample verification metadata into Specs/tla/charts/.
+# CANTRIP_FORMAL_OUT_DIR=<dir> writes the charts and tlc-summary.json there instead, so a
+# caller that only needs the verdicts (Scripts/verify-gate) leaves the working tree untouched.
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 JAVA_BIN="${JAVA_BIN:-/usr/bin/java}"
@@ -13,7 +15,7 @@ TLA_JAR="${TLA2TOOLS_JAR:-$TOOLS_DIR/tla2tools.jar}"
 TLC_WORKERS="${TLC_WORKERS:-4}"
 SPECS_DIR="$REPO_ROOT/Specs/tla"
 BROKEN_DIR="$SPECS_DIR/broken"
-CHARTS_DIR="$SPECS_DIR/charts"
+CHARTS_DIR="${CANTRIP_FORMAL_OUT_DIR:-$SPECS_DIR/charts}"
 
 if [ ! -x "$JAVA_BIN" ]; then
     JAVA_BIN="$(command -v java || true)"
@@ -42,6 +44,10 @@ SPECS=(
     "MCPRelayIdentity"
 )
 
+# Specs checked without a state-graph dump or chart: the relay identity model has ~185k states
+# and ~60M transitions, and dumping that graph takes TLC from under 3 minutes to over 10.
+NO_CHART_SPECS=" MCPRelayIdentity "
+
 # Negative-control broken specs: "<SpecName>:<ExpectedViolatedInvariant>"
 BROKEN_SPECS=(
     "BackendFailoverLifecycleBroken:NoSilentEmptySuccess"
@@ -62,10 +68,16 @@ for SPEC in "${SPECS[@]}"; do
     OUT_MMD="$CHARTS_DIR/$SPEC.mmd"
 
     echo "=== TLC checking $SPEC ==="
+    DUMP_ARGS=(-dump dot,actionlabels "$DOT_FILE")
+    CHART_REL="Specs/tla/charts/$SPEC.mmd"
+    if [[ "$NO_CHART_SPECS" == *" $SPEC "* ]]; then
+        DUMP_ARGS=()
+        CHART_REL=""
+    fi
     if ! "$JAVA_BIN" -XX:+UseParallelGC -Xmx1024m -cp "$TLA_JAR" tlc2.TLC \
         -workers "$TLC_WORKERS" -cleanup -metadir "$META_DIR" \
         -config "$CFG_FILE" \
-        -dump dot,actionlabels "$DOT_FILE" \
+        ${DUMP_ARGS[@]+"${DUMP_ARGS[@]}"} \
         "$TLA_FILE" > "$LOG_FILE" 2>&1; then
         cat "$LOG_FILE"
         echo "TLC FAILED for $SPEC" >&2
@@ -87,15 +99,17 @@ for SPEC in "${SPECS[@]}"; do
 
     echo "  PASS: $DISTINCT distinct states ($GENERATED generated, depth $DEPTH, 0 invariant violations)"
 
-    PYTHONDONTWRITEBYTECODE=1 python3 "$REPO_ROOT/Scripts/export_tla_statechart.py" \
-        --dot "$DOT_FILE" \
-        --spec "$SPEC" \
-        --out "$OUT_MMD" \
-        --distinct "$DISTINCT" \
-        --generated "$GENERATED" \
-        --depth "$DEPTH"
+    if [ -n "$CHART_REL" ]; then
+        PYTHONDONTWRITEBYTECODE=1 python3 "$REPO_ROOT/Scripts/export_tla_statechart.py" \
+            --dot "$DOT_FILE" \
+            --spec "$SPEC" \
+            --out "$OUT_MMD" \
+            --distinct "$DISTINCT" \
+            --generated "$GENERATED" \
+            --depth "$DEPTH"
+    fi
 
-    PYTHONDONTWRITEBYTECODE=1 python3 - "$TMP_DIR/summary.json" "$SPEC" "$GENERATED" "$DISTINCT" "$DEPTH" "Specs/tla/charts/$SPEC.mmd" <<'PY'
+    PYTHONDONTWRITEBYTECODE=1 python3 - "$TMP_DIR/summary.json" "$SPEC" "$GENERATED" "$DISTINCT" "$DEPTH" "$CHART_REL" <<'PY'
 import json, sys
 p, spec, gen, dist, depth, chart = sys.argv[1:7]
 data = json.load(open(p))
@@ -105,7 +119,7 @@ data["specs"].append({
     "distinctStates": int(dist),
     "searchDepth": int(depth),
     "invariantViolations": 0,
-    "chart": chart,
+    **({"chart": chart} if chart else {}),
 })
 json.dump(data, open(p, "w"), indent=2)
 PY

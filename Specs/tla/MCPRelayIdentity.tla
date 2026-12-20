@@ -126,7 +126,8 @@ IsLegitimateSpawn(cKind, vTab, stamp, cTab, cBack) ==
        \/ /\ stamp = "none"
           /\ cBack \in ({"none"} \cup Authorized(vTab))
 
-\* Exact decision logic of `MCPRelay.authenticatePeer`:
+\* Decision logic of `MCPRelay.authenticatePeer`, compared decision by decision with the
+\* real function by the gate's `diff-relay-decisions` obligation:
 AuthenticatePeer(cKind, vTab, stamp, cTab, cBack) ==
     /\ cKind \in CallerKinds
     /\ vTab \in (IF cKind = "tab" THEN Tabs ELSE {"none"})
@@ -156,16 +157,13 @@ AuthenticatePeer(cKind, vTab, stamp, cTab, cBack) ==
            /\ lastOutcome' = "reject"
            /\ acceptedTab' = "none"
            /\ acceptedBackend' = "none"
-       ELSE IF stamp = "InvalidStamp" THEN
-           /\ lastOutcome' = "reject"
-           /\ acceptedTab' = "none"
-           /\ acceptedBackend' = "none"
        ELSE IF stamp \in Backends THEN
-           IF stamp \notin Authorized(vTab) THEN
-               /\ lastOutcome' = "reject"
-               /\ acceptedTab' = "none"
-               /\ acceptedBackend' = "none"
-           ELSE IF cBack /= "none" /\ cBack /= stamp THEN
+           \* The host named this process tree's backend when it started it, so the
+           \* stamp is the identity: a claim may only repeat it. ASSUMPTION: only the
+           \* host can stamp the outermost process of a tree. The stamp is not checked
+           \* against launched[vTab] (Verification/ledger.json, unresolved
+           \* `relay-backend-without-registry-backing`).
+           IF cBack /= "none" /\ cBack /= stamp THEN
                /\ lastOutcome' = "reject"
                /\ acceptedTab' = "none"
                /\ acceptedBackend' = "none"
@@ -174,7 +172,9 @@ AuthenticatePeer(cKind, vTab, stamp, cTab, cBack) ==
                /\ acceptedTab' = vTab
                /\ acceptedBackend' = stamp
        ELSE
-           \* stamp = "none": must match Authorized(vTab)
+           \* No stamp (an unrecognised stamp names no backend either): a claim must
+           \* be one of Authorized(vTab); with no claim the relay reports the backend
+           \* running now, the configured one, or another authorized one.
            IF cBack /= "none" THEN
                IF cBack \in Authorized(vTab) THEN
                    /\ lastOutcome' = "accept"
@@ -187,7 +187,7 @@ AuthenticatePeer(cKind, vTab, stamp, cTab, cBack) ==
            ELSE
                /\ lastOutcome' = "accept"
                /\ acceptedTab' = vTab
-               /\ acceptedBackend' = configured[vTab]
+               /\ acceptedBackend' \in Authorized(vTab)
     /\ UNCHANGED <<configured, launched>>
 
 Next ==
@@ -212,12 +212,14 @@ Spec == Init /\ [][Next]_vars
 EveryLegitimateSpawnAccepted ==
     lastLegitimate => (lastOutcome = "accept" /\ acceptedTab = lastVerifiedTab)
 
-\* 2. Soundness (backend authorization): no external tab caller is ever accepted
-\*    with a backend that the host did not configure or launch for that exact tab.
-UnlaunchedBackendAlwaysRejected ==
+\* 2. Soundness (backend authorization): an external tab caller is only ever
+\*    accepted as a backend the host configured or launched for that exact tab, or
+\*    as the backend the host stamped its process tree with.
+AcceptedBackendIsAuthorizedOrStamped ==
     (lastOutcome = "accept" /\ lastCallerKind = "tab") =>
         /\ acceptedTab = lastVerifiedTab
-        /\ acceptedBackend \in Authorized(lastVerifiedTab)
+        /\ \/ acceptedBackend \in Authorized(lastVerifiedTab)
+           \/ (lastStamp \in Backends /\ acceptedBackend = lastStamp)
 
 \* 3. Stamp non-impersonation: a process tree stamped `b` can never authenticate
 \*    as a different backend `b2 /= b`, even if `b2` also ran in the same tab.
