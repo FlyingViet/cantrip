@@ -12,6 +12,7 @@ extension SessionTabTests {
         try testProvedLaterStoredFormatsStayCompatible()
         try testProvedLaterInTheHandoffReport()
         try testHandoffStatsCountWaitingApart()
+        try testHandoffNotesAreInTheJSON()
         print("Cantrip Home provedLater passed")
     }
 
@@ -437,6 +438,36 @@ extension SessionTabTests {
         precondition(line == "Done-When handoffs: 3 met · 2 failed · 4 waiting (install 1, schedule 1, user 1, time 1) · 1 unchecked"
                      + " · 1 recorded before the split · 1st-pass 5/8 graded", line)
         print("  cantrip telemetry (sample): \(line)")
+    }
+
+    /// (4) `cantrip handoffs --json` carries the checker's notes unless `--no-notes`; the text list
+    /// takes them with `--notes`.
+    @MainActor
+    static func testHandoffNotesAreInTheJSON() throws {
+        try laterExpect(try CantripCLI.parseHandoffs(["--json"]).notes && !CantripCLI.parseHandoffs(["--json", "--no-notes"]).notes
+                     && !CantripCLI.parseHandoffs([]).notes && CantripCLI.parseHandoffs(["--notes"]).notes
+                     && CantripCLI.parseHandoffs(["--no-notes", "--json", "--days", "2"]).days == 2)
+        precondition(DuplexVoiceToolPolicy.isAllowedVoiceShellCommand("cantrip handoffs --json --no-notes --days 2")
+                     && !DuplexVoiceToolPolicy.isAllowedVoiceShellCommand("cantrip handoffs fork --no-notes"),
+                     "voice may read the report without notes, and still can't fork")
+        let fixture = try LaterReportFixture()
+        defer { fixture.close() }
+        // What `--json` prints (notes on), and what `--json --no-notes` prints.
+        let json = fixture.report(notes: try CantripCLI.parseHandoffs(["--json"]).notes)
+        let bare = fixture.report(notes: try CantripCLI.parseHandoffs(["--json", "--no-notes"]).notes)
+        precondition(fixture.entry(json, "Missed")["doneWhenNote"] as? String == "Missing evidence: the tests never ran."
+                     && fixture.entry(bare, "Missed")["doneWhenNote"] is NSNull)
+        let failed = (fixture.entry(json, "Later proof failed")["provedLater"] as? [[String: Any]])?.first
+        precondition(failed?["note"] as? String == "Failed check: the nightly run exited 1.", "\(String(describing: failed))")
+        // The same report through the JSON the CLI receives, as text.
+        let text = HandoffReport.text(try fixture.wire(json))
+        let bareText = HandoffReport.text(try fixture.wire(bare))
+        precondition(text.contains("    note: Missing evidence: the tests never ran.")
+                     && text.contains("    later: Proof that waits on a scheduled run. (schedule, failed, ")
+                     && text.contains("Failed check: the nightly run exited 1.")
+                     && !bareText.contains("    note: "), text)
+        print("  cantrip handoffs --notes (sample):")
+        for line in text.split(separator: "\n") where line.contains("Done") || line.hasPrefix("    ") { print("    \(line)") }
     }
 
     /// Eleven finished handoffs, one of each kind the report tells apart.

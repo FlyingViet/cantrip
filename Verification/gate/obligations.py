@@ -641,5 +641,5 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
               "a handoff's later proofs on the real delegations and Upcoming: done now met plus waiting (not notMet) "
               "with nothing sent back, one step per proof however often Home refreshes, a due step runs Cantrip's "
               "own check of that one proof once and delivers no message, stored items decode leniently; telemetry "
-              "counts waiting apart from failed"),
+              "counts waiting apart from failed; cantrip handoffs --json has the notes unless --no-notes"),
     ]

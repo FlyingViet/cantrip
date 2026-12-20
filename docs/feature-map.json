@@ -1600,7 +1600,8 @@
           "The delegate block's optional `provedLater` list reaches the tab ahead of 'Done when:', and the check at the end of its turn grades only Done when: later proofs are never missing, never sent back",
           "Each later proof gets exactly one Upcoming step whose run is Cantrip's own check of that one proof, with no message to any tab; an unproven proof keeps waiting, and only an observed failure marks it failed",
           "Handoff logs, Home chat cards and Upcoming records written with later proofs still decode on the previous build's types, and older records decode unchanged",
-          "Handoff and telemetry stats count met, failed, waiting and unchecked separately, with first try over graded handoffs only"
+          "Handoff and telemetry stats count met, failed, waiting and unchecked separately, with first try over graded handoffs only",
+          "`cantrip handoffs --json` includes Done when notes (`--no-notes` leaves them out; `--notes` adds them to the text list)"
         ]
       }
     },

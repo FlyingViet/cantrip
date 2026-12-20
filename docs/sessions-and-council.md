@@ -542,9 +542,12 @@ asks.
 
 ### See where handoffs went
 
-`cantrip handoffs [--days N] [--json] [--notes]` lists where work handed off from
-Cantrip Home went over the last 7 days (up to 30), newest first, for dashboards
-such as Opsboard. It's read-only and answers in a few milliseconds.
+`cantrip handoffs [--days N] [--json] [--notes | --no-notes]` lists where work
+handed off from Cantrip Home went over the last 7 days (up to 30), newest
+first, for dashboards such as Opsboard. It's read-only and answers in a few
+milliseconds. `--json` includes each Done when note (`doneWhenNote`, each
+check's `note`, and each later proof's text and note); `--no-notes` leaves that
+tab-derived text out, and `--notes` adds the same lines to the text list.
 
 - **Handoffs:** from Home's chat, a Home background run or an incident, with
   the tab it was handed to, the child tab its request moved into (if any), the

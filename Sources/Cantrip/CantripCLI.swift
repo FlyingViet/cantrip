@@ -218,13 +218,14 @@ enum CantripCLI {
           --wait SECONDS          How long to wait for the reply (default 900; 0 returns at once)
       cantrip tab reply ASK_ID [--wait SECONDS]
                                   The reply to an earlier question
-      cantrip handoffs [--days N] [--json] [--notes]
+      cantrip handoffs [--days N] [--json] [--notes | --no-notes]
                                   Where handed-off work went (default: 7 days, up to 30): Home chat, background-run
                                   and incident handoffs with the tab, child tab and status of each, open tabs, and
                                   recent child tabs, then how the Done when checks stand: met, failed, waiting
                                   (install, schedule, user or time) and unchecked. Read-only; titles and states
-                                  only (no prompts or replies), and private tabs are never shown. --notes adds
-                                  the Done when checker's notes
+                                  only (no prompts or replies), and private tabs are never shown. --json has the
+                                  Done when checker's notes (--no-notes leaves them out); --notes adds them to
+                                  the list
       cantrip handoffs fork HANDOFF_ID [--wait SECONDS] [--json]
                                   Start a queued handoff in a new child tab of its busy tab now, with the Run in
                                   Child Tab button's checks (child tab limits, private tabs, the tab's queue); one
@@ -712,15 +713,19 @@ enum CantripCLI {
         return 0
     }
 
-    /// `cantrip handoffs [--days N] [--json] [--notes]`: options in any order.
+    /// `cantrip handoffs [--days N] [--json] [--notes | --no-notes]`: options in any order. `--json`
+    /// has every field, the checker's notes too, unless `--no-notes`; the text list adds them with `--notes`.
     static func parseHandoffs(_ arguments: [String]) throws -> (days: Int, json: Bool, notes: Bool) {
-        let usage = Failure(message: "Usage: cantrip handoffs [--days N] [--json] [--notes] (N from 1 to \(HandoffReport.maximumDays)).", code: 2)
-        var days = HandoffReport.defaultDays, json = false, notes = false
+        let usage = Failure(message: "Usage: cantrip handoffs [--days N] [--json] [--notes | --no-notes] (N from 1 to \(HandoffReport.maximumDays)).", code: 2)
+        var days = HandoffReport.defaultDays, json = false
+        var asked: Bool?
+        var notes: Bool { asked ?? json }
         var index = 0
         while index < arguments.count {
             switch arguments[index] {
             case "--json": json = true
-            case "--notes": notes = true
+            case "--notes": asked = true
+            case "--no-notes": asked = false
             case "--days":
                 index += 1
                 guard index < arguments.count, let value = Int(arguments[index]),

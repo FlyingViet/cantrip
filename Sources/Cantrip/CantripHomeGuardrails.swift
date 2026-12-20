@@ -268,7 +268,7 @@ enum DuplexVoiceToolPolicy {
         case "handoffs":
             let sub = rest.first?.lowercased()
             if sub == "fork" { return false }
-            return rest.allSatisfy { $0 == "--json" || $0 == "--notes" || $0 == "--days" || Int($0) != nil }
+            return rest.allSatisfy { ["--json", "--notes", "--no-notes", "--days"].contains($0) || Int($0) != nil }
         case "schedule":
             let action = rest.first?.lowercased() ?? "list"
             guard action == "list" else { return false }

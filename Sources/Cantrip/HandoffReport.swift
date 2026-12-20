@@ -186,11 +186,11 @@ final class HandoffLog {
     }
 }
 
-/// `cantrip handoffs [--days N] [--json] [--notes]`: where handed-off work went, for dashboards such
-/// as Opsboard. Read-only. Titles, Home's labels (a later proof's text is Home's own) and states only
-/// (with `--notes`, the Done when checker's notes too, for reviewing its verdicts): no prompts,
-/// replies, outcomes or questions, and private tabs (with any handoff or child tab naming one) are
-/// left out entirely.
+/// `cantrip handoffs [--days N] [--json] [--notes | --no-notes]`: where handed-off work went, for
+/// dashboards such as Opsboard. Read-only. Titles, Home's labels (a later proof's text is Home's
+/// own) and states, plus the Done when checker's notes (always in `--json` unless `--no-notes`; in
+/// the text list with `--notes`): no prompts, replies, outcomes or questions, and private tabs
+/// (with any handoff or child tab naming one) are left out entirely.
 /// Docs: sessions-and-council.md#see-where-handoffs-went.
 @MainActor
 enum HandoffReport {
@@ -415,7 +415,8 @@ enum HandoffReport {
                 line += " · ID \(handoff["id"] as? String ?? "")"
             }
             lines.append(line)
-            // Each later proof that isn't met yet.
+            // What the checker said (asked for with `--notes`), and each later proof that isn't met yet.
+            if let note = handoff["doneWhenNote"] as? String, !note.isEmpty { lines.append("    note: \(note)") }
             for item in handoff["provedLater"] as? [[String: Any]] ?? [] where item["state"] as? String != "met" {
                 let when = (item["checkedAt"] as? String).map { "checked \($0)" } ?? (item["checkAt"] as? String).map { "checks \($0)" }
                 let parts: [String?] = [item["kind"] as? String, item["state"] as? String, when, item["note"] as? String]

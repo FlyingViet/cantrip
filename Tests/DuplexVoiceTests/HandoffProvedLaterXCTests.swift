@@ -385,6 +385,56 @@ final class HandoffProvedLaterXCTests: XCTestCase {
                        + " · 1 recorded before the split · 1st-pass 4/7 graded")
     }
 
+    /// `cantrip handoffs --json` carries the Done when notes (it printed null for them unless
+    /// `--notes` was also given); `--no-notes` leaves them out, and the text list still asks.
+    func testHandoffsJSONHasTheNotesUnlessToldNot() throws {
+        XCTAssertTrue(try CantripCLI.parseHandoffs(["--json"]).notes)
+        XCTAssertTrue(try CantripCLI.parseHandoffs(["--days", "3", "--json"]).notes)
+        XCTAssertFalse(try CantripCLI.parseHandoffs(["--json", "--no-notes"]).notes)
+        XCTAssertFalse(try CantripCLI.parseHandoffs(["--no-notes", "--json"]).notes)
+        XCTAssertFalse(try CantripCLI.parseHandoffs([]).notes)
+        XCTAssertTrue(try CantripCLI.parseHandoffs(["--notes"]).notes)
+        XCTAssertTrue(DuplexVoiceToolPolicy.isAllowedVoiceShellCommand("cantrip handoffs --json --no-notes"))
+
+        let manager = SessionManager()
+        let tab = ChatSession(copilotBackend: TabBackend())
+        try tab.updateTab(name: "Cantrip")
+        manager.sessions = [tab]
+        defer { tab.cancel() }
+        let now = Date()
+        var handoff = CantripHomeDelegation(tabID: tab.id, tabTitle: "Cantrip", summary: "Missed", prompt: "Goal: Missed",
+                                            createdAt: now.addingTimeInterval(-3_600))
+        handoff.status = .completed
+        handoff.finishedAt = now.addingTimeInterval(-1_800)
+        handoff.doneWhenState = .notMet
+        handoff.doneWhenNote = "Missing evidence: the tests never ran."
+        handoff.doneWhenHistory = [.init(at: now, state: "missingEvidence", note: "Missing evidence: the tests never ran.", recheck: false)]
+        var item = Later.Item(text: "The nightly run passes.", kind: .schedule, state: .failed)
+        item.note = "Failed check: the nightly run exited 1."
+        handoff.provedLater = [item]
+        var reply = ChatMessage(role: .assistant, text: "Handing this off.")
+        reply.delegations = [handoff]
+        manager.homeSession.messages = [ChatMessage(role: .user, text: "do this"), reply]
+        func entry(_ arguments: [String]) throws -> [String: Any] {
+            let report = HandoffReport.snapshot(
+                manager: manager, now: now, runs: [], childStore: ChildTabStore(url: directory.appendingPathComponent("child-tabs.json")),
+                log: HandoffLog(url: directory.appendingPathComponent("handoff-log-\(UUID().uuidString).json")),
+                notes: try CantripCLI.parseHandoffs(arguments).notes)
+            // As the CLI prints it.
+            let wire = try JSONSerialization.jsonObject(with: JSONSerialization.data(withJSONObject: report)) as? [String: Any]
+            return try XCTUnwrap((wire?["handoffs"] as? [[String: Any]])?.first { $0["id"] as? String == handoff.id.uuidString })
+        }
+        let json = try entry(["--json"])
+        XCTAssertEqual(json["doneWhenNote"] as? String, "Missing evidence: the tests never ran.")
+        XCTAssertEqual((json["doneWhenHistory"] as? [[String: Any]])?.first?["note"] as? String, "Missing evidence: the tests never ran.")
+        XCTAssertEqual((json["provedLater"] as? [[String: Any]])?.first?["note"] as? String, "Failed check: the nightly run exited 1.")
+        let bare = try entry(["--json", "--no-notes"])
+        XCTAssertTrue(bare["doneWhenNote"] is NSNull)
+        XCTAssertTrue((bare["doneWhenHistory"] as? [[String: Any]])?.first?["note"] is NSNull)
+        XCTAssertTrue((bare["provedLater"] as? [[String: Any]])?.first?["note"] is NSNull)
+        XCTAssertEqual(bare["doneWhen"] as? String, "notMet", "states stay")
+    }
+
     /// Items survive what a newer build may write, and an older build's handoff has none.
     func testStoredItemsDecodeLeniently() throws {
         let future = #"[{"id":"not-a-uuid","text":"A proof.","kind":"moonPhase","state":"deferred","checks":"two","extra":{"a":1}}]"#
