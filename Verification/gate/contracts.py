@@ -291,6 +291,18 @@ CONTRACTS = [
         ("Clients/CantripGatewayMac/Sources/Home/MacHomeChatView.swift",
          "{ transcript }\n                .equatable()", "{ transcript }"),
     ),
+    Contract(
+        "contract-back-swipe-held-not-observed",
+        "ChatView holds the back-swipe transition without observing it; the swipe modifier is the one observer",
+        [("Clients/CantripIOS/Sources/ChatView.swift",
+          ["@State var backTransition = CantripTabBackTransition()", ".cantripTabBackSwipe( backTransition,"]),
+         ("Clients/CantripIOS/Sources/CantripTabBackTransition.swift",
+          ["private struct CantripTabBackSwipe: ViewModifier {",
+           "@ObservedObject var transition: CantripTabBackTransition"])],
+        ("Clients/CantripIOS/Sources/ChatView.swift",
+         "@State var backTransition = CantripTabBackTransition()",
+         "@StateObject var backTransition = CantripTabBackTransition()"),
+    ),
 ]
 
 

@@ -115,7 +115,9 @@ struct ChatView: View {
     @State var duoSidebarOverlays = false
     @State var duoOverlaySidebarOpen = false
     @State var opensDrawerAfterReturningHome = false
-    @StateObject var backTransition = CantripTabBackTransition()
+    /// Held, not observed: the swipe publishes on every finger move, and only the
+    /// `cantripTabBackSwipe` modifier draws from it. This view uses it in actions alone.
+    @State var backTransition = CantripTabBackTransition()
     @State var homeSnapshotTask: Task<Void, Never>?
     /// The launch splash covers Home at first; no pictures until it has gone.
     @State var homeSnapshotsAllowedFrom = Date.distantFuture
