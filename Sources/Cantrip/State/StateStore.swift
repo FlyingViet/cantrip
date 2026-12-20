@@ -123,6 +123,15 @@ final class StateStore: @unchecked Sendable {
     /// Interval for coalescing streamed text deltas into one SQLite checkpoint (250–500 ms).
     var streamCoalesceInterval: TimeInterval
 
+    /// In-memory copy of `sessions.updated_at` for `cachedSessionUpdatedAt` (see
+    /// `StateStore+SessionActivity.swift`). An entry holding `nil` means "no row".
+    let activityLock = NSLock()
+    var activityCache: [UUID: Double?] = [:]
+    var activityRollbackGeneration: UInt64 = 0
+    /// Blob cleanup that retrieval hands to the background (`pruneBlobsInBackground`).
+    let maintenanceQueue = DispatchQueue(label: "cantrip.state.maintenance", qos: .utility)
+    var blobPruneQueued = false
+
     private let seqLock = NSLock()
     private var seqCounters: [UUID: UInt64] = [:]
     /// Ephemeral private sessions revoked from durable persistence so queued async writes can
@@ -268,7 +277,8 @@ final class StateStore: @unchecked Sendable {
     ) throws {
         guard !isWriteBlocked(id) else { return }
         let ts = now.timeIntervalSince1970
-        try database.run(
+        try database.locked {
+          try database.run(
             """
             INSERT INTO sessions(id, title, is_home_run, specialist_agent_id, last_seq, created_at, updated_at)
             VALUES (?, ?, ?, ?, 0, ?, ?)
@@ -284,7 +294,9 @@ final class StateStore: @unchecked Sendable {
                 .double(ts),
                 .double(ts),
             ]
-        )
+          )
+          noteSessionRowEnsured(id, at: ts)
+        }
     }
 
     func upsertSession(_ row: SessionRow) throws {
@@ -325,6 +337,7 @@ final class StateStore: @unchecked Sendable {
                     .double(row.updatedAt.timeIntervalSince1970),
                 ]
             )
+            noteSessionRowWritten(row.id, at: row.updatedAt.timeIntervalSince1970)
         }
         advanceSeqFloor(for: row.id, to: row.lastSeq)
     }
@@ -413,6 +426,7 @@ final class StateStore: @unchecked Sendable {
             try database.run("DELETE FROM session_events WHERE session_id = ?", [.text(sid)])
             try database.run("DELETE FROM messages WHERE session_id = ?", [.text(sid)])
             try database.run("DELETE FROM sessions WHERE id = ?", [.text(sid)])
+            noteSessionRowDeleted(sessionID)
         }
         // Scrub any >64 KB external blob files orphaned by deleting this private/revoked session.
         // Metadata stays intact for retry if an unlink fails.
@@ -511,6 +525,7 @@ final class StateStore: @unchecked Sendable {
                 """,
                 [.uint64(seq), .double(ts), .text(sid)]
             )
+            noteSessionUpdatedAtRaised(sessionID, to: ts)
         }
         return seq
     }
@@ -949,6 +964,7 @@ final class StateStore: @unchecked Sendable {
                         [.double(ts), .text(sid)]
                     )
                 }
+                noteSessionUpdatedAtRaised(sessionID, to: ts)
             }
         }
         return writtenCount

@@ -542,12 +542,26 @@ extension StateStore {
     /// Backfills `handoffs_fts` once after a schema v1 -> v2 upgrade through the filtered and
     /// secret-redacted application path (deferred until `SecretRedaction.isLoaded` so Keychain
     /// secret masking is active before indexing). Also prunes any orphaned Private Local blobs.
-    func syncHandoffsFTSIfNeeded(requireMaskingReady: Bool = true) throws {
+    /// When the orphaned-blob cleanup that accompanies a handoff index sync runs.
+    enum BlobPruneTiming {
+        /// Before the sync returns.
+        case inline
+        /// On the store's maintenance queue, after the caller has moved on (retrieval: the scan
+        /// reads every session event and a Home turn should not wait for it).
+        case inBackground
+    }
+
+    func syncHandoffsFTSIfNeeded(requireMaskingReady: Bool = true, pruneBlobs: BlobPruneTiming = .inline) throws {
         // Always attempt orphaned blob cleanup first even if masking is unavailable or backfill ran.
-        do {
-            _ = try database.pruneUnreferencedBlobs()
-        } catch {
-            Log.write("state-store: handoff blob prune deferred for retry: \(error.localizedDescription)")
+        switch pruneBlobs {
+        case .inline:
+            do {
+                _ = try database.pruneUnreferencedBlobs()
+            } catch {
+                Log.write("state-store: handoff blob prune deferred for retry: \(error.localizedDescription)")
+            }
+        case .inBackground:
+            pruneBlobsInBackground()
         }
         guard !requireMaskingReady || SecretRedaction.isLoaded else { return }
         guard (try? database.meta("handoffs_fts_v2_synced")) != "1" else { return }

@@ -11,7 +11,8 @@ extension ChatSession {
     var lastActivityDate: Date? {
         if isStreaming, let currentRunStartedAt { return currentRunStartedAt }
         if let finished = lastRunOutcome?.finishedAt { return finished }
-        if !isPrivate, !isLocalPrivate, let updated = StateStore.shared.sessionUpdatedAt(id) {
+        // The store's in-memory copy: tab lists ask on the main thread for every snapshot.
+        if !isPrivate, !isLocalPrivate, let updated = StateStore.shared.cachedSessionUpdatedAt(id) {
             return updated
         }
         return (try? transcriptURL.resourceValues(forKeys: [.contentModificationDateKey]))?
@@ -164,6 +165,9 @@ extension ChatSession {
             return
         }
         let totalInSQLite = StateStore.shared.countMessages(sessionID: id)
+        // Loading reads SQLite anyway: learn the row's updated time now, so `lastActivityDate`
+        // never has to ask from a snapshot.
+        _ = StateStore.shared.cachedSessionUpdatedAt(id)
         if totalInSQLite > 0, let restored = try? StateStore.shared.loadMessages(sessionID: id, limit: 30),
            !restored.isEmpty {
             hasOlderArchivedMessagesInSQLite = totalInSQLite > restored.count

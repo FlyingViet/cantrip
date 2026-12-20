@@ -28,6 +28,7 @@ extension StateStore {
                 """,
                 [.text(record.sessionID.uuidString), .double(now), .double(now)]
             )
+            forgetSessionUpdatedAt(record.sessionID)
             try database.run(
                 """
                 INSERT OR REPLACE INTO turn_checkpoints (

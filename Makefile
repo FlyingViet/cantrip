@@ -50,7 +50,7 @@ test: test-check test-verify test-verify-gate test-prune test-mcp-relay test-arc
 test-state-store:
 	@HOME_DIR="$$(mktemp -d)"; \
 	trap 'rm -rf "$$HOME_DIR"' EXIT; \
-	HOME="$$HOME_DIR" CFFIXED_USER_HOME="$$HOME_DIR" swift test -j 4 --filter 'StateStoreXCTests|Phase2StateAndServerXCTests|HomeFTS5RetrievalXCTests'
+	HOME="$$HOME_DIR" CFFIXED_USER_HOME="$$HOME_DIR" swift test -j 4 --filter 'StateStoreXCTests|Phase2StateAndServerXCTests|HomeFTS5RetrievalXCTests|StateReadConnectionXCTests'
 
 test-acp:
 	@HOME_DIR="$$(mktemp -d)"; \

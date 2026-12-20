@@ -59,6 +59,8 @@
   "contract-familiar-root-observers-off-body": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "FamiliarRootView.body keeps its change observers in FamiliarRootObservers, off the body's own arm64 frame"},
   "diff-familiar-roundup-decisions": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real HomeSuggestions push budget and FamiliarRoundUps, driven through three days of ticks and seeded notes from bots of each autonomy, decide as the reference does: 3 notifications a day, none 22-8, held notes in the 8 AM round-up"},
   "suite-familiar-roundups": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "FamiliarRoundUpXCTests: at most 3 notifications a day, none from 10 PM to 8 AM, held notes in the 8 AM round-up, per-bot autonomy persists across a reload"},
+  "suite-state-read-connection": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "StateReadConnectionXCTests: a long read on the read connection blocks neither sessionUpdatedAt nor a write, cached row counts and cached session times follow every write and rollback, retrieval returns before the blob cleanup"},
+  "contract-home-search-off-write-connection": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "HomeFTS5Retrieval reads through readQuery and cachedRowCount and defers the blob cleanup; lastActivityDate reads the cached session time"},
   "suite-log-write-failure": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "LogWriteFailureXCTests: appends to a closed descriptor, a read-only handle and a full disk image come back as errors"},
   "suite-verification-stamp": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "VerificationStampXCTests: the restart gate's embedded-stamp check and logged override"},
 
@@ -169,6 +171,14 @@
    "status": "unresolved",
    "install": {"host": "n/a", "clients": "pending install", "evidence": "2026-12-20: ios-release-launch-check.py --audit-archive on the 0dcdb32b archive failed: allocas=27 (max 24) in FamiliarRootView.body. The change observers moved into FamiliarRootObservers; the same audit on the rebuilt archive is the proof."},
    "obligations": ["contract-familiar-root-observers-off-body"]
+  },
+  {
+   "id": "home-search-stalls-main-thread",
+   "title": "Every Home send stalled the host's main thread for seconds: the search's blob cleanup scanned all session events under the one database lock, and each tab-list snapshot read SQLite behind it",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "fixed",
+   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-20, on a clone of a 1.3 GB state database: before, one search took 4045 ms (3743 ms of it the orphaned-blob scan inside a write transaction) and a concurrent sessionUpdatedAt waited 3726 ms; after, 467 ms and 17 ms, with the retrieved context byte-identical. Negative controls seen: with readQuery routed back to the write connection testLongReadOnReadConnectionDoesNotBlockSessionUpdatedAt fails; with the cleanup inline again testRetrievalLeavesBlobCleanupToTheBackground fails. Committed on a perf branch; in no installed build yet."},
+   "obligations": ["suite-state-read-connection", "contract-home-search-off-write-connection"]
   }
  ],
  "unresolved_failures": [

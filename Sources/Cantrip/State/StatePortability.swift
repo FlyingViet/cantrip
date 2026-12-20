@@ -255,6 +255,7 @@ enum StatePortability {
                 ] {
                     try store.database.execute("DELETE FROM \(table)")
                 }
+                store.forgetAllSessionUpdatedAt()
             }
 
             // Sessions, messages (with messages_fts), and session_events

@@ -10,8 +10,11 @@ import SQLite3
 ///   `foreign_keys=ON`, and a 5-second busy timeout for safe concurrent CLI + host access.
 /// - Schema upgrades are driven strictly by `PRAGMA user_version` inside `BEGIN IMMEDIATE`
 ///   transactions so upgrades are atomic and idempotent across restarts.
-/// - Serializes access to the shared connection handle via `NSRecursiveLock` so multi-statement
+/// - Serializes access to the write connection handle via `NSRecursiveLock` so multi-statement
 ///   transactions never interleave across threads.
+/// - Long, read-only work (Home's FTS5 retrieval, the orphaned-blob scan) goes through
+///   `readQuery`, a second read-only connection with its own lock: under WAL a reader never
+///   blocks the writer, so a slow search can't make a caller of the write connection wait.
 /// - Large binary/JSON payloads (> `blobInlineLimit`, 64 KB) are stored content-addressed on disk
 ///   under `blobsDirectory` with only metadata/path/SHA-256 hash kept in SQLite.
 final class StateDatabase: @unchecked Sendable {
@@ -336,6 +339,25 @@ final class StateDatabase: @unchecked Sendable {
     private let lock = NSRecursiveLock()
     private var transactionDepth = 0
 
+    /// Read-only connection for `readQuery`, opened on first use. Guarded by `readLock`.
+    private var readDB: OpaquePointer?
+    private let readLock = NSRecursiveLock()
+    private var readUnavailable = false
+    private var readersClosed = false
+
+    /// FTS tables whose `COUNT(*)` is cached by `cachedRowCount(of:)`.
+    static let countCachedTables: Set<String> = [
+        "memory_fts", "workspace_records_fts", "handoffs_fts", "messages_fts",
+    ]
+    /// Guards `countGenerations`, `cachedCounts` and `rollbacks`.
+    private let cacheLock = NSLock()
+    private var countGenerations: [String: UInt64] = [:]
+    private var cachedCounts: [String: (generation: UInt64, dataVersion: Int64, count: Int64)] = [:]
+    private var rollbacks: UInt64 = 0
+    private var countScans = 0
+    /// Count-cached tables written since the outermost transaction began. Guarded by `lock`.
+    private var tablesWrittenInTransaction: Set<String> = []
+
     init(
         url: URL = CantripPaths.stateDatabase,
         blobsDirectory: URL? = nil,
@@ -375,6 +397,13 @@ final class StateDatabase: @unchecked Sendable {
     }
 
     func close() {
+        // The reader goes first so the write connection is the last one out and can checkpoint.
+        readLock.lock()
+        if let readDB { sqlite3_close(readDB) }
+        readDB = nil
+        readUnavailable = true
+        readersClosed = true
+        readLock.unlock()
         lock.lock()
         defer { lock.unlock() }
         if let db {
@@ -656,6 +685,8 @@ final class StateDatabase: @unchecked Sendable {
             let result = try body()
             transactionDepth -= 1
             if isOuter {
+                // A count read between a write and its COMMIT saw the old rows: drop it again.
+                defer { invalidateCountsWrittenInTransaction() }
                 try execute("COMMIT")
             } else {
                 try execute("RELEASE SAVEPOINT \(savepoint)")
@@ -665,13 +696,28 @@ final class StateDatabase: @unchecked Sendable {
             transactionDepth -= 1
             if isOuter {
                 try? execute("ROLLBACK")
+                invalidateCountsWrittenInTransaction()
             } else {
                 try? execute("ROLLBACK TO SAVEPOINT \(savepoint)")
                 try? execute("RELEASE SAVEPOINT \(savepoint)")
             }
+            cacheLock.withLock { rollbacks &+= 1 }
             throw error
         }
     }
+
+    /// Holds the write connection's lock around `body` without opening a transaction, so a
+    /// statement and the in-memory bookkeeping that mirrors it can't interleave with another
+    /// thread's.
+    func locked<T>(_ body: () throws -> T) rethrows -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return try body()
+    }
+
+    /// How many transactions or savepoints have rolled back. In-memory mirrors of written rows
+    /// compare it to know when something they mirrored was undone.
+    var rollbackGeneration: UInt64 { cacheLock.withLock { rollbacks } }
 
     func execute(_ sql: String) throws {
         lock.lock()
@@ -679,6 +725,7 @@ final class StateDatabase: @unchecked Sendable {
         guard let db else { throw Failure.closed }
         var errMsg: UnsafeMutablePointer<CChar>?
         let rc = sqlite3_exec(db, sql, nil, nil, &errMsg)
+        noteWrite(sql)
         if rc != SQLITE_OK {
             let msg = errMsg.map { String(cString: $0) } ?? String(cString: sqlite3_errmsg(db))
             sqlite3_free(errMsg)
@@ -694,6 +741,7 @@ final class StateDatabase: @unchecked Sendable {
         defer { sqlite3_finalize(stmt) }
         try bind(bindings, to: stmt, on: db)
         let rc = sqlite3_step(stmt)
+        noteWrite(sql)
         guard rc == SQLITE_DONE || rc == SQLITE_ROW else {
             throw Failure.sqlite(code: rc, message: String(cString: sqlite3_errmsg(db)))
         }
@@ -716,6 +764,145 @@ final class StateDatabase: @unchecked Sendable {
                 throw Failure.sqlite(code: rc, message: String(cString: sqlite3_errmsg(db)))
             }
         }
+    }
+
+    // MARK: - Read Connection
+
+    /// Runs a read-only query on the second connection, under its own lock, so it neither waits
+    /// for nor holds up the write connection. It sees every transaction committed before it
+    /// starts (WAL snapshot), so a caller that writes and then reads still finds its rows.
+    ///
+    /// A thread inside its own open transaction stays on the write connection, where its
+    /// uncommitted rows are visible. So does everything when the reader can't be opened.
+    func readQuery(_ sql: String, _ bindings: [BindValue] = [], _ onRow: (OpaquePointer) throws -> Void) throws {
+        if ownsOpenTransaction() { return try query(sql, bindings, onRow) }
+        readLock.lock()
+        guard let handle = readHandleLocked() else {
+            readLock.unlock()
+            return try query(sql, bindings, onRow)
+        }
+        defer { readLock.unlock() }
+        let stmt = try prepare(sql, on: handle)
+        defer { sqlite3_finalize(stmt) }
+        try bind(bindings, to: stmt, on: handle)
+        while true {
+            let rc = sqlite3_step(stmt)
+            if rc == SQLITE_ROW {
+                try onRow(stmt)
+            } else if rc == SQLITE_DONE {
+                break
+            } else {
+                throw Failure.sqlite(code: rc, message: String(cString: sqlite3_errmsg(handle)))
+            }
+        }
+    }
+
+    /// Whether the calling thread is inside its own `inTransaction`. The lock is recursive, so
+    /// getting it while a transaction is open means the transaction is this thread's.
+    private func ownsOpenTransaction() -> Bool {
+        guard lock.try() else { return false }
+        defer { lock.unlock() }
+        return transactionDepth > 0
+    }
+
+    /// Call with `readLock` held.
+    private func readHandleLocked() -> OpaquePointer? {
+        if let readDB { return readDB }
+        guard !readUnavailable else { return nil }
+        guard let handle = openReader() else {
+            readUnavailable = true
+            return nil
+        }
+        readDB = handle
+        return handle
+    }
+
+    private func openReader() -> OpaquePointer? {
+        var handle: OpaquePointer?
+        let rc = sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nil)
+        guard rc == SQLITE_OK, let handle else {
+            sqlite3_close(handle)
+            return nil
+        }
+        sqlite3_busy_timeout(handle, 5_000)
+        return handle
+    }
+
+    /// Whether any blob row is unreferenced, asked on a connection opened just for this scan: it
+    /// reads every `session_events` row (seconds on a large, cold database) and must hold up
+    /// neither the write connection nor the reader that retrieval is using. `nil` when the scan
+    /// could not run.
+    private func hasUnreferencedBlobs() -> Bool? {
+        let closed: Bool = readLock.withLock { readersClosed }
+        guard !closed, let handle = openReader() else { return nil }
+        defer { sqlite3_close(handle) }
+        guard let stmt = try? prepare(Self.unreferencedBlobsSQL, on: handle) else { return nil }
+        defer { sqlite3_finalize(stmt) }
+        switch sqlite3_step(stmt) {
+        case SQLITE_ROW: return true
+        case SQLITE_DONE: return false
+        default: return nil
+        }
+    }
+
+    // MARK: - Cached Row Counts
+
+    /// `SELECT COUNT(*)` of one of `countCachedTables`, reused until that table is written.
+    /// Counting an FTS5 table walks all of it, and retrieval asks on every Home turn.
+    ///
+    /// A write through this connection drops the table's count (again at COMMIT, since a count
+    /// read mid-transaction saw the old rows). A commit by another process shows up as a new
+    /// `PRAGMA data_version` on the write connection, which drops every count.
+    func cachedRowCount(of table: String) -> Int64 {
+        guard Self.countCachedTables.contains(table) else {
+            var count: Int64 = 0
+            try? readQuery("SELECT COUNT(*) FROM \(table)") { count = Self.columnInt64($0, 0) }
+            return count
+        }
+        var version: Int64 = -1
+        try? query("PRAGMA data_version") { version = Self.columnInt64($0, 0) }
+        let generation: UInt64 = cacheLock.withLock { countGenerations[table, default: 0] }
+        if version >= 0, let hit = cacheLock.withLock({ cachedCounts[table] }),
+           hit.generation == generation, hit.dataVersion == version {
+            return hit.count
+        }
+        var count: Int64 = 0
+        cacheLock.withLock { countScans += 1 }
+        do {
+            try readQuery("SELECT COUNT(*) FROM \(table)") { count = Self.columnInt64($0, 0) }
+        } catch {
+            return 0
+        }
+        if version >= 0 {
+            cacheLock.withLock {
+                if countGenerations[table, default: 0] == generation {
+                    cachedCounts[table] = (generation, version, count)
+                }
+            }
+        }
+        return count
+    }
+
+    /// How many times `cachedRowCount(of:)` had to count a cached table (tests).
+    var rowCountScans: Int { cacheLock.withLock { countScans } }
+
+    /// Call with `lock` held, after the statement ran (so a count read before this bump can
+    /// never be stored as current).
+    private func noteWrite(_ sql: String) {
+        guard sql.contains("_fts") else { return }
+        for table in Self.countCachedTables where sql.contains(table) {
+            cacheLock.withLock { countGenerations[table, default: 0] &+= 1 }
+            if transactionDepth > 0 { tablesWrittenInTransaction.insert(table) }
+        }
+    }
+
+    /// Call with `lock` held, once the outermost transaction has committed or rolled back.
+    private func invalidateCountsWrittenInTransaction() {
+        guard !tablesWrittenInTransaction.isEmpty else { return }
+        cacheLock.withLock {
+            for table in tablesWrittenInTransaction { countGenerations[table, default: 0] &+= 1 }
+        }
+        tablesWrittenInTransaction.removeAll()
     }
 
     // MARK: - External Blob Offloading (> 64 KB)
@@ -784,24 +971,16 @@ final class StateDatabase: @unchecked Sendable {
     /// row for retry on a future prune and throws an error so callers never fail silently.
     @discardableResult
     func pruneUnreferencedBlobs() throws -> Int {
+        // Look first without the write lock (see `hasUnreferencedBlobs`). Only when that finds
+        // something, or can't tell, does the write transaction below repeat the scan and decide
+        // what to unlink. A caller inside its own transaction keeps the one locked scan, which
+        // sees its uncommitted rows.
+        if !ownsOpenTransaction(), hasUnreferencedBlobs() == false { return 0 }
         var orphans: [(hash: String, relativePath: String)] = []
         var removed = 0
         var firstFailure: (path: String, code: Int32)?
         try inTransaction {
-            try query(
-                """
-                SELECT hash, relative_path FROM blobs
-                WHERE hash NOT IN (
-                    SELECT payload_blob_hash FROM messages WHERE payload_blob_hash IS NOT NULL
-                    UNION SELECT payload_blob_hash FROM session_events WHERE payload_blob_hash IS NOT NULL
-                    UNION SELECT payload_blob_hash FROM tasks WHERE payload_blob_hash IS NOT NULL
-                    UNION SELECT values_blob_hash FROM workspace_records WHERE values_blob_hash IS NOT NULL
-                    UNION SELECT payload_blob_hash FROM handoffs WHERE payload_blob_hash IS NOT NULL
-                    UNION SELECT payload_blob_hash FROM background_runs WHERE payload_blob_hash IS NOT NULL
-                    UNION SELECT payload_blob_hash FROM background_jobs WHERE payload_blob_hash IS NOT NULL
-                )
-                """
-            ) { row in
+            try query(Self.unreferencedBlobsSQL) { row in
                 orphans.append((Self.columnText(row, 0), Self.columnText(row, 1)))
             }
             for item in orphans {
@@ -822,6 +1001,19 @@ final class StateDatabase: @unchecked Sendable {
         }
         return removed
     }
+
+    private static let unreferencedBlobsSQL = """
+        SELECT hash, relative_path FROM blobs
+        WHERE hash NOT IN (
+            SELECT payload_blob_hash FROM messages WHERE payload_blob_hash IS NOT NULL
+            UNION SELECT payload_blob_hash FROM session_events WHERE payload_blob_hash IS NOT NULL
+            UNION SELECT payload_blob_hash FROM tasks WHERE payload_blob_hash IS NOT NULL
+            UNION SELECT values_blob_hash FROM workspace_records WHERE values_blob_hash IS NOT NULL
+            UNION SELECT payload_blob_hash FROM handoffs WHERE payload_blob_hash IS NOT NULL
+            UNION SELECT payload_blob_hash FROM background_runs WHERE payload_blob_hash IS NOT NULL
+            UNION SELECT payload_blob_hash FROM background_jobs WHERE payload_blob_hash IS NOT NULL
+        )
+        """
 
     // MARK: - Column Helpers
 

@@ -221,6 +221,21 @@ CONTRACTS = [
         ("Sources/Cantrip/CrashRecovery.swift", "recoverHeadless(exited, marker.bundlePath)",
          'appendLog("recovery: headless host exited; its supervisor restarts it")'),
     ),
+    Contract(
+        "contract-home-search-off-write-connection",
+        "Home retrieval reads through the read connection, leaves blob cleanup to the background, and tab lists "
+        "read the cached activity time",
+        [("Sources/Cantrip/State/HomeFTS5Retrieval.swift",
+          ["store.syncHandoffsFTSIfNeeded(requireMaskingReady: true, pruneBlobs: .inBackground)",
+           "try? store.database.readQuery(", "FROM memory_fts",
+           "try? store.database.readQuery(", "FROM workspace_records_fts f",
+           "try? store.database.readQuery(", "FROM handoffs_fts",
+           "try? store.database.readQuery(", "FROM messages_fts m",
+           "store.database.cachedRowCount(of: table)"]),
+         ("Sources/Cantrip/Session/ChatSessionPersistence.swift",
+          ["var lastActivityDate: Date? {", "StateStore.shared.cachedSessionUpdatedAt(id)"])],
+        ("Sources/Cantrip/State/HomeFTS5Retrieval.swift", "pruneBlobs: .inBackground", "pruneBlobs: .inline"),
+    ),
 ]
 
 

@@ -251,7 +251,9 @@ enum HomeFTS5Retrieval {
             )
         }
         if scopes.contains(.handoffs), budget.handoffsLimit > 0, budget.maxHandoffsChars > 0 {
-            _ = try? store.syncHandoffsFTSIfNeeded(requireMaskingReady: true)
+            // The handoff index must be current before it is searched; the blob cleanup that
+            // rides along with it is housekeeping and runs behind this turn, not in front of it.
+            _ = try? store.syncHandoffsFTSIfNeeded(requireMaskingReady: true, pruneBlobs: .inBackground)
             handoffCandidates = queryHandoffsFTS(
                 store: store, matchExpr: matchExpr, terms: terms,
                 currentTermCount: currentTermCount,
@@ -383,7 +385,9 @@ enum HomeFTS5Retrieval {
         var bestByPath: [String: Snippet] = [:]
         let candidateLimit = max(limit * 6, 20)
 
-        try? store.database.query(
+        // Copy the rows out first; scoring and redaction run after the connection is released.
+        var rows: [(path: String, heading: String, body: String, stamp: Double, kindRaw: Int32, rank: Double)] = []
+        try? store.database.readQuery(
             """
             SELECT path, heading, body, stamp, kind,
                    bm25(memory_fts, 1.0, 0.8) AS rank
@@ -394,18 +398,20 @@ enum HomeFTS5Retrieval {
             """,
             [.text(matchExpr), .int(candidateLimit)]
         ) { row in
-            let path = StateDatabase.columnText(row, 0)
+            rows.append((
+                StateDatabase.columnText(row, 0), StateDatabase.columnText(row, 1),
+                StateDatabase.columnText(row, 2), sqlite3_column_double(row, 3),
+                Int32(StateDatabase.columnInt64(row, 4)), sqlite3_column_double(row, 5)
+            ))
+        }
+        for (path, heading, body, stamp, kindRaw, rank) in rows {
             // CORE files (`MEMORY.md`, `USER.md`) are already in the static prefix — never duplicate.
-            guard !coreMemoryFiles.contains(path) else { return }
-            let heading = StateDatabase.columnText(row, 1)
-            let body = StateDatabase.columnText(row, 2)
-            let stamp = sqlite3_column_double(row, 3)
-            let kindRaw = Int32(StateDatabase.columnInt64(row, 4))
-            let bm25Raw = max(0.0, -sqlite3_column_double(row, 5))
+            guard !coreMemoryFiles.contains(path) else { continue }
+            let bm25Raw = max(0.0, -rank)
 
             let combinedLower = (heading + "\n" + body).lowercased()
             let cov = termCoverage(in: combinedLower, terms: terms)
-            guard cov.distinct > 0 else { return }
+            guard cov.distinct > 0 else { continue }
 
             let kindWeight: Double
             switch MemorySearchIndex.Kind(rawValue: kindRaw) ?? .note {
@@ -423,11 +429,11 @@ enum HomeFTS5Retrieval {
                 currentTermCount: currentTermCount,
                 corpus: corpus,
                 budget: budget
-            ) else { return }
+            ) else { continue }
 
             let label = heading.isEmpty ? path : "\(path) · \(heading)"
             let cleanText = compactText(SecretRedaction.redact(body))
-            guard !cleanText.isEmpty else { return }
+            guard !cleanText.isEmpty else { continue }
             let candidate = Snippet(
                 scope: .memory,
                 sourceID: path,
@@ -436,7 +442,7 @@ enum HomeFTS5Retrieval {
                 score: score,
                 timestamp: stamp
             )
-            if let existing = bestByPath[path], existing.score >= candidate.score { return }
+            if let existing = bestByPath[path], existing.score >= candidate.score { continue }
             bestByPath[path] = candidate
         }
         return bestByPath.values.sorted {
@@ -461,7 +467,8 @@ enum HomeFTS5Retrieval {
         var seenRecordIDs = Set<String>()
         let candidateLimit = max(limit * 6, 20)
 
-        try? store.database.query(
+        var rows: [(taskID: String, recordID: String, taskTitle: String, title: String, body: String, updatedAt: Double, rank: Double)] = []
+        try? store.database.readQuery(
             """
             SELECT f.task_id, f.record_id, f.task_title, f.title, f.body, f.updated_at,
                    bm25(workspace_records_fts, 1.6, 1.0, 0.8) AS rank
@@ -473,19 +480,21 @@ enum HomeFTS5Retrieval {
             """,
             [.text(matchExpr), .int(candidateLimit)]
         ) { row in
-            let taskIDStr = StateDatabase.columnText(row, 0)
-            if let tid = UUID(uuidString: taskIDStr), excludedTaskIDs.contains(tid) { return }
-            let recordID = StateDatabase.columnText(row, 1)
-            guard seenRecordIDs.insert(recordID).inserted else { return }
-            let taskTitle = StateDatabase.columnText(row, 2)
-            let recTitle = StateDatabase.columnText(row, 3)
-            let body = StateDatabase.columnText(row, 4)
-            let updatedAt = sqlite3_column_double(row, 5)
-            let bm25Raw = max(0.0, -sqlite3_column_double(row, 6))
+            rows.append((
+                StateDatabase.columnText(row, 0), StateDatabase.columnText(row, 1),
+                StateDatabase.columnText(row, 2), StateDatabase.columnText(row, 3),
+                StateDatabase.columnText(row, 4), sqlite3_column_double(row, 5),
+                sqlite3_column_double(row, 6)
+            ))
+        }
+        for (taskIDStr, recordID, taskTitle, recTitle, body, updatedAt, rank) in rows {
+            if let tid = UUID(uuidString: taskIDStr), excludedTaskIDs.contains(tid) { continue }
+            guard seenRecordIDs.insert(recordID).inserted else { continue }
+            let bm25Raw = max(0.0, -rank)
 
             let combinedLower = (taskTitle + "\n" + recTitle + "\n" + body).lowercased()
             let cov = termCoverage(in: combinedLower, terms: terms)
-            guard cov.distinct > 0 else { return }
+            guard cov.distinct > 0 else { continue }
 
             let age = max(0, nowTs - updatedAt)
             let recency = 1.0 + 0.25 * exp(-age / recencyHalfLifeSeconds)
@@ -497,11 +506,11 @@ enum HomeFTS5Retrieval {
                 currentTermCount: currentTermCount,
                 corpus: corpus,
                 budget: budget
-            ) else { return }
+            ) else { continue }
 
             let label = recTitle.isEmpty ? taskTitle : "\(taskTitle) · \(recTitle)"
             let cleanText = compactText(SecretRedaction.redact(body))
-            guard !cleanText.isEmpty else { return }
+            guard !cleanText.isEmpty else { continue }
             hits.append(Snippet(
                 scope: .records,
                 sourceID: recordID,
@@ -533,7 +542,8 @@ enum HomeFTS5Retrieval {
         var seenIDs = Set<String>()
         let candidateLimit = max(limit * 6, 16)
 
-        try? store.database.query(
+        var rows: [(handoffID: String, targetID: String, childID: String, status: String, sourceKind: String, summary: String, createdAt: Double, rank: Double)] = []
+        try? store.database.readQuery(
             """
             SELECT handoff_id, target_id, child_id, status, source_kind, summary, created_at,
                    bm25(handoffs_fts, 1.4, 0.4, 0.3) AS rank
@@ -544,23 +554,24 @@ enum HomeFTS5Retrieval {
             """,
             [.text(matchExpr), .int(candidateLimit)]
         ) { row in
-            let handoffID = StateDatabase.columnText(row, 0)
-            guard seenIDs.insert(handoffID).inserted else { return }
-            let targetIDStr = StateDatabase.columnText(row, 1)
-            let childIDStr = StateDatabase.columnText(row, 2)
+            rows.append((
+                StateDatabase.columnText(row, 0), StateDatabase.columnText(row, 1),
+                StateDatabase.columnText(row, 2), StateDatabase.columnText(row, 3),
+                StateDatabase.columnText(row, 4), StateDatabase.columnText(row, 5),
+                sqlite3_column_double(row, 6), sqlite3_column_double(row, 7)
+            ))
+        }
+        for (handoffID, targetIDStr, childIDStr, status, sourceKind, summary, createdAt, rank) in rows {
+            guard seenIDs.insert(handoffID).inserted else { continue }
             if let tid = UUID(uuidString: targetIDStr),
-               blockedSessions.contains(tid) || store.isWriteBlocked(tid) { return }
+               blockedSessions.contains(tid) || store.isWriteBlocked(tid) { continue }
             if !childIDStr.isEmpty, let cid = UUID(uuidString: childIDStr),
-               blockedSessions.contains(cid) || store.isWriteBlocked(cid) { return }
+               blockedSessions.contains(cid) || store.isWriteBlocked(cid) { continue }
 
-            let status = StateDatabase.columnText(row, 3)
-            let sourceKind = StateDatabase.columnText(row, 4)
-            let summary = StateDatabase.columnText(row, 5)
-            let createdAt = sqlite3_column_double(row, 6)
-            let bm25Raw = max(0.0, -sqlite3_column_double(row, 7))
+            let bm25Raw = max(0.0, -rank)
 
             let cov = termCoverage(in: summary.lowercased(), terms: terms)
-            guard cov.distinct > 0 else { return }
+            guard cov.distinct > 0 else { continue }
 
             let age = max(0, nowTs - createdAt)
             let recency = 1.0 + 0.45 * exp(-age / recencyHalfLifeSeconds)
@@ -572,10 +583,10 @@ enum HomeFTS5Retrieval {
                 currentTermCount: currentTermCount,
                 corpus: corpus,
                 budget: budget
-            ) else { return }
+            ) else { continue }
 
             let cleanText = compactText(SecretRedaction.redact(summary))
-            guard !cleanText.isEmpty else { return }
+            guard !cleanText.isEmpty else { continue }
             let label = "\(sourceKind) (\(status))"
             hits.append(Snippet(
                 scope: .handoffs,
@@ -608,7 +619,8 @@ enum HomeFTS5Retrieval {
         var seenSessions = Set<String>()
         let candidateLimit = max(limit * 8, 24)
 
-        try? store.database.query(
+        var rows: [(sessionID: String, messageID: String, role: String, body: String, createdAt: Double, tabTitle: String, rank: Double)] = []
+        try? store.database.readQuery(
             """
             SELECT m.session_id, m.message_id, m.role, m.author, m.body, m.created_at,
                    COALESCE(s.custom_title, s.title, '') AS tab_title,
@@ -621,22 +633,24 @@ enum HomeFTS5Retrieval {
             """,
             [.text(matchExpr), .int(candidateLimit)]
         ) { row in
-            let sidStr = StateDatabase.columnText(row, 0)
+            rows.append((
+                StateDatabase.columnText(row, 0), StateDatabase.columnText(row, 1),
+                StateDatabase.columnText(row, 2), StateDatabase.columnText(row, 4),
+                sqlite3_column_double(row, 5), StateDatabase.columnText(row, 6),
+                sqlite3_column_double(row, 7)
+            ))
+        }
+        for (sidStr, mid, role, body, createdAt, tabTitle, rank) in rows {
             guard let sid = UUID(uuidString: sidStr),
                   !blockedSessions.contains(sid),
-                  !store.isWriteBlocked(sid) else { return }
+                  !store.isWriteBlocked(sid) else { continue }
             // Keep at most one best snippet per cross-tab session so one long tab can't crowd out others.
-            guard !seenSessions.contains(sidStr) else { return }
+            guard !seenSessions.contains(sidStr) else { continue }
 
-            let mid = StateDatabase.columnText(row, 1)
-            let role = StateDatabase.columnText(row, 2)
-            let body = StateDatabase.columnText(row, 4)
-            let createdAt = sqlite3_column_double(row, 5)
-            let tabTitle = StateDatabase.columnText(row, 6)
-            let bm25Raw = max(0.0, -sqlite3_column_double(row, 7))
+            let bm25Raw = max(0.0, -rank)
 
             let cov = termCoverage(in: body.lowercased(), terms: terms)
-            guard cov.distinct > 0 else { return }
+            guard cov.distinct > 0 else { continue }
 
             let age = max(0, nowTs - createdAt)
             let recency = 1.0 + 0.35 * exp(-age / recencyHalfLifeSeconds)
@@ -648,10 +662,10 @@ enum HomeFTS5Retrieval {
                 currentTermCount: currentTermCount,
                 corpus: corpus,
                 budget: budget
-            ) else { return }
+            ) else { continue }
 
             let cleanText = compactText(SecretRedaction.redact(body))
-            guard !cleanText.isEmpty else { return }
+            guard !cleanText.isEmpty else { continue }
             seenSessions.insert(sidStr)
             let tabLabel = tabTitle.isEmpty ? String(sidStr.prefix(8)) : tabTitle
             hits.append(Snippet(
@@ -672,11 +686,7 @@ enum HomeFTS5Retrieval {
     // MARK: - Scoring, Sanitization & Budget Helpers
 
     private static func rowCount(store: StateStore, table: String) -> Int64 {
-        var count: Int64 = 0
-        try? store.database.query("SELECT COUNT(*) FROM \(table)") { row in
-            count = StateDatabase.columnInt64(row, 0)
-        }
-        return count
+        store.database.cachedRowCount(of: table)
     }
 
     /// Builds a sanitized FTS5 `OR` expression over weighted `MemoryQuery` terms so conversational
