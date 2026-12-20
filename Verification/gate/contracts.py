@@ -249,12 +249,11 @@ CONTRACTS = [
     ),
     Contract(
         "contract-stream-append",
-        "both text views append what a revealed reply adds instead of setting the whole text, the Mac view "
-        "measures with the kept stacks, a code fence's text is kept by its view, and the client and host "
-        "copies append only after comparing characters and attributes",
+        "the Mac text view appends what a revealed reply adds instead of setting the whole text and measures "
+        "with the kept stacks, the iPhone view still sets the whole text, a code fence's text is kept by its "
+        "view, and the client and host copies append only after comparing characters and attributes",
         [("Clients/CantripIOS/Sources/CantripRichText.swift",
           ["@State private var memo = CantripCodeMemo()",
-           "if CantripRichText.appendTail(of: text, after: shown, to: view.textStorage) {",
            "view.attributedText = text",
            "if !CantripRichText.appendTail(of: text, after: shown, to: view.textStorage) {",
            "view.textStorage?.setAttributedString(text)",

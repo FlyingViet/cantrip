@@ -6,9 +6,12 @@ import AppKit
 #endif
 
 /// A reply that is still arriving grows at its end: the reveal clock shows a longer prefix up to
-/// thirty times a second, and a code fence gains lines. The text views used to take each new text
-/// whole, so the text system threw away its layout and built all of it again. Here the part that
-/// was added is appended, and only the last paragraph is laid out again.
+/// thirty times a second, and a code fence gains lines. The Mac text view used to take each new
+/// text whole, so TextKit threw away its layout and built all of it again, and the text was laid
+/// out once more from its first line to be measured. Here the part that was added is appended,
+/// and only the last paragraph is laid out again.
+///
+/// The iPhone text view still takes each text whole: appending measured worse there.
 ///
 /// Keep this file identical in Sources/Cantrip (the Mac panel) and Clients/CantripIOS/Sources
 /// (iPhone, iPad, Gateway Mac and the Home window), like `CantripRichText.swift`.

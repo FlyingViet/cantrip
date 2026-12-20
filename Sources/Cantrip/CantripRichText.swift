@@ -1980,15 +1980,12 @@ struct CantripSelectableText: UIViewRepresentable {
         context.coordinator.copyTable = copyTable
         // Same text (often the exact cached instance): leave the view alone, so layout doesn't restart.
         if context.coordinator.text !== text && context.coordinator.text?.isEqual(to: text) != true {
-            let shown = context.coordinator.text
             context.coordinator.text = text
             context.coordinator.sizes = [:]
-            // A reply being revealed only gains text at its end (`CantripRichTextAppend.swift`).
-            if CantripRichText.appendTail(of: text, after: shown, to: view.textStorage) {
-                view.invalidateIntrinsicContentSize()
-            } else {
-                view.attributedText = text
-            }
+            // The whole text, also for a reply being revealed. Appending to the storage as the Mac
+            // view does (`CantripRichTextAppend.swift`) measured worse here: `sizeThatFits` lays a
+            // TextKit 2 text view out whole either way, and the smoothness probe saw more hitches.
+            view.attributedText = text
         }
     }
 

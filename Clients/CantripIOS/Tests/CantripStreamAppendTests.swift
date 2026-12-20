@@ -278,8 +278,9 @@ final class CantripStreamAppendTests: XCTestCase {
         #endif
     }
 
-    /// The view itself, frame by frame against a view given each text whole: the storage is only
-    /// edited at its end, and height and pixels are the same at every frame compared.
+    /// The view itself, frame by frame against a view given each text whole: height and pixels are
+    /// the same at every frame compared. On the Mac the storage is only edited at its end; on
+    /// iPhone the view takes each text whole, as it always did (appending measured worse there).
     func testTheTextViewAppendsAndDrawsLikeAFreshOne() throws {
         let text = CantripRichText.attributed(markdown, style: style)
         let lengths = frames(of: text, step: 23)
@@ -307,6 +308,9 @@ final class CantripStreamAppendTests: XCTestCase {
         XCTAssertEqual(drawn.count, compared, "the pictures compared don't show the text: two frames drew the same")
         XCTAssertGreaterThan(streamed.height, 200, "the reply never drew")
 
+        #if canImport(UIKit)
+        XCTAssertTrue(edits.ranges.allSatisfy { $0.location == 0 }, "the iPhone view takes each text whole")
+        #else
         XCTAssertEqual(edits.ranges.count, lengths.count - 1, "a frame didn't reach the text view")
         var length = lengths[0]
         for (range, delta) in zip(edits.ranges, edits.deltas) {
@@ -314,11 +318,13 @@ final class CantripStreamAppendTests: XCTestCase {
             length += delta
         }
         XCTAssertEqual(length, text.length)
+        #endif
 
         // A reply parsed again (its formatting changed) still replaces the text, as before.
         let reparsed = CantripRichText.attributed(markdown.replacingOccurrences(of: "**north bed**", with: "north bed"), style: style)
         streamed.show(reparsed)
         XCTAssertEqual(edits.ranges.last?.location, 0)
+        XCTAssertFalse(edits.ranges.isEmpty)
         XCTAssertEqual(streamed.pixels, Hosted(reparsed).pixels)
     }
 
@@ -348,7 +354,8 @@ final class CantripStreamAppendTests: XCTestCase {
     }
 
     /// For the record: what a frame of a reveal costs in the text view itself, replacing its whole
-    /// contents as before and appending. Nothing is asserted about the times.
+    /// contents and appending. Nothing is asserted about the times. The Mac view appends; the
+    /// iPhone view doesn't, and its numbers here are why (with the smoothness probe).
     func testWhatARevealFrameCostsInTheTextView() {
         let long = (0..<12).map { _ in markdown }.joined(separator: "\n\n")
         let text = CantripRichText.attributed(long, style: style)
