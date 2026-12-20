@@ -189,6 +189,74 @@ extension SpecialistAgentsXCTests {
         XCTAssertFalse(fullOutput.contains("cantrip-delegate"), "Protocol blocks must still be stripped from fullOutput")
     }
 
+    // MARK: - 10b. Familiar Hands Off to Cantrip
+
+    func testFamiliarHandsOffToCantripAndGetsItsAnswerBack() async throws {
+        let prevCallback = CantripHomeDelegations.shared.onAgentReportBack
+        defer { CantripHomeDelegations.shared.onAgentReportBack = prevCallback }
+        let homeBackend = ControllableBackend()
+        let familiarBackend = ControllableBackend()
+        let manager = makeIsolatedManager(homeBackend: homeBackend, familiarBackend: familiarBackend)
+        let projectTab = ChatSession(copilotBackend: ControllableBackend())
+        try projectTab.updateTab(name: "Sample Repo Tab")
+        try manager.addTab(projectTab, inSection: nil)
+        CantripHomeDelegations.shared.attach(manager: manager)
+        let familiar = manager.familiarSession
+        let home = manager.homeSession
+
+        // Familiar is told Cantrip is a target; Home's own index doesn't list itself.
+        let familiarIndex = CantripHomeDelegations.shared.specialistAgentsIndex(forFamiliar: true)
+        XCTAssertTrue(familiarIndex.contains("\(ChatSession.cantripHomeID.uuidString): @Cantrip"))
+        XCTAssertFalse(CantripHomeDelegations.shared.specialistAgentsIndex(forFamiliar: false).contains("@Cantrip"))
+        XCTAssertTrue(familiar.familiarProtocolText(compact: true).contains(ChatSession.cantripHomeID.uuidString))
+
+        var ask = ChatMessage(role: .user, text: "Hand the failing CI test on main to Cantrip.")
+        ask.threadID = ask.id
+        var reply = ChatMessage(role: .assistant, text: "Handing this to Cantrip.")
+        reply.threadID = ask.id
+        familiar.messages = [ask, reply]
+        let block = CantripHomeBlock(kind: .delegate, payload: """
+        {"agentID":"\(ChatSession.cantripHomeID.uuidString)","summary":"Fix the failing CI test","goal":"Find why the same CI test fails on main and fix it in the owning project tab."}
+        """)
+        let saved = familiar.saveCantripHomeDelegations([block], messageIndex: 1, lintBlocking: false)
+        XCTAssertTrue(saved.failures.isEmpty, "\(saved)")
+        let delegation = try XCTUnwrap(familiar.messages[1].delegations.first)
+        XCTAssertEqual(delegation.isAgent, true)
+        XCTAssertEqual(delegation.tabID, ChatSession.cantripHomeID)
+        XCTAssertEqual(delegation.tabTitle, home.title)
+        XCTAssertEqual(delegation.originSessionID, ChatSession.familiarID)
+        XCTAssertTrue(delegation.prompt.hasPrefix(CantripHomeHandoffBrief.familiarHeader))
+        XCTAssertTrue(delegation.prompt.contains("\"Summary:\" section"))
+
+        // The brief runs as a turn in Cantrip Home, never in the project tab directly.
+        try await waitUntil { homeBackend.sink != nil && home.isStreaming }
+        XCTAssertTrue(homeBackend.lastRequest?.prompt.contains("Find why the same CI test fails on main") == true)
+        XCTAssertTrue(projectTab.queued.isEmpty && !projectTab.isStreaming)
+        homeBackend.complete(with: """
+        Handed it to the repo tab, which found a flaky timeout and fixed it.
+
+        **Summary:**
+        - **Outcome:** CI test fixed on main (timeout raised, retry removed).
+        """)
+        try await waitUntil { !home.isStreaming }
+        CantripHomeDelegations.shared.refresh()
+
+        let cards = familiar.messages.compactMap(\.handoffResult)
+        XCTAssertEqual(cards.count, 1)
+        XCTAssertEqual(cards.first?.tabTitle, home.title)
+        XCTAssertEqual(cards.first?.state, .completed)
+        XCTAssertTrue(cards.first?.detail.contains("CI test fixed on main") == true)
+        XCTAssertTrue(home.messages.compactMap(\.handoffResult).isEmpty, "Cantrip's own chat gets no report-back card")
+
+        // Familiar still can't hand work straight to a project tab, and Home can't hand work to itself.
+        XCTAssertThrowsError(try CantripHomeDelegations.shared.dispatch(
+            CantripHomeDelegationProposal(tabID: projectTab.id, summary: "Fix", prompt: "Inspect code"), fromFamiliar: true
+        )) { XCTAssertEqual(($0 as? CantripHomeError)?.status, 403) }
+        XCTAssertThrowsError(try CantripHomeDelegations.shared.dispatch(
+            CantripHomeDelegationProposal(tabID: ChatSession.cantripHomeID, summary: "Loop", prompt: "Do it"), fromFamiliar: false
+        ))
+    }
+
     // MARK: - 11. Familiar Origin Report-Back, Trailing Question Handling & Firewall Isolation
 
     func testSpecialistAgentFamiliarOriginReportBackAndFirewall() async throws {

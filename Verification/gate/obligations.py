@@ -664,6 +664,9 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
         suite("suite-static-page-prepared", ["RemoteStaticPageXCTests"],
               "GET / and /familiar on a running server answer with the page made once, its entity tag, and 304 "
               "for a client that holds it"),
+        suite("suite-familiar-hands-off-to-cantrip", ["SpecialistAgentsXCTests"],
+              "Familiar hands work to Cantrip: it runs in Cantrip Home and only Cantrip's answer reports back to "
+              "Familiar; Familiar still can't hand work to a project tab or a coding agent directly"),
         suite("suite-familiar-approvals", ["FamiliarApprovalXCTests"],
               "Familiar's Approve with an edit, refused edits, Dismiss suppression and the Scout's open scope"),
         suite("suite-handoff-proved-later", ["HandoffProvedLaterXCTests"],

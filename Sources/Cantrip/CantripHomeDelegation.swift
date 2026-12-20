@@ -270,6 +270,9 @@ final class CantripHomeDelegations {
         manager?.agentSessions[id]
     }
 
+    /// Cantrip Home's chat, which Familiar hands work to as "Cantrip".
+    var cantripSession: ChatSession? { manager?.homeSession }
+
     @discardableResult
     func ensureAgentSession(for agent: SpecialistAgent) -> ChatSession? {
         manager?.ensureAgentSession(for: agent)
@@ -438,8 +441,11 @@ final class CantripHomeDelegations {
             ))
             return delegation
         }
+        if fromFamiliar, proposal.tabID == manager.homeSession.id {
+            return dispatchToCantrip(prompt: prompt, summary: proposal.summary, manager: manager, now: now)
+        }
         if fromFamiliar {
-            throw CantripHomeError(403, "Familiar can only delegate to Specialist Agents, not coding project tabs.")
+            throw CantripHomeError(403, "Familiar can only delegate to Cantrip or Specialist Agents, not coding project tabs.")
         }
         guard let target = Self.eligibleTabs(in: manager).first(where: {
             $0.id == proposal.tabID
@@ -473,6 +479,29 @@ final class CantripHomeDelegations {
         delegation.queueItemID = target.queued.last(where: { $0.text == prompt })?.id
         delegation = Self.evaluate(delegation, target: target, now: now)
         if delegation.isActive { observe(target) }
+        return delegation
+    }
+
+    /// Familiar hands work to Cantrip: it runs in Cantrip Home's chat, which may hand it on to
+    /// project tabs, and only Cantrip's answer reports back to Familiar like an agent's would.
+    private func dispatchToCantrip(prompt: String, summary: String?, manager: SessionManager,
+                                   now: Date) -> CantripHomeDelegation {
+        let home = manager.homeSession
+        let label = (summary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let firstLine = prompt.split(whereSeparator: \.isNewline).first.map(String.init) ?? prompt
+        var delegation = CantripHomeDelegation(
+            tabID: home.id, tabTitle: home.title,
+            summary: String((label.isEmpty ? firstLine : label).prefix(120)),
+            prompt: prompt, createdAt: now, anchorMessageID: home.messages.last?.id,
+            isAgent: true, agentIcon: "sparkles", originSessionID: ChatSession.familiarID
+        )
+        home.submitRemote(prompt, mode: .queue)
+        delegation.queueItemID = home.queued.last(where: { $0.text == prompt })?.id
+        delegation = SpecialistAgentReportBack.enrichEvaluation(
+            Self.evaluate(delegation, target: home, now: now, waitsForAnswer: true, waitsForTrailingQuestion: false),
+            target: home, now: now
+        )
+        if delegation.isActive { observe(home) }
         return delegation
     }
 
@@ -537,7 +566,7 @@ final class CantripHomeDelegations {
                 if SpecialistAgentReportBack.deliver(
                     delegation: &delegation,
                     in: host,
-                    agentSession: manager.agentSessions[delegation.tabID],
+                    agentSession: manager.agentHandoffSession(delegation.tabID),
                     notify: true,
                     now: now,
                     onNotify: onAgentReportBack
@@ -593,7 +622,7 @@ final class CantripHomeDelegations {
             observers[id] = nil
         }
         for id in activeTabs where observers[id] == nil {
-            if let target = manager.agentSessions[id] ?? manager.sessions.first(where: { $0.id == id }) {
+            if let target = manager.agentHandoffSession(id) ?? manager.sessions.first(where: { $0.id == id }) {
                 observe(target)
             }
         }
@@ -736,7 +765,7 @@ final class CantripHomeDelegations {
         guard handoff.isActive else {
             throw CantripHomeError(409, "This handoff has already finished.")
         }
-        guard let target = manager?.agentSessions[handoff.tabID]
+        guard let target = manager?.agentHandoffSession(handoff.tabID)
             ?? manager?.sessions.first(where: { $0.id == handoff.tabID }) else {
             throw CantripHomeError(404, handoff.isAgent == true
                 ? "That Specialist Agent is no longer available."
@@ -777,7 +806,7 @@ final class CantripHomeDelegations {
                           waitsForAnswer: Bool) -> CantripHomeDelegation {
         guard let manager else { return current }
         if current.isAgent == true {
-            let target = manager.agentSessions[current.tabID]
+            let target = manager.agentHandoffSession(current.tabID)
             let evaluated = Self.evaluate(
                 current, target: target, now: now,
                 waitsForAnswer: waitsForAnswer, waitsForTrailingQuestion: false

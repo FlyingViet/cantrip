@@ -675,7 +675,7 @@ enum SpecialistAgentReportBack {
                 let body: String
                 switch delegation.status {
                 case .completed:
-                    if let agentSession = manager.agentSessions[delegation.tabID],
+                    if let agentSession = manager.agentHandoffSession(delegation.tabID),
                        let fullReply = lastAgentReply(for: delegation, in: agentSession.messages) {
                         let extracted = extractConsolidationInput(from: fullReply)
                         body = extracted.isEmpty ? (delegation.outcome ?? delegation.result ?? "") : extracted
@@ -865,7 +865,7 @@ extension CantripHomeDelegations {
             if SpecialistAgentReportBack.deliver(
                 delegation: &delegation,
                 in: host,
-                agentSession: attachedManager?.agentSessions[delegation.tabID],
+                agentSession: attachedManager?.agentHandoffSession(delegation.tabID),
                 notify: true,
                 now: now,
                 onNotify: onAgentReportBack

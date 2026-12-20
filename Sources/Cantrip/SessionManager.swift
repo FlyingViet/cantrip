@@ -48,6 +48,12 @@ final class SessionManager: ObservableObject {
         sessions + [homeSession, familiarSession, homeBackgroundSession] + homeRuns + Array(agentSessions.values)
     }
 
+    /// The chat an agent-style handoff runs in: a Specialist Agent's, or Cantrip Home's for a
+    /// handoff Familiar gave to Cantrip.
+    func agentHandoffSession(_ id: UUID) -> ChatSession? {
+        agentSessions[id] ?? (id == homeSession.id ? homeSession : nil)
+    }
+
     func managedSession(id: UUID) -> ChatSession? {
         if id == homeSession.id { return homeSession }
         if id == familiarSession.id { return familiarSession }

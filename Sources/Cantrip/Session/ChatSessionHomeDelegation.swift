@@ -101,6 +101,7 @@ extension ChatSession {
                 let isAgentTarget = proposal.tabID.map { targetID in
                     CantripHomeDelegations.shared.agentSession(id: targetID) != nil
                         || SpecialistAgentStore.shared.agent(id: targetID) != nil
+                        || (isFamiliar && targetID == Self.cantripHomeID)
                 } ?? false
                 let origin: CantripHomeHandoffBrief.Origin = isCantripHomeRun
                     ? .backgroundRun(label: cantripHomeRunLabel,
