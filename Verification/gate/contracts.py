@@ -153,6 +153,18 @@ CONTRACTS = [
          "rooms[idx].messageTotal = rooms[idx].messages.count"),
     ),
     Contract(
+        "contract-island-level-ignores-theme",
+        "Familiar's island level is computed from team-chat message totals only; the theme reaches venue names, never the level",
+        [("Clients/CantripFamiliar/Sources/Island/FamiliarIslandView.swift",
+          ["let progress = IslandTown.progress(messages: rooms.reduce(0) { $0 + $1.totalMessages })",
+           "IslandTown.venues(rooms: groups, villagers: bots, pipName: pipName, theme: theme)"]),
+         ("Clients/CantripFamiliar/Sources/Island/IslandTown.swift",
+          ["static func progress(messages: Int) -> Progress"])],
+        ("Clients/CantripFamiliar/Sources/Island/FamiliarIslandView.swift",
+         "let progress = IslandTown.progress(messages: rooms.reduce(0) { $0 + $1.totalMessages })",
+         "let progress = IslandTown.progress(messages: theme == .fest ? 0 : rooms.reduce(0) { $0 + $1.totalMessages })"),
+    ),
+    Contract(
         "contract-log-append-throws",
         "the log is appended with the throwing FileHandle calls, and a failed write is dropped and reported",
         [("Sources/Cantrip/Log.swift",

@@ -47,9 +47,12 @@ struct IslandVenue: Equatable, Identifiable, Sendable {
     var messageCount: Int
     var lot: Int                 // index into `IslandTown.lots`
 
-    /// "{lead}'s Workshop", filled from the bot's current name so renames follow.
+    var theme: IslandTheme = .village
+
+    /// "{lead}'s Workshop" (Village) or "{lead}'s Bunker" (Fest), filled from the bot's current
+    /// name so renames follow in both themes.
     var name: String { IslandTown.fill(template, names: [leadKey: leadName]) }
-    var template: String { "{\(leadKey)}'s \(kind.title)" }
+    var template: String { kind.template(theme).replacingOccurrences(of: "{lead}", with: "{\(leadKey)}") }
     var leadKey: String { leadAgentID ?? "pip" }
     var memberCount: Int { memberAgentIDs.count }
 
@@ -119,7 +122,7 @@ enum IslandTown {
 
     /// Group chats (not 1:1s) become buildings, oldest first; each takes the lot that suits its
     /// kind when free, else the next free lot. Every real group chat gets a building.
-    static func venues(rooms: [Room], villagers: [Bot], pipName: String) -> [IslandVenue] {
+    static func venues(rooms: [Room], villagers: [Bot], pipName: String, theme: IslandTheme = .village) -> [IslandVenue] {
         let byID = Dictionary(villagers.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var taken = Set<Int>()
         var out: [IslandVenue] = []
@@ -133,7 +136,7 @@ enum IslandTown {
             taken.insert(lot)
             out.append(IslandVenue(id: room.id, roomName: room.name, memberAgentIDs: room.memberAgentIDs,
                                    leadAgentID: lead?.id, leadName: lead?.name ?? pipName, kind: kind,
-                                   messageCount: room.messageCount, lot: lot))
+                                   messageCount: room.messageCount, lot: lot, theme: theme))
         }
         return out
     }

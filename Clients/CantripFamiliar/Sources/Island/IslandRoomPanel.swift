@@ -12,13 +12,15 @@ struct IslandRoomPanel: View {
     @AppStorage(CantripMascotOutfit.storageKey) private var pipOutfit = CantripMascotOutfit.dinoHoodie.rawValue
     @Environment(\.scenePhase) private var scenePhase
     @State private var hudFrames: [String: CGRect] = [:]
+    @AppStorage(IslandTheme.storageKey) private var themeRaw = IslandTheme.village.rawValue
 
     private var pipName: String { CantripMascotName.display(storedPipName) }
 
     var body: some View {
         _ = looks.revision
         let residents = looks.residents(agents: remote.agents, pipName: pipName, pipOutfit: pipOutfit)
-        let town = IslandLookStore.town(rooms: remote.familiarTeamRooms, residents: residents, pipName: pipName)
+        let theme = IslandTheme(rawValue: themeRaw) ?? .village
+        let town = IslandLookStore.town(rooms: remote.familiarTeamRooms, residents: residents, pipName: pipName, theme: theme)
         let room = remote.familiarTeamRooms.first { $0.id == roomID }
         return Group {
             if let venue = town.venues.first(where: { $0.id == roomID }), let room {
@@ -31,7 +33,7 @@ struct IslandRoomPanel: View {
                         clockOverride: IslandSky.overrideDate(UserDefaults.standard.string(forKey: "FamiliarIslandTime"), now: Date()),
                         venues: town.venues, level: town.progress.level,
                         interior: (venue, members), lastMessage: last,
-                        avoidRects: Array(hudFrames.values)
+                        avoidRects: Array(hudFrames.values), theme: theme
                     ) { _, _ in }
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("island.room")

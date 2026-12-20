@@ -4,8 +4,9 @@ import RealityKit
 import simd
 import UIKit
 
-/// Static scenery for the Village theme: ground, sea, plaza, lighthouse and nature. Built once per
-/// layout change; only lights and sky change with the time of day.
+/// Static scenery: ground, sea, nature and sky are shared; the theme layer holds the Village's
+/// plaza and lighthouse or the Fest's dance floor and main stage. Only lights and sky change with
+/// the time of day.
 @MainActor
 final class IslandWorld {
     private typealias S = IslandShapes
@@ -17,34 +18,102 @@ final class IslandWorld {
     let lightsDay = Entity()
     let lightsNight = Entity()
     let nightOnly = Entity()          // point lights, lighthouse beam, stars, moon
+    /// Fest only: shown after dusk outside quiet hours (lasers, neon floor) or during them (silent disco).
+    let partyOnly = Entity()
+    let quietOnly = Entity()
     let skyDome: ModelEntity
     private(set) var trails: [IslandTrail] = []
+    private(set) var theme: IslandTheme = .village
 
-    /// Plaza centre and the lighthouse door (Pip's home, level 1).
+    // Theme layer: rebuilt when the theme changes. Its lights sit inside the shared light sets.
+    private let themeLayer = Entity()
+    private let themeDay = Entity(), themeNight = Entity(), themeNightOnly = Entity()
+    private var buildingTheme = false
+
+    /// Pip's home: the lighthouse (Village) or the main stage (Fest), same spot, level 1.
     static let lighthouseSite = SIMD2<Float>(-2.5, -13.2)
     static var lighthouseDoor: SIMD2<Float> {
         let s = lighthouseSite, dir = simd_normalize(-s)
         return s + dir * 1.55
     }
+    /// Where Pip spins at night on the Fest's main stage (in front of the DJ booth).
+    static var stageFront: SIMD2<Float> {
+        let s = lighthouseSite, dir = simd_normalize(-s)
+        return s + dir * 2.6
+    }
+    var pipHome: SIMD2<Float> { theme == .fest ? IslandWorld.stageFront : IslandWorld.lighthouseDoor }
 
     /// Obstacles walkers route around: (centre, radius).
-    private(set) var obstacles: [(SIMD2<Float>, Float)] = []
+    var obstacles: [(SIMD2<Float>, Float)] { baseObstacles + themeObstacles }
+    private var baseObstacles: [(SIMD2<Float>, Float)] = []
+    private var themeObstacles: [(SIMD2<Float>, Float)] = []
+    private let month: Int
 
-    init(month: Int) {
+    init(month: Int, theme: IslandTheme = .village) {
+        self.month = month
         IslandWorld.registerTextures()
         skyDome = IslandWorld.makeSkyDome()
         root.addChild(skyDome)
         root.addChild(lightsDay)
         root.addChild(lightsNight)
         root.addChild(nightOnly)
+        root.addChild(partyOnly)
+        root.addChild(quietOnly)
+        root.addChild(themeLayer)
+        lightsDay.addChild(themeDay)
+        lightsNight.addChild(themeNight)
+        nightOnly.addChild(themeNightOnly)
         trails = [IslandTrail(from: IslandWorld.lighthouseSite * 0.25, to: IslandWorld.lighthouseDoor)]
         buildGround()
         buildSea()
-        buildPlazaAndProps(december: month == 12)
-        buildLighthouse()
         buildNature()
         buildNightSky()
+        buildThemeLayer(theme)
     }
+
+    /// Swap the themed scenery (shared ground, nature and sky stay).
+    func setTheme(_ next: IslandTheme) {
+        guard next != theme else { return }
+        buildThemeLayer(next)
+    }
+
+    private func buildThemeLayer(_ next: IslandTheme) {
+        theme = next
+        for container in [themeLayer, themeDay, themeNight, themeNightOnly, partyOnly, quietOnly] {
+            for child in Array(container.children) { child.removeFromParent() }
+        }
+        themeObstacles = []
+        lasers = nil
+        buildingTheme = true
+        defer { buildingTheme = false }
+        switch next {
+        case .village:
+            buildPlazaAndProps(december: month == 12)
+            buildLighthouse()
+            let b = IslandMeshBuilder()
+            for (x, z, s) in [(Float(-1), Float(-14.6), Float(1.3)), (-4.2, -14.8, 1.0), (0.8, -12.8, 0.8)] { rock(b, x, z, s) }
+            if let e = b.build(name: "lighthouse-rocks") { themeLayer.addChild(e) }
+        case .fest:
+            IslandFest.build(into: self, december: month == 12)
+        }
+    }
+
+    /// Scenery entity for the current theme layer.
+    func addThemed(_ e: Entity) { themeLayer.addChild(e) }
+
+    /// Theme parts that swap with the light: `day` before dusk, `night` after.
+    func addThemedLights(day: Entity?, night: Entity?) {
+        if let day { themeDay.addChild(day) }
+        if let night { themeNight.addChild(night) }
+    }
+
+    /// Fest laser fan (inside `partyOnly`); the scene turns it slowly while frames are drawn.
+    var lasers: Entity?
+
+    private func obstacle(_ o: (SIMD2<Float>, Float)) {
+        if buildingTheme { themeObstacles.append(o) } else { baseObstacles.append(o) }
+    }
+    func addObstacle(_ c: SIMD2<Float>, _ r: Float) { obstacle((c, r)) }
 
     // MARK: textures
 
@@ -220,7 +289,7 @@ final class IslandWorld {
         b.add(S.cylinder(0.75, 0.75, 0.05, 32), K.glossy(0x7FD9E6), at: SIMD3(-0.6, fy + 0.38, -0.9))
         b.add(S.cylinder(0.1, 0.14, 0.7, 12), K.toon(0xD9CDBB), at: SIMD3(-0.6, fy + 0.7, -0.9))
         b.add(S.cylinder(0.32, 0.18, 0.12, 20), K.toon(0xD9CDBB), at: SIMD3(-0.6, fy + 1.05, -0.9))
-        obstacles.append((SIMD2(-0.6, -0.9), 1.15))
+        obstacle((SIMD2(-0.6, -0.9), 1.15))
         // notice board
         let nb = S.translation(1.9, fy, -1.9) * S.rotationY(-0.5)
         for s: Float in [-1, 1] { b.add(S.roundedBox(0.1, 1.6, 0.1, 0.03), K.toon(0x8A5E3C), at: SIMD3(s * 0.6, 0.8, 0), parent: nb) }
@@ -229,7 +298,7 @@ final class IslandWorld {
         for (dx, dy, c) in [(Float(-0.35), Float(0.15), UInt32(0xFFE27A)), (0.05, 0.2, 0x9FD4FF), (0.38, -0.1, 0xFF9FC5), (-0.12, -0.15, 0xB8F0C2)] {
             b.add(S.box(0.24, 0.24, 0.01), K.toon(c), at: SIMD3(dx, 1.2 + dy, 0.075), parent: nb)
         }
-        obstacles.append((SIMD2(1.9, -1.9), 0.8))
+        obstacle((SIMD2(1.9, -1.9), 0.8))
         for (x, z) in [(Float(2.6), Float(2.6)), (-2.8, 2.4), (2.2, -3.0), (-3.2, -2.0)] { lamp(b, x, z) }
         bench(b, 0.4, 3.0, .pi)
         bench(b, -3.0, 0.4, .pi / 2 + 0.2)
@@ -254,7 +323,7 @@ final class IslandWorld {
             let p = T.shore(angle: a, offset: 3 + T.hash(Float(i), 2) * 4)
             b.add(S.disc(0.35, 16), K.clear(0x1F5C7A, 0.35), at: SIMD3(p.x, 0.01, p.y), scale: SIMD3(1, 1, 0.45))
         }
-        if let e = b.build(name: "props") { root.addChild(e) }
+        if let e = b.build(name: "props") { themeLayer.addChild(e) }
     }
 
     private func lamp(_ b: IslandMeshBuilder, _ x: Float, _ z: Float) {
@@ -266,8 +335,8 @@ final class IslandWorld {
                  point: (0xFFC870, 9000, 7))
         let halo = IslandMeshBuilder()
         halo.add(S.sphere(0.3, 14, 10), K.clear(0xFFD27A, 0.28), at: .zero)
-        if let h = halo.build(name: "lamp-halo") { h.position = SIMD3(x, y + 1.6, z); lightsNight.addChild(h) }
-        obstacles.append((SIMD2(x, z), 0.35))
+        if let h = halo.build(name: "lamp-halo") { h.position = SIMD3(x, y + 1.6, z); themeNight.addChild(h) }
+        obstacle((SIMD2(x, z), 0.35))
     }
 
     /// Adds a bulb to the day/night light sets plus an optional point light shown after dusk.
@@ -275,15 +344,15 @@ final class IslandWorld {
         let day = IslandMeshBuilder(), night = IslandMeshBuilder()
         day.add(bulb, K.unlit(dayColor), at: .zero)
         night.add(bulb, K.unlit(nightColor), at: .zero)
-        if let d = day.build(name: "bulb-day") { d.position = p; lightsDay.addChild(d) }
-        if let n = night.build(name: "bulb-night") { n.position = p; lightsNight.addChild(n) }
+        if let d = day.build(name: "bulb-day") { d.position = p; (buildingTheme ? themeDay : lightsDay).addChild(d) }
+        if let n = night.build(name: "bulb-night") { n.position = p; (buildingTheme ? themeNight : lightsNight).addChild(n) }
         if let point {
             let light = PointLight()
             light.light.color = UIColor(islandHex: point.0)
             light.light.intensity = point.1
             light.light.attenuationRadius = point.2
             light.position = p - SIMD3(0, 0.05, 0)
-            nightOnly.addChild(light)
+            (buildingTheme ? themeNightOnly : nightOnly).addChild(light)
         }
     }
 
@@ -293,7 +362,7 @@ final class IslandWorld {
         b.add(S.roundedBox(1.1, 0.06, 0.34, 0.02), w, at: SIMD3(0, 0.36, 0), parent: base)
         b.add(S.roundedBox(1.1, 0.24, 0.05, 0.02), w, at: SIMD3(0, 0.55, -0.16), parent: base)
         for s: Float in [-1, 1] { b.add(S.box(0.06, 0.36, 0.3), K.toon(0x5B4636), at: SIMD3(s * 0.45, 0.18, 0), parent: base) }
-        obstacles.append((SIMD2(x, z), 0.65))
+        obstacle((SIMD2(x, z), 0.65))
     }
 
     private func fence(_ b: IslandMeshBuilder, _ pts: [SIMD2<Float>]) {
@@ -328,7 +397,7 @@ final class IslandWorld {
             b.add(S.roundedBox(0.22, 0.18, 0.22, 0.03), K.toon([0xD8342C, 0x4C6FA8, 0xF2C94C][i]), at: SIMD3(-0.5 + Float(i) * 0.45, 0.4, 0.45), parent: base)
         }
         addLight(bulb: S.sphere(0.001, 4, 3), at: SIMD3(x, y + 1.2, z), dayColor: 0xFFFFFF, nightColor: 0xFFFFFF, point: (0xFFB86B, 700, 5))
-        obstacles.append((SIMD2(x, z), 0.75))
+        obstacle((SIMD2(x, z), 0.75))
     }
 
     private func campfire(_ b: IslandMeshBuilder, _ x: Float, _ z: Float) {
@@ -364,7 +433,7 @@ final class IslandWorld {
         b.add(S.cylinder(0.24, 0.24, 0.6, 14), K.toon(0x9C6B45), at: SIMD3(-0.5, 0.3, 0.3), parent: base)
         for yy: Float in [0.12, 0.48] { b.add(S.torus(0.245, 0.015, 6, 20), K.toon(0x555555), at: SIMD3(-0.5, yy, 0.3), rotation: S.rotationX(.pi / 2), parent: base) }
         b.add(S.sphere(0.18, 12, 10), K.toon(0xF08A24), at: SIMD3(0.7, 0.55, 0.15), scale: SIMD3(1, 0.8, 1), parent: base)
-        obstacles.append((SIMD2(x, z), 1.0))
+        obstacle((SIMD2(x, z), 1.0))
     }
 
     private func signpost(_ b: IslandMeshBuilder, _ x: Float, _ z: Float) {
@@ -373,7 +442,7 @@ final class IslandWorld {
         for (yy, ry) in [(Float(1.45), Float(0.5)), (1.2, -0.6), (0.95, 1.9)] {
             b.add(S.roundedBox(0.75, 0.18, 0.05, 0.03), K.toon(0xC99A68), at: SIMD3(cos(ry) * 0.3, yy, -sin(ry) * 0.3), rotation: S.rotationY(ry), parent: base)
         }
-        obstacles.append((SIMD2(x, z), 0.4))
+        obstacle((SIMD2(x, z), 0.4))
     }
 
     // MARK: lighthouse (Pip's home)
@@ -393,7 +462,7 @@ final class IslandWorld {
             b.add(S.cylinder(0.03, 0.03, 0.75, 6), K.toon(0x3F5B78), at: SIMD3(s * 0.5, 5.7, 0), parent: base)
             b.add(S.cylinder(0.03, 0.03, 0.75, 6), K.toon(0x3F5B78), at: SIMD3(0, 5.7, s * 0.5), parent: base)
         }
-        if let e = b.build(name: "lighthouse") { root.addChild(e) }
+        if let e = b.build(name: "lighthouse") { themeLayer.addChild(e) }
         let top = base * SIMD4<Float>(0, 5.7, 0, 1)
         addLight(bulb: S.cylinder(0.5, 0.5, 0.75, 20), at: SIMD3(top.x, top.y, top.z), dayColor: 0xFFF4DC, nightColor: 0xFFF0B0,
                  point: (0xFFD890, 6000, 18))
@@ -403,9 +472,9 @@ final class IslandWorld {
         if let e = beam.build(name: "beam") {
             e.position = SIMD3(top.x, top.y, top.z)
             e.orientation = simd_quatf(angle: -.pi / 2 + 0.12, axis: SIMD3(1, 0, 0)) * simd_quatf(angle: 0, axis: SIMD3(0, 1, 0))
-            nightOnly.addChild(e)
+            themeNightOnly.addChild(e)
         }
-        obstacles.append((site, 1.6))
+        obstacle((site, 1.6))
     }
 
     // MARK: nature
@@ -427,7 +496,6 @@ final class IslandWorld {
             let p = T.shore(angle: a, offset: 0.6 + T.hash(Float(i), 5) * 1.2)
             rock(b, p.x, p.y, 0.5 + T.hash(Float(i), 7) * 0.7)
         }
-        for (x, z, s) in [(Float(-1), Float(-14.6), Float(1.3)), (-4.2, -14.8, 1.0), (0.8, -12.8, 0.8)] { rock(b, x, z, s) }
         for (x, y, z, s) in [(Float(-30), Float(14), Float(-40), Float(3)), (20, 16, -50, 3.6), (45, 13, -10, 2.6), (-50, 15, 5, 3)] { cloud(b, x, y, z, s) }
         if let e = b.build(name: "nature") { root.addChild(e) }
     }
@@ -452,7 +520,7 @@ final class IslandWorld {
             let a = Float(i) * 1.26
             b.add(S.cone(0.07, 0.35, 6), bark, at: SIMD3(cos(a) * 0.17, 0.06, sin(a) * 0.17), rotation: S.euler(sin(a) * 1.2, 0, -cos(a) * 1.2), parent: base)
         }
-        obstacles.append((SIMD2(x, z), 0.5 * s))
+        obstacle((SIMD2(x, z), 0.5 * s))
         if kind == "pine" {
             let cs: [UInt32] = [0x2F7F4A, 0x3A9156, 0x47A562]
             for (k, t) in [(Float(0.95), Float(0.75), Float(0.95)), (0.82, 0.7, 1.3), (0.68, 0.65, 1.65), (0.52, 0.6, 1.98), (0.34, 0.55, 2.3)].enumerated() {
@@ -516,7 +584,7 @@ final class IslandWorld {
         for (a, c) in [(Float(0.1), Float(0)), (-0.08, 0.08), (0, -0.1)] {
             b.add(S.sphere(0.1, 10, 8), K.toon(0x8C6A3E), at: SIMD3(px + a, py - 0.12, c), parent: base)
         }
-        obstacles.append((SIMD2(x, z), 0.35))
+        obstacle((SIMD2(x, z), 0.35))
     }
 
     private func bush(_ b: IslandMeshBuilder, _ x: Float, _ z: Float, _ s: Float, _ flower: UInt32?) {
@@ -531,7 +599,7 @@ final class IslandWorld {
                 b.add(S.sphere(0.05, 8, 6), K.toon(flower), at: SIMD3(cos(a) * 0.3, 0.3 + Float(i % 2) * 0.12, sin(a) * 0.22 + 0.08), parent: base)
             }
         }
-        obstacles.append((SIMD2(x, z), 0.45 * s))
+        obstacle((SIMD2(x, z), 0.45 * s))
     }
 
     private func flowerBed(_ b: IslandMeshBuilder, _ cx: Float, _ cz: Float, _ n: Int, _ rad: Float) {

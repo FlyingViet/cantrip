@@ -60,7 +60,8 @@ final class IslandSceneHolder {
 
     func scene(date: Date) -> IslandScene? {
         if let scene { return scene }
-        scene = try? IslandScene(date: date, place: location.place)
+        let theme = IslandTheme(rawValue: UserDefaults.standard.string(forKey: IslandTheme.storageKey) ?? "") ?? .village
+        scene = try? IslandScene(date: date, place: location.place, theme: theme)
         return scene
     }
 
@@ -190,7 +191,12 @@ final class IslandRenderUIView: UIView {
             lastSunMinute = minute
             scene.setTime(date, place: IslandSceneHolder.shared.location.place)
         }
-        scene.step(scene.needsFrames ? min(elapsed, 1.0 / 15) : min(elapsed, 30))
+        // Dancing alone runs at 15 fps; walking and gestures at 30.
+        let rate: Float = scene.ambientOnly ? 15 : 30
+        if l.preferredFrameRateRange.preferred != rate {
+            l.preferredFrameRateRange = CAFrameRateRange(minimum: min(rate, 20), maximum: rate, preferred: rate)
+        }
+        scene.step(scene.needsFrames ? min(elapsed, 1.0 / 10) : min(elapsed, 30))
         render(scene, dt: min(elapsed, 0.1))
         updateTags(scene)
         if !scene.needsFrames && !needsOneFrame {
@@ -415,6 +421,7 @@ struct IslandRenderContainer: UIViewRepresentable {
     var onOpenVenue: (String) -> Void = { _ in }
     var onOpenPlot: () -> Void = {}
     var avoidRects: [CGRect] = []
+    var theme: IslandTheme = .village
     let onSelect: (IslandResident, Bool) -> Void
 
     func makeUIView(context: Context) -> IslandRenderUIView {
@@ -430,6 +437,8 @@ struct IslandRenderContainer: UIViewRepresentable {
         view.avoidRects = avoidRects
         if view.clockOverride != clockOverride { view.clockOverride = clockOverride; view.resetSun() }
         if let scene = view.scene, isVisible {
+            if scene.theme != theme { scene.setTheme(theme); view.requestFrames() }
+            if let pip = residents.first(where: \.isPip) { scene.setPipName(pip.name) }
             let before = scene.residentIDs
             scene.setResidents(residents)
             let venuesBefore = scene.venues

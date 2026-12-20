@@ -97,6 +97,13 @@ garden, food, fitness) or a look generated from its ID, and can be edited per de
 - **Level:** from team-chat messages counted on the Mac. `FamiliarTeamRoom.messageTotal` is a
   running count that outlives the 120-message history trim (older Macs fall back to the stored
   messages). Thresholds are in `IslandTown.levelThresholds`; each level opens one more lot.
+- **Themes:** Island settings (the sliders button on the status card) switches between Village
+  and Pip's Fest (`IslandTheme`, stored per device). Both show the same bots, buildings, lots and
+  level; only the art and place names change (`{lead}'s Bunker`, `Camp {lead}`, …). In the Fest,
+  Pip's main stage stands where the lighthouse is and the plaza is a dance floor. After dusk the
+  neon floor and lasers come on and everyone dances (Pip spins at the stage); from 10 PM to 8 AM
+  it is a silent disco: blue floor and screen, headphones, 💤 on venue signs. Dancing alone
+  renders at 15 fps.
 - **Sky:** sun position from the local clock and location; the location is used only in memory,
   only when already authorised, rounded to 0.1°, and falls back to Santa Clara, CA. After dusk the
   lamps light up and bots go home; Pip stays out.

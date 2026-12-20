@@ -23,6 +23,8 @@ private enum WalkerMode: Equatable {
     case waving(started: TimeInterval)
     case enteringVenue(String)       // walking to a group chat's door
     case inVenue(String)             // inside while that chat is open
+    case toFloor                     // Fest after dark: heading to the dance floor (Pip: the DJ booth)
+    case dancing(since: TimeInterval)
 }
 
 @MainActor
@@ -60,10 +62,12 @@ private final class Walker {
         }
     }
 
+    var isDancing: Bool { if case .dancing = mode { return true } else { return false } }
+
     var isMoving: Bool {
         switch mode {
-        case .walking, .goingIndoors, .enteringVenue: return true
-        case .waving: return true
+        case .walking, .goingIndoors, .enteringVenue, .toFloor: return true
+        case .waving, .dancing: return true
         default: return stride > 0.001
         }
     }
@@ -85,12 +89,26 @@ final class IslandScene {
     // Group chats as buildings.
     private let venueRoot = Entity()
     private(set) var venues: [IslandVenue] = []
-    private var venueBuilds: [String: (key: String, entity: Entity, sign: Float)] = [:]
+    private struct VenueBuild {
+        var key: String
+        var entity: Entity
+        var sign: Float
+        var lights: [Entity]     // glass and lamp holders in the world's day/night sets
+        func remove() {
+            entity.removeFromParent()
+            for l in lights { l.removeFromParent() }
+        }
+    }
+    private var venueBuilds: [String: VenueBuild] = [:]
     private var plots: [Int: Entity] = [:]
     private var openLots = 0
     private var venueObstacles: [(SIMD2<Float>, Float)] = []
     private var entering: (venueID: String, deadline: TimeInterval, done: () -> Void)?
     private let month: Int
+    private var level = 1
+    private(set) var theme: IslandTheme
+    /// 10 PM to 8 AM on the shown clock: the Fest's silent disco.
+    private(set) var quiet = false
 
     // Inside a building (room + chat).
     private(set) var interior: IslandRoomInterior?
@@ -111,11 +129,13 @@ final class IslandScene {
         SIMD2(6.0, 3.8), SIMD2(-4.6, -3.8), SIMD2(3.6, -6.0), SIMD2(-1.6, -6.6), SIMD2(7.6, -3.0), SIMD2(-8.0, -0.6),
     ]
 
-    init(date: Date, place: IslandPlace) throws {
+    init(date: Date, place: IslandPlace, theme: IslandTheme = .village) throws {
         renderer = try RealityRenderer()
         month = Calendar.current.component(.month, from: date)
-        world = IslandWorld(month: month)
+        self.theme = theme
+        world = IslandWorld(month: month, theme: theme)
         sunState = IslandSky.state(at: date, place: place)
+        quiet = IslandTheme.isQuietHours(date)
         anchor.addChild(world.root)
         world.root.addChild(venueRoot)
         sun.light.intensity = 3000
@@ -151,7 +171,7 @@ final class IslandScene {
             var seed: UInt64 = 1469598103934665603
             for b in r.id.utf8 { seed = (seed ^ UInt64(b)) &* 1099511628211 }
             let start = r.isPip ? SIMD2<Float>(1.0, 1.9) : spots[(i * 5 + 3) % spots.count] + SIMD2(Float(i % 3) * 0.4, Float(i % 2) * 0.4)
-            let w = Walker(resident: r, rig: rig, position: start, home: IslandWorld.lighthouseDoor, seed: seed)
+            let w = Walker(resident: r, rig: rig, position: start, home: world.pipHome, seed: seed)
             w.heading = Float(i) * 0.7
             w.mode = .idle(until: clock + Double(w.random() * 3))
             anchor.addChild(rig.root)
@@ -172,8 +192,24 @@ final class IslandScene {
     // MARK: time of day
 
     func setTime(_ date: Date, place: IslandPlace) {
+        quiet = IslandTheme.isQuietHours(date)
         applySun(IslandSky.state(at: date, place: place), force: false)
     }
+
+    /// Switch art style; bots, buildings, level and progress stay the same.
+    func setTheme(_ next: IslandTheme) {
+        guard next != theme else { return }
+        theme = next
+        world.setTheme(next)
+        let current = venues
+        venues = []
+        openLots = -1
+        setVenues(current.map { var v = $0; v.theme = next; return v }, level: level)
+        applySun(sunState, force: false)
+    }
+
+    /// Fest stage screen shows Pip's current name.
+    func setPipName(_ name: String) { IslandFest.setStageTitle(name) }
 
     var isNight: Bool { sunState.palette.phase == .night }
 
@@ -189,6 +225,8 @@ final class IslandScene {
         world.lightsDay.isEnabled = !lights
         world.lightsNight.isEnabled = lights
         world.nightOnly.isEnabled = lights
+        world.partyOnly.isEnabled = theme == .fest && lights && !quiet
+        world.quietOnly.isEnabled = theme == .fest && lights && quiet
         if let img = IslandWorld.skyImage(p) { IslandTextures.update("sky", image: img) }
         renderer.cameraSettings.colorBackground = interior != nil ? .color(UIColor(islandHex: 0x3A2A1E).cgColor)
             : .color(UIColor(red: CGFloat(p.bottom.x), green: CGFloat(p.bottom.y), blue: CGFloat(p.bottom.z), alpha: 1).cgColor)
@@ -353,6 +391,9 @@ final class IslandScene {
         #endif
     }()
 
+    /// Only dancing (no one walking or gesturing): the render loop can drop to a lower frame rate.
+    var ambientOnly: Bool { interior == nil && walkers.allSatisfy { !$0.isMoving || $0.isDancing } }
+
     /// Seconds until the next scheduled change when nothing is moving (render loop can sleep).
     var secondsUntilNextEvent: TimeInterval {
         var soonest = TimeInterval(30)
@@ -370,6 +411,10 @@ final class IslandScene {
         }
         let night = isNight
         for w in walkers { stepWalker(w, dt: Float(dt), night: night) }
+        if world.partyOnly.isEnabled, let lasers = world.lasers {
+            let site = IslandWorld.lighthouseSite
+            lasers.orientation = simd_quatf(angle: atan2(-site.x, -site.y) + sin(Float(clock) * 0.5) * 0.35, axis: SIMD3(0, 1, 0))
+        }
         place(all: false)
         if let e = entering {
             let inside = walkers.filter { w in if case .inVenue(e.venueID) = w.mode { return true } else { return false } }
@@ -381,12 +426,46 @@ final class IslandScene {
         }
     }
 
+    /// Where each villager dances on the Fest floor (Pip spins at the stage front).
+    private func danceSpot(_ w: Walker) -> SIMD2<Float> {
+        if w.resident.isPip { return IslandWorld.stageFront }
+        let i = Float(walkers.firstIndex { $0 === w } ?? 0)
+        let a = i * 2.4, r = 1.3 + Float(Int(i) % 3) * 0.6
+        return SIMD2(cos(a) * r, sin(a) * r)
+    }
+
     private func stepWalker(_ w: Walker, dt: Float, night: Bool) {
         let pipStaysOut = w.resident.isPip
+        let party = theme == .fest && night
+        if party, case .idle = w.mode {
+            // Fest after dark: everyone heads to the floor.
+            w.route = route(from: w.position, to: danceSpot(w))
+            w.mode = .toFloor
+        } else if party, w.mode == .walking || w.mode == .goingIndoors {
+            w.route = route(from: w.position, to: danceSpot(w))
+            w.mode = .toFloor
+        }
         switch w.mode {
         case .inVenue:
             return
+        case .dancing(let since):
+            guard party else {
+                w.rig.setHeadphones(false)
+                w.rig.pose(arms: w.rig.restArm, legs: (0, 0))
+                w.mode = .idle(until: clock + Double(w.random() * 3))
+                return
+            }
+            w.rig.setHeadphones(quiet)
+            w.rig.dance(Float(clock - since), style: Int(w.rng % 3))
+            return
         case .indoors:
+            if party {
+                w.rig.root.isEnabled = true
+                w.position = w.home
+                w.route = route(from: w.position, to: danceSpot(w))
+                w.mode = .toFloor
+                return
+            }
             if !night {
                 // Morning: step out of the front door.
                 w.rig.root.isEnabled = true
@@ -419,7 +498,11 @@ final class IslandScene {
                 w.route = route(from: w.position, to: target)
                 w.mode = .walking
             }
-        case .walking, .goingIndoors, .enteringVenue:
+        case .walking, .goingIndoors, .enteringVenue, .toFloor:
+            if w.mode == .toFloor && !party {
+                w.mode = .idle(until: clock)
+                return
+            }
             if night && !pipStaysOut && w.mode == .walking {
                 w.route = route(from: w.position, to: w.home)
                 w.mode = .goingIndoors
@@ -431,6 +514,11 @@ final class IslandScene {
                 } else if w.mode == .goingIndoors {
                     w.mode = .indoors
                     w.rig.root.isEnabled = false
+                } else if w.mode == .toFloor {
+                    // Face the floor's centre (Pip faces the crowd) and start dancing.
+                    let to = w.resident.isPip ? -IslandWorld.lighthouseSite : -w.position
+                    w.heading = atan2(to.x, to.y)
+                    w.mode = .dancing(since: clock)
                 } else {
                     w.mode = .idle(until: clock + Double(4 + w.random() * 9))
                 }
@@ -498,29 +586,36 @@ final class IslandScene {
 
     /// Show each real group chat as a building, plus open lots up to the island level.
     func setVenues(_ next: [IslandVenue], level: Int) {
+        self.level = level
         let lots = IslandTown.openLots(level: level)
         guard next != venues || lots != openLots else { return }
         venues = next
         openLots = lots
         let december = month == 12
         let live = Set(next.map(\.id))
-        for (id, build) in venueBuilds where !live.contains(id) { build.entity.removeFromParent(); venueBuilds[id] = nil }
+        for (id, build) in venueBuilds where !live.contains(id) { build.remove(); venueBuilds[id] = nil }
         venueObstacles = []
         for v in next {
-            let key = "\(v.kind.rawValue)-\(v.isBuilt)-\(v.lot)"
+            let key = "\(v.kind.rawValue)-\(v.isBuilt)-\(v.lot)-\(theme.rawValue)"
             let site = IslandTown.lots[v.lot].site
             venueObstacles.append((site, 1.9))
             if venueBuilds[v.id]?.key == key { continue }
-            venueBuilds[v.id]?.entity.removeFromParent()
-            let parts = v.isBuilt ? IslandBuildings.building(v.kind, name: v.id, december: december) : IslandBuildings.site()
+            venueBuilds[v.id]?.remove()
+            let parts = !v.isBuilt ? IslandBuildings.site()
+                : theme == .fest ? IslandFestBuildings.building(v.kind)
+                : IslandBuildings.building(v.kind, name: v.id, december: december)
             let e = Entity()
             e.addChild(parts.body)
-            world.lightsDay.addChild(placed(parts.dayGlass, lot: v.lot))
-            world.lightsNight.addChild(placed(parts.nightGlass, lot: v.lot))
-            if let light = parts.nightLight { world.nightOnly.addChild(placed(light, lot: v.lot)) }
+            var lights = [placed(parts.dayGlass, lot: v.lot), placed(parts.nightGlass, lot: v.lot)]
+            world.lightsDay.addChild(lights[0])
+            world.lightsNight.addChild(lights[1])
+            if let light = parts.nightLight {
+                lights.append(placed(light, lot: v.lot))
+                world.nightOnly.addChild(lights[2])
+            }
             placeOnLot(e, lot: v.lot)
             venueRoot.addChild(e)
-            venueBuilds[v.id] = (key, e, parts.signHeight)
+            venueBuilds[v.id] = VenueBuild(key: key, entity: e, sign: parts.signHeight, lights: lights)
         }
         // Open lots waiting for the next group chat.
         let taken = Set(next.map(\.lot))
@@ -532,7 +627,7 @@ final class IslandScene {
             venueRoot.addChild(e)
             plots[lot] = e
         }
-        world.setTrails([IslandTrail(from: IslandWorld.lighthouseSite * 0.25, to: IslandWorld.lighthouseDoor)]
+        world.setTrails([IslandTrail(from: IslandWorld.lighthouseSite * 0.25, to: world.pipHome)]
             + next.map { IslandTrail(from: IslandTown.lots[$0.lot].site * 0.3, to: IslandTown.door(lot: $0.lot)) })
         assignHomes()
     }
@@ -556,7 +651,7 @@ final class IslandScene {
         for w in walkers {
             guard let id = w.resident.agentID,
                   let v = venues.first(where: { $0.isBuilt && $0.memberAgentIDs.contains(id) }) else {
-                w.home = IslandWorld.lighthouseDoor
+                w.home = world.pipHome
                 continue
             }
             w.home = IslandTown.door(lot: v.lot)
@@ -569,7 +664,8 @@ final class IslandScene {
             let top = SIMD3(site.x, IslandTerrain.height(site.x, site.y) + (venueBuilds[v.id]?.sign ?? 3.3), site.y)
             let pt = project(top)
             let people = v.memberCount == 1 ? "1 member" : "\(v.memberCount) members"
-            let detail = v.isBuilt ? "\(v.roomName) · \(people)" : "\(v.roomName) · \(people) · \(v.percentBuilt)% built"
+            var detail = v.isBuilt ? "\(v.roomName) · \(people)" : "\(v.roomName) · \(people) · \(v.percentBuilt)% built"
+            if theme == .fest && quiet && isNight { detail += " · 💤" }
             return TagAnchor(id: "venue.\(v.id)", agentID: nil, name: v.name, point: pt ?? .zero, visible: pt != nil,
                              kind: .venue, detail: detail)
         }
@@ -577,7 +673,7 @@ final class IslandScene {
             let site = IslandTown.lots[lot].site
             let pt = project(SIMD3(site.x, IslandTerrain.height(site.x, site.y) + 1.1, site.y))
             out.append(TagAnchor(id: "plot.\(lot)", agentID: nil, name: "Open plot", point: pt ?? .zero, visible: pt != nil,
-                                 kind: .plot, detail: "Your next group chat builds here"))
+                                 kind: .plot, detail: theme == .fest ? "Your next group chat gets a stage here" : "Your next group chat builds here"))
         }
         return out
     }

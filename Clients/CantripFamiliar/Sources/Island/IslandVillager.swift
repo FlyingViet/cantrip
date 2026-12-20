@@ -143,6 +143,37 @@ final class IslandVillagerRig {
         head.orientation = simd_quatf(angle: sin(phase) * 0.05 * amount, axis: SIMD3(0, 0, 1))
     }
 
+    /// Dance on the Fest floor: bounce, alternating raised arms, a little head bob. `style` varies moves.
+    func dance(_ t: Float, style: Int) {
+        let beat = t * 2 * .pi * 2            // two beats a second
+        let up = 120 + 40 * sin(beat), down = 40 + 30 * sin(beat + .pi)
+        let arms: (l: SIMD2<Float>, r: SIMD2<Float>)
+        switch style % 3 {
+        case 0: arms = (SIMD2(up, 20), SIMD2(down, 30))                       // pumping
+        case 1: arms = (SIMD2(150 + 15 * sin(beat), 5), SIMD2(150 + 15 * sin(beat + .pi), 5)) // hands up
+        default: arms = (SIMD2(30, 60 + 30 * sin(beat)), SIMD2(30, 60 - 30 * sin(beat)))      // shuffle
+        }
+        let step = 14 * sin(beat / 2)
+        pose(arms: arms, legs: (step, -step), bob: abs(sin(beat)) * 0.04)
+        head.orientation = simd_quatf(angle: sin(beat) * 0.12, axis: SIMD3(0, 0, 1))
+    }
+
+    /// Glowing headphones for the silent disco (built on first use).
+    private var discoPhones: Entity?
+    func setHeadphones(_ on: Bool) {
+        if on, discoPhones == nil {
+            let b = IslandMeshBuilder()
+            let band = IslandMaterialKey.toon(0x2A2733)
+            b.add(IslandShapes.torus(0.31, 0.02, 8, 36, arc: .pi), band, at: SIMD3(0, 0.66, 0))
+            for s: Float in [-1, 1] {
+                b.add(IslandShapes.cylinder(0.075, 0.075, 0.06, 18), band, at: SIMD3(s * 0.3, 0.66, 0), rotation: IslandShapes.rotationZ(.pi / 2))
+                b.add(IslandShapes.torus(0.065, 0.014, 6, 18), .unlit(0x6F9BFF), at: SIMD3(s * 0.333, 0.66, 0), rotation: IslandShapes.rotationY(.pi / 2))
+            }
+            if let e = b.build(name: "disco-phones") { head.addChild(e); discoPhones = e }
+        }
+        discoPhones?.isEnabled = on
+    }
+
     /// Wave hello (tap feedback) at t seconds into the gesture.
     func wave(_ t: Float) {
         let a = 150 + 18 * sin(t * 12)

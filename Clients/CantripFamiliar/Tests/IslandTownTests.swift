@@ -67,4 +67,53 @@ final class IslandTownTests: XCTestCase {
         model.messageTotal = 140
         XCTAssertEqual(model.totalMessages, 140, "The Mac's running count survives the 120-message trim")
     }
+
+    // MARK: themes
+
+    func testSwitchingThemeKeepsLevelBuildingsAndLots() {
+        let bots = [IslandTown.Bot(id: "a", name: "Ledger", preset: "penny"), IslandTown.Bot(id: "b", name: "Tinker", preset: "bolt")]
+        let rooms = [room("money", members: ["a", "b"], messages: 20), room("fix", members: ["b"], messages: 2)]
+        let village = IslandTown.venues(rooms: rooms, villagers: bots, pipName: "Pip", theme: .village)
+        let fest = IslandTown.venues(rooms: rooms, villagers: bots, pipName: "Pip", theme: .fest)
+        XCTAssertEqual(village.map(\.id), fest.map(\.id))
+        XCTAssertEqual(village.map(\.lot), fest.map(\.lot), "Buildings keep their lots")
+        XCTAssertEqual(village.map(\.isBuilt), fest.map(\.isBuilt))
+        XCTAssertEqual(village.map(\.memberCount), fest.map(\.memberCount))
+        // The level is computed from messages only; the theme is not an input.
+        let total = rooms.reduce(0) { $0 + $1.messageCount }
+        XCTAssertEqual(IslandTown.progress(messages: total).level, 2)
+        XCTAssertEqual(village.map(\.name), ["Ledger's Counting House", "Tinker's Workshop"])
+        XCTAssertEqual(fest.map(\.name), ["Ledger's Token Booth", "Tinker's Bunker"])
+    }
+
+    func testFestNamesFollowRenamesToo() {
+        let r = room("trip", members: ["a"], messages: 9)
+        let before = IslandTown.venues(rooms: [r], villagers: [.init(id: "a", name: "Wayfarer", preset: "atlas")], pipName: "Pip", theme: .fest)
+        let after = IslandTown.venues(rooms: [r], villagers: [.init(id: "a", name: "Compass", preset: "atlas")], pipName: "Pip", theme: .fest)
+        XCTAssertEqual(before.first?.name, "Camp Wayfarer")
+        XCTAssertEqual(after.first?.name, "Camp Compass")
+        XCTAssertEqual(IslandTheme.fest.islandName(pip: "Pip"), "Pip’s Fest")
+        XCTAssertEqual(IslandTheme.village.islandName(pip: "Nova"), "Nova’s Isle")
+    }
+
+    func testEveryKindHasAFestName() {
+        for kind in IslandVenueKind.allCases {
+            let name = IslandTown.fill(kind.template(.fest).replacingOccurrences(of: "{lead}", with: "{x}"), names: ["x": "Bo"])
+            XCTAssertTrue(name.contains("Bo"), "\(kind) → \(name)")
+            XCTAssertFalse(name.contains("{"), "\(kind) → \(name)")
+        }
+    }
+
+    func testQuietHoursRunFromTenPMToEightAM() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        func at(_ h: Int, _ m: Int = 0) -> Date { cal.date(from: DateComponents(year: 2026, month: 12, day: 19, hour: h, minute: m))! }
+        XCTAssertFalse(IslandTheme.isQuietHours(at(13), calendar: cal))
+        XCTAssertFalse(IslandTheme.isQuietHours(at(21, 59), calendar: cal))
+        XCTAssertTrue(IslandTheme.isQuietHours(at(22), calendar: cal))
+        XCTAssertTrue(IslandTheme.isQuietHours(at(23), calendar: cal))
+        XCTAssertTrue(IslandTheme.isQuietHours(at(3), calendar: cal))
+        XCTAssertTrue(IslandTheme.isQuietHours(at(7, 59), calendar: cal))
+        XCTAssertFalse(IslandTheme.isQuietHours(at(8), calendar: cal))
+    }
 }

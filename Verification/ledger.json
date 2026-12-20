@@ -44,6 +44,7 @@
   "contract-transcript-recycled-row-reset": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a recycled transcript cell drops the previous row's content before measuring"},
   "contract-restart-checks-stamp": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the restart paths call the staged-build stamp check before anything else changes"},
   "contract-team-message-total-counts-before-trim": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "FamiliarTeamStore.appendMessage bumps messageTotal before it appends and trims the history"},
+  "contract-island-level-ignores-theme": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the island level reads team-chat message totals only; the Village/Fest theme changes names and art, never the level"},
   "contract-log-append-throws": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Log.swift and the crash watcher append with seekToEnd / write(contentsOf:), and a failed write is dropped and reported instead of raised"},
   "contract-watcher-confirms-engine": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the crash watcher and the window app are wired to EngineRecovery, and the repair boots out, unregisters and registers the agent (never under a test home)"},
   "contract-maintenance-gates-build": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "paired-device rebuild and update run make verify-gate before make app (the order make test-maintenance runs for real)"},
@@ -132,6 +133,14 @@
    "status": "fixed",
    "install": {"host": "pending install", "clients": "pending install", "evidence": "2026-12-19: counting stored messages capped each room at 120, so the level would stall in busy rooms. The host now keeps messageTotal per room; FamiliarTeamMessageTotalXCTests posts past the cap and reloads. Negative control seen: with the increment removed the test fails. Committed on the familiar-island branch; in no installed build yet."},
    "obligations": ["suite-familiar-team-message-total", "contract-team-message-total-counts-before-trim"]
+  },
+  {
+   "id": "island-theme-switch-keeps-level",
+   "title": "Switching Familiar's island between Village and Pip's Fest must keep the same level, buildings and lots (behaviour change: themes)",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "unresolved",
+   "install": {"host": "n/a", "clients": "pending install", "evidence": "2026-12-19: client code on the familiar-island branch; in no installed Familiar build yet."},
+   "obligations": ["contract-island-level-ignores-theme"]
   }
  ],
  "unresolved_failures": [
@@ -200,6 +209,14 @@
    "summary": "For a tab the registry does not know, an unstamped caller's own backend claim is kept.",
    "evidence": "probe-relay-unknown-tab-claim counts such hellos in the recorded decisions of the real MCPRelay.authenticatePeer. The caller has already passed the relay's process-ancestry check for that tab and cannot cross tabs; it can only label itself as another backend within its own tab. WorkspaceSandbox.swift documents the behaviour as intended. No exploit identified. Whether any per-backend policy or tool allowlist depends on that label has not been traced.",
    "closes_when": "authenticatePeer rejects those claims (the probe passes; the gate then fails until this item is removed), or the label is shown not to gate anything and the maintainer accepts it."
+  },
+  {
+   "id": "island-theme-unproven-in-stamp",
+   "entry": "island-theme-switch-keeps-level",
+   "kind": "missing proof",
+   "summary": "Nothing the stamp requires runs the Familiar client: the theme/level invariance is pinned by a source contract only.",
+   "evidence": "IslandTownTests (testSwitchingThemeKeepsLevelBuildingsAndLots, quiet hours, Fest names) and FamiliarIslandUITests.testThemeSwitchKeepsTheLevel pass on an iPhone simulator against the island fixture (2026-12-19), outside the stamp.",
+   "closes_when": "A real-code obligation runs the Familiar island tests in the gate, and a build with the theme switch is confirmed on a device."
   }
  ],
  "referenced_suites": ["ios-fuzz-and-transcript", "watch-fuzz", "make-test", "feature-map"],

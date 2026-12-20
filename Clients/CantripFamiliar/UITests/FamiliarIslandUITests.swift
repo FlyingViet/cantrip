@@ -5,7 +5,7 @@ import XCTest
 final class FamiliarIslandUITests: XCTestCase {
     private var app: XCUIApplication!
 
-    private func launch(time: String? = nil) throws {
+    private func launch(time: String? = nil, theme: String? = nil) throws {
         let env = ProcessInfo.processInfo.environment
         guard let endpoint = env["FAMILIAR_ISLAND_FIXTURE_URL"], let url = URL(string: endpoint),
               url.scheme == "http", url.host == "127.0.0.1", url.port != nil,
@@ -17,6 +17,9 @@ final class FamiliarIslandUITests: XCTestCase {
         app.launchArguments = ["-CantripUITestRemoteURL", endpoint, "-CantripUITestRemoteToken", key,
                                "-familiar.appearance", "light"]
         if let time { app.launchArguments += ["-FamiliarIslandTime", time] }
+        // Pinning the theme in the argument domain makes the in-app switch a no-op, so only tests
+        // that don't switch themes pin it.
+        if let theme { app.launchArguments += ["-familiar.island.theme", theme] }
         app.launch()
         let deny = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Don’t Allow"].firstMatch
         if deny.waitForExistence(timeout: 2) { deny.tap() }
@@ -65,7 +68,7 @@ final class FamiliarIslandUITests: XCTestCase {
     }
 
     func testNightSkySendsBotsIndoors() throws {
-        try launch(time: "22:30")
+        try launch(time: "22:30", theme: "village")
         XCTAssertTrue(app.descendants(matching: .any)["island.status"].firstMatch.waitForExistence(timeout: 20))
         // Pip stays out at night; bots walk home and their tags disappear once inside.
         XCTAssertTrue(villager(named: "Pip").waitForExistence(timeout: 20))
@@ -108,5 +111,34 @@ final class FamiliarIslandUITests: XCTestCase {
         XCTAssertTrue(back.waitForExistence(timeout: 5))
         back.tap()
         XCTAssertTrue(building.waitForExistence(timeout: 15), "Back returns to the island")
+    }
+
+    func testThemeSwitchKeepsTheLevel() throws {
+        try launch(time: "13:00")
+        let level = app.descendants(matching: .any)["island.level"].firstMatch
+        XCTAssertTrue(level.waitForExistence(timeout: 20))
+        let before = level.label
+        let settings = app.buttons["island.settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.tap()
+        let fest = app.buttons["island.theme.fest"].firstMatch
+        XCTAssertTrue(fest.waitForExistence(timeout: 5))
+        fest.tap()
+        app.buttons["island.settings.done"].firstMatch.tap()
+        let status = app.descendants(matching: .any)["island.status"].firstMatch
+        let festTitle = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'Fest'"), object: status)
+        XCTAssertEqual(XCTWaiter.wait(for: [festTitle], timeout: 10), .completed, "Status shows the Fest: \(status.label)")
+        XCTAssertEqual(level.label, before, "The level is the same in both themes")
+        let booth = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'island.building.' AND label CONTAINS 'Token Booth'")).firstMatch
+        XCTAssertTrue(booth.waitForExistence(timeout: 15), "Buildings take their Fest names")
+        shot("island-fest")
+        holdForCapture("fest")
+        // Back to the Village so later tests start from the default.
+        settings.tap()
+        app.buttons["island.theme.village"].firstMatch.tap()
+        app.buttons["island.settings.done"].firstMatch.tap()
+        let villageTitle = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'Isle'"), object: status)
+        XCTAssertEqual(XCTWaiter.wait(for: [villageTitle], timeout: 10), .completed)
+        XCTAssertEqual(level.label, before)
     }
 }

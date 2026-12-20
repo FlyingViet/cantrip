@@ -55,7 +55,7 @@ final class IslandLookStore: ObservableObject {
     }
 
     /// Buildings for the real group chats, and the island level from their message counts.
-    static func town(rooms: [FamiliarTeamRoomModel], residents: [IslandResident], pipName: String)
+    static func town(rooms: [FamiliarTeamRoomModel], residents: [IslandResident], pipName: String, theme: IslandTheme = .village)
         -> (venues: [IslandVenue], progress: IslandTown.Progress) {
         let bots = residents.filter { !$0.isPip }.map { IslandTown.Bot(id: $0.id, name: $0.name, preset: $0.preset) }
         let groups = rooms.map {
@@ -63,7 +63,7 @@ final class IslandLookStore: ObservableObject {
                             isDirectMessage: $0.isDirectMessage, messageCount: $0.totalMessages)
         }
         let progress = IslandTown.progress(messages: rooms.reduce(0) { $0 + $1.totalMessages })
-        return (IslandTown.venues(rooms: groups, villagers: bots, pipName: pipName), progress)
+        return (IslandTown.venues(rooms: groups, villagers: bots, pipName: pipName, theme: theme), progress)
     }
 
     /// Same set as the bot switcher (coding consultants stay in Cantrip).
@@ -84,6 +84,9 @@ struct FamiliarIslandView: View {
     @State private var editing: IslandResident?
     @State private var hudWidth: CGFloat = 400
     @State private var hudFrames: [String: CGRect] = [:]
+    @State private var showingSettings = false
+    @AppStorage(IslandTheme.storageKey) private var themeRaw = IslandTheme.village.rawValue
+    private var theme: IslandTheme { IslandTheme(rawValue: themeRaw) ?? .village }
     @Environment(\.scenePhase) private var scenePhase
 
     private var pipName: String { CantripMascotName.display(storedPipName) }
@@ -102,13 +105,13 @@ struct FamiliarIslandView: View {
         let shownDate = clockOverride ?? now
         let sun = IslandSky.state(at: shownDate, place: IslandSceneHolder.shared.location.place)
         let people = residents
-        let town = IslandLookStore.town(rooms: remote.familiarTeamRooms, residents: people, pipName: pipName)
+        let town = IslandLookStore.town(rooms: remote.familiarTeamRooms, residents: people, pipName: pipName, theme: theme)
         ZStack(alignment: .topLeading) {
             IslandRenderContainer(residents: people, isVisible: isVisible && scenePhase == .active,
                                   clockOverride: clockOverride, venues: town.venues, level: town.progress.level,
                                   onOpenVenue: { store.openRoomFromIsland($0) },
                                   onOpenPlot: { store.openNewRoomFromIsland() },
-                                  avoidRects: hudFrames.values.sorted { $0.minY < $1.minY }) { resident, voice in
+                                  avoidRects: hudFrames.values.sorted { $0.minY < $1.minY }, theme: theme) { resident, voice in
                 store.openFromIsland(agentID: resident.agentID, voice: voice)
             }
             .ignoresSafeArea(edges: .bottom)
@@ -117,7 +120,9 @@ struct FamiliarIslandView: View {
 
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 8) {
-                    IslandStatusCard(title: "\(pipName)’s Isle", date: shownDate, sun: sun)
+                    IslandStatusCard(title: theme.islandName(pip: pipName), date: shownDate, sun: sun) {
+                        showingSettings = true
+                    }
                     IslandLevelCard(progress: town.progress, buildings: town.venues.count)
                 }
                 .islandHUDFrame("status", into: $hudFrames)
@@ -151,6 +156,10 @@ struct FamiliarIslandView: View {
         .onAppear {
             now = Date()
             IslandSceneHolder.shared.location.refresh()
+        }
+        .sheet(isPresented: $showingSettings) {
+            IslandSettingsSheet(themeRaw: $themeRaw, progress: town.progress, pipName: pipName)
+                .presentationDetents([.medium, .large])
         }
         .sheet(item: $editing) { r in
             IslandLookEditor(resident: r) { look in
@@ -204,6 +213,7 @@ struct IslandStatusCard: View {
     let title: String
     let date: Date
     let sun: IslandSunState
+    var onSettings: (() -> Void)? = nil
 
     private var subtitle: String {
         let day = date.formatted(.dateTime.weekday(.abbreviated))
@@ -219,19 +229,87 @@ struct IslandStatusCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title)
-                .font(.system(.title3, design: .rounded).weight(.bold))
-                .foregroundStyle(IslandHUDStyle.ink)
-            Text(subtitle)
-                .font(.system(.footnote, design: .rounded).weight(.semibold))
-                .foregroundStyle(IslandHUDStyle.inkSoft)
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(.title3, design: .rounded).weight(.bold))
+                    .foregroundStyle(IslandHUDStyle.ink)
+                Text(subtitle)
+                    .font(.system(.footnote, design: .rounded).weight(.semibold))
+                    .foregroundStyle(IslandHUDStyle.inkSoft)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("island.status")
+            if let onSettings {
+                Button(action: onSettings) {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(.body, design: .rounded).weight(.semibold))
+                        .foregroundStyle(IslandHUDStyle.inkSoft)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, -8)
+                .padding(.vertical, -8)
+                .accessibilityLabel("Island settings")
+                .accessibilityIdentifier("island.settings")
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .islandStitched()
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("island.status")
+    }
+}
+
+/// Island settings: the art theme (more island options land here later).
+struct IslandSettingsSheet: View {
+    @Binding var themeRaw: String
+    let progress: IslandTown.Progress
+    let pipName: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    ForEach(IslandTheme.allCases) { theme in
+                        Button {
+                            themeRaw = theme.rawValue
+                        } label: {
+                            HStack(alignment: .top, spacing: 12) {
+                                Image(systemName: theme.rawValue == themeRaw ? "checkmark.circle.fill" : "circle")
+                                    .font(.title3)
+                                    .foregroundStyle(theme.rawValue == themeRaw ? IslandHUDStyle.leaf : .secondary)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(theme == .fest ? "\(pipName)’s Fest" : theme.title)
+                                        .font(.system(.headline, design: .rounded))
+                                        .foregroundStyle(.primary)
+                                    Text(theme.blurb)
+                                        .font(.system(.subheadline, design: .rounded))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(theme.rawValue == themeRaw ? .isSelected : [])
+                        .accessibilityIdentifier("island.theme.\(theme.rawValue)")
+                    }
+                } header: {
+                    Text("Theme")
+                } footer: {
+                    Text("Both themes show the same bots, group chats and level (now Level \(progress.level), \(progress.messages) messages). Only the art changes.")
+                }
+            }
+            .navigationTitle("Island")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                        .accessibilityIdentifier("island.settings.done")
+                }
+            }
+        }
     }
 }
 
