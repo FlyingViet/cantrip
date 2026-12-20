@@ -134,6 +134,20 @@ def build() -> dict:
         "corrected": {"outcomes": ["written", "dropped", "dropped", "dropped", "written"], "process": "running",
                       "failure_reports": 1, "note_lines_dropped": 3},
     }
+    files["engine_stale_launch_constraint.json"] = {
+        "id": "fixture-engine-stale-launch-constraint", "ledger_entry": "engine-not-respawned-after-rebuild",
+        "title": "The engine exits after its app was rebuilt in place, and launchd cannot spawn the new executable",
+        "provenance": "Reconstructed from launchd's log of the incident: every respawn failed on the agent's "
+                      "launch constraint, each kickstart was answered as a success and the agent stayed "
+                      "'enabled', for 20 minutes, until it was booted out and registered again by hand. "
+                      "Times and outcomes only.",
+        "policy": {"confirm_within": 30, "repair_settles": 20},
+        "scenario": {"spawn_fails_until_registered_again": True, "kickstart_reports_success": True,
+                     "registered_status": "enabled", "engine_up_after_registering_s": 1},
+        "observed_for_s": 1200,
+        "recorded_bug": {"running_after_s": None, "repairs": []},
+        "corrected": {"repairs": ["reregister"], "running_within_s": 50},
+    }
     return files
 
 

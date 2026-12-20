@@ -20,6 +20,7 @@
 
   "diff-limit-classification": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "failover class, limit verdict and reset time of every corpus phrase match an independent reference"},
   "diff-replay-window": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the broker's replay-or-resync choice matches an independent reference for every cursor, ring size and gap limit in the grid"},
+  "diff-engine-recovery-decisions": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "EngineRecovery.nextAction against the reference over 2160 combinations of time, repairs tried and repairs available"},
   "diff-relay-decisions": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "every hello in the model's input space gets the decision the spec's decision function gives"},
   "probe-relay-strict-backend": {"tier": "DIFFERENTIAL", "exercises": "real-code", "probe": true, "summary": "probe of an open question: would the relay also pass the stricter rule (a stamped backend must be one the registry holds for that tab)?"},
   "probe-relay-unknown-tab-claim": {"tier": "DIFFERENTIAL", "exercises": "real-code", "probe": true, "summary": "probe of an open gap: does the relay reject an unstamped backend claim for a tab the registry does not know?"},
@@ -29,6 +30,7 @@
   "fixture-prompt-hidden-until-reopen": {"tier": "REPLAY FIXTURE", "exercises": "fixture", "summary": "a count change that arms no refresh is forbidden; the refreshing sequence is allowed"},
   "fixture-relay-failover-home": {"tier": "REPLAY FIXTURE", "exercises": "fixture", "summary": "rejecting the backend the host launched for Home after a failover is forbidden; accepting it is allowed"},
   "fixture-individual-quota-phrase": {"tier": "REPLAY FIXTURE", "exercises": "fixture", "summary": "the quota-reached wording is a usage limit with its reset time, for the reference and the real classifier"},
+  "fixture-engine-stale-launch-constraint": {"tier": "REPLAY FIXTURE", "exercises": "real-code", "summary": "the real EngineRecovery, replaying the incident against a simulated launchd, registers the agent again at 30 s and has the engine back within the bound"},
   "fixture-log-write-enospc": {"tier": "REPLAY FIXTURE", "exercises": "real-code", "summary": "the real LogWriter, driven through a disk that fills and has room again, drops and reports instead of aborting"},
   "fixture-transcript-row-frames": {"tier": "REPLAY FIXTURE", "exercises": "fixture", "summary": "row frames laid out with a recycled cell's stale height intersect; the corrected frames do not"},
 
@@ -42,12 +44,14 @@
   "contract-transcript-recycled-row-reset": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a recycled transcript cell drops the previous row's content before measuring"},
   "contract-restart-checks-stamp": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the restart paths call the staged-build stamp check before anything else changes"},
   "contract-log-append-throws": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Log.swift and the crash watcher append with seekToEnd / write(contentsOf:), and a failed write is dropped and reported instead of raised"},
+  "contract-watcher-confirms-engine": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the crash watcher and the window app are wired to EngineRecovery, and the repair boots out, unregisters and registers the agent (never under a test home)"},
   "contract-maintenance-gates-build": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "paired-device rebuild and update run make verify-gate before make app (the order make test-maintenance runs for real)"},
 
   "suite-make-check": {"tier": "EXISTING SUITE", "exercises": "suite", "summary": "make check (linters, parity, guards, privacy scan)"},
   "suite-fuzz-child-tab-merge": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ChildTabMergeFuzzXCTests (seeded state-machine fuzz with shrinking)"},
   "suite-sse-regressions": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "RemoteSSECatchUpPlanXCTests and RemoteSSEResyncXCTests"},
   "suite-relay-identity-regressions": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "MCPRelayBackendIdentityXCTests"},
+  "suite-engine-recovery": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "EngineRecoveryXCTests: confirm, register again, start directly, give up, daemon, test-home refusal"},
   "suite-log-write-failure": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "LogWriteFailureXCTests: appends to a closed descriptor, a read-only handle and a full disk image come back as errors"},
   "suite-verification-stamp": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "VerificationStampXCTests: the restart gate's embedded-stamp check and logged override"},
 
@@ -110,9 +114,33 @@
    "status": "fixed",
    "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-19 15:45: the engine (build before v1.1.36-45) aborted in Log.write on an uncaught NSFileHandleOperationException; the unified log gives the reason as `-[NSConcreteFileHandle writeData:]: No space left on device`. The fix is committed on a child branch and is in no installed build yet."},
    "obligations": ["fixture-log-write-enospc", "suite-log-write-failure", "contract-log-append-throws"]
+  },
+  {
+   "id": "engine-not-respawned-after-rebuild",
+   "title": "After a crash the background engine stayed down for 20 minutes: its app had been rebuilt in place and launchd could not spawn the new executable",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "unresolved",
+   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-19 15:45 to 16:05, launchd's log: the first respawn ended in `OS_REASON_CODESIGNING | Launch Constraint Violation`, the next 130 in `Unable to get updated LWCR`, each of the window app's kickstarts was answered `launch already in progress`, and the agent stayed enabled. The engine returned within a second once the agent was booted out by hand and the app registered it again. The fix is committed on a child branch and is in no installed build yet."},
+   "obligations": ["diff-engine-recovery-decisions", "fixture-engine-stale-launch-constraint", "suite-engine-recovery", "contract-watcher-confirms-engine"]
   }
  ],
  "unresolved_failures": [
+  {
+   "id": "engine-recovery-unproven-on-launchd",
+   "entry": "engine-not-respawned-after-rebuild",
+   "kind": "missing proof",
+   "summary": "No test kills a real engine after its bundle changed: the decisions are proven against a simulated launchd, the repair itself (bootout, unregister, register through SMAppService) has not run.",
+   "evidence": "EngineRecoveryXCTests and the replay fixture drive the real EngineRecovery with a fake launchd. That registering again clears the stale launch constraint rests on the incident's own log (16:05:40: bootout, then the app's unregister and register, engine running 0.4 s later). Whether the crash watcher's helper process may call SMAppService is untested; starting the engine directly is the fallback if it may not.",
+   "closes_when": "On an installed build, the engine is killed after Cantrip.app's executable was replaced and Cantrip.log shows `recovery: the background engine is running again` within the bound."
+  },
+  {
+   "id": "engine-recovery-pending-install",
+   "entry": "engine-not-respawned-after-rebuild",
+   "kind": "external wait",
+   "summary": "The running host's watcher still logs one line and leaves; its window app still only kickstarts.",
+   "evidence": "Pending install: the installed host is v1.1.36-45-gb5576787, built before the fix.",
+   "closes_when": "A host build containing the fix is installed and restarted, and `install.host` is updated with that build."
+  },
   {
    "id": "log-write-fix-pending-install",
    "entry": "log-write-aborts-host",

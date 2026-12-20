@@ -1,0 +1,27 @@
+{
+ "corrected": {
+  "repairs": [
+   "reregister"
+  ],
+  "running_within_s": 50
+ },
+ "id": "fixture-engine-stale-launch-constraint",
+ "ledger_entry": "engine-not-respawned-after-rebuild",
+ "observed_for_s": 1200,
+ "policy": {
+  "confirm_within": 30,
+  "repair_settles": 20
+ },
+ "provenance": "Reconstructed from launchd's log of the incident: every respawn failed on the agent's launch constraint, each kickstart was answered as a success and the agent stayed 'enabled', for 20 minutes, until it was booted out and registered again by hand. Times and outcomes only.",
+ "recorded_bug": {
+  "repairs": [],
+  "running_after_s": null
+ },
+ "scenario": {
+  "engine_up_after_registering_s": 1,
+  "kickstart_reports_success": true,
+  "registered_status": "enabled",
+  "spawn_fails_until_registered_again": true
+ },
+ "title": "The engine exits after its app was rebuilt in place, and launchd cannot spawn the new executable"
+}

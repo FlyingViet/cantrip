@@ -22,6 +22,8 @@ enum CrashRecovery {
         let bundlePath: String
         /// A headless host is restarted by its supervisor (launchd/systemd), never reopened as the app.
         var headless: Bool? = nil
+        /// The background engine (Cantrip.app's login agent), whose registration can be repaired.
+        var engine: Bool? = nil
     }
 
     private static let crashWindow: TimeInterval = 60
@@ -67,7 +69,8 @@ enum CrashRecovery {
             startedAt: Date(),
             buildIdentity: buildIdentity,
             bundlePath: Bundle.main.bundlePath,
-            headless: HostMode.isHeadless ? true : nil
+            headless: HostMode.isHeadless ? true : nil,
+            engine: HostMode.isEngine ? true : nil
         )
         let markerURL = stateDirectory
             .appendingPathComponent("run-\(marker.id.uuidString).json")
@@ -102,7 +105,10 @@ enum CrashRecovery {
         currentMarkerURL = nil
     }
 
-    static func runWatcher(markerPath: String) {
+    /// `recoverHeadless` confirms that a headless host came back and repairs its supervisor's
+    /// registration when it didn't (`EngineRecovery`); it gets the host that exited and its bundle.
+    static func runWatcher(markerPath: String,
+                           recoverHeadless: ((EngineRecovery.Host, String) -> Void)? = nil) {
         let markerURL = URL(fileURLWithPath: markerPath)
         guard let marker: RunMarker = read(from: markerURL) else { return }
 
@@ -127,7 +133,13 @@ enum CrashRecovery {
         appendLog("crash: unexpected exit of pid \(marker.pid), build \(marker.buildIdentity), bundle \(marker.bundlePath)")
 
         if marker.headless == true {
-            appendLog("recovery: headless host exited; its supervisor restarts it")
+            // launchd restarts it, unless it can't: the watcher checks that it did.
+            let exited = EngineRecovery.Host(pid: marker.pid, mode: marker.engine == true ? "engine" : "headless")
+            if let recoverHeadless {
+                recoverHeadless(exited, marker.bundlePath)
+            } else {
+                appendLog("recovery: headless host exited; its supervisor restarts it")
+            }
         } else if shouldRelaunch {
             relaunchExactBundle(marker.bundlePath)
         } else {
@@ -286,7 +298,7 @@ enum CrashRecovery {
         try data.write(to: url, options: .atomic)
     }
 
-    private static func appendLog(_ message: String) {
+    static func appendLog(_ message: String) {
         let directory = logURL.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let timestamp = ISODate.string(from: Date())

@@ -37,6 +37,13 @@ messages; both show as chips you can remove. With Settings › Appearance › In
   appear while Cantrip.app is open.
 - `cantrip status` says "background agents for Cantrip.app"; `cantrip daemon restart` restarts the
   engine. To stop it, turn the setting off.
+- If the engine exits unexpectedly, macOS starts it again. Cantrip checks that it did: when no
+  engine is running 30 seconds after it went down, Cantrip registers the login item again (macOS
+  may show its "background item added" notice), and if that doesn't bring it back within 20
+  seconds, starts the engine itself. This covers a crash after Cantrip.app was rebuilt or updated
+  in place, where macOS refuses to start the item it registered for the older build.
+  `~/Library/Logs/Cantrip.log` records each step in lines starting `recovery:`. The engine is left
+  stopped when you turned the setting off or the item needs your approval in System Settings.
 - It needs macOS 26 and the Home window, and it can't be combined with `cantrip daemon start`.
 - The panel in this mode doesn't have the extensions pane, side-by-side council panes or on-screen
   tooltips yet.

@@ -31,6 +31,11 @@ final class ClientAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, 
     private var syncing = false
     private var switching = false
     private var lastStart: Date?
+    /// Since when no engine has held the host lock, and the repairs of its login agent since then.
+    private var engineDownSince: Date?
+    private var lastRepair: Date?
+    private var repairs = 0
+    private var repairing = false
     private var loggedWaiting = false
     private var settingsOpen = false
     /// A window asked for before the engine answered, and when.
@@ -268,9 +273,20 @@ final class ClientAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, 
                 switchToHost(openHome: HomeWindow.isOpen, openSettings: settingsOpen)
                 return
             }
+            engineDownSince = engineDownSince ?? Date()
             startEngineIfDue()
+            repairEngineIfDue()
             failPendingOpenIfStale()
             return
+        }
+        if let downSince = engineDownSince {
+            if repairs > 0, let pid = BackgroundEngine.runningPID {
+                Log.write("recovery: the background engine is running again as pid \(pid), "
+                    + "\(Int(Date().timeIntervalSince(downSince))) s after it went down (after registering its login agent again)")
+            }
+            engineDownSince = nil
+            lastRepair = nil
+            repairs = 0
         }
         syncing = true
         let after = cursor, outbox = outbox
@@ -331,7 +347,33 @@ final class ClientAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         }
     }
 
+    /// Kickstarts stopped working: launchd keeps the agent but can't spawn it (a rebuilt
+    /// executable no longer matches its launch constraint, `EngineRecovery`), and reports every
+    /// kickstart as a success. Registering the agent again is what brings the engine back.
+    private func repairEngineIfDue() {
+        guard !repairing, let downSince = engineDownSince, HostLock.holder() == nil else { return }
+        let now = Date()
+        guard EngineRecovery.appRepairDue(downFor: now.timeIntervalSince(downSince),
+                                          sinceLastRepair: lastRepair.map { now.timeIntervalSince($0) },
+                                          retry: EngineRecovery.appRetryInterval(after: repairs)) else { return }
+        repairing = true
+        lastRepair = now
+        repairs += 1
+        Log.write("recovery: no background engine for \(Int(now.timeIntervalSince(downSince))) s; registering its login agent again")
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = BackgroundEngine.repairRegistration()
+            Log.write("recovery: registering its login agent again: \(result)")
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.repairing = false
+                    self.lastStart = Date()
+                }
+            }
+        }
+    }
+
     private func startEngineIfDue() {
+        if repairing { return }
         if let lastStart, Date().timeIntervalSince(lastStart) < 10 { return }
         lastStart = Date()
         if let holder = HostLock.holder() {

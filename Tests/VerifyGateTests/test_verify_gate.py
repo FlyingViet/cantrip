@@ -25,7 +25,7 @@ sys.path.insert(0, str(ROOT / "Verification"))
 
 from gate import SCHEMA, cli, contracts, fingerprint, ledger, obligations, store, suites  # noqa: E402
 from gate.model import Control, Result  # noqa: E402
-from reference import limit_phrases, replay_window  # noqa: E402
+from reference import engine_recovery, limit_phrases, replay_window  # noqa: E402
 from specs import engine  # noqa: E402
 
 
@@ -264,7 +264,8 @@ class TraceConformanceTests(unittest.TestCase):
 
     def test_committed_fixtures_replay_as_recorded(self):
         for result in obligations.replay_fixtures(None):
-            if result.id in ("fixture-individual-quota-phrase", "fixture-log-write-enospc"):
+            if result.id in ("fixture-individual-quota-phrase", "fixture-log-write-enospc",
+                             "fixture-engine-stale-launch-constraint"):
                 continue  # needs the Swift recording
             self.assertTrue(result.ok, f"{result.id}: {result.detail} / {result.control.detail}")
 
@@ -281,6 +282,38 @@ class TraceConformanceTests(unittest.TestCase):
         by_id = {r.id: r for r in obligations.replay_fixtures({"artifacts": {"log_write_failures.json": survived}})}
         self.assertTrue(by_id["fixture-log-write-enospc"].ok)
         self.assertFalse({r.id: r for r in obligations.replay_fixtures(None)}["fixture-log-write-enospc"].passed)
+
+    def test_engine_recovery_reference_recovers_from_the_incident_and_the_old_rule_does_not(self):
+        fixture = json.loads((ROOT / "Verification/fixtures/traces/engine_stale_launch_constraint.json").read_text())
+        repairs, horizon = ["reregister", "launchDirectly"], fixture["observed_for_s"]
+        fixed = engine_recovery.simulate(engine_recovery.next_action, fixture["scenario"], repairs, horizon)
+        self.assertEqual(fixed, {"running_after_s": 31, "repairs": ["reregister"]})
+        self.assertIsNone(obligations.engine_replay_problem(fixture, fixed))
+        before = engine_recovery.simulate(engine_recovery.next_action_before_fix, fixture["scenario"], repairs, horizon)
+        self.assertEqual(before, fixture["recorded_bug"])
+        self.assertIn("no engine is running again", obligations.engine_replay_problem(fixture, before))
+        # Too late, too eager and the wrong repair are each rejected.
+        self.assertIn("only after", obligations.engine_replay_problem(fixture, {"running_after_s": 51, "repairs": ["reregister"]}))
+        self.assertIn("before the supervisor", obligations.engine_replay_problem(fixture, {"running_after_s": 5, "repairs": ["reregister"]}))
+        self.assertIn("instead of", obligations.engine_replay_problem(fixture, {"running_after_s": 40, "repairs": ["launchDirectly"]}))
+        # A launchd that can respawn is left alone.
+        healthy = dict(fixture["scenario"], spawn_fails_until_registered_again=False)
+        self.assertEqual(engine_recovery.simulate(engine_recovery.next_action, healthy, repairs, horizon),
+                         {"running_after_s": 10, "repairs": []})
+        # A registration that does not help is followed by a direct start, then by giving up.
+        self.assertEqual([engine_recovery.next_action(False, e, n, s, repairs) for e, n, s in
+                          ((29, 0, 29), (30, 0, 30), (49, 1, 19), (50, 1, 20), (69, 2, 19), (70, 2, 20))],
+                         ["wait", "reregister", "wait", "launchDirectly", "wait", "giveUp"])
+        row = {"hostRunning": False, "elapsed": 30, "repairsTried": 0, "sinceLastRepair": 30, "repairs": repairs,
+               "action": "reregister"}
+        self.assertEqual(obligations.engine_decision_mismatches([row]), [])
+        self.assertEqual(len(obligations.engine_decision_mismatches([dict(row, action="wait")])), 1)
+        recording = {"policy": fixture["policy"], "replay": fixed, "decisions": [row]}
+        by_id = {r.id: r for r in obligations.replay_fixtures({"artifacts": {"engine_recovery.json": recording}})}
+        self.assertTrue(by_id["fixture-engine-stale-launch-constraint"].ok, by_id["fixture-engine-stale-launch-constraint"].detail)
+        other = dict(recording, policy={"confirm_within": 300, "repair_settles": 20})
+        by_id = {r.id: r for r in obligations.replay_fixtures({"artifacts": {"engine_recovery.json": other}})}
+        self.assertFalse(by_id["fixture-engine-stale-launch-constraint"].passed)
 
     def test_fixtures_are_what_the_generators_write(self):
         result = obligations.fixtures_current()
@@ -349,6 +382,21 @@ class FailClosedEvaluationTests(unittest.TestCase):
         for oid in ("tlc-SSEResyncReplay", "exec-spec-SSEResyncReplay", "trace-sse-broker", "diff-replay-window",
                     "diff-limit-classification", "diff-relay-decisions", "suite-make-check",
                     "suite-fuzz-child-tab-merge", "ledger-coverage"):
+            self.assertFalse(by_id[oid].ok, oid)
+
+    def test_one_recording_does_not_break_the_evaluation_of_another(self):
+        # Engine decisions alone, with no relay recording: every differential obligation and both
+        # probes must still be evaluated (a reused variable once fed these rows to the relay probe).
+        repairs = ["reregister", "launchDirectly"]
+        cases = [(running, elapsed, tried, since) for running in (False, True) for elapsed in (0, 29, 30, 60)
+                 for tried in (0, 1, 2) for since in (0, 20)]
+        decisions = [{"hostRunning": running, "elapsed": elapsed, "repairsTried": tried, "sinceLastRepair": since,
+                      "repairs": repairs, "action": engine_recovery.next_action(running, elapsed, tried, since, repairs)}
+                     for running, elapsed, tried, since in cases]
+        by_id = {r.id: r for r in obligations.differential({"artifacts": {"engine_recovery.json": {"decisions": decisions}}})}
+        self.assertTrue(by_id["diff-engine-recovery-decisions"].ok, by_id["diff-engine-recovery-decisions"].detail)
+        self.assertTrue(by_id["diff-engine-recovery-decisions"].control.caught)
+        for oid in ("diff-relay-decisions", "probe-relay-strict-backend", "probe-relay-unknown-tab-claim"):
             self.assertFalse(by_id[oid].ok, oid)
 
     def test_source_contracts_hold_on_this_checkout_and_catch_their_mutations(self):

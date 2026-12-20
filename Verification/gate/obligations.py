@@ -16,7 +16,7 @@ VERIFICATION = Path(__file__).resolve().parent.parent
 if str(VERIFICATION) not in sys.path:
     sys.path.insert(0, str(VERIFICATION))
 
-from reference import limit_phrases, replay_window  # noqa: E402
+from reference import engine_recovery, limit_phrases, replay_window  # noqa: E402
 from specs import engine  # noqa: E402
 from specs.backend_failover import BackendFailoverLifecycle  # noqa: E402
 from specs.prompt_delivery import InputPromptDelivery  # noqa: E402
@@ -205,6 +205,16 @@ def relay_mismatches(rows: List[dict], spec: MCPRelayIdentity) -> List[dict]:
     return out
 
 
+def engine_decision_mismatches(rows: List[dict], rule=engine_recovery.next_action) -> List[dict]:
+    out = []
+    for row in rows:
+        want = rule(row["hostRunning"], row["elapsed"], row["repairsTried"], row["sinceLastRepair"], row["repairs"])
+        if row["action"] != want:
+            out.append({"case": {k: row[k] for k in ("hostRunning", "elapsed", "repairsTried", "sinceLastRepair", "repairs")},
+                        "implementation": row["action"], "reference": want})
+    return out
+
+
 def differential(swift: Optional[dict]) -> List[Result]:
     artifacts = (swift or {}).get("artifacts") or {}
     results = []
@@ -249,6 +259,22 @@ def differential(swift: Optional[dict]) -> List[Result]:
         if rows and not bad else (f"{len(bad)} of {len(rows)} decisions disagree" if rows else "no recording"),
         Control("the pre-fix rule (only the tab's configured backend is accepted) in place of the spec", bool(caught),
                 f"{len(caught)} real decisions disagree with it" if caught else "no disagreement"),
+        json.dumps(bad[0], sort_keys=True) if bad else "", "swift-host"))
+
+    engine_rows = (artifacts.get("engine_recovery.json") or {}).get("decisions") or []
+    bad = engine_decision_mismatches(engine_rows)
+    # The broken implementation: the watcher that trusted the supervisor and never repaired anything.
+    broken_rows = [dict(r, action=engine_recovery.next_action_before_fix(
+        r["hostRunning"], r["elapsed"], r["repairsTried"], r["sinceLastRepair"], r["repairs"])) for r in engine_rows]
+    caught = engine_decision_mismatches(broken_rows)
+    results.append(Result(
+        "diff-engine-recovery-decisions", "DIFFERENTIAL", bool(engine_rows) and not bad,
+        f"{len(engine_rows)} decisions (host up or down, time since the exit, repairs tried and available): "
+        f"EngineRecovery.nextAction decides as the reference does"
+        if engine_rows and not bad else (f"{len(bad)} of {len(engine_rows)} decisions disagree" if engine_rows else "no recording"),
+        Control("a watcher that only waits for the supervisor, in place of the real decisions", bool(caught),
+                f"{len(caught)} decisions disagree with the reference, first: {json.dumps(caught[0]['case'], sort_keys=True)}"
+                if caught else "no disagreement"),
         json.dumps(bad[0], sort_keys=True) if bad else "", "swift-host"))
 
     # Probes of two open questions in the ledger: each is expected to fail while its item is open.
@@ -300,6 +326,22 @@ def log_write_problem(fixture: dict, observed: dict) -> Optional[str]:
         return "the log does not say how many lines were dropped"
     if observed.get("closed_descriptor_threw") is False:
         return "a write to a closed descriptor did not come back as an error"
+    return None
+
+
+def engine_replay_problem(fixture: dict, observed: dict) -> Optional[str]:
+    """Why `observed` is not a recovery from the fixture's incident, or None."""
+    want, policy = fixture["corrected"], fixture["policy"]
+    after, repairs = observed.get("running_after_s"), observed.get("repairs") or []
+    if after is None:
+        return (f"no engine is running again (repairs made: {repairs or 'none'}); "
+                f"the incident stayed like this for {fixture['observed_for_s']} s")
+    if after > want["running_within_s"]:
+        return f"the engine runs again only after {after} s (bound: {want['running_within_s']} s)"
+    if repairs and after < policy["confirm_within"]:
+        return f"the agent was repaired before the supervisor's {policy['confirm_within']} s were up"
+    if repairs != want["repairs"]:
+        return f"repairs {repairs} instead of {want['repairs']}"
     return None
 
 
@@ -375,6 +417,34 @@ def replay_fixtures(swift: Optional[dict]) -> List[Result]:
     except (OSError, ValueError, KeyError) as error:
         results.append(Result("fixture-log-write-enospc", "REPLAY FIXTURE", False, f"fixture unusable: {error}",
                               Control("the outcomes as the bug produced them", False, "fixture unusable")))
+
+    try:
+        fixture = _load("engine_stale_launch_constraint.json")
+        recording = ((swift or {}).get("artifacts") or {}).get("engine_recovery.json") or {}
+        real = recording.get("replay")
+        repairs = ["reregister", "launchDirectly"]
+        reference = engine_recovery.simulate(engine_recovery.next_action, fixture["scenario"], repairs, fixture["observed_for_s"])
+        before = engine_recovery.simulate(engine_recovery.next_action_before_fix, fixture["scenario"], repairs,
+                                          fixture["observed_for_s"])
+        if real is None:
+            good = "no recording of the real EngineRecovery"
+        elif recording.get("policy") != fixture["policy"]:
+            good = f"the real policy is {recording.get('policy')}, the fixture was written for {fixture['policy']}"
+        else:
+            good = (engine_replay_problem(fixture, real) or engine_replay_problem(fixture, reference)
+                    or (None if before == fixture["recorded_bug"] else
+                        f"the fixture's bug does not follow from the pre-fix rule: {before}"))
+        bad = engine_replay_problem(fixture, fixture["recorded_bug"])
+        results.append(Result(
+            "fixture-engine-stale-launch-constraint", "REPLAY FIXTURE", good is None,
+            (f"{fixture['title']}: the real EngineRecovery, against a launchd that fails every spawn until the agent is "
+             f"registered again, has the engine running {real['running_after_s']:g} s after the exit "
+             f"(repairs: {', '.join(real['repairs'])})") if good is None else good,
+            Control("the incident as it went (kickstarts only, nothing registered again)", bad is not None,
+                    bad or "the outage was accepted")))
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        results.append(Result("fixture-engine-stale-launch-constraint", "REPLAY FIXTURE", False, f"fixture unusable: {error}",
+                              Control("the incident as it went", False, "fixture unusable")))
     return results
 
 
@@ -447,4 +517,6 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
         suite("suite-verification-stamp", ["VerificationStampXCTests"], "restart gate (embedded stamp check)"),
         suite("suite-log-write-failure", ["LogWriteFailureXCTests"],
               "log writes that fail (closed descriptor, read-only handle, full volume)"),
+        suite("suite-engine-recovery", ["EngineRecoveryXCTests"],
+              "headless host recovery against a simulated launchd"),
     ]

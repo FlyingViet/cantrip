@@ -30,7 +30,15 @@ if CommandLine.arguments.dropFirst().first == AgentPolicyBackstop.hookArgument {
 
 if let watcherFlag = CommandLine.arguments.firstIndex(of: "--cantrip-crash-watcher"),
    CommandLine.arguments.indices.contains(watcherFlag + 1) {
-    CrashRecovery.runWatcher(markerPath: CommandLine.arguments[watcherFlag + 1])
+    CrashRecovery.runWatcher(markerPath: CommandLine.arguments[watcherFlag + 1]) { exited, bundlePath in
+        EngineRecovery.run(exited: exited, environment: BackgroundEngine.watcherEnvironment(exited: exited, bundlePath: bundlePath))
+    }
+    exit(EXIT_SUCCESS)
+}
+
+// The crash watcher's repair of the engine's login agent, run from the bundle as it is on disk now.
+if CommandLine.arguments.dropFirst().first == BackgroundEngine.repairArgument {
+    print(BackgroundEngine.repairRegistration())
     exit(EXIT_SUCCESS)
 }
 

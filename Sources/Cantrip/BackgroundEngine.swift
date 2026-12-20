@@ -123,6 +123,145 @@ enum BackgroundEngine {
         }
     }
 
+    // MARK: - Recovery
+
+    /// `Cantrip --cantrip-engine-repair`: `repairRegistration` in a process started from the
+    /// bundle on disk, for the crash watcher (which still runs the build that crashed).
+    static let repairArgument = "--cantrip-engine-repair"
+
+    /// launchd's own view of the agent: its pid when the job is running.
+    static func launchdRunningPID(printOutput: String) -> Int32? {
+        // Only the job's own keys (one tab deep); nested blocks have a `state` too.
+        let lines = printOutput.split(separator: "\n").filter { $0.hasPrefix("\t") && !$0.hasPrefix("\t\t") }
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        guard lines.contains("state = running") else { return nil }
+        return lines.first { $0.hasPrefix("pid = ") }.flatMap { Int32($0.dropFirst("pid = ".count)) }
+    }
+
+    /// Loads the login agent again from this bundle as it is on disk: boots the stale job out of
+    /// launchd, unregisters and registers it, which also refreshes the launch constraint that a
+    /// rebuilt executable no longer matches. Says what happened, for the log. One process at a
+    /// time; does nothing while a host runs or launchd reports the agent running.
+    static func repairRegistration() -> String {
+        // A test home shares this user's launchd: its engine must never touch the real agent.
+        guard ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"] == nil else {
+            return "skipped under a test home (CFFIXED_USER_HOME)"
+        }
+        let service = service
+        let lockURL = CantripPaths.cache("recovery").appendingPathComponent("engine-repair.lock")
+        try? FileManager.default.createDirectory(at: lockURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let fd = open(lockURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        if fd >= 0 { flock(fd, LOCK_EX) }
+        defer {
+            if fd >= 0 {
+                flock(fd, LOCK_UN)
+                close(fd)
+            }
+        }
+        if let holder = HostLock.holder() { return "skipped: Cantrip is already running (pid \(holder.pid), \(holder.mode))" }
+        // Registering again can't approve it, and would only show the macOS prompt again.
+        if service.status == .requiresApproval { return "skipped: \(approvalMessage)" }
+        if let stamp = try? String(contentsOf: lockURL, encoding: .utf8), let last = TimeInterval(stamp.trimmingCharacters(in: .whitespacesAndNewlines)),
+           case let age = Date().timeIntervalSince1970 - last, age >= 0, age < EngineRecovery.Policy.standard.repairSettles {
+            return "skipped: another Cantrip process registered it \(Int(age)) s ago"
+        }
+        let target = "gui/\(getuid())/\(label)"
+        func launchctl(_ arguments: [String]) -> ProcessRunner.Result? {
+            try? ProcessRunner.run("/bin/launchctl", arguments, errorOutput: .merge, timeout: 15)
+        }
+        func brief(_ result: ProcessRunner.Result?) -> String {
+            guard let result else { return "could not run" }
+            if result.succeeded { return "ok" }
+            return result.text.split(separator: "\n").first.map(String.init) ?? "failed"
+        }
+        if let pid = launchdRunningPID(printOutput: launchctl(["print", target])?.text ?? "") {
+            return "skipped: launchd reports \(label) running as pid \(pid)"
+        }
+
+        var notes = ["bootout: " + brief(launchctl(["bootout", target]))]
+        do {
+            try service.unregister()
+            notes.append("unregister: ok")
+        } catch {
+            notes.append("unregister: \(error.localizedDescription)")
+        }
+        do {
+            try service.register()
+            notes.append("register: ok")
+        } catch {
+            notes.append("register: \(error.localizedDescription)")
+            // Still registered as far as macOS is concerned: ask launchd to start what it has.
+            notes.append("kickstart: " + brief(launchctl(["kickstart", target])))
+        }
+        if service.status == .requiresApproval { notes.append(approvalMessage) }
+        try? String(Date().timeIntervalSince1970).write(to: lockURL, atomically: false, encoding: .utf8)
+        return notes.joined(separator: "; ")
+    }
+
+    /// Starts the engine from `bundlePath` without launchd, when registering it again didn't
+    /// bring it back. It takes the host lock like any engine; launchd's own copy, once it can
+    /// start again, finds the lock held and exits cleanly.
+    static func launchDirectly(bundlePath: String) -> String {
+        guard ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"] == nil else {
+            return "skipped under a test home (CFFIXED_USER_HOME)"
+        }
+        guard let executable = bundledExecutable(in: bundlePath) else {
+            return "no executable in \(bundlePath)"
+        }
+        let engine = Process()
+        engine.executableURL = URL(fileURLWithPath: executable)
+        engine.arguments = ["--headless", "--engine"]
+        engine.standardInput = FileHandle.nullDevice
+        engine.standardOutput = FileHandle.nullDevice
+        engine.standardError = FileHandle.nullDevice
+        do {
+            try engine.run()
+            return "started pid \(engine.processIdentifier) from \(bundlePath)"
+        } catch {
+            return "couldn't start \(executable): \(error.localizedDescription)"
+        }
+    }
+
+    /// The bundle's executable, waiting a little for one (a rebuild replaces it in place).
+    private static func bundledExecutable(in bundlePath: String, wait: TimeInterval = 15) -> String? {
+        let name = Bundle.main.executableURL?.lastPathComponent ?? "Cantrip"
+        let path = (bundlePath as NSString).appendingPathComponent("Contents/MacOS/\(name)")
+        let deadline = Date().addingTimeInterval(wait)
+        while !FileManager.default.isExecutableFile(atPath: path) {
+            guard Date() < deadline else { return nil }
+            usleep(500_000)
+        }
+        return path
+    }
+
+    /// What the crash watcher uses to confirm a headless host came back (`EngineRecovery.run`).
+    /// The watcher is the build that crashed, so the agent is registered by a fresh process from
+    /// the bundle on disk, whose signature is the one macOS will check.
+    static func watcherEnvironment(exited: EngineRecovery.Host, bundlePath: String) -> EngineRecovery.Environment {
+        let isEngine = exited.mode == "engine"
+        let testHome = ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"] != nil
+        return EngineRecovery.Environment(
+            host: { HostLock.holder().map { EngineRecovery.Host(pid: $0.pid, mode: $0.mode) } },
+            repairs: isEngine && !testHome ? [.reregister, .launchDirectly] : [],
+            shouldRecover: { isEnabled },
+            perform: { action in
+                switch action {
+                case .reregister:
+                    guard let executable = bundledExecutable(in: bundlePath) else { return "no executable in \(bundlePath)" }
+                    let result = try? ProcessRunner.run(executable, [repairArgument], errorOutput: .merge, timeout: 90)
+                    let text = result?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    return text.isEmpty ? "the repair helper \(result == nil ? "could not run" : "said nothing")" : text
+                case .launchDirectly:
+                    return launchDirectly(bundlePath: bundlePath)
+                default:
+                    return "nothing to do"
+                }
+            },
+            now: { Date().timeIntervalSince1970 },
+            sleep: { Thread.sleep(forTimeInterval: $0) },
+            log: { CrashRecovery.appendLog($0) })
+    }
+
     /// Stops the engine and keeps it from starting at login.
     static func stop() {
         do {

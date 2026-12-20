@@ -624,6 +624,14 @@ cantrip runs
 
 The log rotates at 10 MB; older lines are in `Cantrip.log.1` to `.3`.
 
+When a log line can't be written (a full disk, a log folder Cantrip can't write
+to), Cantrip keeps running and drops the line. It says so at most once a minute
+on standard error and in the system log (category `log` under Cantrip's bundle
+identifier), and the first line written afterwards says how many lines are
+missing and why. After the background engine exits unexpectedly,
+lines starting `recovery:` say whether it came back and what Cantrip did to
+start it ([Background engine](headless.md#keep-agents-running-when-cantrip-quits)).
+
 Include your OS version, backend, the exact error, the relevant build identity
 from the startup log, and steps to reproduce. Redact pairing tokens, API keys,
 private prompts, personal paths, and image content before sharing logs or
