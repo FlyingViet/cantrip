@@ -14,6 +14,7 @@ struct FamiliarCompanionAvatar: View {
 /// One header for every layout: Back at the top left while a section is open (compact layouts),
 /// the section's name, then voice, refresh and settings.
 struct FamiliarHeader: View {
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var store: FamiliarStore
     @ObservedObject var remote: CantripRemoteModel
     let isTwoPane: Bool
@@ -43,7 +44,7 @@ struct FamiliarHeader: View {
                 FamiliarClockAndBattery().padding(.trailing, 6)
             }
             Text(openSection?.title ?? "Familiar")
-                .font(.headline)
+                .font(FamiliarType.rounded(18, .semibold))
                 .lineLimit(1)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("familiar.header.title")
@@ -82,7 +83,7 @@ struct FamiliarHeader: View {
         .font(.body.weight(.medium))
         .dynamicTypeSize(...(showsInlineClockAndBattery ? DynamicTypeSize.xxxLarge : .accessibility5))
         .buttonStyle(.plain)
-        .foregroundStyle(.primary)
+        .foregroundStyle(FamiliarPalette.of(colorScheme).ink)
         .padding(.horizontal, 8)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("familiar.top.bar")
@@ -104,7 +105,7 @@ struct FamiliarCompactPages: View {
             switch store.section {
             case nil:
                 FamiliarHomeScreen(store: store, remote: remote)
-                    .background(Color(uiColor: .systemBackground))
+                    .background(FamiliarDaylightSky())
             case .suggestions:
                 page { FamiliarSuggestionsSection(store: store) }
             case .dashboard:
@@ -125,22 +126,20 @@ struct FamiliarCompactPages: View {
                 .frame(maxWidth: .infinity)
         }
         .refreshable { await store.refreshAll(silent: false) }
-        .background(Color(uiColor: .systemBackground))
+        .background(FamiliarDaylightSky())
         .cantripSpaceSwipeBack { store.section = nil }
     }
 }
 
-/// The iPhone home screen: the three parts, each with what's waiting in it.
+/// The iPhone home screen: a sentence about the day, then the three parts with what's waiting in each.
 struct FamiliarHomeScreen: View {
     @ObservedObject var store: FamiliarStore
     @ObservedObject var remote: CantripRemoteModel
+    @Environment(\.colorScheme) private var colorScheme
 
     private var suggestionsLine: String {
-        switch store.suggestions.count {
-        case 0: return store.scoutRunning ? "Looking for things worth doing…" : "Nothing waiting for approval"
-        case 1: return "1 waiting for your approval"
-        default: return "\(store.suggestions.count) waiting for your approval"
-        }
+        if let first = store.suggestions.first { return FamiliarRedaction.redact(first.title) }
+        return store.scoutRunning ? "Looking for things worth doing…" : "Nothing waiting for approval"
     }
 
     private var dashboardLine: String {
@@ -149,21 +148,43 @@ struct FamiliarHomeScreen: View {
     }
 
     private var companionLine: String {
+        if remote.selectedSession?.isStreaming == true { return "Working on it…" }
         let last = remote.selectedSession?.transcript.last { $0.isAssistantReply }
         let text = last?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if remote.selectedSession?.isStreaming == true { return "Working on it…" }
         return text.isEmpty ? "Talk or type to Familiar" : FamiliarRedaction.preview(text)
     }
 
     var body: some View {
+        let p = FamiliarPalette.of(colorScheme)
         ScrollView {
-            VStack(spacing: 12) {
-                card(.suggestions, line: suggestionsLine,
-                     preview: store.suggestions.first.map { FamiliarRedaction.redact($0.title) }, badge: store.suggestions.count)
-                card(.dashboard, line: dashboardLine, preview: nil, badge: 0)
-                card(.companion, line: companionLine, preview: nil, badge: 0)
+            VStack(alignment: .leading, spacing: 16) {
+                FamiliarDaylightSentence(next: FamiliarWeekItem.build(store.dashboardTiles).first,
+                                         waiting: store.suggestions.count, palette: p)
+                    .padding(.top, 8)
+                HStack(alignment: .top, spacing: 12) {
+                    tile(.suggestions, title: "Needs a yes", value: "\(store.suggestions.count)", line: suggestionsLine, p)
+                    tile(.dashboard, title: "Your day", value: nil, line: dashboardLine, p)
+                }
+                Button { open(.companion) } label: {
+                    HStack(spacing: 14) {
+                        FamiliarPresenceOrb(size: 52, active: remote.selectedSession?.isStreaming == true)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Talk to Familiar").font(FamiliarType.rounded(18, .semibold)).foregroundStyle(p.ink)
+                            Text(companionLine).font(FamiliarType.rounded(14)).foregroundStyle(p.secondary)
+                                .lineLimit(2).multilineTextAlignment(.leading)
+                        }
+                        Spacer(minLength: 0)
+                        chevron(p)
+                    }
+                    .familiarGlass()
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("familiar.home.companion")
             }
-            .padding(16)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
             .frame(maxWidth: 720)
             .frame(maxWidth: .infinity)
         }
@@ -171,50 +192,33 @@ struct FamiliarHomeScreen: View {
         .accessibilityIdentifier("familiar.home")
     }
 
-    private func card(_ section: FamiliarSection, line: String, preview: String?, badge: Int) -> some View {
-        Button {
-            guard CantripSwipeTaps.allowsTap() else { return }
-            store.section = section
-        } label: {
-            HStack(alignment: .top, spacing: 14) {
-                Image(systemName: section.symbol)
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(.tint)
-                    .frame(width: 44, height: 44)
-                    .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text(section.title).font(.headline)
-                        if badge > 0 {
-                            Text("\(badge)")
-                                .font(.caption.weight(.bold))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(Color.orange.opacity(0.25), in: Capsule())
-                        }
-                    }
-                    Text(line)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(3)
-                        .multilineTextAlignment(.leading)
-                    if let preview {
-                        Text(preview)
-                            .font(.footnote.weight(.medium))
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                    }
+    private func open(_ section: FamiliarSection) {
+        guard CantripSwipeTaps.allowsTap() else { return }
+        store.section = section
+    }
+
+    private func chevron(_ p: FamiliarPalette) -> some View {
+        Image(systemName: "chevron.forward").font(.system(size: 13, weight: .semibold)).foregroundStyle(p.secondary)
+            .accessibilityHidden(true)
+    }
+
+    private func tile(_ section: FamiliarSection, title: String, value: String?, line: String, _ p: FamiliarPalette) -> some View {
+        Button { open(section) } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    FamiliarGlyph(symbol: section.symbol, tint: p.accent)
+                    Spacer()
+                    chevron(p)
                 }
+                Text(title).font(FamiliarType.rounded(14, .semibold)).foregroundStyle(p.secondary)
+                if let value { Text(value).font(FamiliarType.rounded(40, .semibold)).foregroundStyle(p.ink) }
+                Text(line).font(FamiliarType.rounded(15, .medium)).foregroundStyle(p.ink)
+                    .lineLimit(value == nil ? 5 : 3).multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.forward")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-                    .padding(.top, 4)
             }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .frame(maxWidth: .infinity, minHeight: 190, alignment: .topLeading)
+            .familiarGlass()
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
@@ -222,48 +226,82 @@ struct FamiliarHomeScreen: View {
     }
 }
 
-/// The unfolded Duo: Suggestions and Dashboard left of the fold, the Companion right of it.
-struct FamiliarTwoPane: View {
-    @ObservedObject var store: FamiliarStore
+/// The header above the companion: Familiar's presence and its connection.
+struct FamiliarCompanionBand: View {
     @ObservedObject var remote: CantripRemoteModel
 
     var body: some View {
+        FamiliarPaneHeader(
+            title: "Familiar",
+            subtitle: FamiliarChatPresentation.headerStatusSubtitle(
+                session: remote.selectedSession, isConnected: remote.isConnected,
+                serverName: remote.servers.selected?.name, connectionState: remote.connectionState)
+        ) {
+            FamiliarPresenceOrb(size: 38, active: remote.selectedSession?.isStreaming == true)
+        }
+    }
+}
+
+/// The unfolded Duo: Suggestions and Dashboard left of the fold, the Companion right of it. Both
+/// halves are built the same way (same inset from the screen edge and from the fold, a header of
+/// the same height at the same top, the same bottom), so neither side looks heavier.
+struct FamiliarTwoPane: View {
+    @ObservedObject var store: FamiliarStore
+    @ObservedObject var remote: CantripRemoteModel
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// Space between each half's content and the screen edge or the fold.
+    static let inset: CGFloat = 8
+
+    /// Column widths: split at a vertical fold when the system reports one, else in half.
+    static func columns(width: CGFloat, fold: CGRect?) -> (left: CGFloat, gap: CGFloat, right: CGFloat) {
+        let split = FamiliarDuoLayoutMetrics.splitWidths(width: width, fold: fold)
+        if split.gap > 0 { return split }
+        let left = floor(width / 2)
+        return (left, 0, width - left)
+    }
+
+    var body: some View {
         GeometryReader { geo in
-            let split = FamiliarDuoLayoutMetrics.splitWidths(width: geo.size.width, fold: FamiliarDivisionReader.activeFold(in: geo))
-            let leftWidth = split.gap > 0 ? split.left : floor(geo.size.width * 0.5)
-            let rightWidth = split.gap > 0 ? split.right : geo.size.width - leftWidth
+            let split = Self.columns(width: geo.size.width, fold: FamiliarDivisionReader.activeFold(in: geo))
+            let p = FamiliarPalette.of(colorScheme)
             HStack(spacing: split.gap) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        sectionTitle(.suggestions)
-                        FamiliarSuggestionsSection(store: store)
-                        sectionTitle(.dashboard).padding(.top, 6)
-                        FamiliarDashboardSection(store: store, remote: remote, columns: leftWidth > 520 ? 3 : 2)
+                VStack(spacing: 0) {
+                    FamiliarPaneHeader(title: "Today", subtitle: Date().formatted(.dateTime.weekday(.wide).month(.wide).day())) {
+                        FamiliarGlyph(symbol: "sun.max", tint: p.attention, size: 38)
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 18) {
+                            FamiliarSuggestionsSection(store: store)
+                            FamiliarDashboardSection(store: store, remote: remote,
+                                                     columns: split.left > 560 ? 3 : 2, showsSentence: false)
+                                .padding(.top, 8)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 14)
+                    }
+                    .refreshable { await store.refreshAll(silent: false) }
                 }
-                .refreshable { await store.refreshAll(silent: false) }
-                .frame(width: leftWidth)
+                .padding(.horizontal, Self.inset)
+                .frame(width: split.left)
+                .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("familiar.duo.left")
 
-                VStack(spacing: 0) {
-                    FamiliarChatView(store: store, remote: remote)
+                FamiliarChatView(store: store, remote: remote)
+                    .padding(.horizontal, Self.inset)
+                    .frame(width: split.right)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("familiar.duo.companion")
+            }
+            .overlay {
+                // No hardware fold reported: a hairline marks the middle instead.
+                if split.gap == 0 {
+                    Rectangle().fill(p.rule).frame(width: 1).padding(.vertical, 12)
+                        .position(x: split.left, y: geo.size.height / 2)
+                        .accessibilityHidden(true)
                 }
-                .background(Color(uiColor: .secondarySystemBackground).opacity(0.5),
-                            in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .padding([.trailing, .bottom], 6)
-                .frame(width: rightWidth)
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("familiar.duo.companion")
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
-    }
-
-    private func sectionTitle(_ section: FamiliarSection) -> some View {
-        Label(section.title, systemImage: section.symbol)
-            .font(.title3.weight(.semibold))
-            .accessibilityAddTraits(.isHeader)
     }
 }

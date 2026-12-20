@@ -99,6 +99,7 @@ struct FamiliarChatView: View {
     @Environment(\.chatDisplayTraits) private var displayTraits
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorScheme) private var colorScheme
 
     @State private var replyDraft: CantripMessageReplyDraft? = nil
     @State private var jumpToMessageID: String? = nil
@@ -194,6 +195,7 @@ struct FamiliarChatView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
             }
+            FamiliarCompanionBand(remote: remote)
             if hasNoticeBanner {
                 noticeBanner
             }
@@ -259,7 +261,8 @@ struct FamiliarChatView: View {
             VStack(spacing: 18) {
                 FamiliarCompanionAvatar(agent: activeAgent, size: 64)
                 Text("What’s on your mind?")
-                    .font(.title2.weight(.medium))
+                    .font(FamiliarType.rounded(24, .semibold))
+                    .foregroundStyle(FamiliarPalette.of(colorScheme).ink)
                     .multilineTextAlignment(.center)
             }
             .padding(24)
@@ -651,7 +654,7 @@ struct FamiliarChatView: View {
         .buttonStyle(.plain)
         .padding(.trailing, 3)
         .padding(.vertical, 3)
-        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 25, style: .continuous))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 25, style: .continuous))
         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: showsVoice)
         .familiarKeepKeyboardOnTap()
     }
@@ -732,6 +735,7 @@ private struct FamiliarMessageRow: View {
     var threadLine: CantripThreadLine? = nil
 
     private var isUser: Bool { message.role == "user" }
+    @Environment(\.colorScheme) private var rowScheme
 
     private var sessionImages: [ChatMessageImage] {
         guard let images = message.images, !images.isEmpty else { return [] }
@@ -861,10 +865,10 @@ private struct FamiliarMessageRow: View {
                     ChatImageGallery(images: sessionImages, remote: remote)
                 }
                 .font(.body)
-                .foregroundStyle(.white)
+                .foregroundStyle(FamiliarPalette.of(rowScheme).onAccent)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .background(Color(red: 0.20, green: 0.18, blue: 0.32), in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+                .background(FamiliarPalette.of(rowScheme).accent, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
                 .padding(.leading, 32)
 
                 if let sessionID {
@@ -1039,7 +1043,8 @@ private struct FamiliarMessageRow: View {
                         )
                         .padding(.horizontal, size == .body ? 14 : 0)
                         .padding(.vertical, size == .body ? 11 : 0)
-                        .background(size == .body ? Color(uiColor: .secondarySystemBackground) : .clear,
+                        // A plain translucent fill, not a blur: it shows the sky without a material per cell.
+                        .background(size == .body ? Color.white.opacity(rowScheme == .dark ? 0.10 : 0.62) : .clear,
                                     in: RoundedRectangle(cornerRadius: 19, style: .continuous))
                         if inlineReply {
                             if isLive && onReply != nil { Color.clear.frame(width: 44, height: 1) }

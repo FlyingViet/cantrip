@@ -29,7 +29,9 @@ struct FamiliarRootView: View {
     private var effectiveTraits: ChatDisplayTraits {
         FamiliarDuoLayoutMetrics.effectiveTraits(
             displayTraits: displayTraits,
-            hingeStatus: hingeStatus,
+            // UI tests on the Duo simulator: its hinge helper reports no hinge, so
+            // "-FamiliarUITestUnknownHinge YES" uses the size rule the app applies when the state is unknown.
+            hingeStatus: hingeStatus == .none && UserDefaults.standard.bool(forKey: "FamiliarUITestUnknownHinge") ? .unknown : hingeStatus,
             windowSize: containerSize,
             isPad: isPad
         )
@@ -111,7 +113,7 @@ struct FamiliarRootView: View {
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { containerSize = $0 }
             }
         }
-        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+        .background(FamiliarDaylightSky())
     }
 
     private func duoShell(geo: GeometryProxy) -> some View {

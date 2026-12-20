@@ -1,12 +1,16 @@
 import SwiftUI
 
-/// The life dashboard: tiles from Home's tracker records, then Home's live views (calendar,
-/// homelab, project status) whose values Cantrip reads from read-only tools itself.
+/// The life dashboard: a sentence about the day, then tiles from Home's tracker records, then
+/// Home's live views (calendar, homelab, project status) whose values Cantrip reads from
+/// read-only tools itself.
 struct FamiliarDashboardSection: View {
     @ObservedObject var store: FamiliarStore
     @ObservedObject var remote: CantripRemoteModel
     var columns: Int = 2
+    /// The unfolded Duo shows the suggestion count above this already, so it starts with a title.
+    var showsSentence: Bool = true
     @State private var openedView: CantripHomeViewSummary?
+    @Environment(\.colorScheme) private var colorScheme
 
     static let liveViewsPrompt = """
     Add a live view to my Familiar dashboard named "Familiar status" with my calendar for today and \
@@ -15,18 +19,29 @@ struct FamiliarDashboardSection: View {
     """
 
     var body: some View {
+        let p = FamiliarPalette.of(colorScheme)
         VStack(alignment: .leading, spacing: 12) {
+            if showsSentence {
+                FamiliarDaylightSentence(next: FamiliarWeekItem.build(store.dashboardTiles).first,
+                                         waiting: store.suggestions.count, palette: p)
+                    .padding(.bottom, 4)
+            } else {
+                Text("Your day")
+                    .font(FamiliarType.rounded(24, .semibold))
+                    .foregroundStyle(p.ink)
+                    .accessibilityAddTraits(.isHeader)
+            }
             if let error = store.dashboardError, store.dashboardTasks == nil {
                 Label(error, systemImage: "exclamationmark.triangle")
-                    .font(.footnote)
-                    .foregroundStyle(.orange)
+                    .font(FamiliarType.rounded(14))
+                    .foregroundStyle(p.attention)
             }
-            // Today spans the width (its headline is the longest); the four trackers share the grid.
+            // Today spans the width (its headline is the longest); the trackers share the grid.
             ForEach(store.dashboardTiles.filter { $0.kind == .today }) { tile in tileView(tile) }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: max(1, columns)), spacing: 10) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: max(1, columns)), spacing: 12) {
                 ForEach(store.dashboardTiles.filter { $0.kind != .today }) { tile in tileView(tile) }
             }
-            liveViews
+            liveViews(p)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("familiar.dashboard")
@@ -62,31 +77,34 @@ struct FamiliarDashboardSection: View {
     }
 
     @ViewBuilder
-    private var liveViews: some View {
+    private func liveViews(_ p: FamiliarPalette) -> some View {
         Text("Live from your Mac")
-            .font(.headline)
+            .font(FamiliarType.rounded(18, .semibold))
+            .foregroundStyle(p.ink)
             .padding(.top, 6)
             .accessibilityAddTraits(.isHeader)
         if remote.homeViews.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
                 Text(remote.homeViewsError ?? "No live views yet.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .font(FamiliarType.rounded(15))
+                    .foregroundStyle(p.secondary)
                 Button {
                     store.askFamiliarInChat(Self.liveViewsPrompt)
                 } label: {
                     Label("Ask Familiar to add calendar, homelab and CrazyGame", systemImage: "plus.bubble")
-                        .font(.subheadline.weight(.semibold))
+                        .font(FamiliarType.rounded(15, .semibold))
+                        .foregroundStyle(p.accent)
+                        .multilineTextAlignment(.leading)
+                        .frame(minHeight: 44, alignment: .leading)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.plain)
                 .accessibilityIdentifier("familiar.dashboard.addViews")
             }
-            .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .familiarGlass(cornerRadius: 24)
         } else {
             // One column fewer than the tiles, so view titles stay readable.
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: max(1, columns - 1)), spacing: 10) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: max(1, columns - 1)), spacing: 12) {
                 ForEach(remote.homeViews) { view in
                     Button {
                         guard CantripSwipeTaps.allowsTap() else { return }
@@ -103,67 +121,71 @@ struct FamiliarDashboardSection: View {
     }
 }
 
+/// "Good morning. X is due Wednesday. 2 things need a yes." Built from real data only.
+struct FamiliarDaylightSentence: View {
+    let next: FamiliarWeekItem?
+    let waiting: Int
+    let palette: FamiliarPalette
+
+    var body: some View {
+        let p = palette
+        let nextText: Text = {
+            guard let next else { return Text(" Nothing dated this week.").foregroundStyle(p.secondary) }
+            let day = Calendar.current.isDateInToday(next.date) ? "today"
+                : Calendar.current.isDateInTomorrow(next.date) ? "tomorrow"
+                : next.date.formatted(.dateTime.weekday(.wide))
+            switch next.kind {
+            case .trips:
+                return Text(" You fly ").foregroundStyle(p.secondary) + Text(next.label).foregroundStyle(p.ink)
+                    + Text(" \(day).").foregroundStyle(p.secondary)
+            case .bills:
+                return Text(" ").foregroundStyle(p.secondary) + Text(next.label).foregroundStyle(p.ink)
+                    + Text(" is due \(day).").foregroundStyle(p.secondary)
+            default:
+                return Text(" Coming up \(day): ").foregroundStyle(p.secondary) + Text(next.label).foregroundStyle(p.ink)
+                    + Text(".").foregroundStyle(p.secondary)
+            }
+        }()
+        (Text(FamiliarDaySentence.greeting() + ".").foregroundStyle(p.ink) + nextText
+         + Text(" \(FamiliarDaySentence.waiting(waiting)).").foregroundStyle(waiting > 0 ? p.ink : p.secondary))
+            .font(FamiliarType.rounded(26, .semibold))
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// One dashboard tile on frosted glass: Today as a sentence, bills as a big number, trips as a
+/// route with a countdown, the rest as a title and one line.
 struct FamiliarDashboardTileView: View {
     let tile: FamiliarDashboardTile
     let onOpen: () -> Void
     let onAsk: () -> Void
     @Environment(\.colorScheme) private var colorScheme
 
-    private var toneColor: Color {
-        switch tile.tone {
-        case .calm: return FamiliarAtmosphereTheme.sky(colorScheme)
-        case .attention: return FamiliarAtmosphereTheme.amber(colorScheme)
-        case .urgent: return .red
-        }
-    }
-
     var body: some View {
+        let p = FamiliarPalette.of(colorScheme)
         Button(action: onOpen) {
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    Image(systemName: tile.symbol)
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(toneColor)
-                    Text(tile.title)
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    FamiliarGlyph(symbol: tile.symbol, tint: p.tone(tile.tone))
+                    Text(tile.title).font(FamiliarType.rounded(14, .semibold)).foregroundStyle(p.secondary)
                     Spacer(minLength: 0)
-                    if tile.tone != .calm, case .ready = tile.availability {
-                        Circle().fill(toneColor).frame(width: 8, height: 8).accessibilityHidden(true)
+                    if tile.tone != .calm, tile.isReady {
+                        Circle().fill(p.tone(tile.tone)).frame(width: 8, height: 8).accessibilityHidden(true)
                     }
                 }
-                switch tile.availability {
-                case .ready:
-                    Text(tile.headline)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(3)
-                        .multilineTextAlignment(.leading)
-                    if let detail = tile.detail {
-                        Text(detail)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                    }
-                case .empty(let text):
-                    Text(text).font(.subheadline).foregroundStyle(.secondary)
-                case .unavailable(let text):
-                    Label(text, systemImage: "wifi.exclamationmark")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                }
+                content(p)
                 Spacer(minLength: 0)
                 if let at = tile.lastRunAt {
                     Text("Checked \(at.formatted(.relative(presentation: .named, unitsStyle: .abbreviated)))")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(FamiliarType.rounded(12))
+                        .foregroundStyle(p.secondary)
                         .lineLimit(1)
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 118, alignment: .topLeading)
-            .padding(12)
-            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .frame(maxWidth: .infinity, minHeight: tile.kind == .today ? 0 : 150, alignment: .topLeading)
+            .familiarGlass()
+            .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         }
         .buttonStyle(.plain)
         .contextMenu {
@@ -173,6 +195,63 @@ struct FamiliarDashboardTileView: View {
         .accessibilityElement(children: .combine)
         .accessibilityAction(named: "Ask Familiar", onAsk)
         .accessibilityIdentifier("familiar.tile.\(tile.kind.rawValue)")
+    }
+
+    @ViewBuilder
+    private func content(_ p: FamiliarPalette) -> some View {
+        switch tile.availability {
+        case .ready:
+            switch tile.kind {
+            case .today:
+                Text(tile.headline).font(FamiliarType.rounded(18, .semibold)).foregroundStyle(p.ink)
+                    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+            case .trips:
+                tripRoute(p)
+            default:
+                if let figure = tile.figure {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(figure).font(FamiliarType.rounded(40, .semibold)).foregroundStyle(p.ink)
+                        Text(tile.figureCaption).font(FamiliarType.rounded(15, .medium)).foregroundStyle(p.ink)
+                            .lineLimit(2)
+                    }
+                } else {
+                    Text(tile.headline).font(FamiliarType.rounded(17, .semibold)).foregroundStyle(p.ink)
+                        .lineLimit(3).multilineTextAlignment(.leading)
+                }
+            }
+            if let detail = tile.detail {
+                Text(detail).font(FamiliarType.rounded(13)).foregroundStyle(p.secondary).lineLimit(2)
+            }
+        case .empty(let text):
+            Text(text).font(FamiliarType.rounded(15)).foregroundStyle(p.secondary)
+        case .unavailable(let text):
+            Label(text, systemImage: "wifi.exclamationmark")
+                .font(FamiliarType.rounded(13))
+                .foregroundStyle(p.attention)
+        }
+    }
+
+    @ViewBuilder
+    private func tripRoute(_ p: FamiliarPalette) -> some View {
+        let parts = tile.headline.components(separatedBy: " to ")
+        if parts.count == 2 {
+            HStack(spacing: 6) {
+                Text(parts[0])
+                Image(systemName: "arrow.right").font(.system(size: 16, weight: .bold)).accessibilityLabel("to")
+                Text(parts[1])
+            }
+            .font(FamiliarType.rounded(24, .semibold)).foregroundStyle(p.ink).minimumScaleFactor(0.7).lineLimit(1)
+        } else {
+            Text(tile.headline).font(FamiliarType.rounded(17, .semibold)).foregroundStyle(p.ink).lineLimit(3)
+        }
+        if let next = tile.records.first.flatMap({ FamiliarDashboard.moment($0.values["departureAt"]) }) {
+            let cal = Calendar.current
+            let days = cal.dateComponents([.day], from: cal.startOfDay(for: Date()), to: cal.startOfDay(for: next)).day ?? 0
+            if days >= 0 {
+                Text(days == 0 ? "Today" : days == 1 ? "Tomorrow" : "In \(days) days")
+                    .font(FamiliarType.rounded(15, .medium)).foregroundStyle(p.ink)
+            }
+        }
     }
 }
 

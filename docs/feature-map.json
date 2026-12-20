@@ -832,7 +832,9 @@
         "Clients/CantripFamiliar/Sources/FamiliarApprovals.swift",
         "Clients/CantripFamiliar/Sources/FamiliarDashboard.swift",
         "Clients/CantripFamiliar/Sources/FamiliarSettingsView.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarDaylight.swift",
         "Clients/CantripFamiliar/Tests/FamiliarTests.swift",
+        "Clients/CantripFamiliar/Tests/FamiliarDaylightTests.swift",
         "Clients/CantripFamiliar/Tests/FamiliarCompanionTests.swift"
       ],
       "navigation": "Open Familiar -> Home lists Suggestions, Dashboard and Companion; tap one to open it, back (top-left) returns. On an unfolded iPhone Duo, Suggestions and Dashboard sit on the left screen and the Companion on the right.",
@@ -861,7 +863,7 @@
         "Clients/CantripFamiliar/Sources/FamiliarRootView.swift",
         "Clients/CantripFamiliar/Sources/FamiliarShell.swift"
       ],
-      "navigation": "Open Familiar on an unfolded iPhone Duo -> single camera-safe top row; Suggestions and Dashboard scroll on the left screen, the Companion chat stays on the right, split at the fold.",
+      "navigation": "Open Familiar on an unfolded iPhone Duo -> single camera-safe top row; Suggestions and Dashboard scroll on the left screen under a Today header, the Companion chat stays on the right under a Familiar header of the same height, split evenly at the fold.",
       "driver": "xcuitest",
       "simDevice": "iPhone Duo",
       "simOS": "27.2",
@@ -886,6 +888,7 @@
       "ownerPaths": [
         "Clients/CantripFamiliar/Sources/FamiliarSuggestionsView.swift",
         "Clients/CantripFamiliar/Sources/FamiliarDashboardView.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarDaylight.swift",
         "Clients/CantripFamiliar/Sources/FamiliarShell.swift",
         "Clients/CantripFamiliar/Sources/FamiliarHostClient.swift",
         "Clients/CantripFamiliar/UITests/FamiliarSectionsUITests.swift"

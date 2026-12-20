@@ -288,3 +288,85 @@ enum FamiliarDashboard {
 private extension String {
     var nilIfEmpty: String? { isEmpty ? nil : self }
 }
+
+/// Dated items for the week ahead, read from the same tracker records the tiles use.
+struct FamiliarWeekItem: Identifiable, Equatable {
+    let id: String
+    let kind: FamiliarDashboardTile.Kind
+    let date: Date
+    let label: String
+    let hasTime: Bool
+
+    static func build(_ tiles: [FamiliarDashboardTile], now: Date = Date(), days: Int = 7,
+                      calendar: Calendar = .current) -> [FamiliarWeekItem] {
+        let start = calendar.startOfDay(for: now)
+        guard let end = calendar.date(byAdding: .day, value: days + 1, to: start) else { return [] }
+        var items: [FamiliarWeekItem] = []
+        for tile in tiles {
+            guard case .ready = tile.availability else { continue }
+            for record in tile.records.prefix(20) {
+                let v = record.values
+                var when: Date?
+                var label: String?
+                var timed = false
+                switch tile.kind {
+                case .bills:
+                    when = ["nextDueOn", "trialEndsOn", "cancellationDeadline"].compactMap { v[$0].flatMap(FamiliarDashboard.day) }
+                        .filter { $0 >= start }.min()
+                    let name = v["provider"].flatMap(FamiliarDashboard.nonEmpty) ?? v["service"] ?? "Bill"
+                    let amount = v["amount"].flatMap(FamiliarDashboard.number).map { FamiliarDashboard.money($0, currency: v["currency"]) }
+                    label = [name, amount].compactMap { $0 }.joined(separator: " · ")
+                case .trips:
+                    if let m = FamiliarDashboard.moment(v["departureAt"]) { when = m; timed = (v["departureAt"]?.count ?? 0) > 10 }
+                    label = v["route"].flatMap(FamiliarDashboard.nonEmpty) ?? v["flightNumber"]
+                case .followUps:
+                    guard v["status"] != "Done" else { continue }
+                    if let m = FamiliarDashboard.moment(v["dueAt"]) { when = m; timed = (v["dueAt"]?.count ?? 0) > 10 }
+                    label = v["title"].flatMap(FamiliarDashboard.nonEmpty)
+                case .interviews:
+                    if let m = FamiliarDashboard.moment(v["nextInterviewAt"]) { when = m; timed = true }
+                    label = v["company"].flatMap(FamiliarDashboard.nonEmpty).map { "Interview · \($0)" }
+                case .today:
+                    continue
+                }
+                guard let when, let label, when >= start, when < end else { continue }
+                items.append(.init(id: "\(tile.kind.rawValue).\(record.id)", kind: tile.kind, date: when,
+                                   label: FamiliarRedaction.redact(label), hasTime: timed))
+            }
+        }
+        return items.sorted { $0.date < $1.date }
+    }
+
+    var symbol: String {
+        switch kind {
+        case .bills: return "creditcard"
+        case .trips: return "airplane"
+        case .followUps: return "arrowshape.turn.up.left"
+        case .interviews: return "briefcase"
+        case .today: return "sun.max"
+        }
+    }
+}
+
+extension FamiliarDashboardTile {
+    /// The leading number in the headline ("5 due in 7 days" → 5), for big-figure layouts.
+    var figure: String? {
+        guard case .ready = availability,
+              let match = headline.firstMatch(of: /^(\d+)\s+(.*)$/) else { return nil }
+        return String(match.1)
+    }
+
+    var figureCaption: String {
+        guard let match = headline.firstMatch(of: /^(\d+)\s+(.*)$/) else { return headline }
+        return String(match.2)
+    }
+
+    var isReady: Bool { if case .ready = availability { return true } else { return false } }
+
+    var plainText: String {
+        switch availability {
+        case .ready: return headline
+        case .empty(let t), .unavailable(let t): return t
+        }
+    }
+}
