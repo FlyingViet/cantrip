@@ -391,8 +391,6 @@ final class CantripSavedCopyTests: XCTestCase {
         await cold.refreshNow()
         XCTAssertEqual(detailFetches, 0, "Unchanged listing.familiar.historyRevision must skip redundant detail fetch")
         XCTAssertGreaterThanOrEqual(CantripSavedCopy.tabLimit, 16)
-        // Stop polling before the stub goes away: a poll after it failed this test now and then.
-        cold.setAppActive(false)
     }
 
     // MARK: Saved tabs are decoded after the first frame
