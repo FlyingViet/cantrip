@@ -170,9 +170,8 @@ def ensure(suite: Suite, root: Path, manifest: Dict[str, str], use_cache: bool, 
     payload = suite.run(root, work)
     payload["elapsed_s"] = round(time.perf_counter() - started, 1)
     payload["log"] = str(work)
-    # Only a pass is worth keeping: a failure is re-run next time.
-    if payload["passed"]:
-        store.write_suite(suite.name, sha, payload)
+    # Only a pass is ever reused. A failure is kept to be shown (`--ledger`) and is re-run next time.
+    store.write_suite(suite.name, sha, payload if payload["passed"] else dict(payload, artifacts={}))
     return dict(payload, cache_hit=False, inputs=sha)
 
 

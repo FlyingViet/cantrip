@@ -23,7 +23,7 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "Verification"))
 
-from gate import SCHEMA, cli, contracts, fingerprint, ledger, obligations, store  # noqa: E402
+from gate import SCHEMA, cli, contracts, fingerprint, ledger, obligations, store, suites  # noqa: E402
 from gate.model import Control, Result  # noqa: E402
 from reference import limit_phrases, replay_window  # noqa: E402
 from specs import engine  # noqa: E402
@@ -302,6 +302,30 @@ class ReferenceTests(unittest.TestCase):
         lossy = replay_window.select_ring_tail_bug(4, 2, 3, 1)
         self.assertEqual(lossy["frames"], [3, 4], "the broken reference drops frame 2")
         self.assertEqual(replay_window.select(4, 2, 3, 1)["kind"], "resync")
+
+
+class ReferencedSuiteTests(Sandbox):
+    def test_a_failed_referenced_suite_is_shown_as_failed_and_run_again(self):
+        runs, outcome = [], {"passed": False}
+
+        def run(root, work):
+            runs.append(1)
+            return {"passed": outcome["passed"], "exit": 0 if outcome["passed"] else 1,
+                    "detail": "passed" if outcome["passed"] else "exit 1", "artifacts": {}, "log_tail": ""}
+
+        suite = suites.Suite("demo", "demo suite", None, run, referenced=True)
+        manifest = fingerprint.source_fingerprint(self.repo)["manifest"]
+        with mock.patch.object(suites, "SUITES", [suite]):
+            self.assertIn("not run", cli.referenced_states(manifest)[0]["state"])
+            self.assertFalse(suites.ensure(suite, self.repo, manifest, True, lambda *_: None)["passed"])
+            self.assertTrue(cli.referenced_states(manifest)[0]["state"].startswith("FAILED"))
+            outcome["passed"] = True
+            again = suites.ensure(suite, self.repo, manifest, True, lambda *_: None)
+            self.assertTrue(again["passed"] and not again["cache_hit"], "a failure is never a cache hit")
+            self.assertEqual(len(runs), 2)
+            self.assertTrue(cli.referenced_states(manifest)[0]["state"].startswith("passed"))
+            self.assertTrue(suites.ensure(suite, self.repo, manifest, True, lambda *_: None)["cache_hit"])
+            self.assertEqual(len(runs), 2)
 
 
 class FailClosedEvaluationTests(unittest.TestCase):

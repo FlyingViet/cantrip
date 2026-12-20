@@ -79,8 +79,10 @@ def referenced_states(manifest: Dict[str, str]) -> List[dict]:
     for suite in suites.SUITES:
         if suite.referenced:
             last = suites.last_result(suite, manifest)
-            state = (f"passed for the current inputs ({last.get('recorded_at', '?')}, {last.get('elapsed_s', '?')}s)"
-                     if last and last.get("passed") else "not run for the current inputs")
+            when = f"({last.get('recorded_at', '?')}, {last.get('elapsed_s', '?')}s)" if last else ""
+            state = ("not run for the current inputs" if not last
+                     else f"passed for the current inputs {when}" if last.get("passed")
+                     else f"FAILED for the current inputs {when}: {last.get('detail', '?')}")
             out.append({"name": suite.name, "title": suite.title, "state": state})
     return out
 
