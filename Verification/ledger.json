@@ -68,6 +68,8 @@
   "contract-engine-start-off-main": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "ClientApp's timer starts the engine only through EngineStart.begin, a repair waits for a running start, and the saved error is cleared when an engine holds the host lock"},
   "suite-upcoming-machine-reads": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "UpcomingMachineReadsXCTests: the real /api/v1/home/upcoming route on a running server lists and stops from reads made off the main thread (none on it); polls share a read on its way; ps is read again after 10 s and launchd after 30 s; a stop gets its own fresh read; a failed read keeps the last one; the real readers give up on a command that never answers at their timeout, and still return a real command's output and exit status"},
   "contract-upcoming-reads-off-main": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the Upcoming route, the CLI's schedule command and the 15 s timer go through HomeUpcoming.prepared, and ps and launchctl run through ProcessRunner with a timeout"},
+  "suite-stream-append": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "StreamAppendXCTests (the Mac panel's copy of CantripRichText): only the same text with more after it is appended, never a prefix whose formatting changed or half a composed character; a reveal's frames edit only the end of the storage, which ends equal to one given the reply whole; the kept measuring stacks return the sizes of a fresh layout at every frame and three widths, for prose and a code fence, and a very long text is measured as before"},
+  "contract-stream-append": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the iOS and Mac text views append what the new text adds and set the whole text otherwise; the Mac view measures through CantripTextMeasurer; a code fence's attributed text is kept by its view; both copies of the appending code compare characters and attributes and refuse to split a composed character"},
   "suite-static-page-prepared": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "RemoteStaticPageXCTests: GET / and GET /familiar on a running server return the same bytes as before with an entity tag, answer 304 with no body to a client that names the tag, send the whole page for another tag or without gzip, and make each page once however often it is asked for"},
   "contract-small-redraw-and-launch-costs": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the indeterminate progress sweep runs on a 30 fps schedule that is paused off screen; the thumbnail cache has a byte limit and both inserts pass a cost; the Home window's root pass sets the window background only when title, appearance or canvas colour changed; GET / and /familiar send a page prepared at server start; opening the saved copy decodes only the tab list, Home and Familiar, and a tab that is opened first is decoded at once"},
   "contract-tab-list-poll-revalidates": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the tab list read sends If-None-Match on the local-network route, a 304 for the tag in hand returns unchanged without decoding, the poll compares the list only after a write to it, and a status entry that moves only historyRevision or latestSeq is stored without objectWillChange"},
@@ -229,6 +231,14 @@
    "obligations": ["suite-upcoming-machine-reads", "contract-upcoming-reads-off-main"]
   },
   {
+   "id": "streamed-text-replaced-whole",
+   "title": "A reply being revealed replaced the text view's whole contents up to 30 times a second, and on the Mac was laid out from its first line again to be measured",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "unresolved",
+   "install": {"host": "pending install", "clients": "pending install", "evidence": "2026-12-20: read in the code, on a perf branch, in no installed build. CantripSelectableText (UIKit and AppKit) set its whole text for every frame of CantripStreamReveal and every growth of a code fence. It now appends what the new text adds when the new text is the shown one with more after it (same characters and attributes, never inside a composed character) and sets the whole text otherwise, as when a reply is parsed again. On the Mac the off-screen measuring keeps up to four TextKit stacks and appends to them too. Measured on a 7,295-unit reply, 200 frames: on the Mac the text view's own work goes from 3.88 to 0.42 ms a frame and measuring from 3.83 to 0.39 ms; on the iPhone simulator the text view goes from 6.05 to 5.39 ms a frame, because sizeThatFits on a TextKit 2 text view lays the whole text out again whatever was edited (a shortcut through the view's own layout gave wrong heights in the test and was dropped). CantripStreamAppendTests on the Mac target and the iPhone simulator hosts the real view: every frame edits only the end of the storage, and height and pixels equal a view given the same text whole at every frame compared. Negative controls seen: never appending (168 failures), and comparing characters without attributes. Not done as the audit wrote it: code fences are not split into several text views. A fence of any length now appends only its new lines, which is what splitting was for, and splitting would stop a selection at each join, which prose chunks already do but a fence does not today. A fence's attributed text is kept by its view (it is one NSAttributedString init, no parsing; a cache keyed by content would cost more to look up than to build)."},
+   "obligations": ["suite-stream-append", "contract-stream-append"]
+  },
+  {
    "id": "small-redraw-and-launch-costs",
    "title": "Five small costs: a 60 fps progress sweep that never paused, an unbounded thumbnail cache, the Home window background set on every root pass, the browser page compressed again per request, and every saved tab decoded on the main thread at cold launch",
    "refs": {"handoffs": [], "commits": []},
@@ -351,6 +361,14 @@
    "summary": "Nothing the stamp requires runs the Familiar client: grass settling, toy play and drag-to-invite are pinned by a source contract only.",
    "evidence": "IslandBeachTests (trail fades after 2.5 s, push cap, cleared paths and lots, slots, rally hits, ball rest persists) and FamiliarIslandUITests.testDraggingAToyOntoABotInvitesThemToPlay run on simulators against the island fixture, outside the stamp.",
    "closes_when": "A real-code obligation runs the Familiar island tests in the gate, and a build with grass and toys is confirmed on a device."
+  },
+  {
+   "id": "stream-append-views-unproven-in-stamp",
+   "entry": "streamed-text-replaced-whole",
+   "kind": "missing proof",
+   "summary": "The stamp runs the appending and measuring code in the host's copy, and pins the views' source text. The real text views (pixels and heights against a view given the text whole) are only exercised by CantripStreamAppendTests in the Mac and iOS suites, outside the stamp, and no stream was profiled on a device.",
+   "evidence": "2026-12-20: CantripStreamAppendTests passes on the Mac target (7 tests) and on the iPhone simulator (7 tests); ios-streaming-replies passes with the change.",
+   "closes_when": "The gate runs the client suites, or a build with the change is installed and a streaming reply is profiled on a device and on the Mac."
   },
   {
    "id": "small-costs-unproven-in-stamp",

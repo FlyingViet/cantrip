@@ -1761,8 +1761,10 @@ struct CantripCodeBlockText: View {
     private var points: CGFloat { CantripMarkdownText.pointSize(size, dynamicTypeSize: .large) }
     #endif
 
+    @State private var memo = CantripCodeMemo()
+
     var body: some View {
-        CantripReplyText(text: CantripRichText.attributedCode(
+        CantripReplyText(text: memo.attributed(
             code, style: CantripRichText.Style(size: points, secondary: secondary)), streaming: streaming)
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
@@ -1978,9 +1980,15 @@ struct CantripSelectableText: UIViewRepresentable {
         context.coordinator.copyTable = copyTable
         // Same text (often the exact cached instance): leave the view alone, so layout doesn't restart.
         if context.coordinator.text !== text && context.coordinator.text?.isEqual(to: text) != true {
+            let shown = context.coordinator.text
             context.coordinator.text = text
             context.coordinator.sizes = [:]
-            view.attributedText = text
+            // A reply being revealed only gains text at its end (`CantripRichTextAppend.swift`).
+            if CantripRichText.appendTail(of: text, after: shown, to: view.textStorage) {
+                view.invalidateIntrinsicContentSize()
+            } else {
+                view.attributedText = text
+            }
         }
     }
 
@@ -2067,9 +2075,13 @@ struct CantripSelectableText: NSViewRepresentable {
         context.coordinator.copyTable = copyTable
         // Same text (often the exact cached instance): leave the view alone, so layout doesn't restart.
         if context.coordinator.text !== text && context.coordinator.text?.isEqual(to: text) != true {
+            let shown = context.coordinator.text
             context.coordinator.text = text
             context.coordinator.sizes = [:]
-            view.textStorage?.setAttributedString(text)
+            // A reply being revealed only gains text at its end (`CantripRichTextAppend.swift`).
+            if !CantripRichText.appendTail(of: text, after: shown, to: view.textStorage) {
+                view.textStorage?.setAttributedString(text)
+            }
         }
     }
 
@@ -2077,7 +2089,7 @@ struct CantripSelectableText: NSViewRepresentable {
         // Measured off-screen: resizing the view's own container here, inside AppKit's
         // constraints pass, can send a split view into a layout loop.
         CantripRichText.fit(proposal, cache: &context.coordinator.sizes) { width in
-            CantripRichText.measure(text, width: width)
+            CantripTextMeasurer.shared.measure(text, width: width)
         }
     }
 

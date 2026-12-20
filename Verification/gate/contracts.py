@@ -248,6 +248,33 @@ CONTRACTS = [
         ("Sources/Cantrip/Log.swift", "O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC", "O_WRONLY | O_TRUNC | O_CREAT | O_CLOEXEC"),
     ),
     Contract(
+        "contract-stream-append",
+        "both text views append what a revealed reply adds instead of setting the whole text, the Mac view "
+        "measures with the kept stacks, a code fence's text is kept by its view, and the client and host "
+        "copies append only after comparing characters and attributes",
+        [("Clients/CantripIOS/Sources/CantripRichText.swift",
+          ["@State private var memo = CantripCodeMemo()",
+           "if CantripRichText.appendTail(of: text, after: shown, to: view.textStorage) {",
+           "view.attributedText = text",
+           "if !CantripRichText.appendTail(of: text, after: shown, to: view.textStorage) {",
+           "view.textStorage?.setAttributedString(text)",
+           "CantripTextMeasurer.shared.measure(text, width: width)"]),
+         ("Sources/Cantrip/CantripRichText.swift",
+          ["if !CantripRichText.appendTail(of: text, after: shown, to: view.textStorage) {",
+           "CantripTextMeasurer.shared.measure(text, width: width)"]),
+         ("Clients/CantripIOS/Sources/CantripRichTextAppend.swift",
+          ["characters.rangeOfComposedCharacterSequence(at: length).location == length",
+           "next.attributedSubstring(from: NSRange(location: 0, length: length)).isEqual(to: current)",
+           "guard let storage, storage.length == current?.length,"]),
+         ("Sources/Cantrip/CantripRichTextAppend.swift",
+          ["characters.rangeOfComposedCharacterSequence(at: length).location == length",
+           "next.attributedSubstring(from: NSRange(location: 0, length: length)).isEqual(to: current)",
+           "guard let storage, storage.length == current?.length,"])],
+        ("Clients/CantripIOS/Sources/CantripRichTextAppend.swift",
+         "next.attributedSubstring(from: NSRange(location: 0, length: length)).isEqual(to: current)",
+         "next.string.hasPrefix(current.string)"),
+    ),
+    Contract(
         "contract-small-redraw-and-launch-costs",
         "the progress sweep asks for 30 frames a second and none off screen, thumbnails are capped by decoded "
         "size, the Home window sets its background only when it changed, the browser pages are made once with "
