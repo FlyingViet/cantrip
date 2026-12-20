@@ -69,10 +69,19 @@ final class ChatViewModel: ObservableObject {
     var observationTask: Task<Void, Never>?
     var observationGeneration = 0
     var remoteSessionID: String?
-    var remoteMessageIDs: [String: UUID] = [:]
+    var remoteMessageIDs: [String: UUID] = [:] {
+        didSet { transcriptLookupInputs &+= 1 }
+    }
+    /// Changes whenever `remoteMessageIDs` or `reportedHandoffIDs` does, so the transcript
+    /// index built from them is rebuilt.
+    private var transcriptLookupInputs = 0
+    /// Per-transcript lookups for the transcript build; see `ChatTranscriptCaches`.
+    let transcriptCaches = ChatTranscriptCaches()
     private var lastSyncedKey: (revision: Int, sessionID: String?, prependRevision: Int, lane: ExecutionLane, count: Int, streaming: Bool, status: String?, historyRev: String?)?
     /// Handoffs whose result card is in the transcript; their reply cards are hidden.
-    var reportedHandoffIDs: Set<String> = []
+    var reportedHandoffIDs: Set<String> = [] {
+        didSet { transcriptLookupInputs &+= 1 }
+    }
     var remoteSpeechBaseline: Set<String> = []
     var remoteSpeechTargetID: String?
     var remoteSpeechActive = false
@@ -359,9 +368,11 @@ final class ChatViewModel: ObservableObject {
     }
 
     func remoteMessage(for turnID: UUID) -> CantripRemoteMessage? {
+        // The detail cache is ahead of `selectedSession` while a reply streams.
         let activeSession = remote.selectedSessionID.flatMap { remote.detailCache[$0] } ?? remote.selectedSession
-        return activeSession?.transcript.last { remoteMessageIDs[$0.id] == turnID }
-            .map { CantripHandoffCards.visible($0, reported: reportedHandoffIDs) }
+        guard let transcript = activeSession?.transcript else { return nil }
+        return transcriptCaches.message(for: turnID, in: transcript, messageIDs: remoteMessageIDs,
+                                        reported: reportedHandoffIDs, inputs: transcriptLookupInputs)
     }
 
     func turnID(forRemoteMessageID messageID: String) -> UUID? {

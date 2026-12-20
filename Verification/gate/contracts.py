@@ -258,6 +258,24 @@ CONTRACTS = [
          "struct CantripCardStack: View {\n    let cards: [CantripCard]\n    let remote: CantripRemoteModel",
          "struct CantripCardStack: View {\n    let cards: [CantripCard]\n    @ObservedObject var remote: CantripRemoteModel"),
     ),
+    Contract(
+        "contract-transcript-index-checked-per-read",
+        "the per-turn message lookup reads an index that is checked against the live transcript on every read, "
+        "prefers the detail cache and is rebuilt when the handoff filter changes",
+        [("Clients/CantripIOS/Sources/Chat/ChatTranscriptCaches.swift",
+          ["mine.baseAddress == theirs.baseAddress",
+           "if let index, index.inputs == inputs, index.snapshot.holds(transcript) {",
+           "byTurn[id] = CantripHandoffCards.visible(message, reported: reported)",
+           "if let derivations, derivations.snapshot.holds(transcript) { return derivations.value }"]),
+         ("Clients/CantripIOS/Sources/Chat/ChatViewModel.swift",
+          ["var remoteMessageIDs: [String: UUID] = [:] { didSet { transcriptLookupInputs &+= 1 } }",
+           "var reportedHandoffIDs: Set<String> = [] { didSet { transcriptLookupInputs &+= 1 } }",
+           "func remoteMessage(for turnID: UUID) -> CantripRemoteMessage? {",
+           "remote.selectedSessionID.flatMap { remote.detailCache[$0] } ?? remote.selectedSession",
+           "return transcriptCaches.message(for: turnID, in: transcript, messageIDs: remoteMessageIDs,"])],
+        ("Clients/CantripIOS/Sources/Chat/ChatTranscriptCaches.swift",
+         "index.inputs == inputs, index.snapshot.holds(transcript)", "index.inputs == inputs"),
+    ),
 ]
 
 

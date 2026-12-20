@@ -1478,15 +1478,13 @@ struct ChatView: View {
                 && remote.selectedSessionID.map { !remote.outboxItems(forSession: $0).isEmpty } == true
             if vm.turns.isEmpty && !hasOutboxItems { emptyState }
             let transcriptMessages = remote.selectedSession?.transcript ?? []
-            let threadLines = vm.activeLane.usesCantripRemote
-                ? CantripThreadLine.lines(in: transcriptMessages) : [:]
-            let foldedConsultations = vm.activeLane.usesCantripRemote
-                ? CantripTurnActivityModel.foldConsultations(in: transcriptMessages)
-                : (byOwner: [String: [CantripRemoteHandoffResult]](), foldedIDs: Set<String>())
+            let derived = vm.activeLane.usesCantripRemote
+                ? vm.transcriptCaches.derivations(of: transcriptMessages) : .empty
+            let threadLines = derived.threadLines
+            let foldedConsultations = derived.foldedConsultations
             let canReply = vm.activeLane.usesCantripRemote
                 && remote.selectedSession?.supportsMessageReplies == true
-            let latestBrowserReplyID = vm.activeLane.usesCantripRemote
-                ? CantripBrowserPreviewLogic.latestBrowserReplyID(in: transcriptMessages) : nil
+            let latestBrowserReplyID = derived.latestBrowserReplyID
             let canInspectPage = vm.activeLane.usesCantripRemote
                 && remote.selectedSession?.isLocalPrivate != true
                 && remote.selectedSession?.isMuse != true
@@ -1651,13 +1649,11 @@ struct ChatView: View {
         }
 
         let transcriptMessages = session?.transcript ?? []
-        let threadLines = usesRemote ? CantripThreadLine.lines(in: transcriptMessages) : [:]
-        let foldedConsultations = usesRemote
-            ? CantripTurnActivityModel.foldConsultations(in: transcriptMessages)
-            : (byOwner: [String: [CantripRemoteHandoffResult]](), foldedIDs: Set<String>())
+        let derived = usesRemote ? vm.transcriptCaches.derivations(of: transcriptMessages) : .empty
+        let threadLines = derived.threadLines
+        let foldedConsultations = derived.foldedConsultations
         let canReply = usesRemote && session?.supportsMessageReplies == true
-        let latestBrowserReplyID = usesRemote
-            ? CantripBrowserPreviewLogic.latestBrowserReplyID(in: transcriptMessages) : nil
+        let latestBrowserReplyID = derived.latestBrowserReplyID
         let canInspectPage = usesRemote
             && session?.isLocalPrivate != true
             && session?.isMuse != true

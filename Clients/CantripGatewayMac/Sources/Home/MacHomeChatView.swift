@@ -172,10 +172,11 @@ struct MacHomeChatView: View {
             let hasOutboxItems = remote.selectedSessionID.map { !remote.outboxItems(forSession: $0).isEmpty } == true
             if vm.turns.isEmpty && !hasOutboxItems { emptyState }
             let transcriptMessages = remote.selectedSession?.transcript ?? []
-            let threadLines = CantripThreadLine.lines(in: transcriptMessages)
-            let foldedConsultations = CantripTurnActivityModel.foldConsultations(in: transcriptMessages)
+            let derived = vm.transcriptCaches.derivations(of: transcriptMessages)
+            let threadLines = derived.threadLines
+            let foldedConsultations = derived.foldedConsultations
             let canReply = remote.selectedSession?.supportsMessageReplies == true
-            let latestBrowserReplyID = CantripBrowserPreviewLogic.latestBrowserReplyID(in: transcriptMessages)
+            let latestBrowserReplyID = derived.latestBrowserReplyID
             let canInspectPage = remote.selectedSession?.isLocalPrivate != true
                 && remote.selectedSession?.isMuse != true
             let threadReplies = TurnThreadReplies.counts(in: remote)
