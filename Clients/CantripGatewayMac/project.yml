@@ -179,7 +179,7 @@ targets:
       - path: ../CantripIOS/Tests/CantripViewTests.swift
       - path: ../CantripIOS/Tests/CantripSSETests.swift
       - path: ../CantripIOS/Tests/CantripListPollingTests.swift
-      - path: ../CantripIOS/Tests/CantripSavedCopyTests.swift
+      - path: ../CantripIOS/Tests/CantripSavedTabsTests.swift
       - path: ../CantripIOS/Tests/CantripStreamAppendTests.swift
       - path: ../CantripIOS/Tests/TranscriptSendStageTests.swift
       - path: ../CantripIOS/Tests/CantripHomeCardTests.swift
