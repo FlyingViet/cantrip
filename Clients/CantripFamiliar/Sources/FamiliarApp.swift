@@ -78,17 +78,8 @@ struct FamiliarApp: App {
                     #if DEBUG
                     if !Task.isCancelled {
                         let args = ProcessInfo.processInfo.arguments
-                        if let idx = args.firstIndex(of: "-FamiliarUITestOpenSpace"), idx + 1 < args.count {
-                            store.openSpace(id: args[idx + 1])
-                        } else if let idx = args.firstIndex(of: "-FamiliarUITestTab"), idx + 1 < args.count,
-                                  let tab = FamiliarTab(rawValue: args[idx + 1]) {
-                            store.selectedTab = tab
-                        }
-                        if let idx = args.firstIndex(of: "-FamiliarUITestIslandOpen"), idx + 1 < args.count {
-                            store.openFromIsland(agentID: args[idx + 1] == "pip" ? nil : args[idx + 1])
-                        }
-                        if args.contains("-FamiliarUITestOpenNewSpace") {
-                            store.showingNewSpaceSheet = true
+                        if let idx = args.firstIndex(of: "-FamiliarUITestSection"), idx + 1 < args.count {
+                            store.section = FamiliarSection(rawValue: args[idx + 1])
                         }
                     }
                     #endif
@@ -155,13 +146,9 @@ struct FamiliarApp: App {
             }
             return
         }
-        // Deep link directly into a Space: cantripfamiliar://space/<uuid>
-        if url.scheme?.lowercased() == "cantripfamiliar",
-           url.host?.lowercased() == "space" {
-            let id = url.pathComponents.dropFirst().first ?? ""
-            if !id.isEmpty {
-                store.openSpace(id: id)
-            }
+        // cantripfamiliar://suggestions | dashboard | companion opens that part.
+        if url.scheme?.lowercased() == "cantripfamiliar", let section = url.host.flatMap({ FamiliarSection(rawValue: $0.lowercased()) }) {
+            store.section = section
         }
     }
 

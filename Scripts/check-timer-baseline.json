@@ -5,10 +5,6 @@
       "asyncAfter": 0,
       "taskSleep": 2
     },
-    "Clients/CantripFamiliar/Sources/FamiliarTodayView.swift": {
-      "asyncAfter": 0,
-      "taskSleep": 1
-    },
     "Clients/CantripFamiliar/Sources/FamiliarTranscriptScrollView.swift": {
       "asyncAfter": 0,
       "taskSleep": 2

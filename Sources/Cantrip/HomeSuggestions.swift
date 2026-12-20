@@ -105,6 +105,7 @@ struct HomeSuggestionDiskState: Codable, Equatable, Sendable {
 
 enum HomeSuggestionValidation {
     static let categories: Set<String> = ["schedule", "finance", "travel", "message", "space", "task", "idea"]
+    static let alwaysPrivateCategories: Set<String> = ["finance", "message"]
     static let urgencies: Set<String> = ["normal", "high"]
     static let actionKinds: Set<String> = ["ask", "createSpace", "runTask", "openSpace", "openURL"]
     static let maximumActive = 30
@@ -204,7 +205,8 @@ enum HomeSuggestionValidation {
             summary: summary,
             whyNow: whyNow,
             urgency: urgency,
-            isPrivate: proposal.private ?? false,
+            // Fail closed: money and message cards are always private, and so is a card that omits the flag.
+            isPrivate: (proposal.private ?? true) || alwaysPrivateCategories.contains(category),
             expiresAt: expiresAt,
             action: action
         )
@@ -440,16 +442,43 @@ final class HomeSuggestions {
 
     // MARK: User actions
 
-    func accept(_ id: UUID, now: Date = Date()) throws -> HomeSuggestion {
+    /// Kinds whose prompt the user may change before approving (Familiar's Edit).
+    nonisolated static let editableActionKinds: Set<String> = ["ask", "createSpace"]
+    nonisolated static let maximumEditedPromptCharacters = 2_000
+
+    /// Approves a suggestion. `editedPrompt` (Familiar's Edit) replaces an `ask` suggestion's
+    /// prompt, so the approved work is the user's version; other kinds refuse an edit.
+    func accept(_ id: UUID, editedPrompt: String? = nil, now: Date = Date()) throws -> HomeSuggestion {
         sweep(now: now)
         guard let index = disk.suggestions.firstIndex(where: { $0.id == id }) else {
             throw CantripHomeError(404, "suggestion not found")
+        }
+        // Approving starts work, so a card that was already approved, dismissed or expired can't
+        // start it again.
+        guard [.active, .snoozed].contains(disk.suggestions[index].status) else {
+            throw CantripHomeError(409, "This suggestion was already handled.")
+        }
+        let before = disk.suggestions[index]
+        if let editedPrompt {
+            let trimmed = editedPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard Self.editableActionKinds.contains(disk.suggestions[index].action.kind) else {
+                throw CantripHomeError(400, "This suggestion can't be edited.")
+            }
+            guard !trimmed.isEmpty, trimmed.count <= Self.maximumEditedPromptCharacters else {
+                throw CantripHomeError(400, "The edited request must be 1 to \(Self.maximumEditedPromptCharacters) characters.")
+            }
+            disk.suggestions[index].action.prompt = trimmed
         }
         disk.suggestions[index].status = .accepted
         disk.suggestions[index].actedAt = now
         disk.suggestions[index].updatedAt = now
         let updated = disk.suggestions[index]
-        try save()
+        do {
+            try save()
+        } catch {
+            disk.suggestions[index] = before
+            throw error
+        }
         onChange?()
         return updated
     }
@@ -601,12 +630,15 @@ final class HomeSuggestions {
         return disk.config.pushCountDay == dayStamp(now, calendar: calendar) ? disk.config.pushesSentToday : 0
     }
 
+    /// What the Scout looks for when the user set no focus goals: anything, from any source.
+    nonisolated static let openScoutScope = "anything in the user's life or work worth acting on now (any topic: schedule, money, travel, people, home, health, projects, homelab, purchases, or ideas)"
+
     /// Standalone prompt for a Proactive Scout pass. Runs inside Home's background runner so
     /// Privacy Gate, Agent Policy, and memory conventions apply automatically.
     func scoutPrompt(now: Date = Date()) -> String {
         sweep(now: now)
         let goals = disk.config.focusGoals.isEmpty
-            ? "general personal admin (upcoming schedule conflicts, overdue or soon-due bills, open follow-ups, travel prep, or useful Space ideas)"
+            ? Self.openScoutScope
             : disk.config.focusGoals.joined(separator: "; ")
         let activeTopics = disk.suggestions
             .filter { $0.status == .active || $0.status == .snoozed }
@@ -617,16 +649,21 @@ final class HomeSuggestions {
             .joined(separator: "\n")
         let spaceIndex = HomeSpaces.shared.index()
         return """
-        Run a concise Proactive Scout pass for Familiar. Check the user's current Home tasks, \
-        workspaces, recent background runs, and any read-only sources your route allows for \
-        genuinely actionable items related to: \(goals).
+        Run a concise Proactive Scout pass for Familiar. Check everything Home can read: the user's \
+        Home tasks and their records, open tabs and their recent results, recent background runs, \
+        and every read-only source and MCP server your route allows (mail, messages, calendar, \
+        homelab, finances, project status and the rest), for genuinely actionable items related to: \
+        \(goals).
 
         Rules:
         - Propose at most 3 high-signal, concrete suggestions. Stay quiet (emit 0 blocks) if \
         nothing truly deserves attention right now.
         - Never repeat an active/snoozed topic or any muted/cooldown topic listed below.
-        - Never take external write actions (no sending emails/messages, no purchases, no edits); \
-        propose them as one-tap `cantrip-suggestion` cards so the user decides.
+        - Suggest in any area of the user's life or work; no topic is off limits. Pick the closest \
+        `category` (use "idea" when none fits).
+        - Never do the work now and never take external write actions (no sending emails/messages, \
+        no purchases, no edits): propose it as a one-tap `cantrip-suggestion` card. The work starts \
+        only when the user approves the card.
         - Use `urgency: "high"` only for time-sensitive items (today's schedule clash, urgent bill, \
         imminent travel disruption). Mark `"private": true` if derived from mail, messages, finances, \
         contacts, or personal docs.
@@ -654,6 +691,8 @@ final class HomeSuggestions {
             "snoozedCount": snoozedCount,
             "scoutRunning": scoutRunning,
             "supportsSuggestions": true,
+            // Approve may carry an edited prompt (`accept` with `{"prompt": …}`).
+            "supportsEditedApproval": true,
         ]
         if let data = try? CardDocument.encoder.encode(active),
            let object = try? JSONSerialization.jsonObject(with: data) {

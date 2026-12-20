@@ -380,7 +380,10 @@ extension RemoteControlServer {
             }
             switch String(parts[5]) {
             case "accept":
-                let suggestion = try store.accept(id)
+                if let edited = json?["prompt"], !(edited is String) {
+                    throw CantripHomeError(400, "prompt must be text.")
+                }
+                let suggestion = try store.accept(id, editedPrompt: json?["prompt"] as? String)
                 Task { await notifications.markSeen(suggestion.id, topic: RemotePushTopic.familiar) }
                 try performSuggestionAction(suggestion, manager: manager, on: connection)
             case "dismiss":

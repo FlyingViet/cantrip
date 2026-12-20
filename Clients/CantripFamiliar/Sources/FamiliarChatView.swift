@@ -130,7 +130,7 @@ struct FamiliarChatView: View {
     }
 
     private var isChatVisible: Bool {
-        store.selectedTab == .home && store.activeSpaceID == nil
+        store.isCompanionVisible
     }
 
     private var transcriptIdentity: String {
@@ -155,14 +155,8 @@ struct FamiliarChatView: View {
         )
     }
 
-    private var combinedSpaces: [CantripSpaceSummary] {
-        var seen = Set(store.spaces.map(\.id))
-        var result = store.spaces
-        for space in remote.homeSpaces where seen.insert(space.id).inserted {
-            result.append(space)
-        }
-        return result
-    }
+    /// Spaces live in Cantrip Agent; Familiar's replies don't offer launch cards for them.
+    private var combinedSpaces: [CantripSpaceSummary] { [] }
 
     private var idleStatusText: String? {
         guard let session = remote.selectedSession, !session.isStreaming,
@@ -210,13 +204,6 @@ struct FamiliarChatView: View {
                             .allowsHitTesting(false)
                     }
                 }
-            if activeAgent == nil, let codingHub = remote.familiarConnect?.codingHub, codingHub.status == "running" {
-                FamiliarCodingHubCard(status: codingHub) {
-                    store.selectedTab = .connect
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 6)
-            }
             CantripPinnedSubagents(
                 remote: remote,
                 sessionID: remote.selectedSessionID,
@@ -224,10 +211,8 @@ struct FamiliarChatView: View {
                 maxHeight: max(120, chatAvailableHeight * 0.35),
                 compact: displayTraits.isFolded
             )
-            if store.selectedTab == .home {
-                inputArea
-                    .frame(maxWidth: 752)
-            }
+            inputArea
+                .frame(maxWidth: 752)
         }
         .background(Color.clear)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { chatAvailableHeight = $0 }
@@ -1076,9 +1061,9 @@ private struct FamiliarMessageRow: View {
                     HStack(spacing: 10) {
                         Image(systemName: space.symbol)
                             .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(Color(hex: space.accent) ?? .accentColor)
+                            .foregroundStyle(CantripAgentStyle.accentColor(space.accent))
                             .frame(width: 34, height: 34)
-                            .background((Color(hex: space.accent) ?? .accentColor).opacity(0.18), in: RoundedRectangle(cornerRadius: 9))
+                            .background((CantripAgentStyle.accentColor(space.accent)).opacity(0.18), in: RoundedRectangle(cornerRadius: 9))
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Open \(space.name)")
                                 .font(.subheadline.weight(.semibold))

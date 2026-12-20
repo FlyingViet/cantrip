@@ -5,70 +5,6 @@ import XCTest
 @testable import Hermes
 
 final class FamiliarTests: XCTestCase {
-    @MainActor
-    func testConversationDraftsDoNotFollowBotOrHostSwitches() {
-        let store = FamiliarStore()
-        let first = UUID().uuidString, second = UUID().uuidString
-        store.draft = "Main note"
-        store.selectAgent(first)
-        XCTAssertTrue(store.draft.isEmpty)
-        store.draft = "Private draft"
-        store.selectAgent(second)
-        XCTAssertTrue(store.draft.isEmpty)
-        store.selectAgent(first)
-        XCTAssertEqual(store.draft, "Private draft")
-        store.selectAgent(nil)
-        XCTAssertEqual(store.draft, "Main note")
-        store.serverChanged()
-        store.selectAgent(first)
-        XCTAssertTrue(store.draft.isEmpty)
-    }
-
-    func testSpaceKitHTMLNeutralizesScriptCloseAndEnforcesOfflineCSP() {
-        let summary = CantripSpaceSummary(
-            id: "11111111-1111-4111-8111-111111111111",
-            name: "Trip <Planner>",
-            subtitle: "Tokyo",
-            icon: "airplane",
-            accent: "#FF9F0A",
-            pinned: true,
-            isPrivate: false,
-            bundleRevision: "rev-1",
-            stateRevision: "srev-1"
-        )
-        let detail = CantripSpaceDetail(
-            space: summary,
-            bundle: .init(
-                html: "<div class=\"card\">Hello</div>",
-                css: ".card { color: var(--accent); }</style><script>alert(1)</script>",
-                js: "const s = '</script>'; window.cantrip.state.get();",
-                revision: "rev-1"
-            ),
-            state: ["count": .number(3), "note": .string("</script>safe")],
-            stateRevision: "srev-1",
-            data: ["jobs": .object(["rows": .array([])])],
-            actions: [.init(id: "ask-1", kind: "ask", label: "Ask", symbol: nil, style: nil,
-                            confirmTitle: "Ask Familiar?", confirmMessage: "Check rain")],
-            refreshAfter: 15
-        )
-
-        let html = FamiliarSpaceKit.buildHTML(detail: detail)
-        XCTAssertTrue(html.contains("<title>Trip &lt;Planner&gt;</title>"))
-        XCTAssertTrue(html.contains("--accent: #FF9F0A;"))
-        XCTAssertTrue(html.contains("window.cantrip = Object.freeze"))
-        XCTAssertTrue(html.contains("\"count\":3"))
-        XCTAssertFalse(html.contains("</style><script>alert(1)"))
-        XCTAssertFalse(html.contains("'</script>'"))
-        XCTAssertTrue(FamiliarSpaceKit.contentSecurityPolicy.contains("connect-src 'none'"))
-        XCTAssertTrue(FamiliarSpaceKit.contentSecurityPolicy.contains("default-src 'none'"))
-    }
-
-    func testSpaceKitRejectsInvalidAccentHex() {
-        XCTAssertEqual(FamiliarSpaceKit.sanitizeHex("#4C9DFF"), "#4C9DFF")
-        XCTAssertNil(FamiliarSpaceKit.sanitizeHex("red; background:url(https://evil.test)"))
-        XCTAssertNil(FamiliarSpaceKit.sanitizeHex("#123"))
-    }
-
     func testDecodeSpaceDetailAndSuggestionSnapshot() throws {
         let spaceJSON = Data("""
         {
@@ -121,112 +57,6 @@ final class FamiliarTests: XCTestCase {
         XCTAssertTrue(suggestion.isHighUrgency)
         XCTAssertTrue(suggestion.isPrivate)
         XCTAssertEqual(suggestion.action.label, "Draft reschedule")
-    }
-
-    @MainActor
-    func testFamiliarStoreSpacePromptAndToastLifecycle() {
-        let store = FamiliarStore()
-        XCTAssertEqual(FamiliarTab.allCases, [.island, .home, .today, .team, .spaces, .connect])
-        XCTAssertEqual(store.selectedTab, .island, "The island is Familiar's home screen")
-
-        store.requestNewSpace(description: "a daily water tracker")
-        XCTAssertEqual(store.selectedTab, .home)
-        XCTAssertNil(store.activeSpaceID)
-        XCTAssertTrue(store.pendingChatPrompt?.contains("cantrip-space") == true)
-        XCTAssertTrue(store.pendingChatPrompt?.contains("daily water tracker") == true)
-        XCTAssertTrue(store.pendingChatPrompt?.contains("iPhone Duo") == true)
-
-        store.showToast("Saved")
-        XCTAssertEqual(store.toastMessage, "Saved")
-
-        // Opening a Space from Spaces or Team and dismissing by swipe preserves the previous tab
-        // and marks dismissedSpaceBySwipe so SwiftUI skips double slide-out animation.
-        store.selectedTab = .team
-        store.openSpace(id: "trip-space")
-        XCTAssertEqual(store.activeSpaceID, "trip-space")
-        XCTAssertFalse(store.dismissedSpaceBySwipe)
-
-        store.closeSpace(bySwipe: true)
-        XCTAssertNil(store.activeSpaceID)
-        XCTAssertTrue(store.dismissedSpaceBySwipe)
-        XCTAssertEqual(store.selectedTab, .team, "Closing a Space must return directly to the previous tab")
-
-        store.openSpace(id: "bills-space")
-        XCTAssertFalse(store.dismissedSpaceBySwipe, "Re-opening a Space must restore normal slide-in transition")
-    }
-
-    @MainActor
-    func testFamiliarRootViewSpaceOverlayInstallsAndDetachesLeadingEdgeSwipeRecognizer() async throws {
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let suite = "FamiliarSwipeBackTest.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        var credStore: [String: String] = [:]
-        let credentials = ServerCredentialStore(
-            read: { credStore[$0] },
-            write: { credStore[$0] = $1 },
-            remove: { credStore.removeValue(forKey: $0) }
-        )
-        let profiles = ServerProfiles(kind: .cantrip, defaults: defaults, credentials: credentials)
-        let server = try profiles.add(ServerDraft(
-            name: "Home",
-            url: "https://home.cantrip.example",
-            credential: "tok-home",
-            tailscaleOnly: true
-        ))
-        try profiles.select(server)
-        let remote = CantripRemoteModel(servers: profiles)
-        let env = HermesEnv(
-            servers: ServerProfiles(kind: .hermes, defaults: defaults, credentials: credentials),
-            defaults: defaults
-        )
-        let store = FamiliarStore()
-        store.selectedTab = .spaces
-        store.spaces = [
-            CantripSpaceSummary(
-                id: "trip",
-                name: "City Trip",
-                subtitle: "Dec 12–29",
-                icon: "airplane",
-                accent: "#38BDF8",
-                pinned: true,
-                bundleRevision: "r1",
-                stateRevision: "s1"
-            )
-        ]
-        defer { defaults.removePersistentDomain(forName: suite) }
-
-        let controller = UIHostingController(rootView: FamiliarRootView(env: env, remote: remote, store: store))
-        let window = UIWindow(windowScene: scene)
-        window.frame = scene.coordinateSpace.bounds
-        window.rootViewController = controller
-        window.makeKeyAndVisible()
-        defer {
-            window.isHidden = true
-            window.rootViewController = nil
-        }
-
-        try await Task.sleep(for: .milliseconds(350))
-        XCTAssertEqual(
-            (window.gestureRecognizers ?? []).compactMap { $0 as? CantripSpaceEdgePanRecognizer }.count,
-            0,
-            "No Space swipe-back recognizer should be attached before a Space opens"
-        )
-
-        store.openSpace(id: "trip")
-        try await Task.sleep(for: .milliseconds(450))
-        let installed = (window.gestureRecognizers ?? []).compactMap { $0 as? CantripSpaceEdgePanRecognizer }
-        XCTAssertEqual(installed.count, 1, "Familiar Space overlay must attach CantripSpaceEdgePanRecognizer to the window")
-        let gr = try XCTUnwrap(installed.first)
-        XCTAssertTrue(gr.cancelsTouchesInView, "Familiar Space edge swipe must cancel WebView taps when dragging")
-
-        store.closeSpace(bySwipe: true)
-        try await Task.sleep(for: .milliseconds(350))
-        XCTAssertEqual(
-            (window.gestureRecognizers ?? []).compactMap { $0 as? CantripSpaceEdgePanRecognizer }.count,
-            0,
-            "Closing Familiar Space by swipe must detach the recognizer cleanly"
-        )
-        XCTAssertEqual(store.selectedTab, .spaces, "Swiping back from Space opened over Spaces must stay on Spaces")
     }
 
     @MainActor
@@ -363,165 +193,6 @@ final class FamiliarTests: XCTestCase {
         )
         XCTAssertGreaterThan(foldedLandscapeBar.barRect.minX, leftCamera.maxX)
         XCTAssertEqual(foldedLandscapeBar.barRect.maxX, 678)
-    }
-
-    func testSpaceViewportResolutionAcrossDuoPostures() {
-        let foldedTraits = ChatDisplayTraits(hasVerticalBar: true, isLandscape: false, isFolded: true, allowsSidebarLayout: true, isHingeOpen: false)
-        let folded = FamiliarSpaceViewport.resolve(
-            size: CGSize(width: 382, height: 678),
-            traits: foldedTraits,
-            hinge: .closed
-        )
-        XCTAssertEqual(folded.device, "duo")
-        XCTAssertEqual(folded.posture, .folded)
-        XCTAssertEqual(folded.layoutMode, "single")
-        XCTAssertEqual(folded.orientation, "portrait")
-
-        let unfoldedTraits = ChatDisplayTraits(hasVerticalBar: true, isLandscape: true, isFolded: false, allowsSidebarLayout: true, isHingeOpen: true)
-        let unfolded = FamiliarSpaceViewport.resolve(
-            size: CGSize(width: 867, height: 669),
-            traits: unfoldedTraits,
-            hinge: .open
-        )
-        XCTAssertEqual(unfolded.posture, .unfolded)
-        XCTAssertEqual(unfolded.layoutMode, "wide")
-
-        let book = FamiliarSpaceViewport.resolve(
-            size: CGSize(width: 867, height: 669),
-            traits: unfoldedTraits,
-            hinge: .partial,
-            foldRect: CGRect(x: 420, y: 0, width: 28, height: 669)
-        )
-        XCTAssertEqual(book.posture, .book)
-        XCTAssertEqual(book.layoutMode, "split-horizontal")
-        XCTAssertEqual(book.foldAxis, "vertical")
-        XCTAssertEqual(book.paneASize, 420)
-        XCTAssertEqual(book.paneBSize, 419)
-
-        let uprightTraits = ChatDisplayTraits(hasVerticalBar: false, isLandscape: false, isFolded: false, allowsSidebarLayout: true, isHingeOpen: true)
-        let tabletop = FamiliarSpaceViewport.resolve(
-            size: CGSize(width: 605, height: 951),
-            traits: uprightTraits,
-            hinge: .partial,
-            foldRect: CGRect(x: 0, y: 460, width: 605, height: 28)
-        )
-        XCTAssertEqual(tabletop.posture, .tabletop)
-        XCTAssertEqual(tabletop.layoutMode, "split-vertical")
-        XCTAssertEqual(tabletop.foldAxis, "horizontal")
-        XCTAssertEqual(tabletop.paneASize, 460)
-        XCTAssertEqual(tabletop.paneBSize, 463)
-    }
-
-    @MainActor
-    func testSpaceWebViewAutoScalesOverflowOnFoldedDuoAndRestoresWhenUnfolded() async throws {
-        let summary = CantripSpaceSummary(
-            id: "22222222-2222-4222-8222-222222222222",
-            name: "Wide Board",
-            accent: "#4C9DFF",
-            bundleRevision: "r1",
-            stateRevision: "s1"
-        )
-        let detail = CantripSpaceDetail(
-            space: summary,
-            bundle: .init(
-                html: """
-                <div id="wide-box" style="width:640px;height:80px;">Wide fixed widget</div>
-                <table id="wide-table" style="white-space:nowrap;"><tr><td>2026-12-05</td><td>SFO-NRT</td><td>Confirmed</td><td>$1,240.00</td><td>Gate-G14</td><td>Seat-12A</td></tr></table>
-                """,
-                css: "",
-                js: "",
-                revision: "r1"
-            ),
-            state: [:],
-            stateRevision: "s1",
-            data: [:],
-            actions: [],
-            refreshAfter: 15
-        )
-        let foldedViewport = FamiliarSpaceViewport.resolve(
-            size: CGSize(width: 382, height: 600),
-            traits: ChatDisplayTraits(hasVerticalBar: true, isLandscape: false, isFolded: true, allowsSidebarLayout: true, isHingeOpen: false),
-            hinge: .closed
-        )
-        let html = FamiliarSpaceKit.buildHTML(detail: detail, viewport: foldedViewport)
-        XCTAssertTrue(html.contains("-webkit-text-size-adjust: 100%"))
-        XCTAssertTrue(html.contains(".duo-split"))
-        XCTAssertTrue(html.contains("data-posture=\"folded\""))
-
-        let handler = FamiliarSpaceSchemeHandler(token: "testduo", html: html)
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
-        config.setURLSchemeHandler(handler, forURLScheme: FamiliarSpaceKit.scheme)
-
-        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 382, height: 600), configuration: config)
-        let loaded = expectation(description: "Space loaded")
-        final class NavDelegate: NSObject, WKNavigationDelegate {
-            let onFinish: () -> Void
-            init(onFinish: @escaping () -> Void) { self.onFinish = onFinish }
-            func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { onFinish() }
-        }
-        let nav = NavDelegate { loaded.fulfill() }
-        webView.navigationDelegate = nav
-        webView.load(URLRequest(url: handler.entryURL))
-        await fulfillment(of: [loaded], timeout: 10)
-
-        // Trigger auto-fit synchronously and verify folded Duo fits with zero overflow.
-        let foldedMetrics = try await webView.evaluateJavaScript("""
-        (function() {
-          window.__cantripAutoFit();
-          const t = document.getElementById("wide-table");
-          return {
-            posture: cantrip.viewport.get().posture,
-            layout: document.documentElement.dataset.layout,
-            zoom: document.body.style.zoom || "",
-            wrapped: !!(t && t.parentElement && t.parentElement.classList.contains("table-wrap")),
-            scrollWidth: Math.round(document.documentElement.scrollWidth),
-            innerWidth: Math.round(window.innerWidth)
-          };
-        })()
-        """) as? [String: Any]
-        XCTAssertEqual(foldedMetrics?["posture"] as? String, "folded")
-        XCTAssertEqual(foldedMetrics?["layout"] as? String, "single")
-        XCTAssertEqual(foldedMetrics?["wrapped"] as? Bool, true)
-        XCTAssertFalse((foldedMetrics?["zoom"] as? String ?? "").isEmpty, "Fixed 640px widget should auto-scale down on 382px folded Duo")
-        if let sw = foldedMetrics?["scrollWidth"] as? Int, let iw = foldedMetrics?["innerWidth"] as? Int {
-            XCTAssertLessThanOrEqual(sw, iw + 2, "Auto-scaled folded Space must not horizontally overflow")
-        } else {
-            XCTFail("Expected scrollWidth and innerWidth metrics")
-        }
-
-        // Resize to unfolded Duo landscape (867x669) and verify zoom resets cleanly to native 100%.
-        webView.frame = CGRect(x: 0, y: 0, width: 867, height: 669)
-        let unfoldedViewport = FamiliarSpaceViewport.resolve(
-            size: CGSize(width: 867, height: 669),
-            traits: ChatDisplayTraits(hasVerticalBar: true, isLandscape: true, isFolded: false, allowsSidebarLayout: true, isHingeOpen: true),
-            hinge: .open
-        )
-        let vpJSON = FamiliarSpaceKit.encodeJSONObject(unfoldedViewport.jsonDictionary)
-        let unfoldedMetrics = try await webView.evaluateJavaScript("""
-        (function() {
-          window.__cantripReceiveViewport(\(vpJSON));
-          window.__cantripAutoFit();
-          return {
-            posture: cantrip.viewport.get().posture,
-            layout: document.documentElement.dataset.layout,
-            zoom: document.body.style.zoom || ""
-          };
-        })()
-        """) as? [String: Any]
-        XCTAssertEqual(unfoldedMetrics?["posture"] as? String, "unfolded")
-        XCTAssertEqual(unfoldedMetrics?["layout"] as? String, "wide")
-        XCTAssertEqual(unfoldedMetrics?["zoom"] as? String, "", "Unfolded Duo should restore native 100% scale")
-
-        // Verify a wide scrollable table inside a .duo-split card does not shrink body zoom on unfolded Duo.
-        let cardTableZoom = try await webView.evaluateJavaScript("""
-        (function() {
-          document.body.innerHTML = '<div class="duo-split sidebar"><div class="card">Left</div><div class="card"><table style="white-space:nowrap;"><tr><td>07:30</td><td>Fushimi Inari</td><td>JR Nara Line</td><td>Confirmed #482910</td><td>$140.00</td><td>Extra Column Data</td></tr></table></div></div>';
-          window.__cantripAutoFit();
-          return document.body.style.zoom || "";
-        })()
-        """) as? String
-        XCTAssertEqual(cardTableZoom, "", "Wrapped scrollable table should stay locally scrollable without shrinking page zoom")
     }
 
     func testFamiliarSessionIdentityIsSeparateFromCantripHome() throws {
@@ -830,19 +501,13 @@ final class FamiliarTests: XCTestCase {
             let chatFit = chat.sizeThatFits(in: size)
             XCTAssertGreaterThan(chatFit.height, 0)
 
-            let spaces = UIHostingController(
-                rootView: FamiliarSpacesView(store: store, remote: model)
-                    .environment(\.chatDisplayTraits, traits)
-            )
-            let spacesFit = spaces.sizeThatFits(in: size)
-            XCTAssertGreaterThan(spacesFit.height, 0)
-
-            let today = UIHostingController(
-                rootView: FamiliarTodayView(store: store, remote: model)
-                    .environment(\.chatDisplayTraits, traits)
-            )
-            let todayFit = today.sizeThatFits(in: size)
-            XCTAssertGreaterThan(todayFit.height, 0)
+            for page in [AnyView(FamiliarSuggestionsSection(store: store)),
+                         AnyView(FamiliarDashboardSection(store: store, remote: model)),
+                         AnyView(FamiliarHomeScreen(store: store, remote: model)),
+                         AnyView(FamiliarTwoPane(store: store, remote: model))] {
+                let host = UIHostingController(rootView: page.environment(\.chatDisplayTraits, traits))
+                XCTAssertGreaterThan(host.sizeThatFits(in: size).height, 0)
+            }
         }
     }
 
@@ -1053,7 +718,7 @@ final class FamiliarTests: XCTestCase {
         XCTAssertEqual(model.homeViewThumbnails[viewID]?.card.blocks.first?.value, "$420")
     }
 
-    func testHyperlinksAreClickableAcrossChatPromptsTodayAndSpaces() throws {
+    func testHyperlinksAreClickableAcrossChatPromptsAndSuggestions() throws {
         // Assistant markdown + bare URLs (while keeping inline code literal).
         let style = CantripRichText.Style(size: 16)
         let reply = CantripRichText.attributed(
@@ -1076,7 +741,7 @@ final class FamiliarTests: XCTestCase {
         let promptLinks = prompt.runs.compactMap(\.link)
         XCTAssertEqual(promptLinks, [URL(string: "https://orders.example/1234")!])
 
-        // Today suggestion copy turns both Markdown links and bare URLs into links.
+        // Suggestion copy turns both Markdown links and bare URLs into links.
         let suggestionText = FamiliarLinkedText.attributed(
             "Join [Culture Interview](https://meet.google.com/abc-defg-hij) or check https://calendar.example/event."
         )
@@ -1086,27 +751,6 @@ final class FamiliarTests: XCTestCase {
             URL(string: "https://calendar.example/event")!,
         ])
 
-        // Space external link allowlist permits http(s), mailto, and tel, while blocking unsafe schemes & credentials.
-        XCTAssertEqual(
-            FamiliarSpaceKit.externalLinkURL(URL(string: "https://example.com/bill")),
-            URL(string: "https://example.com/bill")
-        )
-        XCTAssertEqual(
-            FamiliarSpaceKit.externalLinkURL(URL(string: "mailto:support@example.com")),
-            URL(string: "mailto:support@example.com")
-        )
-        XCTAssertEqual(
-            FamiliarSpaceKit.externalLinkURL(URL(string: "tel:+14155551234")),
-            URL(string: "tel:+14155551234")
-        )
-        XCTAssertNil(FamiliarSpaceKit.externalLinkURL(URL(string: "javascript:alert(1)")))
-        XCTAssertNil(FamiliarSpaceKit.externalLinkURL(URL(string: "file:///etc/passwd")))
-        XCTAssertNil(FamiliarSpaceKit.externalLinkURL(URL(string: "https://user:pass@example.com")))
-        XCTAssertNil(FamiliarSpaceKit.externalLinkURL(URL(string: "cantrip-space://abc/index.html")))
-
-        // Space base CSS gives hyperlinks accessible accent + underline styling on dark surfaces.
-        let css = FamiliarSpaceKit.kitCSS(accentHex: "#4C9DFF")
-        XCTAssertTrue(css.contains("a { color: var(--accent); text-decoration: underline;"))
     }
 
     @MainActor
@@ -1273,19 +917,18 @@ final class FamiliarTests: XCTestCase {
 
         // 4. Tapping an approval push switches to Home, dismisses overlays, loads pending approval, and marks seen.
         model.setAppActive(true)
-        store.selectedTab = .spaces
+        store.section = .dashboard
         store.showingSettings = true
         let openedApproval = await model.openFamiliarNotification(approvalTarget)
         XCTAssertTrue(openedApproval)
         await store.handleNotificationTarget(approvalTarget)
-        XCTAssertEqual(store.selectedTab, .home)
+        XCTAssertEqual(store.section, .companion)
         XCTAssertFalse(store.showingSettings)
         XCTAssertTrue(model.isFamiliarSelected)
         XCTAssertEqual(model.pendingInputRequests.first?.kind, "approval")
         XCTAssertEqual(model.pendingInputRequests.first?.source, "bitwarden")
 
-        // 5. A proactive push opens Today even if another conversation was selected.
-        store.activeAgentID = "trip-planner"
+        // 5. A proactive push opens Suggestions.
         let suggestionTarget = try XCTUnwrap(CantripNotificationTarget(userInfo: [
             "cantrip": ["eventID": UUID().uuidString, "sessionID": UUID().uuidString,
                         "serverID": mac.id.uuidString, "fingerprint": fp,
@@ -1295,8 +938,7 @@ final class FamiliarTests: XCTestCase {
         let openedSuggestion = await model.openFamiliarNotification(suggestionTarget)
         XCTAssertTrue(openedSuggestion)
         await store.handleNotificationTarget(suggestionTarget)
-        XCTAssertEqual(store.selectedTab, .today)
-        XCTAssertEqual(store.activeAgentID, "trip-planner")
+        XCTAssertEqual(store.section, .suggestions)
 
         // 6. Unregistering sends Familiar's topic cleanly.
         try await model.setCompletionNotifications(enabled: false)
@@ -1304,121 +946,6 @@ final class FamiliarTests: XCTestCase {
         let deleteReg = try XCTUnwrap(recorded.last { $0.0 == "DELETE" && $0.1 == "/api/v1/notifications" })
         XCTAssertEqual(deleteReg.2["topic"] as? String, CantripNotifications.familiarTopic)
     }
-
-    @MainActor
-    func testFamiliarStoreSpaceImmediateRevalidateAndDataOnlyRefresh() async throws {
-        final class SpaceRefreshProto: URLProtocol {
-            nonisolated(unsafe) static var handler: ((URLRequest) throws -> (Int, Data))?
-            override class func canInit(with request: URLRequest) -> Bool { true }
-            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-            override func startLoading() {
-                do {
-                    let (status, data) = try (Self.handler?(request) ?? (200, Data("{}".utf8)))
-                    let resp = HTTPURLResponse(
-                        url: request.url!, statusCode: status, httpVersion: nil,
-                        headerFields: ["Content-Type": "application/json"]
-                    )!
-                    client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
-                    client?.urlProtocol(self, didLoad: data)
-                    client?.urlProtocolDidFinishLoading(self)
-                } catch {
-                    client?.urlProtocol(self, didFailWithError: error)
-                }
-            }
-            override func stopLoading() {}
-        }
-
-        let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [SpaceRefreshProto.self]
-        let session = URLSession(configuration: config)
-        let suite = "FamiliarSpaceSWR.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        var creds: [String: String] = [:]
-        let profiles = ServerProfiles(
-            kind: .cantrip,
-            defaults: defaults,
-            credentials: ServerCredentialStore(read: { creds[$0] }, write: { creds[$0] = $1 }, remove: { creds[$0] = nil })
-        )
-        let server = try profiles.add(ServerDraft(
-            name: "Mac", url: "https://cantrip.example", credential: "tok", tailscaleOnly: true
-        ))
-        try profiles.select(server)
-        let remote = CantripRemoteModel(urlSession: session, servers: profiles)
-        let store = FamiliarStore()
-        store.attach(to: remote)
-        store.stopPolling()
-
-        var seenRequests: [(method: String, path: String, bundleRev: String?, revalidate: String?)] = []
-        let refreshApplied = expectation(description: "Background SWR data-only refresh updates activeSpaceDetail")
-        let cancellable = store.$activeSpaceDetail.sink { detail in
-            if case .object(let metrics)? = detail?.data["metrics"],
-               case .object(let root)? = metrics["root"],
-               root["fps"] == .number(60) {
-                refreshApplied.fulfill()
-            }
-        }
-        SpaceRefreshProto.handler = { req in
-            let method = req.httpMethod ?? "GET"
-            let path = URLComponents(url: req.url!, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? ""
-            let bundleRev = req.value(forHTTPHeaderField: "X-Cantrip-Bundle-Revision")
-            let revalidate = req.value(forHTTPHeaderField: "X-Cantrip-Space-Revalidate")
-            seenRequests.append((method, path, bundleRev, revalidate))
-            if method == "GET" && path == "/api/v1/home/spaces/tl-1" {
-                return (200, Data("""
-                {
-                  "space": {"id": "tl-1", "name": "Telemetry", "pinned": true, "sources": ["tool"], "bundleRevision": "b1", "stateRevision": "s1", "refreshedAt": "2026-12-12T15:00:00Z", "refreshing": true},
-                  "bundle": {"html": "<main>TL</main>", "css": "", "js": "", "revision": "b1"},
-                  "state": {},
-                  "stateRevision": "s1",
-                  "data": {"metrics": {"root": {"fps": 30}}},
-                  "actions": [],
-                  "refreshAfter": 5
-                }
-                """.utf8))
-            }
-            if method == "POST" && path == "/api/v1/home/spaces/tl-1/refresh" {
-                return (200, Data("""
-                {
-                  "space": {"id": "tl-1", "name": "Telemetry", "pinned": true, "sources": ["tool"], "bundleRevision": "b1", "stateRevision": "s1", "refreshedAt": "2026-12-12T15:00:05Z", "refreshing": false},
-                  "bundleUnchanged": true,
-                  "bundleRevision": "b1",
-                  "state": {},
-                  "stateRevision": "s1",
-                  "data": {"metrics": {"root": {"fps": 60}}},
-                  "actions": [],
-                  "refreshAfter": 5
-                }
-                """.utf8))
-            }
-            return (200, Data(#"{"sessions":[]}"#.utf8))
-        }
-        addTeardownBlock { @MainActor in
-            cancellable.cancel()
-            store.stopPolling()
-            remote.setAppActive(false)
-            session.invalidateAndCancel()
-            SpaceRefreshProto.handler = nil
-            defaults.removePersistentDomain(forName: suite)
-        }
-
-        store.activeSpaceID = "tl-1"
-        await store.reloadActiveSpace(id: "tl-1", silent: false)
-        await fulfillment(of: [refreshApplied], timeout: 3.0)
-
-        let openReq = try XCTUnwrap(seenRequests.first { $0.method == "GET" && $0.path == "/api/v1/home/spaces/tl-1" })
-        XCTAssertEqual(openReq.revalidate, "1", "Opening a Space sends X-Cantrip-Space-Revalidate: 1")
-        let refreshReq = try XCTUnwrap(seenRequests.first { $0.method == "POST" && $0.path == "/api/v1/home/spaces/tl-1/refresh" })
-        XCTAssertEqual(refreshReq.bundleRev, "b1", "Immediate SWR follow-up sends X-Cantrip-Bundle-Revision to omit unchanged bundle")
-        XCTAssertEqual(store.activeSpaceDetail?.bundle.html, "<main>TL</main>", "Cached bundle HTML preserved across data-only refresh")
-        if case .object(let metrics)? = store.activeSpaceDetail?.data["metrics"],
-           case .object(let root)? = metrics["root"] {
-            XCTAssertEqual(root["fps"], .number(60), "Fresh telemetry applied to activeSpaceDetail")
-        } else {
-            XCTFail("Expected refreshed telemetry root on activeSpaceDetail")
-        }
-    }
-
-    // MARK: - Chat Transcript Scroll Anchoring
 
     func testTranscriptScrollMetricsAndPolicy() {
         // Long transcript resting exactly at the bottom.
@@ -1670,7 +1197,8 @@ final class FamiliarTests: XCTestCase {
         let store = FamiliarStore()
         XCTAssertEqual(store.chatScrollToLatestRequest, 0)
         store.askFamiliarInChat("Summarize my week")
-        XCTAssertEqual(store.selectedTab, .home)
+        XCTAssertEqual(store.section, .companion)
+        XCTAssertEqual(store.pendingChatPrompt, "Summarize my week")
         XCTAssertEqual(store.chatScrollToLatestRequest, 1)
     }
 
@@ -1798,214 +1326,6 @@ final class FamiliarTests: XCTestCase {
     /// with expanded Agents and pinned spaces must scroll inside the sidebar instead of vertically
     /// expanding `FamiliarDuoShellColumns` and pushing the main chat composer off-screen.
     @MainActor
-    func testExpandedAgentsSidebarDoesNotExpandChatOrPushComposerOffScreen() async throws {
-        let savedExpanded = UserDefaults.standard.object(forKey: "familiar.agents.expanded")
-        UserDefaults.standard.set(true, forKey: "familiar.agents.expanded")
-        defer {
-            if let savedExpanded {
-                UserDefaults.standard.set(savedExpanded, forKey: "familiar.agents.expanded")
-            } else {
-                UserDefaults.standard.removeObject(forKey: "familiar.agents.expanded")
-            }
-        }
-
-        let store = FamiliarStore()
-        store.selectedTab = .home  // this test measures the chat composer; the default tab is the island
-        store.spaces = (0..<6).map { i in
-            CantripSpaceSummary(
-                id: String(format: "00000000-0000-4000-8000-%012d", i + 1),
-                name: "Pinned Space \(i + 1)",
-                subtitle: "Workspace",
-                icon: "sparkles",
-                accent: "#4C9DFF",
-                pinned: true,
-                isPrivate: false,
-                bundleRevision: "b1",
-                stateRevision: "s1"
-            )
-        }
-        let remote = CantripRemoteModel()
-        remote.supportsSpecialistAgents = true
-        let agentMeta: [(String, String, String, String)] = [
-            ("Finance Coach", "Personal finance, bills, subscriptions", "chart.line.uptrend.xyaxis", "#26C281"),
-            ("Travel & Events", "Trips, award flights, hotels", "airplane", "#4C9DFF"),
-            ("App Ops", "Daily metrics, release health", "waveform.path.ecg", "#8B7CFF"),
-            ("Career Advisor", "Role planning and prep", "briefcase", "#E0A84B"),
-            ("Homelab Ops", "Smart home, Docker, network", "server.rack", "#E05A8D"),
-            ("Design Reviewer", "Layout guidelines and visuals", "paintbrush", "#D84A8B"),
-            ("Release QA", "Launch checks and builds", "checkmark.shield", "#26C281"),
-            ("Schedule Helper", "Calendar and daily reminders", "calendar", "#5B7CFA"),
-        ]
-        remote.agents = agentMeta.enumerated().map { i, meta in
-            CantripSpecialistAgent(
-                id: String(format: "30000000-0000-4000-8000-%012d", i + 1),
-                name: meta.0,
-                subtitle: meta.1,
-                icon: meta.2,
-                accent: meta.3,
-                expertise: "Handles domain tasks.",
-                sharedRuleLinks: [],
-                customRules: [],
-                allowedMCPServers: [],
-                ownedSpaceIDs: [],
-                ownedTaskIDs: [],
-                collaborateWithAgents: false,
-                allowedCollaborators: [],
-                showInCantrip: true,
-                canAccessCodingProjects: false,
-                modelTier: "standard",
-                privacyMode: "cloudAllowed",
-                notificationTarget: .familiar
-            )
-        }
-        let transcriptJSON = (0..<8).map { i -> String in
-            let role = i.isMultiple(of: 2) ? "user" : "assistant"
-            let text = i.isMultiple(of: 2)
-                ? "Can you check how everything is running today (\(i + 1))?"
-                : "Everything looks healthy across your services and scheduled tasks. Ready for the next step."
-            return """
-            {"id":"msg-\(i)","role":"\(role)","text":"\(text)","thinking":"","activities":[]}
-            """
-        }.joined(separator: ",")
-        let familiarSession = try JSONDecoder().decode(CantripRemoteSession.self, from: Data("""
-        {
-          "id": "\(CantripFamiliarIdentity.sessionID)",
-          "title": "Familiar",
-          "workdir": "/tmp",
-          "isStreaming": false,
-          "canResume": false,
-          "councilMode": false,
-          "queuedCount": 0,
-          "queuePaused": false,
-          "isFamiliar": true,
-          "supportsMessageReplies": true,
-          "messages": [\(transcriptJSON)]
-        }
-        """.utf8))
-        remote.sessions = [familiarSession]
-        remote.selectedSessionID = familiarSession.id
-        remote.selectedSession = familiarSession
-        XCTAssertEqual(familiarSession.transcript.count, 8)
-
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let window = UIWindow(windowScene: scene)
-        window.overrideUserInterfaceStyle = .dark
-        defer { window.isHidden = true }
-
-        let traits = ChatDisplayTraits(
-            hasVerticalBar: false, isLandscape: true, isFolded: false, allowsSidebarLayout: true, isHingeOpen: true
-        )
-        let shell = VStack(spacing: 0) {
-            FamiliarTopBar(
-                store: store,
-                remote: remote,
-                isUnfolded: true,
-                isSidebarOpen: true,
-                showsInlineClockAndBattery: true,
-                canSplit: true,
-                onToggleNavigation: {}
-            )
-            .frame(height: 52)
-            .background(Color(red: 0.07, green: 0.078, blue: 0.115))
-            Divider().overlay(Color.white.opacity(0.08))
-
-            FamiliarDuoShellColumns(
-                isSidebarOpen: true,
-                liveOverlays: false,
-                canSwipeSidebar: false,
-                isSpaceOpen: false,
-                openSidebar: {},
-                dismissSidebar: { _ in },
-                besideSidebar: {
-                    FamiliarSidebarView(
-                        store: store,
-                        remote: remote,
-                        placement: .beside,
-                        showsFooterSettings: false,
-                        onDismiss: {}
-                    )
-                },
-                overlaySidebar: {
-                    FamiliarSidebarView(
-                        store: store,
-                        remote: remote,
-                        placement: .drawer,
-                        showsFooterSettings: false,
-                        onDismiss: {}
-                    )
-                },
-                content: {
-                    FamiliarChatView(store: store, remote: remote)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(red: 0.05, green: 0.055, blue: 0.08))
-        .ignoresSafeArea(.container, edges: [.top, .leading, .trailing])
-        .environment(\.chatDisplayTraits, traits)
-        .environment(\.familiarUsesTopBar, true)
-
-        let controller = UIHostingController(rootView: shell)
-        window.rootViewController = controller
-        window.makeKeyAndVisible()
-
-        func allSubviews(in root: UIView) -> [UIView] {
-            var list: [UIView] = [root]
-            for child in root.subviews { list.append(contentsOf: allSubviews(in: child)) }
-            return list
-        }
-
-        // Test both unfolded Duo landscape (951x675) and keyboard-open height (951x350).
-        for size in [CGSize(width: 951, height: 675), CGSize(width: 951, height: 350)] {
-            window.frame = CGRect(origin: .zero, size: size)
-            controller.view.frame = window.bounds
-            controller.view.setNeedsLayout()
-            controller.view.layoutIfNeeded()
-            try await Task.sleep(for: .milliseconds(250))
-            controller.view.layoutIfNeeded()
-
-            let views = allSubviews(in: controller.view)
-
-            // Verify the left sidebar scrolls vertically instead of expanding the split shell.
-            let sidebarScrollViews = views.compactMap { $0 as? UIScrollView }.filter { sv in
-                let rect = sv.convert(sv.bounds, to: window)
-                return rect.minX < 20 && rect.width >= 200 && rect.width <= FamiliarDuoLayoutMetrics.sidebarWidth + 10
-            }
-            let sidebarScroll = try XCTUnwrap(sidebarScrollViews.first, "Expected scrollable sidebar at \(size)")
-            let sidebarRect = sidebarScroll.convert(sidebarScroll.bounds, to: window)
-            XCTAssertLessThanOrEqual(
-                sidebarRect.maxY,
-                size.height + 1,
-                "Sidebar ScrollView must stay bounded within screen height at \(size): \(sidebarRect)"
-            )
-            XCTAssertGreaterThan(
-                sidebarScroll.contentSize.height,
-                sidebarScroll.bounds.height,
-                "Tall sidebar content (8 agents + 6 pinned spaces) should scroll inside the sidebar at \(size)"
-            )
-
-            // Markdown cells are also UITextViews and can be partially scrolled off screen.
-            let composerInputs = views.filter { view in
-                guard (view as? UITextView)?.isEditable == true || view is UITextField else { return false }
-                let rect = view.convert(view.bounds, to: window)
-                return rect.minX >= FamiliarDuoLayoutMetrics.sidebarWidth - 10 && rect.width > 120
-            }
-            XCTAssertEqual(composerInputs.count, 1)
-            let composer = try XCTUnwrap(composerInputs.first, "Expected visible chat composer input at \(size)")
-            let composerRect = composer.convert(composer.bounds, to: window)
-            XCTAssertGreaterThanOrEqual(composerRect.minY, 50, "Composer must stay below top bar at \(size)")
-            XCTAssertLessThanOrEqual(
-                composerRect.maxY,
-                size.height + 1,
-                "Expanded Agents sidebar must not push chat composer off bottom of screen at \(size): composer=\(composerRect)"
-            )
-            XCTAssertGreaterThan(composerRect.height, 20)
-        }
-    }
-
-    @MainActor
     func testFamiliarAtmosphereInlineCanvasCSPDuoSplitAndTeamState() {
         // 1. Offline-CSP inline canvas HTML neutralizes closing script tags and injects Atmosphere tokens.
         let canvas = CantripInlineCanvas(
@@ -2026,29 +1346,11 @@ final class FamiliarTests: XCTestCase {
         let lightDoc = FamiliarInlineCanvasHTML.document(for: canvas, isDark: false)
         XCTAssertTrue(lightDoc.contains("--atm-canvas: #F3F5FC"))
 
-        // 2. Duo 60/40 right pane transitions cleanly between Space, Inline Canvas, and Shared Context.
+        // 2. A canvas a reply pins opens on its own sheet (Familiar has no side pane any more).
         let store = FamiliarStore()
-        XCTAssertNil(store.duoRightPane)
+        XCTAssertNil(store.presentedCanvas)
         store.pinCanvasToDuoPane(canvas)
-        XCTAssertEqual(store.duoRightPane, .canvas(canvas))
-
-        let ctx = FamiliarSharedContextModel(
-            chipLabel: "Shared analytics · 2 metrics",
-            title: "Launch Metrics",
-            fromAgentName: "Ops Lead",
-            recipientNames: ["Growth", "Finance"],
-            sources: ["analytics"],
-            metrics: [.init(key: "Saves", value: "2.1x", tone: "positive")]
-        )
-        store.inspectSharedContext(ctx, preferSplitPane: true)
-        XCTAssertEqual(store.duoRightPane, .sharedContext(ctx))
-        XCTAssertNil(store.presentedSharedContext)
-
-        store.inspectSharedContext(ctx, preferSplitPane: false)
-        XCTAssertEqual(store.presentedSharedContext, ctx)
-
-        store.closeDuoRightPane()
-        XCTAssertNil(store.duoRightPane)
+        XCTAssertEqual(store.presentedCanvas, canvas)
 
         // 3. Mascot resolution assigns illustrated presets deterministically.
         XCTAssertEqual(FamiliarMascotSpec.resolve(mascotID: nil, agentName: "Finance Coach").species, "owl")

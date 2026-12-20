@@ -1,56 +1,32 @@
 # Familiar (`CantripFamiliar`)
 
-A focused iPhone and iPhone Duo personal-agent companion for your paired Cantrip Mac.
+A personal companion for iPhone and iPhone Duo, paired with your Cantrip Mac. It has three parts:
 
-Familiar opens directly into the conversation. Tap the waveform to talk, or type to
-turn it into Send. Tap the leading menu or swipe right to open Today, Team, Spaces,
-Connect, specialists, pinned Spaces and Settings. Back returns to the current
-conversation without discarding a draft. More also offers voice, Space creation,
-Settings and contextual actions. Appearance follows the system unless overridden.
+- **Suggestions:** cards from Cantrip Home's Proactive Scout, in any area of your life or work.
+  Nothing runs until you tap **Approve**. Then the work starts on the Mac and its outcome shows up
+  on the card. **Edit** changes what Familiar will do before you approve (on Macs that support it;
+  older Macs open the Companion with the prompt instead). **Later** snoozes the card, and **Dismiss**
+  hides it so the Scout won't suggest that topic again for a while. **Never suggest this** mutes
+  the topic. Sending messages, spending money, placing orders and booking still need Cantrip's own
+  confirmation after you approve.
+- **Dashboard:** tiles for Today, Bills, Follow-ups, Interviews and Trips, built from the records of
+  your Home trackers, plus the Home views on the Mac (calendar, homelab, projects). A tracker that
+  is missing or hasn't run says so instead of showing filler. Tap a tile for detail, or ask the
+  Companion about it. Account numbers and confirmation codes stay off the screen.
+- **Companion:** chat and full-duplex voice with Familiar, which has the same tools and context as
+  Cantrip Home. Any card or tile can be handed to it.
 
-Chat smooths live reply bursts without delaying the first text or final message.
-Reduce Motion and VoiceOver disable streaming animation.
+On iPhone, Home lists the three parts and a back button (top-left) returns. On an unfolded iPhone
+Duo, Suggestions and Dashboard sit on the left screen and the Companion stays on the right, split
+at the fold. The time and battery fit in the camera-safe band.
 
-## Personal bots
-
-Enable Home on the paired Mac. Tap the conversation title → **New bot** to set a
-name, focus, companion and instructions. The same menu returns to another bot or
-Familiar. The last selection is saved per paired Mac; drafts are separate and
-stay in memory. Existing specialist profiles retain their previous permissions.
-
-Use **More → Bot settings** for the bot's editable notes, daily/weekday routines,
-low-disk watches, connected accounts, collaborators, Pages and skills. The Files
-section appears when the bot has saved text output. Only the brief you write is
-handed off. Inviting someone to a Team room does not share your direct messages.
-Bot voice uses on-device transcription and the selected thread, not the shared
-duplex assistant.
-
-Each bot starts without app access. Authorize an account for that bot in
-**Connections & Vault → Authorize an app**, then choose Read-only or Ask first.
-Signed-in accounts stay behind the Mac's connector broker. Do not paste secrets
-or payment details into chat, notes or skills. This is a single-owner pairing,
-not separate identities for users who share the pairing credential.
-
-See [bot behavior and verification](../../docs/spaces-and-familiar.md#personal-bots)
-for host requirements, limits and the isolated simulator workflow.
-
-## Conversation and navigation
-
-- **Chat:** Scroll up for earlier messages or tap **Latest** to return. The reply arrow quotes a response. Live previews, progress notes, subagents, MCP apps, inline images, widgets, canvases, links, Space launch cards, approvals and questions appear in context. Delivery options and queue controls appear as needed while Familiar works.
-- **Today (For You):** Proactive suggestions from Cantrip Home's Proactive Scout and scheduled tasks, with clickable links, one-tap actions, snooze, dismiss cooldowns, and topic muting—plus pinned Spaces and live-preview native Cantrip View thumbnails.
-- **Spaces:** Interactive mini-apps built by your agent via `cantrip-space` blocks and launched directly inside an offline sandboxed `WKWebView` with Cantrip's bundled iOS & iPhone Duo UI kit, automatic Duo viewport scaling and fold-crease awareness (`cantrip.viewport`, `.duo-split`, `.stage`), clickable external `http(s)`/`mailto:`/`tel:` hyperlinks opening outside the sandbox, Mac-synced persistent state (`cantrip.state`), verified read-only data bindings (`cantrip.data`), confirmation-gated actions (`cantrip.action`), live hot-reload without rebuilding the app, and an adaptive grid of live-preview native Cantrip View thumbnails.
-- **Push notifications (OTA):** Opt-in APNs alerts in **Familiar Settings → Notifications** for finished Familiar replies, Bitwarden/policy approval prompts, and high-urgency Scout suggestions (`apns-topic: com.itzhoang.cantrip.familiar`), with independent app badges and strict isolation from Cantrip Agent. Approvals, private replies, and private suggestions send generic redacted APNs payloads; runtime registration reads `embedded.mobileprovision`'s `aps-environment` (falling back to `CantripPushEnvironment`).
-
-## iPhone Duo Support
-
-Familiar uses the same compact header in every Duo posture. Time and battery fit in the camera-safe band, reclaiming the system side column without a second navigation bar.
-- **Folded:** The menu slides over the conversation.
-- **Unfolded:** The sidebar can sit beside the conversation. Wide windows support an optional 60/40 Space, canvas or shared context pane. A vertical book crease separates the two panes when active, and navigation overlays a split workspace instead of squeezing the composer.
-- **Spaces, Book & Tabletop:** Launching a Space opens full-width with left-aligned time & battery clear of the camera, top-left `< Back`, and top-right Space actions (`Edit`, `Refresh`, `…`). Spaces receive live hinge division crease geometry via `cantrip.viewport` and `.duo-split`, plus automatic overflow protection and locked WebKit text sizing across fold transitions.
+Familiar's notifications (its own APNs topic) and its conversation stay
+separate from Cantrip Agent. Private replies and private suggestions send redacted pushes.
 
 ## Building
 
-Familiar shares pairing, networking, Keychain, card rendering, and voice sources with `../CantripIOS/Sources`:
+Familiar shares pairing, networking, Keychain, card rendering and voice sources with
+`../CantripIOS/Sources`:
 
 ```sh
 cd Clients/CantripFamiliar
@@ -58,4 +34,9 @@ xcodegen generate
 open CantripFamiliar.xcodeproj
 ```
 
-See [../../docs/spaces-and-familiar.md](../../docs/spaces-and-familiar.md) for the host APIs, Space bridge reference, and Proactive Scout configuration.
+`FamiliarSectionsUITests` drives the three parts against a paired Mac on loopback when the runner
+sets `TEST_RUNNER_FAMILIAR_QA_URL` and `TEST_RUNNER_FAMILIAR_QA_TOKEN`; it skips otherwise.
+`-FamiliarUITestSection suggestions|dashboard|companion` opens a part directly in DEBUG builds.
+
+See [../../docs/spaces-and-familiar.md](../../docs/spaces-and-familiar.md) for the host APIs and
+Proactive Scout configuration.

@@ -16,7 +16,7 @@ VERIFICATION = Path(__file__).resolve().parent.parent
 if str(VERIFICATION) not in sys.path:
     sys.path.insert(0, str(VERIFICATION))
 
-from reference import engine_recovery, familiar_roundups, limit_phrases, replay_window  # noqa: E402
+from reference import engine_recovery, familiar_approvals, familiar_roundups, limit_phrases, replay_window  # noqa: E402
 from specs import engine  # noqa: E402
 from specs.backend_failover import BackendFailoverLifecycle  # noqa: E402
 from specs.prompt_delivery import InputPromptDelivery  # noqa: E402
@@ -291,6 +291,43 @@ def differential(swift: Optional[dict]) -> List[Result]:
                 if caught else "no disagreement"),
         json.dumps(bad[0], sort_keys=True) if bad else "", "swift-host"))
 
+    approval_rows = (artifacts.get("familiar_approvals.json") or {}).get("rows") or []
+    bad = familiar_approvals.mismatches(approval_rows)
+    caught = familiar_approvals.mismatches(approval_rows, honor_edits=False)
+    edits = sum(1 for r in approval_rows if r["event"].get("edit") is not None)
+    results.append(Result(
+        "diff-familiar-approval-decisions", "DIFFERENTIAL", bool(approval_rows) and not bad,
+        f"{len(approval_rows)} decisions ({edits} edited approvals, a dismiss, the Scout's scope): the real "
+        f"HomeSuggestions approves the user's edited prompt only for ask/createSpace, keeps a dismissed topic out "
+        f"for a week, and lets the Scout suggest anything with work only after approval"
+        if approval_rows and not bad else (f"{len(bad)} of {len(approval_rows)} decisions disagree" if approval_rows else "no recording"),
+        Control("the behaviour before Edit (the suggested prompt runs whatever the user changed)", bool(caught),
+                f"{len(caught)} decisions disagree with the reference, first: {json.dumps(caught[0]['event'], sort_keys=True)}"
+                if caught else "no disagreement"),
+        json.dumps(bad[0], sort_keys=True) if bad else "", "swift-host"))
+    privacy_rows = [r for r in approval_rows if r["event"].get("kind") == "privacy"]
+    bad = familiar_approvals.mismatches(privacy_rows)
+    caught = familiar_approvals.mismatches(privacy_rows, fail_closed=False)
+    results.append(Result(
+        "diff-familiar-suggestion-private-by-default", "DIFFERENTIAL", bool(privacy_rows) and not bad,
+        f"{len(privacy_rows)} proposals: the real HomeSuggestions keeps finance and message cards private whatever "
+        f"the Scout says, and treats a card without the flag as private, as the reference does"
+        if privacy_rows and not bad else (f"{len(bad)} of {len(privacy_rows)} decisions disagree" if privacy_rows else "no recording"),
+        Control("the behaviour before private-by-default (only the Scout's flag counts)", bool(caught),
+                f"{len(caught)} decisions disagree with the reference" if caught else "no disagreement"),
+        json.dumps(bad[0], sort_keys=True) if bad else "", "swift-host"))
+    again_rows = [r for r in approval_rows if r["event"].get("kind") == "again"]
+    bad = familiar_approvals.mismatches(again_rows)
+    caught = familiar_approvals.mismatches(again_rows, refuse_handled=False)
+    results.append(Result(
+        "diff-familiar-reapproval-refused", "DIFFERENTIAL", bool(again_rows) and not bad,
+        f"{len(again_rows)} repeat approvals (after Approve, after Dismiss): the real HomeSuggestions refuses both "
+        f"with 409, so a card's work can't start twice"
+        if again_rows and not bad else (f"{len(bad)} of {len(again_rows)} decisions disagree" if again_rows else "no recording"),
+        Control("the behaviour before the status check (any card could be approved again)", bool(caught),
+                f"{len(caught)} decisions disagree with the reference" if caught else "no disagreement"),
+        json.dumps(bad[0], sort_keys=True) if bad else "", "swift-host"))
+
     # Probes of two open questions in the ledger: each is expected to fail while its item is open.
     strict = relay_mismatches(rows, MCPRelayIdentity(strict_stamp=True))
     example = strict[0]["hello"] if strict else {}
@@ -555,4 +592,6 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
         suite("suite-static-page-prepared", ["RemoteStaticPageXCTests"],
               "GET / and /familiar on a running server answer with the page made once, its entity tag, and 304 "
               "for a client that holds it"),
+        suite("suite-familiar-approvals", ["FamiliarApprovalXCTests"],
+              "Familiar's Approve with an edit, refused edits, Dismiss suppression and the Scout's open scope"),
     ]

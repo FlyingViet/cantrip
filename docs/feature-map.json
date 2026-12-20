@@ -821,44 +821,47 @@
     {
       "id": "familiar-suite",
       "platform": "familiar",
-      "title": "Familiar Conversation, Navigation, Spaces, Voice & Duo Layout",
+      "title": "Familiar Suggestions, Life Dashboard, Companion Chat & Voice",
       "ownerPaths": [
         "Clients/CantripFamiliar/Sources/FamiliarRootView.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarShell.swift",
         "Clients/CantripFamiliar/Sources/FamiliarDuoLayout.swift",
-        "Clients/CantripFamiliar/Sources/FamiliarAtmosphereChrome.swift",
-        "Clients/CantripFamiliar/Sources/FamiliarBotControls.swift",
         "Clients/CantripFamiliar/Sources/FamiliarApp.swift",
-        "Clients/CantripFamiliar/UITests/FamiliarBotUITests.swift",
         "Clients/CantripFamiliar/Sources/FamiliarChatView.swift",
         "Clients/CantripFamiliar/Sources/FamiliarStore.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarApprovals.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarDashboard.swift",
         "Clients/CantripFamiliar/Sources/FamiliarSettingsView.swift",
-        "Clients/CantripFamiliar/UITests/FamiliarInteractiveMenuUITests.swift",
-        "Clients/CantripFamiliar/Tests/FamiliarTests.swift"
+        "Clients/CantripFamiliar/Tests/FamiliarTests.swift",
+        "Clients/CantripFamiliar/Tests/FamiliarCompanionTests.swift"
       ],
-      "navigation": "Open Familiar -> tap the conversation title to create or switch bots. More -> Bot settings for memory, routines, authorized apps, handoffs, Pages, skills and saved files. The leading menu opens Today, Team, Spaces and Connect.",
+      "navigation": "Open Familiar -> Home lists Suggestions, Dashboard and Companion; tap one to open it, back (top-left) returns. On an unfolded iPhone Duo, Suggestions and Dashboard sit on the left screen and the Companion on the right.",
       "driver": "xcuitest",
       "simDevice": "iPhone",
       "spec": {
         "projectDir": "Clients/CantripFamiliar",
         "project": "CantripFamiliar.xcodeproj",
         "scheme": "CantripFamiliar",
-        "onlyTesting": ["CantripFamiliarTests"]
+        "onlyTesting": [
+          "CantripFamiliarTests"
+        ]
       },
       "proof": {
         "assertions": [
-          "CantripFamiliarTests passes with 0 failures on leased iPhone simulator"
+          "CantripFamiliarTests (FamiliarTests + FamiliarCompanionTests) passes with 0 failures on leased iPhone simulator"
         ]
       }
     },
     {
       "id": "familiar-duo-layout",
       "platform": "familiar",
-      "title": "Familiar iPhone Duo 27.2 Single Inline Top Bar & Sidebar",
+      "title": "Familiar iPhone Duo 27.2 Two-Pane (Suggestions & Dashboard | Companion)",
       "ownerPaths": [
         "Clients/CantripFamiliar/Sources/FamiliarDuoLayout.swift",
-        "Clients/CantripFamiliar/Sources/FamiliarRootView.swift"
+        "Clients/CantripFamiliar/Sources/FamiliarRootView.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarShell.swift"
       ],
-      "navigation": "Open Familiar on iPhone Duo -> single camera-safe row; use the leading button or swipe right for navigation, More for split controls.",
+      "navigation": "Open Familiar on an unfolded iPhone Duo -> single camera-safe top row; Suggestions and Dashboard scroll on the left screen, the Companion chat stays on the right, split at the fold.",
       "driver": "xcuitest",
       "simDevice": "iPhone Duo",
       "simOS": "27.2",
@@ -866,7 +869,9 @@
         "projectDir": "Clients/CantripFamiliar",
         "project": "CantripFamiliar.xcodeproj",
         "scheme": "CantripFamiliar",
-        "onlyTesting": ["CantripFamiliarTests"]
+        "onlyTesting": [
+          "CantripFamiliarTests"
+        ]
       },
       "proof": {
         "assertions": [
@@ -875,60 +880,31 @@
       }
     },
     {
-      "id": "familiar-today-ui",
+      "id": "familiar-sections-ui",
       "platform": "familiar",
-      "title": "Familiar Today Screen Visual Verification",
+      "title": "Familiar Suggestions, Dashboard & Companion Against a Paired Mac",
       "ownerPaths": [
-        "Clients/CantripFamiliar/Sources/FamiliarTodayView.swift",
-        "Clients/CantripFamiliar/Sources/FamiliarApp.swift"
+        "Clients/CantripFamiliar/Sources/FamiliarSuggestionsView.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarDashboardView.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarShell.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarHostClient.swift",
+        "Clients/CantripFamiliar/UITests/FamiliarSectionsUITests.swift"
       ],
-      "navigation": "Open Familiar -> leading menu -> Today.",
-      "driver": "sim-launch",
+      "navigation": "Open Familiar -> Suggestions (Approve, Edit, Later, Dismiss on each card; approved cards show their outcome), Dashboard (tiles from the Home trackers plus live Home views; tap a tile for detail or Ask Familiar), Companion (chat and voice).",
+      "driver": "xcuitest",
       "simDevice": "iPhone",
       "spec": {
         "projectDir": "Clients/CantripFamiliar",
         "project": "CantripFamiliar.xcodeproj",
-        "scheme": "CantripFamiliar",
-        "sdk": "iphonesimulator",
-        "appProduct": "Familiar.app",
-        "launchArgs": ["-FamiliarUITestTab", "today"],
-        "settleSeconds": 2.0
-      },
-      "proof": {
-        "screenshot": true,
-        "minWidth": 300,
-        "minHeight": 600,
-        "assertions": [
-          "Familiar launches directly to Today view and captures a non-blank screenshot"
+        "scheme": "CantripFamiliarUITests",
+        "onlyTesting": [
+          "CantripFamiliarUITests/FamiliarSectionsUITests/testHomeAndSections",
+          "CantripFamiliarUITests/FamiliarSectionsUITests/testDashboardTileDetail"
         ]
-      }
-    },
-    {
-      "id": "familiar-spaces-ui",
-      "platform": "familiar",
-      "title": "Familiar Spaces Screen Visual Verification",
-      "ownerPaths": [
-        "Clients/CantripFamiliar/Sources/FamiliarSpacesView.swift",
-        "Clients/CantripFamiliar/Sources/FamiliarApp.swift"
-      ],
-      "navigation": "Open Familiar -> leading menu -> Spaces.",
-      "driver": "sim-launch",
-      "simDevice": "iPhone",
-      "spec": {
-        "projectDir": "Clients/CantripFamiliar",
-        "project": "CantripFamiliar.xcodeproj",
-        "scheme": "CantripFamiliar",
-        "sdk": "iphonesimulator",
-        "appProduct": "Familiar.app",
-        "launchArgs": ["-FamiliarUITestTab", "spaces"],
-        "settleSeconds": 2.0
       },
       "proof": {
-        "screenshot": true,
-        "minWidth": 300,
-        "minHeight": 600,
         "assertions": [
-          "Familiar launches directly to Spaces view and captures a non-blank screenshot"
+          "FamiliarSectionsUITests passes with TEST_RUNNER_FAMILIAR_QA_URL/_TOKEN set to a loopback paired host (it skips without them), and its screenshots show Home, Suggestions, Dashboard and Companion filled from that host"
         ]
       }
     },
@@ -1304,40 +1280,6 @@
         "minHeight": 600,
         "assertions": [
           "Familiar Edit Agent screen renders identity, expertise, standing rules, scoped chips, collaboration/firewall/notification toggles cleanly"
-        ]
-      }
-    },
-    {
-      "id": "familiar-island",
-      "platform": "familiar",
-      "title": "Familiar Island Home (3D village or Pip's Fest, group-chat buildings, level, real-time sky)",
-      "ownerPaths": [
-        "Clients/CantripFamiliar/Sources/Island/",
-        "Clients/CantripFamiliar/UITests/FamiliarIslandUITests.swift",
-        "Tests/DuplexVoiceTests/FamiliarIslandSimulatorHost.swift",
-        "Clients/CantripFamiliar/Tests/IslandTownTests.swift",
-        "Clients/CantripFamiliar/Tests/IslandBeachTests.swift",
-        "Sources/Cantrip/FamiliarRoundUps.swift",
-        "Tests/DuplexVoiceTests/FamiliarRoundUpXCTests.swift"
-      ],
-      "navigation": "Open Familiar: the island is the home screen. Tap a villager (or its name tag) to open that bot's chat; long-press for voice; Talk to Pip opens the main conversation. Tap a building (a group chat) to walk its members in and open the room plus chat; tap an open plot to start a group chat; Island returns. Roster chip context menu -> Edit look. Status card sliders -> Island settings -> Village / Pip's Fest, and Getting your attention (per-bot autonomy: Knock when urgent / Round-ups only / Quiet) plus Round-ups (today's notifications, notes waiting). Drag a beach toy's tag onto a bot to invite them to play. -FamiliarIslandTime HH:mm overrides the clock; -familiar.island.theme fest pins the theme; -FamiliarIslandHold YES keeps bots still; -FamiliarIslandCamera beach and -FamiliarIslandPlay YES (DEBUG) frame and start beach play for recordings.",
-      "driver": "xcuitest",
-      "simDevice": "iPhone",
-      "spec": {
-        "project": "CantripFamiliar.xcodeproj",
-        "projectDir": "Clients/CantripFamiliar",
-        "scheme": "CantripFamiliarUITests",
-        "onlyTesting": [
-          "CantripFamiliarUITests/FamiliarIslandUITests"
-        ]
-      },
-      "proof": {
-        "assertions": [
-          "FamiliarIslandUITests passes against the isolated FamiliarIslandSimulatorHost fixture (TEST_RUNNER_FAMILIAR_ISLAND_FIXTURE_URL/_TOKEN)",
-          "Buildings show their group chat and member count; the level card names its data source; tapping a building opens island.room.sign plus familiar.team.composer",
-          "Switching to Pip's Fest in Island settings keeps island.level unchanged and renames buildings (Token Booth)",
-          "Dragging island.toy.volleyball onto a bot's tag changes the toy tag to '<bot> · volleyball' (empty toys say Nobody's playing)",
-          "Setting island.autonomy.Ledger to Round-ups only in Island settings is still Round-ups only after the sheet reopens and asks the Mac again"
         ]
       }
     },

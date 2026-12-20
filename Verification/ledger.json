@@ -44,8 +44,6 @@
   "contract-transcript-recycled-row-reset": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a recycled transcript cell drops the previous row's content before measuring"},
   "contract-restart-checks-stamp": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the restart paths call the staged-build stamp check before anything else changes"},
   "contract-team-message-total-counts-before-trim": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "FamiliarTeamStore.appendMessage bumps messageTotal before it appends and trims the history"},
-  "contract-island-level-ignores-theme": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the island level reads team-chat message totals only; the Village/Fest theme changes names and art, never the level"},
-  "contract-island-grass-and-toys-only-while-drawing": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "island grass trail points expire so the render loop can stop, grass bends only inside IslandScene.step, and beach toys stop and refuse invites after dark"},
   "contract-log-append-throws": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Log.swift and the crash watcher append with seekToEnd / write(contentsOf:), and a failed write is dropped and reported instead of raised"},
   "contract-watcher-confirms-engine": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the crash watcher and the window app are wired to EngineRecovery, and the repair boots out, unregisters and registers the agent (never under a test home)"},
   "contract-maintenance-gates-build": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "paired-device rebuild and update run make verify-gate before make app (the order make test-maintenance runs for real)"},
@@ -59,6 +57,12 @@
   "contract-familiar-root-observers-off-body": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "FamiliarRootView.body keeps its change observers in FamiliarRootObservers, off the body's own arm64 frame"},
   "diff-familiar-roundup-decisions": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real HomeSuggestions push budget and FamiliarRoundUps, driven through three days of ticks and seeded notes from bots of each autonomy, decide as the reference does: 3 notifications a day, none 22-8, held notes in the 8 AM round-up"},
   "suite-familiar-roundups": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "FamiliarRoundUpXCTests: at most 3 notifications a day, none from 10 PM to 8 AM, held notes in the 8 AM round-up, per-bot autonomy persists across a reload"},
+  "diff-familiar-suggestion-private-by-default": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real HomeSuggestions makes finance and message cards private whatever the Scout flags, and a card without the flag private, as the reference does, so the widened Scout can't leak those details through a push"},
+  "diff-familiar-reapproval-refused": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real HomeSuggestions refuses (409) to approve a card again after it was approved or dismissed, as the reference does, so a suggestion's work can't start twice"},
+  "diff-familiar-approval-decisions": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real HomeSuggestions, through 20 recorded approvals (edited, refused, plain), 2 repeat approvals, a dismiss and the Scout prompt, decides as the reference does: an edited prompt is what runs, only for ask/createSpace; a dismissed topic stays out for a week; the Scout may suggest anything and works only after approval"},
+  "suite-familiar-approvals": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "FamiliarApprovalXCTests: the approved suggestion carries the edited prompt; an edit to a link is refused and the card stays active"},
+  "contract-familiar-approve-route-passes-edit": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the suggestions route passes the request's edited prompt to HomeSuggestions.accept and starts the work from the suggestion it returns"},
+  "contract-familiar-edit-needs-host-support": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Familiar approves an edit in place only when the Mac reports supportsEditedApproval; otherwise Edit hands the text to the companion"},
   "suite-state-read-connection": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "StateReadConnectionXCTests: a long read on the read connection blocks neither sessionUpdatedAt nor a write, cached row counts and cached session times follow every write and rollback, retrieval returns before the blob cleanup"},
   "contract-home-search-off-write-connection": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "HomeFTS5Retrieval reads through readQuery and cachedRowCount and defers the blob cleanup; lastActivityDate reads the cached session time"},
   "suite-streamed-deltas": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "StreamedDeltaXCTests (differential and real handler): the kept reply offset equals String.count at every delta over 300 seeded replies cut inside flags, ZWJ sequences, CRLF and combining marks; 211 deltas through ChatSession.handle build no one-tab state and end in one publish holding the whole reply and its latest sequence number; other changes still show at once; the delta log accounts for every delta"},
@@ -159,22 +163,6 @@
    "obligations": ["suite-familiar-team-message-total", "contract-team-message-total-counts-before-trim"]
   },
   {
-   "id": "island-theme-switch-keeps-level",
-   "title": "Switching Familiar's island between Village and Pip's Fest must keep the same level, buildings and lots (behaviour change: themes)",
-   "refs": {"handoffs": [], "commits": []},
-   "status": "unresolved",
-   "install": {"host": "n/a", "clients": "pending install", "evidence": "2026-12-19: client code on the familiar-island branch; in no installed Familiar build yet."},
-   "obligations": ["contract-island-level-ignores-theme"]
-  },
-  {
-   "id": "island-grass-and-beach-toys",
-   "title": "Familiar's island grass and beach toys must animate only while the island is drawn, settle so drawing stops, and rest after dark (behaviour change: grass, toys, drag-to-play)",
-   "refs": {"handoffs": [], "commits": []},
-   "status": "unresolved",
-   "install": {"host": "n/a", "clients": "pending install", "evidence": "2026-12-19: client code on the familiar-island branch; in no installed Familiar build yet."},
-   "obligations": ["contract-island-grass-and-toys-only-while-drawing"]
-  },
-  {
    "id": "familiar-roundups-and-autonomy",
    "title": "Familiar must notify at most 3 times a day per island, never from 10 PM to 8 AM, put held notes into Pip's 8 AM round-up, and keep each bot's autonomy (behaviour change: round-ups)",
    "refs": {"handoffs": [], "commits": []},
@@ -184,10 +172,10 @@
   },
   {
    "id": "familiar-root-body-stack-frame",
-   "title": "Familiar's root view body must stay under the Release arm64 stack audit (27 allocas against a limit of 24 after the island's tab observers were added)",
+   "title": "Familiar's root view body must stay under the Release arm64 stack audit (27 allocas against a limit of 24 after the island's tab observers were added; kept off the body in the redesign)",
    "refs": {"handoffs": [], "commits": []},
    "status": "unresolved",
-   "install": {"host": "n/a", "clients": "pending install", "evidence": "2026-12-20: ios-release-launch-check.py --audit-archive on the 0dcdb32b archive failed: allocas=27 (max 24) in FamiliarRootView.body. The change observers moved into FamiliarRootObservers; the same audit on the rebuilt archive is the proof."},
+   "install": {"host": "n/a", "clients": "pending install", "evidence": "2026-12-20: ios-release-launch-check.py --audit-archive on the 0dcdb32b archive failed: allocas=27 (max 24) in FamiliarRootView.body. The change observers moved into FamiliarRootObservers; the same audit on the rebuilt archive is the proof. 2026-12-20 redesign: the island shell is gone; the new root keeps its observers and sheets in FamiliarRootObservers and FamiliarSheets, and its Release archive audit is the proof again."},
    "obligations": ["contract-familiar-root-observers-off-body"]
   },
   {
@@ -261,6 +249,22 @@
    "status": "unresolved",
    "install": {"host": "n/a", "clients": "pending install", "evidence": "2026-12-20: client code on a perf branch, in no TestFlight or Home window build yet. CantripPublishedValueTests passes in the shared Mac suite (make test in Clients/CantripGatewayMac); with the box's changed-value guard removed its first test fails. ChatTranscriptCachesTests compares the index with a scan through 40 seeded runs of edits, appends, removals, duplicates, reorders and filter changes; with the storage check reduced to a count check all three of its tests fail. MacTranscriptIslandTests hosts the island in a window: 12 keystrokes rebuild the transcript 0 times, and 12 times with the island's equality forced false. MacBackSwipeHolderTests drags the real transition under the real swipe modifier 20 times: a view holding it as ChatView now does re-runs 0 times, one observing it as ChatView did re-runs on the moves. CantripTabRowContentTests compares the shared formatters with a new formatter per call over three calendars, each row's neighbours with firstIndex over 200 seeded orders, and row content across every field a row shows; with formatWaitDeadline building its own formatter again the reuse test fails. On the iPhone simulator against the fixture host, in a 150-exchange tab (CantripTypingSmoothnessUITests through Scripts/ios-ui-smoothness-gate.py): 61 keystrokes rebuilt the transcript rows 63 times (293 ms) on 6aae8295, where the test fails, and 0 times with the change; hitch time while typing 14.4 ms/s before, 11.2 ms/s after. The streaming gate on its 20-exchange fixture showed no difference beyond run-to-run noise (active hitch 5.8 and 6.3 ms/s before, 5.3 and 8.5 ms/s after). The affected iOS unit suites pass on the simulator (126 tests, 3 skipped) apart from CantripHistoryTests.testMappedTranscriptAutomaticallyLoadsAndPreservesReadingPosition, which fails the same way on 6aae8295."},
    "obligations": ["contract-transcript-rows-hold-model", "contract-transcript-index-checked-per-read", "contract-transcript-island-around-builders", "contract-back-swipe-held-not-observed", "contract-sidebar-rows-cheap-per-pass"]
+  },
+  {
+   "id": "familiar-approve-edit-dismiss",
+   "title": "Familiar's suggestion cards: Approve starts the work (with the user's edited prompt when they changed it, only for ask/createSpace), Dismiss keeps the topic out for a week, and the Scout may suggest anything but works only after approval (behaviour change: Familiar redesign)",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "fixed",
+   "install": {"host": "pending install", "clients": "pending install", "evidence": "2026-12-20: HomeSuggestions.accept takes an edited prompt and the list reports supportsEditedApproval; the Scout prompt's default scope is anything from any source Home reads. Negative controls seen: with the edit dropped in accept, FamiliarApprovalXCTests.testEditedPromptIsWhatTheApprovedSuggestionCarries fails and 4 recorded decisions disagree with the reference; the pre-Edit reference disagrees with 15 of 20 recorded decisions. A card already approved or dismissed is refused (409) on a second approval; with that status check removed, testAnApprovedOrDismissedCardCannotBeApprovedAgain fails and both repeat approvals disagree with the reference. Finance and message cards, and cards without the flag, are private (push redacted); with the old `private ?? false` restored, 3 of 5 recorded privacy decisions disagree with the reference. Not in an installed host or Familiar build yet."},
+   "obligations": ["diff-familiar-approval-decisions", "diff-familiar-reapproval-refused", "diff-familiar-suggestion-private-by-default", "suite-familiar-approvals", "contract-familiar-approve-route-passes-edit"]
+  },
+  {
+   "id": "familiar-redesign-client",
+   "title": "Familiar is Suggestions, Dashboard and Companion with no island: approved cards show their outcome, the dashboard shows only real Home records with honest empty and unavailable states and no account numbers or booking codes, and Edit needs the Mac's support (behaviour change: Familiar redesign)",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "unresolved",
+   "install": {"host": "n/a", "clients": "pending install", "evidence": "2026-12-20: client code on feature/familiar-companion. CantripFamiliarTests 33/33 pass on the pool iPhone simulator (FamiliarCompanionTests: outcome resolver, redaction incl. hyphenated and labelled numbers, dashboard tiles, Home status line). Negative control seen: with redaction needing 40+ digits and run matching taking any past run, 5 assertions in 3 FamiliarCompanionTests fail. FamiliarSectionsUITests drove Home, Suggestions, Dashboard and Companion against the paired Mac on loopback. In no installed Familiar build yet."},
+   "obligations": ["contract-familiar-edit-needs-host-support"]
   }
  ],
  "unresolved_failures": [
@@ -276,9 +280,9 @@
    "id": "familiar-autonomy-ui-unproven-in-stamp",
    "entry": "familiar-roundups-and-autonomy",
    "kind": "missing proof",
-   "summary": "The stamp proves the Mac's rules (budget, quiet hours, round-ups, autonomy storage); nothing it requires runs Familiar's Island settings autonomy rows, and no round-up has reached a real device.",
+   "summary": "The stamp proves the Mac's rules (budget, quiet hours, round-ups, autonomy storage). Familiar's island and its autonomy rows were removed on 2026-12-20, so autonomy can only be set through the Mac's API, and no round-up has reached a real device.",
    "evidence": "FamiliarIslandUITests.testAutonomyIsSavedOnTheMac passes on iPhone and the unfolded Duo simulators against the fixture host (set Ledger to Round-ups only, reopen, the Mac returns it), outside the stamp.",
-   "closes_when": "A host and Familiar build with round-ups are installed and an 8 AM round-up is seen on a device."
+   "closes_when": "A host build with round-ups is installed and an 8 AM round-up is seen on a device, or the round-up engine is retired."
   },
   {
    "id": "engine-recovery-unproven-on-launchd",
@@ -347,22 +351,6 @@
    "closes_when": "authenticatePeer rejects those claims (the probe passes; the gate then fails until this item is removed), or the label is shown not to gate anything and the maintainer accepts it."
   },
   {
-   "id": "island-theme-unproven-in-stamp",
-   "entry": "island-theme-switch-keeps-level",
-   "kind": "missing proof",
-   "summary": "Nothing the stamp requires runs the Familiar client: the theme/level invariance is pinned by a source contract only.",
-   "evidence": "IslandTownTests (testSwitchingThemeKeepsLevelBuildingsAndLots, quiet hours, Fest names) and FamiliarIslandUITests.testThemeSwitchKeepsTheLevel pass on an iPhone simulator against the island fixture (2026-12-19), outside the stamp.",
-   "closes_when": "A real-code obligation runs the Familiar island tests in the gate, and a build with the theme switch is confirmed on a device."
-  },
-  {
-   "id": "island-grass-toys-unproven-in-stamp",
-   "entry": "island-grass-and-beach-toys",
-   "kind": "missing proof",
-   "summary": "Nothing the stamp requires runs the Familiar client: grass settling, toy play and drag-to-invite are pinned by a source contract only.",
-   "evidence": "IslandBeachTests (trail fades after 2.5 s, push cap, cleared paths and lots, slots, rally hits, ball rest persists) and FamiliarIslandUITests.testDraggingAToyOntoABotInvitesThemToPlay run on simulators against the island fixture, outside the stamp.",
-   "closes_when": "A real-code obligation runs the Familiar island tests in the gate, and a build with grass and toys is confirmed on a device."
-  },
-  {
    "id": "stream-append-views-unproven-in-stamp",
    "entry": "streamed-text-replaced-whole",
    "kind": "missing proof",
@@ -393,6 +381,14 @@
    "summary": "The stamp only pins the source text. The client unit tests and the typing smoothness UI test run in the Mac and iOS suites outside the stamp, and nothing has been measured on a device.",
    "evidence": "2026-12-20: the shared Mac suite (614 tests) passes with the change; the simulator numbers are in the entry. No device profile exists.",
    "closes_when": "A build with the change is installed and a profile of the Home window or the smoothness probe on a device is recorded, or the gate runs the client suites."
+  },
+  {
+   "id": "familiar-redesign-client-outside-stamp",
+   "entry": "familiar-redesign-client",
+   "kind": "missing proof",
+   "summary": "Nothing the stamp requires runs the Familiar client: the approval outcome resolver, redaction, dashboard tiles and layouts run only in FamiliarTests and the iOS launch check on a simulator.",
+   "evidence": "CantripFamiliarTests 33/33 on the pool iPhone simulator, and FamiliarSectionsUITests against the paired Mac on loopback; both run outside the stamp.",
+   "closes_when": "A real-code obligation runs the Familiar tests in the gate, and an installed build shows an approved suggestion's outcome on a device."
   }
  ],
  "referenced_suites": ["ios-fuzz-and-transcript", "watch-fuzz", "make-test", "feature-map"],
@@ -403,5 +399,30 @@
   "The limit-phrase corpus is synthetic. A provider wording outside it is not covered until it is added.",
   "The stamp and its cache are a process control, not a security boundary: whoever can write the cache folder can write a stamp."
  ],
- "retired": []
+ "retired": [
+  {
+   "id": "contract-island-level-ignores-theme",
+   "reason": "2026-12-20: Familiar's island was removed from main (kept on branch feature/familiar-island); the code this contract pinned no longer exists."
+  },
+  {
+   "id": "contract-island-grass-and-toys-only-while-drawing",
+   "reason": "2026-12-20: Familiar's island (grass, beach toys) was removed from main (kept on branch feature/familiar-island)."
+  },
+  {
+   "id": "island-theme-switch-keeps-level",
+   "reason": "2026-12-20: the island and its Village/Fest themes were removed from main; history is on feature/familiar-island."
+  },
+  {
+   "id": "island-grass-and-beach-toys",
+   "reason": "2026-12-20: the island's grass and beach toys were removed from main; history is on feature/familiar-island."
+  },
+  {
+   "id": "island-theme-unproven-in-stamp",
+   "reason": "2026-12-20: its entry was retired with the island."
+  },
+  {
+   "id": "island-grass-toys-unproven-in-stamp",
+   "reason": "2026-12-20: its entry was retired with the island."
+  }
+ ]
 }

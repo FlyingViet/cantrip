@@ -49,7 +49,7 @@ Requires Windows 10/11 and Node.js 20.19+.
 
 - Cantrip Home Window (macOS), from `Clients/CantripGatewayMac/`: `make test` (shared macOS/Hermes unit suite). Build the embedded Home window bundle from the repo root with `make home-window` or `make app`.
 - Cantrip Agent (iOS/iPad/Watch), from `Clients/CantripIOS/`: `xcodegen generate`, then run `../../Scripts/cantrip-verify run <feature-id>` (or `xcodebuild test -scheme Hermes` on a leased simulator). Shared code changes also need `Clients/CantripGatewayMac`'s `make test`.
-- Familiar (iOS/Duo), from `Clients/CantripFamiliar/`: `xcodegen generate`, then verify with `../../Scripts/cantrip-verify run familiar-suite` (and `familiar-duo-layout`, `familiar-today-ui`, `familiar-spaces-ui`).
+- Familiar (iOS/Duo), from `Clients/CantripFamiliar/`: `xcodegen generate`, then verify with `../../Scripts/cantrip-verify run familiar-suite` (and `familiar-duo-layout`, `familiar-sections-ui`).
 - Cantrip Gateway for Windows, from `Clients/CantripGatewayMac/windows/`: `npm ci`, `npm run typecheck`,
   `npm test`, `npm run build`
 

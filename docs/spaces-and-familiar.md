@@ -2,21 +2,25 @@
 
 # Spaces & Familiar
 
-**Familiar** (`Clients/CantripFamiliar/`) is a personal-agent iPhone and iPhone Duo app that pairs
-with your existing Cantrip Mac host. It opens to chat. Tap the top-left menu or swipe right
-to reach Today, Team, Spaces, Connect and your agents. Use More for Settings and New Space.
+**Familiar** (`Clients/CantripFamiliar/`) is a personal companion for iPhone and iPhone Duo that
+pairs with your Cantrip Mac. It has three parts:
 
-1. **Chat:** Tap the waveform to talk or type to send a message. The conversation includes live previews
-   (Agent Chrome live preview cards, streaming reasoning steps, folded progress notes, pinned
-   subagents, inline MCP Apps, Mac image previews, rich cards, and Space launch cards) and queued
-   messages (queue follow-ups while Familiar works, delivery mode override, Send now, Remove, and
-   Stop-to-pause / Resume).
-2. **For You / Today (Proactive Suggestions):** Timely, grounded proposals from the built-in opt-in
-   **Proactive Scout** or any scheduled Home task, with one-tap actions, snooze, dismiss cooldowns,
-   and topic muting—alongside pinned Spaces and live-preview native View thumbnails.
-3. **Spaces (Self-Built Interactive Mini-Apps):** Custom HTML/CSS/JS views your agent builds and
-   edits on your Mac and launches directly inside Familiar—with no iOS rebuild or app update—plus
-   an adaptive grid of live-preview native Cantrip View thumbnails.
+1. **Suggestions:** proposals from the Proactive Scout (and any Home reply or scheduled task) in
+   any area of your life or work. Nothing runs until you approve a card. **Approve** starts the
+   work on the Mac (`accept`) and the card then shows its outcome. **Edit** changes the prompt
+   before approving, **Later** snoozes, **Dismiss** sets the topic cooldown and **Never suggest
+   this** mutes the topic. Approval doesn't skip Cantrip's own confirmation for sending messages,
+   spending money, placing orders or booking.
+2. **Dashboard:** tiles built from the records of five Home trackers (daily briefing, bills,
+   follow-ups, interviews, trips) and the Mac's Home [views](views.md). Missing or unread trackers
+   show an empty or unavailable state, never sample data. Account numbers and confirmation codes
+   are hidden.
+3. **Companion:** chat and full-duplex voice with Familiar, which uses Cantrip Home's tools and
+   context. Cards and tiles can be handed to it.
+
+On iPhone, Home lists the three parts with Back at top left. On an unfolded iPhone Duo,
+Suggestions and Dashboard are on the left screen and the Companion on the right, split at the
+fold. Spaces open in Cantrip Agent.
 
 ## Personal bots
 
@@ -61,87 +65,14 @@ trusted owner; do not distribute it as a guest login.
   Keychain are the credential boundary; bots cannot read passwords, contacts
   from a vault, or payment cards. No provider sign-in is performed by installation.
 
-### Reproduce the checks
-
-Run `Scripts/cantrip-verify run macos-specialist-agents`, `familiar-suite`
-and `familiar-duo-layout` separately. For the opt-in paired test, use a fresh
-temporary directory for both `HOME` and `CFFIXED_USER_HOME` **on the test host
-only**, a random UUID for `FAMILIAR_BOT_FIXTURE_TOKEN` and an unused loopback
-port for `FAMILIAR_BOT_FIXTURE_PORT`. Run `swift test -j 3 --filter
-FamiliarBotSimulatorHost/testPairedSimulator`. The host uses isolated stores
-and a deterministic reply backend. Never point this test at a paired Mac.
-
-In `Clients/CantripFamiliar`, generate the project, lease the iPhone and set
-`TEST_RUNNER_FAMILIAR_BOT_FIXTURE_URL` to the loopback URL and
-`TEST_RUNNER_FAMILIAR_BOT_FIXTURE_TOKEN` to the same temporary UUID. Run
-`xcodebuild test -scheme CantripFamiliarUITests -destination "id=$UDID"
--parallel-testing-enabled NO -only-testing:CantripFamiliarUITests/FamiliarBotUITests`.
-Create `finish-bot-qa` inside the scratch host directory to end the fixture
-and release the simulator. Inspect the three `bot-*` XCTest attachments.
-
-### Island home
-
-Familiar opens on a 3D island (`Clients/CantripFamiliar/Sources/Island/`, RealityKit
-`RealityRenderer` drawn on demand). Pip (named after Cantrip's assistant) and every bot without
-coding access walk around as villagers; tapping a villager or its name tag opens that bot's
-existing chat (long press opens voice). On an unfolded Duo the chat opens right of the fold with
-the island left. Each bot's look comes from its role (finance, travel, home lab, music, career,
-garden, food, fitness) or a look generated from its ID, and can be edited per device.
-
-- **Town:** every group chat (not 1:1s) from the Mac's Team rooms is a building on its own lot,
-  styled by its lead bot's role. Names are templates on bot names (`{lead}'s Workshop`), so a
-  rename updates the sign. Chats with fewer than 5 messages are building sites with a crane.
-  Tapping a building walks its members in, then opens the room: the 3D room left of the fold and
-  the group chat right on an unfolded Duo, the room above the chat on iPhone. The newest speaker
-  gestures. Free lots read "Your next group chat builds here" and open the new-room sheet.
-- **Level:** from team-chat messages counted on the Mac. `FamiliarTeamRoom.messageTotal` is a
-  running count that outlives the 120-message history trim (older Macs fall back to the stored
-  messages). Thresholds are in `IslandTown.levelThresholds`; each level opens one more lot.
-- **Themes:** Island settings (the sliders button on the status card) switches between Village
-  and Pip's Fest (`IslandTheme`, stored per device). Both show the same bots, buildings, lots and
-  level; only the art and place names change (`{lead}'s Bunker`, `Camp {lead}`, …). In the Fest,
-  Pip's main stage stands where the lighthouse is and the plaza is a dance floor. After dusk the
-  neon floor and lasers come on and everyone dances (Pip spins at the stage); from 10 PM to 8 AM
-  it is a silent disco: blue floor and screen, headphones, 💤 on venue signs. Dancing alone
-  renders at 15 fps.
-- **Grass and trees:** blade grass in both themes. A Metal compute pass bends one merged blade
-  mesh (`IslandGrass`, a RealityKit `LowLevelMesh`) with two wind waves plus the push of every
-  walker and their fading trail, so grass parts around bots and springs back within 2.5 s. It
-  only runs inside a drawn frame: when nobody moves and the trail has faded, drawing stops and
-  the last pose stays. Grass keeps off the plaza, paths, lots, props and the toys. Trees have
-  fuller leaf-textured canopies.
-- **Beach toys:** volleyball (net and ball), a sandcastle and a swim ring on the near-left beach,
-  each with a tag naming who is playing (`Ledger & Tinker · volleyball`) or saying nobody is.
-  Bots sometimes wander over in the day. Drag a toy's tag onto a bot (or its tag) to invite them;
-  VoiceOver offers "Invite … to play" actions instead. Volleyball bumps the ball over the net
-  (keep-ups alone), the castle gets patted, the ring floats. After dusk play stops and the toys
-  stay where they were left; the ball's resting spot is saved on the device.
-- **Round-ups and autonomy:** Familiar notifications go through Pip. Each bot (and Pip) has an
-  autonomy in Island settings → Getting your attention: *Knock when urgent* (default; an urgent
-  note notifies at once), *Round-ups only* (notes wait for Pip) or *Quiet* (notes stay in the
-  app). The Mac keeps it (`FamiliarRoundUps`, `~/.cache/Cantrip/home/familiar-roundups.json`;
-  `GET /api/v1/familiar/roundups`, `POST /api/v1/familiar/roundups/autonomy`, owner token only).
-  Every Familiar notification spends HomeSuggestions' one daily budget: at most `dailyPushLimit`
-  (3) a day and none in quiet hours (10 PM–8 AM). Whatever can't notify is held: the 8 AM
-  round-up carries every held note as one notification, and the 10 PM round-up is shown in the
-  app only (it starts quiet hours) and leaves the notes for the morning. A note belongs to the
-  bot that owns the task that produced it; anything else is Pip's.
-- **Sky:** sun position from the local clock and location; the location is used only in memory,
-  only when already authorised, rounded to 0.1°, and falls back to Santa Clara, CA. After dusk the
-  lamps light up and bots go home; Pip stays out.
-- **Performance:** the display link runs at up to 30 fps only while a villager moves, sleeps until
-  the next stroll, and stops completely when the island is hidden or the app leaves the
-  foreground. `IslandFrameMeter` logs frames to the `island` category of the Familiar subsystem.
-- **QA:** `-FamiliarIslandTime HH:mm` fixes the clock; `-FamiliarIslandHold YES` (Debug only) keeps
-  villagers still to measure idle cost. The fixture seeds two group chats through the real team store. `FamiliarIslandSimulatorHost` is the opt-in
-  loopback fixture (`FAMILIAR_ISLAND_FIXTURE_PORT`/`_TOKEN`, scratch `HOME`, stop file
-  `finish-island-qa`); run `FamiliarIslandUITests` with `TEST_RUNNER_FAMILIAR_ISLAND_FIXTURE_URL`/`_TOKEN`.
+The bot API stays on the host; the Familiar app no longer shows bot controls (the earlier bot
+and island UI is on branch `feature/familiar-island`).
 
 ### iPhone Duo Adaptation & Space Auto-Scaling
 
-- **Native Duo navigation:** The compact header shares the camera-safe band with time and battery.
-  Navigation slides in when folded and can sit beside chat when unfolded. Wide windows support
-  pinning a Space, canvas or shared context beside chat. Full-screen Spaces keep Back at top left.
+- **Native Duo layout:** The compact header shares the camera-safe band with time and battery.
+  Unfolded, Suggestions and Dashboard scroll on the left pane and the Companion keeps the right
+  pane, split at the hinge. Folded, Familiar uses the iPhone layout.
 - **Space auto-scaling:** Every Space loads `-webkit-text-size-adjust: 100%`, responsive layout
   classes (`.grid`, `.duo-split`, `.stage`, `.table-wrap`), live Duo posture & hinge crease metrics
   (`window.cantrip.viewport` + `data-posture` / `data-layout` / `--viewport-w` / `--fold-w` /
@@ -233,7 +164,7 @@ Every Space loads Cantrip's bundled iOS & iPhone Duo UI kit CSS (`.stack`, `.row
 ## Proactive Suggestions & Scout (`cantrip-suggestion`)
 
 Any attended Home reply, scheduled task, or the built-in opt-in **Proactive Scout** can post a
-suggestion to Familiar's **For You** feed via a fenced `cantrip-suggestion` block:
+suggestion to Familiar's **Suggestions** via a fenced `cantrip-suggestion` block:
 
 ```json
 {
@@ -267,7 +198,8 @@ suggestion to Familiar's **For You** feed via a fenced `cantrip-suggestion` bloc
 ### Suggestions API
 
 - `GET /api/v1/home/suggestions[?revision=]`
-- `POST /api/v1/home/suggestions/<id>/accept`
+- `POST /api/v1/home/suggestions/<id>/accept` (optional `{"prompt": "..."}` replaces an `ask` or
+  `createSpace` prompt, up to 2,000 characters; the list reports `supportsEditedApproval: true`)
 - `POST /api/v1/home/suggestions/<id>/dismiss` (`{"muteTopic": false, "cooldownDays": 7}`)
 - `POST /api/v1/home/suggestions/<id>/snooze` (`{"hours": 3}` or `{"until": "..."}`)
 - `POST /api/v1/home/suggestions/unmute` (`{"topicKey": "..."}`)

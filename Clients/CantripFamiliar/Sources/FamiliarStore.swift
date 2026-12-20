@@ -2,85 +2,67 @@ import Combine
 import Foundation
 import SwiftUI
 
-enum FamiliarTab: String, CaseIterable, Identifiable {
-    case island
-    case home
-    case today
-    case team
-    case spaces
-    case connect
+/// Familiar's three parts. On iPhone each opens from the home screen (back at top-left); on the
+/// unfolded Duo, Suggestions and Dashboard share the left pane and Companion fills the right.
+enum FamiliarSection: String, CaseIterable, Identifiable {
+    case suggestions
+    case dashboard
+    case companion
 
     var id: Self { self }
 
     var title: String {
         switch self {
-        case .island: return "Island"
-        case .home: return "Familiar"
-        case .today: return "Today"
-        case .team: return "Team"
-        case .spaces: return "Spaces"
-        case .connect: return "Connect"
+        case .suggestions: return "Suggestions"
+        case .dashboard: return "Dashboard"
+        case .companion: return "Companion"
         }
     }
 
     var symbol: String {
         switch self {
-        case .island: return "leaf"
-        case .home: return "bubble.left"
-        case .today: return "sun.max"
-        case .team: return "person.2.wave.2"
-        case .spaces: return "square.grid.2x2"
-        case .connect: return "link"
+        case .suggestions: return "sparkles"
+        case .dashboard: return "square.grid.2x2"
+        case .companion: return "bubble.left.and.bubble.right"
         }
     }
 }
 
-/// Coordinates Familiar's Atmosphere shell, Home concierge, Mascot Team rooms, Live Spaces,
-/// Duo 60/40 right pane, and Plug-and-Play Connect hub on top of CantripRemoteModel.
+/// Familiar's state on top of CantripRemoteModel: the Mac's suggestions and what the user
+/// approved, the dashboard's Home task records, and the companion chat (the Familiar session).
 @MainActor
 final class FamiliarStore: ObservableObject {
-    /// The island is Familiar's home screen; `.home` is the conversation with Pip or a bot.
-    @Published var selectedTab: FamiliarTab = .island
-    /// The conversation was opened by tapping a villager, so Back returns to the island and the
-    /// unfolded Duo keeps the island beside the chat.
-    @Published var chatOpenedFromIsland = false
-    /// A group chat opened by walking into its building: show its room beside (or above) the chat.
-    @Published var roomOpenedFromIsland = false
-    /// Tapped an empty lot: Team opens its new-room sheet.
-    @Published var newRoomRequested = false
-    /// Team was reached from the island (building or lot), so its back button returns there.
-    @Published var teamOpenedFromIsland = false
-    @Published var spaces: [CantripSpaceSummary] = []
+    /// The open section on iPhone and the folded Duo; nil is the home screen.
+    @Published var section: FamiliarSection?
+    /// Set by the root view: the companion chat is on screen (iPhone section or Duo right pane).
+    @Published var isCompanionVisible = false
+
     @Published var suggestions: [CantripSuggestion] = []
     @Published var snoozedCount: Int = 0
     @Published var suppressedTopics: [CantripSuppressedTopic] = []
     @Published var suggestionConfig: CantripSuggestionConfig = .init()
     @Published var scoutRunning: Bool = false
-    @Published var activeSpaceID: String?
-    @Published var activeSpaceDetail: CantripSpaceDetail?
-    @Published var dismissedSpaceBySwipe: Bool = false
-    @Published var activeViewID: String?
-    @Published var isLoadingSpace: Bool = false
+    @Published var supportsEditedApproval = false
+    /// Suggestions approved on this device, newest first, with their outcome.
+    @Published private(set) var approvals: [FamiliarApproval] = []
+    /// Suggestion IDs with an action in flight (buttons show progress, no double taps).
+    @Published private(set) var busySuggestionIDs: Set<String> = []
+    @Published var editingSuggestion: CantripSuggestion?
+
+    /// nil until the Mac answered once.
+    @Published private(set) var dashboardTasks: [CantripHomeTask]?
+    @Published private(set) var dashboardError: String?
+    @Published var openedTile: FamiliarDashboardTile.Kind?
+
     @Published var isRefreshing: Bool = false
     @Published var toastMessage: String?
     @Published var errorBanner: String?
     @Published var showingSettings: Bool = false
-    @Published var showingNewSpaceSheet: Bool = false
     @Published var showingVoiceMode: Bool = false
-    @Published var showingAgentCreator: Bool = false
-    @Published var showingBotCreator = false
-    @Published var botControls: CantripSpecialistAgent?
-    @Published var showingRuleLibrary: Bool = false
+    /// Familiar's companion is the Familiar session only; specialist bots aren't part of it.
+    let activeAgentID: String? = nil
     @Published var editingAgent: CantripSpecialistAgent?
-    @Published var mascotPickerAgent: CantripSpecialistAgent?
-    /// Active Specialist Agent ID in Familiar Home; nil = Familiar Main Feed.
-    @Published var activeAgentID: String?
-    /// Active Team room ID on the Team tab.
-    @Published var selectedTeamRoomID: String?
-    /// Right 40% split pane on unfolded Duo (Space, pinned Inline Canvas, or Shared Context).
-    @Published var duoRightPane: FamiliarRightPaneContent?
-    /// Sheet inspector for Shared Context chips on folded/compact screens.
-    @Published var presentedSharedContext: FamiliarSharedContextModel?
+    @Published var presentedCanvas: CantripInlineCanvas?
     @Published var pendingChatPrompt: String?
     @Published var chatScrollToLatestRequest: Int = 0
 
@@ -88,115 +70,46 @@ final class FamiliarStore: ObservableObject {
         chatScrollToLatestRequest += 1
     }
 
-    private var spacesRevision: String?
     private var suggestionsRevision: String?
+    private var tasksRevision: String?
     private var pollTask: Task<Void, Never>?
-    private var spaceRevalidateTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
     private weak var remote: CantripRemoteModel?
-    private var selectionTask: Task<Void, Never>?
-    private var selectionRevision = 0
-    private var draftByConversation: [String: String] = [:]
+    private var draftText: String = ""
+    private var approvalsServer: UUID?
+    private var transcriptObserver: AnyCancellable?
 
     var draft: String {
-        get { draftByConversation[activeAgentID ?? CantripFamiliarIdentity.sessionID] ?? "" }
+        get { draftText }
         set {
             objectWillChange.send()
-            draftByConversation[activeAgentID ?? CantripFamiliarIdentity.sessionID] = newValue.isEmpty ? nil : newValue
+            draftText = newValue
         }
-    }
-
-    private func rememberSelection() {
-        guard let server = remote?.selectedServerID else { return }
-        UserDefaults.standard.set(activeAgentID, forKey: "familiar.bot.\(server.uuidString)")
     }
 
     func restoreConversation() async {
-        guard let remote, let server = remote.selectedServerID, remote.isConfigured else { return }
-        let revision = selectionRevision
-        let saved = UserDefaults.standard.string(forKey: "familiar.bot.\(server.uuidString)")
-        if saved != nil { await remote.refreshAgentsAndRules(silent: false) }
-        guard !Task.isCancelled, server == remote.selectedServerID, revision == selectionRevision else { return }
-        if let saved, remote.agents.contains(where: { $0.id == saved && !$0.canAccessCodingProjects }) {
-            activeAgentID = saved
-            await remote.selectAgent(id: saved)
-        } else {
-            activeAgentID = nil
-            await remote.selectFamiliar()
-        }
+        guard let remote, remote.isConfigured else { return }
+        await remote.selectFamiliar()
     }
 
     func serverChanged() {
-        selectionTask?.cancel()
-        selectionRevision += 1
-        activeAgentID = nil
-        draftByConversation = [:]
+        draftText = ""
         pendingChatPrompt = nil
-        botControls = nil
-        editingAgent = nil
-        showingBotCreator = false
-        selectedTeamRoomID = nil
-        duoRightPane = nil
-        presentedSharedContext = nil
+        editingSuggestion = nil
+        openedTile = nil
         resetCache()
-        selectedTab = .island
-    }
-
-    var pinnedSpaces: [CantripSpaceSummary] {
-        spaces.filter(\.pinned)
-    }
-
-    /// Tap a villager: open that bot's existing conversation (nil = Pip / main Familiar), or voice.
-    func openFromIsland(agentID: String?, voice: Bool = false) {
-        selectAgent(agentID)
-        chatOpenedFromIsland = true
-        if voice { showingVoiceMode = true }
-    }
-
-    /// Walked into a group chat's building: open that room in Team, with its 3D room shown.
-    func openRoomFromIsland(_ roomID: String) {
-        selectedTeamRoomID = roomID
-        selectedTab = .team
-        roomOpenedFromIsland = true
-        teamOpenedFromIsland = true
-    }
-
-    func openNewRoomFromIsland() {
-        selectedTab = .team
-        roomOpenedFromIsland = false
-        teamOpenedFromIsland = true
-        newRoomRequested = true
-    }
-
-    func returnToIsland() {
-        chatOpenedFromIsland = false
-        roomOpenedFromIsland = false
-        teamOpenedFromIsland = false
-        selectedTab = .island
-    }
-
-    func selectAgent(_ id: String?) {
-        selectionRevision += 1
-        selectionTask?.cancel()
-        if id != activeAgentID {
-            closeDuoRightPane()
-            pendingChatPrompt = nil
-        }
-        activeAgentID = id
-        selectedTab = .home
-        guard let remote else { return }
-        rememberSelection()
-        let load = id.flatMap { remote.showAgent($0) }
-        selectionTask = Task {
-            guard !Task.isCancelled else { return }
-            if let load { await remote.loadSession(load) }
-            if id == nil { await remote.selectFamiliar() }
-        }
+        section = nil
+        loadApprovals()
     }
 
     func attach(to remote: CantripRemoteModel) {
         guard self.remote !== remote else { return }
         self.remote = remote
+        loadApprovals()
+        // Each transcript change may finish an approved suggestion's reply.
+        transcriptObserver = remote.$selectedSession
+            .receive(on: RunLoop.main)
+            .sink { [weak self] session in self?.resolveApprovals(session: session) }
         startPolling()
     }
 
@@ -217,17 +130,14 @@ final class FamiliarStore: ObservableObject {
     }
 
     func resetCache() {
-        spaceRevalidateTask?.cancel()
-        spaceRevalidateTask = nil
-        spacesRevision = nil
         suggestionsRevision = nil
-        spaces = []
+        tasksRevision = nil
         suggestions = []
         snoozedCount = 0
         suppressedTopics = []
-        activeSpaceID = nil
-        activeSpaceDetail = nil
-        activeViewID = nil
+        supportsEditedApproval = false
+        dashboardTasks = nil
+        dashboardError = nil
     }
 
     func refreshAll(silent: Bool = false) async {
@@ -235,317 +145,134 @@ final class FamiliarStore: ObservableObject {
         if !silent { isRefreshing = true }
         defer { if !silent { isRefreshing = false } }
 
-        async let spacesFetch: Void = refreshSpaces(remote: remote, force: !silent)
         async let suggestionsFetch: Void = refreshSuggestions(remote: remote, force: !silent)
-        async let viewsFetch: Void = remote.refreshHomeViews()
-        async let goalsFetch: Void = remote.refreshHomeGoals(force: !silent)
-        async let decisionsFetch: Void = remote.refreshHomeDecisions(force: !silent)
-        async let leasesFetch: Void = remote.refreshHomeLeases(force: !silent)
-        async let teamFetch: Void = remote.refreshFamiliarTeam(force: !silent)
+        async let tasksFetch: Void = refreshDashboard(remote: remote, force: !silent)
+        async let viewsFetch: Void = remote.refreshHomeViews(force: !silent)
         async let connectFetch: Void = remote.refreshFamiliarConnect()
-        let needsAgentsRefresh = !silent || remote.agents.isEmpty || remote.agentsRevision == nil
-        async let agentsFetch: Void = {
-            if needsAgentsRefresh {
-                await remote.refreshAgentsAndRules(silent: silent)
-            }
-        }()
-        _ = await (spacesFetch, suggestionsFetch, viewsFetch, goalsFetch, decisionsFetch, leasesFetch, teamFetch, connectFetch, agentsFetch)
-
-        if selectedTeamRoomID == nil {
-            selectedTeamRoomID = remote.familiarTeamRooms.first?.id
-        }
-
-        let visibleSpaceID: String? = activeSpaceID ?? {
-            if case .space(let id) = duoRightPane { return id }
-            return nil
-        }()
-        if let openID = visibleSpaceID,
-           let summary = spaces.first(where: { $0.id == openID }),
-           let current = activeSpaceDetail,
-           current.space.id == openID,
-           (summary.bundleRevision != current.bundle.revision
-            || summary.stateRevision != current.stateRevision
-            || summary.refreshedAt != current.space.refreshedAt) {
-            await reloadActiveSpace(id: openID, silent: true)
-        }
-    }
-
-    private func refreshSpaces(remote: CantripRemoteModel, force: Bool) async {
-        do {
-            if let snapshot = try await remote.fetchHomeSpaces(ifChangedFrom: force ? nil : spacesRevision) {
-                spacesRevision = snapshot.revision
-                spaces = snapshot.spaces
-            }
-            if errorBanner?.contains("Spaces") == true { errorBanner = nil }
-        } catch {
-            if !force { return }
-            errorBanner = "Couldn't load Spaces: \(error.localizedDescription)"
-        }
+        _ = await (suggestionsFetch, tasksFetch, viewsFetch, connectFetch)
+        await remote.refreshHomeViewThumbnails()
+        resolveApprovals(session: remote.selectedSession)
     }
 
     private func refreshSuggestions(remote: CantripRemoteModel, force: Bool) async {
         do {
             if let snapshot = try await remote.fetchHomeSuggestions(ifChangedFrom: force ? nil : suggestionsRevision) {
-                suggestionsRevision = snapshot.revision
-                suggestions = snapshot.suggestions
-                snoozedCount = snapshot.snoozedCount
-                suggestionConfig = snapshot.config
-                suppressedTopics = snapshot.suppressedTopics
-                scoutRunning = snapshot.scoutRunning
+                applySuggestionsSnapshot(snapshot)
+                if let capabilities = try? await remote.familiarSuggestionCapabilities() {
+                    supportsEditedApproval = capabilities.supportsEditedApproval == true
+                }
             }
+            if errorBanner?.contains("suggestions") == true { errorBanner = nil }
         } catch {
             if !force { return }
             errorBanner = "Couldn't load suggestions: \(error.localizedDescription)"
         }
     }
 
-    // MARK: - Spaces actions
-
-    func openSpace(id: String) {
-        dismissedSpaceBySwipe = false
-        activeSpaceID = id
-        Task { await reloadActiveSpace(id: id, silent: false) }
-    }
-
-    func openSpaceBesideChat(id: String) {
-        duoRightPane = .space(id: id)
-        if activeSpaceDetail?.space.id != id {
-            Task { await reloadPaneSpace(id: id) }
-        }
-    }
-
-    func pinCanvasToDuoPane(_ canvas: CantripInlineCanvas) {
-        duoRightPane = .canvas(canvas)
-        showToast("Pinned \(canvas.title) to Duo pane")
-    }
-
-    func inspectSharedContext(_ context: FamiliarSharedContextModel, preferSplitPane: Bool) {
-        if preferSplitPane {
-            duoRightPane = .sharedContext(context)
-        } else {
-            presentedSharedContext = context
-        }
-    }
-
-    func closeDuoRightPane() {
-        duoRightPane = nil
-    }
-
-    func saveCanvasAsSpace(_ canvas: CantripInlineCanvas) async {
-        guard let remote else { return }
+    private func refreshDashboard(remote: CantripRemoteModel, force: Bool) async {
         do {
-            let detail = try await remote.saveCanvasAsSpace(canvas)
-            replaceSpaceSummary(detail.space)
-            spacesRevision = nil
-            showToast("Saved “\(detail.space.name)” to Spaces")
-        } catch {
-            showToast("Couldn't save Space: \(error.localizedDescription)")
-        }
-    }
-
-    func closeSpace(bySwipe: Bool = false) {
-        dismissedSpaceBySwipe = bySwipe
-        activeSpaceID = nil
-        if case .space = duoRightPane {
-            // Keep right pane detail if still pinned beside chat.
-        } else {
-            spaceRevalidateTask?.cancel()
-            spaceRevalidateTask = nil
-            activeSpaceDetail = nil
-        }
-    }
-
-    func reloadPaneSpace(id: String) async {
-        guard let remote else { return }
-        do {
-            let knownBundle = activeSpaceDetail?.space.id == id ? activeSpaceDetail?.bundle : nil
-            let detail = try await remote.fetchHomeSpace(id: id, knownBundle: knownBundle, revalidate: true)
-            guard activeSpaceID == id || duoRightPane == .space(id: id) else { return }
-            activeSpaceDetail = detail
-            replaceSpaceSummary(detail.space)
-            if detail.needsImmediateRevalidate() {
-                scheduleSpaceRevalidate(id: id, bundle: detail.bundle)
+            if let snapshot = try await remote.familiarDashboardTasks(ifChangedFrom: force ? nil : tasksRevision) {
+                tasksRevision = snapshot.revision
+                dashboardTasks = snapshot.tasks
             }
+            dashboardError = nil
+        } catch CantripRemoteError.http(409, _) {
+            dashboardError = "Turn on Cantrip Home on your Mac to see your trackers."
+        } catch is CancellationError {
+            return
         } catch {
-            showToast("Couldn't load Space: \(error.localizedDescription)")
+            if dashboardTasks == nil { dashboardError = "Couldn't read your Mac: \(error.localizedDescription)" }
         }
     }
 
-    func reloadActiveSpace(id: String, silent: Bool) async {
-        guard let remote else { return }
-        if !silent { isLoadingSpace = true }
-        defer { if !silent { isLoadingSpace = false } }
+    var dashboardTiles: [FamiliarDashboardTile] {
+        FamiliarDashboard.tiles(tasks: dashboardTasks, error: dashboardError)
+    }
+
+    func task(_ id: UUID) -> CantripHomeTask? {
+        dashboardTasks?.first { $0.id == id }
+    }
+
+    // MARK: - Suggestions
+
+    /// Approve starts the work on the Mac; nothing runs before this. `editedPrompt` replaces an
+    /// `ask` suggestion's prompt (only offered when the Mac supports it).
+    func approveSuggestion(_ suggestion: CantripSuggestion, editedPrompt: String? = nil) async {
+        guard let remote, !busySuggestionIDs.contains(suggestion.id) else { return }
+        busySuggestionIDs.insert(suggestion.id)
+        defer { busySuggestionIDs.remove(suggestion.id) }
+        let edited = editedPrompt.map(FamiliarApprovalOutcome.normalized).flatMap { $0.isEmpty ? nil : $0 }
         do {
-            let existing = activeSpaceDetail?.space.id == id ? activeSpaceDetail : nil
-            let previousBundleRev = existing?.bundle.revision
-            let detail = try await remote.fetchHomeSpace(id: id, knownBundle: existing?.bundle, revalidate: !silent)
-            guard activeSpaceID == id || duoRightPane == .space(id: id) else { return }
-            activeSpaceDetail = detail
-            replaceSpaceSummary(detail.space)
-            if let previousBundleRev, previousBundleRev != detail.bundle.revision {
-                showToast("Updated \(detail.space.name)")
-            }
-            if !silent && detail.needsImmediateRevalidate() {
-                scheduleSpaceRevalidate(id: id, bundle: detail.bundle)
-            }
-        } catch {
-            if !silent { showToast("Couldn't open Space: \(error.localizedDescription)") }
-        }
-    }
-
-    private func scheduleSpaceRevalidate(id: String, bundle: CantripSpaceBundle) {
-        spaceRevalidateTask?.cancel()
-        spaceRevalidateTask = Task { [weak self] in
-            guard let self, let remote = self.remote, !Task.isCancelled else { return }
-            do {
-                let refreshed = try await remote.refreshHomeSpace(id: id, knownBundle: bundle)
-                guard !Task.isCancelled else { return }
-                if self.activeSpaceID == id || self.duoRightPane == .space(id: id) {
-                    self.activeSpaceDetail = refreshed
-                }
-                self.replaceSpaceSummary(refreshed.space)
-            } catch {
-                // Silent stale-while-revalidate: cached Space data is already visible.
-            }
-        }
-    }
-
-    func refreshActiveSpaceSources() async -> CantripSpaceDetail? {
-        let targetID: String? = activeSpaceID ?? {
-            if case .space(let id) = duoRightPane { return id }
-            return nil
-        }()
-        guard let remote, let id = targetID else { return nil }
-        do {
-            let knownBundle = activeSpaceDetail?.space.id == id ? activeSpaceDetail?.bundle : nil
-            let detail = try await remote.refreshHomeSpace(id: id, knownBundle: knownBundle)
-            if activeSpaceID == id || duoRightPane == .space(id: id) { activeSpaceDetail = detail }
-            replaceSpaceSummary(detail.space)
-            return detail
-        } catch {
-            showToast("Refresh failed: \(error.localizedDescription)")
-            return nil
-        }
-    }
-
-    func saveSpaceState(id: String, patch: [String: CantripAnyJSON]?, replace: [String: CantripAnyJSON]?) async throws -> CantripSpaceStateResponse {
-        guard let remote else { throw CantripRemoteError.rejected("Not paired to a Cantrip Mac.") }
-        let expected = activeSpaceDetail?.space.id == id ? activeSpaceDetail?.stateRevision : nil
-        let response = try await remote.saveHomeSpaceState(id: id, patch: patch, replace: replace, stateRevision: expected)
-        if var detail = activeSpaceDetail, detail.space.id == id {
-            detail.state = response.state
-            detail.stateRevision = response.stateRevision
-            detail.space.stateRevision = response.stateRevision
-            activeSpaceDetail = detail
-            replaceSpaceSummary(detail.space)
-        }
-        return response
-    }
-
-    func togglePinSpace(id: String) async {
-        guard let remote, let current = spaces.first(where: { $0.id == id }) else { return }
-        do {
-            let updated = try await remote.setHomeSpacePinned(id: id, pinned: !current.pinned)
-            replaceSpaceSummary(updated)
-            if var detail = activeSpaceDetail, detail.space.id == id {
-                detail.space = updated
-                activeSpaceDetail = detail
-            }
-            spacesRevision = nil
-            await refreshSpaces(remote: remote, force: true)
-            showToast(updated.pinned ? "Pinned \(updated.name)" : "Unpinned \(updated.name)")
-        } catch {
-            showToast(error.localizedDescription)
-        }
-    }
-
-    func deleteSpace(id: String) async {
-        guard let remote else { return }
-        do {
-            try await remote.deleteHomeSpace(id: id)
-            spaces.removeAll { $0.id == id }
-            if activeSpaceID == id { closeSpace() }
-            if duoRightPane == .space(id: id) { duoRightPane = nil }
-            spacesRevision = nil
-            showToast("Space deleted")
-        } catch {
-            showToast(error.localizedDescription)
-        }
-    }
-
-    func runConfirmedSpaceAction(spaceID: String, actionID: String, input: String?) async throws -> CantripSpaceActionResult {
-        guard let remote else { throw CantripRemoteError.rejected("Not paired to a Cantrip Mac.") }
-        let result = try await remote.runHomeSpaceAction(spaceID: spaceID, actionID: actionID, input: input)
-        if result.result == "sent" {
-            closeSpace()
-            selectedTab = .home
-            requestChatScrollToLatest()
-            showToast(result.message ?? "Sent to Familiar")
-        } else if result.result == "started" {
-            showToast(result.message ?? "Started in background")
-        }
-        return result
-    }
-
-    private func replaceSpaceSummary(_ summary: CantripSpaceSummary) {
-        if let index = spaces.firstIndex(where: { $0.id == summary.id }) {
-            spaces[index] = summary
-        } else {
-            spaces.insert(summary, at: 0)
-        }
-    }
-
-    // MARK: - Suggestions actions
-
-    func acceptSuggestion(_ suggestion: CantripSuggestion) async {
-        guard let remote else { return }
-        do {
-            let result = try await remote.acceptHomeSuggestion(id: suggestion.id)
+            let result = try await remote.approveFamiliarSuggestion(id: suggestion.id, editedPrompt: edited)
             suggestions.removeAll { $0.id == suggestion.id }
             suggestionsRevision = nil
+            var approval = FamiliarApproval(
+                id: suggestion.id, title: FamiliarRedaction.redact(suggestion.title), summary: FamiliarRedaction.redact(suggestion.summary), category: suggestion.category,
+                kind: suggestion.action.kind, prompt: edited ?? suggestion.action.prompt, taskID: suggestion.action.taskID,
+                approvedAt: Date(), edited: edited != nil, state: .queued, outcome: nil, finishedAt: nil
+            )
             switch result.result {
             case "sent":
-                selectAgent(nil)
-                requestChatScrollToLatest()
-                showToast(result.message ?? "Started in Familiar")
-            case "openSpace":
-                if let spaceID = result.spaceID { openSpace(id: spaceID) }
+                approval.state = .queued
             case "started":
-                showToast(result.message ?? "Running in background")
+                approval.state = .working
+                approval.outcome = result.message
             case "open":
-                if let raw = result.url, let url = URL(string: raw) {
+                approval.state = .opened
+                approval.outcome = result.url.flatMap { URL(string: $0)?.host() }.map { "Opened \($0)." } ?? "Opened the link."
+                approval.finishedAt = Date()
+                if let raw = result.url, let url = URL(string: raw), ["https", "http"].contains(url.scheme?.lowercased() ?? "") {
                     #if canImport(UIKit)
                     await UIApplication.shared.open(url)
                     #endif
                 }
+            case "openSpace":
+                approval.state = .opened
+                approval.outcome = "This opens a Space, which lives in Cantrip Agent now."
+                approval.finishedAt = Date()
             default:
-                showToast(result.message ?? "Done")
+                approval.state = .done
+                approval.outcome = result.message
+                approval.finishedAt = Date()
             }
+            approvals = FamiliarApprovalOutcome.inserting(approval, into: approvals)
+            saveApprovals()
+            showToast(result.message ?? "Approved")
+            resolveApprovals(session: remote.selectedSession)
         } catch {
             showToast(error.localizedDescription)
         }
     }
 
     func dismissSuggestion(_ suggestion: CantripSuggestion, muteTopic: Bool) async {
-        guard let remote else { return }
+        guard let remote, !busySuggestionIDs.contains(suggestion.id) else { return }
+        busySuggestionIDs.insert(suggestion.id)
+        defer { busySuggestionIDs.remove(suggestion.id) }
         do {
             let snap = try await remote.dismissHomeSuggestion(id: suggestion.id, muteTopic: muteTopic)
             applySuggestionsSnapshot(snap)
-            showToast(muteTopic ? "Muted topic “\(suggestion.topicKey)”" : "Dismissed")
+            showToast(muteTopic ? "Won't suggest this again" : "Dismissed. Similar ones stay hidden for a week.")
         } catch {
             showToast(error.localizedDescription)
         }
     }
 
     func snoozeSuggestion(_ suggestion: CantripSuggestion, hours: Double) async {
-        guard let remote else { return }
+        guard let remote, !busySuggestionIDs.contains(suggestion.id) else { return }
+        busySuggestionIDs.insert(suggestion.id)
+        defer { busySuggestionIDs.remove(suggestion.id) }
         do {
             let snap = try await remote.snoozeHomeSuggestion(id: suggestion.id, hours: hours)
             applySuggestionsSnapshot(snap)
-            showToast(hours < 12 ? "Snoozed for \(Int(hours))h" : "Snoozed until tomorrow")
+            showToast(hours < 12 ? "Later: back in \(Int(hours)) hours" : "Later: back tomorrow")
         } catch {
             showToast(error.localizedDescription)
         }
+    }
+
+    func clearApproval(_ id: String) {
+        approvals.removeAll { $0.id == id }
+        saveApprovals()
     }
 
     func unmuteTopic(_ topicKey: String) async {
@@ -574,54 +301,10 @@ final class FamiliarStore: ObservableObject {
         do {
             _ = try await remote.triggerProactiveScout()
             scoutRunning = true
-            showToast("Scanning for suggestions…")
+            showToast("Looking for suggestions…")
         } catch {
             showToast(error.localizedDescription)
         }
-    }
-
-    func askFamiliarInChat(_ prompt: String) {
-        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        activeSpaceID = nil
-        selectedTab = .home
-        requestChatScrollToLatest()
-        pendingChatPrompt = trimmed
-    }
-
-    /// Routes a tapped Familiar push notification to Today (for Scout suggestions) or Home
-    /// (for finished replies and Bitwarden/policy approvals), dismissing overlays first.
-    func handleNotificationTarget(_ target: CantripNotificationTarget) async {
-        selectionRevision += 1
-        selectionTask?.cancel()
-        botControls = nil
-        editingAgent = nil
-        showingBotCreator = false
-        showingSettings = false
-        showingNewSpaceSheet = false
-        showingVoiceMode = false
-        closeSpace()
-        if target.kind == "proactiveSuggestion" {
-            selectedTab = .today
-            await refreshAll(silent: false)
-        } else {
-            activeAgentID = remote?.selectedAgentID
-            rememberSelection()
-            closeDuoRightPane()
-            selectedTab = .home
-            requestChatScrollToLatest()
-            remote?.setVisibleTab(activeAgentID ?? CantripFamiliarIdentity.sessionID)
-        }
-    }
-
-    func requestNewSpace(description: String) {
-        let trimmed = description.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        let prompt = """
-        Build me an interactive Space (`cantrip-space`) for Familiar: \(trimmed)
-        Make it self-contained, responsive and auto-scaling across iPhone and iPhone Duo (folded outer display, unfolded inner display, and bent book/tabletop poses using `.grid`, `.duo-split`, and `cantrip.viewport`), with no fixed pixel widths that overflow, and persist my interactions with `cantrip.state`.
-        """
-        askFamiliarInChat(prompt)
     }
 
     private func applySuggestionsSnapshot(_ snap: CantripSuggestionsSnapshot) {
@@ -631,6 +314,93 @@ final class FamiliarStore: ObservableObject {
         suggestionConfig = snap.config
         suppressedTopics = snap.suppressedTopics
         scoutRunning = snap.scoutRunning
+    }
+
+    // MARK: - Approvals
+
+    private func loadApprovals() {
+        approvalsServer = remote?.selectedServerID
+        if let remote, !remote.servers.servers.isEmpty {
+            FamiliarApprovalStore.prune(keeping: Set(remote.servers.servers.map(\.id)))
+        }
+        approvals = FamiliarApprovalStore.load(server: approvalsServer)
+    }
+
+    private func saveApprovals() {
+        FamiliarApprovalStore.save(approvals, server: approvalsServer)
+    }
+
+    /// Fills in outcomes from the Familiar transcript (chat approvals) and Home's task runs.
+    func resolveApprovals(session: CantripRemoteSession?) {
+        guard approvals.contains(where: { $0.state == .queued || $0.state == .working }) else { return }
+        let turns: [FamiliarApprovalOutcome.Turn]? = session.flatMap { session in
+            session.isFamiliar == true || session.id == CantripFamiliarIdentity.sessionID
+                ? session.transcript.map { .init(role: $0.role, text: $0.text) } : nil
+        }
+        let updated = approvals.map { approval -> FamiliarApproval in
+            if approval.kind == "runTask" {
+                guard dashboardTasks != nil, let id = approval.taskID.flatMap(UUID.init(uuidString:)) else { return approval }
+                return FamiliarApprovalOutcome.resolve(approval, task: task(id))
+            }
+            guard let turns, let session else { return approval }
+            return FamiliarApprovalOutcome.resolve(approval, turns: turns, streaming: session.isStreaming,
+                                                   queuedCount: session.queuedCount)
+        }
+        if updated != approvals {
+            approvals = updated
+            saveApprovals()
+        }
+    }
+
+    // MARK: - Companion
+
+    /// Opens the companion with a question about a card or tile, ready to send.
+    func askFamiliarInChat(_ prompt: String) {
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        section = .companion
+        requestChatScrollToLatest()
+        pendingChatPrompt = trimmed
+    }
+
+    /// Opens the companion at the approved suggestion's conversation.
+    func openCompanion() {
+        section = .companion
+        requestChatScrollToLatest()
+    }
+
+    // Spaces moved out of Familiar: a Space a reply mentions opens in Cantrip Agent.
+    var spaces: [CantripSpaceSummary] { [] }
+    func openSpace(id: String) { showToast("Spaces open in Cantrip Agent.") }
+    func openSpaceBesideChat(id: String) { openSpace(id: id) }
+    func pinCanvasToDuoPane(_ canvas: CantripInlineCanvas) { presentedCanvas = canvas }
+    func saveCanvasAsSpace(_ canvas: CantripInlineCanvas) async {
+        guard let remote else { return }
+        do {
+            let detail = try await remote.saveCanvasAsSpace(canvas)
+            showToast("Saved “\(detail.space.name)” to Spaces in Cantrip Agent")
+        } catch {
+            showToast("Couldn't save Space: \(error.localizedDescription)")
+        }
+    }
+    func selectAgent(_ id: String?) {
+        Task { await remote?.selectFamiliar() }
+    }
+
+    /// Routes a tapped Familiar notification: suggestions open Suggestions, replies the companion.
+    func handleNotificationTarget(_ target: CantripNotificationTarget) async {
+        showingSettings = false
+        showingVoiceMode = false
+        editingSuggestion = nil
+        openedTile = nil
+        if target.kind == "proactiveSuggestion" {
+            section = .suggestions
+            await refreshAll(silent: false)
+        } else {
+            section = .companion
+            requestChatScrollToLatest()
+            remote?.setVisibleTab(CantripFamiliarIdentity.sessionID)
+        }
     }
 
     func showToast(_ message: String) {
