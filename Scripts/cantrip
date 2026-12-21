@@ -338,6 +338,8 @@ COMMAND_ACTIONS = {
     "gates": {"plan", "run", "trust", "compact", "help"},
     "build-queue": {"run", "status", "list", "help"},
     "fleet": {"status", "pick", "run", "fanout", "route", "ssh", "scp", "rsync", "help"},
+    "cluster": {"status", "approve", "cordon", "uncordon", "drain", "remove", "recovery-key", "hold", "lease",
+                "secret", "migrate", "help"},
     "schedule": {"add", "wait", "describe", "list", "cancel", "resume", "help"},
     "deploy-hold": {"list", "add", "release", "help"},
     "deploy-holds": {"list", "add", "release", "help"},

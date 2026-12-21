@@ -124,7 +124,8 @@ describe("Linux member end to end (items 2, 3, 5, 7 and the NAS roles)", () => {
     expect(await member.heartbeat(false)).toBe("removed");
     expect(existsSync(member.keyPath)).toBe(false);
     expect(member.membership()).toBeNull();
-  });
+    // The real probe asks the docker CLI (up to 4 s on a Windows runner) on every probe.
+  }, 30_000);
 
   it("a forged or unsigned member request is refused", async () => {
     await cryptoReady();

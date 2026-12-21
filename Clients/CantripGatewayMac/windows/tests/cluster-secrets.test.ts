@@ -31,6 +31,8 @@ interface World {
   dir: string;
 }
 
+const kernels: ClusterKernel[] = [];
+
 function world(onDisk = false): World {
   const dir = mkdtempSync(join(tmpdir(), "cantrip-cluster-"));
   dirs.push(dir);
@@ -38,6 +40,7 @@ function world(onDisk = false): World {
   const studio = generateDeviceKey(seed(2));
   const nas = generateDeviceKey(seed(3));
   const k = ClusterKernel.open(onDisk ? join(dir, "kernel.sqlite") : ":memory:");
+  kernels.push(k);
   k.found({ clusterName: "t", device: { id: "desk-a", name: "desk-a", publicKey: owner.publicKey, tier: "member", capabilities: [], probe: {}, signins: {} } }, T0);
   join3(k, owner, "studio", studio, "member", ["runner", "executor"]);
   join3(k, owner, "nas", nas, "linux-member", ["executor", "storage"]);
@@ -53,6 +56,8 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
+  // Windows refuses to remove a directory holding an open SQLite file.
+  for (const k of kernels) k.close();
   for (const d of dirs) rmSync(d, { recursive: true, force: true });
 });
 

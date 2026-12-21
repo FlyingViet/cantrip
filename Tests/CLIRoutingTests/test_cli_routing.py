@@ -48,6 +48,10 @@ class CLIRoutingTests(unittest.TestCase):
     def test_documented_commands_reach_the_app(self):
         for action in ["route", "ssh", "scp", "rsync"]:
             self.assertTrue(self.routed("fleet", action, "worker"))
+        for args in [["cluster", "status"], ["cluster", "approve", "ab12cd34"], ["cluster", "drain", "nas"],
+                     ["cluster", "hold", "add", "--scope", "cluster"], ["cluster", "--json"]]:
+            self.assertTrue(self.routed(*args), args)
+        self.assertFalse(self.routed("cluster", "of", "macs", "or", "one?"), "a question about clusters stays a question")
         for args in [["privacy", "report"], ["privacy", "report", "--days", "14"], ["privacy", "test", "hello"],
                      ["muse", "feeds"], ["muse", "log", "5"], ["handoffs", "--days", "7"], ["handoffs"],
                      ["handoffs", "fork", "8C1E3F7A-0B7E-4C4B-9F0E-2D7B6A1C5E90"],
