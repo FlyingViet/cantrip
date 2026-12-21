@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import { GATEWAY_CSP, SPACE_FRAME_CSP, SPACE_FRAME_PREFIX, SpaceFrameRegistry } from "../src/main/spaceFrames";
 import { buildSpaceDocument } from "../src/gateway/ui/spaces/spaceKit";
 import type { SpaceDetail } from "../src/gateway/api/agentsAndSpaces";
+import { findChromiumBinary } from "./harness/chromium";
 
 const execFileAsync = promisify(execFile);
 const require = createRequire(import.meta.url);
@@ -41,43 +42,6 @@ function findElectronBinary(): string | null {
   } catch {
     return null;
   }
-}
-
-function findChromiumBinary(): string | null {
-  if (process.env.CHROME_PATH && existsSync(process.env.CHROME_PATH)) return process.env.CHROME_PATH;
-  if (process.platform === "darwin") {
-    try {
-      const apps = readdirSync("/Applications").filter((name) => /\.app$/i.test(name));
-      for (const pattern of [/chrome\.app$/i, /^chromium\.app$/i, /edge\.app$/i]) {
-        const match = apps.find((name) => pattern.test(name));
-        if (!match) continue;
-        const bin = join("/Applications", match, "Contents", "MacOS", match.replace(/\.app$/i, ""));
-        if (existsSync(bin)) return bin;
-      }
-    } catch { /* ignore */ }
-    return null;
-  }
-  if (process.platform === "win32") {
-    for (const root of [process.env.ProgramFiles, process.env["ProgramFiles(x86)"]].filter(Boolean) as string[]) {
-      try {
-        for (const vendor of readdirSync(root)) {
-          for (const rel of ["Chrome\\Application\\chrome.exe", "Edge\\Application\\msedge.exe"]) {
-            const candidate = join(root, vendor, rel);
-            if (existsSync(candidate)) return candidate;
-          }
-        }
-      } catch { /* ignore */ }
-    }
-    return null;
-  }
-  for (const bin of ["/usr/bin/chromium", "/usr/bin/chromium-browser"]) {
-    if (existsSync(bin)) return bin;
-  }
-  try {
-    const match = readdirSync("/usr/bin").find((name) => /-chrome$/i.test(name));
-    if (match) return join("/usr/bin", match);
-  } catch { /* ignore */ }
-  return null;
 }
 
 function buildHarnessDocuments(cfg: {
