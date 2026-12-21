@@ -29,6 +29,8 @@ export type BackendRunEvent =
   | { type: "textDelta"; text: string }
   | { type: "activity"; activity: BackendActivityEvent }
   | { type: "usage"; inputTokens: number; outputTokens: number; cachedInputTokens?: number }
+  /** One model call with the input it carried, cached tokens included (turn-event contract `modelCall`). */
+  | { type: "modelCall"; inputTokens: number | null; cachedTokens?: number; outputTokens?: number; subagent?: boolean }
   | { type: "done" }
   | { type: "failure"; message: string };
 
@@ -70,6 +72,12 @@ export interface BackendRunRequest {
 
 export interface BackendRunHandle {
   cancel(): void;
+  /**
+   * Takes a note into the running turn, for the agent to read between tool calls. Present only
+   * on backends with mid-turn input (`turnCapabilities(...).noteDelivery === "midTurn"`); resolves
+   * false when the note did not reach the turn.
+   */
+  steer?(text: string): Promise<boolean>;
 }
 
 export interface HostBackendRuntime {
@@ -250,13 +258,16 @@ export class StandardHostBackendRuntime implements HostBackendRuntime {
       if (!cancelled) onEvent({ type: "failure", message: error instanceof Error ? error.message : String(error) });
     });
 
-    return { cancel };
+    return {
+      cancel,
+      steer: (text) => (cancelled || !innerHandle?.steer ? Promise.resolve(false) : innerHandle.steer(text)),
+    };
   }
 }
 
 // MARK: - 1. Claude Code (stream-json + can_use_tool approvals + --resume)
 
-function runClaudeStream(
+export function runClaudeStream(
   spec: CommandSpec,
   req: BackendRunRequest,
   onEvent: (event: BackendRunEvent) => void,
@@ -286,6 +297,8 @@ function runClaudeStream(
   let buffer = "";
   let stderr = "";
   const activeTools = new Map<string, BackendActivityEvent>();
+  /** Assistant messages whose `usage` was already reported: one message is one model call. */
+  const reportedCalls = new Set<string>();
 
   const finish = (event: BackendRunEvent) => {
     if (finished) return;
@@ -365,6 +378,18 @@ function runClaudeStream(
 
     if (type === "assistant") {
       const msg = (obj.message ?? {}) as Record<string, unknown>;
+      const callUsage = msg.usage as Record<string, unknown> | undefined;
+      if (callUsage && typeof callUsage.input_tokens === "number" && typeof msg.id === "string" && !reportedCalls.has(msg.id)) {
+        // The message repeats once per content block; its usage is the call's input, cache writes and reads.
+        reportedCalls.add(msg.id);
+        const cached = typeof callUsage.cache_read_input_tokens === "number" ? callUsage.cache_read_input_tokens : undefined;
+        onEvent({
+          type: "modelCall",
+          inputTokens: callUsage.input_tokens + Number(callUsage.cache_creation_input_tokens ?? 0) + (cached ?? 0),
+          ...(cached !== undefined ? { cachedTokens: cached } : {}),
+          ...(typeof obj.parent_tool_use_id === "string" && obj.parent_tool_use_id ? { subagent: true } : {}),
+        });
+      }
       const content = Array.isArray(msg.content) ? msg.content : [];
       for (const block of content) {
         const b = block as Record<string, unknown>;
@@ -450,6 +475,11 @@ function runClaudeStream(
     cancel() {
       if (!finished) finished = true;
       killTree(child, "SIGTERM");
+    },
+    // A user message written while the turn runs is read by the agent after its current tool call.
+    steer(text) {
+      if (finished) return Promise.resolve(false);
+      return Promise.resolve(safeWriteLine(child, { type: "user", message: { role: "user", content: text } }));
     },
   };
 }
@@ -663,7 +693,7 @@ function runAntigravityStream(
 
 // MARK: - 3. OpenAI Codex (`codex app-server --listen stdio://` JSON-RPC with per-tool policy/hook approvals)
 
-function runCodexStream(
+export function runCodexStream(
   spec: CommandSpec,
   req: BackendRunRequest,
   onEvent: (event: BackendRunEvent) => void,
@@ -682,6 +712,7 @@ function runCodexStream(
   let stderr = "";
   let nextID = 1;
   let threadID = req.resumeSessionID ?? "";
+  let turnID = "";
   const pendingRPC = new Map<number, { resolve: (res: Record<string, unknown>) => void; reject: (err: Error) => void }>();
   const itemPaths = new Map<string, string[]>();
 
@@ -794,6 +825,16 @@ function runCodexStream(
           outputTokens: Number(usage.outputTokens ?? 0),
           cachedInputTokens: Number(usage.cachedInputTokens ?? 0),
         });
+        // `last` is one model call: its input is the context that call carried.
+        onEvent({
+          type: "modelCall",
+          inputTokens: typeof usage.inputTokens === "number" ? usage.inputTokens : null,
+          ...(typeof usage.cachedInputTokens === "number" ? { cachedTokens: usage.cachedInputTokens } : {}),
+          ...(typeof usage.outputTokens === "number" ? { outputTokens: usage.outputTokens } : {}),
+        });
+      } else if (method === "turn/started") {
+        const started = (params.turn ?? {}) as { id?: unknown };
+        if (typeof started.id === "string" && started.id) turnID = started.id;
       } else if (method === "turn/completed") {
         const turn = (params.turn ?? {}) as Record<string, unknown>;
         if (turn.status === "failed") {
@@ -867,12 +908,14 @@ function runCodexStream(
         threadID = startedID;
         onEvent({ type: "session", sessionID: startedID });
       }
-      await rpc("turn/start", {
+      const turnRes = await rpc("turn/start", {
         threadId: threadID,
         input: [{ type: "text", text: prompt }],
         ...(req.model ? { model: req.model } : {}),
         ...(req.effort ? { effort: req.effort } : {}),
       });
+      const startedTurn = (turnRes.turn as { id?: unknown } | undefined)?.id;
+      if (typeof startedTurn === "string" && startedTurn && !turnID) turnID = startedTurn;
     } catch (error) {
       finish({ type: "failure", message: error instanceof Error ? error.message : String(error) });
     }
@@ -882,6 +925,12 @@ function runCodexStream(
     cancel() {
       if (!finished) finished = true;
       killTree(child, "SIGTERM");
+    },
+    // `turn/steer` adds input to the running turn; the agent reads it after its current step.
+    steer(text) {
+      if (finished || !threadID || !turnID) return Promise.resolve(false);
+      return rpc("turn/steer", { threadId: threadID, expectedTurnId: turnID, input: [{ type: "text", text }] })
+        .then(() => true, () => false);
     },
   };
 }

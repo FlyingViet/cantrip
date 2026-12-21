@@ -13,6 +13,7 @@ import {
   fsyncSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import type { CheckpointSegmentRecord } from "./checkpointEngine";
 
 export type JournalEventKind =
   | "turn_started"
@@ -25,6 +26,7 @@ export type JournalEventKind =
   | "approval"
   | "cancelled"
   | "result"
+  | "context_checkpoint"
   | "conversation_reset"
   | "queue_added"
   | "queue_removed"
@@ -70,6 +72,10 @@ export interface JournalEvent {
   decision?: string;
   decidedBy?: string;
   status?: string;
+  /** `context_checkpoint`: the segment that just began. `result`: a checkpointed turn's counts. */
+  segment?: number;
+  checkpoints?: number;
+  segments?: CheckpointSegmentRecord[];
 }
 
 export interface RecoveredMessage {

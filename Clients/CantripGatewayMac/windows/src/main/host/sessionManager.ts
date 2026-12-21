@@ -3,12 +3,23 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync
 import { homedir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
 import { validatePrivateLocalURL, type BackendActivityEvent, type BackendRunHandle, type BackendTurnHistory, type HostBackendRuntime, type PrivateLocalConfig, type ToolDecision } from "./backends";
+import {
+  CHECKPOINT_TOOL_NAME,
+  CheckpointEngine,
+  checkpointCarryOnPrompt,
+  checkpointContinuationPrompt,
+  checkpointPolicyFromEnvironment,
+  checkpointRepairPrompt,
+  checkpointRequestNote,
+  type CheckpointSegmentRecord,
+} from "./checkpointEngine";
 import { ChildWorktreeCoordinator, type ChildWorktreeInfo } from "./childWorktrees";
 import type { HostBackendMonitor } from "./cliDiscovery";
 import { HOST_BACKENDS, type HostBackendKind, type HostConfigStore } from "./hostConfig";
 import type { AgentPolicyStore, AgentRuntimePolicy, CantripHookEngine, NormalizedToolAction } from "./policyAndHooks";
 import { HostRunJournal, runJournalDir } from "./runJournal";
 import { HostTerminalSession } from "./terminal";
+import { UNSUPPORTED_TURN_CAPABILITIES, turnCapabilities, type CheckpointDecision } from "./turnEvents";
 
 export const HOME_SESSION_ID = "7EAE0CE5-8C8B-4652-9FD0-214867A90E5D";
 export const HOME_BG_SESSION_ID = "231C484E-0E50-43E0-9ADF-4295F3AC8956";
@@ -31,7 +42,15 @@ export interface HostMessage {
   displayText?: string;
   images?: Array<{ id: string; altText?: string }>;
   replyTo?: { messageID: string; excerpt: string; author?: string; quote?: string; sourceSessionID?: string };
-  promptUsage?: { modelCalls: number; inputTokens: number; cachedInputTokens: number; outputTokens: number };
+  promptUsage?: {
+    modelCalls: number;
+    inputTokens: number;
+    cachedInputTokens: number;
+    outputTokens: number;
+    /** A turn that was checkpointed: how often, and each segment's counts (the running one last). */
+    checkpoints?: number;
+    segments?: CheckpointSegmentRecord[];
+  };
   childResult?: HostChildResult;
 }
 
@@ -717,19 +736,118 @@ export class HostSession {
       return { allow: false, reason: "The user denied this action in Cantrip. Skip it and continue if possible.", decidedBy: "User" };
     };
 
+    // Context checkpoints (`checkpointEngine.ts`): the turn's normalized events go to the engine,
+    // and a long turn continues in a new backend session from the checkpoint the agent wrote.
+    // Home, Private Local and Specialist Agent sessions keep their context, as on the Mac.
+    const checkpointExempt = this.isCantripHome || this.isCantripHomeBackground || this.isLocalPrivate || Boolean(this.agentPolicy);
+    const clock = () => Date.now() / 1000;
+    const engine = new CheckpointEngine(
+      checkpointExempt ? UNSUPPORTED_TURN_CAPABILITIES : turnCapabilities(backend),
+      checkpointPolicyFromEnvironment(),
+      clock(),
+    );
+    let handle: BackendRunHandle | null = null;
+
+    const tabHoldsActiveLease = (): boolean => {
+      try {
+        const file = join(this.hostDataDir, "leases.json");
+        if (!existsSync(file)) return false;
+        const doc = JSON.parse(readFileSync(file, "utf8")) as { leases?: Array<{ ownerTabID?: string | null; expiresAt?: number }> };
+        const now = nowUnix();
+        return (doc.leases ?? []).some((lease) => lease.ownerTabID === this.id && (lease.expiresAt ?? 0) > now);
+      } catch {
+        return false;
+      }
+    };
+
+    const noteCheckpointActivity = (activity: BackendActivityEvent) => {
+      if (activity.toolName === CHECKPOINT_TOOL_NAME) return;
+      const seen = engine.toolCalls;
+      engine.handle({ type: "toolStarted", id: activity.id }, clock());
+      const isNew = engine.toolCalls > seen;
+      if (activity.state !== "running") {
+        engine.handle({ type: "toolEnded", id: activity.id, state: activity.state }, clock());
+        return;
+      }
+      if (!isNew) return;
+      // A tool call that just started is the safe point: the agent reads a note after its result.
+      const running = handle;
+      const decisions = engine.handle(
+        { type: "safePoint", pendingInput: this.pendingInputs.size > 0, deliverable: Boolean(running?.steer) },
+        clock(),
+      );
+      for (const decision of decisions) {
+        if (decision.type !== "request" || !running?.steer) continue;
+        if (tabHoldsActiveLease()) {
+          engine.handle({ type: "hold", why: "lease" }, clock());
+          continue;
+        }
+        engine.handle({ type: "noteDelivery", state: "sent" }, clock());
+        const generation = this.runGeneration;
+        void running.steer(checkpointRequestNote(decision.reason)).then((sent) => {
+          if (!sent && this.runGeneration === generation) engine.handle({ type: "noteDelivery", state: "failed" }, clock());
+        });
+      }
+    };
+
+    /** After a checkpoint request the turn's end is not the run's end: true when the run goes on. */
+    const continueAfterCheckpoint = (decision: CheckpointDecision | undefined): boolean => {
+      if (!decision || (decision.type !== "repair" && decision.type !== "carryOn" && decision.type !== "switch")) return false;
+      replyMsg.text += "\n\n";
+      this.journal.append({ runID, kind: "output", messageID: replyMsgID, role: "assistant", text: "\n\n" });
+      if (decision.type === "repair") {
+        this.statusText = "Checking the checkpoint…";
+        launch(checkpointRepairPrompt(decision.missing));
+      } else if (decision.type === "carryOn") {
+        // Never drop a context without a usable checkpoint: this run keeps its session.
+        this.statusText = "Thinking…";
+        launch(checkpointCarryOnPrompt(decision.why));
+      } else if (tabHoldsActiveLease()) {
+        // A lease taken since the request: keep the session and ask again later in the segment.
+        engine.handle({ type: "hold", why: "lease" }, clock());
+        this.statusText = "Thinking…";
+        launch(checkpointCarryOnPrompt("lease"));
+      } else {
+        const checkpoint = engine.checkpointText;
+        // Each turn is one CLI process, so not resuming its session is the reset.
+        delete this.backendSessionIDs[backend];
+        this.saveMetadata();
+        engine.handle({ type: "sessionReset" }, clock());
+        const segment = engine.segmentIndex;
+        const marker: BackendActivityEvent = {
+          id: `context-checkpoint-${runID.slice(0, 8)}-${segment}`,
+          title: `Checkpoint ${segment}: continued in a fresh context`,
+          toolName: CHECKPOINT_TOOL_NAME,
+          state: "succeeded",
+          input: decision.reason,
+          output: checkpoint,
+        };
+        replyMsg.activities.push(marker);
+        this.journal.append({ runID, kind: "tool_activity", messageID: replyMsgID, activity: marker });
+        this.journal.append({ runID, kind: "context_checkpoint", backend, reason: decision.reason, segment }, true);
+        this.statusText = "Continuing in a fresh context…";
+        launch(checkpointContinuationPrompt(
+          options.prompt, checkpoint, { workdir: this.workdir, queuedMessages: this.queued.length }, segment));
+      }
+      this.touch(false);
+      return true;
+    };
+
+    const launch = (prompt: string, attachmentPaths?: string[]) => {
     const generation = ++this.runGeneration;
-    const handle = this.backendRuntime.run(
+    handle = null;
+    const started = this.backendRuntime.run(
       {
         tabID: this.id,
         backend,
-        prompt: options.prompt,
+        prompt,
         workdir: this.workdir,
         model: sel.model,
         effort: sel.effort,
         contextTier: sel.contextTier,
         allowActions: config.allowActions,
         resumeSessionID: this.backendSessionIDs[backend],
-        attachmentPaths: options.attachmentPaths,
+        attachmentPaths,
         previousTurns,
         config,
         localAPIKey: this.configStore.apiKey,
@@ -756,6 +874,7 @@ export class HostSession {
           case "textDelta":
             replyMsg.text += event.text;
             this.journal.append({ runID, kind: "output", messageID: replyMsgID, role: "assistant", text: event.text });
+            if (engine.wantsText) engine.handle({ type: "text", text: event.text }, clock());
             this.touch(false);
             break;
           case "activity": {
@@ -763,9 +882,13 @@ export class HostSession {
             if (idx >= 0) replyMsg.activities[idx] = event.activity;
             else replyMsg.activities.push(event.activity);
             this.journal.append({ runID, kind: "tool_activity", messageID: replyMsgID, activity: event.activity });
+            noteCheckpointActivity(event.activity);
             this.touch(false);
             break;
           }
+          case "modelCall":
+            engine.handle({ ...event, type: "modelCall" }, clock());
+            break;
           case "usage":
             userMsg.promptUsage = {
               modelCalls: (userMsg.promptUsage?.modelCalls ?? 0) + 1,
@@ -775,7 +898,8 @@ export class HostSession {
             };
             this.touch(false);
             break;
-          case "done":
+          case "done": {
+            if (continueAfterCheckpoint(engine.handle({ type: "turnEnded" }, clock())[0])) break;
             this.activeHandle = null;
             this.cancelAllInputs();
             this.isStreaming = false;
@@ -784,7 +908,18 @@ export class HostSession {
             for (const act of replyMsg.activities) {
               if (act.state === "running") act.state = "succeeded";
             }
-            this.journal.append({ runID, kind: "result", status: "succeeded" }, true);
+            const segments = engine.records(clock());
+            if (segments) {
+              userMsg.promptUsage = {
+                ...(userMsg.promptUsage ?? { modelCalls: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 }),
+                checkpoints: engine.checkpoints,
+                segments,
+              };
+            }
+            this.journal.append(
+              { runID, kind: "result", status: "succeeded", ...(segments ? { checkpoints: engine.checkpoints, segments } : {}) },
+              true,
+            );
             this.currentRunID = undefined;
             this.currentRunPrompt = undefined;
             this.currentRunBackend = undefined;
@@ -796,6 +931,7 @@ export class HostSession {
             this.onRunSettled?.(true, replyMsg.text);
             this.drainQueueIfReady();
             break;
+          }
           case "failure":
             this.activeHandle = null;
             this.cancelAllInputs();
@@ -827,7 +963,10 @@ export class HostSession {
         }
       },
     );
-    this.activeHandle = this.isStreaming && this.runGeneration === generation ? handle : null;
+    handle = started;
+    this.activeHandle = this.isStreaming && this.runGeneration === generation ? started : null;
+    };
+    launch(options.prompt, options.attachmentPaths);
     return userMsgID;
   }
 
