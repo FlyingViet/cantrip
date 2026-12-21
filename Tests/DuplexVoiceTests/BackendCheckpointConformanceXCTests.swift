@@ -519,10 +519,10 @@ final class BackendCheckpointConformanceXCTests: XCTestCase {
         private var buffer = Data()
         private var nextID = 0
 
-        init(socket: String, tab: UUID) throws {
+        init(socket: String, tab: UUID, server: String = "sample") throws {
             let shim = BackendCheckpointConformanceXCTests.repository.appendingPathComponent("Scripts/cantrip-mcp").path
             process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-            process.arguments = [shim, "sample", "--backend", "antigravity"]
+            process.arguments = [shim, server, "--backend", "antigravity"]
             var environment = ProcessInfo.processInfo.environment
             environment["CANTRIP_MCP_SOCKET"] = socket
             environment["CANTRIP_TAB_ID"] = tab.uuidString
@@ -724,9 +724,11 @@ final class BackendCheckpointConformanceXCTests: XCTestCase {
 
         // The relay: a waiting note goes out once, to its own tab, in a result that is not an error.
         let socket = "/tmp/cantrip-conformance-\(UUID().uuidString.prefix(8)).sock"
+        let previewRun = UUID()
         let relay = MCPRelay(environment: .init(
             server: { MCPServer(name: $0, command: "fixture") },
             toolResultNotes: .shared,
+            statusPreviewRun: { $0.server == "homelab" ? previewRun : nil },
             builtIn: { _, send in SampleServer(send) }), path: socket)
         relay.start()
         defer { relay.stop() }
@@ -748,6 +750,17 @@ final class BackendCheckpointConformanceXCTests: XCTestCase {
         XCTAssertEqual(RelayShim.text(mineShim.call("sample_status")), "status of sample_status: ok\nNOTE-FOR-MINE")
         await fulfillment(of: [delivered], timeout: 5)
         XCTAssertEqual(RelayShim.text(mineShim.call("sample_status")), "status of sample_status: ok", "and it goes out once")
+
+        // Home's status tools answer through the status preview; their replies must not use up
+        // the connection's room for notes (it holds 256 calls).
+        let status = try XCTUnwrap(ModelToolResult.statusTools.sorted().first)
+        let homelab = try RelayShim(socket: socket, tab: mine, server: "homelab")
+        defer { homelab.stop() }
+        for _ in 0..<300 { _ = homelab.call(status) }
+        let late = expectation(description: "a note after many status previews is still delivered")
+        ToolResultNotes.shared.post(tab: mine, note: "NOTE-AFTER-PREVIEWS") { late.fulfill() }
+        XCTAssertEqual(RelayShim.text(homelab.call("sample_status")), "status of sample_status: ok\nNOTE-AFTER-PREVIEWS")
+        await fulfillment(of: [late], timeout: 5)
 
         // The long turn: no message is injected; the request rides a tool result each time.
         let steps = 28

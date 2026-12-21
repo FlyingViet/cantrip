@@ -554,6 +554,9 @@ final class MCPRelay: @unchecked Sendable {
                   let id = object["id"], object["method"] == nil else {
                 return send(message)
             }
+            // Every reply settles its call's note slot, whichever branch answers it: a status
+            // preview reply carries no note, and its slot must not stay behind.
+            let carriesNote = lock.withLock({ noteCalls.remove(String(reflecting: id)) }) != nil
             if let allowedTools, lock.withLock({ toolListIDs.remove("\(id)") }) != nil {
                 send(MCPRelay.filterTools(message, allowed: allowedTools))
             } else if let request = lock.withLock({ statusRequests.removeValue(forKey: String(reflecting: id)) }),
@@ -561,7 +564,7 @@ final class MCPRelay: @unchecked Sendable {
                 let result = ModelToolResult.statusReply(message, tool: request.tool)
                 if result.count < message.count { relay.environment.didReduceStatus(request.run, message.count - result.count) }
                 send(result)
-            } else if lock.withLock({ noteCalls.remove(String(reflecting: id)) }) != nil,
+            } else if carriesNote,
                       let amended = relay?.environment.toolResultNotes?.deliver(tab: hello?.tab, into: message) {
                 Log.write("mcp-relay: \(hello?.server ?? "?") carried a checkpoint request in a tool result")
                 send(amended)
