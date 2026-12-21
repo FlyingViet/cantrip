@@ -175,3 +175,24 @@ struct FamiliarPaneHeader<Mark: View>: View {
         .accessibilityElement(children: .combine)
     }
 }
+
+/// The mascot name set in Cantrip (synced from the Mac, "Pip" until it arrives), so the companion
+/// is "Talk to <name>" everywhere.
+private struct FamiliarMascotNameKey: EnvironmentKey {
+    static let defaultValue = CantripMascotName.defaultName
+}
+
+extension EnvironmentValues {
+    var familiarMascotName: String {
+        get { self[FamiliarMascotNameKey.self] }
+        set { self[FamiliarMascotNameKey.self] = newValue }
+    }
+}
+
+struct FamiliarMascotNameProvider: ViewModifier {
+    @ObservedObject var mascot: CantripHostMascotStore
+
+    func body(content: Content) -> some View {
+        content.environment(\.familiarMascotName, CantripMascotName.display(mascot.profile.name))
+    }
+}

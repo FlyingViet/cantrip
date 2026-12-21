@@ -15,6 +15,7 @@ struct FamiliarCompanionAvatar: View {
 /// the section's name, then voice, refresh and settings.
 struct FamiliarHeader: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.familiarMascotName) private var mascotName
     @ObservedObject var store: FamiliarStore
     @ObservedObject var remote: CantripRemoteModel
     let isTwoPane: Bool
@@ -43,7 +44,7 @@ struct FamiliarHeader: View {
             if showsInlineClockAndBattery {
                 FamiliarClockAndBattery().padding(.trailing, 6)
             }
-            Text(openSection?.title ?? "Familiar")
+            Text(openSection == .companion ? mascotName : openSection?.title ?? "Familiar")
                 .font(FamiliarType.rounded(18, .semibold))
                 .lineLimit(1)
                 .accessibilityAddTraits(.isHeader)
@@ -56,7 +57,7 @@ struct FamiliarHeader: View {
                     Image(systemName: "waveform").frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .disabled(!remote.isConfigured)
-                .accessibilityLabel("Talk to Familiar")
+                .accessibilityLabel("Talk to \(mascotName)")
                 .accessibilityIdentifier("familiar.voice")
             }
             if openSection != .companion {
@@ -99,6 +100,7 @@ struct FamiliarCompactPages: View {
     var body: some View {
         ZStack {
             FamiliarChatView(store: store, remote: remote)
+                .cantripSpaceSwipeBack(isEnabled: store.section == .companion) { store.section = nil }
                 .opacity(store.section == .companion ? 1 : 0)
                 .allowsHitTesting(store.section == .companion)
                 .accessibilityHidden(store.section != .companion)
@@ -109,7 +111,7 @@ struct FamiliarCompactPages: View {
             case .suggestions:
                 page { FamiliarSuggestionsSection(store: store) }
             case .dashboard:
-                page { FamiliarDashboardSection(store: store, remote: remote) }
+                page { FamiliarDashboardSection(store: store, remote: remote, showsWeek: false) }
             case .companion:
                 EmptyView()
             }
@@ -136,6 +138,7 @@ struct FamiliarHomeScreen: View {
     @ObservedObject var store: FamiliarStore
     @ObservedObject var remote: CantripRemoteModel
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.familiarMascotName) private var mascotName
 
     private var suggestionsLine: String {
         if let first = store.suggestions.first { return FamiliarRedaction.redact(first.title) }
@@ -151,7 +154,7 @@ struct FamiliarHomeScreen: View {
         if remote.selectedSession?.isStreaming == true { return "Working on it…" }
         let last = remote.selectedSession?.transcript.last { $0.isAssistantReply }
         let text = last?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return text.isEmpty ? "Talk or type to Familiar" : FamiliarRedaction.preview(text)
+        return text.isEmpty ? "Talk or type to \(mascotName)" : FamiliarRedaction.preview(text)
     }
 
     var body: some View {
@@ -169,7 +172,7 @@ struct FamiliarHomeScreen: View {
                     HStack(spacing: 14) {
                         FamiliarPresenceOrb(size: 52, active: remote.selectedSession?.isStreaming == true)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("Talk to Familiar").font(FamiliarType.rounded(18, .semibold)).foregroundStyle(p.ink)
+                            Text("Talk to \(mascotName)").font(FamiliarType.rounded(18, .semibold)).foregroundStyle(p.ink)
                             Text(companionLine).font(FamiliarType.rounded(14)).foregroundStyle(p.secondary)
                                 .lineLimit(2).multilineTextAlignment(.leading)
                         }
@@ -182,6 +185,7 @@ struct FamiliarHomeScreen: View {
                 .buttonStyle(.plain)
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("familiar.home.companion")
+                FamiliarWeekAhead(store: store)
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 12)
@@ -229,10 +233,11 @@ struct FamiliarHomeScreen: View {
 /// The header above the companion: Familiar's presence and its connection.
 struct FamiliarCompanionBand: View {
     @ObservedObject var remote: CantripRemoteModel
+    @Environment(\.familiarMascotName) private var mascotName
 
     var body: some View {
         FamiliarPaneHeader(
-            title: "Familiar",
+            title: mascotName,
             subtitle: FamiliarChatPresentation.headerStatusSubtitle(
                 session: remote.selectedSession, isConnected: remote.isConnected,
                 serverName: remote.servers.selected?.name, connectionState: remote.connectionState)

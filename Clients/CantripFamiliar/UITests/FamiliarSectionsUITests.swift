@@ -61,21 +61,44 @@ final class FamiliarSectionsUITests: XCTestCase {
         shot("dashboard-bills-detail")
     }
 
-    /// Read-only: shows the week strip and the Coming up list; never taps Pause or Cancel.
-    func testDashboardWeekAndComingUp() throws {
-        let app = try launch(section: "dashboard")
+    /// Read-only: This week on the home screen, Coming up on the Dashboard page (without the week
+    /// or the removed live views); never taps Pause or Cancel.
+    func testHomeWeekAndDashboardComingUp() throws {
+        let app = try launch(section: nil)
+        let companion = element(app, "familiar.home.companion")
+        XCTAssertTrue(companion.waitForExistence(timeout: 30))
+        XCTAssertTrue(companion.label.hasPrefix("Talk to "), companion.label)
+        XCTAssertFalse(companion.label.hasPrefix("Talk to Familiar"), "the companion takes the mascot's name")
         let week = element(app, "familiar.week")
-        XCTAssertTrue(week.waitForExistence(timeout: 30))
+        XCTAssertTrue(week.waitForExistence(timeout: 20), "This week isn't on the home screen")
         XCTAssertTrue(element(app, "familiar.week.now").waitForExistence(timeout: 10))
         sleep(3) // check:allow-timer: Home's upcoming list arrives with the first refresh
         week.swipeUpUntilVisible(app)
-        shot("dashboard-week")
+        shot("home-week")
+        for _ in 0..<4 { app.swipeDown() }
+        element(app, "familiar.home.dashboard").tap()
+        XCTAssertTrue(element(app, "familiar.back").waitForExistence(timeout: 10))
         let comingUp = element(app, "familiar.comingUp")
         comingUp.swipeUpUntilVisible(app, attempts: 10)
         XCTAssertTrue(comingUp.waitForExistence(timeout: 10), "Coming up never appeared")
+        XCTAssertFalse(element(app, "familiar.week").exists, "the Dashboard page leaves This week to the home screen")
         app.swipeUp()
         XCTAssertFalse(app.staticTexts["Live from your Mac"].exists, "the live views section was removed")
         shot("dashboard-coming-up")
+    }
+
+    /// The companion goes back to the home screen with a swipe from the left edge, like the other pages.
+    func testCompanionSwipesBack() throws {
+        let app = try launch(section: nil)
+        let companion = element(app, "familiar.home.companion")
+        XCTAssertTrue(companion.waitForExistence(timeout: 30))
+        companion.tap()
+        XCTAssertTrue(element(app, "familiar.back").waitForExistence(timeout: 10))
+        shot("companion-open")
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.52)))
+        XCTAssertTrue(companion.waitForExistence(timeout: 10), "an edge swipe didn't leave the companion")
+        XCTAssertFalse(element(app, "familiar.back").exists)
     }
 
     func testApproveSuggestion() throws {

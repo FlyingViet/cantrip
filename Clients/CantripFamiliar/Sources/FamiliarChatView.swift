@@ -100,6 +100,7 @@ struct FamiliarChatView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.familiarMascotName) private var mascotName
 
     @State private var replyDraft: CantripMessageReplyDraft? = nil
     @State private var jumpToMessageID: String? = nil
@@ -598,7 +599,7 @@ struct FamiliarChatView: View {
 
     private var composerRow: some View {
         let placeholder = CantripInputComposer.placeholder(
-            for: remote.chatInputRequest, mode: deliveryMode, recipient: activeAgent?.name ?? "Familiar"
+            for: remote.chatInputRequest, mode: deliveryMode, recipient: activeAgent?.name ?? mascotName
         )
         return HStack(alignment: .bottom, spacing: 4) {
             TextField(placeholder, text: $store.draft, prompt: Text(placeholder).foregroundStyle(Color.primary.opacity(0.65)), axis: .vertical)

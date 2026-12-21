@@ -8,6 +8,8 @@ struct FamiliarDashboardSection: View {
     var columns: Int = 2
     /// The unfolded Duo shows the suggestion count above this already, so it starts with a title.
     var showsSentence: Bool = true
+    /// The iPhone home screen shows This week itself, so its Dashboard page leaves it out.
+    var showsWeek: Bool = true
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -30,7 +32,7 @@ struct FamiliarDashboardSection: View {
             }
             // Today spans the width (its headline is the longest); the trackers share the grid.
             ForEach(store.dashboardTiles.filter { $0.kind == .today }) { tile in tileView(tile) }
-            FamiliarWeekAhead(store: store)
+            if showsWeek { FamiliarWeekAhead(store: store) }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: max(1, columns)), spacing: 12) {
                 ForEach(store.dashboardTiles.filter { $0.kind != .today }) { tile in tileView(tile) }
             }

@@ -95,6 +95,7 @@ struct FamiliarRootView: View {
         .modifier(FamiliarSheets(env: env, remote: remote, store: store))
         .cantripPersonalMascot(remote.privateMascot)
         .cantripHostMascot(remote.hostMascot)
+        .modifier(FamiliarMascotNameProvider(mascot: remote.hostMascot))
     }
 
     // MARK: - Paired shell
@@ -229,6 +230,7 @@ private struct FamiliarSheets: ViewModifier {
                 }
                 .cantripPersonalMascot(remote.privateMascot)
                 .cantripHostMascot(remote.hostMascot)
+                .modifier(FamiliarMascotNameProvider(mascot: remote.hostMascot))
             }
     }
 }
