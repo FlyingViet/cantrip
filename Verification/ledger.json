@@ -77,6 +77,7 @@
   "suite-smart-tier-routes-unpinned": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SmartTierRoutingXCTests on the real ChatSession and router: an automated child-tab first turn with an inherited pin is routed (deep kept), an owner pin is not, a model at its own usage limit yields to the next on the same backend, and the inherited flag survives a reload"},
   "contract-smart-tier-inherited-pin-not-owner-pin": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "inherited pins are not owner pins, child tabs copy pins as inherited, and smart routing runs before the backup chain and no longer skips automated turns"},
   "suite-tab-model-cli": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "TabModelCLIXCTests: cantrip tab model get and set through the real CLI socket and HostControl, revision-checked, refusals for stale revisions, unknown models and backends and unrelated tabs; inherited pins survive a same-selection re-save and stay off the wire"},
+  "contract-tab-model-revision-checked-and-guarded": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "cantrip tab model resolves the tab with the steer/pause authorization, saves through the revision-checked updateModelSettings, refuses unverified callers, keeps a re-saved inherited pin inherited and keeps inherited off the wire"},
   "contract-familiar-approve-route-passes-edit": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the suggestions route passes the request's edited prompt to HomeSuggestions.accept and starts the work from the suggestion it returns"},
   "contract-familiar-edit-needs-host-support": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Familiar approves an edit in place only when the Mac reports supportsEditedApproval; otherwise Edit hands the text to the companion"},
   "suite-state-read-connection": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "StateReadConnectionXCTests: a long read on the read connection blocks neither sessionUpdatedAt nor a write, cached row counts and cached session times follow every write and rollback, retrieval returns before the blob cleanup"},
@@ -378,7 +379,7 @@
    "refs": {"handoffs": [], "commits": []},
    "status": "fixed",
    "install": {"host": "pending install", "clients": "pending install", "evidence": "2026-12-21: TabModelCLIXCTests pass (3 tests) over the real CLI socket in the xctest scratch home. Negative control seen: with updateModelSettings dropping the inherited flag on every save, 3 assertions fail (re-saved inherited model reads as pinned and unrouted)."},
-   "obligations": ["suite-tab-model-cli"]
+   "obligations": ["suite-tab-model-cli", "contract-tab-model-revision-checked-and-guarded"]
   },
   {
    "id": "smart-tier-routing-bypassed-on-almost-every-turn",

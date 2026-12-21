@@ -528,6 +528,24 @@ CONTRACTS = [
          "isSelected: session.id == selectedTabID)"),
     ),
     Contract(
+        "contract-tab-model-revision-checked-and-guarded",
+        "cantrip tab model saves through the revision-checked updateModelSettings, refuses unverified callers, "
+        "and a same-selection re-save keeps an inherited pin inherited",
+        [("Sources/Cantrip/TabModelControl.swift",
+          ["let target = try resolveTab(reference: tabReference, from: callerID, manager: manager)",
+           "let current = revision ?? target.modelSettingsRevision",
+           "try target.updateModelSettings(selection, revision: current, backend: backendChange)"]),
+         ("Sources/Cantrip/TabInsight.swift",
+          ['guard request["_verifiedCaller"] as? String != "unverified" else {']),
+         ("Sources/Cantrip/SessionModelSettings.swift",
+          ["private enum CodingKeys: String, CodingKey { case model, effort, contextTier }",
+           "guard revision == modelSettingsRevision else {",
+           "saved?.inherited = current?.inherited == true && unchanged ? true : nil"])],
+        ("Sources/Cantrip/SessionModelSettings.swift",
+         "saved?.inherited = current?.inherited == true && unchanged ? true : nil",
+         "saved?.inherited = nil"),
+    ),
+    Contract(
         "contract-smart-tier-inherited-pin-not-owner-pin",
         "an inherited model pin is not an owner's pin, child tabs copy pins as inherited, and smart routing "
         "runs before the backup chain without skipping automated turns",
