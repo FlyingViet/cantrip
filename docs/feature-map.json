@@ -1291,6 +1291,32 @@
       }
     },
     {
+      "id": "windows-context-checkpoints",
+      "platform": "windows",
+      "title": "Windows Host: Long Claude Code and Codex Turns Checkpoint and Continue in a Fresh Session",
+      "ownerPaths": [
+        "Clients/CantripGatewayMac/windows/src/main/host/turnEvents.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/checkpointEngine.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/sessionManager.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/backends.ts",
+        "Clients/CantripGatewayMac/windows/tests/checkpoint-contract.test.ts",
+        "Clients/CantripGatewayMac/windows/tests/checkpoint-host.test.ts",
+        "Specs/turn-events/capabilities.v1.json"
+      ],
+      "navigation": "On a Windows-hosted tab running Claude Code or Codex, give it a long task -> after 40 tool calls at a 180,000-token context the reply shows 'Checkpoint 1: continued in a fresh context' and carries on as the same turn; the user message's promptUsage lists checkpoints and segments. CANTRIP_CONTEXT_CHECKPOINTS=0 turns it off.",
+      "driver": "shell-test",
+      "spec": {
+        "command": ["npm", "--prefix", "Clients/CantripGatewayMac/windows", "test", "--", "--run", "tests/checkpoint-contract.test.ts", "tests/checkpoint-host.test.ts"]
+      },
+      "proof": {
+        "assertions": [
+          "The TypeScript engine replays the 23 shared turn-event fixtures with the same decisions as the Swift engine and the reference",
+          "Scripted Claude Code (request over stdin) and Codex (request via turn/steer) turns run as 3 CLI sessions in one run and one reply, each starting under half the context before it",
+          "Copilot and Antigravity turns, and turns with checkpoints off, are left alone"
+        ]
+      }
+    },
+    {
       "id": "windows-unified-host-client",
       "platform": "windows",
       "title": "Unified Cantrip for Windows (Full Local Host + Remote Client Parity)",
@@ -1627,12 +1653,18 @@
         "Sources/Cantrip/Backends/ClaudeCodeBackend.swift",
         "Tests/DuplexVoiceTests/ContextCheckpointXCTests.swift",
         "Tests/DuplexVoiceTests/ContextCheckpointLiveXCTests.swift",
-        "Verification/reference/context_checkpoints.py"
+        "Verification/reference/context_checkpoints.py",
+        "Sources/Cantrip/TurnEvents.swift",
+        "Specs/turn-events/turn-events.v1.json",
+        "Specs/turn-events/capabilities.v1.json",
+        "Tests/DuplexVoiceTests/TurnContractConformanceXCTests.swift",
+        "Tests/DuplexVoiceTests/BackendCheckpointConformanceXCTests.swift",
+        "Verification/reference/turn_contract.py"
       ],
-      "navigation": "Give a Claude Code project or child tab a long task -> once the turn has run 40 tool calls and its context passes 180,000 tokens the reply shows 'Checkpoint 1: continued in a fresh context' and carries on as the same turn -> `cantrip telemetry turns --json` lists that turn's `profile.checkpoints` and `profile.segments`. Settings -> Home & tabs -> Tabs -> 'Checkpoint long turns' turns it off or changes the size.",
+      "navigation": "Give a project or child tab on Claude Code, Copilot, Codex, Antigravity or an ACP agent a long task -> once the turn has run 40 tool calls and its context passes 180,000 tokens the reply shows 'Checkpoint 1: continued in a fresh context' and carries on as the same turn -> `cantrip telemetry turns --json` lists that turn's `profile.checkpoints` and `profile.segments`. Settings -> Home & tabs -> Tabs -> 'Checkpoint long turns' turns it off or changes the size.",
       "driver": "shell-test",
       "spec": {
-        "command": ["swift", "test", "-j", "3", "--filter", "ContextCheckpointXCTests"]
+        "command": ["swift", "test", "-j", "3", "--filter", "ContextCheckpointXCTests|TurnContractConformanceXCTests|BackendCheckpointConformanceXCTests"]
       },
       "proof": {
         "assertions": [
@@ -1640,7 +1672,9 @@
           "No checkpoint is asked for while the tab holds a lease or the backend has background work, and one written under a lease keeps its session",
           "An incomplete checkpoint is asked for once more and never replaces a context, a checkpoint the agent worked past is not used, and a task that finishes instead simply ends",
           "Home, Familiar, specialist agents, private tabs, backends without support and the setting leave a turn alone",
-          "One telemetry row per turn carries `checkpoints` and per-segment tool calls, input tokens and first and peak context"
+          "One telemetry row per turn carries `checkpoints` and per-segment tool calls, input tokens and first and peak context",
+          "The 23 shared turn-event fixtures replay with the reference engine's decisions, and each backend's declared capabilities match Specs/turn-events/capabilities.v1.json",
+          "Codex (turn/steer), Copilot (immediate message, assistant.usage), Antigravity (request in an MCP relay tool result) and ACP (request in host terminal output, estimated context marked estimated) each checkpoint a long turn into 3 segments through their real adapters"
         ]
       }
     },

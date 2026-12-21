@@ -31,11 +31,13 @@ SWIFT_FILTER = "|".join([
     "ReleaseTrainXCTests", "ChildTabTrainXCTests", "DoneWhenLandingXCTests", "ChildTabWaitQueueXCTests",
     "SmartTierRoutingXCTests",
     "TabModelCLIXCTests",
+    "TurnContractConformanceXCTests", "BackendCheckpointConformanceXCTests",
 ])
 TRACE_FILES = ("limit_classification.json", "replay_window.json", "sse_traces.json", "failover_traces.json",
                "prompt_traces.json", "relay_decisions.json", "relay_traces.json", "log_write_failures.json",
                "engine_recovery.json", "familiar_roundups.json",
-               "familiar_approvals.json", "handoff_proved_later.json", "context_checkpoints.json")
+               "familiar_approvals.json", "handoff_proved_later.json", "context_checkpoints.json",
+               "turn_contract.json")
 
 
 @dataclass
@@ -144,7 +146,8 @@ SUITES = [
     Suite("tlc", "TLC model checking (make check-formal)",
           ("Specs/tla/", "Scripts/check-formal.sh", "Scripts/export_tla_statechart.py"), run_tlc),
     Suite("swift-host", "Swift recorders and host suites (swift test)",
-          ("Sources/Cantrip/", "Tests/DuplexVoiceTests/", "Package.swift", "Verification/fixtures/corpus/"),
+          ("Sources/Cantrip/", "Tests/DuplexVoiceTests/", "Package.swift", "Verification/fixtures/corpus/",
+           "Specs/turn-events/"),
           run_swift_host),
     Suite("make-check", "make check", None, run_make_check),
     # Referenced suites: simulators and full builds. `--full` runs them; the stamp doesn't need them.

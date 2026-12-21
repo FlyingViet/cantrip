@@ -3,7 +3,7 @@
 ## Platforms
 
 - macOS reference app: Swift sources in `Sources/Cantrip/` (embeds `CantripHomeWindow.bundle` for both local and remote Mac connections)
-- Windows app: Electron + TypeScript in `windows/`
+- Windows app: Electron + TypeScript in `Clients/CantripGatewayMac/windows/` (the legacy `windows/` was retired)
 - Cantrip Agent (iPhone/iPad/Watch; Xcode project, scheme and module `Hermes`): `Clients/CantripIOS/`
 - Familiar (iPhone & iPhone Duo personal-agent app, sharing `Clients/CantripIOS/Sources/`): `Clients/CantripFamiliar/`
 - Cantrip Home Window for macOS (compiles `Clients/CantripIOS` for macOS into `CantripHomeWindow.bundle` embedded in `Cantrip.app`; standalone `Cantrip Gateway Mac.app` is decommissioned): `Clients/CantripGatewayMac/`
@@ -35,7 +35,7 @@ Requires macOS 14+ and Xcode Command Line Tools.
 
 ## Windows commands
 
-Run from `windows/`:
+Run from `Clients/CantripGatewayMac/windows/`:
 
 - `npm ci`
 - `npm test`
@@ -71,6 +71,6 @@ Release tags: `vX.Y` / `vX.Y.Z` macOS host (embeds `CantripHomeWindow.bundle`), 
 - Keep the plugin manifest schema compatible across platforms.
 - Never weaken renderer/plugin sandboxing or expose Node APIs to web content.
 - Validate all privileged IPC in the platform host process.
-- Update the relevant platform README and `windows/PARITY.md` when behavior changes.
+- Update the relevant platform README and `docs/windows.md` (which replaced `windows/PARITY.md`) when behavior changes.
 - Before adding an AI backend or changing how one integrates, read and follow
   `BACKEND-ONBOARDING.md`, and keep its known-gaps table current.

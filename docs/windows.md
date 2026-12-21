@@ -91,6 +91,7 @@ Named Pipe (never storing pairing tokens in plaintext):
 | Full local hosting ("This PC") + remote Mac/PC switching | Apple Watch P-256 companion & Watch Surfaces |
 | Claude Code, Copilot ACP, Codex `app-server`, Antigravity, Local & Private Local (Ollama + OpenAI-compatible) | macOS Keychain / Face ID / Screen Recording View Mac |
 | Persistent tabs, sections, durable JSONL RunJournal, Continue-after-backend-switch, idempotent sends | Xcode / iOS simulator pool (`cantrip sim`) |
+| Context checkpoints for long Claude Code and Codex turns (same shared contract and fixtures as the Mac; `CANTRIP_CONTEXT_CHECKPOINTS=0` turns them off) | Context checkpoints on Copilot and Antigravity (no mid-turn input or tool-result channel on this host) and the generic ACP backend |
 | Agent Policy Gate, host-owned Cantrip Hooks (composite repo script SHA-256 pinning), live approvals | macOS Spotlight app/file index |
 | Persistent PowerShell terminal, file/image uploads, Git worktree child tabs + `.cantrip/gate.json` Pre-Merge Gates | Studio duplex voice worker (Windows uses local WebAssembly STT + Web Speech TTS) |
 | Home Tasks + 30s scheduler, Upcoming, Artifacts streaming, Views, Autonomy Goals/Decisions/Leases | |

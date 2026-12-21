@@ -381,20 +381,27 @@ CONTRACTS = [
     ),
     Contract(
         "contract-context-checkpoint-wired-into-turn",
-        "the turn's event handler feeds every tool step and model call to the checkpoint monitor and, when the "
-        "backend ends its turn, continues from a checkpoint before the run can be finished; the context is "
-        "replaced only after a complete checkpoint and a lease check",
+        "the turn's event handler feeds every tool step, text delta, usage and model call as normalized turn events "
+        "to the checkpoint engine and, when the backend ends its turn, continues from a checkpoint before the run "
+        "can be finished; the context is replaced only after a complete checkpoint and a lease check",
         [("Sources/Cantrip/Session/ChatSessionCouncil.swift",
-          ["turnProfiler?.activity(activity)", "noteContextCheckpoint(activity)",
+          ["if contextCheckpoint != nil { noteContextCheckpoint(text: delta) }",
+           "turnProfiler?.activity(activity)", "noteContextCheckpoint(activity)",
+           "noteContextCheckpoint(usage)",
            "turnProfiler?.context(context)", "noteContextCheckpoint(context)",
            "if let emptyTurn = emptyTurnFailure() {", "if continueAfterContextCheckpoint() { return }",
            "turnProfiler?.backendDone()"]),
          ("Sources/Cantrip/Session/ChatSessionContextCheckpoint.swift",
-          ["if case .requested(let reason, _, _) = contextCheckpoint?.phase {",
-           "guard facts.leases.isEmpty else {", "backend.injectMidTurn(ContextCheckpoint.requestNote(reason))",
-           "case .valid(let block):", "if !facts.leases.isEmpty || backend.hasLiveBackgroundWork {",
+          ["feedContextCheckpoint(.toolStarted(id: activity.id), capabilities: capabilities)",
+           "guard facts.leases.isEmpty else {",
+           "ToolResultNotes.shared.post(tab: self.id, note: note)",
+           "backend.injectMidTurn(ContextCheckpoint.requestNote(reason))",
+           "case .switchSession(let reason, _, let block):",
+           "guard facts.leases.isEmpty else {",
            "self.switchContext(at: index, reason: reason, block: block, facts: facts, backend: backend)",
-           "backend.reset()", "previousTurns: completedConversationTurns(upTo: runStart), compactReplay: true"])],
+           "backend.reset()",
+           "feedContextCheckpoint(.sessionReset, capabilities: backend.turnCapabilities)",
+           "previousTurns: completedConversationTurns(upTo: runStart), compactReplay: true"])],
         ("Sources/Cantrip/Session/ChatSessionCouncil.swift", "if continueAfterContextCheckpoint() { return }", ""),
     ),
     Contract(

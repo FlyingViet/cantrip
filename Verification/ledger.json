@@ -71,6 +71,8 @@
   "diff-context-checkpoint-decisions": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "for 2,700 segments (tool calls, context, input tokens and wall time under three policies) the real ContextCheckpointPolicy.due names the reason the reference names: the context ceiling after the minimum of tool calls, the three backstops only above the floor"},
   "diff-context-checkpoint-long-turn": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "a 45-step turn on the real ChatSession runs as several backend sessions in one run, each new one starting under half the context before it from a prompt holding the checkpoint, the registered wait and the request, for fewer input tokens than on one context; nothing is asked while a lease is held, and neither an incomplete checkpoint nor one the agent worked past replaces a context"},
   "suite-context-checkpoints": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ContextCheckpointXCTests: on the real ChatSession a long turn continues in a fresh backend session from its checkpoint as one run, one reply and one telemetry turn with its segments, as cantrip telemetry turns --json prints it; a held lease, background work, an unsupported backend and the setting put it off; an incomplete checkpoint is asked for once more and never costs the context; a checkpoint the agent worked past is not used; a task that finishes instead ends the turn; Home, Familiar and agents are exempt; a resume right after a checkpoint carries it"},
+  "diff-turn-contract-fixtures": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real Swift ContextCheckpointMonitor replays all 23 shared normalized turn-event fixtures (Specs/turn-events/fixtures/turns.json) with the exact decisions, segments and checkpoint counts of the contract's independent reference engine"},
+  "suite-turn-contract-conformance": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "TurnContractConformanceXCTests and BackendCheckpointConformanceXCTests: the checked-in turn-event contract and capability table match Swift's types and declarations, every event round-trips, the shared fixtures replay identically, and Claude Code, Codex, Copilot, Antigravity (MCP relay toolResult fallback) and ACP (host terminal toolResult fallback + estimated context) each pass their checkpoint conformance test"},
   "suite-handoff-proved-later": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "HandoffProvedLaterXCTests: on the real delegations, sessions and Upcoming a handoff with its finish line proved and later proofs open ends met plus waiting with nothing sent back; each proof has one Upcoming step however often Home refreshes; a due step runs Cantrip's own check of that one proof once and delivers no message; a cancelled step tells the handoff; stored items decode leniently; telemetry counts a waiting handoff apart from a failed one with first pass over graded handoffs only; cantrip handoffs --json has the Done when notes unless --no-notes"},
   "suite-home-prefix-counts-own-turns": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "HomeFTS5RetrievalXCTests in the gate's own test process, after HandoffProvedLaterXCTests, which leaves a Home transcript behind: the prefix test saves a leftover Home transcript itself, the new Home session restores it, and the two turns it sends are the only user turns counted, each with its prompt usage"},
   "contract-home-prefix-test-starts-empty": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the Home prefix test saves a leftover Home transcript, creates the Home session and empties its messages before the first turn, in that order"},
@@ -388,6 +390,14 @@
    "status": "fixed",
    "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-21: SmartTierRoutingXCTests pass (4 tests). Negative control seen: with isOwnerPinnedModel ignoring the inherited flag, 6 assertions fail in 2 tests (the child-tab turn stays on its inherited model, unrouted). The installed host still has the old router (parent tab's deploy hold)."},
    "obligations": ["suite-smart-tier-routes-unpinned", "contract-smart-tier-inherited-pin-not-owner-pin"]
+  },
+  {
+   "id": "shared-turn-event-checkpoint-contract",
+   "title": "Context checkpoints were Claude Code only and macOS only: a shared normalized turn-event contract (Specs/turn-events/) and per-backend capability declaration now drive both the macOS Swift and Windows TypeScript checkpoint engines, with MCP-relay and host-terminal tool-result fallbacks where a backend takes no mid-turn input and transcript context estimation where it reports no per-call usage (behaviour change)",
+   "refs": {"handoffs": ["E8FAF1B7"], "commits": ["ca04eb28", "2f244758", "eb3e037d", "fd6a1f42"]},
+   "status": "unresolved",
+   "install": {"host": "pending install", "clients": "pending install", "evidence": "2026-12-20: on branch feature/checkpoint-contract-1220, in no installed macOS or Windows host build yet (deploy hold wait:B630FECB). Specs/turn-events/turn-events.v1.json and capabilities.v1.json are validated by make check (turn-contract rule 12). TurnContractConformanceXCTests (5/5) and Windows tests/checkpoint-contract.test.ts (4/4) replay all 23 shared fixtures with identical decisions, segments and checkpoint counts. BackendCheckpointConformanceXCTests (5/5) exercises Claude Code (native), Codex (real CodexAppServer turn/steer + thread/tokenUsage/updated + new thread on reset), Copilot (real CopilotBackend + bridge immediate message + assistant.usage + background shell tracking), Antigravity (real MCPRelay + cantrip-mcp shim toolResult fallback + PLANNER_RESPONSE per-call usage) and ACP (real ACPBackend terminal/output toolResult fallback + estimated context marked estimated:true in telemetry), while ContextCheckpointXCTests (12/12) passes unchanged. Windows tests/checkpoint-host.test.ts (4/4) checkpoints long Claude Code (stdin stream-json) and Codex (app-server turn/steer) turns, and leaves Copilot and Antigravity turns on one context where the Windows host has no mid-turn or tool-result channel. Negative controls seen: deliberately broken schema field fails make check; disabling Codex turn/steer, Copilot per-call usage normalization, MCPRelay tool-result delivery or ACP terminal note delivery fails the Codex, Copilot, Antigravity and ACP conformance tests (16 failures, Claude's still passes); disabling the Windows Claude stdin steer and Codex per-call usage fails both Windows long-turn tests."},
+   "obligations": ["diff-turn-contract-fixtures", "suite-turn-contract-conformance", "suite-context-checkpoints", "contract-context-checkpoint-wired-into-turn", "suite-make-check"]
   }
  ],
  "unresolved_failures": [
@@ -608,6 +618,22 @@
    "summary": "The router and cantrip tab model are on main but not in the installed host, which still routes no turns.",
    "evidence": "2026-12-21: cantrip telemetry turns --days 7 --json before the change, 593 turns, 0 smartRouted.",
    "closes_when": "After the host with these commits is installed, cantrip telemetry turns --days 2 --json shows smartRouted=true on routed turns."
+  },
+  {
+   "id": "turn-contract-windows-suite-outside-stamp",
+   "entry": "shared-turn-event-checkpoint-contract",
+   "kind": "missing proof",
+   "summary": "The macOS verification stamp runs make check (which validates turnEvents.ts, checkpointEngine.ts, capabilities.v1.json and npm run typecheck) and the Swift conformance suites, while the Windows vitest replay and host turn-loop tests (checkpoint-contract.test.ts, checkpoint-host.test.ts) run in npm test outside the stamp.",
+   "evidence": "2026-12-20: npx vitest run tests/checkpoint-contract.test.ts tests/checkpoint-host.test.ts passes (8/8), replaying all 23 shared fixtures and checkpointing scripted Claude Code and Codex turns.",
+   "closes_when": "The gate runs the Windows vitest checkpoint suites, or a Windows-hosted long turn checkpoints live and is recorded in Windows telemetry."
+  },
+  {
+   "id": "turn-contract-non-claude-and-windows-pending-install",
+   "entry": "shared-turn-event-checkpoint-contract",
+   "kind": "external wait",
+   "summary": "Neither the macOS host nor the Windows PC has an installed build with the cross-backend checkpoint contract yet (deploy hold wait:B630FECB), and the conformance tests drive scripted CLIs rather than signed-in Codex, Copilot, Antigravity or ACP providers.",
+   "evidence": "2026-12-20: BackendCheckpointConformanceXCTests (5/5) and Windows tests/checkpoint-host.test.ts (4/4) pass against scripted CLIs and the real MCP relay / host terminal. Pending install.",
+   "closes_when": "After install, at least one long non-Claude turn on macOS shows 2 or more checkpoint segments in cantrip telemetry turns --json and finishes, and a Windows-hosted long turn on winpc checkpoints and continues."
   } ],
  "referenced_suites": ["ios-fuzz-and-transcript", "watch-fuzz", "make-test", "feature-map"],
  "assumptions": [

@@ -17,7 +17,7 @@ if str(VERIFICATION) not in sys.path:
     sys.path.insert(0, str(VERIFICATION))
 
 from reference import (context_checkpoints, duo_sdk_settings, engine_recovery, familiar_approvals,  # noqa: E402
-                       familiar_roundups, handoff_proved_later, limit_phrases, replay_window)
+                       familiar_roundups, handoff_proved_later, limit_phrases, replay_window, turn_contract)
 from specs import engine  # noqa: E402
 from specs.backend_failover import BackendFailoverLifecycle  # noqa: E402
 from specs.prompt_delivery import InputPromptDelivery  # noqa: E402
@@ -400,6 +400,41 @@ def differential(swift: Optional[dict]) -> List[Result]:
                 f"{len(caught_turn)} violations, first: {caught_turn[0]}" if caught_turn else "accepted"),
         "; ".join(bad_turn + guards), "swift-host"))
 
+    contract_doc = turn_contract.load_contract()
+    fixtures_by_name = {f["name"]: f for f in turn_contract.load_fixtures()}
+    recorded_turns = (artifacts.get("turn_contract.json") or {}).get("turns") or []
+
+    def turn_contract_mismatches(recorded_list: List[dict], engine_cls=turn_contract.Engine) -> List[dict]:
+        out = []
+        if len(recorded_list) != len(fixtures_by_name):
+            out.append({"count": len(recorded_list), "expected": len(fixtures_by_name)})
+        for rec in recorded_list:
+            fx = fixtures_by_name.get(rec.get("name", ""))
+            if fx is None:
+                out.append({"unknown_turn": rec.get("name")})
+                continue
+            want = turn_contract.replay(contract_doc, fx, engine_cls)
+            if (rec.get("decisions"), rec.get("segments"), rec.get("checkpoints")) != (
+                want["decisions"], want["segments"], want["checkpoints"]
+            ):
+                out.append({"turn": rec.get("name"), "recorded": rec.get("checkpoints"),
+                            "reference": want["checkpoints"]})
+        return out
+
+    bad_contract = turn_contract_mismatches(recorded_turns)
+    caught_contract = turn_contract_mismatches(recorded_turns, turn_contract.EngineWithoutStaleGuard)
+    results.append(Result(
+        "diff-turn-contract-fixtures", "DIFFERENTIAL", bool(recorded_turns) and not bad_contract,
+        f"{len(recorded_turns)} shared turn-event fixtures: the real Swift ContextCheckpointMonitor gives the same "
+        f"decisions, segments and checkpoint counts as the contract's reference engine"
+        if recorded_turns and not bad_contract
+        else (f"{len(bad_contract)} of {len(recorded_turns)} fixtures disagree" if recorded_turns else "no recording"),
+        Control("the engine without the stale-checkpoint guard (a block the agent worked past is still read)",
+                bool(caught_contract),
+                f"{len(caught_contract)} fixture(s) disagree, first: {caught_contract[0].get('turn')}"
+                if caught_contract else "no disagreement"),
+        json.dumps(bad_contract[0], sort_keys=True) if bad_contract else "", "swift-host"))
+
     # Probes of two open questions in the ledger: each is expected to fail while its item is open.
     strict = relay_mismatches(rows, MCPRelayIdentity(strict_stamp=True))
     example = strict[0]["hello"] if strict else {}
@@ -704,6 +739,11 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
               "setting put it off; an incomplete checkpoint is asked for once more and never costs the context, and one "
               "the agent worked past is not used; Home, "
               "Familiar and agents are exempt; a resume right after a checkpoint carries it"),
+        suite("suite-turn-contract-conformance",
+              ["TurnContractConformanceXCTests", "BackendCheckpointConformanceXCTests"],
+              "the normalized turn-event contract, capability table, shared fixture replay and per-backend checkpoint "
+              "conformance across Claude Code, Codex, Copilot, Antigravity (MCP relay toolResult fallback) and ACP "
+              "(host terminal toolResult fallback + estimated context)"),
         suite("suite-handoff-proved-later", ["HandoffProvedLaterXCTests"],
               "a handoff's later proofs on the real delegations and Upcoming: done now met plus waiting (not notMet) "
               "with nothing sent back, one step per proof however often Home refreshes, a due step runs Cantrip's "

@@ -239,7 +239,7 @@ tab's turn that runs for hours makes hundreds of calls, each carrying everything
 the turn has read so far, and the tab's next turn inherits that context. On the
 day this was measured, five such turns used 41% of the day's input tokens.
 
-When a turn on Claude Code has run at least 40 tool calls and its context is at
+When a turn has run at least 40 tool calls and its context is at
 180,000 tokens or more, Cantrip asks the agent at its next tool step to write a
 checkpoint and end the turn:
 
@@ -293,11 +293,38 @@ size that triggers one (40,000 to 900,000 tokens). `defaults write` keys
 `contextCheckpointInputTokens`, `contextCheckpointWallMinutes` and
 `contextCheckpointFloorTokens` set the rest.
 
+### Every backend, one contract
+
+Each backend reports its turn as the same normalized events (tool started and
+ended, one model call with its context, reply text, safe point, session reset),
+defined once in `Specs/turn-events/turn-events.v1.json`. The macOS engine
+(`ContextCheckpoint.swift`) and the Windows engine (`checkpointEngine.ts`) read
+only those events and replay the same 23 recorded fixtures with the same
+decisions; `make check` fails if either host's types or defaults drift from the
+contract. Each backend declares how a request reaches its agent, where context
+sizes come from and whether its session can be replaced
+(`Specs/turn-events/capabilities.v1.json`, each supported row naming the test
+that proves it):
+
+| Backend (macOS) | Request mid-turn | Context per call | Reset |
+|---|---|---|---|
+| Claude Code | native | native | native |
+| Copilot | native (immediate message) | native (`assistant.usage`) | native |
+| Codex | native (`turn/steer`) | native (`thread/tokenUsage/updated`) | native (new thread) |
+| Antigravity | fallback: next MCP tool result through Cantrip's relay | native (planner steps) | native |
+| ACP | fallback: next terminal output Cantrip returns | fallback: estimated from the transcript, marked `estimated` | native (`session/new`) |
+
+On a fallback the request waits until the agent next calls a tool through
+Cantrip; a turn that never does keeps its context. On the Windows host, Claude
+Code and Codex checkpoint natively; Copilot and Antigravity keep one context
+(see BACKEND-ONBOARDING.md's known gaps).
+
 `cantrip telemetry turns --json` keeps one row per turn. `profile.checkpoints`
 is the number taken (absent for exempt turns) and `profile.segments` lists each
 segment's `index`, `toolCalls`, `modelCalls`, `inputTokens`,
 `firstContextTokens`, `peakContextTokens`, `wallMS` and, when a checkpoint ended
-it, `endedBy` (`context`, `toolCalls`, `inputTokens` or `wallTime`).
+it, `endedBy` (`context`, `toolCalls`, `inputTokens` or `wallTime`), and
+`estimated: true` when a context size in it was estimated rather than reported.
 
 Only Claude Code tabs are checkpointed; see the known gaps in
 [BACKEND-ONBOARDING.md](../BACKEND-ONBOARDING.md). One real Claude Code turn has
