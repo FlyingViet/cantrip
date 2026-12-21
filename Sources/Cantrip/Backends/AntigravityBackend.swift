@@ -160,6 +160,16 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
     var supportsMidTurnInjection: Bool { false }
     var canSteerTurns: Bool { false }
 
+    /// `agy -p` takes no input once a turn runs, so the checkpoint request uses the contract's
+    /// fallback: it goes out in the next tool result that Cantrip's MCP relay returns to the
+    /// tab (agy reads Cantrip's servers from its MCP config). Each planner step in the
+    /// transcript reports its own input, and a reset starts a new conversation. Read-only
+    /// seats are left out.
+    var turnCapabilities: BackendTurnCapabilities {
+        readOnly ? .unsupported
+                 : BackendTurnCapabilities(noteDelivery: .toolResult, contextUsage: .reported, sessionReset: .native, backgroundWork: .none)
+    }
+
     // MARK: - Executable Resolution
 
     func isAvailable() -> Bool {
@@ -1301,7 +1311,11 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
                     let inputTokens = (obj["input_tokens"] as? Int) ?? 0
                     let cachedTokens = (obj["cache_read_tokens"] as? Int) ?? 0
                     if inputTokens + cachedTokens > 0 {
-                        callback(.context(BackendContextUsage(tokens: inputTokens + cachedTokens)))
+                        // One planner step is one model call: its input, cached part included.
+                        callback(.context(BackendContextUsage(
+                            tokens: inputTokens + cachedTokens,
+                            invocation: BackendCallUsage(input: inputTokens + cachedTokens, cached: cachedTokens,
+                                                         output: obj["output_tokens"] as? Int))))
                     }
                 }
             }

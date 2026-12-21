@@ -716,10 +716,16 @@ protocol Backend {
     var canSteerTurns: Bool { get }
     /// The live turn can hand a request to a background agent and report its result later.
     var supportsParallelSubagents: Bool { get }
-    /// A long turn on this backend can continue in a new session from a checkpoint the agent
-    /// wrote (`ContextCheckpoint`): `reset()` right after a finished turn leaves nothing behind,
-    /// and each model call's context reaches Cantrip as a `.context` event.
+    /// The first, single flag for context checkpoints (`ContextCheckpoint`), kept for adapters
+    /// that are native on every count: true gives the default `turnCapabilities` below. An
+    /// adapter with a fallback, or without background tracking, declares `turnCapabilities`
+    /// itself and leaves this false, so it does not say whether a backend's long turns are
+    /// checkpointed: `turnCapabilities.supportsCheckpoints` does.
     var supportsContextCheckpoints: Bool { get }
+    /// What this adapter declares under the normalized turn-event contract (`TurnEvents.swift`):
+    /// how a note reaches the agent, where context sizes come from, and whether its session can
+    /// be replaced. The checkpoint engine reads only this.
+    var turnCapabilities: BackendTurnCapabilities { get }
     /// Background agents or commands of the running turn are still alive, so its session can't be
     /// replaced without losing them.
     var hasLiveBackgroundWork: Bool { get }
@@ -744,6 +750,11 @@ extension Backend {
     var canSteerTurns: Bool { false }
     var supportsParallelSubagents: Bool { false }
     var supportsContextCheckpoints: Bool { false }
+    var turnCapabilities: BackendTurnCapabilities {
+        supportsContextCheckpoints
+            ? BackendTurnCapabilities(noteDelivery: .midTurn, contextUsage: .reported, sessionReset: .native, backgroundWork: .tracked)
+            : .unsupported
+    }
     var hasLiveBackgroundWork: Bool { false }
     func injectMidTurn(_ text: String, completion: @escaping (MidTurnDelivery) -> Void) {
         completion(injectMidTurn(text) ? .accepted(messageID: nil) : .notSent)

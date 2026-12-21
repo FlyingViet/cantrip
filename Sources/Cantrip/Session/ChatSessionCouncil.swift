@@ -811,6 +811,7 @@ extension ChatSession {
             receiveInput(request)
         case .textDelta(var delta):
             if !delta.isEmpty { turnProfiler?.token() }
+            if contextCheckpoint != nil { noteContextCheckpoint(text: delta) }
             if let line = deltaStream.log.line(for: delta, now: ProcessInfo.processInfo.systemUptime) { Log.write(line) }
             deltaStream.coalescing = true
             defer { deltaStream.coalescing = false }
@@ -939,6 +940,7 @@ extension ChatSession {
             statusText = currentActivity?.title ?? "Thinking…"
         case .usage(let usage):
             recordUsage(usage)
+            noteContextCheckpoint(usage)
             updatePromptUsage { promptUsage, _ in promptUsage.apply(usage) }
         case .context(let context):
             turnProfiler?.context(context)

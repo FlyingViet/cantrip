@@ -38,6 +38,9 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
     private var injectionAvailable = false
     /// Whether the running session was opened with the `task` tool (fixed until the runtime restarts).
     private var sessionHasSubagents = false
+    /// Background agents or commands of the session are still going (kept under `availabilityLock`,
+    /// refreshed whenever the stream reports a step or a finished command).
+    private var liveBackgroundWork = false
     private var ready = false {
         didSet { availabilityLock.withLock { injectionAvailable = ready } }
     }
@@ -256,6 +259,15 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
     }
 
     var canSteerTurns: Bool { true }
+
+    /// Native on every count: the session bridge takes a message into a running turn, each
+    /// `assistant.usage` is one call's input, and a reset drops the saved session. Read-only
+    /// seats are left out, as on Claude Code.
+    var turnCapabilities: BackendTurnCapabilities {
+        readOnly ? .unsupported
+                 : BackendTurnCapabilities(noteDelivery: .midTurn, contextUsage: .reported, sessionReset: .native, backgroundWork: .tracked)
+    }
+    var hasLiveBackgroundWork: Bool { availabilityLock.withLock { liveBackgroundWork } }
 
     var supportsParallelSubagents: Bool {
         availabilityLock.withLock { injectionAvailable && sessionHasSubagents }
@@ -1102,6 +1114,10 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
                         Log.write("copilot: \(error.localizedDescription)")
                     }
                     if events.contains(where: \.isVisibleOutput) { attempt?.visibleOutput = true }
+                    if events.contains(where: { if case .activity = $0 { true } else if case .commandFinished = $0 { true } else { false } }) {
+                        let live = parser.hasLiveBackgroundWork
+                        availabilityLock.withLock { liveBackgroundWork = live }
+                    }
                     for event in events { onEvent?(event) }
                 case "approval":
                     attempt?.visibleOutput = true
@@ -1302,6 +1318,7 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
         buffer.removeAll()
         ready = false
         idle = false
+        availabilityLock.withLock { liveBackgroundWork = false }
         configuration = nil
         runtimePID = nil
         runtimeBaseline = []

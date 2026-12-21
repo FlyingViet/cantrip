@@ -22,6 +22,9 @@ struct ContextCheckpointPolicy: Equatable, Sendable {
     var inputTokens = 40_000_000
     var wallSeconds: TimeInterval = 60 * 60
     var floorTokens = 100_000
+    /// Tool calls between two requests in one segment (a held lease, an ignored request).
+    var retrySpacing = 20
+    var maxRequestsPerSegment = 3
 
     enum Key {
         static let enabled = "contextCheckpointsEnabled"
@@ -102,28 +105,33 @@ struct ContextCheckpointSegmentRecord: Codable, Equatable, Sendable {
     var wallMS: Int
     /// Why the segment ended in a checkpoint; nil for the segment the turn finished in.
     var endedBy: ContextCheckpointPolicy.Reason?
+    /// True when a context size in this segment was estimated by Cantrip, not reported by the
+    /// backend (`BackendTurnCapabilities.ContextUsage.estimated`); absent otherwise.
+    var estimated: Bool?
 }
 
-/// A running turn's segment counters and where its checkpoint request stands.
+/// The checkpoint engine: one running turn's segment counters and where its checkpoint stands.
+/// It reads normalized turn events (`TurnEvent`) and answers each with the decisions the host
+/// must carry out (`CheckpointDecision`). Nothing in it knows a backend or a host: the Windows
+/// host runs the same engine (`checkpointEngine.ts`) and both replay the fixtures in
+/// `Specs/turn-events/fixtures/`.
 struct ContextCheckpointMonitor {
     enum Phase: Equatable {
         case watching
-        /// The request is in the turn. `replyOffset` is where the reply `messageID` stood when it
-        /// went in: the checkpoint is read from what the agent wrote after that.
-        case requested(ContextCheckpointPolicy.Reason, messageID: UUID?, replyOffset: Int)
+        /// The request is in the turn. The checkpoint is read from what the agent writes after
+        /// it and after the last tool call it starts.
+        case requested(ContextCheckpointPolicy.Reason)
         /// The checkpoint came back incomplete and the agent was asked once to write it again.
-        case repairing(ContextCheckpointPolicy.Reason, messageID: UUID?, replyOffset: Int)
+        case repairing(ContextCheckpointPolicy.Reason)
+        /// A complete checkpoint is waiting for the host to replace the session.
+        case switching(ContextCheckpointPolicy.Reason)
         /// A checkpoint failed in this run: the rest of it keeps its context.
         case off
     }
 
-    /// Tool calls between two requests in one segment (a held lease, an ignored request).
-    static let retrySpacing = 20
-    static let maxRequestsPerSegment = 3
-
     private(set) var index = 0
     private(set) var finished: [ContextCheckpointSegmentRecord] = []
-    var phase = Phase.watching
+    private(set) var phase = Phase.watching
     private var started: Date
     private var tools = Set<String>()
     private var modelCalls = 0
@@ -131,24 +139,24 @@ struct ContextCheckpointMonitor {
     private var contextTokens: Int?
     private var firstContextTokens: Int?
     private var peakContextTokens: Int?
+    private var estimated = false
     private var requests = 0
     private var nextRequestAtTools = 0
+    /// A `request` decision the host has not answered yet.
+    private var pending: ContextCheckpointPolicy.Reason?
+    /// What the agent wrote since the request and its last tool call.
+    private var tail = ""
 
     init(started: Date = Date()) { self.started = started }
 
     var checkpoints: Int { finished.count }
 
-    /// A tool call the root agent or one of its agents started. True when it is new.
-    @discardableResult
-    mutating func tool(_ id: String) -> Bool { tools.insert(id).inserted }
-
-    mutating func call(input: Int?, subagent: Bool) {
-        modelCalls += 1
-        inputTokens += input ?? 0
-        guard !subagent, let input else { return }
-        contextTokens = input
-        firstContextTokens = firstContextTokens ?? input
-        peakContextTokens = max(peakContextTokens ?? 0, input)
+    /// Reply text matters only while a checkpoint is expected: the host skips `.text` otherwise.
+    var wantsText: Bool {
+        switch phase {
+        case .requested, .repairing: true
+        case .watching, .switching, .off: false
+        }
     }
 
     func segment(now: Date = Date()) -> ContextCheckpointPolicy.Segment {
@@ -156,50 +164,126 @@ struct ContextCheckpointMonitor {
               wallSeconds: max(0, now.timeIntervalSince(started)))
     }
 
-    /// The reason to ask now, or nil: not due, already asked, or asked too recently.
-    func reasonToRequest(_ policy: ContextCheckpointPolicy, now: Date = Date()) -> ContextCheckpointPolicy.Reason? {
-        guard phase == .watching, requests < Self.maxRequestsPerSegment, tools.count >= nextRequestAtTools else { return nil }
-        return policy.due(segment(now: now))
-    }
-
-    /// A request went out, or was put off (a lease is held, background work is running).
-    mutating func asked(sent: Bool) {
-        if sent { requests += 1 }
-        nextRequestAtTools = tools.count + Self.retrySpacing
-    }
-
-    /// The agent has run `retrySpacing` more tool calls since the request without stopping.
-    var requestOverdue: Bool {
-        if case .requested = phase { return tools.count >= nextRequestAtTools }
-        return false
-    }
-
-    /// The agent kept working past the request: ask again later in the segment.
-    mutating func requestLapsed() {
+    private mutating func lapse(_ policy: ContextCheckpointPolicy) {
         phase = .watching
-        nextRequestAtTools = tools.count + Self.retrySpacing
+        nextRequestAtTools = tools.count + policy.retrySpacing
+    }
+
+    /// One normalized event of the turn; the decisions are the host's to carry out, in order.
+    mutating func handle(_ event: TurnEvent, policy: @autoclosure () -> ContextCheckpointPolicy,
+                         capabilities: BackendTurnCapabilities, now: Date = Date()) -> [CheckpointDecision] {
+        switch event {
+        case .toolStarted(let id, _):
+            guard tools.insert(id).inserted, case .requested = phase else { return [] }
+            // A step started after the request: a checkpoint written before it is stale.
+            tail = ""
+            guard tools.count >= nextRequestAtTools else { return [] }
+            lapse(policy())
+            return [.lapse]
+        case .toolEnded:
+            return []
+        case .modelCall(let input, _, _, let subagent, let wasEstimated):
+            modelCalls += 1
+            inputTokens += input ?? 0
+            if wasEstimated { estimated = true }
+            guard !subagent, let input else { return [] }
+            contextTokens = input
+            firstContextTokens = firstContextTokens ?? input
+            peakContextTokens = max(peakContextTokens ?? 0, input)
+            return []
+        case .text(let text):
+            if wantsText { tail += text }
+            return []
+        case .safePoint(let backgroundWork, let pendingInput, let deliverable):
+            guard phase == .watching, pending == nil else { return [] }
+            let policy = policy()
+            guard requests < policy.maxRequestsPerSegment, tools.count >= nextRequestAtTools,
+                  let reason = policy.due(segment(now: now)), capabilities.supportsCheckpoints, deliverable else { return [] }
+            // Put off, not dropped: asked again some tool calls later.
+            nextRequestAtTools = tools.count + policy.retrySpacing
+            if backgroundWork { return [.defer(reason, why: .backgroundWork)] }
+            if pendingInput { return [.defer(reason, why: .pendingInput)] }
+            pending = reason
+            return [.request(reason, channel: capabilities.noteDelivery)]
+        case .hold(let why):
+            if let reason = pending {
+                pending = nil
+                return [.defer(reason, why: why)]
+            }
+            guard case .switching = phase else { return [] }
+            lapse(policy())
+            return [.carryOn(why == .backgroundWork ? .backgroundWork : .lease)]
+        case .noteDelivery(.sent):
+            guard let reason = pending else { return [] }
+            pending = nil
+            phase = .requested(reason)
+            requests += 1
+            nextRequestAtTools = tools.count + policy().retrySpacing
+            tail = ""
+            return []
+        case .noteDelivery(.failed):
+            if pending != nil {
+                pending = nil
+                nextRequestAtTools = tools.count + policy().retrySpacing
+                return [.lapse]
+            }
+            guard case .requested = phase else { return [] }
+            lapse(policy())
+            return [.lapse]
+        case .turnEnded(let backgroundWork):
+            pending = nil
+            let reason: ContextCheckpointPolicy.Reason
+            let repaired: Bool
+            switch phase {
+            case .requested(let why): (reason, repaired) = (why, false)
+            case .repairing(let why): (reason, repaired) = (why, true)
+            case .watching, .switching, .off: return [.finish]
+            }
+            switch ContextCheckpoint.parse(tail) {
+            case .valid(let block):
+                if backgroundWork {
+                    lapse(policy())
+                    return [.carryOn(.backgroundWork)]
+                }
+                phase = .switching(reason)
+                return [.switchSession(reason, segment: index + 1, checkpoint: block)]
+            case .none where !repaired:
+                phase = .watching
+                return [.finish]
+            case .incomplete(let missing) where !repaired:
+                phase = .repairing(reason)
+                tail = ""
+                return [.repair(missing: missing)]
+            case .none, .incomplete:
+                // Never drop a context without a usable checkpoint: this run keeps its session.
+                phase = .off
+                return [.carryOn(.incomplete)]
+            }
+        case .sessionReset:
+            guard case .switching(let reason) = phase else { return [] }
+            finished.append(record(endedBy: reason, now: now))
+            index += 1
+            started = now
+            tools.removeAll(keepingCapacity: true)
+            modelCalls = 0
+            inputTokens = 0
+            contextTokens = nil
+            firstContextTokens = nil
+            peakContextTokens = nil
+            estimated = false
+            requests = 0
+            nextRequestAtTools = 0
+            tail = ""
+            phase = .watching
+            return [.checkpointWritten(reason, segment: index)]
+        }
     }
 
     private func record(endedBy reason: ContextCheckpointPolicy.Reason?, now: Date) -> ContextCheckpointSegmentRecord {
         .init(index: index, toolCalls: tools.count, modelCalls: modelCalls, inputTokens: inputTokens,
               firstContextTokens: firstContextTokens, peakContextTokens: peakContextTokens,
-              wallMS: max(0, Int((now.timeIntervalSince(started) * 1000).rounded())), endedBy: reason)
-    }
-
-    /// Closes the running segment at a checkpoint and starts the next one.
-    mutating func checkpointed(_ reason: ContextCheckpointPolicy.Reason, now: Date = Date()) {
-        finished.append(record(endedBy: reason, now: now))
-        index += 1
-        started = now
-        tools.removeAll(keepingCapacity: true)
-        modelCalls = 0
-        inputTokens = 0
-        contextTokens = nil
-        firstContextTokens = nil
-        peakContextTokens = nil
-        requests = 0
-        nextRequestAtTools = 0
-        phase = .watching
+              wallMS: max(0, Int((now.timeIntervalSince(started) * 1000).rounded())), endedBy: reason,
+              estimated: estimated ? true : nil)
     }
 
     /// Every segment, the running one last. Nil for a turn that was never checkpointed.
@@ -313,8 +397,8 @@ enum ContextCheckpoint {
     }
 
     /// The agent ended its turn for a checkpoint Cantrip then didn't use: the context stays.
-    static func carryOnPrompt(_ why: String) -> String {
-        "(Cantrip checkpoint: \(why), so the context was not replaced and everything you know is still "
+    static func carryOnPrompt(_ why: CheckpointDecision.CarryOnReason) -> String {
+        "(Cantrip checkpoint: \(why.phrase), so the context was not replaced and everything you know is still "
             + "here. Carry on with the task from your next step. Don't write another checkpoint unless Cantrip asks.)"
     }
 

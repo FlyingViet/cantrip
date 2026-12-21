@@ -703,6 +703,8 @@ extension ChatSession {
         currentRunStartedAt = started
         contextCheckpoint = nil
         contextCheckpointOriginal = nil
+        contextCheckpointCharacters = nil
+        ToolResultNotes.shared.withdraw(tab: id)
         let repairing = MainTabGateEngine.isAutoFixPrompt(prompt)
         if !isPrivate && !isLocalPrivate {
             turnProfiler = HarnessTurnProfiler(
@@ -1141,6 +1143,8 @@ extension ChatSession {
         turnProfiler = nil
         contextCheckpoint = nil
         contextCheckpointOriginal = nil
+        contextCheckpointCharacters = nil
+        ToolResultNotes.shared.withdraw(tab: id)
         promptMaterials = .init()
         promptRoute = nil
         currentRunMode = nil

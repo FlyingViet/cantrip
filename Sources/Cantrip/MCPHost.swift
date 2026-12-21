@@ -53,6 +53,7 @@ final class MCPHost {
                 )
             },
             verifyPeerIdentity: true,
+            toolResultNotes: .shared,
             statusPreviewRun: { hello in
                 guard CantripPaths.defaults.bool(forKey: ModelToolResult.preference),
                       let id = hello.tab.flatMap(UUID.init(uuidString:)), id == ChatSession.cantripHomeID else { return nil }

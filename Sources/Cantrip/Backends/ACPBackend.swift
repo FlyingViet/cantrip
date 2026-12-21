@@ -328,6 +328,16 @@ final class ACPBackend: Backend, CantripHomeGuardedBackend, CantripHomeProtocolC
         return interrupted
     }
 
+    /// ACP v1 has no message into a running prompt and no per-call usage, so both use the
+    /// contract's fallbacks: the checkpoint request goes out in the next tool result Cantrip
+    /// returns to the agent (the output of a terminal the host runs for it, or a tool of
+    /// Cantrip's MCP relay), and the context size is estimated. A reset drops the session; the
+    /// next prompt opens a new one. Read-only seats are left out.
+    var turnCapabilities: BackendTurnCapabilities {
+        readOnly ? .unsupported
+                 : BackendTurnCapabilities(noteDelivery: .toolResult, contextUsage: .estimated, sessionReset: .native, backgroundWork: .none)
+    }
+
     func reset() {
         queue.sync {
             cancelPendingInputs()
@@ -1641,6 +1651,11 @@ final class ACPBackend: Backend, CantripHomeGuardedBackend, CantripHomeProtocolC
         }
         let snap = managed.snapshot()
         var res: [String: Any] = ["output": snap.output, "truncated": snap.truncated]
+        // A finished command's output is a tool result Cantrip returns itself: a waiting
+        // checkpoint request goes out with it (`BackendTurnCapabilities.NoteDelivery.toolResult`).
+        if snap.exited, let note = ToolResultNotes.shared.take(tab: tabID) {
+            res["output"] = snap.output + (snap.output.hasSuffix("\n") || snap.output.isEmpty ? "\n" : "\n\n") + note
+        }
         if snap.exited {
             var exitObj: [String: Any] = [:]
             if let code = snap.code { exitObj["exitCode"] = Int(code) }

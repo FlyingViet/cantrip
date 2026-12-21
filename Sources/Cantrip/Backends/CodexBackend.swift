@@ -85,6 +85,15 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
     var supportsMidTurnInjection: Bool { true }
     var canSteerTurns: Bool { true }
 
+    /// Native on every count: `turn/steer` takes a message into the running turn,
+    /// `thread/tokenUsage/updated` reports each call, and a reset stops the app server and
+    /// drops the thread. Codex runs nothing that outlives a turn's steps. Read-only seats are
+    /// left out, as on Claude Code.
+    var turnCapabilities: BackendTurnCapabilities {
+        readOnly ? .unsupported
+                 : BackendTurnCapabilities(noteDelivery: .midTurn, contextUsage: .reported, sessionReset: .native, backgroundWork: .none)
+    }
+
     // MARK: - Permissions
 
     enum Access: Equatable {

@@ -37,6 +37,14 @@ struct CopilotJSONStreamParser {
     /// Root commands whose call returned while they kept running in a background shell; their
     /// output still streams, so their step counters keep updating.
     private var backgroundCommands: [String: ToolActivity] = [:]
+    /// Shells of commands that moved to the background and have not reported an end yet.
+    private var liveBackgroundShells = Set<String>()
+
+    /// A background agent or command of this session is still going: replacing the session now
+    /// would lose it (`Backend.hasLiveBackgroundWork`).
+    var hasLiveBackgroundWork: Bool {
+        !liveBackgroundShells.isEmpty || activities.values.contains { $0.subagent.map { $0.background && $0.isActive } ?? false }
+    }
 
     init(canCancelSubagents: Bool = false) {
         self.canCancelSubagents = canCancelSubagents
@@ -48,11 +56,13 @@ struct CopilotJSONStreamParser {
         fileprivate var activities: [String: ToolActivity] = [:]
         fileprivate var agentParents: [String: String] = [:]
         fileprivate var childParents: [String: String] = [:]
+        fileprivate var shells = Set<String>()
         var isEmpty: Bool { activities.isEmpty }
     }
 
     func liveBackgroundAgents() -> BackgroundAgents {
         var carried = BackgroundAgents()
+        carried.shells = liveBackgroundShells
         carried.activities = activities.filter { _, activity in
             activity.subagent.map { $0.background && $0.isActive } ?? false
         }
@@ -69,6 +79,7 @@ struct CopilotJSONStreamParser {
         activities.merge(carried.activities) { current, _ in current }
         agentParents.merge(carried.agentParents) { current, _ in current }
         childParents.merge(carried.childParents) { current, _ in current }
+        liveBackgroundShells.formUnion(carried.shells)
     }
 
     mutating func consume(
@@ -395,6 +406,7 @@ struct CopilotJSONStreamParser {
                   ["shell_completed", "shell_detached_completed"].contains(kind["type"] as? String ?? ""),
                   let shell = (kind["shellId"] as? String) ?? (kind["shellId"] as? NSNumber)?.stringValue else { return [] }
             let exitCode = (kind["exitCode"] as? NSNumber)?.intValue
+            liveBackgroundShells.remove(shell)
             return [.commandFinished(FinishedCommand(
                 ids: [shell], exitCode: exitCode, state: exitCode.map { $0 == 0 ? .succeeded : .failed }))]
 
@@ -431,7 +443,8 @@ struct CopilotJSONStreamParser {
                 completed = noteLaunch(of: completed, success: success, result: result, eventData: eventData)
             }
             if completed.terminalCommand != nil, let output = completed.output,
-               BackgroundCommand.shellID(in: output) != nil {
+               let shell = BackgroundCommand.shellID(in: output) {
+                if liveBackgroundShells.count < 64 { liveBackgroundShells.insert(shell) }
                 if backgroundCommands.count >= 16, let oldest = backgroundCommands.keys.first {
                     backgroundCommands.removeValue(forKey: oldest)
                 }

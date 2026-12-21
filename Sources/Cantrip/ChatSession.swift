@@ -222,6 +222,9 @@ final class ChatSession: ObservableObject {
     var contextCheckpoint: ContextCheckpointMonitor?
     /// The prompt the running turn was sent, for the segments that follow a checkpoint.
     var contextCheckpointOriginal: String?
+    /// Characters the backend session holds, counted only for a backend whose context size
+    /// Cantrip estimates (`BackendTurnCapabilities.ContextUsage.estimated`).
+    var contextCheckpointCharacters: Int?
     var currentRunStart: Date? { currentRunStartedAt }
     var lastRunOutcome: LiveStatusRunOutcome?
     var currentRunMode: RunJournal.Mode?

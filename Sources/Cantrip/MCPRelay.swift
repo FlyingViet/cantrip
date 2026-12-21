@@ -44,6 +44,9 @@ final class MCPRelay: @unchecked Sendable {
         var sandboxToolPolicyRefusal: (Hello, MCPServer, String, [String: Any], String) -> String? = { _, _, _, _, _ in nil }
         /// When true (production `MCPHost`), peer UID + kernel `LOCAL_PEERPID` identity is enforced.
         var verifyPeerIdentity: Bool = false
+        /// Checkpoint requests waiting to go out in a tool result (`ToolResultNotes`); nil in
+        /// tests that don't use them.
+        var toolResultNotes: ToolResultNotes? = nil
         var statusPreviewRun: (Hello) -> UUID? = { _ in nil }
         var didReduceStatus: (UUID, Int) -> Void = { _, _ in }
         var secrets: MCPSecrets.Store = .keychain
@@ -311,6 +314,8 @@ final class MCPRelay: @unchecked Sendable {
         /// IDs of the client's `tools/list` requests, whose replies get filtered.
         private var toolListIDs = Set<String>()
         private var statusRequests: [String: (tool: String, run: UUID)] = [:]
+        /// `tools/call` requests whose result may carry a waiting checkpoint request.
+        private var noteCalls = Set<String>()
         private let lock = NSLock()
         private let writeQueue = DispatchQueue(label: "cantrip.mcp-relay.write", qos: .userInitiated)
         private var readSource: DispatchSourceRead?
@@ -456,6 +461,14 @@ final class MCPRelay: @unchecked Sendable {
                         return
                     }
                 }
+                // A tool result is where a waiting checkpoint request goes out to a backend that
+                // takes no message mid-turn. A Code Mode program (and any in-process caller)
+                // reads results itself, so it never carries one.
+                if let id, peerPID > 0, peerPID != getpid(), relay?.environment.toolResultNotes != nil {
+                    lock.withLock {
+                        if noteCalls.count < 256 { noteCalls.insert(String(reflecting: id)) }
+                    }
+                }
                 // A Code Mode program (and any in-process caller) needs the full object.
                 if let id, peerPID > 0, peerPID != getpid(), !sandboxedPeer, hello.server == "homelab",
                    ModelToolResult.statusTools.contains(name), let run = relay?.environment.statusPreviewRun(hello) {
@@ -536,7 +549,7 @@ final class MCPRelay: @unchecked Sendable {
         }
 
         private func fromUpstream(_ message: Data) {
-            guard allowedTools != nil || lock.withLock({ !statusRequests.isEmpty }),
+            guard allowedTools != nil || lock.withLock({ !statusRequests.isEmpty || !noteCalls.isEmpty }),
                   let object = (try? JSONSerialization.jsonObject(with: message)) as? [String: Any],
                   let id = object["id"], object["method"] == nil else {
                 return send(message)
@@ -548,6 +561,10 @@ final class MCPRelay: @unchecked Sendable {
                 let result = ModelToolResult.statusReply(message, tool: request.tool)
                 if result.count < message.count { relay.environment.didReduceStatus(request.run, message.count - result.count) }
                 send(result)
+            } else if lock.withLock({ noteCalls.remove(String(reflecting: id)) }) != nil,
+                      let amended = relay?.environment.toolResultNotes?.deliver(tab: hello?.tab, into: message) {
+                Log.write("mcp-relay: \(hello?.server ?? "?") carried a checkpoint request in a tool result")
+                send(amended)
             } else {
                 send(message)
             }

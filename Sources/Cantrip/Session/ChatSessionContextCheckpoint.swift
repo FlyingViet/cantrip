@@ -15,63 +15,123 @@ extension ChatSession {
         currentRunID != nil && currentRunMode == .single && !contextCheckpointExempt
     }
 
+    /// Feeds one normalized event of the running turn to the checkpoint engine.
+    @discardableResult
+    private func feedContextCheckpoint(_ event: TurnEvent, capabilities: BackendTurnCapabilities) -> [CheckpointDecision] {
+        if contextCheckpoint == nil { contextCheckpoint = ContextCheckpointMonitor() }
+        return contextCheckpoint?.handle(event, policy: .standard(), capabilities: capabilities) ?? []
+    }
+
     /// One model call of the running turn, with the context it carried.
     func noteContextCheckpoint(_ context: BackendContextUsage) {
-        guard let call = context.invocation, watchesContextCheckpoint else { return }
-        if contextCheckpoint == nil { contextCheckpoint = ContextCheckpointMonitor() }
-        contextCheckpoint?.call(input: call.input, subagent: call.subagent == true)
+        guard context.invocation != nil, watchesContextCheckpoint, let call = TurnEvent.modelCall(from: .context(context)) else { return }
+        feedContextCheckpoint(call, capabilities: activeBackend.turnCapabilities)
+    }
+
+    /// A backend that reports each call as a usage event of its own (Copilot's `assistant.usage`)
+    /// instead of a `.context` with an invocation.
+    func noteContextCheckpoint(_ usage: BackendUsage) {
+        guard usage.modelCalls == 1, watchesContextCheckpoint, let call = TurnEvent.modelCall(from: .usage(usage)) else { return }
+        feedContextCheckpoint(call, capabilities: activeBackend.turnCapabilities)
+    }
+
+    /// Reply text of the running turn. Read only while a checkpoint is expected, and counted
+    /// for a backend whose context size Cantrip estimates.
+    func noteContextCheckpoint(text: String) {
+        if contextCheckpointCharacters != nil { contextCheckpointCharacters? += text.count }
+        guard contextCheckpoint?.wantsText == true else { return }
+        feedContextCheckpoint(.text(text), capabilities: activeBackend.turnCapabilities)
+    }
+
+    /// The characters this tab's backend session holds, as far as Cantrip can tell: what earlier
+    /// turns and this one sent it, and what it wrote and read since.
+    private func estimatedContextCharacters(adding more: Int) -> Int {
+        if contextCheckpointCharacters == nil {
+            contextCheckpointCharacters = messages.reduce(0) { total, message in
+                total + message.text.count + message.activities.reduce(0) { $0 + ($1.input?.count ?? 0) + ($1.output?.count ?? 0) }
+            }
+        }
+        contextCheckpointCharacters? += more
+        return contextCheckpointCharacters ?? 0
     }
 
     /// A tool step of the running turn. A new one that just started is the safe point to ask at:
     /// the agent reads the note after that step's result, never in the middle of it.
     func noteContextCheckpoint(_ activity: ToolActivity) {
         guard activity.toolName != ContextCheckpoint.toolName, watchesContextCheckpoint else { return }
-        if contextCheckpoint == nil { contextCheckpoint = ContextCheckpointMonitor() }
-        guard contextCheckpoint?.tool(activity.id) == true else { return }
-        // A step started after the request: a checkpoint written before it is stale. Only what
-        // the agent writes after its last step is read as the checkpoint.
-        if case .requested(let reason, _, _) = contextCheckpoint?.phase {
-            let reply = messages.last { $0.role == .assistant }
-            contextCheckpoint?.phase = .requested(reason, messageID: reply?.id, replyOffset: reply?.text.count ?? 0)
-        }
-        if contextCheckpoint?.requestOverdue == true {
-            Log.write("checkpoint: the turn kept working past the request; asking again later")
-            contextCheckpoint?.requestLapsed()
-        }
-        if activity.state == .running { requestContextCheckpointIfDue() }
-    }
-
-    private func requestContextCheckpointIfDue() {
-        guard let reason = contextCheckpoint?.reasonToRequest(.standard()) else { return }
         let backend = activeBackend
-        guard backend.supportsContextCheckpoints, backend.supportsMidTurnInjection else { return }
-        // Put off, not dropped: the monitor asks again some tool calls later.
-        contextCheckpoint?.asked(sent: false)
-        guard !isWaitingOnBackgroundWatchers, !backend.hasLiveBackgroundWork, pendingInjections.isEmpty,
-              pendingInputs.isEmpty, !deferredInjectionDone else {
-            Log.write("checkpoint: due (\(reason.rawValue)) but background work or a pending message is open; asking later")
+        let capabilities = backend.turnCapabilities
+        let seen = contextCheckpoint?.segment().toolCalls ?? 0
+        if feedContextCheckpoint(.toolStarted(id: activity.id), capabilities: capabilities) == [.lapse] {
+            Log.write("checkpoint: the turn kept working past the request; asking again later")
+        }
+        let isNew = (contextCheckpoint?.segment().toolCalls ?? 0) > seen
+        if isNew, capabilities.contextUsage == .estimated {
+            // The backend reports no size per call: each step is one model call on what the
+            // session holds so far.
+            let characters = estimatedContextCharacters(adding: activity.input?.count ?? 0)
+            feedContextCheckpoint(.modelCall(inputTokens: ContextEstimate.tokens(characters: characters), estimated: true),
+                                  capabilities: capabilities)
+        }
+        guard activity.state == .running else {
+            if capabilities.contextUsage == .estimated { _ = estimatedContextCharacters(adding: activity.output?.count ?? 0) }
+            let state: TurnEvent.ToolEndState = activity.state == .failed ? .failed : activity.state == .cancelled ? .cancelled : .succeeded
+            feedContextCheckpoint(.toolEnded(id: activity.id, state: state), capabilities: capabilities)
             return
         }
+        guard isNew else { return }
+        let pendingInput = !pendingInjections.isEmpty || !pendingInputs.isEmpty || deferredInjectionDone
+        let decisions = feedContextCheckpoint(
+            .safePoint(backgroundWork: isWaitingOnBackgroundWatchers || backend.hasLiveBackgroundWork, pendingInput: pendingInput,
+                       deliverable: capabilities.noteDelivery != .midTurn || backend.supportsMidTurnInjection),
+            capabilities: capabilities)
+        for decision in decisions {
+            switch decision {
+            case .defer(let reason, _):
+                Log.write("checkpoint: due (\(reason.rawValue)) but background work or a pending message is open; asking later")
+            case .request(let reason, let channel):
+                requestContextCheckpoint(reason, over: channel, on: backend, capabilities: capabilities)
+            default:
+                break
+            }
+        }
+    }
+
+    /// The engine asked for the checkpoint request to go out: after a lease check it goes into
+    /// the turn (`midTurn`) or waits for the tab's next Cantrip tool result (`toolResult`).
+    private func requestContextCheckpoint(_ reason: ContextCheckpointPolicy.Reason, over channel: BackendTurnCapabilities.NoteDelivery,
+                                          on backend: Backend, capabilities: BackendTurnCapabilities) {
         let generation = streamGeneration
         contextCheckpointFacts { [weak self] facts in
             guard let self, self.streamGeneration == generation, self.contextCheckpoint?.phase == .watching,
                   self.isStreaming else { return }
             guard facts.leases.isEmpty else {
                 Log.write("checkpoint: due (\(reason.rawValue)) but the tab holds \(facts.leases.count) lease(s); asking later")
+                self.feedContextCheckpoint(.hold(.lease), capabilities: capabilities)
                 return
             }
-            let reply = self.messages.last { $0.role == .assistant }
-            self.contextCheckpoint?.phase = .requested(reason, messageID: reply?.id, replyOffset: reply?.text.count ?? 0)
-            self.contextCheckpoint?.asked(sent: true)
             let segment = self.contextCheckpoint?.segment()
-            Log.write("checkpoint: asking (\(reason.rawValue)) at \(segment?.toolCalls ?? 0) tool calls, "
+            Log.write("checkpoint: asking (\(reason.rawValue)) over \(channel.rawValue) at \(segment?.toolCalls ?? 0) tool calls, "
                 + "context \(segment?.contextTokens ?? 0) tokens, segment \(self.contextCheckpoint?.index ?? 0)")
+            let note = ContextCheckpoint.requestNote(reason)
+            if channel == .toolResult {
+                // The engine hears `sent` when the relay has put the note in a tool result.
+                ToolResultNotes.shared.post(tab: self.id, note: note) { [weak self] in
+                    DispatchQueue.main.async {
+                        guard let self, self.streamGeneration == generation else { return }
+                        Log.write("checkpoint: the request went out in a tool result")
+                        self.feedContextCheckpoint(.noteDelivery(.sent), capabilities: capabilities)
+                    }
+                }
+                return
+            }
+            self.feedContextCheckpoint(.noteDelivery(.sent), capabilities: capabilities)
             backend.injectMidTurn(ContextCheckpoint.requestNote(reason)) { [weak self] result in
                 DispatchQueue.main.async {
                     guard let self, self.streamGeneration == generation else { return }
                     if case .accepted = result { return }
                     Log.write("checkpoint: the request did not reach the turn; asking again later")
-                    self.contextCheckpoint?.requestLapsed()
+                    self.feedContextCheckpoint(.noteDelivery(.failed), capabilities: capabilities)
                 }
             }
         }
@@ -119,42 +179,28 @@ extension ChatSession {
     /// true when the run goes on (in a new session, or in the same one when the checkpoint can't
     /// be used), false when the agent finished the task instead.
     func continueAfterContextCheckpoint() -> Bool {
-        guard let monitor = contextCheckpoint, currentRunID != nil,
+        ToolResultNotes.shared.withdraw(tab: id)
+        guard contextCheckpoint != nil, currentRunID != nil,
               let index = messages.lastIndex(where: { $0.role == .assistant }) else { return false }
-        let reason: ContextCheckpointPolicy.Reason
-        let repaired: Bool
-        let reply: String
-        switch monitor.phase {
-        case .requested(let why, let messageID, let offset), .repairing(let why, let messageID, let offset):
-            reason = why
-            if case .repairing = monitor.phase { repaired = true } else { repaired = false }
-            let text = messages[index].text
-            reply = messages[index].id == messageID ? String(text.dropFirst(min(offset, text.count))) : text
-        case .watching, .off:
-            return false
-        }
         let backend = activeBackend
-        switch ContextCheckpoint.parse(reply) {
-        case .none where !repaired:
-            Log.write("checkpoint: asked, and the turn finished its task instead")
-            contextCheckpoint?.phase = .watching
-            return false
-        case .incomplete(let missing) where !repaired:
+        let capabilities = backend.turnCapabilities
+        let asked = contextCheckpoint?.wantsText == true
+        let decisions = feedContextCheckpoint(.turnEnded(backgroundWork: backend.hasLiveBackgroundWork), capabilities: capabilities)
+        switch decisions.first {
+        case .repair(let missing):
             Log.write("checkpoint: incomplete (missing \(missing.joined(separator: ", "))); asking once more")
             messages[index].text += "\n\n"
-            contextCheckpoint?.phase = .repairing(reason, messageID: messages[index].id, replyOffset: messages[index].text.count)
             sendInContextCheckpoint(ContextCheckpoint.repairPrompt(missing: missing), on: backend,
                                     status: "Checking the checkpoint…")
             return true
-        case .none, .incomplete:
+        case .carryOn(let why):
             // Never drop a context without a usable checkpoint: this run keeps its session.
-            Log.write("checkpoint: still unusable after one retry; this run keeps its context")
+            Log.write(why == .incomplete ? "checkpoint: still unusable after one retry; this run keeps its context"
+                                         : "checkpoint: written, but \(why.phrase); keeping the context")
             messages[index].text += "\n\n"
-            contextCheckpoint?.phase = .off
-            sendInContextCheckpoint(ContextCheckpoint.carryOnPrompt("the checkpoint was incomplete"), on: backend,
-                                    status: "Thinking…")
+            sendInContextCheckpoint(ContextCheckpoint.carryOnPrompt(why), on: backend, status: "Thinking…")
             return true
-        case .valid(let block):
+        case .switchSession(let reason, _, let block):
             let generation = streamGeneration
             statusText = "Saving a checkpoint…"
             armWatchdog()
@@ -162,18 +208,20 @@ extension ChatSession {
                 guard let self, self.streamGeneration == generation, self.currentRunID != nil,
                       let index = self.messages.lastIndex(where: { $0.role == .assistant }) else { return }
                 self.messages[index].text += "\n\n"
-                // A lease taken since the request, or background work that outlived the turn: the
-                // session stays, and the request comes again later in the segment.
-                if !facts.leases.isEmpty || backend.hasLiveBackgroundWork {
-                    let why = facts.leases.isEmpty ? "background work is still running" : "this tab holds a lease"
-                    Log.write("checkpoint: written, but \(why); keeping the context")
-                    self.contextCheckpoint?.requestLapsed()
-                    self.sendInContextCheckpoint(ContextCheckpoint.carryOnPrompt(why), on: backend, status: "Thinking…")
+                // A lease taken since the request: the session stays, and the request comes
+                // again later in the segment.
+                guard facts.leases.isEmpty else {
+                    Log.write("checkpoint: written, but this tab holds a lease; keeping the context")
+                    self.feedContextCheckpoint(.hold(.lease), capabilities: capabilities)
+                    self.sendInContextCheckpoint(ContextCheckpoint.carryOnPrompt(.lease), on: backend, status: "Thinking…")
                     return
                 }
                 self.switchContext(at: index, reason: reason, block: block, facts: facts, backend: backend)
             }
             return true
+        default:
+            if asked { Log.write("checkpoint: asked, and the turn finished its task instead") }
+            return false
         }
     }
 
@@ -181,7 +229,10 @@ extension ChatSession {
                                facts: ContextCheckpoint.Facts, backend: Backend) {
         guard let runID = currentRunID else { return }
         let ended = contextCheckpoint?.segment()
-        contextCheckpoint?.checkpointed(reason)
+        backend.reset()
+        // The new session holds only what the continuation prompt gives it.
+        contextCheckpointCharacters = backend.turnCapabilities.contextUsage == .estimated ? 0 : nil
+        feedContextCheckpoint(.sessionReset, capabilities: backend.turnCapabilities)
         let segment = contextCheckpoint?.index ?? 1
         Log.write("checkpoint: \(segment) taken (\(reason.rawValue)) after \(ended?.toolCalls ?? 0) tool calls at "
             + "\(ended?.contextTokens ?? 0) context tokens; continuing run \(runID.uuidString.prefix(8)) in a new session")
@@ -199,7 +250,7 @@ extension ChatSession {
         let original = contextCheckpointOriginal ?? currentRunPrompt ?? ""
         let prompt = ContextCheckpoint.continuationPrompt(original: original, checkpoint: block, facts: facts,
                                                           segment: segment)
-        backend.reset()
+        if contextCheckpointCharacters != nil { contextCheckpointCharacters? += prompt.count }
         let request = BackendRequest(prompt: prompt, userMessage: currentRunPrompt ?? original,
                                      previousTurns: completedConversationTurns(upTo: runStart), compactReplay: true)
         sendInContextCheckpoint(request, on: backend, status: "Continuing in a fresh context…")
