@@ -479,6 +479,19 @@ final class AppSettings: ObservableObject {
             d.set(buildQueueSlots, forKey: "buildQueueSlots")
         }
     }
+    /// Long turns in project and child tabs continue in a fresh context from a checkpoint the
+    /// agent writes (`ContextCheckpoint`), once their context passes `contextCheckpointTokens`.
+    @Published var contextCheckpointsEnabled: Bool {
+        didSet { d.set(contextCheckpointsEnabled, forKey: ContextCheckpointPolicy.Key.enabled) }
+    }
+    @Published var contextCheckpointTokens: Int {
+        didSet {
+            let range = ContextCheckpointPolicy.contextTokenRange
+            let clamped = min(max(contextCheckpointTokens, range.lowerBound), range.upperBound)
+            if clamped != contextCheckpointTokens { contextCheckpointTokens = clamped }
+            d.set(contextCheckpointTokens, forKey: ContextCheckpointPolicy.Key.contextTokens)
+        }
+    }
     @Published var copilotAllowSubagents: Bool {
         didSet { d.set(copilotAllowSubagents, forKey: "copilotAllowSubagents") }
     }
@@ -1011,6 +1024,8 @@ final class AppSettings: ObservableObject {
             "childTabsOverallLimit": childTabsOverallLimit,
             "buildQueueEnabled": buildQueueEnabled,
             "buildQueueSlots": buildQueueSlots,
+            ContextCheckpointPolicy.Key.enabled: contextCheckpointsEnabled,
+            ContextCheckpointPolicy.Key.contextTokens: contextCheckpointTokens,
             "linkPreviewsEnabled": linkPreviewsEnabled,
             "backendAutoUpdate": backendAutoUpdate,
             "watchInternetRouteEnabled": watchInternetRouteEnabled,
@@ -1170,6 +1185,8 @@ final class AppSettings: ObservableObject {
         int("childTabsOverallLimit", 1...ChildTabCapacity.maximumOverall) { self.childTabsOverallLimit = $0 }
         bool("buildQueueEnabled") { self.buildQueueEnabled = $0 }
         int("buildQueueSlots", 1...BuildQueue.maximumSlots) { self.buildQueueSlots = $0 }
+        bool(ContextCheckpointPolicy.Key.enabled) { self.contextCheckpointsEnabled = $0 }
+        int(ContextCheckpointPolicy.Key.contextTokens, ContextCheckpointPolicy.contextTokenRange) { self.contextCheckpointTokens = $0 }
         bool("linkPreviewsEnabled") { self.linkPreviewsEnabled = $0 }
         bool("backendAutoUpdate") { self.backendAutoUpdate = $0 }
         bool("watchInternetRouteEnabled") { self.watchInternetRouteEnabled = $0 }
@@ -1448,6 +1465,9 @@ final class AppSettings: ObservableObject {
         buildQueueEnabled = d.bool(forKey: "buildQueueEnabled")
         let storedSlots = d.integer(forKey: "buildQueueSlots")
         buildQueueSlots = storedSlots == 0 ? BuildQueue.defaultSlots : min(max(storedSlots, 1), BuildQueue.maximumSlots)
+        let checkpoints = ContextCheckpointPolicy.standard(d)
+        contextCheckpointsEnabled = checkpoints.enabled
+        contextCheckpointTokens = checkpoints.contextTokens
         copilotMCPApps = d.object(forKey: "copilotMCPApps") == nil
             ? true : d.bool(forKey: "copilotMCPApps")
         linkPreviewsEnabled = d.object(forKey: "linkPreviewsEnabled") == nil

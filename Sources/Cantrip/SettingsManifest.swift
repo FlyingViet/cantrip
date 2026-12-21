@@ -281,6 +281,8 @@ enum SettingsManifest {
             "childTabsOverallLimit": .int(s.childTabsOverallLimit),
             "buildQueueEnabled": .bool(s.buildQueueEnabled),
             "buildQueueSlots": .int(s.buildQueueSlots),
+            ContextCheckpointPolicy.Key.enabled: .bool(s.contextCheckpointsEnabled),
+            ContextCheckpointPolicy.Key.contextTokens: .int(s.contextCheckpointTokens),
             "claudeWorkdir": .string(s.claudeWorkdir),
             "copilotIdleReleaseMinutes": .int(s.copilotIdleReleaseMinutes),
             "linkPreviewsEnabled": .bool(s.linkPreviewsEnabled),
@@ -563,6 +565,13 @@ enum SettingsManifest {
         buildSlots.range = 1...Double(BuildQueue.maximumSlots)
         buildSlots.step = 1
         buildSlots.visibleWhen = on("buildQueueEnabled")
+        let checkpoints = field(ContextCheckpointPolicy.Key.enabled, .toggle, "Checkpoint long turns",
+                                help: "A long turn in a project or child tab writes a short checkpoint and continues in a fresh context, instead of sending its whole history again with every step. Claude Code only. Home, Familiar and agents keep their context.")
+        var checkpointTokens = field(ContextCheckpointPolicy.Key.contextTokens, .integer, "Checkpoint when the context passes (tokens)",
+                                     help: "Lower costs less and checkpoints more often. A turn is only checkpointed after 40 steps on one context.")
+        checkpointTokens.range = Double(ContextCheckpointPolicy.contextTokenRange.lowerBound)...Double(ContextCheckpointPolicy.contextTokenRange.upperBound)
+        checkpointTokens.step = 10_000
+        checkpointTokens.visibleWhen = on(ContextCheckpointPolicy.Key.enabled)
         var workdir = field("claudeWorkdir", .path, "Default working folder",
                             help: "Where new tabs start when they don't name a folder.")
         workdir.access = .atMac
@@ -784,7 +793,7 @@ enum SettingsManifest {
                 SettingsSection(id: "childTabs", title: "Child tabs",
                                 footer: "Run in Child Tab stops at these limits. Auto-start also waits while the Mac is busy, disk is short or no simulator is free.",
                                 fields: [autoFork, perParent, overall]),
-                SettingsSection(id: "tabs", title: "Tabs", fields: [workdir, idle, previews]),
+                SettingsSection(id: "tabs", title: "Tabs", fields: [workdir, idle, previews, checkpoints, checkpointTokens]),
                 SettingsSection(id: "builds", title: "Builds on this Mac",
                                 footer: "Each build's card says when it's waiting for a slot. `cantrip build-queue` shows what runs and waits.",
                                 fields: [buildQueue, buildSlots]),
