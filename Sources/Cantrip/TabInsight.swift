@@ -360,6 +360,19 @@ enum TabInsight {
                     manager: manager
                 )
                 return result.json
+            case "model":
+                guard let id = request["id"] as? String else { throw Failure("Which tab? Give its ID.") }
+                let from = (request["from"] as? String).flatMap { UUID(uuidString: $0) }
+                let result = try TabControlService.model(
+                    tabReference: id,
+                    model: request["model"] as? String,
+                    effort: request["effort"] as? String,
+                    backend: request["backend"] as? String,
+                    revision: request["revision"] as? String,
+                    from: from,
+                    manager: manager
+                )
+                return result.json
             default:
                 return ["error": "Unknown tab command. Run `cantrip help`."]
             }

@@ -214,6 +214,11 @@ enum CantripCLI {
       cantrip tab read ID         A tab's recent turns, read-only (ID or its first 8 characters)
           --turns N | --all       How many turns (default 3)
           --full                  Whole messages instead of their start and end
+      cantrip tab model ID [MODEL|TIER|default] [--effort E] [--backend NAME] [--json]
+                                  A tab's backend, model, effort and whether you pinned its model or Smart tier
+                                  routing chooses it; with MODEL (pins it), fast|standard|deep, or default
+                                  (routing chooses again), changes it like the tab's model picker. --backend
+                                  takes mac, copilot, claude, codex, antigravity or acp. Needs no pairing token
       cantrip queue list [TAB_ID] [--full] [--json]
                                   Inspect queued prompts and queued handoffs across tabs
       cantrip queue edit|merge|reorder|remove TAB_ID ...
@@ -255,6 +260,9 @@ enum CantripCLI {
         case steer(id: String, message: String, json: Bool)
         case pause(id: String, reason: String?, json: Bool)
         case resume(id: String, json: Bool)
+        /// `tab model ID [MODEL|TIER|default] [--effort E] [--backend NAME]`: no model, effort or
+        /// backend reads the tab's choice.
+        case model(id: String, model: String?, effort: String?, backend: String?, json: Bool)
 
         static let defaultWait = 900
 
@@ -262,8 +270,15 @@ enum CantripCLI {
             var words: [String] = []
             var turns: Int?, wait = defaultWait
             var all = false, full = false, steer = false, json = false
-            var reason: String?
+            var reason: String?, effort: String?, backend: String?
             var index = 0
+            func text(_ option: String) throws -> String {
+                index += 1
+                guard index < arguments.count, !arguments[index].isEmpty else {
+                    throw Failure(message: "\(option) needs a value.", code: 2)
+                }
+                return arguments[index]
+            }
             func number(_ option: String) throws -> Int {
                 index += 1
                 guard index < arguments.count, let value = Int(arguments[index]), value >= 0 else {
@@ -281,6 +296,8 @@ enum CantripCLI {
                     index += 1
                     guard index < arguments.count else { throw Failure(message: "--reason needs text.", code: 2) }
                     reason = arguments[index]
+                case "--effort": effort = try text(argument)
+                case "--backend": backend = try text(argument)
                 case "--all": all = true
                 case "--full": full = true
                 case "--steer": steer = true
@@ -290,7 +307,7 @@ enum CantripCLI {
                 }
                 index += 1
             }
-            let usage = "Usage: cantrip tab list | read ID | ask ID \"question\" | reply ASK_ID | steer ID \"message\" | pause ID [--reason TEXT] | resume ID (see `cantrip help`)."
+            let usage = "Usage: cantrip tab list | read ID | ask ID \"question\" | reply ASK_ID | steer ID \"message\" | pause ID [--reason TEXT] | resume ID | model ID [MODEL|TIER|default] [--effort E] [--backend NAME] (see `cantrip help`)."
             switch words.first {
             case nil, "list":
                 guard words.count <= 1 else { throw Failure(message: usage, code: 2) }
@@ -313,6 +330,11 @@ enum CantripCLI {
             case "resume":
                 guard words.count == 2 else { throw Failure(message: "Give the tab's ID to resume.", code: 2) }
                 return .resume(id: words[1], json: json)
+            case "model":
+                guard words.count == 2 || words.count == 3 else {
+                    throw Failure(message: "Usage: cantrip tab model TAB_ID [MODEL|TIER|default] [--effort E] [--backend NAME] [--json]", code: 2)
+                }
+                return .model(id: words[1], model: words.count == 3 ? words[2] : nil, effort: effort, backend: backend, json: json)
             default:
                 throw Failure(message: usage, code: 2)
             }
@@ -513,6 +535,19 @@ enum CantripCLI {
                 let title = response["tabTitle"] as? String ?? id
                 let resumedTurn = response["resumedTurn"] as? Bool == true
                 print(resumedTurn ? "Resumed “\(title)” from its clean-pause checkpoint." : "Resumed “\(title)”.")
+            }
+        case .model(let id, let model, let effort, let backend, let json):
+            var payload: [String: Any] = ["command": "tab", "action": "model", "id": id]
+            payload["model"] = model
+            payload["effort"] = effort
+            payload["backend"] = backend
+            payload["from"] = ProcessInfo.processInfo.environment[TabInsight.tabIDVariable]
+            let response = try request(payload)
+            if json {
+                let data = try JSONSerialization.data(withJSONObject: response, options: [.prettyPrinted, .sortedKeys])
+                print(String(decoding: data, as: UTF8.self))
+            } else {
+                print(response["text"] as? String ?? "")
             }
         }
         return 0

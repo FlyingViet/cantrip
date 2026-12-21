@@ -342,7 +342,7 @@ extension ChatSession {
 
 @MainActor
 enum TabControlService {
-    private static func resolveTab(
+    static func resolveTab(
         reference: String,
         from callerID: UUID?,
         manager: SessionManager
@@ -368,7 +368,7 @@ enum TabControlService {
             throw TabControlError(404, "No open tab matches “\(trimmed)”.")
         }
         guard isAuthorized(callerID: callerID, target: target, manager: manager) else {
-            throw TabControlError(403, "Only Cantrip Home, the terminal, or a parent tab can steer or pause another tab.")
+            throw TabControlError(403, "Only Cantrip Home, the terminal, or a parent tab can steer, pause or change the model of another tab.")
         }
         return target
     }
@@ -428,6 +428,9 @@ struct CantripHomeTabControlProposal: Decodable, Equatable {
     let tabID: String
     let message: String?
     let reason: String?
+    var model: String? = nil
+    var effort: String? = nil
+    var backend: String? = nil
 }
 
 @MainActor
@@ -438,7 +441,8 @@ enum CantripHomeTabControlBlocks {
         - Use `cantrip tab steer TAB_ID "message"` (or a `cantrip-tab-control` block with `"action":"steer"`) to inject a non-destructive steering note into a running tab at its next tool boundary without restarting or losing context.
         - Use `cantrip tab pause TAB_ID [--reason "..."]` (or `"action":"pause"`) to checkpoint an active turn cleanly to RunJournal and pause queue advance so you can reprioritize without losing work in progress.
         - Use `cantrip tab resume TAB_ID` (or `"action":"resume"`) to continue from the clean-pause checkpoint and unlock queued work.
-        - Block schema (`cantrip-tab-control`): `{"action":"steer|pause|resume","tabID":"tab UUID","message":"steering note (for steer)","reason":"optional pause reason"}`.
+        - Use `cantrip tab model TAB_ID` to see a tab's backend, model, effort and whether the owner pinned its model or Smart tier routing chooses it. `cantrip tab model TAB_ID MODEL|fast|standard|deep|default [--effort E] [--backend NAME]` (or `"action":"model"`) changes it while the tab is idle: a model name pins it, a tier or `default` lets routing choose. Pin a model only when the owner asks for that model; otherwise prefer `default` or a tier so routing picks per turn.
+        - Block schema (`cantrip-tab-control`): `{"action":"steer|pause|resume|model","tabID":"tab UUID","message":"steering note (for steer)","reason":"optional pause reason","model":"model, tier or default (for model)","effort":"optional effort","backend":"optional backend: mac, copilot, claude, codex, antigravity, acp"}`.
         """
     }
 
@@ -468,8 +472,17 @@ enum CantripHomeTabControlBlocks {
             return result.resumedTurn
                 ? "Resumed **\(result.tabTitle)** from its clean-pause checkpoint."
                 : "Resumed **\(result.tabTitle)**."
+        case "model":
+            do {
+                let result = try TabControlService.model(tabReference: proposal.tabID, model: proposal.model,
+                                                         effort: proposal.effort, backend: proposal.backend,
+                                                         from: callerID, manager: manager)
+                return result.text
+            } catch let error as TabControlError {
+                throw CantripHomeError(error.status, error.message)
+            }
         default:
-            throw CantripHomeError(422, "`cantrip-tab-control` `action` must be `steer`, `pause`, or `resume`.")
+            throw CantripHomeError(422, "`cantrip-tab-control` `action` must be `steer`, `pause`, `resume`, or `model`.")
         }
     }
 }

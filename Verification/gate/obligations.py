@@ -741,4 +741,8 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
               "Smart tier routing on the real ChatSession: an automated child-tab turn with an inherited pin is "
               "routed (deep kept for a first-pass implementation turn), an owner's pin is not, a model at its own "
               "usage limit yields to the next on the same backend, and the inherited flag survives a reload"),
+        suite("suite-tab-model-cli", ["TabModelCLIXCTests"],
+              "cantrip tab model reads and sets a tab's model through the real CLI socket and HostControl with no "
+              "pairing token: pin, tier and default, revision-checked, unknown models and backends refused, another "
+              "tab refused; re-saving an inherited model keeps it inherited and the wire selection has no new keys"),
     ]

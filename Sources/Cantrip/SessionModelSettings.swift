@@ -10,6 +10,10 @@ struct SessionModelSelection: Codable, Equatable {
     /// owner's own pick (nil/false) is always respected.
     var inherited: Bool? = nil
 
+    /// The wire form stays model, effort and contextTier: clients echo a snapshot's selection back
+    /// to the strict POST, and `inherited` is kept in the tab's metadata instead.
+    private enum CodingKeys: String, CodingKey { case model, effort, contextTier }
+
     /// A concrete model the owner picked by hand on this tab (not a tier, not inherited).
     var isOwnerPinnedModel: Bool {
         !model.isEmpty && ModelTier(model: model) == nil && inherited != true
@@ -103,6 +107,13 @@ struct SessionModelSettingsSnapshot: Encodable {
     let unavailableReason: String?
     let catalogError: String?
     let isRefreshing: Bool
+    /// Who chooses the model: "pinned" (the owner picked a model here), "inherited" (a child tab's
+    /// copy of its parent's pin), "tier" or "default". Smart routing may choose for all but "pinned".
+    var routing: String = "default"
+    /// True when Smart tier routing chooses this tab's model per turn (on, and the tab isn't pinned).
+    var routed: Bool = false
+    /// "Pinned by you", "Routed · Deep tier", and so on, for pickers.
+    var routingLabel: String = ""
 }
 
 extension ChatSession {
@@ -210,8 +221,37 @@ extension ChatSession {
             fileDefaultModel: catalog.fileDefaultModel,
             fileDefaultContextTier: catalog.fileDefaultContextTier,
             unavailableReason: modelSettingsUnavailableReason(on: runsOn),
-            catalogError: catalog.refreshError, isRefreshing: catalog.isRefreshing
+            catalogError: catalog.refreshError, isRefreshing: catalog.isRefreshing,
+            routing: modelRouting(own).rawValue, routed: isModelRouted(own),
+            routingLabel: modelRoutingLabel(own)
         )
+    }
+
+    enum ModelRouting: String { case pinned, inherited, tier, `default` }
+
+    func modelRouting(_ own: SessionModelSelection?) -> ModelRouting {
+        guard let own, !own.model.isEmpty else { return .default }
+        if ModelTier(model: own.model) != nil { return .tier }
+        return own.inherited == true ? .inherited : .pinned
+    }
+
+    /// Smart tier routing chooses the model for this tab's turns: it's on, the tab is a cloud tab,
+    /// and the owner didn't pin a model here.
+    func isModelRouted(_ own: SessionModelSelection?) -> Bool {
+        settings.smartTierRoutingEnabled && !isLocalPrivate && !isPrivate && modelRouting(own) != .pinned
+    }
+
+    /// One line for pickers and `cantrip tab model`: who chooses this tab's model.
+    func modelRoutingLabel(_ own: SessionModelSelection?) -> String {
+        let routed = isModelRouted(own)
+        switch modelRouting(own) {
+        case .pinned: return "Pinned by you"
+        case .inherited: return routed ? "Routed · inherited from its parent tab" : "Inherited from its parent tab"
+        case .tier:
+            let label = own.flatMap { ModelTier(model: $0.model) }?.label ?? "Tier"
+            return routed ? "Routed · \(label) tier" : "\(label) tier"
+        case .default: return routed ? "Routed · Mac default" : "Mac default"
+        }
     }
 
     /// Saves this tab's backend and its model for that backend. `keepsSelection` changes only the
@@ -245,6 +285,13 @@ extension ChatSession {
             try selection?.validate(catalog: catalog.models, fileDefaultModel: catalog.fileDefaultModel)
             var saved = selection
             if let tier = selection.flatMap({ ModelTier(model: $0.model) }) { saved?.model = tier.rawValue }
+            // Saving the same inherited model again (a picker's Save, a client re-posting the tab's
+            // selection) keeps it inherited; any other choice is the owner's own pin.
+            let current = tabMetadata.modelSettings(for: kind)
+            let unchanged = saved.map {
+                $0.model == current?.model && $0.effort == current?.effort && $0.contextTier == current?.contextTier
+            } ?? false
+            saved?.inherited = current?.inherited == true && unchanged ? true : nil
             updated.setModelSettings(saved, for: kind)
         }
         if updated.backend != tabMetadata.backend {

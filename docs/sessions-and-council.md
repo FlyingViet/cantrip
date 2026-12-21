@@ -561,6 +561,15 @@ their PATH.
   The ID may be its first 8 characters. Open tabs are read live; closed tabs
   and archived child tabs from their saved conversation. Read-only: it adds
   nothing to the tab.
+- **`cantrip tab model <ID> [MODEL|fast|standard|deep|default] [--effort E] [--backend NAME]`:**
+  with only the ID, the tab's backend, model, effort and who chooses the model:
+  *Pinned by you*, or *Routed* when Smart tier routing picks it per turn (a
+  tier, the Mac's default, or a child tab's inherited copy of its parent's
+  pin). With a model name it pins that model; a tier or `default` hands the
+  choice back to routing. It saves through the same revision-checked path as
+  Tab Settings, so the tab must be idle, and needs no pairing token. Cantrip
+  Home, the terminal, the tab itself and its parent may use it; Home can also
+  send a `cantrip-tab-control` block with `"action":"model"`.
 - **`cantrip tab ask <ID> "question"`:** a temporary, read-only copy of the
   tab answers. It is a fresh session of the tab's backend and model, in its
   project folder, given its conversation (a compact summary of earlier turns

@@ -159,7 +159,7 @@ enum CantripHomeProtocolRegistry {
                 key: "tab-control",
                 tag: "cantrip-tab-control",
                 aliases: ["tab-steer", "tab-pause", "steer", "pause", "resume"],
-                summary: "`cantrip-tab-control` — live steer, pause, or resume a running project tab (`cantrip tab steer`, `cantrip tab pause`, `cantrip tab resume`).",
+                summary: "`cantrip-tab-control` — live steer, pause, or resume a running project tab, or read/set a tab's model (`cantrip tab steer`, `cantrip tab pause`, `cantrip tab resume`, `cantrip tab model`).",
                 availableInHome: true,
                 availableInFamiliar: false,
                 fullGuidance: { CantripHomeTabControlBlocks.protocolGuidance }
