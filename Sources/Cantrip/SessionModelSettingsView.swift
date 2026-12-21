@@ -86,6 +86,13 @@ struct SessionModelSettingsView: View {
             }
             Toggle("Use Mac defaults", isOn: $usesDefaults)
                 .disabled(unavailableReason != nil)
+            if !session.isLocalPrivate {
+                Label(session.modelRoutingLabel(session.tabMetadata.modelSettings(for: modelBackend)),
+                      systemImage: session.isModelRouted(session.tabMetadata.modelSettings(for: modelBackend))
+                        ? "arrow.triangle.branch" : "pin.fill")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .accessibilityLabel("Model choice: \(session.modelRoutingLabel(session.tabMetadata.modelSettings(for: modelBackend)))")
+            }
             Form {
                 Picker("Model", selection: Binding(get: { selection.model }, set: { value in
                     selection.model = value

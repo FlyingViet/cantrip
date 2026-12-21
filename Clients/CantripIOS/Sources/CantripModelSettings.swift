@@ -115,6 +115,10 @@ struct CantripModelSettings: Decodable, Equatable {
     var backends: [CantripTabBackendChoice]? = nil
     /// Why the backend can't change now (the tab is working, Council mode).
     var backendUnavailableReason: String? = nil
+    /// Who chooses the model ("Pinned by you", "Routed · Mac default"); nil from Macs before it.
+    var routingLabel: String? = nil
+    /// Smart tier routing chooses this tab's model per turn.
+    var routed: Bool? = nil
 
     /// The Backend picker's tag for following the Mac's backend; no backend has this name.
     static let macBackendTag = "mac"
@@ -714,6 +718,11 @@ struct CantripModelSettingsView: View {
                 Section {
                     SettingsScopeLabel.thisTab()
                     Text(session.title).font(.headline)
+                    if let routing = settings?.routingLabel, !routing.isEmpty {
+                        Label(routing, systemImage: settings?.routed == true ? "arrow.triangle.branch" : "pin.fill")
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("modelSettings.routing")
+                    }
                 }
                 backendSection
                 modelSection

@@ -280,6 +280,9 @@ function ModelSettings(props: { session: RemoteSessionSummary; onClose: () => vo
                 });
               }} />
           </FormRow>
+          {current?.routingLabel ? (
+            <FormRow><span class="sh-footnote" role="status">{current.routingLabel}</span></FormRow>
+          ) : null}
           <Picker label="Model" value={draft.model} disabled={pickersDisabled}
             choices={[
               { value: "", label: `CLI default (${current?.fileDefaultModel ? modelLabel(current, current.fileDefaultModel) : "Auto"})` },

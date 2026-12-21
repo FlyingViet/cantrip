@@ -366,7 +366,7 @@ extension RemoteControlServer {
     <dialog id="modelEditor" aria-labelledby="modelTitle"><form id="modelForm">
     <strong id="modelTitle">Tab Settings</strong><span id="modelTabTitle"></span>
     <label id="modelBackendLabel" class="hidden">Backend<select id="modelBackend" aria-describedby="modelBackendNote"></select></label><span id="modelBackendNote" class="muted hidden" role="status"></span>
-    <label><input id="modelDefaults" type="checkbox">Use Mac defaults</label>
+    <label><input id="modelDefaults" type="checkbox">Use Mac defaults</label><span id="modelRouting" class="muted hidden" role="status"></span>
     <label>Model<select id="modelChoice"></select></label><label>Effort<select id="modelEffort"></select></label>
     <label>Context window<select id="modelContext"></select></label><span id="modelBudget" class="muted"></span>
     <p class="muted">Only this tab changes. Save while idle; the next prompt uses the new settings and continues the same conversation. Long context may cost more.</p>
@@ -980,7 +980,7 @@ extension RemoteControlServer {
       $("modelBackend").disabled=disabled||!backends.length||Boolean(backendReason);
       const runsOn=state.backend==="mac"?state.data?.macBackend:backends.find(choice=>choice.id===state.backend)?.label||state.backend;
       $("modelBackendNote").textContent=changed?`The next message runs on ${runsOn} and continues this conversation with the recent history.`:"";$("modelBackendNote").classList.toggle("hidden",!changed);
-      $("modelDefaults").checked=state.usesDefaults;$("modelDefaults").disabled=disabled||!state.data||Boolean(reason);
+      $("modelDefaults").checked=state.usesDefaults;$("modelDefaults").disabled=disabled||!state.data||Boolean(reason);$("modelRouting").textContent=state.data?.routingLabel||"";$("modelRouting").classList.toggle("hidden",!state.data?.routingLabel);
       if(state.data){const modelLabel=id=>{const tier=state.data.tiers?.find(item=>item.id===id);if(tier)return `${tier.label} — ${tier.modelLabel}${tier.effort?" · "+tier.effort:""}`;const m=state.data.models.find(item=>item.id===id);return m?.displayName||id};
         modelOptions("modelChoice",state.data.models.map(m=>m.id),state.draft.model,`CLI default (${state.data.fileDefaultModel?modelLabel(state.data.fileDefaultModel):"Auto"})`,modelLabel);
         modelOptions("modelEffort",info?.reasoningEfforts,state.draft.effort,"Model default");

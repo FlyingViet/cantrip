@@ -265,6 +265,11 @@ Not on Windows: push alerts, widgets and Live Activities (iPhone features), the 
 Builds tab (iPhone install links), Touch ID before approvals, and finding the Mac
 automatically on the network (enter its address or use a pairing link).
 
+Not yet on the Windows host (its own local host, not a Mac's): model tiers and Smart tier
+routing, so it has no routed or inherited model choice and no `cantrip tab model`; its tabs run
+the model their backend's settings name, and a child tab copies its parent's model as is. Gateway
+Windows connected to a Mac shows the Mac's "Pinned by you" or "Routed" line in Tab Settings.
+
 ## Not yet: the shared settings map
 
 Cantrip Agent (iPhone and Duo) and Gateway Mac share one settings map. Gateway Windows doesn't

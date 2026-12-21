@@ -1470,6 +1470,9 @@
         "Tests/SessionTabTests/HomeHandoffChildTabTests.swift",
         "Sources/Cantrip/HarnessProbeReport.swift",
         "Sources/Cantrip/SmartTierRouter.swift",
+        "Sources/Cantrip/TabModelControl.swift",
+        "Tests/DuplexVoiceTests/SmartTierRoutingXCTests.swift",
+        "Tests/DuplexVoiceTests/TabModelCLIXCTests.swift",
         "Sources/Cantrip/ModelTiers.swift",
         "Sources/Cantrip/ModelTierSettingsView.swift",
         "Clients/CantripIOS/Sources/CantripEfficiencyView.swift",
@@ -1486,10 +1489,10 @@
         "Tests/DuplexVoiceTests/BenchmarkV2XCTests.swift",
         "Tests/DuplexVoiceTests/CodingPilotXCTests.swift"
       ],
-      "navigation": "Run `cantrip eval run --suite coding` (opt-in isolated worktree replay), or see `Scripts/coding-pilot/README.md` for the separate paired Codex pilot. Run `cantrip telemetry summary --by tier|model`, toggle Smart tier routing in Settings -> Models, or open Efficiency & Evals across macOS, iOS/Duo, Web, and Windows.",
+      "navigation": "Run `cantrip eval run --suite coding` (opt-in isolated worktree replay), or see `Scripts/coding-pilot/README.md` for the separate paired Codex pilot. Run `cantrip telemetry summary --by tier|model`, toggle Smart tier routing in Settings -> Models, run `cantrip tab model TAB_ID`, or open Efficiency & Evals across macOS, iOS/Duo, Web, and Windows.",
       "driver": "shell-test",
       "spec": {
-        "command": ["swift", "test", "-j", "3", "--filter", "HarnessTelemetryAndEvalXCTests|MainTabGateAndCIAutoHealXCTests|AdaptivePromptXCTests|PromptReplayXCTests|CorrectnessReplayXCTests|HomeContextBloatXCTests|HomeFTS5RetrievalXCTests|ScopedContextXCTests|MCPRelayAndRemoteServerXCTests/testHomeStatusPreviewReachesExternalToolConsumerOnly"]
+        "command": ["swift", "test", "-j", "3", "--filter", "HarnessTelemetryAndEvalXCTests|SmartTierRoutingXCTests|TabModelCLIXCTests|MainTabGateAndCIAutoHealXCTests|AdaptivePromptXCTests|PromptReplayXCTests|CorrectnessReplayXCTests|HomeContextBloatXCTests|HomeFTS5RetrievalXCTests|ScopedContextXCTests|MCPRelayAndRemoteServerXCTests/testHomeStatusPreviewReachesExternalToolConsumerOnly"]
       },
       "proof": {
         "assertions": [
@@ -1500,7 +1503,8 @@
           "Home telemetry separates configured options from observed reductions and never credits a delayed status reply to a different run. Interrupted handoffs retain acceptance criteria; verification excludes unrelated replies and conflicting success claims.",
           "`cantrip telemetry turns --json` and macOS Efficiency & Evals show anonymous turn timing, availability and independent verification; matched public probes reject false completions and stop repeated repairs.",
           "`cantrip eval run --suite coding` replays manifest cases in clean ephemeral detached git worktrees, records pass/turns/time/cache/cost scores, and cleans up all worktrees on pass, fail, or error without mutating the live repo",
-          "Smart tier reserves Fast downgrades for simple lookups and prefers available Copilot GPT-6.3 Astra for status, comparison and ambiguous requests. Explicit pins, privacy and fallback take precedence. Telemetry records allowlisted categories only.",
+          "Smart tier reserves Fast downgrades for simple lookups and prefers available Copilot GPT-6.3 Astra for status, comparison and ambiguous requests. It also routes automated turns (handoffs, child tabs, scheduled steps), a child tab's inherited pin and the Mac's concrete default, and moves a model at its own usage limit to the next one on the same backend before the backup chain. An owner's own pin, privacy, resumes, backups and council mode take precedence. Telemetry records allowlisted categories only.",
+          "`cantrip tab model TAB_ID [MODEL|TIER|default] [--effort E] [--backend NAME]` reads and sets a tab's model over the local CLI socket with no pairing token (revision-checked like the Remote API); Home can do the same with a `cantrip-tab-control` block (`\"action\":\"model\"`). Tab Settings on Mac, iPhone/Duo, web and Gateway Windows shows \"Pinned by you\" or \"Routed\".",
           "Run python3 -B Scripts/prompt-efficiency.py --correctness for matched development and holdout evidence, recovery and handoff probes. A successful command alone is not acceptance. Failed checks, missing evidence and external waits remain distinct."
         ]
       }

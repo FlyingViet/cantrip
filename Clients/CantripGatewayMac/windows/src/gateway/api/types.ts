@@ -1760,6 +1760,12 @@ export interface ModelSettingsSnapshot {
   usesDefaults: boolean;
   /** Echo back in POST; mismatch → 409. */
   revision: string;
+  /** Who chooses the model: "pinned", "inherited", "tier" or "default" (newer Macs). */
+  routing?: string;
+  /** Smart tier routing chooses this tab's model per turn. */
+  routed?: boolean;
+  /** "Pinned by you", "Routed · Mac default", for the picker. */
+  routingLabel?: string;
   models: ModelOption[];
   fileDefaultModel?: string;
   fileDefaultContextTier?: string;
