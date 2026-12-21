@@ -217,6 +217,18 @@ extension SessionTabTests {
         let agyArguments = OneShotCompletion.antigravityArguments(OneShotPrompt(system: "", turns: [.init(role: "user", text: "x")]),
                                                                   target: agy, timeout: 120)
         precondition(agyArguments.contains("json") && agyArguments.contains("120s") && agyArguments.contains("--disable-slash-commands"))
+        // A fallback entry's effort must not contradict the slug's own (12-21: every Gemini Neon call failed
+        // with "--model gemini-4-neon-xhigh conflicts with --effort=high" while every other backend was limited).
+        let effortArgs = { (model: String, effort: String) -> [String] in
+            let args = OneShotCompletion.antigravityArguments(OneShotPrompt(system: "", turns: [.init(role: "user", text: "x")]),
+                                                              target: OneShotTarget(backend: .antigravity, model: model, effort: effort), timeout: 120)
+            guard let i = args.firstIndex(of: "--effort") else { return [] }
+            return [args[i + 1]]
+        }
+        precondition(effortArgs("gemini-4-neon-xhigh", "high") == [], "a conflicting effort is dropped")
+        precondition(effortArgs("gemini-4-neon-xhigh", "xhigh") == ["xhigh"], "a matching effort is kept")
+        precondition(effortArgs("claude-opus-5-5", "high") == ["high"], "a slug without an effort keeps the entry's")
+        precondition(effortArgs("gemini-4-neon-xhigh", "") == [], "no effort, no flag")
         let agyAnswer = Data(#"{"conversation_id":"c","status":"SUCCESS","response":"pong\n","usage":{"input_tokens":6798,"output_tokens":27,"cache_read_tokens":0}}"#.utf8)
         let agyResult = try OneShotCompletion.antigravityResult(agyAnswer, status: 0, errorText: "", target: agy)
         precondition(agyResult.text == "pong" && agyResult.inputTokens == 6798)

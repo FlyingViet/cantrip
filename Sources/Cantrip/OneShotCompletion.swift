@@ -370,7 +370,11 @@ struct OneShotCompletion: OneShotRunning {
             "--settings", #"{"permissions":{"deny":["command(*)"]}}"#,
         ]
         if !target.model.isEmpty { arguments += ["--model", target.model] }
-        if !target.effort.isEmpty { arguments += ["--effort", target.effort] }
+        // `agy` rejects an --effort that disagrees with the model slug's own suffix
+        // (gemini-4-neon-xhigh + high), the same rule the interactive backend follows.
+        if let effort = AntigravityBackend.effectiveEffortFlag(model: target.model, effort: target.effort) {
+            arguments += ["--effort", effort]
+        }
         return arguments
     }
 
