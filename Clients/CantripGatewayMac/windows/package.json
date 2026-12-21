@@ -17,7 +17,8 @@
     "start": "npm run build && electron .",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.gateway.json",
-    "dist:win": "npm run build && electron-builder --win nsis --x64 --publish never"
+    "dist:win": "npm run build && electron-builder --win nsis --x64 --publish never",
+    "build:member": "node scripts/build-member.mjs"
   },
   "devDependencies": {
     "@huggingface/transformers": "4.3.1",
@@ -78,5 +79,8 @@
       "installerIcon": "assets/Cantrip.ico",
       "uninstallerIcon": "assets/Cantrip.ico"
     }
+  },
+  "dependencies": {
+    "libsodium-wrappers": "0.8.4"
   }
 }

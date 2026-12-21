@@ -24,7 +24,12 @@ import {
 } from "./hostConfig";
 import { AgentPolicyStore, CantripHookEngine } from "./policyAndHooks";
 import { HOME_BG_SESSION_ID, HostSessionManager } from "./sessionManager";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { hostname } from "node:os";
+import { CLUSTER_PROTOCOL_VERSION, CLUSTER_ROUTE_PREFIX } from "./cluster/protocol";
+import type { HostCluster } from "./cluster/hostCluster";
+import { singleDeviceStatus } from "./cluster/status";
 
 export const LOCAL_CLIENT_KEY_HEADER = "x-cantrip-local-key";
 const MAX_JSON_BODY_BYTES = 8 * 1024 * 1024;
@@ -84,6 +89,26 @@ export class WindowsHostServer {
   private actualLANPort: number | null = null;
   private detectedTailscaleURL = "";
   private readonly log: (line: string) => void;
+
+  /** Loaded only when a kernel file exists or a cluster request arrives: a single device never loads
+   *  the cluster code, libsodium or node:sqlite. */
+  private cluster: HostCluster | null = null;
+  private clusterLoad: Promise<HostCluster> | null = null;
+
+  private clusterKernelExists(): boolean {
+    return existsSync(join(this.options.dataDir, "cluster", "kernel.sqlite"));
+  }
+
+  private loadCluster(): Promise<HostCluster> {
+    if (!this.clusterLoad) {
+      this.clusterLoad = import("./cluster/hostCluster.js").then(async (m) => {
+        const cluster = await m.createHostCluster(this.options.dataDir, () => this.configStore.current.hostName || hostname());
+        this.cluster = cluster;
+        return cluster;
+      });
+    }
+    return this.clusterLoad;
+  }
 
   constructor(private readonly options: WindowsHostOptions) {
     this.log = options.log ?? (() => {});
@@ -200,6 +225,7 @@ export class WindowsHostServer {
 
   async start(): Promise<void> {
     if (this.httpServer) return;
+    if (this.clusterKernelExists()) await this.loadCluster();
     const server = http.createServer((req, res) => {
       void this.handleRequest(req, res);
     });
@@ -295,6 +321,9 @@ export class WindowsHostServer {
     this.configStore.clearPending();
     this.sessions.disposeAll();
     await this.stopLANListener();
+    this.cluster?.close();
+    this.cluster = null;
+    this.clusterLoad = null;
     const srv = this.httpServer;
     this.httpServer = null;
     this.actualLoopbackPort = 0;
@@ -399,7 +428,25 @@ export class WindowsHostServer {
       const pathname = url.pathname;
 
       if (method === "GET" && pathname === "/health") {
-        this.sendJSON(req, res, 200, { status: "ok", host: "windows" });
+        const fields = this.cluster ? this.cluster.service.healthFields() : { protocol: CLUSTER_PROTOCOL_VERSION };
+        this.sendJSON(req, res, 200, { status: "ok", host: "windows", ...fields });
+        return;
+      }
+
+      if (pathname.startsWith(CLUSTER_ROUTE_PREFIX)) {
+        const raw = method === "GET" ? "" : (await this.readBody(req, 1024 * 1024)).toString("utf8");
+        const header = (name: string) => {
+          const v = req.headers[name];
+          return Array.isArray(v) ? v[0] : v;
+        };
+        const reply = (await this.loadCluster()).service.handle(
+          method,
+          pathname,
+          { device: header("x-cantrip-device"), ts: header("x-cantrip-ts"), nonce: header("x-cantrip-nonce"), signature: header("x-cantrip-signature") },
+          raw,
+          req.socket.remoteAddress ?? "",
+        );
+        this.sendJSON(req, res, reply.status, reply.body);
         return;
       }
 
@@ -410,6 +457,12 @@ export class WindowsHostServer {
 
       if (!this.isAuthorized(req)) {
         this.sendError(req, res, 401, "invalid pairing token");
+        return;
+      }
+
+      if (pathname === "/api/v1/cluster/status" && method === "GET") {
+        const status = this.cluster || this.clusterKernelExists() ? (await this.loadCluster()).status(Date.now()) : singleDeviceStatus(this.configStore.current.hostName || hostname());
+        this.sendJSON(req, res, 200, status);
         return;
       }
 

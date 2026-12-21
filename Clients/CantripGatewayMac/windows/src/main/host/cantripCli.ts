@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { encodeQR } from "../../gateway/ui/settings/qr";
 import { formatTerminalQR, sendCliCommand } from "./cliPipe";
 
@@ -40,8 +40,38 @@ export async function runCantripCli(argv: string[], endpointFile = defaultCliEnd
       "  lease [list|release] [id]",
       "  tab [list|new]            List or create local host tabs",
       "  config [get|set] [k] [v]  Read or update host settings",
+      "  cluster status|approve|cordon|uncordon|drain|remove|recovery-key|hold|lease|secret|migrate",
     ].join("\n"));
     return 0;
+  }
+
+  if (cmd === "cluster") {
+    const idx = args.findIndex((a) => a.toLowerCase() === "cluster");
+    const workers = join(homedir(), ".cache", "Cantrip", "fleet", "workers.json");
+    const { runClusterCli, clusterPaths } = await import("./cluster/clusterCli.js");
+    return runClusterCli(args.slice(idx + 1), clusterPaths(dirname(endpointFile), workers), {
+      out: (l) => console.log(l),
+      err: (l) => console.error(l),
+      env: process.env,
+      stdinIsTTY: !!process.stdin.isTTY,
+      stdoutIsTTY: !!process.stdout.isTTY,
+      readStdin: async () => {
+        if (process.stdin.isTTY) return "";
+        let text = "";
+        for await (const chunk of process.stdin) text += String(chunk);
+        return text;
+      },
+      prompt: async (q) => {
+        const { createInterface } = await import("node:readline/promises");
+        const rl = createInterface({ input: process.stdin, output: process.stdout });
+        try {
+          return await rl.question(q);
+        } finally {
+          rl.close();
+        }
+      },
+      now: () => Date.now(),
+    });
   }
 
   const reply = await sendCliCommand(endpointFile, cmd, rest, { json: wantJSON, noQR });
