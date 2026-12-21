@@ -2,15 +2,15 @@
 
 | | |
 |---|---|
-| **Status** | Proposed. Nothing here is built. Awaiting the owner's approval of the phase plan. |
+| **Status** | Approved 2026-12-21; phase 1 in progress. The owner approved phases 1 to 5 as written and the recommended answer to every item in [section 18](#18-decisions-needed-before-phase-1). |
 | **Date** | 2026-12-21 |
 | **Decision record** | [ADR 0001](adr/0001-distributed-control-plane.md) |
 | **Evidence base** | Repository at commit `9ecb7594` (`origin/main`). Citations are `path:line` at that commit, except section 19, which cites commit `98b5d167`. |
 
-This document proposes how Cantrip grows from one host that does everything into
+This document describes how Cantrip grows from one host that does everything into
 a cluster that can span any number of the owner's devices, while a single device
-stays the default and costs nothing extra. It is a design and a phased plan, not
-an implementation.
+stays the default and costs nothing extra. It is a design and a phased plan;
+phase 1 is being built against it.
 
 **How to read the claims.** A statement about what Cantrip does today carries a
 `path:line` citation or names the command that shows it. Statements about
@@ -241,6 +241,13 @@ either: it runs primary and standby with first-class manual promotion, or pairs
 a lightweight witness-only voter on any small always-on device ([section 5.1](#51-witness-only-voter)),
 where a NAS container is simply one option among many.
 
+**An optional NAS member.** Where the owner already runs a NAS with Docker, it
+can join from phase 1 as a *Linux member* (`cantrip-member`, [section 5](#5-roles)):
+a small container that holds a device key, is approved with the same one tap,
+reports its probe and health, and takes restricted roles only. It adds capacity
+and an optional storage target; it never becomes something a topology or a
+guarantee depends on. Removing it changes nothing for the other devices.
+
 | Topology | Coordinator | Kernel storage | Failover | Extra moving parts |
 |---|---|---|---|---|
 | **Single** (default) | The one device | Local SQLite | None needed | None |
@@ -362,6 +369,20 @@ A device holds any combination its tier permits. Three tiers exist:
 - **Witness-only voters** run the standalone `cantrip-witness` binary or
   container, hold a device key scoped strictly to voting and upgrade health,
   and never run the Cantrip app, sessions or jobs ([section 5.1](#51-witness-only-voter)).
+- **Linux members** run the standalone `cantrip-member` binary or container
+  (Linux `amd64` and `arm64`; phase 1). It is the seed of the phase 3
+  `cantrip-witness`: it holds a device key, joins with one tap, reports the
+  probe (OS, architecture, cores, memory, disk, Docker) and its health with the
+  protocol version, and obeys cordon, drain and remove. Its roles are limited
+  by the tier, not only by probe results: **executor for non-private Linux and
+  Docker work** and, if the owner turns it on, **storage** (state backups and a
+  bare repository mirror). It is never a coordinator, session runner, service
+  host for private data, signer or simulator host, and it never advertises
+  `backend:*`, `private:*`, `signing`, `notarization`, `testflight` or
+  `simulator`, whatever it claims. It receives only secrets whose scope names it
+  explicitly or names the `linux-member` role; "all members" scopes do not
+  include it. A NAS container is the expected first home, but any Linux box
+  runs the same image, and nothing requires one.
 - **Attached workers** are SSH or Docker targets with no Cantrip installed,
   managed through one member. This is today's fleet model
   (`Sources/Cantrip/Fleet/FleetLoadBalancer.swift:9-42`) and it stays, so a
@@ -827,7 +848,7 @@ Tailscale reports that the device carries the cluster's tag. Two notes:
 | Step | What happens |
 |---|---|
 | Capability probe | OS and version, architecture, memory, disk, cores, GPU, installed Xcode versions, simulator runtimes, presence of signing identities, the Windows toolchain, installed backends and whether each is signed in, power source and sleep settings, available routes. |
-| Role assignment | A desktop that stays on is a runner and executor and is *offered* as a voter. A laptop or anything on battery is an ephemeral runner and executor and is never a voter; its turns move at a checkpoint when it sleeps. A `cantrip-witness` device joins strictly as `voter (witness-only)` and skips config sync, secret re-sealing, repository cloning and the gate canary, running a store-quorum health check instead. Another device with no engine is an attached executor or service host only. |
+| Role assignment | A desktop that stays on is a runner and executor and is *offered* as a voter. A laptop or anything on battery is an ephemeral runner and executor and is never a voter; its turns move at a checkpoint when it sleeps. A `cantrip-witness` device joins strictly as `voter (witness-only)` and skips config sync, secret re-sealing, repository cloning and the gate canary, running a store-quorum health check instead. A `cantrip-member` (Linux member, for example a NAS container) joins as `executor (linux)` plus `storage` if the owner enables it, skips config sync and the gate canary, and receives only secrets scoped to it. Another device with no engine is an attached executor or service host only. |
 | Config sync | Cluster-scoped settings, agent policy, the skills and rules library, server definitions without credentials, and the repository registry. Device-scoped settings and private grants do not sync; "device, seeded" settings are offered to the new device as starting values. The scope of every existing setting, the sync and conflict rules and the one-time migration are in [section 19](#19-settings-and-migration). Anything that can cause code to run on a device (hooks, tool-server commands, skills, policy) is versioned and signed with an owner device's approval; a device applies only signed versions, so one compromised member cannot push commands to the rest. |
 | Secrets | Secrets whose scope includes the new device are re-sealed to its key by a device that can already read them ([section 11](#11-cluster-secrets)). |
 | Repositories | Cloned on first need, not up front. Worktrees are created per session. |
@@ -878,6 +899,7 @@ and remove it from the tailnet.
 cantrip cluster status [--json]
 cantrip cluster join [<address>]              # on a new host member
 cantrip-witness join [<address>]              # on a new witness-only voter
+cantrip-member join <address>                 # on a new Linux member (container or binary)
 cantrip cluster approve <request>             # on a member, or one tap on a paired device
 cantrip cluster cordon | uncordon <device>    # stop or resume new placements
 cantrip cluster drain <device> [--deadline 10m]
@@ -1305,6 +1327,13 @@ Delivers:
 - The sealed secret store with signed versions, its delivery path and its
   audit chain; signed config sync; the offline recovery key.
 - A protocol version in the health response.
+- The optional Linux member `cantrip-member` (linux `amd64` and `arm64` builds
+  and a container image), with device keys, one-tap join, the probe (OS,
+  architecture, cores, memory, disk, Docker), health with the protocol version,
+  cordon, drain and remove, and delivery of only the secrets scoped to it. Its
+  roles are restricted to non-private Linux and Docker execution and optional
+  storage ([section 5](#5-roles)). It is the seed of the phase 3
+  `cantrip-witness`. No topology requires it.
 - Settings: scopes in the manifest, the Devices page, cluster settings with
   revision checks, and the one-time migration of today's configuration
   ([section 19.7](#197-which-phase-delivers-what-and-the-single-device-settings-gate)).
@@ -1347,6 +1376,12 @@ Done when:
     refused by every member; and the Devices page shows the same members,
     sign-ins, secrets (names and scopes only) and holds on the Mac app, the
     iPhone and iPad client, the Windows client and the browser.
+11. Where the owner has a NAS with Docker, a `cantrip-member` container on it
+    joins with one command and one tap, its probe matches a manual check of
+    architecture, memory, disk and Docker, and it is listed with its restricted
+    roles. Over the same randomised placements, zero private, signing,
+    simulator or AI-session work is placed on it, and it cannot decrypt a
+    secret not scoped to it. Every other item passes with no NAS present.
 
 ### Phase 2: remote session runners and session mobility
 
@@ -1515,6 +1550,33 @@ agent work off the 16 GB machine, with no replication at all.
 ---
 
 ## 18. Decisions needed before phase 1
+
+**Answered on 2026-12-21.** The owner approved phases 1 to 5 as written and the
+recommended answer to every item below:
+
+| # | Decision | Answer |
+|---|---|---|
+| 1 | Phase order | Phases 1 to 5 as written. |
+| 2 | Secret source of truth | The native store, after a one-time import of the existing folder. |
+| 3 | Automatic approval of new devices | Off; one tap always required. |
+| 4 | Private content in transit | Clients connect directly to the owning device for private sessions. |
+| 5 | Sealing library | libsodium sealed boxes on both hosts. |
+| 6 | Windows as a coordinator | Coordinator-capable from phase 3. |
+| 7 | Offline recovery key | Kept in the owner's password manager. |
+| 8 | Memory vault | Pinned to one memory-home device; runners get only the excerpts picked for a turn. `memoryEnabled` is cluster-wide. |
+| 9 | Capacity limits | Cluster-wide totals, each device also capped by its own free memory. |
+| 10 | Local and ACP model endpoints | Per device. |
+| 11 | Gemini Flash routing | One cluster-wide choice, applied where the CLI is installed. |
+| 12 | Device-hosted endpoints | Per device until phase 4. |
+| 13 | State backups | Each device backs up its own state; every voter keeps kernel snapshots. |
+| 14 | Adding a device from a single device's Settings | No entry point; joining starts on the new device. |
+
+The owner also added an optional NAS member to phase 1 with restricted roles
+([sections 4](#4-topologies-one-device-two-devices-three-or-more), [5](#5-roles),
+[10.3](#103-automatic-after-approval) and [16](#16-phased-plan)). The rule that
+no topology requires a NAS is unchanged.
+
+The questions as they were put:
 
 *Resolved on 2026-12-21:* Cantrip must not assume a NAS anywhere a user-facing
 guarantee depends on it. Both two-device paths — primary-plus-standby with

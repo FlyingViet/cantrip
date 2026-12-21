@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Proposed. Awaiting the owner's approval. |
+| **Status** | Approved 2026-12-21; phase 1 in progress. |
 | **Date** | 2026-12-21 |
 | **Design** | [Distributed control plane](../distributed-control-plane.md) |
 
@@ -137,8 +137,12 @@ holds it. The macOS and Windows hosts must stay on one contract.
 - The secret audit log is cooperative, not enforced by a server; tampering is
   detectable, silent reads by a compromised device are not.
 - Config changes that can run code, and new devices, each need an owner tap.
-- Some settings have no obvious scope (the memory vault, capacity limits, local
-  model endpoints); they are open decisions until the owner picks.
+- Some settings had no obvious scope; the owner settled them (section 18,
+  items 8 to 14).
+- An optional Linux member (`cantrip-member`, for example a NAS container) joins
+  from phase 1 with restricted roles: non-private Linux and Docker execution
+  and optional storage, never sessions, private data, signing or simulators. No
+  topology requires it.
 - The recommendation for the store rests on documentation until the phase 3
   spike measures it on real devices.
 
@@ -149,7 +153,30 @@ controls, and phase 3 adds model-checked specifications of the coordinator lease
 and session ownership under `Specs/tla/`. The measurable conditions per phase
 are in [section 16 of the design](../distributed-control-plane.md#16-phased-plan).
 
-## Open decisions
+## Decisions taken on approval (2026-12-21)
 
-Listed in [section 18 of the design](../distributed-control-plane.md#18-decisions-needed-before-phase-1),
-including the settings whose scope is not obvious (items 8 to 14).
+The owner approved phases 1 to 5 as written and the recommended answer to every
+item in [section 18 of the design](../distributed-control-plane.md#18-decisions-needed-before-phase-1):
+
+1. Phases 1 to 5 in the order written.
+2. The native sealed store is the source of truth for machine secrets after a
+   one-time import of the existing folder.
+3. Automatic approval of new devices is off; one tap is always required.
+4. Private sessions: clients connect directly to the owning device.
+5. libsodium sealed boxes on both hosts.
+6. Windows is coordinator-capable from phase 3.
+7. The offline recovery key is kept in the owner's password manager.
+8. The memory vault is pinned to one memory-home device; runners receive only
+   the excerpts picked for a turn; `memoryEnabled` is cluster-wide.
+9. Capacity limits are cluster-wide totals, each device also capped by its own
+   free memory.
+10. Local and ACP model endpoints are per device.
+11. Gemini Flash routing is one cluster-wide choice, applied where the CLI is
+    installed.
+12. Device-hosted endpoints stay per device until phase 4.
+13. Each device backs up its own state; every voter keeps kernel snapshots.
+14. No "Add a device" entry point on a single device; joining starts on the new
+    device.
+
+Owner addition: an optional NAS member in phase 1 with restricted roles (see
+Consequences).
