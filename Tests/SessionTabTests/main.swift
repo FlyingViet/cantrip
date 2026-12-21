@@ -211,6 +211,11 @@ struct SessionTabTests {
         }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "usage-read-lift" {
             try await testUsageReadLiftsLimits()
+            try await testPerModelUsageLimits()
+            return
+        }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "per-model-limits" {
+            try await testPerModelUsageLimits()
             return
         }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "usage-reads" {
@@ -219,6 +224,7 @@ struct SessionTabTests {
             try await testAntigravityUsage()
             try await testCodexBackend()
             try await testUsageReadLiftsLimits()
+            try await testPerModelUsageLimits()
             return
         }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "claude-model-names" {

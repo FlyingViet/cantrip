@@ -25,6 +25,14 @@ CORE = [
     "The rate limit resets in 2 minutes.",
     "Limit resets in 3 hours and 10 minutes.",
     "This limit resets in 2 hours 5 minutes",
+    # A refusal that names its model (Claude Code, 2026-12-20/21): only that model is used up.
+    "You've hit your Fable limit · resets 8pm (America/Los_Angeles). Switch to another model to continue.",
+    "You've hit your Opus limit",
+    "You hit the Gemini 4 Argon limit. Resets in 2h.",
+    "You've hit your Sonnet 5.5 weekly limit",
+    "hit your gpt-6 limit",
+    "You've hit the recursion limit",
+    "You've hit your Fable",
     # Quotas that belong to the machine or a tool, not the plan.
     "Disk quota reached",
     "write failed: storage quota has been reached",

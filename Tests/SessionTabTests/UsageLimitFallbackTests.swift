@@ -13,7 +13,7 @@ private final class LimitBackend: Backend {
 }
 
 /// Usage reads with scripted answers: each `read()` is one refresh, five minutes after the last.
-private final class UsageReads {
+final class UsageReads {
     var clock: Date
     let limits = BackendLimitTracker()
     var copilot: Result<CopilotAccountUsage, Error> = .failure(CopilotQuotaError.timeout)

@@ -150,9 +150,56 @@ def says_quota_reached(lowered: str) -> bool:
     return duration_after(("resets in ", "reset in "), lowered) is not None
 
 
+MODEL_WORDS = ("fable", "mythos", "opus", "sonnet", "haiku", "gemini", "argon", "claude", "gpt", "codex", "o3", "o4")
+LIMIT_QUALIFIERS = ("usage ", "weekly ", "session ", "rate ", "5-hour ", "daily ")
+NAME_CHARS = set("abcdefghijklmnopqrstuvwxyz0123456789 .-")
+
+
+def _word_char(ch: str) -> bool:
+    return ch.isalnum() or ch == "_"
+
+
+def _limit_follows(tail: str) -> bool:
+    """`tail` is " [qualifier ]limit" with "limit" ending at a word boundary."""
+    if not tail.startswith(" "):
+        return False
+    tail = tail[1:]
+    for qualifier in LIMIT_QUALIFIERS + ("",):
+        if tail.startswith(qualifier + "limit"):
+            end = len(qualifier) + 5
+            if end == len(tail) or not _word_char(tail[end]):
+                return True
+    return False
+
+
+def named_model(text: str) -> Optional[str]:
+    """The model a refusal names: "Fable" in "You've hit your Fable limit". Only the first
+    "hit your|the <name> limit" in the text counts, and its name must contain a model family."""
+    lowered = text.lower()
+    for at in range(len(lowered)):
+        if at > 0 and _word_char(lowered[at - 1]):
+            continue
+        for anchor in ("hit your ", "hit the "):
+            if not lowered.startswith(anchor, at):
+                continue
+            rest = lowered[at + len(anchor):]
+            if not rest or not (rest[0].isascii() and rest[0].isalnum()):
+                continue
+            for k in range(1, min(len(rest), 41) + 1):
+                if rest[k - 1] not in NAME_CHARS:
+                    break
+                if _limit_follows(rest[k:]):
+                    name = rest[:k]
+                    words = list(_words(name))
+                    if any(w.startswith(m) for w in words for m in MODEL_WORDS):
+                        return text[at + len(anchor):at + len(anchor) + k].strip()
+                    return None
+    return None
+
+
 def is_limit_error(text: str) -> bool:
     lowered = text.lower()
-    return any(p in lowered for p in LIMIT_PHRASES) or says_quota_reached(lowered)
+    return any(p in lowered for p in LIMIT_PHRASES) or says_quota_reached(lowered) or named_model(text) is not None
 
 
 def is_limit_error_before_quota_fix(text: str) -> bool:

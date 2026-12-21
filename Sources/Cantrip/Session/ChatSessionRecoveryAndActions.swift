@@ -435,6 +435,10 @@ extension ChatSession {
         if !skippedNotes.isEmpty {
             lines.append("Fallbacks unavailable: " + skippedNotes.joined(separator: "; "))
         }
+        let modelNotes = modelLimitNotes()
+        if !modelNotes.isEmpty {
+            lines.append("Model limits: " + modelNotes.joined(separator: " · "))
+        }
         if currentRunAttempts.count == 1 && skippedNotes.isEmpty {
             return .none
         }

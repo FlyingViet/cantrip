@@ -17,7 +17,8 @@ if str(VERIFICATION) not in sys.path:
     sys.path.insert(0, str(VERIFICATION))
 
 from reference import (context_checkpoints, duo_sdk_settings, engine_recovery, familiar_approvals,  # noqa: E402
-                       familiar_roundups, handoff_proved_later, limit_phrases, replay_window, turn_contract)
+                       familiar_roundups, handoff_proved_later, limit_phrases, model_scoped_limits, replay_window,
+                       turn_contract)
 from specs import engine  # noqa: E402
 from specs.backend_failover import BackendFailoverLifecycle  # noqa: E402
 from specs.prompt_delivery import InputPromptDelivery  # noqa: E402
@@ -216,6 +217,23 @@ def engine_decision_mismatches(rows: List[dict], rule=engine_recovery.next_actio
     return out
 
 
+def model_scope_mismatches(data: dict, rule=model_scoped_limits.scope_rule,
+                           lifts=model_scoped_limits.read_lifts) -> List[dict]:
+    out = []
+    for row in data.get("rows") or []:
+        want = model_scoped_limits.expected_blocked(row, rule)
+        if row["blocked"] != want:
+            out.append({"refusal": {k: row[k] for k in ("backend", "model", "message", "window")},
+                        "implementation": row["blocked"], "reference": want})
+        if "next" in row and row["next"] != model_scoped_limits.expected_next(row, rule):
+            out.append({"refusal": {k: row[k] for k in ("backend", "model", "message", "window")},
+                        "implementation": row["next"], "reference": model_scoped_limits.expected_next(row, rule)})
+    for read in data.get("reads") or []:
+        if read["lifted"] != lifts(read["refused"], read["room"]):
+            out.append({"read": read, "reference": lifts(read["refused"], read["room"])})
+    return out
+
+
 def differential(swift: Optional[dict]) -> List[Result]:
     artifacts = (swift or {}).get("artifacts") or {}
     results = []
@@ -233,6 +251,18 @@ def differential(swift: Optional[dict]) -> List[Result]:
         if rows and not bad else (f"{len(bad)} of {len(rows)} phrases disagree" if rows else "no recording"),
         Control("the pre-fix phrase list (no quota-wording rule) in place of the real classifier", bool(caught),
                 f"{len(caught)} phrases disagree with the reference, first: {caught[0]['text']!r}" if caught else "no disagreement"),
+        json.dumps(bad[0], sort_keys=True) if bad else "", "swift-host"))
+
+    scoped = artifacts.get("model_scoped_limits.json") or {}
+    count = len(scoped.get("rows") or []) + len(scoped.get("reads") or [])
+    bad = model_scope_mismatches(scoped)
+    caught = model_scope_mismatches(scoped, model_scoped_limits.whole_backend_rule, model_scoped_limits.read_lifts_before_fix)
+    results.append(Result(
+        "diff-model-scoped-limits", "DIFFERENTIAL", bool(count) and not bad,
+        f"{count} refusals and reads: BackendLimitTracker's model scopes, BackendFallback's pick and read lifts match the reference"
+        if count and not bad else (f"{len(bad)} of {count} cases disagree" if count else "no recording"),
+        Control("the pre-fix rules (every refusal limits the whole backend; a reading's limit lifts at any room)", bool(caught),
+                f"{len(caught)} cases disagree, first: {json.dumps(caught[0], sort_keys=True)}" if caught else "no disagreement"),
         json.dumps(bad[0], sort_keys=True) if bad else "", "swift-host"))
 
     cases = (artifacts.get("replay_window.json") or {}).get("cases") or []

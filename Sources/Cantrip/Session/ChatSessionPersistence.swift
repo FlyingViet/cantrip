@@ -395,6 +395,26 @@ extension ChatSession {
                            label: run.label)
     }
 
+    /// "Claude Code · Fable limited until 8:00 PM; Opus available": each backend whose limit is
+    /// on one model only, with the chain's models on it that still run.
+    func modelLimitNotes(now: Date = Date()) -> [String] {
+        BackendFallback.modelLimitNotes(now: now, label: { kind, scope in
+            UsageFallbackRemote.shortScopeLabel(kind, scope: scope, settings: self.settings)
+        }, available: { kind in
+            var seen: [String] = []
+            for entry in self.fallbackChain + [FallbackEntry(backend: kind.rawValue, model: self.ownModel(for: kind))]
+            where entry.kind == kind {
+                let model = self.chainModel(kind, entry.model)
+                guard !model.isEmpty, BackendLimitTracker.shared.routingBlock(kind, model: model, now: now) == nil else { continue }
+                let name = BackendLimitTracker.limitScopes(kind, model: model).first
+                    .map { UsageFallbackRemote.shortScopeLabel(kind, scope: $0, settings: self.settings) }
+                    ?? self.settings.fallbackModelLabel(kind, model)
+                if !seen.contains(name) { seen.append(name) }
+            }
+            return seen
+        })
+    }
+
     /// "Antigravity" when the whole backend is blocked, "Antigravity · gemini-4-argon-high" when its model is.
     func limitedLabel(_ kind: BackendKind, model: String) -> String {
         BackendLimitTracker.shared.routingBlock(kind) != nil || model.isEmpty ? kind.rawValue

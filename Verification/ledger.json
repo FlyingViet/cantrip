@@ -19,6 +19,7 @@
   "trace-relay-registry": {"tier": "TRACE CONFORMANCE", "exercises": "real-code", "summary": "seeded launch/configure/hello runs of the real sandbox registry and MCPRelay.authenticatePeer stay inside MCPRelayIdentity"},
 
   "diff-limit-classification": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "failover class, limit verdict and reset time of every corpus phrase match an independent reference"},
+  "diff-model-scoped-limits": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "for a grid of refusals, backups and readings, the real BackendLimitTracker's model scopes, BackendFallback's pick and whether a read at each room lifts a limit match an independent reference"},
   "diff-replay-window": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the broker's replay-or-resync choice matches an independent reference for every cursor, ring size and gap limit in the grid"},
   "diff-engine-recovery-decisions": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "EngineRecovery.nextAction against the reference over 2160 combinations of time, repairs tried and repairs available"},
   "diff-relay-decisions": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "every hello in the model's input space gets the decision the spec's decision function gives"},
@@ -398,9 +399,33 @@
    "status": "unresolved",
    "install": {"host": "pending install", "clients": "pending install", "evidence": "2026-12-20: on branch feature/checkpoint-contract-1220, in no installed macOS or Windows host build yet (deploy hold wait:B630FECB). Specs/turn-events/turn-events.v1.json and capabilities.v1.json are validated by make check (turn-contract rule 12). TurnContractConformanceXCTests (5/5) and Windows tests/checkpoint-contract.test.ts (4/4) replay all 23 shared fixtures with identical decisions, segments and checkpoint counts. BackendCheckpointConformanceXCTests (5/5) exercises Claude Code (native), Codex (real CodexAppServer turn/steer + thread/tokenUsage/updated + new thread on reset), Copilot (real CopilotBackend + bridge immediate message + assistant.usage + background shell tracking), Antigravity (real MCPRelay + cantrip-mcp shim toolResult fallback + PLANNER_RESPONSE per-call usage) and ACP (real ACPBackend terminal/output toolResult fallback + estimated context marked estimated:true in telemetry), while ContextCheckpointXCTests (12/12) passes unchanged. Windows tests/checkpoint-host.test.ts (4/4) checkpoints long Claude Code (stdin stream-json) and Codex (app-server turn/steer) turns, and leaves Copilot and Antigravity turns on one context where the Windows host has no mid-turn or tool-result channel. Negative controls seen: deliberately broken schema field fails make check; disabling Codex turn/steer, Copilot per-call usage normalization, MCPRelay tool-result delivery or ACP terminal note delivery fails the Codex, Copilot, Antigravity and ACP conformance tests (16 failures, Claude's still passes); disabling the Windows Claude stdin steer and Codex per-call usage fails both Windows long-turn tests. A security review found that a Home status-preview reply left its call in the relay's note slots (256 per connection), so after 256 previews no note was delivered; every reply now settles its slot, and the Antigravity test makes 300 previews and still gets the note (3 failures on the old code)."},
    "obligations": ["diff-turn-contract-fixtures", "suite-turn-contract-conformance", "suite-context-checkpoints", "contract-context-checkpoint-wired-into-turn", "suite-make-check"]
+  },
+  {
+   "id": "model-limit-blocked-whole-backend",
+   "title": "A refusal naming one model (Claude Code's \"You've hit your Fable limit\") blocked every model on the backend, so Opus turns and child tabs failed over to Antigravity",
+   "refs": {"handoffs": ["A7B3ADB8"], "commits": []},
+   "status": "fixed",
+   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-21: on branch cantrip/child/per-model-usage-limits-a7b3ad; in no installed host build yet (deploy hold)."},
+   "obligations": ["diff-model-scoped-limits", "diff-limit-classification", "trace-failover-kernel"]
+  },
+  {
+   "id": "usage-read-lift-flap-at-full",
+   "title": "A usage read showing a window at 99-100% used lifted the limit a read had set, and the next read set it again (Antigravity gemini-5h, every 20-40 minutes overnight)",
+   "refs": {"handoffs": ["A7B3ADB8"], "commits": []},
+   "status": "fixed",
+   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-21: on branch cantrip/child/per-model-usage-limits-a7b3ad; in no installed host build yet (deploy hold)."},
+   "obligations": ["diff-model-scoped-limits"]
   }
  ],
  "unresolved_failures": [
+  {
+   "id": "model-scoped-limits-pending-install",
+   "entry": "model-limit-blocked-whole-backend",
+   "kind": "external wait",
+   "summary": "Per-model limits and the no-lift-at-full rule are proven on the branch (SessionTabTests per-model-limits, diff-model-scoped-limits) but not on an installed host.",
+   "evidence": "2026-12-21: on branch cantrip/child/per-model-usage-limits-a7b3ad; in no installed host build yet (deploy hold). The 2026-12-20/21 host log shows 'Claude Code limited until 2026-12-22T04:00:00Z (rate_limit/seven_day_overage_included) while on claude-fable-5-2' with no scope.",
+   "closes_when": "After install, the next model-named refusal logs '(fable models) limited' (or that model's scope) and turns on the backend's other models keep running."
+  },
   {
    "id": "familiar-root-stack-audit-outside-stamp",
    "entry": "familiar-root-body-stack-frame",

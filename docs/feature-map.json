@@ -450,6 +450,37 @@
       }
     },
     {
+      "id": "macos-per-model-usage-limits",
+      "platform": "macos",
+      "title": "Usage limits per model, with the same backend's other models tried first",
+      "ownerPaths": [
+        "Sources/Cantrip/BackendLimits.swift",
+        "Sources/Cantrip/UsageTracker.swift",
+        "Sources/Cantrip/UsageFallbackRemote.swift",
+        "Sources/Cantrip/Session/ChatSessionPersistence.swift",
+        "Sources/Cantrip/Session/ChatSessionRecoveryAndActions.swift",
+        "Sources/Cantrip/Launcher/LauncherSettingsView.swift",
+        "Tests/SessionTabTests/PerModelUsageLimitTests.swift",
+        "Verification/reference/model_scoped_limits.py"
+      ],
+      "navigation": "Settings -> Usage limit fallbacks on the Mac (Model Settings on web, Settings -> Models on iPhone, the Home window and Windows); the 'Fallbacks unavailable' / 'Model limits' lines on a failed turn.",
+      "driver": "shell-test",
+      "spec": {
+        "command": [
+          "make",
+          "test-per-model-limits"
+        ]
+      },
+      "proof": {
+        "assertions": [
+          "A refusal naming its model ('You've hit your Fable limit') limits only that model family; Opus, Sonnet and the backend stay usable. A refusal naming no model limits the whole backend.",
+          "Failover after a model limit picks the same backend's next model in the fallback list before another backend; a whole-backend limit goes to the next backend.",
+          "A usage read lifts only the limit in its own window and scope, and never one whose window shows less than 5% unused (no lift at 99-100% used).",
+          "Settings and the failed-turn message say 'Claude Code · Fable limited until <time>; Opus available'; paired clients get limitedModels."
+        ]
+      }
+    },
+    {
       "id": "macos-claude-model-names",
       "platform": "macos",
       "title": "Claude Code model names in every model picker",

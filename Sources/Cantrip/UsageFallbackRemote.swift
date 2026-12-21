@@ -171,8 +171,16 @@ enum UsageFallbackRemote {
                      outages: outages, revision: revision)
     }
 
+    /// "Fable", "Opus", "Gemini models", "GPT-6 Luna": a scope in the fewest words, for one line.
+    static func shortScopeLabel(_ kind: BackendKind, scope: String, settings: AppSettings = .shared) -> String {
+        if scope.hasPrefix("model:") { return settings.fallbackModelLabel(kind, String(scope.dropFirst(6))) }
+        if kind == .claudeCode { return scope.prefix(1).uppercased() + scope.dropFirst() }
+        return scopeLabel(kind, scope: scope)
+    }
+
     /// "Opus models", or the Antigravity group's own name from its last usage read.
     static func scopeLabel(_ kind: BackendKind, scope: String) -> String {
+        if scope.hasPrefix("model:") { return AppSettings.shared.fallbackModelLabel(kind, String(scope.dropFirst(6))) }
         if kind == .antigravity, let group = UsageTracker.shared.copilotUsage.antigravity?.account?.groups
             .first(where: { BackendLimitTracker.antigravityScope(group: $0.name) == scope }) {
             return group.name

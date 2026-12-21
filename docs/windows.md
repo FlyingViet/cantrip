@@ -95,7 +95,7 @@ Named Pipe (never storing pairing tokens in plaintext):
 | Agent Policy Gate, host-owned Cantrip Hooks (composite repo script SHA-256 pinning), live approvals | macOS Spotlight app/file index |
 | Persistent PowerShell terminal, file/image uploads, Git worktree child tabs + `.cantrip/gate.json` Pre-Merge Gates | Studio duplex voice worker (Windows uses local WebAssembly STT + Web Speech TTS) |
 | Home Tasks + 30s scheduler, Upcoming, Artifacts streaming, Views, Autonomy Goals/Decisions/Leases | |
-| Read-only Cantrip Memory vault, shared MCP Servers, Skills library, GitHub Builds, Usage Fallback chain | |
+| Read-only Cantrip Memory vault, shared MCP Servers, Skills library, GitHub Builds, Usage Fallback chain | Usage-limit tracking on this host: it reports no limits (`limited` and `limitedModels` stay empty), so neither whole-backend nor per-model limits (a Fable refusal leaving Opus running) skip a backup before sending. As a remote client of a Mac it shows the Mac's per-model limits. |
 | Encrypted LAN TLS-PSK + Tailscale Serve HTTPS + Fallback HTTPS + Cloudflare Access tokens | |
 | `Alt+Space` global shortcut, System Tray, launch at login, verified SHA-512 in-app updates, local `cantrip` CLI | |
 

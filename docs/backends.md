@@ -467,12 +467,23 @@ quota), Cantrip:
 **Per-model limits.** Some backends keep a quota per model, so one model
 running out doesn't stop the others: Antigravity's model groups (Gemini 4
 Argon, the other Gemini models including Auto, and Claude and GPT models share
-one) and Claude's weekly Opus and Sonnet limits. When one of those runs out,
-only backups running a model in that group or tier are skipped, so a run on
-Antigravity · Argon moves to Antigravity · Flash rather than leaving
-Antigravity. A shared quota (Copilot's premium requests, Claude's 5-hour and
-weekly limits, Codex's limits, or any limit a backend reports without saying
-which model) skips every backup on that backend.
+one) and Claude's model families (Fable, Opus, Sonnet, Haiku), whose refusal
+names the model ("You've hit your Fable limit") or whose weekly window does
+(`seven_day_opus`). A Codex or Copilot refusal that names the run's model, and
+no account-wide allowance, limits only that model. When one of those runs out,
+only backups running a model in that group or family are skipped, and the
+backend's own backups come first: a run on Claude Code · Fable moves to Claude
+Code · Opus when that's in the list, and Antigravity · Argon to Antigravity ·
+Flash, before any other backend. A shared quota (Copilot's premium requests,
+Claude's 5-hour and weekly limits, Codex's limits, or any limit a backend
+reports without saying which model) skips every backup on that backend.
+Settings and the "Fallbacks unavailable" message list model limits per
+backend, for example "Claude Code · Fable limited until 8:00 PM; Opus
+available", and paired clients get them in the usage-fallback snapshot's
+`limitedModels`.
+
+A usage read never lifts a limit while the window shows less than 5% unused,
+whatever set it: a reading rounding to 99% or 100% used is still full.
 
 Cantrip decides from each backend's own error fields and usage reads, not the
 error's wording: Copilot's `session.error` category (`quota` or `rate_limit`,

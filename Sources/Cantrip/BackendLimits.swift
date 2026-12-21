@@ -43,7 +43,26 @@ enum UsageLimit {
 
     static func isLimitError(_ text: String) -> Bool {
         let lowered = text.lowercased()
-        return phrases.contains { lowered.contains($0) } || saysQuotaReached(lowered)
+        return phrases.contains { lowered.contains($0) } || saysQuotaReached(lowered) || namedModel(in: text) != nil
+    }
+
+    /// Model families a refusal can name ("You've hit your Fable limit").
+    static let modelWords = ["fable", "mythos", "opus", "sonnet", "haiku", "gemini", "argon", "claude", "gpt", "codex", "o3", "o4"]
+
+    private static let namedLimitRegex = try! NSRegularExpression(
+        pattern: #"\bhit (?:your|the) ([a-z0-9][a-z0-9 .\-]{0,40}?) (?:usage |weekly |session |rate |5-hour |daily )?limit\b"#,
+        options: .caseInsensitive
+    )
+
+    /// The model a refusal says is used up ("Fable" in "You've hit your Fable limit"), or nil when
+    /// it names none ("hit your usage limit", "hit your weekly limit").
+    static func namedModel(in text: String) -> String? {
+        let range = NSRange(text.startIndex..., in: text)
+        guard let match = namedLimitRegex.firstMatch(in: text, range: range),
+              let name = Range(match.range(at: 1), in: text).map({ String(text[$0]) }) else { return nil }
+        let words = name.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+        guard words.contains(where: { word in modelWords.contains { word.hasPrefix($0) } }) else { return nil }
+        return name.trimmingCharacters(in: .whitespaces)
     }
 
     /// Quotas that belong to the machine or a service the task touches, not the AI plan
@@ -424,13 +443,58 @@ final class BackendLimitTracker {
         let slug = model.lowercased()
         switch kind {
         case .claudeCode:
-            return ["opus", "sonnet", "haiku"].first { slug.contains($0) }
+            return claudeFamilies.first { slug.contains($0) }
         case .antigravity:
             if slug.hasPrefix("claude") || slug.hasPrefix("gpt") { return "claude-gpt" }
             return slug.contains("argon") ? "argon" : "gemini"
         default:
             return nil
         }
+    }
+
+    /// The scopes a run on `model` waits on: its quota's (`modelScope`), and for Codex and Copilot,
+    /// whose models share one quota, the model's own when a refusal named it (`refusalScope`).
+    static func limitScopes(_ kind: BackendKind, model: String) -> [String] {
+        if let scope = modelScope(kind, model: model) { return [scope] }
+        guard [.codex, .copilot, .copilotRemote].contains(kind) else { return [] }
+        let id = model.lowercased().trimmingCharacters(in: .whitespaces)
+        return id.isEmpty ? [] : ["model:" + id]
+    }
+
+    /// Claude's model families, each with its own quota ("You've hit your Fable limit").
+    static let claudeFamilies = ["fable", "opus", "sonnet", "haiku"]
+
+    /// The scope a refusal's wording puts its limit in, or nil to keep it on the whole backend.
+    /// Only a refusal that names a model ("You've hit your Fable limit") is scoped: Claude's to
+    /// that model's family; Antigravity's to the group the named model belongs to; Codex's and
+    /// Copilot's to the run's own model when the refusal names it and no account-wide window.
+    static func refusalScope(_ kind: BackendKind, model: String?, message: String, report: UsageLimitReport?) -> String? {
+        guard let named = UsageLimit.namedModel(in: message)?.lowercased()
+                ?? (kind == .codex || kind == .copilot || kind == .copilotRemote ? namedRunModel(model, in: message) : nil)
+        else { return nil }
+        switch kind {
+        case .claudeCode:
+            let mythos = named.contains("mythos") ? "fable" : nil   // one model, two names
+            return mythos ?? claudeFamilies.first { named.contains($0) }
+        case .antigravity:
+            guard UsageLimit.modelWords.contains(where: { named.contains($0) }) else { return nil }
+            return modelScope(kind, model: named.replacingOccurrences(of: " ", with: "-"))
+        case .codex, .copilot, .copilotRemote:
+            // A report that names an account-wide window (Copilot's premium allowance) is about
+            // the account, whatever model was running.
+            guard report?.window == nil, let model, !model.isEmpty,
+                  named.contains(model.lowercased()) || model.lowercased().contains(named.replacingOccurrences(of: " ", with: "-"))
+            else { return nil }
+            return limitScopes(kind, model: model).first
+        default:
+            return nil
+        }
+    }
+
+    /// The run's model, when the message quotes its ID ("... limit for gpt-6-luna").
+    private static func namedRunModel(_ model: String?, in message: String) -> String? {
+        guard let model = model?.lowercased(), !model.isEmpty, message.lowercased().contains(model) else { return nil }
+        return model
     }
 
     /// The scope of an Antigravity `/usage` group, by its name ("Gemini 4 Argon", "Claude and GPT models").
@@ -443,7 +507,7 @@ final class BackendLimitTracker {
     /// The scope of a Claude limit window or rate-limit type ("seven_day_opus"); nil for the
     /// account-wide windows (five_hour, seven_day).
     static func claudeScope(window id: String) -> String? {
-        ["opus", "sonnet", "haiku"].first { id.lowercased().contains($0) }
+        claudeFamilies.first { id.lowercased().contains($0) }
     }
 
     /// `predicted`: a usage read says the limit is used up, but no run was refused yet. Routing
@@ -453,10 +517,19 @@ final class BackendLimitTracker {
     /// can lift it (`applyReadings`).
     func markLimited(_ kind: BackendKind, model: String? = nil, message: String, report: UsageLimitReport? = nil,
                      predicted: Bool = false, now: Date = Date()) {
+        // A refusal that names its model ("You've hit your Fable limit") limits only that model's
+        // scope, whatever window the event called rejected: the backend's other models still run.
+        var report = report
+        if !predicted, report?.scope == nil,
+           let scope = Self.refusalScope(kind, model: model, message: message, report: report) {
+            report = UsageLimitReport(code: report?.code ?? "wording", resetsAt: report?.resetsAt, scope: scope,
+                                      window: report?.window)
+        }
         var until = report?.resetsAt.flatMap { $0 > now ? $0 : nil } ?? UsageLimit.resetDate(in: message, now: now)
         var window = report?.window
-        if until == nil, kind == .claudeCode, report?.scope == nil, let limit = UsageTracker.shared.rateLimit,
-           limit.status == "rejected", limit.resetsAt > now {
+        if until == nil, kind == .claudeCode, let limit = UsageTracker.shared.rateLimit,
+           limit.status == "rejected", limit.resetsAt > now,
+           report?.scope == nil || report?.code == "wording" || Self.claudeScope(window: limit.type) == report?.scope {
             until = limit.resetsAt
             // The window Claude last rejected is the one this refusal is about, when it covers every model.
             if window == nil, Self.claudeScope(window: limit.type) == nil { window = limit.type }
@@ -603,7 +676,7 @@ final class BackendLimitTracker {
             if let date = limitedUntil[kind] {
                 if date > now { dates.append(date) } else { limitedUntil[kind] = nil }
             }
-            if let model, let scope = Self.modelScope(kind, model: model) {
+            for scope in model.map({ Self.limitScopes(kind, model: $0) }) ?? [] {
                 let key = ScopeKey(backend: kind, scope: scope)
                 if let date = scopeLimitedUntil[key] {
                     if date > now { dates.append(date) } else { scopeLimitedUntil[key] = nil }
@@ -714,7 +787,7 @@ final class BackendLimitTracker {
         return lock.withLock {
             var keys: [ScopeKey] = []
             if let date = limitedUntil[kind], date > now { keys.append(ScopeKey(backend: kind, scope: "")) }
-            if let model, let scope = Self.modelScope(kind, model: model) {
+            for scope in model.map({ Self.limitScopes(kind, model: $0) }) ?? [] {
                 let key = ScopeKey(backend: kind, scope: scope)
                 if let date = scopeLimitedUntil[key], date > now { keys.append(key) }
             }
@@ -750,7 +823,8 @@ final class BackendLimitTracker {
 
 enum BackendFallback {
     /// The backup to use when the backend and model a run is on reached its limit or hit an outage:
-    /// the first entry in the configured fallback chain that isn't the one being left, isn't in
+    /// the first entry in the configured fallback chain (the same backend's entries first when only
+    /// the run's model is at its usage limit) that isn't the one being left, isn't in
     /// `excluding`, and whose backend and model aren't signed out, usage-limited, or in outage
     /// cooldown — or nil to stay put. `model` resolves an entry's "" (default) model. Unattended
     /// Home runs skip Copilot Remote, whose tools Cantrip can't check per action.
@@ -772,7 +846,15 @@ enum BackendFallback {
                   !(homeRun && kind == .copilotRemote) else { return nil }
             return (entry, kind, model)
         }
-        let usable = candidates.filter { tracker.routingBlock($0.kind, model: $0.model, now: now) == nil }
+        var usable = candidates.filter { tracker.routingBlock($0.kind, model: $0.model, now: now) == nil }
+        // Only the run's model is at its usage limit (a model's own quota): the backend's other
+        // models in the chain come first, in their configured order, then the other backends. An
+        // outage keeps the configured order.
+        if tracker.routingBlock(current, now: now) == nil,
+           case .usageLimit = tracker.routingBlock(current, model: currentModel, now: now),
+           usable.contains(where: { $0.kind == current }) {
+            usable = usable.filter { $0.kind == current } + usable.filter { $0.kind != current }
+        }
         if let fitting = usable.first(where: { fits($0.kind, $0.model) }) { return fitting.entry }
         if let any = usable.first { return any.entry }
         guard lastResort else { return nil }
@@ -789,6 +871,24 @@ enum BackendFallback {
                        tracker: BackendLimitTracker = .shared, now: Date = Date()) -> BackendKind? {
         next(after: primary, model: "", chain: chain.map { FallbackEntry(backend: $0) }, homeRun: homeRun,
              tracker: tracker, now: now)?.kind
+    }
+
+    /// One line per backend with a model at its own limit: "Claude Code · Fable limited until
+    /// 8:00 PM; Opus available". `available` lists the backend's chain models still usable.
+    static func modelLimitNotes(tracker: BackendLimitTracker = .shared, now: Date = Date(),
+                                label: (BackendKind, String) -> String,
+                                available: (BackendKind) -> [String]) -> [String] {
+        let limits = tracker.scopeLimits(now: now)
+        var notes: [String] = []
+        for kind in BackendKind.allCases {
+            let mine = limits.filter { $0.backend == kind }
+            guard !mine.isEmpty, tracker.routingBlock(kind, now: now) == nil else { continue }
+            var parts = mine.map { "\(label(kind, $0.scope)) limited until \(untilLabel($0.until, now: now))" }
+            let open = available(kind)
+            if !open.isEmpty { parts.append(open.joined(separator: ", ") + " available") }
+            notes.append("\(kind.rawValue) · " + parts.joined(separator: "; "))
+        }
+        return notes
     }
 
     static func untilLabel(_ date: Date, now: Date = Date()) -> String {

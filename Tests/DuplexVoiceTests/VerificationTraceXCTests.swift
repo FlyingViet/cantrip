@@ -77,6 +77,70 @@ final class VerificationTraceXCTests: XCTestCase {
         try write("limit_classification.json", ["rows": rows])
     }
 
+    // MARK: - Model-scoped usage limits (differential)
+
+    /// The real `BackendLimitTracker` and `BackendFallback` over a grid: which models a refusal
+    /// blocks (a refusal naming its model blocks only that model's scope), which backup takes over,
+    /// and whether a usage read at a given room lifts a limit a reading or a refusal set.
+    func testRecordModelScopedLimits() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let models: [BackendKind: (run: String, probes: [String])] = [
+            .claudeCode: ("claude-fable-5-2", ["claude-fable-5-2", "claude-opus-5-5", "opus", "claude-sonnet-5-5", "claude-haiku-5-5"]),
+            .codex: ("gpt-6-luna", ["gpt-6-luna", "gpt-6-sol"]),
+            .antigravity: ("gemini-4-argon-high", ["gemini-4-argon-high", "gemini-4-neon-xhigh", "claude-opus-5-5-high", "gpt-6-agy"]),
+            .copilot: ("gpt-6-luna", ["gpt-6-luna", "claude-opus-5-5"]),
+        ]
+        let messages = [
+            "You've hit your Fable limit · resets 8pm (America/Los_Angeles).",
+            "You've hit your Opus limit",
+            "You've hit your Mythos limit",
+            "You've hit your usage limit.",
+            "You've hit your weekly limit",
+            "Rate limit reached for gpt-6-luna. Try again in 2 hours.",
+            "You hit the Gemini 4 Argon limit. Resets in 2h.",
+            "You've hit the Claude Opus limit",
+            "Individual quota reached. Resets in 45m.",
+        ]
+        var rows: [[String: Any]] = []
+        for kind in [BackendKind.claudeCode, .codex, .antigravity, .copilot] {
+            let (run, probes) = models[kind]!
+            for message in messages {
+                for window in [false, true] {
+                    let tracker = BackendLimitTracker()
+                    let report = window ? UsageLimitReport(code: "sample", resetsAt: now.addingTimeInterval(3_600), window: "account") : nil
+                    tracker.markLimited(kind, model: run, message: message, report: report, now: now)
+                    var row: [String: Any] = [
+                        "backend": kind.rawValue, "model": run, "message": message, "window": window,
+                        "blocked": probes.map { tracker.routingBlock(kind, model: $0, now: now) != nil },
+                        "probes": probes,
+                    ]
+                    if kind == .claudeCode {
+                        let chain = [FallbackEntry(backend: BackendKind.antigravity.rawValue, model: "gemini-4-neon-xhigh"),
+                                     FallbackEntry(backend: BackendKind.claudeCode.rawValue, model: "claude-opus-5-5")]
+                        row["next"] = BackendFallback.next(after: kind, model: run, chain: chain, homeRun: false,
+                                                           tracker: tracker, now: now).map { "\($0.backend)|\($0.model)" } ?? ""
+                    }
+                    rows.append(row)
+                }
+            }
+        }
+        var reads: [[String: Any]] = []
+        for refused in [false, true] {
+            for room in [0, 0.4, 1, 3, 4.9, 5, 20, 60] {
+                let tracker = BackendLimitTracker()
+                let report = UsageLimitReport(code: "usage/gemini-5h", resetsAt: now.addingTimeInterval(4 * 3_600),
+                                              scope: "gemini", window: "gemini-5h")
+                tracker.markLimited(.antigravity, message: "limit", report: report, predicted: !refused, now: now)
+                let reading = BackendLimitTracker.QuotaReading(window: "gemini-5h", scope: "gemini", roomPercent: room, exhausted: room <= 0)
+                tracker.applyReadings(.antigravity, [reading], sentAt: now.addingTimeInterval(60), now: now.addingTimeInterval(61))
+                reads.append(["refused": refused, "room": room,
+                              "lifted": tracker.usageLimitedUntil(.antigravity, model: "gemini-4-neon-xhigh", now: now.addingTimeInterval(61)) == nil])
+            }
+        }
+        XCTAssertGreaterThan(rows.count, 50)
+        try write("model_scoped_limits.json", ["rows": rows, "reads": reads])
+    }
+
     // MARK: - Replay window selection (differential)
 
     func testRecordReplayWindowSelection() throws {

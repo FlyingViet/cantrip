@@ -652,6 +652,22 @@ struct SettingsView: View {
         }
     }
 
+    /// "Claude Code · Fable limited until 8:00 PM; Opus available", per backend with a model limit.
+    var modelLimitNotes: [String] {
+        BackendFallback.modelLimitNotes(label: { UsageFallbackRemote.shortScopeLabel($0, scope: $1, settings: settings) },
+                                        available: { kind in
+            var names: [String] = []
+            for entry in settings.limitFallbackEntries + [FallbackEntry(backend: settings.backend.rawValue)] where entry.kind == kind {
+                let model = settings.effectiveModel(kind, chosen: settings.resolvedModel(kind, chosen: entry.model))
+                guard !model.isEmpty, BackendLimitTracker.shared.routingBlock(kind, model: model) == nil else { continue }
+                let name = BackendLimitTracker.limitScopes(kind, model: model).first
+                    .map { UsageFallbackRemote.shortScopeLabel(kind, scope: $0, settings: settings) } ?? settings.fallbackModelLabel(kind, model)
+                if !names.contains(name) { names.append(name) }
+            }
+            return names
+        })
+    }
+
     /// Backups tried in order when the backend and model a run is on report the plan's usage limit.
     /// A backend can be listed again with another model, the Mac's own backend included.
     var usageLimitFallbacks: some View {
@@ -686,6 +702,10 @@ struct SettingsView: View {
                 }
                 .buttonStyle(.borderless)
                 fallbackModelPickers(at: index)
+            }
+            // A model at its own limit leaves the backend's other models running: say which.
+            ForEach(modelLimitNotes, id: \.self) { note in
+                Text(note).font(.caption2).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
             let addable = BackendKind.allCases.filter { freeFallbackModel($0) != nil }
             Menu(entries.isEmpty ? "Off — add a backup" : "Add a backup") {
