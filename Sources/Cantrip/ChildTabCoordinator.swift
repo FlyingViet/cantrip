@@ -15,6 +15,8 @@ final class ChildTabCoordinator {
     weak var manager: SessionManager?
     let store: ChildTabStore
     let resources = ChildTabResourceLocks()
+    /// Release trains: finished children that push to one branch leave together (`ChildTabTrain`).
+    let train = ChildTabTrainState()
     /// New tabs, by ID (tests substitute scripted backends).
     var makeSession: (UUID) -> ChatSession = { ChatSession(id: $0) }
     var worktreesRoot: URL = CantripPaths.cache("worktrees", isDirectory: true)
@@ -60,6 +62,7 @@ final class ChildTabCoordinator {
         for record in store.records.values where record.state == .finished || record.state == .merging {
             queueMerge(record.id)
         }
+        advanceTrainDeploys()
     }
 
     /// A tab opened (restored or at launch): a child gets its policy and observers; a parent's
@@ -513,7 +516,7 @@ final class ChildTabCoordinator {
 
     // MARK: - Merging
 
-    private func queueMerge(_ id: UUID, option: String? = nil) {
+    func queueMerge(_ id: UUID, option: String? = nil) {
         if let index = pendingMerges.firstIndex(where: { $0.id == id }) {
             pendingMerges[index].option = option ?? pendingMerges[index].option
         } else {
@@ -557,6 +560,8 @@ final class ChildTabCoordinator {
         // Trying a waiting merge again shows nothing (no "Merging" flicker, no card or transcript
         // write) unless its outcome changes: busy parents' held merges are checked every 30 s.
         let retrying = Self.isWaiting(record) && entry.option == nil && !record.resolveRequested
+        // A child that pushes leaves with its repository's release train when it has one.
+        if !checkingResolution, boardTrain(record, option: entry.option, quietly: retrying) { return pumpMerges() }
         let before = record
         if !retrying {
             record.state = .merging
@@ -604,7 +609,7 @@ final class ChildTabCoordinator {
         }
     }
 
-    private func finishMerge(_ result: ChildTab, from expected: ChildTab.State = .merging) {
+    func finishMerge(_ result: ChildTab, from expected: ChildTab.State = .merging) {
         guard var record = store.record(result.id), record.state == expected else { return }
         record = result
         if record.state != .merging { record.resolveRequested = false }
@@ -691,7 +696,7 @@ final class ChildTabCoordinator {
     /// checkout this often, and run again only once it changed (`heldSignature`).
     static var busyRetryInterval: UInt64 = 30_000_000_000
 
-    private func scheduleWaitingRetry() {
+    func scheduleWaitingRetry() {
         let busy = store.records.values.contains { record in
             Self.isWaiting(record) && parent(of: record)?.isStreaming == true && mayMergeWhileBusy(record, option: nil)
         }
@@ -1052,7 +1057,7 @@ final class ChildTabCoordinator {
 
     // MARK: - Bookkeeping
 
-    private func save(_ record: ChildTab) {
+    func save(_ record: ChildTab) {
         store.upsert(record)
         if let parent = parent(of: record) { updateCard(record, in: parent) }
     }
@@ -1871,33 +1876,9 @@ enum ChildTabMerge {
             return record
         }
         let target = ChildTabGit.RemoteBranch(remote: remote, branch: baseBranch)
-        guard let worktree = record.worktree, FileManager.default.fileExists(atPath: worktree) else {
-            record.state = .unmerged
-            record.note = "Its checkout is gone, so Cantrip can't rebase \(branch) onto \(target.name). Push it yourself, or Discard."
-            return record
-        }
-        if let operation = ChildTabGit.operationInProgress(worktree) {
-            record.state = .finished
-            record.note = "Waiting: \(operation) is unfinished in the child's checkout \(worktree). \(retryNote)"
-            return record
-        }
-        if let failure = unsaved(record, ChildTabGit.commitLeftovers(worktree: worktree, title: record.title)) {
-            return failure
-        }
-        guard ChildTabGit.branchExists(repo, branch) else {
-            record.state = .unmerged
-            record.note = "Its branch \(branch) is gone, so there's nothing to push."
-            return record
-        }
+        if let stopped = remotePreflight(record, repo: repo, branch: branch, base: base) { return stopped }
+        guard let worktree = record.worktree else { return record }
         record.files = ChildTabGit.numstat(repo: worktree, base: base, branch: branch)
-        if ChildTabGit.commitsAhead(repo: worktree, base: base, branch: branch) == 0 {
-            guard ChildTabGit.cleanup(repo: repo, worktree: worktree, branch: branch, force: false) else {
-                return kept(record)
-            }
-            record.state = .noChanges
-            record.note = nil
-            return record
-        }
         for attempt in 1...pushAttempts {
             let fetchError = ChildTabGit.fetch(worktree, target)
             guard ChildTabGit.commit(worktree, target.trackingRef) != nil else {
@@ -1967,6 +1948,37 @@ enum ChildTabMerge {
                 return record
             }
         }
+        return record
+    }
+
+    /// What stops a pushing child before anything is rebased or pushed (its checkout or branch is
+    /// gone, a git operation is unfinished there, its last changes couldn't be committed, or it
+    /// has no commits): its record as it stands then. Nil: it has commits to land.
+    static func remotePreflight(_ record: ChildTab, repo: String, branch: String, base: String) -> ChildTab? {
+        var record = record
+        guard let worktree = record.worktree, FileManager.default.fileExists(atPath: worktree) else {
+            record.state = .unmerged
+            record.note = "Its checkout is gone, so Cantrip can't rebase \(branch) onto \(record.target). Push it yourself, or Discard."
+            return record
+        }
+        if let operation = ChildTabGit.operationInProgress(worktree) {
+            record.state = .finished
+            record.note = "Waiting: \(operation) is unfinished in the child's checkout \(worktree). \(retryNote)"
+            return record
+        }
+        if let failure = unsaved(record, ChildTabGit.commitLeftovers(worktree: worktree, title: record.title)) {
+            return failure
+        }
+        guard ChildTabGit.branchExists(repo, branch) else {
+            record.state = .unmerged
+            record.note = "Its branch \(branch) is gone, so there's nothing to push."
+            return record
+        }
+        record.files = ChildTabGit.numstat(repo: worktree, base: base, branch: branch)
+        guard ChildTabGit.commitsAhead(repo: worktree, base: base, branch: branch) == 0 else { return nil }
+        guard ChildTabGit.cleanup(repo: repo, worktree: worktree, branch: branch, force: false) else { return kept(record) }
+        record.state = .noChanges
+        record.note = nil
         return record
     }
 

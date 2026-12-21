@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "collectSeconds": 120,
+  "verify": [
+    { "id": "check", "label": "make check", "executable": "make", "arguments": ["check"], "timeoutSeconds": 900 },
+    { "id": "tests", "label": "swift test", "executable": "swift", "arguments": ["test", "-j", "4"], "timeoutSeconds": 5400, "build": true },
+    { "id": "verify-gate", "label": "Scripts/verify-gate", "script": "Scripts/verify-gate", "timeoutSeconds": 5400, "build": true }
+  ],
+  "build": { "id": "app", "label": "make app", "executable": "make", "arguments": ["app"], "timeoutSeconds": 3600, "build": true },
+  "install": { "kind": "cantrip-host", "product": "Cantrip.app" }
+}

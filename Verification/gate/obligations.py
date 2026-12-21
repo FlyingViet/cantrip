@@ -722,4 +722,10 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
               "one that breaks a test in combination is returned with that test named; a combined-check failure is "
               "traced to the child that brought it in; a failing target blames no child; the build installs only "
               "without a deploy hold"),
+        suite("suite-release-train-child-tabs", ["ChildTabTrainXCTests"],
+              "the real child-tab coordinator: three finished children that push to one branch leave as one train, "
+              "the cards say merged, returned with the failing test, and that the install waits for the deploy hold; "
+              "the build is installed once when the hold ends; a returned child is not checked again until its "
+              "branch moved and then ships with the next train; no trusted config on the target, no train; a "
+              "failing target is checked once; this repository's own train config is usable"),
     ]

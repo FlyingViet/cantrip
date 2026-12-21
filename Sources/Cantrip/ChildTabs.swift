@@ -89,6 +89,8 @@ struct ChildTab: Codable, Equatable, Identifiable {
     var autoFixTurnsUsed: Int?
     /// Merged while its parent was working (its running turn was told, or its next message is).
     var mergedWhileParentWorked: Bool?
+    /// Its place on a release train, when its repository ships that way (`ChildTabTrain`).
+    var train: ChildTabTrainStatus?
     let createdAt: Date
     var updatedAt: Date
     var finishedAt: Date?
@@ -129,9 +131,15 @@ struct ChildTab: Codable, Equatable, Identifiable {
                             : mergesWhenIdle == true ? "Done; merges into \(base) when the parent tab is idle"
                             : "Done; waiting to merge into \(base)")
         case .merging:
+            if let train, !resolveRequested {
+                return train.id.isEmpty ? "On the next release train to \(base)"
+                    : "Release train \(train.id) to \(base): verifying"
+                        + ((train.size ?? 1) > 1 ? " with \((train.size ?? 1) - 1) more" : "")
+            }
             return resolveRequested ? "The parent tab is resolving the merge" : (pushes ? "Pushing to \(base)" : "Merging into \(base)")
         case .merged:
             return "\(pushes ? "Pushed to" : "Merged into") \(base) · \(files.count) \(files.count == 1 ? "file" : "files") +\(added) −\(removed)"
+                + (train?.deploy.map { " · \($0)" } ?? "")
         case .conflict:
             return "Merge conflict · \(conflictFiles.count) of \(conflictFiles.count + cleanFileCount) files"
         case .unmerged: return note ?? "Not merged"
@@ -266,6 +274,13 @@ struct ChildTab: Codable, Equatable, Identifiable {
         result["mergeCommit"] = mergeCommit.map { String($0.prefix(9)) }
         result["conflictExcerpt"] = conflictExcerpt
         result["note"] = note
+        if let train {
+            var object: [String: Any] = ["id": train.id, "phase": train.phase]
+            object["size"] = train.size
+            object["deploy"] = train.deploy
+            object["returns"] = train.returns
+            result["train"] = object
+        }
         result["finishedAt"] = finishedAt?.timeIntervalSince1970
         return result
     }

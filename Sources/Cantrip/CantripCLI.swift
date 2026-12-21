@@ -4,7 +4,7 @@ import Foundation
 /// `cantrip daemon|pair|config|status|doctor`: a terminal client of the running Cantrip host (the
 /// menu bar app or `--headless`), over the user-only CLI socket. Runs instead of the app.
 enum CantripCLI {
-    static let commands: Set<String> = ["daemon", "pair", "config", "status", "doctor", "cleanup", "seed-worktree", "tab", "tabs", "action", "trigger", "artifact", "runs", "handoffs", "queue", "restart", "sandbox", "telemetry", "eval", "gates", "sim", "lease", "goal", "hooks", "hook", "mcp", "api", "skills", "instructions", "secret", "secrets", "env", "weather", "build-queue", "fleet", "schedule", "deploy-hold", "deploy-holds", "privacy", "muse", "mascot", "protocol", "export", "import", "search", "records", "backup", "help"]
+    static let commands: Set<String> = ["daemon", "pair", "config", "status", "doctor", "cleanup", "seed-worktree", "tab", "tabs", "action", "trigger", "artifact", "runs", "handoffs", "queue", "restart", "sandbox", "telemetry", "eval", "gates", "sim", "lease", "goal", "hooks", "hook", "mcp", "api", "skills", "instructions", "secret", "secrets", "env", "weather", "build-queue", "fleet", "schedule", "deploy-hold", "deploy-holds", "train", "privacy", "muse", "mascot", "protocol", "export", "import", "search", "records", "backup", "help"]
 
     struct Failure: Error { let message: String; var code: Int32 = 1 }
 
@@ -41,6 +41,7 @@ enum CantripCLI {
             case "fleet": return try FleetCLI.main(Array(arguments.dropFirst()))
             case "schedule": return try schedule(Array(arguments.dropFirst()))
             case "deploy-hold", "deploy-holds": return try deployHold(Array(arguments.dropFirst()))
+            case "train": return try train(Array(arguments.dropFirst()))
             case "privacy": return try privacy(Array(arguments.dropFirst()))
             case "muse": return try muse(Array(arguments.dropFirst()))
             case "mascot": return try mascot(Array(arguments.dropFirst()))
@@ -140,6 +141,9 @@ enum CantripCLI {
       cantrip deploy-hold list | add --title TEXT [--until TIME] [--wait WAIT_ID] [--lease NAME] | release ID
                                   What keeps Cantrip installs and restarts away now, and holds of your own
                                   (`cantrip deploy-hold help`)
+      cantrip train status | show | trust [--dir PATH] [--ref origin/main]
+                                  Release trains: finished child tabs of a repository merged together,
+                                  verified, built once and installed once (`cantrip train help`)
       cantrip schedule describe LABEL --title TEXT [--detail TEXT]
                                   Plain words for one of this Mac's recurring LaunchAgents in Upcoming
       cantrip schedule list [--json] | cancel ID | resume ID
