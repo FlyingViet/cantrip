@@ -716,4 +716,10 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
               "a wait that says so, a held exclusive lease and a saved hold keep installs and restarts away: the "
               "update watcher counts no idle check, restart --now is refused and --when-idle waits, a staged build "
               "stays staged at launch, and the hold ends with its wait, lease or time"),
+        suite("suite-release-train", ["ReleaseTrainXCTests"],
+              "three child branches through the train on a real repository and the real gate engine: the two good "
+              "ones land in one push after one combined check and one build with their own gate stamps reused, the "
+              "one that breaks a test in combination is returned with that test named; a combined-check failure is "
+              "traced to the child that brought it in; a failing target blames no child; the build installs only "
+              "without a deploy hold"),
     ]

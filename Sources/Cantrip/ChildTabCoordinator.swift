@@ -1412,7 +1412,8 @@ enum ChildTabMerge {
         tabID: UUID? = nil,
         parentTabID: UUID? = nil,
         sandboxModeOverride: WorkspaceSandboxMode? = nil,
-        gateOptions: TieredGateRunOptions = .live
+        gateOptions: TieredGateRunOptions = .live,
+        report: ((TieredGateRunReport) -> Void)? = nil
     ) -> PreMergeCheckResult {
         guard preMergeCheckEnabled else { return .skipped }
         if let override = preMergeCheckOverride { return override(worktree, baseCommit) }
@@ -1493,6 +1494,7 @@ enum ChildTabMerge {
                 sem.signal()
             }
             sem.wait()
+            if case .success(let gateReport) = box.result { report?(gateReport) }
             switch box.result {
             case .success(let report):
                 let failures = report.entries.filter { $0.status == .failed }
@@ -2027,8 +2029,8 @@ enum ChildTabMerge {
         return record
     }
 
-    private static func merged(_ record: ChildTab, commit: String?, repo: String, branch: String,
-                               landed: Bool = false) -> ChildTab {
+    static func merged(_ record: ChildTab, commit: String?, repo: String, branch: String,
+                       landed: Bool = false) -> ChildTab {
         var record = record
         guard ChildTabGit.cleanup(repo: repo, worktree: record.worktree, branch: branch, force: false, landed: landed) else {
             return kept(record)

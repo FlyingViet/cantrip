@@ -102,7 +102,8 @@
 
   "gate-fixtures-current": {"tier": "GOVERNANCE", "exercises": "fixture", "summary": "the committed fixtures and phrase corpus are exactly what their generators write"},
   "ledger-coverage": {"tier": "GOVERNANCE", "exercises": "ledger", "summary": "every ledger obligation ran and passed, fixed entries keep real-code coverage, nothing was dropped since the last commit"},
-  "suite-deploy-holds": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "DeployHoldXCTests: only a wait that declares it, a held lease the fleet names exclusive and a saved hold are deploy holds, each ending with its wait, lease or time (a saved hold with no end after a day); under a hold the engine's update watcher counts no idle check (nor while the fleet check has not answered), the real restart coordinator refuses --now with 409 and keeps --when-idle armed until the hold clears, a staged build stays staged at launch, and cantrip deploy-hold adds, lists and releases holds in a file store"}
+  "suite-deploy-holds": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "DeployHoldXCTests: only a wait that declares it, a held lease the fleet names exclusive and a saved hold are deploy holds, each ending with its wait, lease or time (a saved hold with no end after a day); under a hold the engine's update watcher counts no idle check (nor while the fleet check has not answered), the real restart coordinator refuses --now with 409 and keeps --when-idle armed until the hold clears, a staged build stays staged at launch, and cantrip deploy-hold adds, lists and releases holds in a file store"},
+  "suite-release-train": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ReleaseTrainXCTests: on a real repository with an origin and the real gate engine, three child branches board one train in finish order; the two good ones land on origin/main in one fast-forward push after one combined check and one build invocation, each gate whose inputs did not change in combination keeps its stamp, and the child whose test fails only on top of another is taken off at its gate with the failing test named and its branch untouched; a failure only the combined check sees is traced by halving to the child that brought it in and the rest ship after a re-check; a target that fails by itself blames no child and gets no push; a conflict with a child ahead returns the later child; the config is read from the target branch and used only once trusted, and a shell is not a train command; the install step runs only with no wait, lease, saved or fleet hold and not on a stale fleet answer"}
  },
  "entries": [
   {
@@ -336,6 +337,14 @@
    "status": "fixed",
    "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-20: in no installed host build yet; the running host does not read deploy holds. DeployHoldXCTests 6/6 pass. Negative controls seen against deliberately broken code: with the update watcher ignoring the hold, testTheUpdateWatcherCountsNoIdleCheckUnderAHold counts 2 and 3 idle checks where 0 are expected; with a wait's flag ignored, testOnlyDeclaredHoldsHoldDeploys finds the lease alone. Removing only evaluatePending's own hold check was not caught: a --when-idle restart is still held through the busy list, which names the hold."},
    "obligations": ["suite-deploy-holds"]
+  },
+  {
+   "id": "release-train",
+   "title": "Finished child tabs landed on main one at a time and nothing built or installed them: two children's commits sat on origin/main until a hand-written handoff installed them. Children that push to one branch now ship as a release train: applied in finish order, each verified as it boards with its gate stamps reused, one combined check and one build, a child that fails in combination returned to its tab with the failing output, the rest pushed in one fast-forward, and the one build installed only when no deploy hold is active (behaviour change)",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "fixed",
+   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-20: in no installed host build yet, so no train has run on a real child tab. ReleaseTrainXCTests 7/7 pass. Negative controls seen against deliberately broken code: with the search for the failing child skipped (the last child on board blamed), testACombinedCheckFailureIsTracedToTheChildThatBroughtItIn returns alpha-three as well as combo-needs-ten and testATargetThatFailsByItselfBlamesNoChildAndGetsNoPush returns a child for the target's own failure; with the install step ignoring deploy holds, testTheTrainDoesNotInstallOverADeployHoldAndInstallsOnceItClears fails at 'expected a hold'."},
+   "obligations": ["suite-release-train"]
   }
  ],
  "unresolved_failures": [
