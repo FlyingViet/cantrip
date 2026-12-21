@@ -403,7 +403,7 @@
   {
    "id": "model-limit-blocked-whole-backend",
    "title": "A refusal naming one model (Claude Code's \"You've hit your Fable limit\") blocked every model on the backend, so Opus turns and child tabs failed over to Antigravity",
-   "refs": {"handoffs": ["A7B3ADB8"], "commits": []},
+   "refs": {"handoffs": ["A7B3ADB8"], "commits": ["77bbf90d"]},
    "status": "fixed",
    "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-21: on branch cantrip/child/per-model-usage-limits-a7b3ad; in no installed host build yet (deploy hold)."},
    "obligations": ["diff-model-scoped-limits", "diff-limit-classification", "trace-failover-kernel"]
@@ -411,7 +411,7 @@
   {
    "id": "usage-read-lift-flap-at-full",
    "title": "A usage read showing a window at 99-100% used lifted the limit a read had set, and the next read set it again (Antigravity gemini-5h, every 20-40 minutes overnight)",
-   "refs": {"handoffs": ["A7B3ADB8"], "commits": []},
+   "refs": {"handoffs": ["A7B3ADB8"], "commits": ["46091f82"]},
    "status": "fixed",
    "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-21: on branch cantrip/child/per-model-usage-limits-a7b3ad; in no installed host build yet (deploy hold)."},
    "obligations": ["diff-model-scoped-limits"]
