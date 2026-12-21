@@ -78,6 +78,8 @@
   "suite-handoff-proved-later": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "HandoffProvedLaterXCTests: on the real delegations, sessions and Upcoming a handoff with its finish line proved and later proofs open ends met plus waiting with nothing sent back; each proof has one Upcoming step however often Home refreshes; a due step runs Cantrip's own check of that one proof once and delivers no message; a cancelled step tells the handoff; stored items decode leniently; telemetry counts a waiting handoff apart from a failed one with first pass over graded handoffs only; cantrip handoffs --json has the Done when notes unless --no-notes"},
   "suite-home-prefix-counts-own-turns": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "HomeFTS5RetrievalXCTests in the gate's own test process, after HandoffProvedLaterXCTests, which leaves a Home transcript behind: the prefix test saves a leftover Home transcript itself, the new Home session restores it, and the two turns it sends are the only user turns counted, each with its prompt usage"},
   "contract-home-prefix-test-starts-empty": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the Home prefix test saves a leftover Home transcript, creates the Home session and empties its messages before the first turn, in that order"},
+  "suite-home-run-blob-cleanup-off-main": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "HomeRunBlobCleanupXCTests: retiring a real Home background run (discardCantripHomeRun) returns with the run's rows deleted and its blob still on disk while the maintenance queue is held, and the cleanup removes it once the queue runs; a full cleanup started from another thread between a session event's blob being indexed and its row being written deletes nothing, and the blob still loads"},
+  "contract-home-run-blob-prune-deferred": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "deleteSession queues the unreferenced-blob cleanup instead of running it inline, and a session event's blob is stored inside the transaction that references it"},
   "suite-smart-tier-routes-unpinned": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SmartTierRoutingXCTests on the real ChatSession and router: an automated child-tab first turn with an inherited pin is routed (deep kept), an owner pin is not, a model at its own usage limit yields to the next on the same backend, and the inherited flag survives a reload"},
   "contract-smart-tier-inherited-pin-not-owner-pin": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "inherited pins are not owner pins, child tabs copy pins as inherited, and smart routing runs before the backup chain and no longer skips automated turns"},
   "suite-tab-model-cli": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "TabModelCLIXCTests: cantrip tab model get and set through the real CLI socket and HostControl, revision-checked, refusals for stale revisions, unknown models and backends and unrelated tabs; inherited pins survive a same-selection re-save and stay off the wire"},
@@ -397,6 +399,14 @@
    "obligations": ["suite-smart-tier-routes-unpinned", "contract-smart-tier-inherited-pin-not-owner-pin"]
   },
   {
+   "id": "home-run-retire-scans-blobs-on-main-thread",
+   "title": "Retiring a Home background run deleted its transcript and then scanned every row that can reference a blob for unreferenced blobs, on the main thread: 16 of 17 main-thread stalls in a day (71.8 s, 2.5 to 7.4 s each) on a 1.45 GB state database. A session event's blob was also stored outside the transaction that references it, so a cleanup in between could delete a blob that was about to be referenced",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "fixed",
+   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-21: HomeRunBlobCleanupXCTests pass (2 tests). Negative controls seen: with deleteSession pruning inline again, the retire test fails (the blob is gone when the retire returns); with the session-event blob stored before its transaction again, the race test fails 3 assertions (the cleanup deletes 1 blob and the referenced blob no longer loads)."},
+   "obligations": ["suite-home-run-blob-cleanup-off-main", "contract-home-run-blob-prune-deferred"]
+  },
+  {
    "id": "shared-turn-event-checkpoint-contract",
    "title": "Context checkpoints were Claude Code only and macOS only: a shared normalized turn-event contract (Specs/turn-events/) and per-backend capability declaration now drive both the macOS Swift and Windows TypeScript checkpoint engines, with MCP-relay and host-terminal tool-result fallbacks where a backend takes no mid-turn input and transcript context estimation where it reports no per-call usage (behaviour change)",
    "refs": {"handoffs": ["E8FAF1B7"], "commits": ["ca04eb28", "2f244758", "eb3e037d", "fd6a1f42"]},
@@ -699,6 +709,14 @@
    "summary": "Neither host has an installed build with the cluster kernel yet (deploy hold), so cantrip cluster status on the installed Mac has not listed real members, and the single-device process, port, start time and memory gate has not been measured on an installed build.",
    "evidence": "2026-12-21: suites pass against the built sources and a throwaway coordinator; pending install.",
    "closes_when": "After install, cantrip cluster status on the Mac mini lists the Mac mini, Studio and the NAS with correct probes, and a fresh single-device check shows no extra process or port with start time and idle memory within 2 percent and 5 MB of the pre-install baseline."
+  },
+  {
+   "id": "home-run-blob-cleanup-unproven-on-host",
+   "entry": "home-run-retire-scans-blobs-on-main-thread",
+   "kind": "external wait",
+   "summary": "The fix is proven on a scratch store and a copy of a large database, not yet on the installed host over a day of Home runs.",
+   "evidence": "2026-12-21: before the fix, 16 main-stall samples in 24 h showed StateDatabase.hasUnreferencedBlobs under CantripHomeBackgroundRunner.retire.",
+   "closes_when": "Over 24 h on a host with the fix, no main-stall sample shows hasUnreferencedBlobs or pruneUnreferencedBlobs."
   },
   {
    "id": "cluster-phase1-settings-devices-page",

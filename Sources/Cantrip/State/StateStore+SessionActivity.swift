@@ -70,7 +70,8 @@ extension StateStore {
     // MARK: - Deferred blob cleanup
 
     /// Runs `pruneUnreferencedBlobs()` on a background queue, one at a time. Retrieval used to run
-    /// it inline before every handoff search and waited for its scan of `session_events`.
+    /// it inline before every handoff search, and `deleteSession` on the main thread when Home
+    /// retired a run; both waited for its scan of `session_events`.
     func pruneBlobsInBackground() {
         let alreadyQueued: Bool = activityLock.withLock {
             defer { blobPruneQueued = true }
@@ -85,7 +86,7 @@ extension StateStore {
             } catch StateDatabase.Failure.closed {
                 // The store was closed before its turn came; nothing to clean up through it.
             } catch {
-                Log.write("state-store: handoff blob prune deferred for retry: \(error.localizedDescription)")
+                Log.write("state-store: blob prune deferred for retry: \(error.localizedDescription)")
             }
         }
     }

@@ -428,13 +428,11 @@ final class StateStore: @unchecked Sendable {
             try database.run("DELETE FROM sessions WHERE id = ?", [.text(sid)])
             noteSessionRowDeleted(sessionID)
         }
-        // Scrub any >64 KB external blob files orphaned by deleting this private/revoked session.
-        // Metadata stays intact for retry if an unlink fails.
-        do {
-            _ = try database.pruneUnreferencedBlobs()
-        } catch {
-            fputs("cantrip-state: deleteSession blob prune failed (retained for retry): \(error)\n", stderr)
-        }
+        // Scrub any >64 KB external blob files orphaned by deleting this session, behind the
+        // caller: the scan reads every row that can reference a blob (seconds on a large, cold
+        // database), and Home retires its background runs on the main thread. Metadata stays
+        // intact for retry if an unlink fails.
+        pruneBlobsInBackground()
     }
 
     // MARK: - Unified Durable Session Events (`session_events`)
@@ -492,10 +490,12 @@ final class StateStore: @unchecked Sendable {
         guard !isWriteBlocked(sessionID) else { return 0 }
         let redactedPayload = SecretRedaction.redact(payloadData)
         let redactedSSE = sseJSON.map { String(decoding: SecretRedaction.redact(Data($0.utf8)), as: UTF8.self) }
-        let encoded = try database.encodePayload(redactedPayload, mimeType: "application/json")
         let ts = timestamp.timeIntervalSince1970
         let sid = sessionID.uuidString
         try database.inTransaction {
+            // Store the blob in the transaction that references it: a cleanup between the two
+            // would see it unreferenced and delete it.
+            let encoded = try database.encodePayload(redactedPayload, mimeType: "application/json")
             try ensureSessionRow(id: sessionID, now: timestamp)
             try database.run(
                 """

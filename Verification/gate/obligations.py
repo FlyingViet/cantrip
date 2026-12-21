@@ -826,6 +826,10 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
               "a child tab's handoff graded not met only because its commit wasn't on origin/main is re-checked once, "
               "with git's word that it is there now, and ends met with nothing sent to any tab; nothing is re-checked "
               "while the commit isn't on the remote branch, whatever the record says"),
+        suite("suite-home-run-blob-cleanup-off-main", ["HomeRunBlobCleanupXCTests"],
+              "retiring a real Home background run leaves the unreferenced-blob scan to the maintenance queue "
+              "and the cleanup still removes the run's blob; a cleanup started between a session event's blob "
+              "being indexed and its row being written deletes nothing"),
         suite("suite-smart-tier-routes-unpinned", ["SmartTierRoutingXCTests"],
               "Smart tier routing on the real ChatSession: an automated child-tab turn with an inherited pin is "
               "routed (deep kept for a first-pass implementation turn), an owner's pin is not, a model at its own "

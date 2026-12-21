@@ -612,6 +612,7 @@ final class HomeFTS5RetrievalXCTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: blobPath))
         store.revokeSession(bigPrivID)
         try store.deleteSession(bigPrivID)
+        store.waitForBackgroundMaintenance()
         XCTAssertFalse(FileManager.default.fileExists(atPath: blobPath),
                        "Deleting a private/revoked session must prune orphaned >64 KB blob files immediately")
 

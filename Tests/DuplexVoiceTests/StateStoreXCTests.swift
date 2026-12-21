@@ -87,7 +87,7 @@ final class StateStoreXCTests: XCTestCase {
         XCTAssertEqual(pruned, 1)
         XCTAssertFalse(FileManager.default.fileExists(atPath: blobFile.path))
 
-        // Deleting a session also immediately scrubs any >64 KB blob files it owned.
+        // Deleting a session also scrubs any >64 KB blob files it owned, on the background queue.
         let msg2 = ChatMessage(role: .assistant, text: bigText + "-session-delete")
         try store.saveMessages(sessionID: sessionID, messages: [msg2], sessionTitle: "Blob test")
         var blobHash2: String?
@@ -98,6 +98,7 @@ final class StateStoreXCTests: XCTestCase {
         let blobFile2 = store.blobsDirectory.appendingPathComponent("\(String(hash2.prefix(2)))/\(hash2).blob")
         XCTAssertTrue(FileManager.default.fileExists(atPath: blobFile2.path))
         try store.deleteSession(sessionID)
+        store.waitForBackgroundMaintenance()
         XCTAssertFalse(FileManager.default.fileExists(atPath: blobFile2.path))
     }
 

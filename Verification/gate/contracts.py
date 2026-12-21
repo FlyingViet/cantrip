@@ -574,6 +574,20 @@ CONTRACTS = [
          "!model.isEmpty && ModelTier(model: model) == nil"),
     ),
     Contract(
+        "contract-home-run-blob-prune-deferred",
+        "deleting a session (as retiring a Home run does) queues the unreferenced-blob cleanup instead of "
+        "running it on the caller's thread, and a session event's blob is stored inside the transaction "
+        "that references it",
+        [("Sources/Cantrip/State/StateStore.swift",
+          ["noteSessionRowDeleted(sessionID)", "pruneBlobsInBackground()",
+           "try database.inTransaction {",
+           "let encoded = try database.encodePayload(redactedPayload, mimeType: \"application/json\")",
+           "INSERT OR REPLACE INTO session_events("])],
+        ("Sources/Cantrip/State/StateStore.swift",
+         "        pruneBlobsInBackground()\n    }\n",
+         "        _ = try? database.pruneUnreferencedBlobs()\n    }\n"),
+    ),
+    Contract(
         "contract-home-prefix-test-starts-empty",
         "the Home prefix test saves a leftover Home transcript, sees the new session restore it, and empties "
         "it before its first turn",

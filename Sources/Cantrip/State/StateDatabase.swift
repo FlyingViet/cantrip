@@ -950,8 +950,12 @@ final class StateDatabase: @unchecked Sendable {
             """,
             [.text(hash), .text(relativePath), .int(data.count), .text(mimeType), .double(Date().timeIntervalSince1970)]
         )
+        blobStoredHookForTesting?(hash)
         return hash
     }
+
+    /// Called after `storeBlob` indexes a blob, before the caller references it. Tests only.
+    nonisolated(unsafe) var blobStoredHookForTesting: ((String) -> Void)?
 
     func loadBlob(hash: String) throws -> Data {
         var relativePath: String?
