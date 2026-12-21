@@ -737,7 +737,7 @@
    "entry": "shared-turn-event-checkpoint-contract",
    "kind": "external wait",
    "summary": "Neither the macOS host nor the Windows PC has an installed build with the cross-backend checkpoint contract yet (deploy hold wait:B630FECB), and the conformance tests drive scripted CLIs rather than signed-in Codex, Copilot, Antigravity or ACP providers.",
-   "evidence": "2026-12-20: BackendCheckpointConformanceXCTests (5/5) and Windows tests/checkpoint-host.test.ts (4/4) pass against scripted CLIs and the real MCP relay / host terminal. Pending install.",
+   "evidence": "2026-12-20: BackendCheckpointConformanceXCTests (5/5) and Windows tests/checkpoint-host.test.ts (4/4) pass against scripted CLIs and the real MCP relay / host terminal. Pending install. 2026-12-21: under load the gate saw one checkpoint instead of two for Copilot and Antigravity, because the scripted agents did not wait for the request (0.12 s late reproduces it, also for Codex). Their tool at the ceiling now ends once the request is in, and the counts are exact: Codex 2, Copilot 3, Antigravity 2, also with the request 0.4 s late; a request that is never sent still fails.",
    "closes_when": "After install, at least one long non-Claude turn on macOS shows 2 or more checkpoint segments in cantrip telemetry turns --json and finishes, and a Windows-hosted long turn on winpc checkpoints and continues."
   },
   {

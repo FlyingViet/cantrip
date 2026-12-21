@@ -22,6 +22,15 @@ final class BackendCheckpointConformanceXCTests: XCTestCase {
     Evidence: every step so far printed ok
     ```
     """
+    /// The ceiling the long turns run with.
+    ///
+    /// A real step takes seconds, so a request sent while a tool runs is there before the next
+    /// model call. A scripted step takes milliseconds, and the host first reads git and the tab's
+    /// leases: on a busy Mac the agent ran ten more steps before the request, and too few were left
+    /// for a second checkpoint. So the scripted tool of a call at the ceiling ends once the request
+    /// is in. A request that never comes is not made up: after 10 s the agent goes on without it.
+    /// (The ACP agent needs none of this: each of its steps starts a process, so load slows both.)
+    private static let ceiling = 60_000
     private static let policyKeys = [Policy.Key.enabled, Policy.Key.contextTokens, Policy.Key.minToolCalls, Policy.Key.toolCalls,
                                      Policy.Key.inputTokens, Policy.Key.wallMinutes, Policy.Key.floorTokens]
     private static let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -44,7 +53,7 @@ final class BackendCheckpointConformanceXCTests: XCTestCase {
         // A small ceiling, so a scripted turn of a few dozen steps passes it more than once.
         let defaults = CantripPaths.defaults
         defaults.set(true, forKey: Policy.Key.enabled)
-        defaults.set(60_000, forKey: Policy.Key.contextTokens)
+        defaults.set(Self.ceiling, forKey: Policy.Key.contextTokens)
         defaults.set(8, forKey: Policy.Key.minToolCalls)
     }
 
@@ -196,9 +205,10 @@ final class BackendCheckpointConformanceXCTests: XCTestCase {
     /// in a file: a reset stops the server, and the next thread is a new process.
     private static let codexServer = #"""
     #!/usr/bin/env python3
-    import json, os, select, sys
+    import json, os, select, sys, time
     log = open(os.environ["FAKE_CODEX_LOG"], "a")
     STATE, TOTAL, CHECKPOINT = os.environ["FAKE_CODEX_STATE"], int(os.environ["FAKE_CODEX_STEPS"]), os.environ["FAKE_CHECKPOINT"]
+    CEILING = int(os.environ["FAKE_CEILING"])
     characters, results, asked, running, current, pending = [0], [0], [False], [False], ["turn-0"], [b""]
     def record(entry):
         log.write(json.dumps(entry) + "\n"); log.flush()
@@ -270,6 +280,8 @@ final class BackendCheckpointConformanceXCTests: XCTestCase {
         shell = "/bin/zsh -lc 'echo step %d'" % number
         item("commandExecution", "started", {"id": "exec-%d" % number, "command": shell, "status": "inProgress"})
         pump(0.004)
+        deadline = time.time() + 10
+        while context >= CEILING and running[0] and not asked[0] and time.time() < deadline: pump(0.004)
         item("commandExecution", "completed", {"id": "exec-%d" % number, "command": shell, "status": "completed",
                                                "aggregatedOutput": "ok\n", "exitCode": 0})
         results[0] += 4000
@@ -305,6 +317,7 @@ final class BackendCheckpointConformanceXCTests: XCTestCase {
             environment["FAKE_CODEX_LOG"] = log.path
             environment["FAKE_CODEX_STATE"] = state.path
             environment["FAKE_CODEX_STEPS"] = String(steps)
+            environment["FAKE_CEILING"] = String(Self.ceiling)
             environment["FAKE_CHECKPOINT"] = Self.checkpoint
             return CodexAppServer(executable: script.path, arguments: arguments, environment: environment,
                                   directory: URL(fileURLWithPath: workdir))
@@ -314,7 +327,7 @@ final class BackendCheckpointConformanceXCTests: XCTestCase {
 
         try await run(tab, "Run all \(steps) steps of the sweep and report the totals.")
         let checkpoints = try assertCheckpointed(tab, backend: "Codex", toolCalls: steps, channel: .midTurn, estimated: false)
-        XCTAssertGreaterThanOrEqual(checkpoints, 2, "31 steps of 4,000 tokens pass a 60,000-token ceiling more than once")
+        XCTAssertEqual(checkpoints, 2, "31 steps of 4,000 tokens pass a 60,000-token ceiling more than once")
 
         let received = jsonLines(log)
         func sent(_ method: String) -> [[String: Any]] {
@@ -358,7 +371,7 @@ final class BackendCheckpointConformanceXCTests: XCTestCase {
     /// `assistant.usage`, like Copilot CLI. Steps are counted in a file across sessions.
     private static let copilotSDK = #"""
     import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
-    const STATE = __STATE__, LOG = __LOG__, TOTAL = __TOTAL__, CHECKPOINT = __CHECKPOINT__;
+    const STATE = __STATE__, LOG = __LOG__, TOTAL = __TOTAL__, CHECKPOINT = __CHECKPOINT__, CEILING = __CEILING__;
     const log = entry => appendFileSync(LOG, JSON.stringify(entry) + '\n');
     const done = () => { try { return parseInt(readFileSync(STATE, 'utf8'), 10) || 0; } catch { return 0; } };
     let sessions = 0;
@@ -388,12 +401,15 @@ final class BackendCheckpointConformanceXCTests: XCTestCase {
           writeFileSync(STATE, String(number + 1));
           const id = `bash-${number + 1}`;
           emit({ type: 'tool.execution_start', data: { toolCallId: id, toolName: 'bash', arguments: { command: `echo step ${number + 1}` } } });
-          setTimeout(() => {
+          const deadline = Date.now() + 10000;
+          const complete = () => {
             if (run !== generation) return;
+            if (context >= CEILING && !asked && Date.now() < deadline) return setTimeout(complete, 4);
             emit({ type: 'tool.execution_complete', data: { toolCallId: id, success: true, result: { content: 'ok' } } });
             results += 4000;
             step(run);
-          }, 4);
+          };
+          setTimeout(complete, 4);
         }, 4);
         return {
           rpc: { tasks: { async list() { return { tasks: [] }; }, async cancel() { return { cancelled: false }; } } },
@@ -463,6 +479,7 @@ final class BackendCheckpointConformanceXCTests: XCTestCase {
             .replacingOccurrences(of: "__STATE__", with: literal(state.path))
             .replacingOccurrences(of: "__LOG__", with: literal(log.path))
             .replacingOccurrences(of: "__TOTAL__", with: String(steps))
+            .replacingOccurrences(of: "__CEILING__", with: String(Self.ceiling))
             .replacingOccurrences(of: "__CHECKPOINT__", with: literal(Self.checkpoint))
         let sdkURL = "data:text/javascript;base64," + Data(sdk.utf8).base64EncodedString()
         let discovery = "function resolveCopilotRuntime() { return {sdk: '\(sdkURL)', runtime: 'fixture'}; }"
@@ -479,7 +496,7 @@ final class BackendCheckpointConformanceXCTests: XCTestCase {
 
         try await run(tab, "Run all \(steps) steps of the sweep and report the totals.")
         let checkpoints = try assertCheckpointed(tab, backend: "Copilot", toolCalls: steps, channel: .midTurn, estimated: false)
-        XCTAssertGreaterThanOrEqual(checkpoints, 2)
+        XCTAssertEqual(checkpoints, 3, "every 11th of the 33 steps reaches the ceiling")
 
         let entries = jsonLines(log)
         func texts(_ event: String) -> [String] { entries.filter { $0["event"] as? String == event }.compactMap { $0["text"] as? String } }
@@ -669,6 +686,10 @@ final class BackendCheckpointConformanceXCTests: XCTestCase {
                 sink(.activity(ToolActivity(id: id, title: "Status \(number)", toolName: "sample_status", state: .running,
                                             input: "{}", output: nil, fileChanges: [])))
                 tools.asyncAfter(deadline: .now() + 0.01) { [self] in
+                    let deadline = Date().addingTimeInterval(10)
+                    while context >= BackendCheckpointConformanceXCTests.ceiling, ToolResultNotes.shared.isEmpty, Date() < deadline {
+                        usleep(4_000)
+                    }
                     let text = callTool(session, number)
                     DispatchQueue.main.async { [self] in
                         guard run == generation, let sink = self.sink else { return }
@@ -780,7 +801,7 @@ final class BackendCheckpointConformanceXCTests: XCTestCase {
         tab.workdir = directory.path
         try await run(tab, "Run all \(steps) steps of the sweep and report the totals.")
         let checkpoints = try assertCheckpointed(tab, backend: "Antigravity", toolCalls: steps, channel: .toolResult, estimated: false)
-        XCTAssertGreaterThanOrEqual(checkpoints, 2)
+        XCTAssertEqual(checkpoints, 2, "28 steps of 4,000 tokens pass the ceiling twice")
         XCTAssertEqual(agent.injections, 0, "nothing is injected into the turn")
         XCTAssertEqual(agent.notesRead.count, checkpoints, "one request per checkpoint, each read in a tool result")
         XCTAssertTrue(agent.notesRead.allSatisfy { $0.hasSuffix(ContextCheckpoint.requestNote(.context)) })
