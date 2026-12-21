@@ -232,6 +232,75 @@ the user's quote `Never publish the result.` and `Done when: Reproduce, then
 pass QueueTests.testEmptyKey`. The generated headers of incidents and
 specialist-specific reporting instructions are not rewritten.
 
+## Checkpoints in long turns
+
+A turn sends its whole context again with every model call. A project or child
+tab's turn that runs for hours makes hundreds of calls, each carrying everything
+the turn has read so far, and the tab's next turn inherits that context. On the
+day this was measured, five such turns used 41% of the day's input tokens.
+
+When a turn on Claude Code has run at least 40 tool calls and its context is at
+180,000 tokens or more, Cantrip asks the agent at its next tool step to write a
+checkpoint and end the turn:
+
+````
+```cantrip-checkpoint
+Goal: …
+State: …
+Open waits: …
+Next steps: …
+Evidence: …
+Workspace: …
+Unresolved: …
+```
+````
+
+The first four parts are required. Cantrip then starts a new backend session in
+the same run and sends it the checkpoint, the original request, and what Cantrip
+itself knows about the tab: its folder and git branch, registered waits, leases,
+child tabs, queued messages and any notes you sent mid-turn. The reply bubble,
+the queue, the waits and the Done-when check carry on as one turn, and the
+transcript shows a "Checkpoint N: continued in a fresh context" step.
+
+The same request is also made at 150 tool calls, 40M input tokens or 60 minutes
+in one segment, but only while the context is at least 100,000 tokens: below
+that a new session saves nothing. Count and time alone are not the trigger
+because Claude Code compacts its own context near its limit, so on the measured
+day those three limits alone would have saved about 4% of input tokens against
+about 20% for the context ceiling.
+
+A checkpoint is never taken:
+
+- in the middle of a tool call (the request is read after the running step's
+  result);
+- while the tab holds a resource lease or a simulator, or the backend has
+  background work running (the request is put off and made again 20 tool calls
+  later);
+- without a complete checkpoint: an incomplete one is asked for once more in
+  the same session, and if it is still incomplete the run keeps its context and
+  checkpoints are off for the rest of that run;
+- in Cantrip Home, Familiar, specialist agents, private tabs or council runs.
+
+If the agent finishes the task instead of writing a checkpoint, the turn simply
+ends. If the host stops right after a checkpoint, Continue carries the last
+checkpoint into the resumed run.
+
+Settings › Home & tabs › Tabs has **Checkpoint long turns** and the context
+size that triggers one (40,000 to 900,000 tokens). `defaults write` keys
+`contextCheckpointMinToolCalls`, `contextCheckpointToolCalls`,
+`contextCheckpointInputTokens`, `contextCheckpointWallMinutes` and
+`contextCheckpointFloorTokens` set the rest.
+
+`cantrip telemetry turns --json` keeps one row per turn. `profile.checkpoints`
+is the number taken (absent for exempt turns) and `profile.segments` lists each
+segment's `index`, `toolCalls`, `modelCalls`, `inputTokens`,
+`firstContextTokens`, `peakContextTokens`, `wallMS` and, when a checkpoint ended
+it, `endedBy` (`context`, `toolCalls`, `inputTokens` or `wallTime`).
+
+Only Claude Code tabs are checkpointed; see the known gaps in
+[BACKEND-ONBOARDING.md](../BACKEND-ONBOARDING.md). How the real CLI answers the
+request under load has not been measured on an installed host yet.
+
 ## Reading the metrics
 
 `cantrip telemetry prompts --days 7 [--json]` groups like-for-like requests;

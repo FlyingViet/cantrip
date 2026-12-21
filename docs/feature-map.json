@@ -1613,6 +1613,33 @@
       }
     },
     {
+      "id": "macos-context-checkpoints",
+      "platform": "macos",
+      "title": "Long Turns Checkpoint and Continue in a Fresh Context (Same Run, Segments in Telemetry)",
+      "ownerPaths": [
+        "Sources/Cantrip/ContextCheckpoint.swift",
+        "Sources/Cantrip/Session/ChatSessionContextCheckpoint.swift",
+        "Sources/Cantrip/HarnessTurnProfile.swift",
+        "Sources/Cantrip/Backends/ClaudeCodeBackend.swift",
+        "Tests/DuplexVoiceTests/ContextCheckpointXCTests.swift",
+        "Verification/reference/context_checkpoints.py"
+      ],
+      "navigation": "Give a Claude Code project or child tab a long task -> once the turn has run 40 tool calls and its context passes 180,000 tokens the reply shows 'Checkpoint 1: continued in a fresh context' and carries on as the same turn -> `cantrip telemetry turns --json` lists that turn's `profile.checkpoints` and `profile.segments`. Settings -> Home & tabs -> Tabs -> 'Checkpoint long turns' turns it off or changes the size.",
+      "driver": "shell-test",
+      "spec": {
+        "command": ["swift", "test", "-j", "3", "--filter", "ContextCheckpointXCTests"]
+      },
+      "proof": {
+        "assertions": [
+          "A scripted 45-step turn on the real ChatSession runs as 4 backend sessions in one run and one reply; each new session starts under half the context before it, from a prompt holding the checkpoint, the registered wait, the branch and the original request",
+          "No checkpoint is asked for while the tab holds a lease or the backend has background work, and one written under a lease keeps its session",
+          "An incomplete checkpoint is asked for once more and never replaces a context; a task that finishes instead simply ends",
+          "Home, Familiar, specialist agents, private tabs, backends without support and the setting leave a turn alone",
+          "One telemetry row per turn carries `checkpoints` and per-segment tool calls, input tokens and first and peak context"
+        ]
+      }
+    },
+    {
       "id": "macos-handoff-resume",
       "platform": "macos",
       "title": "Home Handoffs Follow a Failed Run's Resume (Record, Card, History & Done-When)",

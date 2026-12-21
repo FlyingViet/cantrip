@@ -641,6 +641,16 @@ In the message text a mention is `@[Label](cantrip-tab:<tab ID>)`; clients show
 it as *@Label*. See [Tab mentions](remote-control.md#tab-mentions) for the
 Remote fields.
 
+### Checkpoints in long turns
+
+A Claude Code tab's turn that has grown large (40 tool calls and a 180,000-token
+context by default) writes a checkpoint and continues in a fresh context, as the
+same turn: the transcript shows "Checkpoint N: continued in a fresh context".
+Open waits, leases, the branch and unresolved findings are carried over, and no
+checkpoint is taken while the tab holds a lease. Turn it off or change the size
+in Settings › Home & tabs › Tabs. Details:
+[prompt efficiency](prompt-efficiency.md#checkpoints-in-long-turns).
+
 ### Background waiters
 
 After starting a long external build, TestFlight upload, download, or similar
