@@ -4,6 +4,7 @@
 import type {
   BackendHealth, SettingsField, SettingsManifest, SettingsSection, SettingsValue,
 } from "../../api/types";
+import type { IconName } from "../icons";
 import { isFieldVisible } from "./macSettingsLogic";
 
 export type SettingsDestinationID = "general" | "models" | "workspace" | "tools" | "voice" | "devices" | "privacy";
@@ -14,7 +15,7 @@ export interface SettingsDestinationMeta {
   id: SettingsDestinationID;
   title: string;
   summary: string;
-  icon: string;
+  icon: IconName;
   legacyValue: string;
 }
 
@@ -25,7 +26,7 @@ export const SETTINGS_DESTINATIONS: readonly SettingsDestinationMeta[] = [
   { id: "workspace", title: "Workspace & Memory", summary: "Cantrip Home, tabs, memory vault, Muse and build resources", icon: "house", legacyValue: "home" },
   { id: "tools", title: "Tools & Integrations", summary: "MCP servers, Skills, Hooks, GitHub and OpenAI API", icon: "point.3.connected", legacyValue: "tools" },
   { id: "voice", title: "Voice & Alerts", summary: "Full-Duplex Voice, speech, dictation and reply voice", icon: "waveform", legacyValue: "voice" },
-  { id: "privacy", title: "Privacy & Safety", summary: "Location, personal context, Privacy Gate, Policy, Sandbox and Secrets", icon: "lock.shield", legacyValue: "location" },
+  { id: "privacy", title: "Privacy & Safety", summary: "Location, personal context, Privacy Gate, Policy, Sandbox and Secrets", icon: "lock.shield.fill", legacyValue: "location" },
 ];
 
 export const LAST_PAGE_V2_KEY = "cantrip.settings.lastPage.v2";

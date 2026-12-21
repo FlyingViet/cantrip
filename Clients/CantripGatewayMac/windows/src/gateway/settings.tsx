@@ -7,7 +7,7 @@ import { render, type JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import "./styles/app.css";
 import "./settings.css";
-import { Icon, type IconName } from "./ui/icons";
+import { Icon } from "./ui/icons";
 import { APIError } from "./api/client";
 import type { BackendsAction, BackendsSnapshot, GitHubAuth, MCPSnapshot, SettingsManifest, SettingsRequest, SettingsSection } from "./api/types";
 import { githubPresentation, githubSignInWaiting } from "./ui/sheets/sheetLogic";
@@ -353,7 +353,7 @@ function SettingsApp(): JSX.Element {
                 <button key={item.id} type="button" role="tab" id={`settings-tab-${item.id}`} data-tab={item.id}
                   class="settings-nav-item" aria-selected={item.id === current.id} aria-controls="settings-panel"
                   tabIndex={item.id === current.id ? 0 : -1} onClick={() => choose(item.id)}>
-                  <Icon name={item.icon as IconName} size={18} />
+                  <Icon name={item.icon} size={18} />
                   <span class="settings-nav-text">
                     <span class="settings-nav-title">{item.title}</span>
                   </span>

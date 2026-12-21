@@ -6,6 +6,7 @@ import {
   projectSettingsManifest, restoreSettingsDestination, saveSettingsDestination, searchSettings,
   SETTINGS_DESTINATIONS,
 } from "../src/gateway/ui/settings/settingsProjection";
+import { symbolIcon } from "../src/gateway/ui/icons";
 
 function makeMemoryStorage(): { getItem(k: string): string | null; setItem(k: string, v: string): void; data: Record<string, string> } {
   const data: Record<string, string> = {};
@@ -164,5 +165,12 @@ describe("7-page Windows settings projection, migration, and search", () => {
 
     const leaked = searchSettings("/tmp/private-ws", fullManifest, values, "Studio Mac");
     expect(leaked).toEqual([]);
+  });
+});
+
+describe("the Settings sidebar", () => {
+  it("draws every destination's icon: a missing one leaves the whole window blank", () => {
+    expect(SETTINGS_DESTINATIONS.filter((item) => symbolIcon(item.icon) !== item.icon).map((item) => item.icon)).toEqual([]);
+    expect(symbolIcon("lock.shield"), "control: the icon 0.5.2 to 0.5.5 asked for doesn't exist").toBeUndefined();
   });
 });
