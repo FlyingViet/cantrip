@@ -94,7 +94,7 @@ extension RemoteControlServer {
     """
 
     static let webAppActivityScript = """
-    function isActiveSession(item){return item.id===selected||Boolean(item.isStreaming)||(item.pendingInputCount||0)>0||isSessionWaiting(item)||(item.queuedCount||0)>0||(item.backgroundTaskCount||0)>0||item.isLocked===true}
+    function isActiveSession(item){return item.id===selected||Boolean(item.isStreaming)||(item.pendingInputCount||0)>0||isSessionWaiting(item)||isSessionChecking(item)||(item.queuedCount||0)>0||(item.backgroundTaskCount||0)>0||item.isLocked===true}
     function partitionWebSessions(list){const activeIDs=new Set(list.filter(isActiveSession).map(i=>i.id));for(const i of list)if(activeIDs.has(i.id)&&i.parentID)activeIDs.add(i.parentID);const active=[],idle=[];for(const i of list)(activeIDs.has(i.id)?active:idle).push(i);return {active,idle}}
     function pushSidebarPartitioned(order,list,groupID){const {active,idle}=partitionWebSessions(list);for(const item of active)order.push({item});
       if(idle.length){order.push({idleGroup:{id:groupID,count:idle.length}});if(expandedIdleGroups.has(groupID))for(const item of idle)order.push({item})}}

@@ -48,10 +48,10 @@ enum CantripTabGrouping {
         return groups
     }
 
-    /// A collapsed group still shows the open tab and tabs that are working, waiting on a registered wait, or waiting for an answer.
+    /// A collapsed group still shows the open tab and tabs that are working, running checks, waiting on a registered wait, or waiting for an answer.
     static func visible(_ group: Group, collapsed: Bool, selectedID: String?) -> [CantripRemoteSession] {
         guard collapsed else { return group.sessions }
-        return group.sessions.filter { $0.id == selectedID || $0.isStreaming || ($0.pendingInputCount ?? 0) > 0 || $0.isWaitingOnWait }
+        return group.sessions.filter { $0.id == selectedID || $0.isStreaming || ($0.pendingInputCount ?? 0) > 0 || $0.isWaitingOnWait || $0.isRunningChecks }
     }
 
     /// A list drag (`onMove`: `destination` counts rows before the move) as the section's new
@@ -79,6 +79,7 @@ enum CantripTabActivityPartition {
         if session.isStreaming { return true }
         if (session.pendingInputCount ?? 0) > 0 { return true }
         if session.isWaitingOnWait { return true }
+        if session.isRunningChecks { return true }
         if session.queuedCount > 0 { return true }
         if (session.backgroundTaskCount ?? 0) > 0 { return true }
         if session.isLocked == true { return true }

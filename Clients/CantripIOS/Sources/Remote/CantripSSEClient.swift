@@ -76,6 +76,9 @@ enum CantripSSEEvent: Equatable, Sendable {
         let status: String?
         let historyRevision: String?
         let latestSeq: UInt64?
+        /// Checks running for the tab (`CantripRemoteSession.checksRunning`); false from older Macs.
+        var checksRunning = false
+        var checksDetail: String? = nil
     }
 
     struct SessionsStatusUpdate: Equatable, Sendable {
@@ -121,7 +124,9 @@ enum CantripSSEEvent: Equatable, Sendable {
             activeWaitCount: max(0, (obj["activeWaitCount"] as? NSNumber)?.intValue ?? 0),
             status: obj["status"] as? String,
             historyRevision: obj["historyRevision"] as? String,
-            latestSeq: (obj["latestSeq"] as? NSNumber)?.uint64Value
+            latestSeq: (obj["latestSeq"] as? NSNumber)?.uint64Value,
+            checksRunning: obj["checksRunning"] as? Bool ?? false,
+            checksDetail: obj["checksDetail"] as? String
         )
     }
 

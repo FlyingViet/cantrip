@@ -54,6 +54,11 @@ export interface HostMessage {
   childResult?: HostChildResult;
 }
 
+/** What a child (and, prefixed, its parent) shows while its pre-merge gate and merge run. */
+export function childChecksDetail(label = "pre-merge gate"): string {
+  return `Merging · running checks (${label})`;
+}
+
 export interface HostChildResult {
   id: string;
   parentID: string;
@@ -236,6 +241,18 @@ export class HostSession {
   private runGeneration = 0;
   parentID?: string;
   worktreeInfo?: ChildWorktreeInfo;
+  /**
+   * Checks running (the Mac's `TabChecksState`): Cantrip's own work for this tab outside its conversation (a child
+   * tab's pre-merge gate and merge, on the child and on the parent it holds). Sent as additive `checksRunning` +
+   * `checksDetail`; clients list the tab under Active with its own dot and label.
+   */
+  checksDetail?: string;
+
+  setChecks(detail: string | undefined): void {
+    if (this.checksDetail === detail) return;
+    this.checksDetail = detail;
+    this.touch(false);
+  }
   private onRunSettled: ((ok: boolean, summary: string) => void) | null = null;
   private pendingInputs = new Map<string, HostInputRequest>();
   private approvedScopes = new Set<string>();
@@ -1606,6 +1623,7 @@ export class HostSession {
       ...(preview ? { preview } : {}),
       ...(this.sectionID ? { sectionID: this.sectionID } : {}),
       ...(this.parentID ? { parentID: this.parentID } : {}),
+      ...(this.checksDetail ? { checksRunning: true, checksDetail: this.checksDetail } : {}),
       ...(this.worktreeInfo ? {
         child: {
           parentID: this.parentID ?? "",
@@ -2136,6 +2154,20 @@ export class HostSessionManager {
     const wt = child.worktreeInfo;
     if (!existing || !wt) return;
 
+    // Checks running on the child and the parent it holds; a retry's card shows this instead of its last failure.
+    const detail = childChecksDetail();
+    child.setChecks(detail);
+    parent.setChecks(`Child tab “${child.title}” · ${detail}`);
+    parent.upsertChildResult({ ...existing, state: "merging", statusLine: detail, note: undefined, actions: ["open"] });
+    try {
+      await this.mergeChildAfterGate(parent, child, existing, wt);
+    } finally {
+      child.setChecks(undefined);
+      parent.setChecks(undefined);
+    }
+  }
+
+  private async mergeChildAfterGate(parent: HostSession, child: HostSession, existing: HostChildResult, wt: ChildWorktreeInfo): Promise<void> {
     const gate = await this.worktrees.runPreMergeGate(wt, this.policyStore, this.hookEngine, child.id);
     if (!gate.passed) {
       parent.upsertChildResult({

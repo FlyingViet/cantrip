@@ -387,6 +387,18 @@ match ([details](updating-and-troubleshooting.md#new-worktrees-reuse-installed-p
   with a `fleet` entry may run on another fleet Mac instead
   ([gates on other machines](headless.md#gates-on-other-fleet-machines)).
   `cantrip gates schedule` shows where each gate would run right now and why.
+- **Checks running:** while a child's merge or its pre-merge gates run, the
+  child and the parent whose queue it holds list under **Active** with a
+  checklist mark and **Checks running** (the row reads, for example,
+  *Merging · running checks (make check)*; the parent's names the child), on
+  iPhone, iPhone Duo, iPad, the Mac's Home window, the browser Remote and
+  Windows. A tab running its post-turn gate shows the same. A **Try Again**
+  replaces the card's last failure with that line as soon as it starts, and
+  the new result shows when it ends. It is not the hourglass *Waiting* of a
+  tab parked on a `cantrip schedule wait`; Working and Needs input come
+  first, and a tab with both checks and a wait shows Checks running.
+  Clients get it from the session list's additive `checksRunning` and
+  `checksDetail` fields (older Macs don't send them; nothing changes there).
 - **Merge only when idle:** a tab whose project needs merges at a safe point
   can keep the old behavior: **Merge Child Tabs Only When Idle** in the tab's
   menu on the Mac, the same checkbox in the browser Remote's tab settings, or

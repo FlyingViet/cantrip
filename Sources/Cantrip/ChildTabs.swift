@@ -85,6 +85,10 @@ struct ChildTab: Codable, Equatable, Identifiable {
     /// Last pre-merge verification gate label and failure diagnostic, when held on a gate failure.
     var lastGateLabel: String?
     var lastGateDiagnostic: String?
+    /// While a merge attempt runs its pre-merge gates: what clients show instead of the last
+    /// result ("Merging · running checks (make check)"), so a retry never shows the failure it
+    /// replaces. Cleared when the attempt ends and when Cantrip starts (`ChildTabStore`).
+    var checksRunning: String?
     /// Bounded automatic fix turns spawned by `.cantrip/gate.json` (`autoFixOnFailure: true`).
     var autoFixTurnsUsed: Int?
     /// Merged while its parent was working (its running turn was told, or its next message is).
@@ -108,6 +112,7 @@ struct ChildTab: Codable, Equatable, Identifiable {
 
     /// What the card offers in this state (`POST …/children/{id}/{action}`).
     var actions: [String] {
+        if checksRunning != nil, state == .finished || state == .merging { return ["open"] }
         switch state {
         case .working, .needsInput: return ["open", "requeue", "discard"]
         // Waiting to merge (the parent's checkout is busy or dirty): its work may already be in elsewhere.
@@ -123,6 +128,7 @@ struct ChildTab: Codable, Equatable, Identifiable {
     var statusLine: String {
         let base = target
         let pushes = remote != nil
+        if let checksRunning, state == .finished || state == .merging { return checksRunning }
         switch state {
         case .working: return "Working"
         case .needsInput: return "Needs your answer"
@@ -273,7 +279,9 @@ struct ChildTab: Codable, Equatable, Identifiable {
         result["remote"] = remote
         result["mergeCommit"] = mergeCommit.map { String($0.prefix(9)) }
         result["conflictExcerpt"] = conflictExcerpt
-        result["note"] = note
+        // While gates run, the failure a retry replaces isn't shown.
+        result["note"] = checksRunning == nil ? note : nil
+        if let checksRunning { result["checksDetail"] = checksRunning }
         if let train {
             var object: [String: Any] = ["id": train.id, "phase": train.phase]
             object["size"] = train.size
@@ -353,7 +361,12 @@ final class ChildTabStore: ObservableObject {
         self.url = url ?? CantripPaths.cache("child-tabs.json")
         if let data = try? Data(contentsOf: self.url),
            let list = try? JSONDecoder().decode([ChildTab].self, from: data) {
-            records = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+            // No gate outlives a relaunch: a "checks running" line left by one that quit is dropped.
+            records = Dictionary(list.map { record in
+                var record = record
+                record.checksRunning = nil
+                return (record.id, record)
+            }, uniquingKeysWith: { $1 })
         }
     }
 

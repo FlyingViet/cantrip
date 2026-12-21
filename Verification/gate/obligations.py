@@ -774,6 +774,10 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
               "the normalized turn-event contract, capability table, shared fixture replay and per-backend checkpoint "
               "conformance across Claude Code, Codex, Copilot, Antigravity (MCP relay toolResult fallback) and ACP "
               "(host terminal toolResult fallback + estimated context)"),
+        suite("suite-tab-checks-running", ["TabChecksXCTests"],
+              "a child's merge gate on a real repository marks the child and the parent it holds as Checks running "
+              "while it runs, clears on failure and on a pass, and a retry's card shows the running state instead of "
+              "the failure it replaces; a relaunch drops a stale running line"),
         suite("suite-handoff-proved-later", ["HandoffProvedLaterXCTests"],
               "a handoff's later proofs on the real delegations and Upcoming: done now met plus waiting (not notMet) "
               "with nothing sent back, one step per proof however often Home refreshes, a due step runs Cantrip's "

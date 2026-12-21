@@ -71,10 +71,28 @@ export function hasActiveWaits(
 
 /** Passive waiting state (precedence: Needs input > Working > Waiting > Idle). */
 export function isWaitingTab(
-  session: Pick<RemoteSessionSummary, "pendingInputCount" | "isStreaming" | "activeWaitCount" | "activeWaitTitles" | "activeWaits" | "isWaiting"> | null | undefined,
+  session: Pick<RemoteSessionSummary, "pendingInputCount" | "isStreaming" | "activeWaitCount" | "activeWaitTitles" | "activeWaits" | "isWaiting" | "checksRunning"> | null | undefined,
 ): boolean {
   if (!session) return false;
-  return (session.pendingInputCount ?? 0) === 0 && !session.isStreaming && hasActiveWaits(session);
+  return (session.pendingInputCount ?? 0) === 0 && !session.isStreaming && session.checksRunning !== true && hasActiveWaits(session);
+}
+
+export const CHECKS_RUNNING_LABEL = "Checks running";
+
+/**
+ * Checks running (CantripRemoteSession.isRunningChecks): busy with Cantrip's own work (a merge, its gates)
+ * while its agent isn't replying. Precedence: needs input, working, checks running, waiting, idle.
+ */
+export function isRunningChecks(
+  session: Pick<RemoteSessionSummary, "pendingInputCount" | "isStreaming" | "checksRunning"> | null | undefined,
+): boolean {
+  if (!session) return false;
+  return (session.pendingInputCount ?? 0) === 0 && !session.isStreaming && session.checksRunning === true;
+}
+
+/** "Checks running", or the Mac's line for what runs. */
+export function checksSummary(session: Pick<RemoteSessionSummary, "checksDetail">): string {
+  return nonEmpty(session.checksDetail) ?? CHECKS_RUNNING_LABEL;
 }
 
 export function formatWaitDeadline(seconds: number | undefined, now = Date.now()): string | null {
@@ -113,6 +131,11 @@ export function activeWaitSummary(
 export function tabRowDetail(session: RemoteSessionSummary): { text: string; active: boolean; waiting?: boolean } | null {
   if ((session.pendingInputCount ?? 0) > 0) return { text: "Needs your input", active: true };
   if (session.isStreaming) return { text: nonEmpty(session.status) ?? "Working…", active: true };
+  if (isRunningChecks(session)) {
+    const parts = [checksSummary(session)];
+    if (session.queuedCount > 0) parts.push(`${session.queuedCount} queued`);
+    return { text: parts.join(" · "), active: true };
+  }
   if (isWaitingTab(session)) {
     const parts = [activeWaitSummary(session) ?? "Waiting"];
     if (session.queuedCount > 0) parts.push(`${session.queuedCount} queued`);
@@ -137,6 +160,7 @@ export function tabState(session: RemoteSessionSummary | null, connection: "conn
   if (!session) return "Idle";
   if ((session.pendingInputCount ?? 0) > 0) return "Needs input";
   if (session.isStreaming) return "Working";
+  if (isRunningChecks(session)) return CHECKS_RUNNING_LABEL;
   if (isWaitingTab(session)) return "Waiting";
   if (session.queuedCount > 0) return `${session.queuedCount} queued`;
   return "Idle";

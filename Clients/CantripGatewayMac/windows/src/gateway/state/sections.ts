@@ -1,7 +1,7 @@
 // Tab sections (CantripTabSections.swift): the Mac keeps named, ordered groups of tabs; each device
 // keeps which ones are collapsed. Pure, so tests load it without the window bridge.
 import type { RemoteSessionSummary, TabSection } from "../api/types";
-import { isWaitingTab } from "./format";
+import { isRunningChecks, isWaitingTab } from "./format";
 
 /** The group of tabs not in any section. */
 export const LOOSE_ID = "tabs";
@@ -28,18 +28,19 @@ export function tabGroups(sessions: RemoteSessionSummary[], sections: TabSection
   ];
 }
 
-/** A collapsed group still shows the open tab and tabs that are working, waiting on a wait, or waiting for an answer. */
+/** A collapsed group still shows the open tab and tabs that are working, running checks, waiting on a wait, or waiting for an answer. */
 export function visibleTabs(group: TabGroup, collapsed: boolean, openID: string | null): RemoteSessionSummary[] {
   if (!collapsed) return group.sessions;
-  return group.sessions.filter((item) => item.id === openID || item.isStreaming || (item.pendingInputCount ?? 0) > 0 || isWaitingTab(item));
+  return group.sessions.filter((item) => item.id === openID || item.isStreaming || (item.pendingInputCount ?? 0) > 0 || isWaitingTab(item) || isRunningChecks(item));
 }
 
-/** True when a tab is open, working, waiting, queued, running background tasks, or pinned (locked). */
+/** True when a tab is open, working, running checks, waiting, queued, running background tasks, or pinned (locked). */
 export function isActiveTab(session: RemoteSessionSummary, openID: string | null): boolean {
   return session.id === openID
     || session.isStreaming
     || (session.pendingInputCount ?? 0) > 0
     || isWaitingTab(session)
+    || isRunningChecks(session)
     || session.queuedCount > 0
     || (session.backgroundTaskCount ?? 0) > 0
     || session.isLocked === true;

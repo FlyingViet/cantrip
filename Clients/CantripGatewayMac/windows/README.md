@@ -21,7 +21,10 @@ so everything you send runs on the Mac, the same as the iPhone and Mac apps.
   (Move to Section, drop on a header, section menus; drag a header onto another, or focus it
   and press Alt+↑/↓, to reorder sections; **New Section** at the end makes an empty one; deleting
   a section with tabs asks first and keeps its tabs). Child tabs sit indented under their
-  parent with a branch mark. A unified toolbar with Background, delivery (Auto, Queue,
+  parent with a branch mark. A tab whose child merges, or whose own merge gates run, lists
+  under Active with a checklist mark and **Checks running** (`checksRunning`/`checksDetail`;
+  the local Windows host sends them for its child tabs' pre-merge gates too), apart from the
+  hourglass of a tab waiting on a `cantrip schedule wait`. A unified toolbar with Background, delivery (Auto, Queue,
   Redirect, Inject) and More. No refresh button: like the Mac app, it polls the Mac every
   1.5 seconds while the tab you're viewing is working, has queued messages or the connection
   is down, every 5 seconds otherwise, and at once when the window comes to the front.

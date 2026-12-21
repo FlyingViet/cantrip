@@ -132,6 +132,7 @@ struct CantripSessionPicker: View {
     static func statusSummary(for session: CantripRemoteSession) -> String {
         var parts: [String] = []
         if (session.pendingInputCount ?? 0) > 0 { parts.append("Needs input") }
+        else if session.isRunningChecks { parts.append(CantripRemoteSession.checksRunningLabel) }
         else if !session.isStreaming, session.isWaitingOnWait {
             parts.append(session.activeWaitSummary(includeDeadline: false) ?? "Waiting")
         }
@@ -143,6 +144,7 @@ struct CantripSessionPicker: View {
 
     static func accessibilityTitle(for session: CantripRemoteSession) -> String {
         let title = session.isStreaming ? "\(session.title), Working"
+            : session.isRunningChecks ? "\(session.title), \(CantripRemoteSession.checksRunningLabel)"
             : session.isWaitingOnWait ? "\(session.title), Waiting"
             : session.title
         guard let child = session.child, session.isChildTab else { return title }

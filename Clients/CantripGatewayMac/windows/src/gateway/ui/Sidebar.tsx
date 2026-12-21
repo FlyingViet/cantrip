@@ -5,7 +5,7 @@ import { signal } from "@preact/signals";
 import type { RemoteSessionSummary } from "../api/types";
 import { bridge, shortcut } from "../bridge";
 import { now } from "../state/clock";
-import { isWaitingTab, relativeShort, runningTasks, tabRowDetail, waitingTabs, workingTabs } from "../state/format";
+import { isRunningChecks, isWaitingTab, relativeShort, runningTasks, tabRowDetail, waitingTabs, workingTabs } from "../state/format";
 import { tabBackgroundLabel } from "./activity/activityLogic";
 import * as nav from "../state/nav";
 import * as remote from "../state/remote";
@@ -506,6 +506,7 @@ function TabRow(props: {
   const status = (session.pendingInputCount ?? 0) > 0
     ? <StatusIcon kind="needsInput" size={15} />
     : session.isStreaming ? <Spinner size="small" tint="tint" />
+    : isRunningChecks(session) ? <Icon name="checklist" size={14} class="checks" />
     : isWaitingTab(session) ? <Icon name="hourglass" size={14} class="waiting" />
     : <span class="dot gray" />;
   const lock = session.isLocalPrivate ? <Icon name="lock.shield.fill" size={12} /> : session.isLocked ? <Icon name="lock.fill" size={12} /> : null;

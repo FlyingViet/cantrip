@@ -1483,6 +1483,35 @@
       }
     },
     {
+      "id": "tab-checks-running",
+      "platform": "macos",
+      "title": "Checks Running Tab State (Child Merges & Pre-Merge Gates) Across All Clients",
+      "ownerPaths": [
+        "Sources/Cantrip/TabChecks.swift",
+        "Sources/Cantrip/ChildTabs.swift",
+        "Sources/Cantrip/ChildTabCoordinator.swift",
+        "Sources/Cantrip/RemoteControl/RemoteSessionSnapshots.swift",
+        "Sources/Cantrip/RemoteControl/RemoteMVCCSnapshots.swift",
+        "Sources/Cantrip/RemoteControl/RemoteWebApp+Queue.swift",
+        "Clients/CantripIOS/Sources/Remote/CantripRemoteModels.swift",
+        "Clients/CantripIOS/Sources/CantripTabSections.swift",
+        "Clients/CantripIOS/Sources/CantripHomeDrawer.swift",
+        "Clients/CantripGatewayMac/windows/src/gateway/state/sections.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/sessionManager.ts"
+      ],
+      "navigation": "Let a child tab finish in a repository with a pre-merge gate (or choose Try Again on a held child) -> while the gate and merge run, the child and its parent list under Active with a checklist mark and Checks running (\"Merging · running checks (…)\") on iPhone, iPhone Duo, iPad, the Mac Home window, the browser Remote and Windows; a retry's card shows that line instead of its last failure until the new result.",
+      "driver": "shell-test",
+      "spec": {
+        "command": ["swift", "test", "-j", "3", "--filter", "TabChecksXCTests"]
+      },
+      "proof": {
+        "assertions": [
+          "Host session list additively exposes checksRunning and checksDetail for a merging child, the parent whose queue it holds, and a running post-turn gate; older clients ignore them",
+          "A child's gate start, failure, retry (old failure replaced at once) and pass go through the real coordinator on a real repository; Swift (CantripTabChecksStateTests), web (Tests/WebSlashCommandTests) and Windows (tests/sections.test.ts, tests/host-checks-running.test.ts) group such tabs under Active, keep Working and Needs input first and keep the Waiting-on-a-wait state distinct"
+        ]
+      }
+    },
+    {
       "id": "macos-coding-evals-and-routing",
       "platform": "macos",
       "title": "Worktree Coding Regression Replay Suite & Telemetry-Driven Smart ModelTiers Routing",

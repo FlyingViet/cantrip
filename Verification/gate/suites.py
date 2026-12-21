@@ -30,7 +30,7 @@ SWIFT_FILTER = "|".join([
     "HomeFTS5RetrievalXCTests", "ContextCheckpointXCTests", "DeployHoldXCTests",
     "ReleaseTrainXCTests", "ChildTabTrainXCTests", "DoneWhenLandingXCTests", "ChildTabWaitQueueXCTests",
     "SmartTierRoutingXCTests",
-    "TabModelCLIXCTests",
+    "TabModelCLIXCTests", "TabChecksXCTests",
     "TurnContractConformanceXCTests", "BackendCheckpointConformanceXCTests",
 ])
 TRACE_FILES = ("limit_classification.json", "replay_window.json", "sse_traces.json", "failover_traces.json",

@@ -363,6 +363,10 @@ extension RemoteControlServer {
             }
         }
         if session.childMergeHold { result["childMergeHold"] = true }
+        // Additive: Cantrip's own work for this tab (a child's merge gates, the post-turn gate).
+        if let checks = manager?.childTabs?.checksState(for: session.id, postTurnGate: session.postTurnGateActivity) {
+            result.merge(checks.snapshot) { $1 }
+        }
         if session.queueHeldByFailedRun || session.hasRestoredInterruptedRun {
             result["queueHeldByFailedRun"] = true
         }

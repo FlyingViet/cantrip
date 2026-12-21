@@ -204,7 +204,10 @@ Only proof categories and counts enter telemetry, never script output.
   forks an independent **child tab** on its own git worktree and branch (with
   copy-on-write dependency seeding). Child tabs run pre-merge verification
   checks, merge back cleanly when the parent is idle (replaying merged turns
-  inline in the parent transcript), and ask on conflicts. Queue, Redirect,
+  inline in the parent transcript), and ask on conflicts. While a merge's
+  gates run, the child and its parent list under Active as **Checks
+  running** on every client, and a retry shows that instead of its last
+  failure. Queue, Redirect,
   Inject, and **Send now** stay one tap away. Finished children that push to
   one branch ship as a **release train**: verified together, built once,
   pushed in one fast-forward and installed once no **deploy hold** (a

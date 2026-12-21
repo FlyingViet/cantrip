@@ -52,7 +52,16 @@ final class ChildTabCoordinator {
     init(manager: SessionManager, store: ChildTabStore? = nil) {
         self.manager = manager
         self.store = store ?? .shared
+        // Gates run off the main thread; the main queue keeps their starts in order.
+        ChildTabMerge.gateStarted = { [weak self] tabID, label in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.gateStarted(tabID, label: label) } }
+        }
     }
+
+    // MARK: - Checks running
+
+    /// The child whose merge attempt runs now (`pumpMerges`): only its gates mark it.
+    private(set) var mergingChild: UUID?
 
     /// Picks up children and parents already open (after a relaunch) and their pending merges.
     func attach() {
@@ -582,6 +591,8 @@ final class ChildTabCoordinator {
         if parentSession?.isStreaming != true { parentSession?.childMergeHold = true }
         mergeRunning = true
         mergingParent = record.parentID
+        mergingChild = record.id
+        if !retrying { notifyChecks(record) }
         let snapshot = record
         let option = entry.option
         let parentIdleWithEmptyQueue = parentSession.map { !$0.isStreaming && $0.queued.isEmpty } ?? true
@@ -600,6 +611,7 @@ final class ChildTabCoordinator {
             guard let self else { return }
             self.mergeRunning = false
             self.mergingParent = nil
+            self.mergingChild = nil
             var unchanged = before
             unchanged.heldSignature = merged.heldSignature
             if retrying, merged == unchanged {
@@ -613,6 +625,8 @@ final class ChildTabCoordinator {
             } else {
                 self.finishMerge(merged, from: retrying ? .finished : .merging)
             }
+            self.clearChecks(snapshot.id)
+            if !retrying { self.notifyChecks(snapshot) }
             // The same parent's other finished children merge before its queue resumes.
             self.pumpMerges()
             if self.mergingParent != snapshot.parentID { self.releaseHold(snapshot.parentID) }
@@ -1410,6 +1424,9 @@ enum ChildTabMerge {
 
     /// Optional test seam for intercepting pre-merge checks without spawning a subprocess.
     static var preMergeCheckOverride: ((_ worktree: String, _ baseCommit: String?) -> PreMergeCheckResult)?
+    /// Told (on the gate's own thread) each time a gate starts on `tabID`'s branch tip, with the
+    /// gate's label: the coordinator shows the tab as "Checks running" (`TabChecksState`).
+    static var gateStarted: (@Sendable (_ tabID: UUID, _ label: String) -> Void)?
 
     /// Discovers a repository's pre-merge verification gate inside `worktree`:
     ///   1. `.cantrip/gate.json` (per-repo structured config with script or allowlisted executable).
@@ -1437,11 +1454,15 @@ enum ChildTabMerge {
         report: ((TieredGateRunReport) -> Void)? = nil
     ) -> PreMergeCheckResult {
         guard preMergeCheckEnabled else { return .skipped }
-        if let override = preMergeCheckOverride { return override(worktree, baseCommit) }
+        if let override = preMergeCheckOverride {
+            if let tabID { gateStarted?(tabID, "pre-merge check") }
+            return override(worktree, baseCommit)
+        }
         guard FileManager.default.fileExists(atPath: worktree) else { return .skipped }
         var passedLabel: String? = nil
         do {
             if let gate = try PreMergeGateLoader.resolve(in: worktree, baseCommit: baseCommit) {
+                if let tabID { gateStarted?(tabID, gate.label) }
                 let env = PreMergeGateLoader.commandEnvironment(gateID: gate.gateID, baseCommit: baseCommit)
                 let timeout = max(0.2, gate.timeout)
                 do {
@@ -1489,6 +1510,7 @@ enum ChildTabMerge {
                     detail: "Child branch deleted .cantrip/gates.json relative to base commit; hold for explicit human review."
                 )
             }
+            if let tabID { gateStarted?(tabID, "ship gates") }
             let engine = TieredGatesEngine()
             let sem = DispatchSemaphore(value: 0)
             final class Box: @unchecked Sendable { var result: Result<TieredGateRunReport, Error>? }

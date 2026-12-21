@@ -560,6 +560,12 @@ extension CantripRemoteModel {
             session.activeWaitCount = nextWaitCount
             change = .visible
         }
+        let nextChecksDetail = entry.checksRunning ? entry.checksDetail : nil
+        if (session.checksRunning ?? false) != entry.checksRunning || session.checksDetail != nextChecksDetail {
+            session.checksRunning = entry.checksRunning ? true : nil
+            session.checksDetail = nextChecksDetail
+            change = .visible
+        }
         if let rev = entry.historyRevision, !rev.isEmpty, session.historyRevision != rev {
             session.historyRevision = rev
             change = max(change, .bookkeeping)
@@ -686,6 +692,8 @@ extension CantripRemoteModel {
                 || existing.pendingInputCount != session.pendingInputCount
                 || existing.isWaiting != session.isWaiting
                 || existing.activeWaitCount != session.activeWaitCount
+                || existing.checksRunning != session.checksRunning
+                || existing.checksDetail != session.checksDetail
             if sidebarChanged {
                 sessions[idx] = session
             }

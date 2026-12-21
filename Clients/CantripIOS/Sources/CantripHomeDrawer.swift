@@ -53,6 +53,11 @@ enum CantripTabRowText {
         if session.isStreaming {
             return Detail(text: nonEmpty(session.status) ?? "Working…", isActive: true)
         }
+        if session.isRunningChecks {
+            var parts: [String] = [session.checksSummary]
+            if session.queuedCount > 0 { parts.append("\(session.queuedCount) queued") }
+            return Detail(text: parts.joined(separator: " · "), isActive: true)
+        }
         if session.isWaitingOnWait {
             var parts: [String] = [session.activeWaitSummary(now: now) ?? "Waiting"]
             if session.queuedCount > 0 { parts.append("\(session.queuedCount) queued") }
@@ -80,6 +85,7 @@ enum CantripTabRowText {
         guard let session else { return Detail(text: "Idle", isActive: false) }
         if (session.pendingInputCount ?? 0) > 0 { return Detail(text: "Needs input", isActive: true) }
         if session.isStreaming { return Detail(text: "Working", isActive: true) }
+        if session.isRunningChecks { return Detail(text: CantripRemoteSession.checksRunningLabel, isActive: true) }
         if session.isWaitingOnWait { return Detail(text: "Waiting", isActive: false, isWaiting: true) }
         if session.queuedCount > 0 { return Detail(text: "\(session.queuedCount) queued", isActive: false) }
         return Detail(text: "Idle", isActive: false)
@@ -91,18 +97,21 @@ enum CantripTabRowText {
     }
 }
 
-/// A tab's spinner while working, a question mark while it waits on the user, an hourglass while
-/// waiting on a registered wait, else a dot.
+/// A tab's spinner while working, a question mark while it waits on the user, a checklist while
+/// Cantrip runs checks for it (a merge's gates), an hourglass while waiting on a registered wait,
+/// else a dot.
 struct CantripTabStatusIndicator: View {
-    /// Which of the four it shows (precedence: needs input, working, waiting, idle).
+    /// Which of the five it shows (precedence: needs input, working, checks, waiting, idle).
     enum Kind: Equatable {
-        case needsInput, working, waiting, idle
+        case needsInput, working, checks, waiting, idle
 
         init(_ session: CantripRemoteSession) {
             if (session.pendingInputCount ?? 0) > 0 {
                 self = .needsInput
             } else if session.isStreaming {
                 self = .working
+            } else if session.isRunningChecks {
+                self = .checks
             } else if session.isWaitingOnWait {
                 self = .waiting
             } else {
@@ -133,6 +142,10 @@ struct CantripTabStatusIndicator: View {
                 ProgressView()
                     .controlSize(.small)
                     .tint(CantripHomeBackgroundStyle.activeTint)
+            case .checks:
+                Image(systemName: "checklist")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(isSelected ? Color.white : CantripHomeBackgroundStyle.activeTint)
             case .waiting:
                 Image(systemName: "hourglass")
                     .font(.system(size: 12, weight: .semibold))

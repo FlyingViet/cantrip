@@ -4,7 +4,8 @@ extension RemoteControlServer {
     static let webAppQueueStyles = """
     .waiting-indicator{display:none;flex:none;width:13px;height:13px;margin-right:4px;vertical-align:-2px;color:var(--waiting)}
     [data-waiting=true] .waiting-indicator{display:inline-block}[data-waiting=true] .mascot-thinking-indicator{display:none}
-    .tab-indicator{display:inline-flex;align-items:center;margin-right:4px;vertical-align:-2px}.tab-indicator svg{width:12px;height:12px}.tab-indicator.waiting{color:var(--waiting)}.tab-indicator.working{color:var(--orange)}.tab-indicator.input{color:var(--orange);font-weight:800}
+    .tab-indicator{display:inline-flex;align-items:center;margin-right:4px;vertical-align:-2px}.tab-indicator svg{width:12px;height:12px}.tab-indicator.waiting{color:var(--waiting)}.tab-indicator.working{color:var(--orange)}.tab-indicator.input{color:var(--orange);font-weight:800}.tab-indicator.checks{color:var(--orange);font-weight:800}
+    [data-checks=true] .session-name::before{content:"";display:inline-block;width:7px;height:7px;margin-right:5px;border-radius:50%;background:var(--orange);vertical-align:1px}
     .section-waiting{display:inline-flex;align-items:center;gap:2px;margin-left:4px;padding:0 5px;border-radius:999px;background:color-mix(in srgb,var(--waiting) 14%,transparent);color:var(--waiting);font-size:10.5px;font-weight:600}.section-waiting svg{width:10px;height:10px}
     .waiting-banner{display:flex;align-items:center;gap:7px;margin:0 14px 8px;padding:6px 10px;border:1px solid color-mix(in srgb,var(--waiting) 28%,transparent);border-radius:9px;background:color-mix(in srgb,var(--waiting) 11%,transparent);color:var(--text);font-size:12px;font-weight:500}.waiting-banner svg{flex:none;width:13px;height:13px;color:var(--waiting)}.waiting-banner span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .queue-list{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding-top:12px;border-top:1px solid var(--line)}
@@ -82,7 +83,10 @@ extension RemoteControlServer {
     function hourglassIndicator(cls="waiting-indicator"){const icon=document.createElementNS("http://www.w3.org/2000/svg","svg");if(cls)icon.setAttribute("class",cls);icon.setAttribute("viewBox","0 0 24 24");icon.setAttribute("aria-hidden","true");icon.setAttribute("focusable","false");
       for(const d of ["M5 22h14","M5 2h14","M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22","M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"]){
         const p=document.createElementNS(icon.namespaceURI,"path");p.setAttribute("d",d);p.setAttribute("fill","none");p.setAttribute("stroke","currentColor");p.setAttribute("stroke-width","1.9");p.setAttribute("stroke-linecap","round");p.setAttribute("stroke-linejoin","round");icon.append(p)}return icon}
-    function isSessionWaiting(session){if(!session||session.pendingInputCount||session.isStreaming)return false;return Boolean(session.isWaiting===true||(Number(session.activeWaitCount)||0)>0||(Array.isArray(session.activeWaits)&&session.activeWaits.length>0)||(Array.isArray(session.activeWaitTitles)&&session.activeWaitTitles.some(Boolean)))}
+    // Checks running (checksRunning): Cantrip's own work for the tab (a merge's gates). Precedence: needs input, working, checks, waiting.
+    function isSessionChecking(session){return Boolean(session&&!session.pendingInputCount&&!session.isStreaming&&session.checksRunning===true)}
+    function checksText(session){const detail=String(session?.checksDetail||"").trim();return detail||"Checks running"}
+    function isSessionWaiting(session){if(!session||session.pendingInputCount||session.isStreaming||isSessionChecking(session))return false;return Boolean(session.isWaiting===true||(Number(session.activeWaitCount)||0)>0||(Array.isArray(session.activeWaits)&&session.activeWaits.length>0)||(Array.isArray(session.activeWaitTitles)&&session.activeWaitTitles.some(Boolean)))}
     function waitDeadlineText(session){const list=Array.isArray(session?.activeWaits)?session.activeWaits.map(w=>Number(w?.until)).filter(v=>Number.isFinite(v)&&v>0):[];
       const sec=list.length?Math.min(...list):(Number.isFinite(Number(session?.activeWaitUntil))&&Number(session.activeWaitUntil)>0?Number(session.activeWaitUntil):null);
       if(sec===null)return "";const d=new Date(sec*1000),now=new Date(),sameDay=d.getFullYear()===now.getFullYear()&&d.getMonth()===now.getMonth()&&d.getDate()===now.getDate();
@@ -96,9 +100,9 @@ extension RemoteControlServer {
       if(!waiting){el.dataset.summary="";el.replaceChildren();return}const summary=waitSummaryText(session);
       if(el.dataset.summary!==summary){el.dataset.summary=summary;el.replaceChildren(hourglassIndicator(""),Object.assign(document.createElement("span"),{textContent:summary}))}}
     function updateStripTabButton(button,item,waiting){let label=button.querySelector(".session-label");if(!label){button.textContent="";label=document.createElement("span");label.className="session-label";button.append(label)}
-      setText(label,item.title);let ind=button.querySelector(".tab-indicator");const stateKey=item.pendingInputCount?"input":item.isStreaming?"working":waiting?"waiting":"";
+      setText(label,item.title);let ind=button.querySelector(".tab-indicator");const stateKey=item.pendingInputCount?"input":item.isStreaming?"working":isSessionChecking(item)?"checks":waiting?"waiting":"";
       if(stateKey){if(!ind||ind.dataset.state!==stateKey){if(ind)ind.remove();ind=document.createElement("span");ind.className=`tab-indicator ${stateKey}`;ind.dataset.state=stateKey;ind.setAttribute("aria-hidden","true");
-        if(stateKey==="waiting")ind.append(hourglassIndicator(""));else ind.textContent=stateKey==="input"?"?":"•";button.prepend(ind)}}
+        if(stateKey==="waiting")ind.append(hourglassIndicator(""));else ind.textContent=stateKey==="input"?"?":stateKey==="checks"?"✓":"•";button.prepend(ind)}}
       else if(ind)ind.remove();
       const summary=progressSummary(item);button.title=stateKey?`${item.title} — ${summary}`:item.title;button.setAttribute("aria-label",button.title)}
     function updateSectionWaitingBadge(toggle,items){const waiting=items.filter(isSessionWaiting).length;let badge=toggle.querySelector(".section-waiting");

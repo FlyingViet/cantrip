@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RemoteSessionSummary } from "../src/gateway/api/types";
-import { activeWaitSummary, isWaitingTab, tabRowDetail, tabState, waitingTabs } from "../src/gateway/state/format";
+import { activeWaitSummary, checksSummary, isRunningChecks, isWaitingTab, tabRowDetail, tabState, waitingTabs } from "../src/gateway/state/format";
 import {
   collapsedSections, LOOSE_ID, movedSections, normalizeSectionName, partitionTabs, sectionDropPosition, sectionNameError, sectionOf, tabGroups,
   toggleCollapsed, visibleTabs,
@@ -107,5 +107,39 @@ describe("tab sections", () => {
     const res = partitionTabs([idle1, busy, pinned, open, parent, child], "open");
     expect(res.active.map((t) => t.id)).toEqual(["busy", "pinned", "open", "parent", "child"]);
     expect(res.idle.map((t) => t.id)).toEqual(["idle1"]);
+  });
+
+  it("lists tabs running checks (a child's merge gates, the parent it holds) under Active with their own label", () => {
+    const parent = tab("parent", {
+      childMergeHold: true, checksRunning: true,
+      checksDetail: "Child tab “Collapse reasoning step” · Merging · running checks (iOS launch gate)",
+    });
+    const child = tab("child", { parentID: "parent", checksRunning: true, checksDetail: "Merging · running checks (iOS launch gate)" });
+    const idle = tab("idle");
+    // Dec 19: both showed Idle while the merge and its retry ran.
+    const { active, idle: rest } = partitionTabs([idle, parent, child], null);
+    expect(active.map((item) => item.id)).toEqual(["parent", "child"]);
+    expect(rest.map((item) => item.id)).toEqual(["idle"]);
+    const group = tabGroups([idle, parent, child].map((item) => ({ ...item, sectionID: "s1" })), sections)![0];
+    expect(visibleTabs(group, true, null).map((item) => item.id)).toEqual(["parent", "child"]);
+    expect(isRunningChecks(child)).toBe(true);
+    expect(tabState(child, "connected")).toBe("Checks running");
+    expect(tabRowDetail(child)).toEqual({ text: "Merging · running checks (iOS launch gate)", active: true });
+    expect(tabRowDetail({ ...parent, queuedCount: 2 })?.text)
+      .toBe("Child tab “Collapse reasoning step” · Merging · running checks (iOS launch gate) · 2 queued");
+    expect(checksSummary(tab("x", { checksRunning: true }))).toBe("Checks running");
+  });
+
+  it("keeps working and needs-input above checks, checks above a wait, and older Macs idle", () => {
+    expect(tabState(tab("w", { isStreaming: true, checksRunning: true }), "connected")).toBe("Working");
+    expect(tabState(tab("q", { pendingInputCount: 1, checksRunning: true }), "connected")).toBe("Needs input");
+    const both = tab("b", { checksRunning: true, isWaiting: true, activeWaitCount: 1, activeWaitTitles: ["Bench"] });
+    expect(isRunningChecks(both)).toBe(true);
+    expect(isWaitingTab(both)).toBe(false);
+    expect(waitingTabs([both, tab("wait", { isWaiting: true, activeWaitCount: 1 })])).toBe(1);
+    expect(tabState(tab("wait", { isWaiting: true, activeWaitCount: 1 }), "connected")).toBe("Waiting");
+    const legacy = tab("legacy", { childMergeHold: true });
+    expect(isRunningChecks(legacy)).toBe(false);
+    expect(partitionTabs([legacy], null).idle.map((item) => item.id)).toEqual(["legacy"]);
   });
 });

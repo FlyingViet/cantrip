@@ -960,6 +960,11 @@ struct CantripRemoteSession: Decodable, Equatable, Identifiable {
     var isWaiting: Bool? = nil
     /// True while a child tab's branch is actively merging into this tab's checkout.
     var childMergeHold: Bool? = nil
+    /// Cantrip's own work runs for this tab outside its conversation: a child tab's merge and its
+    /// pre-merge gates (on the child and on the parent it holds), or the post-turn gate. Nil from
+    /// older Macs. `checksDetail` is one short line ("Merging · running checks (make check)").
+    var checksRunning: Bool? = nil
+    var checksDetail: String? = nil
     /// True when an interrupted or failed turn holds the queue until Continue/Send now.
     var queueHeldByFailedRun: Bool? = nil
     /// Concise 1-line summary of the currently running or interrupted task.
@@ -1136,10 +1141,24 @@ struct CantripRemoteSession: Decodable, Equatable, Identifiable {
 
     var hasActiveWaits: Bool { effectiveActiveWaitCount > 0 }
 
-    /// Passive waiting state (precedence: Needs input > Working > Waiting > Idle).
+    /// Passive waiting state (precedence: Needs input > Working > Checks running > Waiting > Idle).
     var isWaitingOnWait: Bool {
-        (pendingInputCount ?? 0) == 0 && !isStreaming && hasActiveWaits
+        (pendingInputCount ?? 0) == 0 && !isStreaming && !isRunningChecks && hasActiveWaits
     }
+
+    /// Checks running: busy with Cantrip's own work (merge, gates) while its agent isn't replying.
+    /// Listed under Active like a working tab, with its own dot and label.
+    var isRunningChecks: Bool {
+        (pendingInputCount ?? 0) == 0 && !isStreaming && checksRunning == true
+    }
+
+    /// "Checks running" or the host's line for what runs.
+    var checksSummary: String {
+        let detail = checksDetail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return detail.isEmpty ? Self.checksRunningLabel : detail
+    }
+
+    static let checksRunningLabel = "Checks running"
 
     var primaryActiveWaitTitle: String? {
         if let first = activeWaits?.first?.title.trimmingCharacters(in: .whitespacesAndNewlines), !first.isEmpty {

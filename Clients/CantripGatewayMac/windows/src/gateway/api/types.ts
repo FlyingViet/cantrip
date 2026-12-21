@@ -1155,6 +1155,13 @@ export interface RemoteSessionSummary {
   isWaiting?: boolean;
   /** True while a child tab's branch is merging into this tab's checkout. */
   childMergeHold?: boolean;
+  /**
+   * Cantrip's own work runs for this tab outside its conversation (a child tab's merge and its pre-merge
+   * gates, on the child and the parent it holds; the post-turn gate). Absent from older Macs.
+   */
+  checksRunning?: boolean;
+  /** One short line for it: "Merging · running checks (make check)". */
+  checksDetail?: string;
   /** True while an interrupted/failed run holds the queue. */
   queueHeldByFailedRun?: boolean;
   /** Concise 1-line summary of the currently running or interrupted task. */

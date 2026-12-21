@@ -91,6 +91,8 @@ a:hover { text-decoration: underline; }
 .red { color: var(--red); }
 .accent { color: var(--accent); }
 .waiting { color: var(--waiting); }
+/* Checks running: Cantrip's own work for the tab (a merge's gates), in the working tint. */
+.checks { color: var(--active-tint); }
 
 /* Scrollbars: thin overlay-style like macOS. */
 ::-webkit-scrollbar { width: 11px; height: 11px; }

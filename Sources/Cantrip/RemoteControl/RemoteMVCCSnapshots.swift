@@ -660,6 +660,9 @@ extension RemoteControlServer {
             if !isPrivateLocal, let status = session.statusText, !status.isEmpty {
                 item["status"] = String(status.prefix(160))
             }
+            if !isPrivateLocal, let checks = manager.childTabs?.checksState(for: session.id, postTurnGate: session.postTurnGateActivity) {
+                item.merge(checks.snapshot) { $1 }
+            }
             return item
         }
 

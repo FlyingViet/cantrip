@@ -556,7 +556,7 @@ extension RemoteControlServer {
     function thinkingMascotIndicator(isLocalPrivate=false){const canvas=document.createElement("canvas");canvas.className="mascot-thinking-indicator";canvas.setAttribute("aria-hidden","true");canvas.dataset.localPrivate=String(Boolean(isLocalPrivate));if(mascotThinkingReady)paintThinkingMascot(canvas);return canvas}
     function syncThinkingMascot(container,isLocalPrivate){const canvas=container?.querySelector(".mascot-thinking-indicator");if(!canvas)return;const next=String(Boolean(isLocalPrivate));if(canvas.dataset.localPrivate!==next){canvas.dataset.localPrivate=next;if(mascotThinkingReady)paintThinkingMascot(canvas)}}
     function setText(node,text){if(node.textContent!==text)node.textContent=text}
-    function progressSummary(session){const parts=[session.pendingInputCount?"Needs your input":session.isStreaming?(session.status||"Working…"):isSessionWaiting(session)?waitSummaryText(session):(session.canResume?"Paused":"Ready")];if(session.isLocalPrivate)parts.unshift("Self-hosted, saved");if(session.queuedCount>0)parts.push(`${session.queuedCount} queued`);return parts.join(" · ")}
+    function progressSummary(session){const parts=[session.pendingInputCount?"Needs your input":session.isStreaming?(session.status||"Working…"):isSessionChecking(session)?checksText(session):isSessionWaiting(session)?waitSummaryText(session):(session.canResume?"Paused":"Ready")];if(session.isLocalPrivate)parts.unshift("Self-hosted, saved");if(session.queuedCount>0)parts.push(`${session.queuedCount} queued`);return parts.join(" · ")}
     function updateProgressConnection(){if(!sidebarLayout)return;const connected=document.documentElement.dataset.cantripConnected==="true";
       for(const button of $("sessions").querySelectorAll(".session-select")){const summary=connected?button.dataset.status:`Last known: ${button.dataset.status}`;setText(button.querySelector(".session-status"),summary);button.title=`${button.dataset.title} — ${summary}${button.dataset.locked==="true"?" · Locked":""}`;button.setAttribute("aria-label",button.title)}
       const progress=$("sessionProgress");if(!progress.classList.contains("hidden")){const summary=connected?progress.dataset.status:`Reconnecting… Last known: ${progress.dataset.status}`;setText($("sessionProgressText"),summary);progress.title=summary}}
@@ -718,9 +718,9 @@ extension RemoteControlServer {
         let membershipChanged=existingIDs.size!==incomingIDs.size;if(!membershipChanged)for(const id of incomingIDs)if(!existingIDs.has(id)){membershipChanged=true;break}
         if(membershipChanged){refresh();return}
         let changed=false;const nextSessions=sessionItems.map(s=>{const u=byID.get(s.id);if(!u)return s;
-          const nextStreaming=Boolean(u.isStreaming),nextQueued=Number(u.queuedCount)||0,nextPending=Number(u.pendingInputCount)||0,nextWaiting=Boolean(u.isWaiting),nextWaits=Number(u.activeWaitCount)||0,nextRev=u.historyRevision??s.historyRevision,nextStatus=u.status!==undefined?u.status:s.status;
-          if(s.isStreaming===nextStreaming&&s.queuedCount===nextQueued&&(s.pendingInputCount||0)===nextPending&&Boolean(s.isWaiting)===nextWaiting&&(s.activeWaitCount||0)===nextWaits&&s.historyRevision===nextRev&&s.status===nextStatus)return s;
-          changed=true;return {...s,isStreaming:nextStreaming,queuedCount:nextQueued,pendingInputCount:nextPending,isWaiting:nextWaiting,activeWaitCount:nextWaits,historyRevision:nextRev,status:nextStatus}});
+          const nextStreaming=Boolean(u.isStreaming),nextQueued=Number(u.queuedCount)||0,nextPending=Number(u.pendingInputCount)||0,nextWaiting=Boolean(u.isWaiting),nextWaits=Number(u.activeWaitCount)||0,nextChecks=u.checksRunning===true,nextChecksDetail=nextChecks?(u.checksDetail||null):null,nextRev=u.historyRevision??s.historyRevision,nextStatus=u.status!==undefined?u.status:s.status;
+          if(s.isStreaming===nextStreaming&&s.queuedCount===nextQueued&&(s.pendingInputCount||0)===nextPending&&Boolean(s.isWaiting)===nextWaiting&&(s.activeWaitCount||0)===nextWaits&&Boolean(s.checksRunning)===nextChecks&&(s.checksDetail||null)===nextChecksDetail&&s.historyRevision===nextRev&&s.status===nextStatus)return s;
+          changed=true;return {...s,isStreaming:nextStreaming,queuedCount:nextQueued,pendingInputCount:nextPending,isWaiting:nextWaiting,activeWaitCount:nextWaits,checksRunning:nextChecks||undefined,checksDetail:nextChecksDetail||undefined,historyRevision:nextRev,status:nextStatus}});
         // A prompt opening/closing on the open tab arrives only as its pendingInputCount: fetch the tab now, not at the 45 s heartbeat.
         if(changed)renderSessions(nextSessions);const openTab=byID.get(selected),openCached=historyCache.get(selected);if(openTab&&openCached&&(Number(openTab.pendingInputCount)||0)!==(openCached.pendingInputs||[]).length)refresh();return}
       if(eventName==="homeRevisions"){webHomeRevisions=payload;
@@ -865,7 +865,7 @@ extension RemoteControlServer {
           if(id&&id!==item.id&&source>=0&&target>=0&&item.supportsTabReordering)moveTab(id,item.id,source<target)};
         tab.onkeydown=event=>{if(!event.altKey||!item.supportsTabReordering)return;const earlier=sidebarLayout?"ArrowUp":"ArrowLeft",later=sidebarLayout?"ArrowDown":"ArrowRight";
           if(event.key===earlier||event.key===later){event.preventDefault();moveTabBy(item.id,event.key===earlier?-1:1)}};
-        const button=tab.children[0],waiting=isSessionWaiting(item);tab.dataset.streaming=String(Boolean(item.isStreaming));tab.dataset.waiting=String(waiting);if(sidebarLayout){syncThinkingMascot(button,item.isLocalPrivate);setText(button.querySelector(".session-name"),item.title);button.dataset.title=item.title;button.dataset.status=progressSummary(item);button.dataset.locked=String(Boolean(item.isLocked))}else{updateStripTabButton(button,item,waiting)}
+        const button=tab.children[0],waiting=isSessionWaiting(item);tab.dataset.streaming=String(Boolean(item.isStreaming));tab.dataset.waiting=String(waiting);tab.dataset.checks=String(isSessionChecking(item));if(sidebarLayout){syncThinkingMascot(button,item.isLocalPrivate);setText(button.querySelector(".session-name"),item.title);button.dataset.title=item.title;button.dataset.status=progressSummary(item);button.dataset.locked=String(Boolean(item.isLocked))}else{updateStripTabButton(button,item,waiting)}
         // A tab's running background agents: "⚙ 2" beside its name.
         const backgroundCount=Math.max(0,Number(item.backgroundTaskCount)||0);let backgroundBadge=button.querySelector(".session-bg");
         if(backgroundCount){if(!backgroundBadge){backgroundBadge=document.createElement("span");backgroundBadge.className="session-bg";backgroundBadge.setAttribute("role","img")}
@@ -895,7 +895,7 @@ extension RemoteControlServer {
       for(const section of tabSections)groups.push({id:section.id,name:section.name,items:items.filter(item=>item.sectionID===section.id)});
       if(loose.length)groups.push({id:looseSectionID,name:"Tabs",items:loose});
       for(const group of groups){order.push({group});const collapsed=collapsedSections.has(group.id);
-        if(collapsed){for(const item of group.items)if(item.id===selected||item.isStreaming||item.pendingInputCount>0||isSessionWaiting(item))order.push({item})}
+        if(collapsed){for(const item of group.items)if(item.id===selected||item.isStreaming||item.pendingInputCount>0||isSessionWaiting(item)||isSessionChecking(item))order.push({item})}
         else if(sidebarLayout){pushSidebarPartitioned(order,group.items,group.id)}else{for(const item of group.items)order.push({item})}}
       return order}
     function sectionHeader(id){const header=document.createElement("div"),toggle=document.createElement("button"),name=document.createElement("span"),count=document.createElement("span"),menu=document.createElement("button");

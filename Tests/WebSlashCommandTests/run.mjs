@@ -1396,5 +1396,25 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
     same(refreshes, 3, "A prompt answered elsewhere is cleared from the open tab right away");
 }
 
+// Checks running (checksRunning/checksDetail): a child tab's merge gates and the parent it holds list under
+// Active with their own state; Working and Needs input outrank it, it outranks a wait; older Macs stay idle.
+{
+    const checks = vm.createContext({ selected: null, console });
+    vm.runInContext(templateSlice("    // Checks running (checksRunning)", "    function renderWaitingBanner("), checks);
+    vm.runInContext(templateSlice("    function isActiveSession(", "\n"), checks);
+    const parent = { id: "p", childMergeHold: true, checksRunning: true, checksDetail: "Child tab “Collapse” · Merging · running checks (iOS launch gate)" };
+    const child = { id: "c", parentID: "p", checksRunning: true, checksDetail: "Merging · running checks (iOS launch gate)" };
+    checks.items = [{ id: "idle" }, parent, child, { id: "legacy", childMergeHold: true },
+        { id: "both", checksRunning: true, isWaiting: true, activeWaitCount: 1 }, { id: "work", isStreaming: true, checksRunning: true }];
+    same(vm.runInContext("items.filter(isActiveSession).map(i=>i.id)", checks), ["p", "c", "both", "work"],
+        "tabs running checks sort under Active; an older Mac's merging parent doesn't change");
+    same(vm.runInContext("items.map(i=>isSessionChecking(i))", checks), [false, true, true, false, true, false],
+        "Working outranks Checks running");
+    same(vm.runInContext("isSessionWaiting(items[4])", checks), false, "Checks running outranks a wait");
+    same(vm.runInContext("isSessionWaiting({id:'w',isWaiting:true,activeWaitCount:1})", checks), true, "a wait alone still shows as waiting");
+    same(vm.runInContext("checksText(items[2])+' | '+checksText({checksRunning:true})", checks),
+        "Merging · running checks (iOS launch gate) | Checks running", "the Mac's line, else the label");
+}
+
 console.log(failures === 0 ? `Web slash command tests passed (${passes})` : `${failures} web slash command tests failed`);
 process.exit(failures === 0 ? 0 : 1);
