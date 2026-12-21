@@ -215,7 +215,13 @@ same tab, and updates the same card in place on every client: "Checked against
 Done when: met after a later turn" when the proof arrived. Each handoff is
 checked again at most three times, and only after a new reply, so it costs one
 small model call per later turn. Handoffs checked by an older version of
-Cantrip are never re-checked. The first check reads only the handoff's own
+Cantrip are never re-checked. A child tab's handoff is checked when the child
+finishes its turn, before its commits are pushed; if it isn't met then,
+Cantrip looks for the landing itself with git (the child's merge commit on its
+remote branch, or for a child with no repository the commits its replies name
+on a repository's `origin` default branch) and, once it finds the work there,
+checks the handoff once more with that fact beside the child's replies. It is
+never sent back. The first check reads only the handoff's own
 turn, so a request the tab took up right after it doesn't count as its result.
 The checker keeps the last three nonempty replies, sharing 9,000 characters
 between them with priority for each ending. In long replies it can use up to a

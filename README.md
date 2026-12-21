@@ -205,7 +205,10 @@ Only proof categories and counts enter telemetry, never script output.
   copy-on-write dependency seeding). Child tabs run pre-merge verification
   checks, merge back cleanly when the parent is idle (replaying merged turns
   inline in the parent transcript), and ask on conflicts. Queue, Redirect,
-  Inject, and **Send now** stay one tap away.
+  Inject, and **Send now** stay one tap away. Finished children that push to
+  one branch ship as a **release train**: verified together, built once,
+  pushed in one fast-forward and installed once no **deploy hold** (a
+  measurement, a benchmark, a sweep) is active.
   [Child tabs](docs/sessions-and-council.md#child-tabs)
 - **Cross-tab inspection (`tab read` / `tab ask`):** parents see live child
   status, and models or Home can inspect any non-private tab on demand or ask it

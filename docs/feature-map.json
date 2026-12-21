@@ -1764,6 +1764,43 @@
           "The same card reads Done in tab with the resumed run's outcome, its Done when line and the history line 'Failed … · resumed …'"
         ]
       }
+    },
+    {
+      "id": "macos-release-train",
+      "platform": "macos",
+      "title": "Release train, deploy holds and waits that hold only dependent work",
+      "ownerPaths": [
+        "Sources/Cantrip/ReleaseTrain.swift",
+        "Sources/Cantrip/ChildTabTrain.swift",
+        "Sources/Cantrip/DeployHolds.swift",
+        "Sources/Cantrip/ChildTabWaitQueue.swift",
+        "Sources/Cantrip/CantripHomeDoneWhenLanding.swift",
+        "Tests/DuplexVoiceTests/ReleaseTrainXCTests.swift",
+        "Tests/DuplexVoiceTests/ChildTabTrainXCTests.swift",
+        "Tests/DuplexVoiceTests/DeployHoldXCTests.swift",
+        "Tests/DuplexVoiceTests/ChildTabWaitQueueXCTests.swift",
+        "Tests/DuplexVoiceTests/DoneWhenLandingXCTests.swift"
+      ],
+      "navigation": "Trust a repository's .cantrip/release-train.json with cantrip train trust, finish two child tabs that push to one branch, then run cantrip train status; cantrip deploy-hold list shows what keeps the install away.",
+      "driver": "shell-test",
+      "spec": {
+        "command": [
+          "swift",
+          "test",
+          "-j",
+          "3",
+          "--filter",
+          "ReleaseTrainXCTests|ChildTabTrainXCTests|DeployHoldXCTests|ChildTabWaitQueueXCTests|DoneWhenLandingXCTests"
+        ]
+      },
+      "proof": {
+        "assertions": [
+          "Three children through one train: two merged with one build, the one that breaks a test in combination returned with the test named, gate stamps reused",
+          "The install waits for a deploy hold and runs once when it clears",
+          "An independent handoff on a wait-parked tab starts in a child tab while a dependsOn one stays queued",
+          "A child-tab handoff not met only because its commit wasn't on origin/main is met after it lands, with no send-back"
+        ]
+      }
     }
   ]
 }

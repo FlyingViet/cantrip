@@ -422,6 +422,72 @@ match ([details](updating-and-troubleshooting.md#new-worktrees-reuse-installed-p
   child is still open, **Open Tab** switches to it; once merged or closed,
   **Open Conversation** expands or hides the full replay inline.
 
+#### Release train
+
+When a repository commits `.cantrip/release-train.json` and this Mac trusts it
+(`cantrip train trust` in the repository; `cantrip train show` prints it
+first), finished child tabs that push to the same branch ship together instead
+of one at a time:
+
+1. The first finished child waits up to `collectSeconds` (default 120) for
+   others still working on the same branch; with none working it leaves at
+   once. Children that finish while a train runs leave with the next one.
+2. In finish order, each child is applied onto the train's own checkout
+   (`~/.cache/Cantrip/release-train/<repo>/checkout`) at the fetched target,
+   and its pre-merge gates run as it boards: a gate whose inputs didn't change
+   in combination keeps its stamp from the child's own run, so only what the
+   combination changed runs again. A child that conflicts with one ahead of it,
+   or fails a gate on top of the others, comes off the train.
+3. The `verify` commands (for Cantrip, `make check`, `swift test` and
+   `Scripts/verify-gate`) run once on the whole train, then the one `build`
+   (`make app`). If a check fails, Cantrip finds the child that brought the
+   failure in by halving the train, takes it off and checks the rest again.
+   If the target fails by itself, no child is blamed and nothing is pushed.
+4. The survivors go to the target in one non-forced push. If it moved
+   meanwhile, they wait for the next train.
+5. The one build is installed (`install.kind` `cantrip-host` stages it beside
+   the running app, where the engine installs it once nothing is running) only
+   when no [deploy hold](#deploy-holds) is active. A newer train's build
+   replaces one still waiting.
+
+Each card shows its own result: *Release train T-1a2b3c to origin/main:
+verifying with 2 more*, then *Pushed to origin/main · 3 files +40 −2 ·
+install waits for deploy hold “…”* (and what the install did), or *Waiting:
+release train T-1a2b3c returned it: gate alpha-tests failed with it on board
+(failing: test_name)*. A returned child's tab gets the failing output and the
+children that shipped; it boards the next train once a fix is committed on its
+branch (a retry of the unchanged branch checks nothing). After three returns
+the tab isn't asked again. Nothing is skipped or forced to make a train pass.
+Without a trusted config, children land one at a time as above.
+
+On a Mac whose host is built another way (a signed build from a branch with
+private changes), `~/Library/Application Support/Cantrip/release-train-local.json`
+names this Mac's own `build` and `install` commands per repository path; with
+neither, its trains merge and verify but build and install nothing.
+`cantrip train status` lists the last trains, builds waiting to install and the
+holds they wait for.
+
+#### Deploy holds
+
+A deploy hold keeps Cantrip installs and restarts away while something depends
+on the running build or the fleet: a measurement of this build, a benchmark, a
+sweep. Active holds are:
+
+- a wait started with `cantrip schedule wait --hold-deploys`, while Cantrip
+  lists it (so it holds until its tab has been woken with the result);
+- a lease the fleet names exclusive (`gateOffload.exclusiveLeases` in
+  `workers.json`), while held;
+- a protected process (`gateOffload.protectedProcesses`) running on a fleet
+  Mac, checked over SSH at most every 90 seconds;
+- a saved hold: `cantrip deploy-hold add --title TEXT [--until TIME]
+  [--wait WAIT_ID] [--lease NAME]`, ending at its time, with its wait or lease,
+  or after a day; `cantrip deploy-hold release ID` ends it now.
+
+While one is active, a staged update stays staged (also across a launch),
+`cantrip restart --now` is refused, `--when-idle` waits, and a release train
+keeps its build. `cantrip deploy-hold list` shows what holds now;
+`cantrip status` names it beside the update that waits.
+
 ### Reply to a specific response
 
 Click or tap **Reply** on any Cantrip response (or on a response inside an
@@ -650,6 +716,18 @@ Open waits, leases, the branch and unresolved findings are carried over, and no
 checkpoint is taken while the tab holds a lease. Turn it off or change the size
 in Settings › Home & tabs › Tabs. Details:
 [prompt efficiency](prompt-efficiency.md#checkpoints-in-long-turns).
+
+### Waits and the queue
+
+A project tab parked on its own `cantrip schedule wait` holds its queue: what
+it queued may need the wait's result. It holds only what depends on the wait,
+though. A Cantrip Home handoff that doesn't say it depends on other work
+starts in a child tab while the tab waits, as far as the child-tab limits and
+its files allow (*Independent of this tab's wait: starts in a child tab*);
+otherwise it stays queued and says why. One marked `dependsOn` stays queued
+and its row names the wait (*Waits for “…” to end*; `dependsOn` naming
+`wait:1A2B3C4D` matches that wait). Your own queued messages keep their place:
+Queue means "after this".
 
 ### Background waiters
 
