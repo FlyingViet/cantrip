@@ -45,6 +45,13 @@ RECOVERY = "Sources/Cantrip/Session/ChatSessionRecoveryAndActions.swift"
 LIMITS = "Sources/Cantrip/BackendLimits.swift"
 REMOTE_SSE_MODEL = "Clients/CantripIOS/Sources/Remote/CantripRemoteModel+SSE.swift"
 HOME_PREFIX_TEST = "Tests/DuplexVoiceTests/HomeFTS5RetrievalXCTests.swift"
+HEADLESS = "Sources/Cantrip/Headless.swift"
+RESTART = "Sources/Cantrip/GracefulRestart.swift"
+PENDING_UPDATE = "Sources/Cantrip/PendingUpdate.swift"
+TRAIN = "Sources/Cantrip/ReleaseTrain.swift"
+TRAIN_TABS = "Sources/Cantrip/ChildTabTrain.swift"
+WAIT_QUEUE = "Sources/Cantrip/ChildTabWaitQueue.swift"
+LANDING = "Sources/Cantrip/CantripHomeDoneWhenLanding.swift"
 
 CONTRACTS = [
     Contract(
@@ -533,6 +540,46 @@ CONTRACTS = [
            "XCTAssertEqual(userMessages.count, 2,"])],
         (HOME_PREFIX_TEST, "        home.messages = []\n        home.stateStoreOverride = store",
          "        home.stateStoreOverride = store"),
+    ),
+    Contract(
+        "contract-deploy-holds-keep-installs-away",
+        "a deploy hold starts the update watcher's idle count again, refuses restart --now, and keeps a staged "
+        "build staged at launch",
+        [(HEADLESS, ["busyWork > 0 || deploy != .clear ? 0 : checks + 1"]),
+         (RESTART, ["if mode == .now, !deployHolders.isEmpty {", "if !deployHoldDescriptions().isEmpty { return false }"]),
+         (PENDING_UPDATE, ["if let hold = heldAtLaunch(app: app, hold: launchHold) {"])],
+        (HEADLESS, "busyWork > 0 || deploy != .clear ? 0 : checks + 1", "busyWork > 0 ? 0 : checks + 1"),
+    ),
+    Contract(
+        "contract-release-train-blames-and-holds",
+        "the train installs only on a clear readiness, finds a failing child by halving and tests the target "
+        "itself before blaming the first child, needs trust, and doesn't re-run a returned child's unchanged branch",
+        [(TRAIN, ["while bad - good > 1 {", "if bad == 1, fails(0) {",
+                  "case .held(let holds): return .waitingForHold(holds)"]),
+         (TRAIN_TABS, ["guard departure.trust.isTrusted(repoRoot: repo, configSHA256: loaded.sha256) else {",
+                       "if car.quiet, record.heldSignature == returnSignature(tip: tip) {"])],
+        (TRAIN, "            while bad - good > 1 {", "            while false {"),
+    ),
+    Contract(
+        "contract-wait-holds-only-dependent-work",
+        "on a wait-parked tab a dependsOn handoff gets a queue plan naming the wait and an independent one a "
+        "child-tab plan, and auto-fork plans the waiting tab's queue first",
+        [(WAIT_QUEUE, ["if text.contains(\"\\n\\n\" + CantripHomeHandoffBrief.dependsOnLabel) {",
+                       "plan?.explained(reason, kind: .queue)",
+                       "guard CantripHomeHandoffBrief.isIndependentHandoff(text), !waitPlanned.contains(item.id) else { continue }",
+                       "plan.explained(Self.independentOfWaitReason, kind: .fork)"]),
+         ("Sources/Cantrip/ChildTabCoordinator.swift", ["planQueueOfWaitingParent(parent)"])],
+        (WAIT_QUEUE, "plan.explained(Self.independentOfWaitReason, kind: .fork)",
+         "plan.explained(Self.independentOfWaitReason, kind: .queue)"),
+    ),
+    Contract(
+        "contract-landing-recheck-verified-by-git",
+        "a child tab's landing is taken from git (its merge commit on the remote branch), not from its record, and "
+        "Home's refresh looks for it",
+        [(LANDING, ["guard ChildTabGit.isAncestor(repo, tip, of: target.trackingRef) else { return nil }",
+                    "self.applyRecheck(id, through: UUID(), verdict: verdict)"]),
+         ("Sources/Cantrip/CantripHomeDelegation.swift", ["refreshLandingRechecks(handoffs, now: now)"])],
+        (LANDING, "            guard ChildTabGit.isAncestor(repo, tip, of: target.trackingRef) else { return nil }\n", ""),
     ),
 ]
 

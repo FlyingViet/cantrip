@@ -106,7 +106,11 @@
   "suite-release-train": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ReleaseTrainXCTests: on a real repository with an origin and the real gate engine, three child branches board one train in finish order; the two good ones land on origin/main in one fast-forward push after one combined check and one build invocation, each gate whose inputs did not change in combination keeps its stamp, and the child whose test fails only on top of another is taken off at its gate with the failing test named and its branch untouched; a failure only the combined check sees is traced by halving to the child that brought it in and the rest ship after a re-check; a target that fails by itself blames no child and gets no push; a conflict with a child ahead returns the later child; the config is read from the target branch and used only once trusted, and a shell is not a train command; the install step runs only with no wait, lease, saved or fleet hold and not on a stale fleet answer"},
   "suite-release-train-child-tabs": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ChildTabTrainXCTests: on the real ChildTabCoordinator and store, three finished children that push to origin/main board one train (one combined check, one build); the two good ones' records end merged and the third returned with the failing test in its status line and the failing output kept for its tab; while a deploy hold is active the install is not called and the merged cards say what it waits for, and it is called once when the hold ends, a build that waits being saved for a relaunch; a retry of the returned child with its branch unchanged runs no train; after a fix on its branch it ships with the next train; with no trusted config on the target nothing is checked, built or pushed by a train; this Mac's own config with neither build nor install merges without building; a target that fails by itself is not checked again until it moves; the repository's own .cantrip/release-train.json decodes and its commands resolve"},
   "suite-wait-parked-queue": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ChildTabWaitQueueXCTests: on the real SessionManager, HomeUpcoming, ChildTabCoordinator and CantripHomeDelegations, a project tab parked on a running wait auto-forks independent Home handoffs into child tabs in their own git worktrees up to ChildTabCapacity (and starts a queued independent handoff when a child slot frees while the parent still waits, or when the queue planner rated it after-current-task), while a handoff marked dependsOn that wait stays queued with the wait named on its row, and explicit user Queue messages, exclusive deploy waits and dirty-file overlaps stay queued"},
-  "suite-done-when-landing": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "DoneWhenLandingXCTests: on the real CantripHomeDelegations and a real repository with an origin, a completed child-tab handoff graded not met because its commit wasn't on origin/main is not re-checked while the child hasn't landed, nor when its record says merged but the commit isn't on origin/main; once the commit is pushed, one re-check runs whose last reply is Cantrip's git-verified fact, the handoff ends met with a re-check history entry and doneWhenLanded set, no send-back and no tab opened, and later refreshes check nothing again; a child with no repository is found by the commit hashes its replies name (a year is not a hash) on a repository's origin default branch only once pushed"}
+  "suite-done-when-landing": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "DoneWhenLandingXCTests: on the real CantripHomeDelegations and a real repository with an origin, a completed child-tab handoff graded not met because its commit wasn't on origin/main is not re-checked while the child hasn't landed, nor when its record says merged but the commit isn't on origin/main; once the commit is pushed, one re-check runs whose last reply is Cantrip's git-verified fact, the handoff ends met with a re-check history entry and doneWhenLanded set, no send-back and no tab opened, and later refreshes check nothing again; a child with no repository is found by the commit hashes its replies name (a year is not a hash) on a repository's origin default branch only once pushed"},
+  "contract-deploy-holds-keep-installs-away": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Headless's idle count restarts under a deploy hold, GracefulRestart refuses --now and returns before relaunch while one is active, and PendingUpdate keeps a staged build staged at launch under one"},
+  "contract-release-train-blames-and-holds": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "ReleaseTrainDeploy.step installs only when clear, the train halves to find the child that brought a failure in and tests the target alone before blaming the first child, ChildTabTrain needs the config trusted and skips a returned child's unchanged branch"},
+  "contract-wait-holds-only-dependent-work": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "ChildTabWaitQueue gives a dependsOn handoff a queue plan and an independent Home handoff a child-tab plan on a wait-parked tab, and considerAutoFork plans that queue first"},
+  "contract-landing-recheck-verified-by-git": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "CantripHomeLanding requires the merge commit on the remote tracking branch, the landing re-check goes through applyRecheck (never a send-back), and refresh looks for landings"}
  },
  "entries": [
   {
@@ -339,7 +343,7 @@
    "refs": {"handoffs": [], "commits": []},
    "status": "fixed",
    "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-20: in no installed host build yet; the running host does not read deploy holds. DeployHoldXCTests 6/6 pass. Negative controls seen against deliberately broken code: with the update watcher ignoring the hold, testTheUpdateWatcherCountsNoIdleCheckUnderAHold counts 2 and 3 idle checks where 0 are expected; with a wait's flag ignored, testOnlyDeclaredHoldsHoldDeploys finds the lease alone. Removing only evaluatePending's own hold check was not caught: a --when-idle restart is still held through the busy list, which names the hold."},
-   "obligations": ["suite-deploy-holds"]
+   "obligations": ["suite-deploy-holds", "contract-deploy-holds-keep-installs-away"]
   },
   {
    "id": "release-train",
@@ -347,7 +351,7 @@
    "refs": {"handoffs": [], "commits": []},
    "status": "fixed",
    "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-20: in no installed host build yet, so no train has run on a real child tab. ReleaseTrainXCTests 7/7 pass. Negative controls seen against deliberately broken code: with the search for the failing child skipped (the last child on board blamed), testACombinedCheckFailureIsTracedToTheChildThatBroughtItIn returns alpha-three as well as combo-needs-ten and testATargetThatFailsByItselfBlamesNoChildAndGetsNoPush returns a child for the target's own failure; with the install step ignoring deploy holds, testTheTrainDoesNotInstallOverADeployHoldAndInstallsOnceItClears fails at 'expected a hold'. ChildTabTrainXCTests 5/5 pass on the real coordinator; controls seen there: with a returned child boarding again although its branch did not move, a second train runs and returns it a second time; with the config's trust not checked, a train runs for an untrusted config; with the coordinator's install pass ignoring the hold, the install count is 1 under the hold."},
-   "obligations": ["suite-release-train", "suite-release-train-child-tabs"]
+   "obligations": ["suite-release-train", "suite-release-train-child-tabs", "contract-release-train-blames-and-holds"]
   },
   {
    "id": "wait-parked-queue-auto-fork",
@@ -355,7 +359,7 @@
    "refs": {"handoffs": ["C0C8622C"], "commits": []},
    "status": "fixed",
    "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-20: in no installed host build yet. ChildTabWaitQueueXCTests 2/2 pass. Negative controls seen against deliberately broken code: with wait-parked planning skipped, testIndependentHandoffStartsAsChildTabWhileDependsOnWaitStaysQueued times out waiting for the independent handoff to fork and testPlannerAfterCurrentTaskBecomesForkOnlyOnWaitParkedParent keeps the plan at .queue; with the dependsOn branch skipped, the dependent handoff loses its wait-holding QueuePlan."},
-   "obligations": ["suite-wait-parked-queue"]
+   "obligations": ["suite-wait-parked-queue", "contract-wait-holds-only-dependent-work"]
   },
   {
    "id": "done-when-before-landing",
@@ -363,7 +367,7 @@
    "refs": {"handoffs": [], "commits": []},
    "status": "fixed",
    "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-20: in no installed host build yet. DoneWhenLandingXCTests 2/2 pass. Negative controls seen: with the git check that the merge commit is on origin/main removed, the test re-checks a handoff whose record says merged but whose commit was never pushed (fails at 'Cantrip doesn't take the record's word'); with the landing pass left out of refresh, the handoff stays not met after the push (times out waiting for met, 0 checks)."},
-   "obligations": ["suite-done-when-landing"]
+   "obligations": ["suite-done-when-landing", "contract-landing-recheck-verified-by-git"]
   }
  ],
  "unresolved_failures": [
