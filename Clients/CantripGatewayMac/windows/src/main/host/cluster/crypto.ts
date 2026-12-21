@@ -1,6 +1,7 @@
 // Cluster cryptography: libsodium only (design section 11.2, owner decision 5).
 // Device identity is one Ed25519 key pair; its X25519 form receives sealed boxes.
 // Nothing here implements a cipher: every primitive is a libsodium call.
+import { createPublicKey, verify as nodeVerify } from "node:crypto";
 import sodium from "libsodium-wrappers";
 
 let readyPromise: Promise<void> | null = null;
@@ -37,10 +38,20 @@ export function sign(message: string, secretKey: string): string {
   return b64.enc(s().crypto_sign_detached(Buffer.from(message, "utf8"), b64.dec(secretKey)));
 }
 
+/**
+ * Ed25519 for device keys. A 65-byte key is a paired client's P-256 key (Secure Enclave), which
+ * signs approvals only: ECDSA over SHA-256, raw r||s.
+ */
 export function verify(message: string, signature: string, publicKey: string): boolean {
   try {
     const sig = b64.dec(signature);
     const pk = b64.dec(publicKey);
+    if (pk.length === 65) {
+      if (sig.length !== 64 || pk[0] !== 4) return false;
+      const part = (from: number) => Buffer.from(pk.slice(from, from + 32)).toString("base64url");
+      const key = createPublicKey({ key: { kty: "EC", crv: "P-256", x: part(1), y: part(33) }, format: "jwk" });
+      return nodeVerify("sha256", Buffer.from(message, "utf8"), { key, dsaEncoding: "ieee-p1363" }, sig);
+    }
     if (sig.length !== 64 || pk.length !== 32) return false;
     return s().crypto_sign_verify_detached(sig, Buffer.from(message, "utf8"), pk);
   } catch {
@@ -88,6 +99,11 @@ export function secretboxDecrypt(cipher: string, nonce: string, key: Uint8Array)
 /** BLAKE2b-256, hex. Used for the audit chain and content digests on both hosts. */
 export function hashHex(text: string): string {
   return Buffer.from(s().crypto_generichash(32, Buffer.from(text, "utf8"), null)).toString("hex");
+}
+
+/** What people compare on two screens: the first 16 hex digits of the key's digest, in fours. */
+export function fingerprint(publicKey: string): string {
+  return hashHex(publicKey).slice(0, 16).replace(/(.{4})(?=.)/g, "$1 ");
 }
 
 export function wipe(bytes: Uint8Array): void {

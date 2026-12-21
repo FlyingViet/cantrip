@@ -109,6 +109,15 @@ public enum ClusterText {
         try canonical("setting", [("key", key), ("value", value), ("revision", String(revision)), ("signer", signerId)])
     }
 
+    /// Lets a paired client's own key sign approvals. Signed by an owner device (or a current approver).
+    public static func approver(id: String, name: String, publicKey: String, nonce: String, signerId: String) throws -> String {
+        try canonical("approver", [("id", id), ("name", name), ("key", publicKey), ("nonce", nonce), ("signer", signerId)])
+    }
+
+    public static func approverRevoke(id: String, publicKey: String, epoch: Int, signerId: String) throws -> String {
+        try canonical("approver-revoke", [("id", id), ("key", publicKey), ("epoch", String(epoch)), ("signer", signerId)])
+    }
+
     public static func scope(_ s: SecretScope) -> String {
         "devices:\(sortedList(s.devices ?? []));roles:\(sortedList(s.roles ?? []));all:\(s.allMembers == true ? 1 : 0)"
     }

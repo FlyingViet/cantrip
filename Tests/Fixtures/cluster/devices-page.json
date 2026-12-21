@@ -1,0 +1,1765 @@
+{
+ "generatedBy": "Clients/CantripGatewayMac/windows/tests/cluster-devices-page.test.ts",
+ "cases": [
+  {
+   "view": {
+    "name": "Home",
+    "epoch": 7,
+    "coordinator": "desk-a",
+    "recoveryKey": true,
+    "local": true,
+    "now": 1766300000000,
+    "devices": [
+     {
+      "id": "desk-a",
+      "name": "Desk A",
+      "publicKey": "a4ayc/80/OGda4BO/1o/V0etpOqiLx1JwB5S3beHW0s=",
+      "tier": "member",
+      "roles": [
+       "coordinator",
+       "executor",
+       "runner"
+      ],
+      "state": "ready",
+      "protocol": 1,
+      "capabilities": [
+       "macos",
+       "xcode"
+      ],
+      "signins": {
+       "claude": "verified",
+       "copilot": "expired",
+       "codex": "signed-out"
+      },
+      "probe": {
+       "os": "macOS",
+       "osVersion": "27.0",
+       "arch": "arm64",
+       "cores": 10,
+       "totalRamGB": 16,
+       "freeRamGB": 6.24,
+       "disk": {
+        "totalGB": 460.4,
+        "freeGB": 81
+       },
+       "gpu": "Apple M4",
+       "xcode": [
+        "27.3"
+       ],
+       "simulatorRuntimes": [
+        "iOS 27.1"
+       ],
+       "toolchain": [
+        "swift"
+       ],
+       "docker": {
+        "engine": null
+       },
+       "pendingManualSteps": []
+      },
+      "lastSeen": 1766300000000,
+      "settings": false
+     },
+     {
+      "id": "desk-b",
+      "name": "Desk B",
+      "publicKey": "1HNeOiZeFu7gP1lxi5tdAwGcB9i2xR+Q2jpmbuwTqzU=",
+      "tier": "member",
+      "roles": [
+       "executor",
+       "runner"
+      ],
+      "state": "cordoned",
+      "protocol": 1,
+      "capabilities": [
+       "macos"
+      ],
+      "signins": {
+       "claude": "verified"
+      },
+      "probe": {
+       "arch": "arm64"
+      },
+      "lastSeen": 1766299999000,
+      "settings": true
+     },
+     {
+      "id": "nas",
+      "name": "nas",
+      "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+      "tier": "linux-member",
+      "roles": [
+       "executor",
+       "storage"
+      ],
+      "state": "ready",
+      "protocol": 1,
+      "capabilities": [
+       "linux"
+      ],
+      "signins": {},
+      "probe": {
+       "os": "linux",
+       "arch": "amd64",
+       "docker": {
+        "engine": "28.1"
+       },
+       "pendingManualSteps": [
+        "Mount the Docker engine"
+       ]
+      },
+      "lastSeen": 1766299800000,
+      "settings": false
+     }
+    ],
+    "requests": [
+     {
+      "id": "r1",
+      "name": "pc",
+      "publicKey": "SyJ3d9TdH8Ycb4hPSGQdArTRIdP9Moywi1Ux/Kzav4o=",
+      "tailnetNode": "",
+      "tier": "member",
+      "roles": [
+       "runner",
+       "executor"
+      ],
+      "nonce": "n1",
+      "expiresAt": 1766300240000
+     },
+     {
+      "id": "r2",
+      "name": "nas-2",
+      "publicKey": "7y0SfeN7lCuq0GFF5UsMYZofIjJ7LrvPvsePVWSv450=",
+      "tailnetNode": "node-2",
+      "tier": "linux-member",
+      "roles": [
+       "executor"
+      ],
+      "nonce": "n2",
+      "expiresAt": 1766300061000
+     }
+    ],
+    "approvers": [
+     {
+      "id": "client:0a1b2c3d-0000",
+      "name": "Phone",
+      "publicKey": "5/bAEXdujbfNMwtUF0/Xb30CFrYSOHpf/PuB5vCRloM="
+     }
+    ],
+    "approverRequests": [
+     {
+      "id": "client:tablet-0001",
+      "name": "Tablet",
+      "publicKey": "eQJpm+Qsio5G+7tFAXJlF+hrIsVqGJ92JabaSQgbJFE="
+     }
+    ],
+    "secrets": [
+     {
+      "name": "sign-key",
+      "version": 2,
+      "scope": {
+       "roles": [
+        "signing"
+       ]
+      },
+      "recipients": [],
+      "pending": [
+       "desk-b"
+      ]
+     },
+     {
+      "name": "shared",
+      "version": 1,
+      "scope": {
+       "allMembers": true,
+       "devices": [
+        "nas"
+       ]
+      },
+      "recipients": [
+       "desk-a",
+       "nas"
+      ],
+      "pending": []
+     }
+    ],
+    "audit": [
+     {
+      "seq": 1,
+      "secret": "shared",
+      "version": 1,
+      "device": "nas",
+      "job": "backup",
+      "at": 1766292800000
+     }
+    ],
+    "auditProblem": "Entry 2: chain broken",
+    "leases": [
+     {
+      "resource": "deploy",
+      "holder": "gate",
+      "deviceId": "desk-a",
+      "generation": 3,
+      "expiresAt": 1766305400000
+     }
+    ],
+    "holds": [
+     {
+      "id": "h1",
+      "scope": "device:desk-b",
+      "source": "person",
+      "reason": "measuring",
+      "until": 1766300060000
+     },
+     {
+      "id": "h2",
+      "scope": "cluster",
+      "source": "person",
+      "reason": "trip",
+      "until": null
+     }
+    ],
+    "share": [
+     {
+      "key": "agentPolicy",
+      "label": "Agent policy",
+      "value": "ab12",
+      "revision": 5
+     }
+    ],
+    "workers": [
+     {
+      "id": "w",
+      "name": "Worker",
+      "state": "cordoned",
+      "gateOffload": false
+     }
+    ]
+   },
+   "sections": [
+    {
+     "id": "cluster",
+     "title": "Home",
+     "fields": [
+      {
+       "key": "cluster.topology",
+       "type": "info",
+       "label": "Devices",
+       "value": "3 devices · coordinated by Desk A"
+      },
+      {
+       "key": "cluster.recovery",
+       "type": "info",
+       "label": "Recovery key",
+       "value": "Created"
+      },
+      {
+       "key": "cluster.share",
+       "type": "action",
+       "label": "Share Changes With All Devices",
+       "help": "Changed on Desk A and not shared yet: Agent policy. Other devices keep the last approved version.",
+       "signed": {
+        "kind": "share",
+        "also": [
+         {
+          "key": "agentPolicy",
+          "label": "Agent policy",
+          "value": "ab12",
+          "revision": 5
+         }
+        ],
+        "byHost": true
+       }
+      }
+     ],
+     "scopeLabel": "All devices"
+    },
+    {
+     "id": "joinRequests",
+     "title": "Join requests",
+     "footer": "Nothing joins without an approval.",
+     "fields": [
+      {
+       "key": "cluster.request.r1",
+       "type": "info",
+       "label": "pc",
+       "value": "Full member · AI sessions, Jobs · shows a code to type in · expires in 4 min"
+      },
+      {
+       "key": "cluster.approve.r1",
+       "type": "action",
+       "label": "Approve pc…",
+       "signed": {
+        "kind": "join",
+        "requestId": "r1",
+        "name": "pc",
+        "publicKey": "SyJ3d9TdH8Ycb4hPSGQdArTRIdP9Moywi1Ux/Kzav4o=",
+        "tailnetNode": "",
+        "tier": "member",
+        "roles": [
+         "executor",
+         "runner"
+        ],
+        "nonce": "n1",
+        "expiresAt": 1766300240000,
+        "needsCode": true,
+        "also": [
+         {
+          "key": "agentPolicy",
+          "label": "Agent policy",
+          "value": "ab12",
+          "revision": 5
+         }
+        ],
+        "byHost": true
+       }
+      },
+      {
+       "key": "cluster.refuse.r1",
+       "type": "action",
+       "label": "Refuse pc",
+       "destructive": true,
+       "confirmation": "pc has to ask again to join."
+      },
+      {
+       "key": "cluster.request.r2",
+       "type": "info",
+       "label": "nas-2",
+       "value": "Linux member · Jobs · verified by Tailscale · expires in 2 min"
+      },
+      {
+       "key": "cluster.approve.r2",
+       "type": "action",
+       "label": "Approve nas-2…",
+       "signed": {
+        "kind": "join",
+        "requestId": "r2",
+        "name": "nas-2",
+        "publicKey": "7y0SfeN7lCuq0GFF5UsMYZofIjJ7LrvPvsePVWSv450=",
+        "tailnetNode": "node-2",
+        "tier": "linux-member",
+        "roles": [
+         "executor"
+        ],
+        "nonce": "n2",
+        "expiresAt": 1766300061000,
+        "needsCode": false,
+        "also": [],
+        "byHost": true
+       }
+      },
+      {
+       "key": "cluster.refuse.r2",
+       "type": "action",
+       "label": "Refuse nas-2",
+       "destructive": true,
+       "confirmation": "nas-2 has to ask again to join."
+      }
+     ],
+     "scopeLabel": "All devices"
+    },
+    {
+     "id": "member.desk-a",
+     "title": "Desk A",
+     "link": true,
+     "summary": "Ready · Coordinator, Jobs, AI sessions",
+     "fields": [
+      {
+       "key": "cluster.desk-a.state",
+       "type": "info",
+       "label": "Status",
+       "value": "Ready"
+      },
+      {
+       "key": "cluster.desk-a.roles",
+       "type": "info",
+       "label": "Does",
+       "value": "Coordinator, Jobs, AI sessions"
+      },
+      {
+       "key": "cluster.desk-a.system",
+       "type": "info",
+       "label": "System",
+       "value": "macOS 27.0 · arm64 · 10 cores"
+      },
+      {
+       "key": "cluster.desk-a.memory",
+       "type": "info",
+       "label": "Memory",
+       "value": "6.2 of 16 GB free"
+      },
+      {
+       "key": "cluster.desk-a.disk",
+       "type": "info",
+       "label": "Disk",
+       "value": "81 of 460.4 GB free"
+      },
+      {
+       "key": "cluster.desk-a.gpu",
+       "type": "info",
+       "label": "GPU",
+       "value": "Apple M4"
+      },
+      {
+       "key": "cluster.desk-a.xcode",
+       "type": "info",
+       "label": "Xcode",
+       "value": "27.3"
+      },
+      {
+       "key": "cluster.desk-a.simulators",
+       "type": "info",
+       "label": "Simulator runtimes",
+       "value": "iOS 27.1"
+      },
+      {
+       "key": "cluster.desk-a.toolchain",
+       "type": "info",
+       "label": "Build tools",
+       "value": "swift"
+      },
+      {
+       "key": "cluster.desk-a.capabilities",
+       "type": "info",
+       "label": "Capabilities",
+       "value": "macos, xcode"
+      },
+      {
+       "key": "cluster.desk-a.signin.claude",
+       "type": "info",
+       "label": "Claude Code",
+       "value": "Signed in · takes sessions"
+      },
+      {
+       "key": "cluster.verify.desk-a.claude",
+       "type": "action",
+       "label": "Check Claude Code Sign-In"
+      },
+      {
+       "key": "cluster.desk-a.signin.copilot",
+       "type": "info",
+       "label": "Copilot",
+       "value": "Expired · sign in again on Desk A",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.verify.desk-a.copilot",
+       "type": "action",
+       "label": "Check Copilot Sign-In"
+      },
+      {
+       "key": "cluster.desk-a.signin.codex",
+       "type": "info",
+       "label": "Codex",
+       "value": "Not signed in · sign in on Desk A to take sessions"
+      },
+      {
+       "key": "cluster.verify.desk-a.codex",
+       "type": "action",
+       "label": "Check Codex Sign-In"
+      },
+      {
+       "key": "cluster.desk-a.signin.antigravity",
+       "type": "info",
+       "label": "Antigravity",
+       "value": "Not checked · takes no sessions"
+      },
+      {
+       "key": "cluster.verify.desk-a.antigravity",
+       "type": "action",
+       "label": "Check Antigravity Sign-In"
+      },
+      {
+       "key": "cluster.check.desk-a",
+       "type": "action",
+       "label": "Check Again",
+       "help": "Reads the system, tools and sign-ins on the device again."
+      },
+      {
+       "key": "cluster.cordon.desk-a",
+       "type": "action",
+       "label": "Cordon",
+       "help": "No new work goes to it. Running work continues."
+      },
+      {
+       "key": "cluster.drain.desk-a",
+       "type": "action",
+       "label": "Drain",
+       "help": "Stops new work and lets running work finish.",
+       "confirmation": "Work still running on Desk A after 10 minutes is cancelled."
+      }
+     ],
+     "scopeLabel": "Desk A"
+    },
+    {
+     "id": "member.desk-b",
+     "title": "Desk B",
+     "link": true,
+     "summary": "Cordoned · Jobs, AI sessions",
+     "fields": [
+      {
+       "key": "cluster.desk-b.state",
+       "type": "info",
+       "label": "Status",
+       "value": "Cordoned · takes no new work"
+      },
+      {
+       "key": "cluster.desk-b.roles",
+       "type": "info",
+       "label": "Does",
+       "value": "Jobs, AI sessions"
+      },
+      {
+       "key": "cluster.desk-b.system",
+       "type": "info",
+       "label": "System",
+       "value": "arm64"
+      },
+      {
+       "key": "cluster.desk-b.capabilities",
+       "type": "info",
+       "label": "Capabilities",
+       "value": "macos"
+      },
+      {
+       "key": "cluster.desk-b.signin.claude",
+       "type": "info",
+       "label": "Claude Code",
+       "value": "Signed in · not taking sessions now"
+      },
+      {
+       "key": "cluster.verify.desk-b.claude",
+       "type": "action",
+       "label": "Check Claude Code Sign-In"
+      },
+      {
+       "key": "cluster.desk-b.signin.copilot",
+       "type": "info",
+       "label": "Copilot",
+       "value": "Not checked · takes no sessions"
+      },
+      {
+       "key": "cluster.verify.desk-b.copilot",
+       "type": "action",
+       "label": "Check Copilot Sign-In"
+      },
+      {
+       "key": "cluster.desk-b.signin.codex",
+       "type": "info",
+       "label": "Codex",
+       "value": "Not checked · takes no sessions"
+      },
+      {
+       "key": "cluster.verify.desk-b.codex",
+       "type": "action",
+       "label": "Check Codex Sign-In"
+      },
+      {
+       "key": "cluster.desk-b.signin.antigravity",
+       "type": "info",
+       "label": "Antigravity",
+       "value": "Not checked · takes no sessions"
+      },
+      {
+       "key": "cluster.verify.desk-b.antigravity",
+       "type": "action",
+       "label": "Check Antigravity Sign-In"
+      },
+      {
+       "key": "cluster.settings.desk-b",
+       "type": "action",
+       "label": "Settings on Desk B",
+       "device": "desk-b"
+      },
+      {
+       "key": "cluster.check.desk-b",
+       "type": "action",
+       "label": "Check Again",
+       "help": "Reads the system, tools and sign-ins on the device again."
+      },
+      {
+       "key": "cluster.uncordon.desk-b",
+       "type": "action",
+       "label": "Uncordon",
+       "help": "Takes new work again."
+      },
+      {
+       "key": "cluster.drain.desk-b",
+       "type": "action",
+       "label": "Drain",
+       "help": "Stops new work and lets running work finish.",
+       "confirmation": "Work still running on Desk B after 10 minutes is cancelled."
+      },
+      {
+       "key": "cluster.remove.desk-b",
+       "type": "action",
+       "label": "Remove Desk B…",
+       "destructive": true,
+       "signed": {
+        "kind": "remove",
+        "deviceId": "desk-b",
+        "name": "Desk B",
+        "publicKey": "1HNeOiZeFu7gP1lxi5tdAwGcB9i2xR+Q2jpmbuwTqzU=",
+        "epoch": 7,
+        "lost": false,
+        "byHost": true
+       }
+      },
+      {
+       "key": "cluster.removeLost.desk-b",
+       "type": "action",
+       "label": "Remove as Lost or Stolen…",
+       "destructive": true,
+       "signed": {
+        "kind": "remove",
+        "deviceId": "desk-b",
+        "name": "Desk B",
+        "publicKey": "1HNeOiZeFu7gP1lxi5tdAwGcB9i2xR+Q2jpmbuwTqzU=",
+        "epoch": 7,
+        "lost": true,
+        "byHost": true
+       }
+      }
+     ],
+     "scopeLabel": "Desk B"
+    },
+    {
+     "id": "member.nas",
+     "title": "nas",
+     "link": true,
+     "summary": "Offline · Linux member · Jobs, Storage",
+     "fields": [
+      {
+       "key": "cluster.nas.state",
+       "type": "info",
+       "label": "Status",
+       "value": "Offline · last seen 3 min ago",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.nas.roles",
+       "type": "info",
+       "label": "Does",
+       "value": "Jobs, Storage"
+      },
+      {
+       "key": "cluster.nas.system",
+       "type": "info",
+       "label": "System",
+       "value": "linux · amd64"
+      },
+      {
+       "key": "cluster.nas.docker",
+       "type": "info",
+       "label": "Docker",
+       "value": "28.1"
+      },
+      {
+       "key": "cluster.nas.capabilities",
+       "type": "info",
+       "label": "Capabilities",
+       "value": "linux"
+      },
+      {
+       "key": "cluster.nas.signins",
+       "type": "info",
+       "label": "AI sign-ins",
+       "value": "None. Linux members take no AI sessions."
+      },
+      {
+       "key": "cluster.nas.step.0",
+       "type": "info",
+       "label": "Needs you",
+       "value": "Mount the Docker engine",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.check.nas",
+       "type": "action",
+       "label": "Check Again",
+       "help": "Reads the system, tools and sign-ins on the device again."
+      },
+      {
+       "key": "cluster.cordon.nas",
+       "type": "action",
+       "label": "Cordon",
+       "help": "No new work goes to it. Running work continues."
+      },
+      {
+       "key": "cluster.drain.nas",
+       "type": "action",
+       "label": "Drain",
+       "help": "Stops new work and lets running work finish.",
+       "confirmation": "Work still running on nas after 10 minutes is cancelled."
+      },
+      {
+       "key": "cluster.remove.nas",
+       "type": "action",
+       "label": "Remove nas…",
+       "destructive": true,
+       "signed": {
+        "kind": "remove",
+        "deviceId": "nas",
+        "name": "nas",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": false,
+        "byHost": true
+       }
+      },
+      {
+       "key": "cluster.removeLost.nas",
+       "type": "action",
+       "label": "Remove as Lost or Stolen…",
+       "destructive": true,
+       "signed": {
+        "kind": "remove",
+        "deviceId": "nas",
+        "name": "nas",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": true,
+        "byHost": true
+       }
+      }
+     ],
+     "scopeLabel": "nas"
+    },
+    {
+     "id": "approvers",
+     "title": "Who can approve",
+     "footer": "Desk A can always approve. Another device signs with its own Face ID, Touch ID or Windows Hello key.",
+     "fields": [
+      {
+       "key": "cluster.approver.client:0a1b2c3d-0000",
+       "type": "info",
+       "label": "Phone",
+       "value": "Can approve · key 7bcf eb7e 0324 4f5b"
+      },
+      {
+       "key": "cluster.revoke.client:0a1b2c3d-0000",
+       "type": "action",
+       "label": "Stop Phone From Approving…",
+       "destructive": true,
+       "signed": {
+        "kind": "revoke",
+        "id": "client:0a1b2c3d-0000",
+        "name": "Phone",
+        "publicKey": "5/bAEXdujbfNMwtUF0/Xb30CFrYSOHpf/PuB5vCRloM=",
+        "epoch": 7,
+        "byHost": true
+       }
+      },
+      {
+       "key": "cluster.waiting.client:tablet-0001",
+       "type": "info",
+       "label": "Tablet",
+       "value": "Asks to approve · key 679d fd62 9ed0 bea9. Check that it shows the same key.",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.trust.client:tablet-0001",
+       "type": "action",
+       "label": "Let Tablet Approve…"
+      }
+     ],
+     "scopeLabel": "All devices"
+    },
+    {
+     "id": "secrets",
+     "title": "Secrets",
+     "footer": "Names and scopes only. Values never leave the sealed store except to a job on a device in scope.",
+     "fields": [
+      {
+       "key": "cluster.secret.sign-key",
+       "type": "info",
+       "label": "sign-key",
+       "value": "Devices with signing · version 2 · waiting for Desk B"
+      },
+      {
+       "key": "cluster.secret.shared",
+       "type": "info",
+       "label": "shared",
+       "value": "All full members · Only nas · version 1"
+      }
+     ],
+     "scopeLabel": "All devices"
+    },
+    {
+     "id": "secretAudit",
+     "title": "Secret use",
+     "link": true,
+     "summary": "Problem found",
+     "fields": [
+      {
+       "key": "cluster.audit.state",
+       "type": "info",
+       "label": "Record",
+       "value": "Entry 2: chain broken",
+       "tone": "error"
+      },
+      {
+       "key": "cluster.audit.1",
+       "type": "info",
+       "label": "shared",
+       "value": "version 1 · nas · backup · 2 h ago"
+      }
+     ],
+     "scopeLabel": "All devices"
+    },
+    {
+     "id": "leases",
+     "title": "Leases and holds",
+     "fields": [
+      {
+       "key": "cluster.lease.deploy",
+       "type": "info",
+       "label": "deploy",
+       "value": "Held by gate on Desk A · generation 3 · 1 h 30 min left"
+      },
+      {
+       "key": "cluster.breakLease.deploy",
+       "type": "action",
+       "label": "Break Lease on deploy",
+       "destructive": true,
+       "confirmation": "gate loses it now, and anything it does with it afterwards is refused."
+      },
+      {
+       "key": "cluster.hold.h1",
+       "type": "info",
+       "label": "Deploy hold",
+       "value": "Desk B · measuring · set by person · 1 min left"
+      },
+      {
+       "key": "cluster.liftHold.h1",
+       "type": "action",
+       "label": "Lift Hold",
+       "confirmation": "Updates and restarts it was stopping can go ahead."
+      },
+      {
+       "key": "cluster.hold.h2",
+       "type": "info",
+       "label": "Deploy hold",
+       "value": "All devices · trip · set by person"
+      },
+      {
+       "key": "cluster.liftHold.h2",
+       "type": "action",
+       "label": "Lift Hold",
+       "confirmation": "Updates and restarts it was stopping can go ahead."
+      }
+     ],
+     "scopeLabel": "All devices"
+    },
+    {
+     "id": "workers",
+     "title": "Workers without Cantrip",
+     "footer": "From workers.json. Gate offload stays as you set it.",
+     "fields": [
+      {
+       "key": "cluster.worker.w",
+       "type": "info",
+       "label": "Worker",
+       "value": "Cordoned · gate offload off"
+      }
+     ],
+     "scopeLabel": "All devices"
+    }
+   ]
+  },
+  {
+   "view": {
+    "name": "Home",
+    "epoch": 7,
+    "coordinator": "desk-a",
+    "recoveryKey": false,
+    "local": false,
+    "now": 1766300000000,
+    "devices": [
+     {
+      "id": "desk-a",
+      "name": "Desk A",
+      "publicKey": "a4ayc/80/OGda4BO/1o/V0etpOqiLx1JwB5S3beHW0s=",
+      "tier": "member",
+      "roles": [
+       "coordinator",
+       "executor",
+       "runner"
+      ],
+      "state": "ready",
+      "protocol": 1,
+      "capabilities": [
+       "macos",
+       "xcode"
+      ],
+      "signins": {
+       "claude": "verified",
+       "copilot": "expired",
+       "codex": "signed-out"
+      },
+      "probe": {
+       "os": "macOS",
+       "osVersion": "27.0",
+       "arch": "arm64",
+       "cores": 10,
+       "totalRamGB": 16,
+       "freeRamGB": 6.24,
+       "disk": {
+        "totalGB": 460.4,
+        "freeGB": 81
+       },
+       "gpu": "Apple M4",
+       "xcode": [
+        "27.3"
+       ],
+       "simulatorRuntimes": [
+        "iOS 27.1"
+       ],
+       "toolchain": [
+        "swift"
+       ],
+       "docker": {
+        "engine": null
+       },
+       "pendingManualSteps": []
+      },
+      "lastSeen": 1766300000000,
+      "settings": false
+     },
+     {
+      "id": "desk-b",
+      "name": "Desk B",
+      "publicKey": "1HNeOiZeFu7gP1lxi5tdAwGcB9i2xR+Q2jpmbuwTqzU=",
+      "tier": "member",
+      "roles": [
+       "executor",
+       "runner"
+      ],
+      "state": "cordoned",
+      "protocol": 1,
+      "capabilities": [
+       "macos"
+      ],
+      "signins": {
+       "claude": "verified"
+      },
+      "probe": {
+       "arch": "arm64"
+      },
+      "lastSeen": 1766299999000,
+      "settings": true
+     },
+     {
+      "id": "nas",
+      "name": "nas",
+      "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+      "tier": "linux-member",
+      "roles": [
+       "executor",
+       "storage"
+      ],
+      "state": "ready",
+      "protocol": 1,
+      "capabilities": [
+       "linux"
+      ],
+      "signins": {},
+      "probe": {
+       "os": "linux",
+       "arch": "amd64",
+       "docker": {
+        "engine": "28.1"
+       },
+       "pendingManualSteps": [
+        "Mount the Docker engine"
+       ]
+      },
+      "lastSeen": 1766299800000,
+      "settings": false
+     }
+    ],
+    "requests": [
+     {
+      "id": "r1",
+      "name": "pc",
+      "publicKey": "SyJ3d9TdH8Ycb4hPSGQdArTRIdP9Moywi1Ux/Kzav4o=",
+      "tailnetNode": "",
+      "tier": "member",
+      "roles": [
+       "runner",
+       "executor"
+      ],
+      "nonce": "n1",
+      "expiresAt": 1766300240000
+     },
+     {
+      "id": "r2",
+      "name": "nas-2",
+      "publicKey": "7y0SfeN7lCuq0GFF5UsMYZofIjJ7LrvPvsePVWSv450=",
+      "tailnetNode": "node-2",
+      "tier": "linux-member",
+      "roles": [
+       "executor"
+      ],
+      "nonce": "n2",
+      "expiresAt": 1766300061000
+     }
+    ],
+    "approvers": [
+     {
+      "id": "client:0a1b2c3d-0000",
+      "name": "Phone",
+      "publicKey": "5/bAEXdujbfNMwtUF0/Xb30CFrYSOHpf/PuB5vCRloM="
+     }
+    ],
+    "approverRequests": [
+     {
+      "id": "client:tablet-0001",
+      "name": "Tablet",
+      "publicKey": "eQJpm+Qsio5G+7tFAXJlF+hrIsVqGJ92JabaSQgbJFE="
+     }
+    ],
+    "secrets": [
+     {
+      "name": "sign-key",
+      "version": 2,
+      "scope": {
+       "roles": [
+        "signing"
+       ]
+      },
+      "recipients": [],
+      "pending": [
+       "desk-b"
+      ]
+     },
+     {
+      "name": "shared",
+      "version": 1,
+      "scope": {
+       "allMembers": true,
+       "devices": [
+        "nas"
+       ]
+      },
+      "recipients": [
+       "desk-a",
+       "nas"
+      ],
+      "pending": []
+     }
+    ],
+    "audit": [
+     {
+      "seq": 1,
+      "secret": "shared",
+      "version": 1,
+      "device": "nas",
+      "job": "backup",
+      "at": 1766292800000
+     }
+    ],
+    "auditProblem": "",
+    "leases": [
+     {
+      "resource": "deploy",
+      "holder": "gate",
+      "deviceId": "desk-a",
+      "generation": 3,
+      "expiresAt": 1766305400000
+     }
+    ],
+    "holds": [
+     {
+      "id": "h1",
+      "scope": "device:desk-b",
+      "source": "person",
+      "reason": "measuring",
+      "until": 1766300060000
+     },
+     {
+      "id": "h2",
+      "scope": "cluster",
+      "source": "person",
+      "reason": "trip",
+      "until": null
+     }
+    ],
+    "share": [
+     {
+      "key": "agentPolicy",
+      "label": "Agent policy",
+      "value": "ab12",
+      "revision": 5
+     }
+    ],
+    "workers": [
+     {
+      "id": "w",
+      "name": "Worker",
+      "state": "cordoned",
+      "gateOffload": false
+     }
+    ]
+   },
+   "sections": [
+    {
+     "id": "cluster",
+     "title": "Home",
+     "fields": [
+      {
+       "key": "cluster.topology",
+       "type": "info",
+       "label": "Devices",
+       "value": "3 devices · coordinated by Desk A"
+      },
+      {
+       "key": "cluster.recovery",
+       "type": "info",
+       "label": "Recovery key",
+       "value": "Not created. In a terminal on Desk A, run: cantrip cluster recovery-key --out FILE",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.share",
+       "type": "action",
+       "label": "Share Changes With All Devices",
+       "help": "Changed on Desk A and not shared yet: Agent policy. Other devices keep the last approved version.",
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "share",
+        "also": [
+         {
+          "key": "agentPolicy",
+          "label": "Agent policy",
+          "value": "ab12",
+          "revision": 5
+         }
+        ]
+       }
+      }
+     ],
+     "scopeLabel": "All devices"
+    },
+    {
+     "id": "joinRequests",
+     "title": "Join requests",
+     "footer": "Nothing joins without an approval.",
+     "fields": [
+      {
+       "key": "cluster.request.r1",
+       "type": "info",
+       "label": "pc",
+       "value": "Full member · AI sessions, Jobs · shows a code to type in · expires in 4 min"
+      },
+      {
+       "key": "cluster.approve.r1",
+       "type": "action",
+       "label": "Approve pc…",
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "join",
+        "requestId": "r1",
+        "name": "pc",
+        "publicKey": "SyJ3d9TdH8Ycb4hPSGQdArTRIdP9Moywi1Ux/Kzav4o=",
+        "tailnetNode": "",
+        "tier": "member",
+        "roles": [
+         "executor",
+         "runner"
+        ],
+        "nonce": "n1",
+        "expiresAt": 1766300240000,
+        "needsCode": true,
+        "also": [
+         {
+          "key": "agentPolicy",
+          "label": "Agent policy",
+          "value": "ab12",
+          "revision": 5
+         }
+        ]
+       }
+      },
+      {
+       "key": "cluster.refuse.r1",
+       "type": "action",
+       "label": "Refuse pc",
+       "destructive": true,
+       "confirmation": "pc has to ask again to join."
+      },
+      {
+       "key": "cluster.request.r2",
+       "type": "info",
+       "label": "nas-2",
+       "value": "Linux member · Jobs · verified by Tailscale · expires in 2 min"
+      },
+      {
+       "key": "cluster.approve.r2",
+       "type": "action",
+       "label": "Approve nas-2…",
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "join",
+        "requestId": "r2",
+        "name": "nas-2",
+        "publicKey": "7y0SfeN7lCuq0GFF5UsMYZofIjJ7LrvPvsePVWSv450=",
+        "tailnetNode": "node-2",
+        "tier": "linux-member",
+        "roles": [
+         "executor"
+        ],
+        "nonce": "n2",
+        "expiresAt": 1766300061000,
+        "needsCode": false,
+        "also": []
+       }
+      },
+      {
+       "key": "cluster.refuse.r2",
+       "type": "action",
+       "label": "Refuse nas-2",
+       "destructive": true,
+       "confirmation": "nas-2 has to ask again to join."
+      }
+     ],
+     "scopeLabel": "All devices"
+    },
+    {
+     "id": "member.desk-a",
+     "title": "Desk A",
+     "link": true,
+     "summary": "Ready · Coordinator, Jobs, AI sessions",
+     "fields": [
+      {
+       "key": "cluster.desk-a.state",
+       "type": "info",
+       "label": "Status",
+       "value": "Ready"
+      },
+      {
+       "key": "cluster.desk-a.roles",
+       "type": "info",
+       "label": "Does",
+       "value": "Coordinator, Jobs, AI sessions"
+      },
+      {
+       "key": "cluster.desk-a.system",
+       "type": "info",
+       "label": "System",
+       "value": "macOS 27.0 · arm64 · 10 cores"
+      },
+      {
+       "key": "cluster.desk-a.memory",
+       "type": "info",
+       "label": "Memory",
+       "value": "6.2 of 16 GB free"
+      },
+      {
+       "key": "cluster.desk-a.disk",
+       "type": "info",
+       "label": "Disk",
+       "value": "81 of 460.4 GB free"
+      },
+      {
+       "key": "cluster.desk-a.gpu",
+       "type": "info",
+       "label": "GPU",
+       "value": "Apple M4"
+      },
+      {
+       "key": "cluster.desk-a.xcode",
+       "type": "info",
+       "label": "Xcode",
+       "value": "27.3"
+      },
+      {
+       "key": "cluster.desk-a.simulators",
+       "type": "info",
+       "label": "Simulator runtimes",
+       "value": "iOS 27.1"
+      },
+      {
+       "key": "cluster.desk-a.toolchain",
+       "type": "info",
+       "label": "Build tools",
+       "value": "swift"
+      },
+      {
+       "key": "cluster.desk-a.capabilities",
+       "type": "info",
+       "label": "Capabilities",
+       "value": "macos, xcode"
+      },
+      {
+       "key": "cluster.desk-a.signin.claude",
+       "type": "info",
+       "label": "Claude Code",
+       "value": "Signed in · takes sessions"
+      },
+      {
+       "key": "cluster.verify.desk-a.claude",
+       "type": "action",
+       "label": "Check Claude Code Sign-In"
+      },
+      {
+       "key": "cluster.desk-a.signin.copilot",
+       "type": "info",
+       "label": "Copilot",
+       "value": "Expired · sign in again on Desk A",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.verify.desk-a.copilot",
+       "type": "action",
+       "label": "Check Copilot Sign-In"
+      },
+      {
+       "key": "cluster.desk-a.signin.codex",
+       "type": "info",
+       "label": "Codex",
+       "value": "Not signed in · sign in on Desk A to take sessions"
+      },
+      {
+       "key": "cluster.verify.desk-a.codex",
+       "type": "action",
+       "label": "Check Codex Sign-In"
+      },
+      {
+       "key": "cluster.desk-a.signin.antigravity",
+       "type": "info",
+       "label": "Antigravity",
+       "value": "Not checked · takes no sessions"
+      },
+      {
+       "key": "cluster.verify.desk-a.antigravity",
+       "type": "action",
+       "label": "Check Antigravity Sign-In"
+      },
+      {
+       "key": "cluster.check.desk-a",
+       "type": "action",
+       "label": "Check Again",
+       "help": "Reads the system, tools and sign-ins on the device again."
+      },
+      {
+       "key": "cluster.cordon.desk-a",
+       "type": "action",
+       "label": "Cordon",
+       "help": "No new work goes to it. Running work continues."
+      },
+      {
+       "key": "cluster.drain.desk-a",
+       "type": "action",
+       "label": "Drain",
+       "help": "Stops new work and lets running work finish.",
+       "confirmation": "Work still running on Desk A after 10 minutes is cancelled."
+      }
+     ],
+     "scopeLabel": "Desk A"
+    },
+    {
+     "id": "member.desk-b",
+     "title": "Desk B",
+     "link": true,
+     "summary": "Cordoned · Jobs, AI sessions",
+     "fields": [
+      {
+       "key": "cluster.desk-b.state",
+       "type": "info",
+       "label": "Status",
+       "value": "Cordoned · takes no new work"
+      },
+      {
+       "key": "cluster.desk-b.roles",
+       "type": "info",
+       "label": "Does",
+       "value": "Jobs, AI sessions"
+      },
+      {
+       "key": "cluster.desk-b.system",
+       "type": "info",
+       "label": "System",
+       "value": "arm64"
+      },
+      {
+       "key": "cluster.desk-b.capabilities",
+       "type": "info",
+       "label": "Capabilities",
+       "value": "macos"
+      },
+      {
+       "key": "cluster.desk-b.signin.claude",
+       "type": "info",
+       "label": "Claude Code",
+       "value": "Signed in · not taking sessions now"
+      },
+      {
+       "key": "cluster.verify.desk-b.claude",
+       "type": "action",
+       "label": "Check Claude Code Sign-In"
+      },
+      {
+       "key": "cluster.desk-b.signin.copilot",
+       "type": "info",
+       "label": "Copilot",
+       "value": "Not checked · takes no sessions"
+      },
+      {
+       "key": "cluster.verify.desk-b.copilot",
+       "type": "action",
+       "label": "Check Copilot Sign-In"
+      },
+      {
+       "key": "cluster.desk-b.signin.codex",
+       "type": "info",
+       "label": "Codex",
+       "value": "Not checked · takes no sessions"
+      },
+      {
+       "key": "cluster.verify.desk-b.codex",
+       "type": "action",
+       "label": "Check Codex Sign-In"
+      },
+      {
+       "key": "cluster.desk-b.signin.antigravity",
+       "type": "info",
+       "label": "Antigravity",
+       "value": "Not checked · takes no sessions"
+      },
+      {
+       "key": "cluster.verify.desk-b.antigravity",
+       "type": "action",
+       "label": "Check Antigravity Sign-In"
+      },
+      {
+       "key": "cluster.settings.desk-b",
+       "type": "action",
+       "label": "Settings on Desk B",
+       "device": "desk-b"
+      },
+      {
+       "key": "cluster.check.desk-b",
+       "type": "action",
+       "label": "Check Again",
+       "help": "Reads the system, tools and sign-ins on the device again."
+      },
+      {
+       "key": "cluster.uncordon.desk-b",
+       "type": "action",
+       "label": "Uncordon",
+       "help": "Takes new work again."
+      },
+      {
+       "key": "cluster.drain.desk-b",
+       "type": "action",
+       "label": "Drain",
+       "help": "Stops new work and lets running work finish.",
+       "confirmation": "Work still running on Desk B after 10 minutes is cancelled."
+      },
+      {
+       "key": "cluster.remove.desk-b",
+       "type": "action",
+       "label": "Remove Desk B…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "desk-b",
+        "name": "Desk B",
+        "publicKey": "1HNeOiZeFu7gP1lxi5tdAwGcB9i2xR+Q2jpmbuwTqzU=",
+        "epoch": 7,
+        "lost": false
+       }
+      },
+      {
+       "key": "cluster.removeLost.desk-b",
+       "type": "action",
+       "label": "Remove as Lost or Stolen…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "desk-b",
+        "name": "Desk B",
+        "publicKey": "1HNeOiZeFu7gP1lxi5tdAwGcB9i2xR+Q2jpmbuwTqzU=",
+        "epoch": 7,
+        "lost": true
+       }
+      }
+     ],
+     "scopeLabel": "Desk B"
+    },
+    {
+     "id": "member.nas",
+     "title": "nas",
+     "link": true,
+     "summary": "Offline · Linux member · Jobs, Storage",
+     "fields": [
+      {
+       "key": "cluster.nas.state",
+       "type": "info",
+       "label": "Status",
+       "value": "Offline · last seen 3 min ago",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.nas.roles",
+       "type": "info",
+       "label": "Does",
+       "value": "Jobs, Storage"
+      },
+      {
+       "key": "cluster.nas.system",
+       "type": "info",
+       "label": "System",
+       "value": "linux · amd64"
+      },
+      {
+       "key": "cluster.nas.docker",
+       "type": "info",
+       "label": "Docker",
+       "value": "28.1"
+      },
+      {
+       "key": "cluster.nas.capabilities",
+       "type": "info",
+       "label": "Capabilities",
+       "value": "linux"
+      },
+      {
+       "key": "cluster.nas.signins",
+       "type": "info",
+       "label": "AI sign-ins",
+       "value": "None. Linux members take no AI sessions."
+      },
+      {
+       "key": "cluster.nas.step.0",
+       "type": "info",
+       "label": "Needs you",
+       "value": "Mount the Docker engine",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.check.nas",
+       "type": "action",
+       "label": "Check Again",
+       "help": "Reads the system, tools and sign-ins on the device again."
+      },
+      {
+       "key": "cluster.cordon.nas",
+       "type": "action",
+       "label": "Cordon",
+       "help": "No new work goes to it. Running work continues."
+      },
+      {
+       "key": "cluster.drain.nas",
+       "type": "action",
+       "label": "Drain",
+       "help": "Stops new work and lets running work finish.",
+       "confirmation": "Work still running on nas after 10 minutes is cancelled."
+      },
+      {
+       "key": "cluster.remove.nas",
+       "type": "action",
+       "label": "Remove nas…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "nas",
+        "name": "nas",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": false
+       }
+      },
+      {
+       "key": "cluster.removeLost.nas",
+       "type": "action",
+       "label": "Remove as Lost or Stolen…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "nas",
+        "name": "nas",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": true
+       }
+      }
+     ],
+     "scopeLabel": "nas"
+    },
+    {
+     "id": "approvers",
+     "title": "Who can approve",
+     "footer": "Desk A can always approve. Another device signs with its own Face ID, Touch ID or Windows Hello key.",
+     "fields": [
+      {
+       "key": "cluster.approver.client:0a1b2c3d-0000",
+       "type": "info",
+       "label": "Phone",
+       "value": "Can approve · key 7bcf eb7e 0324 4f5b"
+      },
+      {
+       "key": "cluster.revoke.client:0a1b2c3d-0000",
+       "type": "action",
+       "label": "Stop Phone From Approving…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "revoke",
+        "id": "client:0a1b2c3d-0000",
+        "name": "Phone",
+        "publicKey": "5/bAEXdujbfNMwtUF0/Xb30CFrYSOHpf/PuB5vCRloM=",
+        "epoch": 7
+       }
+      },
+      {
+       "key": "cluster.waiting.client:tablet-0001",
+       "type": "info",
+       "label": "Tablet",
+       "value": "Asks to approve · key 679d fd62 9ed0 bea9. Check that it shows the same key.",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.trust.client:tablet-0001",
+       "type": "action",
+       "label": "Let Tablet Approve…",
+       "readOnly": true,
+       "readOnlyReason": "Confirm this once on Desk A."
+      },
+      {
+       "key": "cluster.enroll",
+       "type": "action",
+       "label": "Use This Device to Approve…",
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "enroll",
+        "host": "Desk A"
+       }
+      }
+     ],
+     "scopeLabel": "All devices"
+    },
+    {
+     "id": "secrets",
+     "title": "Secrets",
+     "footer": "Names and scopes only. Values never leave the sealed store except to a job on a device in scope.",
+     "fields": [
+      {
+       "key": "cluster.secret.sign-key",
+       "type": "info",
+       "label": "sign-key",
+       "value": "Devices with signing · version 2 · waiting for Desk B"
+      },
+      {
+       "key": "cluster.secret.shared",
+       "type": "info",
+       "label": "shared",
+       "value": "All full members · Only nas · version 1"
+      }
+     ],
+     "scopeLabel": "All devices"
+    },
+    {
+     "id": "secretAudit",
+     "title": "Secret use",
+     "link": true,
+     "summary": "1 recent use",
+     "fields": [
+      {
+       "key": "cluster.audit.state",
+       "type": "info",
+       "label": "Record",
+       "value": "Complete and unedited"
+      },
+      {
+       "key": "cluster.audit.1",
+       "type": "info",
+       "label": "shared",
+       "value": "version 1 · nas · backup · 2 h ago"
+      }
+     ],
+     "scopeLabel": "All devices"
+    },
+    {
+     "id": "leases",
+     "title": "Leases and holds",
+     "fields": [
+      {
+       "key": "cluster.lease.deploy",
+       "type": "info",
+       "label": "deploy",
+       "value": "Held by gate on Desk A · generation 3 · 1 h 30 min left"
+      },
+      {
+       "key": "cluster.breakLease.deploy",
+       "type": "action",
+       "label": "Break Lease on deploy",
+       "destructive": true,
+       "confirmation": "gate loses it now, and anything it does with it afterwards is refused."
+      },
+      {
+       "key": "cluster.hold.h1",
+       "type": "info",
+       "label": "Deploy hold",
+       "value": "Desk B · measuring · set by person · 1 min left"
+      },
+      {
+       "key": "cluster.liftHold.h1",
+       "type": "action",
+       "label": "Lift Hold",
+       "confirmation": "Updates and restarts it was stopping can go ahead."
+      },
+      {
+       "key": "cluster.hold.h2",
+       "type": "info",
+       "label": "Deploy hold",
+       "value": "All devices · trip · set by person"
+      },
+      {
+       "key": "cluster.liftHold.h2",
+       "type": "action",
+       "label": "Lift Hold",
+       "confirmation": "Updates and restarts it was stopping can go ahead."
+      }
+     ],
+     "scopeLabel": "All devices"
+    },
+    {
+     "id": "workers",
+     "title": "Workers without Cantrip",
+     "footer": "From workers.json. Gate offload stays as you set it.",
+     "fields": [
+      {
+       "key": "cluster.worker.w",
+       "type": "info",
+       "label": "Worker",
+       "value": "Cordoned · gate offload off"
+      }
+     ],
+     "scopeLabel": "All devices"
+    }
+   ]
+  }
+ ],
+ "p256": {
+  "publicKey": "BLwrEtSST85XJbnl6+Kn2T0PSqKZothBKrghSjL61RXMVKaqxJQonVsAuZ51sPdWZ1QdEDH81o4Y9lO6rPv46wE=",
+  "text": "cantrip-cluster/join-approval/v1\nrequest=r1\nkey=k\ntailnet=\ntier=member\nroles=runner\nnonce=n\nexpires=1\ncode=123456\nsigner=client:0a1b2c3d-0000",
+  "signature": "0bstxWnKb9x+WN7ufgokGHZyK+9hiZGz3agBtEM38LaSDH0j6KXIhMNAsp91TO0pzafzY6bZzHaMTyE7OWU4TA=="
+ },
+ "approver": "cantrip-cluster/approver/v1\nid=client:0a1b2c3d-0000\nname=Phone\nkey=k\nnonce=n\nsigner=desk-a",
+ "revoke": "cantrip-cluster/approver-revoke/v1\nid=client:0a1b2c3d-0000\nkey=k\nepoch=3\nsigner=desk-a"
+}

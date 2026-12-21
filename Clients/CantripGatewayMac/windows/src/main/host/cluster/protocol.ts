@@ -175,6 +175,26 @@ export function settingText(key: string, value: string, revision: number, signer
   ]);
 }
 
+/** Lets a paired client's own key sign approvals. Signed by an owner device. */
+export function approverText(a: { id: string; name: string; publicKey: string; nonce: string; signerId: string }): string {
+  return canonical("approver", [
+    ["id", a.id],
+    ["name", a.name],
+    ["key", a.publicKey],
+    ["nonce", a.nonce],
+    ["signer", a.signerId],
+  ]);
+}
+
+export function approverRevokeText(id: string, publicKey: string, epoch: number, signerId: string): string {
+  return canonical("approver-revoke", [
+    ["id", id],
+    ["key", publicKey],
+    ["epoch", epoch],
+    ["signer", signerId],
+  ]);
+}
+
 export function scopeText(scope: SecretScope): string {
   return `devices:${sortedList(scope.devices ?? [])};roles:${sortedList(scope.roles ?? [])};all:${scope.allMembers ? 1 : 0}`;
 }

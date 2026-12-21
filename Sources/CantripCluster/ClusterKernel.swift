@@ -114,7 +114,8 @@ public final class ClusterKernel {
     public static let joinRequestTTL: Int64 = 5 * 60_000
     public static let codeAttempts = 3
     /// Setting keys that can make code run or widen what agents may do (design 19.2).
-    public static let signedSettingPrefixes = ["agentPolicy", "mcp.", "hooks.", "skills.", "permissionMode", "allowActions"]
+    public static let signedSettingPrefixes = ["agentPolicy", "mcp.", "hooks.", "skills.", "permissionMode", "allowActions",
+                                                "claudePermissionMode", "codexPermissionMode", "agyPermissionMode", "copilotAllowTools"]
 
     let db: ClusterSQLite
     public let path: String
@@ -155,7 +156,14 @@ public final class ClusterKernel {
         CREATE TABLE IF NOT EXISTS seen_versions (device_id TEXT NOT NULL, name TEXT NOT NULL, version INTEGER NOT NULL, PRIMARY KEY (device_id, name));
         CREATE TABLE IF NOT EXISTS audit (seq INTEGER PRIMARY KEY, prev TEXT NOT NULL, secret TEXT NOT NULL, version INTEGER NOT NULL,
           device TEXT NOT NULL, job TEXT NOT NULL, at INTEGER NOT NULL, hash TEXT NOT NULL, signature TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, signer TEXT, signature TEXT);
+        CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, signer TEXT, signature TEXT, revision INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS blobs (hash TEXT PRIMARY KEY, body TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS approvers (id TEXT PRIMARY KEY, name TEXT NOT NULL, public_key TEXT NOT NULL UNIQUE, nonce TEXT NOT NULL,
+          signer TEXT NOT NULL, signature TEXT NOT NULL, created_at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS approver_requests (id TEXT PRIMARY KEY, name TEXT NOT NULL, public_key TEXT NOT NULL, nonce TEXT NOT NULL, expires_at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS device_settings (device_id TEXT PRIMARY KEY, manifest TEXT NOT NULL, revision TEXT NOT NULL, at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS device_commands (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, body TEXT NOT NULL, result TEXT, expires_at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS attached_workers (id TEXT PRIMARY KEY, entry TEXT NOT NULL, source TEXT NOT NULL);
         """)
     }
 
@@ -347,7 +355,7 @@ public final class ClusterKernel {
             throw ClusterError(code: "rate-limited", message: "Too many join requests. Try again in a few minutes.", status: 429)
         }
         let code = String(format: "%06d", Int.random(in: 0..<1_000_000))
-        let request = JoinRequest(id: UUID().uuidString.lowercased(), deviceId: deviceId, name: String(name.prefix(64)), publicKey: publicKey,
+        let request = JoinRequest(id: UUID().uuidString.lowercased(), deviceId: deviceId, name: Self.plainName(name), publicKey: publicKey,
                                   tier: tier, requestedRoles: requestedRoles.filter { tier.allowedRoles.contains($0) }, nonce: nonce,
                                   tailnetNode: tailnetNode ?? "", code: code, attempts: 0, expiresAt: now + Self.joinRequestTTL,
                                   proto: proto, state: "pending")
@@ -379,6 +387,10 @@ public final class ClusterKernel {
         if signerId.hasPrefix("recovery:") {
             let key = String(signerId.dropFirst("recovery:".count))
             return ((try? db.rows("SELECT 1 FROM recovery_keys WHERE public_key = ?", [.text(key)])) ?? []).isEmpty ? nil : key
+        }
+        if signerId.hasPrefix(Self.clientPrefix) {
+            guard let a = approver(signerId), !isKeyRevoked(a.publicKey) else { return nil }
+            return a.publicKey
         }
         guard let d = device(signerId), d.owner, d.state != .removed, !isKeyRevoked(d.publicKey) else { return nil }
         return d.publicKey
@@ -458,6 +470,8 @@ public final class ClusterKernel {
         try db.run("UPDATE jobs SET state = 'cancelled' WHERE device_id = ? AND state = 'running'", [.text(id)])
         try db.run("DELETE FROM leases WHERE device_id = ?", [.text(id)])
         try setState(id, .removed)
+        try db.run("DELETE FROM device_settings WHERE device_id = ?", [.text(id)])
+        try db.run("DELETE FROM device_commands WHERE device_id = ?", [.text(id)])
         let rotate = envelopes().filter { $0.sealed[id] != nil }.map(\.name)
         return (device(id)!, rotate)
     }
@@ -707,8 +721,8 @@ public final class ClusterKernel {
                 throw ClusterError(code: "unsigned", message: "\(key) was not signed by a current owner device.", status: 403)
             }
         }
-        try db.run("INSERT INTO settings (key, value, signer, signature) VALUES (?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, signer = excluded.signer, signature = excluded.signature",
-                   [.text(key), .text(value), signerId.map { .text($0) } ?? .null, signature.map { .text($0) } ?? .null])
+        try db.run("INSERT INTO settings (key, value, signer, signature, revision) VALUES (?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, signer = excluded.signer, signature = excluded.signature, revision = excluded.revision",
+                   [.text(key), .text(value), signerId.map { .text($0) } ?? .null, signature.map { .text($0) } ?? .null, .int(Int64(next))])
         try setMeta("settings_revision", String(next))
         return next
     }

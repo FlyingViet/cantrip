@@ -1,4 +1,5 @@
 import Clibsodium
+import CryptoKit
 import Foundation
 
 // libsodium only (design section 11.2, owner decision 5): Ed25519 device keys, their
@@ -53,8 +54,15 @@ public enum ClusterCrypto {
         return b64(sig)
     }
 
+    /// Ed25519 for device keys. A 65-byte key is a paired client's P-256 key (Secure Enclave or
+    /// Windows Hello), which signs approvals only: ECDSA over SHA-256, raw r||s.
     public static func verify(_ message: String, signature: String, publicKey: String) -> Bool {
         ready()
+        if let pk = bytes(publicKey), pk.count == 65 {
+            guard let raw = bytes(signature), raw.count == 64, let key = try? P256.Signing.PublicKey(x963Representation: pk),
+                  let sig = try? P256.Signing.ECDSASignature(rawRepresentation: raw) else { return false }
+            return key.isValidSignature(sig, for: Data(message.utf8))
+        }
         guard let sig = bytes(signature), sig.count == Int(crypto_sign_BYTES),
               let pk = bytes(publicKey), pk.count == Int(crypto_sign_PUBLICKEYBYTES) else { return false }
         let m = [UInt8](message.utf8)
@@ -119,6 +127,12 @@ public enum ClusterCrypto {
         var out = [UInt8](repeating: 0, count: 32)
         _ = crypto_generichash(&out, 32, m, UInt64(m.count), nil, 0)
         return out.map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// What people compare on two screens: the first 16 hex digits of the key's digest, in fours.
+    public static func fingerprint(_ publicKey: String) -> String {
+        let hex = Array(hashHex(publicKey).prefix(16))
+        return stride(from: 0, to: hex.count, by: 4).map { String(hex[$0..<min($0 + 4, hex.count)]) }.joined(separator: " ")
     }
 
     public static func randomNonceText() -> String {

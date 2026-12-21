@@ -7,6 +7,8 @@ import { dirname } from "node:path";
 import { randomUUID, randomInt } from "node:crypto";
 import {
   approvalText,
+  approverRevokeText,
+  approverText,
   auditText,
   checkProtocol,
   CLUSTER_PROTOCOL_VERSION,
@@ -113,13 +115,42 @@ export interface Job {
 }
 
 /** Setting keys that can make code run or widen what agents may do (design 19.2). */
-export const SIGNED_SETTING_PREFIXES = ["agentPolicy", "mcp.", "hooks.", "skills.", "permissionMode", "allowActions"];
+export const SIGNED_SETTING_PREFIXES = ["agentPolicy", "mcp.", "hooks.", "skills.", "permissionMode", "allowActions", "claudePermissionMode", "codexPermissionMode", "agyPermissionMode", "copilotAllowTools"];
 
 export function isSignedSetting(key: string): boolean {
   return SIGNED_SETTING_PREFIXES.some((p) => key === p || key.startsWith(p));
 }
 
 type Row = Record<string, unknown>;
+
+/** Signer IDs of paired clients (a phone, a tablet, a PC) whose own key an owner device enrolled. */
+export const CLIENT_PREFIX = "client:";
+export const APPROVER_REQUEST_TTL_MS = 10 * 60_000;
+
+export interface Approver {
+  id: string;
+  name: string;
+  publicKey: string;
+  nonce: string;
+  signerId: string;
+  signature: string;
+}
+
+export interface ApproverRequest {
+  id: string;
+  name: string;
+  publicKey: string;
+  nonce: string;
+  expiresAt: number;
+}
+
+export interface SettingRow {
+  key: string;
+  value: string;
+  revision: number;
+  signerId?: string;
+  signature?: string;
+}
 
 export class ClusterKernel {
   readonly db: DatabaseSync;
@@ -160,7 +191,14 @@ export class ClusterKernel {
       CREATE TABLE IF NOT EXISTS seen_versions (device_id TEXT NOT NULL, name TEXT NOT NULL, version INTEGER NOT NULL, PRIMARY KEY (device_id, name));
       CREATE TABLE IF NOT EXISTS audit (seq INTEGER PRIMARY KEY, prev TEXT NOT NULL, secret TEXT NOT NULL, version INTEGER NOT NULL,
         device TEXT NOT NULL, job TEXT NOT NULL, at INTEGER NOT NULL, hash TEXT NOT NULL, signature TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, signer TEXT, signature TEXT);
+      CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, signer TEXT, signature TEXT, revision INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS blobs (hash TEXT PRIMARY KEY, body TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS approvers (id TEXT PRIMARY KEY, name TEXT NOT NULL, public_key TEXT NOT NULL UNIQUE, nonce TEXT NOT NULL,
+        signer TEXT NOT NULL, signature TEXT NOT NULL, created_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS approver_requests (id TEXT PRIMARY KEY, name TEXT NOT NULL, public_key TEXT NOT NULL, nonce TEXT NOT NULL, expires_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS device_settings (device_id TEXT PRIMARY KEY, manifest TEXT NOT NULL, revision TEXT NOT NULL, at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS device_commands (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, body TEXT NOT NULL, result TEXT, expires_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS attached_workers (id TEXT PRIMARY KEY, entry TEXT NOT NULL, source TEXT NOT NULL);
     `);
   }
 
@@ -389,7 +427,7 @@ export class ClusterKernel {
     const request: JoinRequest = {
       id: randomUUID(),
       deviceId: input.deviceId,
-      name: input.name.slice(0, 64),
+      name: plainName(input.name),
       publicKey: input.publicKey,
       tier: input.tier,
       requestedRoles: input.requestedRoles.filter((r) => TIER_ROLES[input.tier].includes(r)),
@@ -442,6 +480,10 @@ export class ClusterKernel {
       const key = signerId.slice("recovery:".length);
       return this.db.prepare("SELECT 1 FROM recovery_keys WHERE public_key = ?").get(key) ? key : null;
     }
+    if (signerId.startsWith(CLIENT_PREFIX)) {
+      const a = this.approver(signerId);
+      return a && !this.isKeyRevoked(a.publicKey) ? a.publicKey : null;
+    }
     const d = this.device(signerId);
     if (!d || !d.owner || d.state === "removed" || this.isKeyRevoked(d.publicKey)) return null;
     return d.publicKey;
@@ -460,6 +502,11 @@ export class ClusterKernel {
       code,
       signerId,
     };
+  }
+
+  /** The owner turned the request down. Nothing is admitted and the device has to ask again. */
+  refuseRequest(id: string): void {
+    this.db.prepare("UPDATE join_requests SET state = 'refused' WHERE id = ? AND state = 'pending'").run(id);
   }
 
   /** Admits a device only with a valid, unexpired, unreplayed approval signed by a current owner device. */
@@ -541,6 +588,8 @@ export class ClusterKernel {
     this.db.prepare("UPDATE jobs SET state = 'cancelled' WHERE device_id = ? AND state = 'running'").run(id);
     this.db.prepare("DELETE FROM leases WHERE device_id = ?").run(id);
     this.setState(id, "removed");
+    this.db.prepare("DELETE FROM device_settings WHERE device_id = ?").run(id);
+    this.db.prepare("DELETE FROM device_commands WHERE device_id = ?").run(id);
     const rotate: string[] = [];
     for (const env of this.secretEnvelopes()) {
       if (env.sealed[id]) rotate.push(env.name);
@@ -832,9 +881,171 @@ export class ClusterKernel {
         throw new ClusterError("unsigned", `${key} was not signed by a current owner device.`, 403);
       }
     }
-    this.db.prepare("INSERT INTO settings (key, value, signer, signature) VALUES (?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, signer = excluded.signer, signature = excluded.signature").run(key, value, signed?.signerId ?? null, signed?.signature ?? null);
+    this.db.prepare("INSERT INTO settings (key, value, signer, signature, revision) VALUES (?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, signer = excluded.signer, signature = excluded.signature, revision = excluded.revision").run(key, value, signed?.signerId ?? null, signed?.signature ?? null, next);
     this.setMeta("settings_revision", next);
     return next;
+  }
+
+  settingRows(since = 0): SettingRow[] {
+    return (this.db.prepare("SELECT * FROM settings WHERE revision > ? ORDER BY revision").all(since) as Row[]).map((r) => ({
+      key: String(r.key),
+      value: String(r.value),
+      revision: Number(r.revision),
+      ...(r.signer == null ? {} : { signerId: String(r.signer), signature: String(r.signature) }),
+    }));
+  }
+
+  /** Content of a signed bundle. The signed setting carries only its digest. */
+  putBlob(body: string): string {
+    const hash = hashHex(body);
+    this.db.prepare("INSERT OR IGNORE INTO blobs (hash, body) VALUES (?, ?)").run(hash, body);
+    return hash;
+  }
+
+  blob(hash: string): string | null {
+    const r = this.db.prepare("SELECT body FROM blobs WHERE hash = ?").get(hash) as Row | undefined;
+    return r ? String(r.body) : null;
+  }
+
+  /** Drops bundles no setting names any more, except the ones offered for signing now. */
+  pruneBlobs(keep: string[]): void {
+    const used = new Set([...keep, ...Object.values(this.clusterSettings())]);
+    for (const r of this.db.prepare("SELECT hash FROM blobs").all() as Row[]) if (!used.has(String(r.hash))) this.db.prepare("DELETE FROM blobs WHERE hash = ?").run(String(r.hash));
+  }
+
+  // ---- approvers: paired clients that may sign with their own biometric key ----
+
+  requestApprover(input: { id: string; name: string; publicKey: string }, now: number): ApproverRequest {
+    if (!/^client:[A-Za-z0-9-]{8,64}$/.test(input.id)) throw new ClusterError("bad-id", "Malformed client ID.");
+    if (b64.dec(input.publicKey).length !== 65) throw new ClusterError("bad-key", "Malformed approval key.");
+    if (this.isKeyRevoked(input.publicKey)) throw new ClusterError("revoked-key", "This approval key was revoked.", 403);
+    if (this.approver(input.id)?.publicKey === input.publicKey) throw new ClusterError("exists", "This device can already approve.", 409);
+    this.db.prepare("DELETE FROM approver_requests WHERE expires_at <= ? OR id = ?").run(now, input.id);
+    const n = this.db.prepare("SELECT COUNT(*) AS n FROM approver_requests").get() as Row;
+    if (Number(n.n) >= 5) throw new ClusterError("rate-limited", "Too many devices are waiting. Try again in a few minutes.", 429);
+    const request: ApproverRequest = { id: input.id, name: plainName(input.name) || "Device", publicKey: input.publicKey, nonce: randomUUID(), expiresAt: now + APPROVER_REQUEST_TTL_MS };
+    this.db.prepare("INSERT INTO approver_requests (id, name, public_key, nonce, expires_at) VALUES (?, ?, ?, ?, ?)").run(request.id, request.name, request.publicKey, request.nonce, request.expiresAt);
+    return request;
+  }
+
+  approverRequests(now: number): ApproverRequest[] {
+    return (this.db.prepare("SELECT * FROM approver_requests WHERE expires_at > ? ORDER BY expires_at").all(now) as Row[]).map((r) => ({
+      id: String(r.id),
+      name: String(r.name),
+      publicKey: String(r.public_key),
+      nonce: String(r.nonce),
+      expiresAt: Number(r.expires_at),
+    }));
+  }
+
+  dropApproverRequest(id: string): void {
+    this.db.prepare("DELETE FROM approver_requests WHERE id = ?").run(id);
+  }
+
+  /** Enrolls a waiting client. Only a current owner device's signature over its exact key counts. */
+  addApprover(id: string, signed: { signerId: string; signature: string }, now: number): Approver {
+    const r = this.approverRequests(now).find((x) => x.id === id);
+    if (!r) throw new ClusterError("no-request", "That device is no longer waiting. Ask again on it.", 404);
+    const signerKey = signed.signerId.startsWith(CLIENT_PREFIX) ? null : this.approverKey(signed.signerId);
+    if (!signerKey) throw new ClusterError("bad-approver", "Only an owner device can let another device approve.", 403);
+    if (!verify(approverText({ ...r, signerId: signed.signerId }), signed.signature, signerKey)) throw new ClusterError("bad-signature", "The signature does not verify.", 403);
+    this.db
+      .prepare("INSERT OR REPLACE INTO approvers (id, name, public_key, nonce, signer, signature, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run(r.id, r.name, r.publicKey, r.nonce, signed.signerId, signed.signature, now);
+    this.dropApproverRequest(id);
+    return this.approver(id)!;
+  }
+
+  approver(id: string): Approver | null {
+    return this.approvers().find((a) => a.id === id) ?? null;
+  }
+
+  approvers(): Approver[] {
+    return (this.db.prepare("SELECT * FROM approvers ORDER BY created_at, id").all() as Row[]).map((r) => ({
+      id: String(r.id),
+      name: String(r.name),
+      publicKey: String(r.public_key),
+      nonce: String(r.nonce),
+      signerId: String(r.signer),
+      signature: String(r.signature),
+    }));
+  }
+
+  /** Revoking raises the epoch and refuses the key for good. */
+  revokeApprover(id: string, signed: { signerId: string; signature: string }, now: number): void {
+    const a = this.approver(id);
+    if (!a) throw new ClusterError("no-approver", "No such device.", 404);
+    const signerKey = this.approverKey(signed.signerId);
+    if (!signerKey || !verify(approverRevokeText(id, a.publicKey, this.epoch, signed.signerId), signed.signature, signerKey)) {
+      throw new ClusterError("bad-signature", "The signature does not verify.", 403);
+    }
+    const epoch = this.bumpEpoch();
+    this.db.prepare("INSERT OR REPLACE INTO revoked_keys (public_key, device_id, epoch, at) VALUES (?, ?, ?, ?)").run(a.publicKey, id, epoch, now);
+    this.db.prepare("DELETE FROM approvers WHERE id = ?").run(id);
+  }
+
+  // ---- a member's own settings, reported in its heartbeat ----
+
+  saveDeviceSettings(deviceId: string, manifest: string, revision: string, now: number): void {
+    this.db.prepare("INSERT OR REPLACE INTO device_settings (device_id, manifest, revision, at) VALUES (?, ?, ?, ?)").run(deviceId, manifest, revision, now);
+  }
+
+  deviceSettings(deviceId: string): { manifest: string; revision: string; at: number } | null {
+    const r = this.db.prepare("SELECT * FROM device_settings WHERE device_id = ?").get(deviceId) as Row | undefined;
+    return r ? { manifest: String(r.manifest), revision: String(r.revision), at: Number(r.at) } : null;
+  }
+
+  /** A change for a member, delivered in its next heartbeat reply. Expires unread: writes are never kept for later. */
+  queueCommand(deviceId: string, body: string, now: number, ttlMs = 10_000): string {
+    this.requireLiveDevice(deviceId);
+    const id = randomUUID();
+    this.db.prepare("DELETE FROM device_commands WHERE expires_at <= ?").run(now - 60_000);
+    this.db.prepare("INSERT INTO device_commands (id, device_id, body, expires_at) VALUES (?, ?, ?, ?)").run(id, deviceId, body, now + ttlMs);
+    return id;
+  }
+
+  pendingCommands(deviceId: string, now: number): Array<{ id: string; body: string }> {
+    return (this.db.prepare("SELECT id, body FROM device_commands WHERE device_id = ? AND result IS NULL AND expires_at > ? ORDER BY expires_at").all(deviceId, now) as Row[]).map((r) => ({ id: String(r.id), body: String(r.body) }));
+  }
+
+  answerCommand(deviceId: string, id: string, result: string): void {
+    this.db.prepare("UPDATE device_commands SET result = ? WHERE id = ? AND device_id = ? AND result IS NULL").run(result, id, deviceId);
+  }
+
+  commandResult(id: string): string | null {
+    const r = this.db.prepare("SELECT result FROM device_commands WHERE id = ?").get(id) as Row | undefined;
+    return r?.result == null ? null : String(r.result);
+  }
+
+  cancelCommand(id: string): void {
+    this.db.prepare("DELETE FROM device_commands WHERE id = ?").run(id);
+  }
+
+  // ---- probes on request, attached workers ----
+
+  requestProbe(deviceId: string): void {
+    this.requireLiveDevice(deviceId);
+    this.setMeta(`probe:${deviceId}`, "1");
+  }
+
+  takeProbeRequest(deviceId: string): boolean {
+    const asked = this.meta(`probe:${deviceId}`) === "1";
+    if (asked) this.setMeta(`probe:${deviceId}`, "0");
+    return asked;
+  }
+
+  saveAttachedWorkers(entries: Array<{ id: string }>, source: string): void {
+    this.db.exec("DELETE FROM attached_workers");
+    for (const e of entries) this.db.prepare("INSERT INTO attached_workers (id, entry, source) VALUES (?, ?, ?)").run(e.id, JSON.stringify(e), source);
+  }
+
+  attachedWorkers(): Array<Record<string, unknown>> {
+    return (this.db.prepare("SELECT entry FROM attached_workers ORDER BY id").all() as Row[]).map((r) => JSON.parse(String(r.entry)));
+  }
+
+  /** Destructive: the current holder is fenced off, because the next grant has a newer generation. */
+  breakLease(resource: string): void {
+    this.db.prepare("DELETE FROM leases WHERE resource = ?").run(resource);
   }
 
   /** A member re-checks every signed setting it receives before applying it. */
@@ -851,4 +1062,10 @@ export class ClusterKernel {
 
 export function joinedRoles(roles: Role[]): string {
   return sortedList(roles);
+}
+
+/** Device-supplied text: one line, no control characters, at most 64 characters. */
+export function plainName(text: string): string {
+  // eslint-disable-next-line no-control-regex
+  return text.replace(/[\u0000-\u001f\u007f\u2028\u2029\u202a-\u202e\u2066-\u2069]+/g, " ").trim().slice(0, 64);
 }
