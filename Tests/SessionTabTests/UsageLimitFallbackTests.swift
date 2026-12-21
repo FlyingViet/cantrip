@@ -669,7 +669,11 @@ extension SessionTabTests {
         precondition(e2.limits.blockedOnlyByReading(.claudeCode, now: e2.clock))
         e2.claude = claude([("five_hour", 97)])
         try await e2.read()
-        precondition(e2.limits.limitedUntil(.claudeCode, now: e2.clock) == nil, "a reading's limit lifts as soon as a read stops calling it full")
+        precondition(e2.limits.limitedUntil(.claudeCode, now: e2.clock) == fiveHour,
+                     "3% left isn't room, even for a reading's own limit (it re-set the limit every few reads)")
+        e2.claude = claude([("five_hour", 95)])
+        try await e2.read()
+        precondition(e2.limits.limitedUntil(.claudeCode, now: e2.clock) == nil, "a reading's limit lifts once a read shows 5% unused")
         e2.limits.markLimited(.claudeCode, message: "limit", report: refusal("five_hour", resets: fiveHour), now: e2.clock.addingTimeInterval(30))
         e2.claude = claude([("five_hour", 40)])
         try await e2.read()

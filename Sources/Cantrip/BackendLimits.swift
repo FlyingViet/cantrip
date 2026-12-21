@@ -519,8 +519,9 @@ final class BackendLimitTracker {
     ///   cooldown) is never lifted by a read, and a window the read left out says nothing. Such
     ///   a limit gets a window only when a later read shows one full and extends the limit to
     ///   that window's reset (`markLimited`).
-    /// - A limit only a usage read set is lifted as soon as a read no longer calls its window used
-    ///   up: the same kind of evidence, newer.
+    /// - A limit only a usage read set is lifted once a read shows at least `readOverruleRoom`
+    ///   percent of its window unused: the same kind of evidence, newer. Less is rounding (a
+    ///   bucket 0.4% from empty reads "100% used" yet isn't called used up) and would flap.
     /// - A refused run is stronger evidence than a reading. A read overrules it only when it was
     ///   requested after the refusal and shows at least `readOverruleRoom` percent of the window
     ///   unused.
@@ -543,6 +544,12 @@ final class BackendLimitTracker {
                       var origin = origins[key], let window = origin.window,
                       let reading = readings.first(where: { $0.window == window && ($0.scope ?? "") == key.scope }),
                       !reading.exhausted else { continue }
+                // A window shown at (or rounding to) 100% used is still full, whatever set the limit:
+                // Antigravity's buckets report a fraction of a percent left as "not used up", and
+                // lifting on it re-set the limit on the next read, all night (2026-12-21 gemini-5h).
+                if let room = reading.roomPercent, room < Self.readOverruleRoom {
+                    if origin.refusedAt == nil { continue }
+                }
                 let label = Self.limitLabel(kind, scope: key.scope)
                 let shown = "\(window) " + (reading.roomPercent.map { String(format: "at %.0f%% used", 100 - $0) } ?? "not used up")
                 if let refusedAt = origin.refusedAt {
