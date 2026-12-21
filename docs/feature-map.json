@@ -1622,6 +1622,7 @@
         "Sources/Cantrip/HarnessTurnProfile.swift",
         "Sources/Cantrip/Backends/ClaudeCodeBackend.swift",
         "Tests/DuplexVoiceTests/ContextCheckpointXCTests.swift",
+        "Tests/DuplexVoiceTests/ContextCheckpointLiveXCTests.swift",
         "Verification/reference/context_checkpoints.py"
       ],
       "navigation": "Give a Claude Code project or child tab a long task -> once the turn has run 40 tool calls and its context passes 180,000 tokens the reply shows 'Checkpoint 1: continued in a fresh context' and carries on as the same turn -> `cantrip telemetry turns --json` lists that turn's `profile.checkpoints` and `profile.segments`. Settings -> Home & tabs -> Tabs -> 'Checkpoint long turns' turns it off or changes the size.",

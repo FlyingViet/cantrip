@@ -298,8 +298,11 @@ segment's `index`, `toolCalls`, `modelCalls`, `inputTokens`,
 it, `endedBy` (`context`, `toolCalls`, `inputTokens` or `wallTime`).
 
 Only Claude Code tabs are checkpointed; see the known gaps in
-[BACKEND-ONBOARDING.md](../BACKEND-ONBOARDING.md). How the real CLI answers the
-request under load has not been measured on an installed host yet.
+[BACKEND-ONBOARDING.md](../BACKEND-ONBOARDING.md). One real Claude Code turn has
+been checkpointed in an opt-in test (`CANTRIP_CHECKPOINT_LIVE=1 swift test
+--filter ContextCheckpointLiveXCTests`: 12 file reads, a checkpoint after the
+sixth, the new session starting at 29K tokens instead of 77K). Hours-long tasks
+on an installed host have not been measured yet.
 
 ## Reading the metrics
 
