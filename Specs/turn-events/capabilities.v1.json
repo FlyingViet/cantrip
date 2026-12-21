@@ -1,0 +1,60 @@
+{
+  "contract": "cantrip.turn-events.capabilities",
+  "version": 1,
+  "about": "What each backend adapter declares on each host, and the test that proves it. A row supports checkpoints when a note can reach the agent (noteDelivery) and the session can be replaced (sessionReset). `proof` names the conformance test; `fallback` says which fallback is in use; `gap` says exactly what is missing. Swift (`Backend.turnCapabilities`) and TypeScript (`WINDOWS_TURN_CAPABILITIES`) must declare these values: their tests compare against this file.",
+  "hosts": {
+    "macOS": {
+      "Claude Code": {
+        "noteDelivery": "midTurn", "contextUsage": "reported", "sessionReset": "native", "backgroundWork": "tracked",
+        "proof": "BackendCheckpointConformanceXCTests/testClaudeCodeIsNativeOnEveryCount",
+        "gap": "Read-only seats (council members) are left out: their turns are short and they may not write."
+      },
+      "Copilot": {
+        "noteDelivery": "midTurn", "contextUsage": "reported", "sessionReset": "native", "backgroundWork": "tracked",
+        "proof": "BackendCheckpointConformanceXCTests/testCopilotReportsEachCallAndTracksBackgroundAgents",
+        "gap": "Read-only seats are left out, as on Claude Code."
+      },
+      "Codex": {
+        "noteDelivery": "midTurn", "contextUsage": "reported", "sessionReset": "native", "backgroundWork": "none",
+        "proof": "BackendCheckpointConformanceXCTests/testCodexCheckpointsALongTurnThroughItsAppServer",
+        "gap": "Read-only seats are left out, as on Claude Code."
+      },
+      "Antigravity": {
+        "noteDelivery": "toolResult", "contextUsage": "reported", "sessionReset": "native", "backgroundWork": "none",
+        "proof": "BackendCheckpointConformanceXCTests/testAntigravityUsesTheToolResultFallback",
+        "fallback": "agy -p takes no input once a turn runs, so the checkpoint request is added to the next tool result that Cantrip's MCP relay returns to the tab's agent (agy reaches Cantrip's servers through the cantrip-mcp shim, which names the tab).",
+        "gap": "Missing: a message into a running agy turn. A turn that calls no MCP tool through Cantrip's relay after the request keeps its context; agy's own background agents are not tracked; read-only seats are left out."
+      },
+      "ACP": {
+        "noteDelivery": "toolResult", "contextUsage": "estimated", "sessionReset": "native", "backgroundWork": "none",
+        "proof": "BackendCheckpointConformanceXCTests/testACPCheckpointsALongTurnOverTheToolResultFallbackWithEstimatedContext",
+        "fallback": "ACP v1 has no message into a running prompt and a generic agent reports no usage per call. The request is added to the output of the next finished terminal Cantrip runs for the agent (terminal/output), and the context size is estimated from the characters of Cantrip's own transcript of the session: 20,000 tokens plus one per 4 characters (telemetry marks the segment estimated).",
+        "gap": "Missing: a message into a running session/prompt, and per-call usage. Cantrip's MCP relay does not reach an ACP agent (sessions open with no MCP servers), so a turn that runs no terminal through Cantrip after the request keeps its context. The estimate counts tool output as Cantrip's transcript keeps it (clipped), so it runs low; read-only seats are left out."
+      }
+    },
+    "Windows": {
+      "Claude Code": {
+        "noteDelivery": "midTurn", "contextUsage": "reported", "sessionReset": "native", "backgroundWork": "none",
+        "proof": "tests/checkpoint-host.test.ts: checkpoints a long Claude Code turn: the request goes in over stdin and each new segment is a new session",
+        "gap": "Each turn is one CLI process, so nothing of a turn outlives it and there is no background work to track. Home, Private Local and Specialist Agent sessions are left out."
+      },
+      "Codex": {
+        "noteDelivery": "midTurn", "contextUsage": "reported", "sessionReset": "native", "backgroundWork": "none",
+        "proof": "tests/checkpoint-host.test.ts: checkpoints a long Codex turn: the request goes in with turn/steer and each new segment is a new thread",
+        "gap": "As Claude Code on this host."
+      },
+      "Copilot": {
+        "noteDelivery": "none", "contextUsage": "estimated", "sessionReset": "native", "backgroundWork": "none",
+        "gap": "Missing: a message into a running turn. The Windows host drives Copilot over ACP, where a running session/prompt takes none, and this host has no MCP relay or host terminal of its own to carry the note in a tool result. Copilot's ACP stream reports no usage per call either. Its turns keep one context (tests/checkpoint-host.test.ts: leaves a turn alone on a backend with no way to deliver the request, and when checkpoints are off)."
+      },
+      "Antigravity": {
+        "noteDelivery": "none", "contextUsage": "estimated", "sessionReset": "native", "backgroundWork": "none",
+        "gap": "Missing: a message into a running turn. agy -p takes no input once a turn runs, this host has no MCP relay of its own to carry the note in a tool result, and it reads agy's usage only when the turn ends. Its turns keep one context."
+      },
+      "ACP": {
+        "hosted": false,
+        "gap": "The generic ACP backend runs on the macOS host only."
+      }
+    }
+  }
+}

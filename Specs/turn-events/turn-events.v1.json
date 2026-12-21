@@ -1,0 +1,195 @@
+{
+  "contract": "cantrip.turn-events",
+  "version": 1,
+  "about": "What every agent backend adapter on every Cantrip host reports about a running turn, and what the checkpoint engine decides from it. The engine reads nothing else. Swift (Sources/Cantrip/TurnEvents.swift, ContextCheckpoint.swift) and TypeScript (Clients/CantripGatewayMac/windows/src/main/host/turnEvents.ts, checkpointEngine.ts) implement it; fixtures/ replays prove they agree. `make check` validates this file, both declarations and every fixture against it.",
+  "types": ["string", "integer", "boolean", "number", "integerOrNull", "stringList"],
+  "events": {
+    "toolStarted": {
+      "from": "backend",
+      "about": "A tool call of the root agent or one of its agents began. Sent once per call ID.",
+      "fields": {
+        "id": {"type": "string", "required": true},
+        "subagent": {"type": "boolean"}
+      }
+    },
+    "toolEnded": {
+      "from": "backend",
+      "about": "That tool call ended.",
+      "fields": {
+        "id": {"type": "string", "required": true},
+        "state": {"type": "string", "required": true, "values": ["succeeded", "failed", "cancelled"]}
+      }
+    },
+    "modelCall": {
+      "from": "backend",
+      "about": "One model call with the input it carried (cached tokens included): the context size. `estimated` marks a size the host worked out from the transcript because the backend reports none per call.",
+      "fields": {
+        "inputTokens": {"type": "integerOrNull", "required": true},
+        "cachedTokens": {"type": "integer"},
+        "outputTokens": {"type": "integer"},
+        "subagent": {"type": "boolean"},
+        "estimated": {"type": "boolean"}
+      }
+    },
+    "text": {
+      "from": "backend",
+      "about": "Reply text the root agent wrote. The engine keeps only what follows a delivered checkpoint request and the last tool call started after it.",
+      "fields": {
+        "text": {"type": "string", "required": true}
+      }
+    },
+    "safePoint": {
+      "from": "host",
+      "about": "A note delivered now is read by the agent before its next model call and never in the middle of a step: a root tool call has just started. `backgroundWork`: agents or commands of this turn are still alive in the session. `pendingInput`: a user message or question is waiting to go into the turn. `deliverable` false: the channel can't take a note this instant.",
+      "fields": {
+        "backgroundWork": {"type": "boolean"},
+        "pendingInput": {"type": "boolean"},
+        "deliverable": {"type": "boolean"}
+      }
+    },
+    "hold": {
+      "from": "host",
+      "about": "The host could not act on the engine's last `request` or `switch` decision.",
+      "fields": {
+        "why": {"type": "string", "required": true, "values": ["lease", "backgroundWork", "pendingInput"]}
+      }
+    },
+    "noteDelivery": {
+      "from": "host",
+      "about": "`sent`: the checkpoint request reached the turn (the transport took it, or it went out in a tool result). `failed`: the transport refused it afterwards.",
+      "fields": {
+        "state": {"type": "string", "required": true, "values": ["sent", "failed"]}
+      }
+    },
+    "turnEnded": {
+      "from": "backend",
+      "about": "The backend ended its turn successfully.",
+      "fields": {
+        "backgroundWork": {"type": "boolean"}
+      }
+    },
+    "sessionReset": {
+      "from": "backend",
+      "about": "The backend's session was replaced: the next message starts a new one that holds nothing of this turn.",
+      "fields": {}
+    }
+  },
+  "decisions": {
+    "request": {
+      "about": "Deliver the checkpoint request over `channel`, then report `noteDelivery` or `hold`.",
+      "fields": {
+        "reason": {"type": "string", "required": true, "values": ["context", "toolCalls", "inputTokens", "wallTime"]},
+        "channel": {"type": "string", "required": true, "values": ["midTurn", "toolResult"]}
+      }
+    },
+    "defer": {
+      "about": "A checkpoint is due but is put off; the engine asks again some tool calls later.",
+      "fields": {
+        "reason": {"type": "string", "required": true, "values": ["context", "toolCalls", "inputTokens", "wallTime"]},
+        "why": {"type": "string", "required": true, "values": ["lease", "backgroundWork", "pendingInput"]}
+      }
+    },
+    "lapse": {
+      "about": "The request did not reach the turn, or the agent kept working past it: ask again later in the segment.",
+      "fields": {}
+    },
+    "repair": {
+      "about": "The checkpoint is missing required parts: ask once, in the same session, for the whole block again.",
+      "fields": {
+        "missing": {"type": "stringList", "required": true}
+      }
+    },
+    "carryOn": {
+      "about": "The agent ended its turn for a checkpoint that is not used: tell it to carry on in the same session.",
+      "fields": {
+        "why": {"type": "string", "required": true, "values": ["incomplete", "lease", "backgroundWork"]}
+      }
+    },
+    "switch": {
+      "about": "A complete checkpoint was written: check the tab's leases, replace the session and report `sessionReset`, or report `hold`.",
+      "fields": {
+        "reason": {"type": "string", "required": true, "values": ["context", "toolCalls", "inputTokens", "wallTime"]},
+        "segment": {"type": "integer", "required": true}
+      }
+    },
+    "checkpointWritten": {
+      "about": "The segment is closed and the next one has begun: record the checkpoint and send the continuation prompt to the new session.",
+      "fields": {
+        "reason": {"type": "string", "required": true, "values": ["context", "toolCalls", "inputTokens", "wallTime"]},
+        "segment": {"type": "integer", "required": true}
+      }
+    },
+    "finish": {
+      "about": "No checkpoint is in play: the turn's end is the end of the run.",
+      "fields": {}
+    }
+  },
+  "capabilities": {
+    "about": "What a backend adapter declares on a host. `native` values come from the backend itself; the others name the fallback the host uses.",
+    "fields": {
+      "noteDelivery": {
+        "about": "How a note reaches the agent between tool calls.",
+        "values": {
+          "midTurn": "native: the backend takes a message into the running turn",
+          "toolResult": "fallback: the note is added to the next tool result Cantrip itself returns to this tab's agent (an MCP tool call through Cantrip's relay, or the output of a terminal Cantrip runs for an ACP agent)",
+          "none": "no channel: the backend's turns keep one context"
+        }
+      },
+      "contextUsage": {
+        "about": "Where a model call's context size comes from.",
+        "values": {
+          "reported": "native: the backend reports each call's input tokens",
+          "estimated": "fallback: the host estimates it from the characters the session was sent and produced, and telemetry marks the segment estimated"
+        }
+      },
+      "sessionReset": {
+        "about": "How the session is replaced once a turn has ended.",
+        "values": {
+          "native": "the adapter drops the session; the next message starts a new one",
+          "none": "the session can't be replaced safely"
+        }
+      },
+      "backgroundWork": {
+        "about": "Whether the adapter can tell that agents or commands of the turn are still alive.",
+        "values": {
+          "tracked": "the adapter reports live background work",
+          "none": "the backend runs no background work that outlives a turn's steps"
+        }
+      }
+    }
+  },
+  "policy": {
+    "enabled": true,
+    "contextTokens": 180000,
+    "minToolCalls": 40,
+    "toolCalls": 150,
+    "inputTokens": 40000000,
+    "wallSeconds": 3600,
+    "floorTokens": 100000,
+    "retrySpacing": 20,
+    "maxRequestsPerSegment": 3
+  },
+  "estimate": {
+    "about": "contextUsage `estimated`: overheadTokens for the system prompt and tool definitions, plus one token per charactersPerToken characters the session was sent or produced, rounded up.",
+    "overheadTokens": 20000,
+    "charactersPerToken": 4
+  },
+  "checkpoint": {
+    "fence": "cantrip-checkpoint",
+    "sections": ["Goal", "State", "Open waits", "Next steps", "Evidence", "Workspace", "Unresolved"],
+    "required": ["Goal", "State", "Open waits", "Next steps"],
+    "reasonPhrases": {
+      "context": "its context has grown large",
+      "toolCalls": "it has run many steps on one context",
+      "inputTokens": "it has re-sent its context many times",
+      "wallTime": "it has run a long time on one context"
+    },
+    "carryOnPhrases": {
+      "incomplete": "the checkpoint was incomplete",
+      "lease": "this tab holds a lease",
+      "backgroundWork": "background work is still running"
+    }
+  },
+  "hosts": ["macOS", "Windows"],
+  "backends": ["Claude Code", "Copilot", "Codex", "Antigravity", "ACP"]
+}

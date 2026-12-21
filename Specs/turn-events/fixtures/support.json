@@ -1,0 +1,124 @@
+{
+ "about": "The checkpoint block reader and the context estimate, as every host must read them.",
+ "contract": 1,
+ "parse": [
+  {
+   "name": "complete",
+   "reply": "Stopping here.\n\n```cantrip-checkpoint\nGoal: run every step and report\nState: the first steps are done\nOpen waits: none\nNext steps: run the next step\nEvidence: each step printed ok\nWorkspace: the tab's folder\nUnresolved: none\n```\n",
+   "kind": "valid",
+   "missing": [],
+   "text": "Goal: run every step and report\nState: the first steps are done\nOpen waits: none\nNext steps: run the next step\nEvidence: each step printed ok\nWorkspace: the tab's folder\nUnresolved: none"
+  },
+  {
+   "name": "no block",
+   "reply": "All done.\n\nSummary: finished.",
+   "kind": "none",
+   "missing": []
+  },
+  {
+   "name": "only two parts",
+   "reply": "```cantrip-checkpoint\nGoal: run every step and report\nState: the first steps are done\n```\n",
+   "kind": "incomplete",
+   "missing": [
+    "Open waits",
+    "Next steps"
+   ]
+  },
+  {
+   "name": "another fence is not a checkpoint",
+   "reply": "```text\nGoal: a\nState: b\nOpen waits: c\nNext steps: d\n```",
+   "kind": "none",
+   "missing": []
+  },
+  {
+   "name": "the last block wins",
+   "reply": "```cantrip-checkpoint\nGoal: run every step and report\nState: the first steps are done\n```\n\nAgain, in full:\n\nStopping here.\n\n```cantrip-checkpoint\nGoal: run every step and report\nState: the first steps are done\nOpen waits: none\nNext steps: run the next step\nEvidence: each step printed ok\nWorkspace: the tab's folder\nUnresolved: none\n```\n",
+   "kind": "valid",
+   "missing": [],
+   "text": "Goal: run every step and report\nState: the first steps are done\nOpen waits: none\nNext steps: run the next step\nEvidence: each step printed ok\nWorkspace: the tab's folder\nUnresolved: none"
+  },
+  {
+   "name": "an empty required part is missing",
+   "reply": "```cantrip-checkpoint\nGoal: g\nState:\nOpen waits: none\nNext steps: n\n```",
+   "kind": "incomplete",
+   "missing": [
+    "State"
+   ]
+  },
+  {
+   "name": "parts run over several lines and headings ignore case",
+   "reply": "``` cantrip-checkpoint\ngoal: first line\n  second line\nSTATE: s\nopen waits: none\nNext Steps: 1. a\n2. b\n```",
+   "kind": "valid",
+   "missing": [],
+   "sections": {
+    "Goal": "first line\n  second line",
+    "State": "s",
+    "Open waits": "none",
+    "Next steps": "1. a\n2. b"
+   },
+   "text": "goal: first line\n  second line\nSTATE: s\nopen waits: none\nNext Steps: 1. a\n2. b"
+  },
+  {
+   "name": "an unclosed block is read to the end",
+   "reply": "```cantrip-checkpoint\nGoal: g\nState: s\nOpen waits: none\nNext steps: n",
+   "kind": "valid",
+   "missing": [],
+   "text": "Goal: g\nState: s\nOpen waits: none\nNext steps: n"
+  },
+  {
+   "name": "indented fence",
+   "reply": "  ```cantrip-checkpoint\n  Goal: g\n  State: s\n  Open waits: w\n  Next steps: n\n  ```",
+   "kind": "valid",
+   "missing": [],
+   "sections": {
+    "Goal": "g",
+    "State": "s",
+    "Open waits": "w",
+    "Next steps": "n"
+   },
+   "text": "Goal: g\n  State: s\n  Open waits: w\n  Next steps: n"
+  }
+ ],
+ "estimate": [
+  {
+   "characters": 0,
+   "tokens": 20000
+  },
+  {
+   "characters": 1,
+   "tokens": 20001
+  },
+  {
+   "characters": 3,
+   "tokens": 20001
+  },
+  {
+   "characters": 4,
+   "tokens": 20001
+  },
+  {
+   "characters": 5,
+   "tokens": 20002
+  },
+  {
+   "characters": 399,
+   "tokens": 20100
+  },
+  {
+   "characters": 400,
+   "tokens": 20100
+  },
+  {
+   "characters": 4000,
+   "tokens": 21000
+  },
+  {
+   "characters": 123457,
+   "tokens": 50865
+  },
+  {
+   "characters": 720000,
+   "tokens": 200000
+  }
+ ]
+}
