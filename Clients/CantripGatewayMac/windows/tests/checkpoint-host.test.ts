@@ -28,6 +28,9 @@ const CHECKPOINT = [
   "```",
 ].join("\n");
 
+/** The ceiling the turns run with. */
+const CEILING = 60_000;
+
 const tempDirs: string[] = [];
 const cleanups: Array<() => Promise<void>> = [];
 const savedEnv: Record<string, string | undefined> = {};
@@ -66,7 +69,15 @@ function jsonLines(path: string): Array<Record<string, unknown>> {
   return text.split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>);
 }
 
-/** Shared by both scripted CLIs: the step counter in a file, and the log. */
+/**
+ * Shared by both scripted CLIs: the step counter in a file, and the log.
+ *
+ * A real step takes seconds, so a note sent while a tool runs is there before the next model
+ * call. A scripted step takes milliseconds: on a busy machine the CLI ran a dozen of them before
+ * it read the note, and too few were left for a second checkpoint. `afterTool` keeps the real
+ * order. The tool of a call at the ceiling ends once the note is in; a note that never comes is
+ * logged as `noteMissing` and fails the turn's checks.
+ */
 function preamble(dir: string, name: string, total: number): string {
   return `
 const fs = require("node:fs");
@@ -77,6 +88,14 @@ const log = (entry) => fs.appendFileSync(LOG, JSON.stringify({ process: process.
 const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
 const done = () => { try { return parseInt(fs.readFileSync(STATE, "utf8"), 10) || 0; } catch { return 0; } };
 let characters = 0, results = 0, asked = false;
+function afterTool(context, next) {
+  const deadline = Date.now() + 10000;
+  (function poll() {
+    if (context < ${CEILING} || asked) return void setTimeout(next, 3);
+    if (Date.now() >= deadline) { log({ event: "noteMissing", context }); return void next(); }
+    setTimeout(poll, 3);
+  })();
+}
 `;
 }
 
@@ -119,7 +138,7 @@ function step() {
   setTimeout(() => {
     send({ type: "user", session_id: session, message: { content: [{ type: "tool_result", tool_use_id: id, content: "ok" }] } });
     results += 4000;
-    setTimeout(step, 3);
+    afterTool(context, step);
   }, 3);
 }
 readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line) => {
@@ -167,7 +186,7 @@ function step() {
   setTimeout(() => {
     note("item/completed", { item: { ...item, status: "completed", aggregatedOutput: "ok", exitCode: 0 } });
     results += 4000;
-    setTimeout(step, 3);
+    afterTool(context, step);
   }, 3);
 }
 readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line) => {
@@ -273,8 +292,10 @@ function expectCheckpointed(detail: Detail, steps: number, log: Array<Record<str
     expect(segments[index].firstContextTokens).toBe(calls[0]);
     expect(segments[index].peakContextTokens).toBe(Math.max(...calls));
     if (index > 0) expect(calls[0]).toBeLessThan(Math.max(...sessions[index - 1]) / 2);
-    if (index < sessions.length - 1) expect(Math.max(...calls)).toBeGreaterThanOrEqual(60_000);
+    // Asked at the first call that reaches the ceiling: only the checkpoint's own call follows.
+    if (index < sessions.length - 1) expect(calls.filter((context) => context >= CEILING)).toHaveLength(2);
   });
+  expect(log.filter((e) => e.event === "noteMissing")).toEqual([]);
 
   // The request went into the running turn, once per checkpoint, and every later session
   // opened with the checkpoint and the original request.
@@ -293,7 +314,7 @@ function expectCheckpointed(detail: Detail, steps: number, log: Array<Record<str
 beforeEach(() => {
   for (const name of POLICY_ENV) savedEnv[name] = process.env[name];
   // A small ceiling, so a scripted turn of a few dozen steps passes it more than once.
-  process.env.CANTRIP_CHECKPOINT_CONTEXT_TOKENS = "60000";
+  process.env.CANTRIP_CHECKPOINT_CONTEXT_TOKENS = String(CEILING);
   process.env.CANTRIP_CHECKPOINT_MIN_TOOL_CALLS = "8";
   delete process.env.CANTRIP_CONTEXT_CHECKPOINTS;
 });
@@ -328,6 +349,7 @@ describe("context checkpoints on the Windows host", () => {
     const detail = await runTurn(`Run all ${steps} steps of the sweep and report the totals.`);
     const log = jsonLines(join(dir, "claude.jsonl"));
     const checkpoints = expectCheckpointed(detail, steps, log);
+    expect(checkpoints).toBe(2);
     // Native reset: no continuation resumes the session before it.
     const starts = log.filter((e) => e.event === "start").map((e) => e.argv as string[]);
     expect(starts).toHaveLength(checkpoints + 1);
@@ -350,6 +372,7 @@ describe("context checkpoints on the Windows host", () => {
     const detail = await runTurn(`Run all ${steps} steps of the sweep and report the totals.`);
     const log = jsonLines(join(dir, "codex.jsonl"));
     const checkpoints = expectCheckpointed(detail, steps, log);
+    expect(checkpoints).toBe(3);
     // The steer names the running turn of this thread.
     for (const steer of log.filter((e) => e.event === "midTurn")) {
       expect(steer.expectedTurnId).toBe("turn-1");
