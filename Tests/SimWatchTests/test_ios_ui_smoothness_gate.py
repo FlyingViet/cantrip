@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 import tempfile
 import time
@@ -22,6 +23,15 @@ def _load_gate_module():
 
 
 gate = _load_gate_module()
+
+
+def _load_sim_watch_tests():
+    """The synthetic recordings test_sim_watch.py uses."""
+    spec = importlib.util.spec_from_file_location("sim_watch_recordings", Path(__file__).with_name("test_sim_watch.py"))
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 class PathScopingTests(unittest.TestCase):
@@ -103,57 +113,167 @@ class XCResultValidationTests(unittest.TestCase):
                     "passedTests": 0,
                     "failedTests": 1,
                     "skippedTests": 0,
-                    "testFailures": [{"testName": "testSmooth", "failureText": "hitch > 10ms/s"}],
+                    "testFailures": [{"testName": "testSmooth", "failureText": "Latest button missing"}],
                 }
             )
-        self.assertIn("hitch > 10ms/s", str(ctx.exception))
+        self.assertIn("Latest button missing", str(ctx.exception))
 
 
-class ThresholdAndStampTests(unittest.TestCase):
-    def test_probe_and_watch_thresholds(self):
-        good_probe = {
-            "totalFrames": 240,
-            "streamingHitchTimeRatioMsPerSec": 3.4,
-            "hitchTimeRatioMsPerSec": 9.8,
-            "maxStreamingAnchorDriftPt": 0.5,
-            "maxPrependAnchorDriftPt": 0.0,
-            "unexpectedScrollReversals": 0,
+GOOD_PROBE = {
+    "totalFrames": 2769,
+    "streamingHitchTimeRatioMsPerSec": 6.18,
+    "hitchTimeRatioMsPerSec": 16.11,
+    "maxMainThreadStallMs": 75.8,
+    "maxStreamingAnchorDriftPt": 0.0,
+    "maxPrependAnchorDriftPt": 0.0,
+    "unexpectedScrollReversals": 0,
+}
+GOOD_WATCH = {
+    "frame_count": 4989,
+    "flicker_count": 0,
+    "scroll_jump_count": 0,
+    "scroll_reversal_count": 0,
+    "sustained_blank_count": 0,
+    "active_frozen_run_count": 0,
+    "max_active_frozen_ms": 0.0,
+    "blank_frame_ratio": 0.0004,
+}
+
+
+class PassFailTests(unittest.TestCase):
+    """Machine load never fails the gate; a defect in the app still does."""
+
+    def violations(self, probe=None, watch=None, crashes=()):
+        args = gate.build_parser().parse_args([])
+        thresholds = {
+            "max_anchor_drift_pt": args.max_anchor_drift_pt,
+            "max_flicker_events": args.max_flicker_events,
+            "max_scroll_jumps": args.max_scroll_jumps,
+            "max_blank_frames": args.max_blank_frames,
         }
-        self.assertEqual(gate.validate_probe_metrics(good_probe), [])
-
-        bad_probe = dict(
-            good_probe,
-            streamingHitchTimeRatioMsPerSec=14.2,
-            hitchTimeRatioMsPerSec=65.5,
-            maxStreamingAnchorDriftPt=4.5,
-            unexpectedScrollReversals=2,
+        return gate.collect_violations(
+            dict(GOOD_PROBE, **(probe or {})), dict(GOOD_WATCH, **(watch or {})), list(crashes), thresholds
         )
-        errs = gate.validate_probe_metrics(bad_probe)
-        self.assertEqual(len(errs), 4)
 
-        good_watch = {
-            "frame_count": 300,
-            "flicker_count": 0,
-            "scroll_jump_count": 0,
-            "scroll_reversal_count": 0,
-            "sustained_blank_count": 0,
-            "active_frozen_run_count": 0,
-            "blank_frame_ratio": 0.0,
+    def assertFails(self, text, **kwargs):
+        found = self.violations(**kwargs)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn(text, found[0])
+
+    def test_a_good_run_passes(self):
+        self.assertEqual(self.violations(), [])
+
+    def test_hitch_ratios_above_the_old_limits_and_long_stalls_pass(self):
+        self.assertEqual(
+            self.violations(
+                probe={"streamingHitchTimeRatioMsPerSec": 63.97, "hitchTimeRatioMsPerSec": 82.1, "maxMainThreadStallMs": 900.0}
+            ),
+            [],
+        )
+
+    def test_frozen_frame_runs_and_few_frames_pass(self):
+        self.assertEqual(
+            self.violations(
+                probe={"totalFrames": 12},
+                watch={"frame_count": 20, "active_frozen_run_count": 2, "max_active_frozen_ms": 9683.3},
+            ),
+            [],
+        )
+
+    def test_load_numbers_are_logged_as_not_pass_fail(self):
+        line = gate.load_information(
+            dict(GOOD_PROBE, streamingHitchTimeRatioMsPerSec=11.05),
+            dict(GOOD_WATCH, active_frozen_run_count=1, max_active_frozen_ms=9683.3),
+        )
+        self.assertIn("not pass/fail", line)
+        self.assertIn("streamingHitch=11.05ms/s", line)
+        self.assertIn("frozenRuns=1 (longest 9683ms)", line)
+
+    def test_no_option_brings_the_load_limits_back(self):
+        options = gate.build_parser().format_help()
+        self.assertNotIn("hitch", options)
+        self.assertNotIn("frozen", options)
+
+    def test_the_hang_limit_leaves_room_for_a_slow_start_and_fits_the_merge_gates_ten_minutes(self):
+        self.assertGreaterEqual(gate.UI_TEST_HANG_SECONDS, 400)
+        self.assertLess(gate.UI_TEST_HANG_SECONDS, 600)
+
+    def test_scroll_defects_fail(self):
+        self.assertFails("scroll jump", watch={"scroll_jump_count": 1})
+        self.assertFails("scroll reversal", watch={"scroll_reversal_count": 1})
+        self.assertFails("unexpectedScrollReversals", probe={"unexpectedScrollReversals": 1})
+        self.assertFails("maxStreamingAnchorDriftPt", probe={"maxStreamingAnchorDriftPt": 4.5})
+        self.assertFails("maxPrependAnchorDriftPt", probe={"maxPrependAnchorDriftPt": 4.5})
+
+    def test_flicker_and_blank_spans_fail(self):
+        self.assertFails("flicker", watch={"flicker_count": 1})
+        self.assertFails("sustained blank span", watch={"sustained_blank_count": 1})
+        self.assertFails("blank_frame_ratio", watch={"blank_frame_ratio": 0.5})
+
+    def test_recordings_through_the_real_analyzer(self):
+        """The analyzer's own report, not a made-up one: a blank span and a scroll jump fail the
+        gate, a frozen stretch doesn't."""
+        video = _load_sim_watch_tests()
+        canvas = video._make_striped_transcript_canvas(240, 1600)
+        def at(y):
+            return canvas[y : y + 480, :]
+        moving = [at(100 + i * 4) for i in range(10)]
+        after = [at(140 + i * 4) for i in range(1, 11)]
+        recordings = {
+            "frozen": moving + [at(140)] * 45 + after,
+            "blank": moving + [canvas[:480] * 0] * 20 + after,
+            "jump": [at(100 + i * 4) for i in range(15)] + [at(320 + i * 4) for i in range(15)],
         }
-        self.assertEqual(gate.validate_watch_report(good_watch), [])
+        found = {}
+        for name, frames in recordings.items():
+            with tempfile.TemporaryDirectory(prefix="gate-video-") as tmp:
+                mp4 = Path(tmp) / "recording.mp4"
+                video._encode_frames_to_mp4(frames, mp4, fps=30)
+                report = video.load_sim_watch().analyze_video(mp4, Path(tmp), fps=30, frozen_threshold_s=1.0)
+                if name == "frozen":
+                    self.assertGreaterEqual(report["active_frozen_run_count"], 1)
+                    self.assertIn("frozenRuns=1", gate.load_information(GOOD_PROBE, report))
+                found[name] = " ".join(gate.validate_watch_report(report))
+        self.assertEqual(found["frozen"], "")
+        self.assertIn("sustained blank span", found["blank"])
+        self.assertIn("scroll jump", found["jump"])
 
-        bad_watch = {
-            "frame_count": 300,
-            "flicker_count": 1,
-            "scroll_jump_count": 2,
-            "scroll_reversal_count": 0,
-            "sustained_blank_count": 0,
-            "active_frozen_run_count": 1,
-            "blank_frame_ratio": 0.0,
-        }
-        w_errs = gate.validate_watch_report(bad_watch)
-        self.assertEqual(len(w_errs), 3)
+    def test_a_probe_or_recording_that_never_ran_fails(self):
+        self.assertFails("probe recorded no frames", probe={"totalFrames": 0})
+        self.assertFails("sim watch recorded no frames", watch={"frame_count": 0})
 
+    def test_a_new_crash_report_of_the_app_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            original = gate.DIAGNOSTIC_REPORTS
+            gate.DIAGNOSTIC_REPORTS = Path(tmp)
+            try:
+                started = time.time()
+                mine, other = "737F4778-0000-4000-8000-000000000001", "471CC0D1-0000-4000-8000-000000000002"
+
+                def report(name, bundle, body):
+                    (Path(tmp) / name).write_text(json.dumps({"bundleID": bundle}) + "\n" + body)
+
+                def crashes():
+                    return gate.find_new_crash_reports("com.example.app", started, mine)
+
+                def crashed_on(udid):
+                    path = f"/Users/USER/Library/Developer/CoreSimulator/Devices/{udid}/data/App.app/App"
+                    return json.dumps({"procPath": path}, indent=2)
+
+                report("Other.ips", "com.example.other", crashed_on(mine))
+                report("Elsewhere.ips", "com.example.app", crashed_on(other))
+                self.assertEqual(self.violations(crashes=crashes()), [], "another app, or another tab's simulator")
+                report("App.ips", "com.example.app", crashed_on(mine).replace("/", "\\/"))
+                self.assertEqual([p.name for p in crashes()], ["App.ips"])
+                self.assertFails("New crash report", crashes=crashes())
+                (Path(tmp) / "App.ips").unlink()
+                report("Unknown.ips", "com.example.app", "{}")
+                self.assertFails("New crash report", crashes=crashes())
+            finally:
+                gate.DIAGNOSTIC_REPORTS = original
+
+
+class StampTests(unittest.TestCase):
     def test_clean_commit_sha_stamp_roundtrip_and_invalidation(self):
         with tempfile.TemporaryDirectory() as tmp:
             cache_dir = Path(tmp) / "stamps"
@@ -168,7 +288,7 @@ class ThresholdAndStampTests(unittest.TestCase):
                 device="iPhone Duo",
                 target_os="27.2",
                 test_target="HermesUITests/CantripStreamingSmoothnessUITests",
-                thresholds={"max_hitch_ms_per_sec": 10.0},
+                thresholds={"max_anchor_drift_pt": 2.0},
             )
             key = gate.compute_stamp_key(payload)
             now = time.time()

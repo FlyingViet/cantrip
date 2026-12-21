@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Path-scoped iOS UI smoothness & reliability gate with clean-commit SHA stamp caching.
+"""Path-scoped iOS live SSE streaming UI gate with clean-commit SHA stamp caching.
 
 Pipeline:
 1. Optional path-scoping (`--diff-base <ref>`): skips non-iOS commits cleanly with exit 0.
@@ -15,11 +15,13 @@ Pipeline:
 6. Enforces:
    - `xcrun xcresulttool get test-results summary --compact`: Passed, total >= min_tests,
      passed >= min_tests, failed == 0, skipped == 0 (rejects 0-test / build-only / skipped runs)
-   - In-app `CADisplayLink` smoothness probe (`smoothness-probe.json`): hitch <= threshold,
-     streaming/prepend anchor drift <= threshold, unexpected scroll reversals == 0
+   - In-app `CADisplayLink` probe (`smoothness-probe.json`): it recorded frames, streaming/prepend
+     anchor drift <= threshold, unexpected scroll reversals == 0
    - `sim-watch.py` `report.json`: flicker events <= threshold, unexpected jumps <= threshold,
-     blank frames <= threshold, frozen runs <= threshold
+     blank frames <= threshold
    - Zero new `.ips` crash reports for the app bundle ID
+7. Logs, and never fails on: hitch ratios, the longest stall, frame counts and frozen runs. They
+   follow how busy the Mac is (owner's decision, 2026-12-21; see `load_information`).
 """
 from __future__ import annotations
 
@@ -56,12 +58,15 @@ IOS_UI_SCOPE_GLOBS = (
 )
 
 DEFAULT_TEST_TARGET = "HermesUITests/CantripStreamingSmoothnessUITests"
-DEFAULT_MAX_HITCH_MS_PER_SEC = 10.0
 DEFAULT_MAX_ANCHOR_DRIFT_PT = 2.0
 DEFAULT_MAX_FLICKER_EVENTS = 0
 DEFAULT_MAX_SCROLL_JUMPS = 0
 DEFAULT_MAX_BLANK_FRAMES = 0
-DEFAULT_MAX_FROZEN_RUNS = 0
+# sim-watch marks its contact sheet FAIL past this many frozen runs; here they're information.
+FROZEN_RUNS_NOT_LIMITED = 1_000_000
+# How long the UI test may take, to stop one that hangs. It isn't a speed limit: the test takes about
+# 80 s on a quiet Mac, but five runs on 2026-12-19 whose test passed were failed by the old 180 s.
+UI_TEST_HANG_SECONDS = 420
 
 
 class UISmoothnessGateError(RuntimeError):
@@ -420,29 +425,17 @@ def read_xcresult_summary(
 def validate_probe_metrics(
     metrics: dict[str, Any],
     *,
-    max_hitch_ms_per_sec: float = DEFAULT_MAX_HITCH_MS_PER_SEC,
-    max_full_run_hitch_ms_per_sec: float = 60.0,
     max_anchor_drift_pt: float = DEFAULT_MAX_ANCHOR_DRIFT_PT,
 ) -> list[str]:
+    """What the in-app probe saw that fails the gate. Hitch time isn't here: see `load_information`."""
     violations: list[str] = []
-    total_frames = int(metrics.get("totalFrames") or 0)
-    has_active_hitch = "streamingHitchTimeRatioMsPerSec" in metrics
-    active_hitch = float(
-        metrics.get("streamingHitchTimeRatioMsPerSec")
-        if has_active_hitch
-        else (metrics.get("hitchTimeRatioMsPerSec") or 0.0)
-    )
-    full_run_hitch = float(metrics.get("hitchTimeRatioMsPerSec") or 0.0)
     stream_drift = float(metrics.get("maxStreamingAnchorDriftPt") or 0.0)
     prepend_drift = float(metrics.get("maxPrependAnchorDriftPt") or 0.0)
     reversals = int(metrics.get("unexpectedScrollReversals") or 0)
 
-    if total_frames < 30:
-        violations.append(f"CADisplayLink sampled too few frames: {total_frames} (min 30)")
-    if active_hitch > max_hitch_ms_per_sec:
-        violations.append(f"streamingHitchTimeRatioMsPerSec={active_hitch:.2f} ms/s > {max_hitch_ms_per_sec:.2f} ms/s")
-    if full_run_hitch > max_full_run_hitch_ms_per_sec:
-        violations.append(f"hitchTimeRatioMsPerSec={full_run_hitch:.2f} ms/s > {max_full_run_hitch_ms_per_sec:.2f} ms/s")
+    # Not a frame rate: a probe that never ran would make the checks below pass on nothing.
+    if int(metrics.get("totalFrames") or 0) <= 0:
+        violations.append("the in-app probe recorded no frames, so drift and reversals were not measured")
     if stream_drift > max_anchor_drift_pt:
         violations.append(f"maxStreamingAnchorDriftPt={stream_drift:.2f} pt > {max_anchor_drift_pt:.2f} pt")
     if prepend_drift > max_anchor_drift_pt:
@@ -458,17 +451,15 @@ def validate_watch_report(
     max_flicker_events: int = DEFAULT_MAX_FLICKER_EVENTS,
     max_scroll_jumps: int = DEFAULT_MAX_SCROLL_JUMPS,
     max_blank_frames: int = DEFAULT_MAX_BLANK_FRAMES,
-    max_frozen_runs: int = DEFAULT_MAX_FROZEN_RUNS,
 ) -> list[str]:
+    """What the recording shows that fails the gate. Frozen runs aren't here: see `load_information`."""
     violations: list[str] = []
-    frame_count = int(report.get("frame_count") or 0)
-    if frame_count < 30:
-        violations.append(f"sim watch recorded too few frames: {frame_count} (min 30)")
+    if int(report.get("frame_count") or 0) <= 0:
+        violations.append("sim watch recorded no frames, so the recording was not checked")
     flickers = int(report.get("flicker_count") or 0)
     jumps = int(report.get("scroll_jump_count") or 0)
     reversals = int(report.get("scroll_reversal_count") or 0)
     sustained_blanks = int(report.get("sustained_blank_count") or 0)
-    active_frozen_runs = int(report.get("active_frozen_run_count") or 0)
     blank_ratio = float(report.get("blank_frame_ratio") or 0.0)
 
     if flickers > max_flicker_events:
@@ -479,13 +470,44 @@ def validate_watch_report(
         violations.append(f"sim watch detected {reversals} unexpected scroll reversal(s) (max {max_scroll_jumps})")
     if sustained_blanks > max_blank_frames:
         violations.append(f"sim watch detected {sustained_blanks} sustained blank span(s) (max {max_blank_frames})")
-    if active_frozen_runs > max_frozen_runs:
-        violations.append(
-            f"sim watch detected {active_frozen_runs} active-session frozen frame run(s) (max {max_frozen_runs})"
-        )
     if blank_ratio > 0.35:
         violations.append(f"sim watch blank_frame_ratio={blank_ratio:.3f} > 0.350")
     return violations
+
+
+def load_information(metrics: dict[str, Any], report: dict[str, Any]) -> str:
+    """Timing numbers for the log only. They follow how busy the Mac is, not only the app: one commit
+    measured 11.05 ms/s of streaming hitches on a loaded Mac and 6.18 on a quiet one. The owner
+    removed them as limits on 2026-12-21; don't make them pass/fail again."""
+    def number(source: dict[str, Any], key: str) -> float:
+        return float(source.get(key) or 0.0)
+
+    return (
+        "INFO, not pass/fail (depends on machine load): "
+        f"streamingHitch={number(metrics, 'streamingHitchTimeRatioMsPerSec'):.2f}ms/s | "
+        f"fullRunHitch={number(metrics, 'hitchTimeRatioMsPerSec'):.2f}ms/s | "
+        f"maxStall={number(metrics, 'maxMainThreadStallMs'):.1f}ms | "
+        f"probeFrames={int(number(metrics, 'totalFrames'))} | "
+        f"recordedFrames={int(number(report, 'frame_count'))} | "
+        f"frozenRuns={int(number(report, 'active_frozen_run_count'))} "
+        f"(longest {number(report, 'max_active_frozen_ms'):.0f}ms)"
+    )
+
+
+def collect_violations(
+    metrics: dict[str, Any], report: dict[str, Any], crashes: list[Path], thresholds: dict[str, Any]
+) -> list[str]:
+    """Everything that fails the gate once the UI test itself has passed."""
+    return (
+        validate_probe_metrics(metrics, max_anchor_drift_pt=thresholds["max_anchor_drift_pt"])
+        + validate_watch_report(
+            report,
+            max_flicker_events=thresholds["max_flicker_events"],
+            max_scroll_jumps=thresholds["max_scroll_jumps"],
+            max_blank_frames=thresholds["max_blank_frames"],
+        )
+        + [f"New crash report detected: {p}" for p in crashes]
+    )
 
 
 def _primary_checkout(repo: Path, env: dict[str, str]) -> Path | None:
@@ -661,7 +683,12 @@ class SimulatorLease:
             subprocess.run(["xcrun", "simctl", "shutdown", self.udid], capture_output=True, text=True, env=self.env, timeout=60)
 
 
-def find_new_crash_reports(bundle_id: str, since_ts: float) -> list[Path]:
+CRASHED_SIMULATOR_RX = re.compile(r'"procPath"\s*:\s*"[^"]*CoreSimulator\\?/Devices\\?/([0-9A-Fa-f-]{36})')
+
+
+def find_new_crash_reports(bundle_id: str, since_ts: float, udid: str) -> list[Path]:
+    """New crash reports of the app on simulator `udid`. Other tabs run the same app on theirs, and
+    all their reports land in one folder; one that names no simulator counts."""
     if not DIAGNOSTIC_REPORTS.is_dir():
         return []
     hits: list[tuple[float, Path]] = []
@@ -672,7 +699,11 @@ def find_new_crash_reports(bundle_id: str, since_ts: float) -> list[Path]:
                 continue
             with path.open("r", errors="replace") as f:
                 hdr = json.loads(f.readline())
+                body = f.read()
             if hdr.get("bundleID") == bundle_id:
+                crashed_on = CRASHED_SIMULATOR_RX.search(body)
+                if crashed_on and crashed_on.group(1).lower() != udid.lower():
+                    continue
                 hits.append((st.st_mtime, path))
         except Exception:
             continue
@@ -776,12 +807,10 @@ def run_gate(args: argparse.Namespace) -> int:
         _say(f"[ui-smoothness] matched {len(matched)} iOS UI file(s) vs {args.diff_base}")
 
     thresholds = {
-        "max_hitch_ms_per_sec": float(args.max_hitch_ms_per_sec),
         "max_anchor_drift_pt": float(args.max_anchor_drift_pt),
         "max_flicker_events": int(args.max_flicker_events),
         "max_scroll_jumps": int(args.max_scroll_jumps),
         "max_blank_frames": int(args.max_blank_frames),
-        "max_frozen_runs": int(args.max_frozen_runs),
     }
 
     # 2. Clean-commit SHA pass-stamp lookup.
@@ -909,8 +938,10 @@ def run_gate(args: argparse.Namespace) -> int:
                 udid,
                 "--out",
                 str(watch_dir),
+                "--max-seconds",
+                str(UI_TEST_HANG_SECONDS),
                 "--max-frozen-runs",
-                str(thresholds["max_frozen_runs"]),
+                str(FROZEN_RUNS_NOT_LIMITED),
                 "--",
                 "xcodebuild",
                 "-project",
@@ -929,11 +960,18 @@ def run_gate(args: argparse.Namespace) -> int:
                 "test-without-building",
             ]
             _say(f"[ui-smoothness] running {args.only_testing} under 60fps sim watch…")
-            run_proc = subprocess.run(watch_cmd, cwd=ios_dir, env=test_env, capture_output=True, text=True, timeout=480)
+            try:
+                run_proc = subprocess.run(
+                    watch_cmd, cwd=ios_dir, env=test_env, capture_output=True, text=True, timeout=UI_TEST_HANG_SECONDS + 180
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise UISmoothnessGateError(f"The UI test hung: it was still running after {exc.timeout:.0f} s") from exc
             (out_dir / "xcodebuild.log").write_text(
                 (run_proc.stdout or "") + "\n--- STDERR ---\n" + (run_proc.stderr or ""),
                 encoding="utf-8",
             )
+            if run_proc.returncode == 124:
+                raise UISmoothnessGateError(f"The UI test hung: stopped after {UI_TEST_HANG_SECONDS} s. Artifacts: {out_dir}")
             if run_proc.returncode != 0:
                 tail = "\n".join(((run_proc.stdout or "") + "\n" + (run_proc.stderr or "")).splitlines()[-50:])
                 raise UISmoothnessGateError(f"UI smoothness test run failed ({run_proc.returncode}):\n{tail}")
@@ -949,15 +987,10 @@ def run_gate(args: argparse.Namespace) -> int:
         summary = read_xcresult_summary(xcresult_path, env=env)
         counts = validate_xcresult_summary(summary, min_tests=args.min_tests)
 
-        # 7. Verify in-app CADisplayLink + scroll-anchor probe metrics.
+        # 7. Read the in-app CADisplayLink + scroll-anchor probe.
         probe_metrics = _read_probe_json(probe_path, udid=udid, bundle_id=bundle_id, env=env)
-        probe_violations = validate_probe_metrics(
-            probe_metrics,
-            max_hitch_ms_per_sec=thresholds["max_hitch_ms_per_sec"],
-            max_anchor_drift_pt=thresholds["max_anchor_drift_pt"],
-        )
 
-        # 8. Verify sim-watch.py video anomaly report + contact sheet existence.
+        # 8. Read the sim-watch.py video anomaly report; the contact sheet must exist.
         watch_report_path = watch_dir / "report.json"
         contact_sheet_path = watch_dir / "contact-sheet.png"
         mp4_path = watch_dir / "recording.mp4"
@@ -966,22 +999,14 @@ def run_gate(args: argparse.Namespace) -> int:
         if not contact_sheet_path.is_file() or not mp4_path.is_file():
             raise UISmoothnessGateError(f"Missing sim watch visual artifacts in {watch_dir}")
         watch_report = json.loads(watch_report_path.read_text(encoding="utf-8"))
-        watch_violations = validate_watch_report(
-            watch_report,
-            max_flicker_events=thresholds["max_flicker_events"],
-            max_scroll_jumps=thresholds["max_scroll_jumps"],
-            max_blank_frames=thresholds["max_blank_frames"],
-            max_frozen_runs=thresholds["max_frozen_runs"],
-        )
+        _say(f"[ui-smoothness] {load_information(probe_metrics, watch_report)}")
 
-        # 9. Verify zero new .ips crash reports.
-        crashes = find_new_crash_reports(bundle_id, started_at)
-        crash_violations = [f"New crash report detected: {p}" for p in crashes]
-
-        all_violations = probe_violations + watch_violations + crash_violations
+        # 9. Everything that fails the gate, including new .ips crash reports.
+        crashes = find_new_crash_reports(bundle_id, started_at, udid)
+        all_violations = collect_violations(probe_metrics, watch_report, crashes, thresholds)
         if all_violations:
             raise UISmoothnessGateError(
-                "iOS UI smoothness gate FAILED threshold checks:\n- " + "\n- ".join(all_violations)
+                "iOS streaming UI gate FAILED:\n- " + "\n- ".join(all_violations)
                 + f"\nArtifacts: {out_dir}"
             )
 
@@ -1020,21 +1045,20 @@ def run_gate(args: argparse.Namespace) -> int:
 
     _say(
         f"[ui-smoothness] PASS: {counts['passed']}/{counts['total']} UI test(s) executed | "
-        f"activeHitch={probe_metrics.get('streamingHitchTimeRatioMsPerSec', probe_metrics.get('hitchTimeRatioMsPerSec', 0)):.2f}ms/s | "
-        f"fullRunHitch={probe_metrics.get('hitchTimeRatioMsPerSec', 0):.2f}ms/s | "
         f"streamDrift={probe_metrics.get('maxStreamingAnchorDriftPt', 0):.2f}pt | "
         f"prependDrift={probe_metrics.get('maxPrependAnchorDriftPt', 0):.2f}pt | "
         f"flickers={watch_report.get('flicker_count', 0)} | "
         f"jumps={watch_report.get('scroll_jump_count', 0)} | "
         f"reversals={watch_report.get('scroll_reversal_count', 0)} | "
-        f"frozen={watch_report.get('active_frozen_run_count', 0)} | "
+        f"sustainedBlanks={watch_report.get('sustained_blank_count', 0)} | "
+        f"crashes=0 | "
         f"contact_sheet={contact_sheet_path}"
     )
     return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="Path-scoped iOS UI smoothness & reliability gate.")
+    p = argparse.ArgumentParser(description="Path-scoped iOS live SSE streaming UI gate.")
     p.add_argument("--repo-root", default="")
     p.add_argument("--diff-base", default="", help="Skip gate cleanly when no iOS UI files changed vs this git ref.")
     p.add_argument("--device", default="iPhone Duo")
@@ -1048,12 +1072,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--cache-dir", default="")
     p.add_argument("--no-cache", action="store_true")
     p.add_argument("--skip-xcodegen", action="store_true")
-    p.add_argument("--max-hitch-ms-per-sec", type=float, default=DEFAULT_MAX_HITCH_MS_PER_SEC)
     p.add_argument("--max-anchor-drift-pt", type=float, default=DEFAULT_MAX_ANCHOR_DRIFT_PT)
     p.add_argument("--max-flicker-events", type=int, default=DEFAULT_MAX_FLICKER_EVENTS)
     p.add_argument("--max-scroll-jumps", type=int, default=DEFAULT_MAX_SCROLL_JUMPS)
     p.add_argument("--max-blank-frames", type=int, default=DEFAULT_MAX_BLANK_FRAMES)
-    p.add_argument("--max-frozen-runs", type=int, default=DEFAULT_MAX_FROZEN_RUNS)
     return p
 
 

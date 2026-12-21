@@ -1574,9 +1574,15 @@ twice). Its triggers and the signing and App Store Connect secrets it needs are 
 file. If the runner lacks the required SDK, dispatch with `-f reserve_only=true`
 to record a build number and SHA without running the signing or upload job.
 Use that clean revision and number locally, run the same Release launch, archive
-and smoothness checks, and set `testFlightInternalTestingOnly` to `true` in
+and streaming UI checks, and set `testFlightInternalTestingOnly` to `true` in
 the export options for an internal-only upload. Never dispatch a second upload
 for the same archive.
+
+The streaming UI check (`make test-ios-ui-smoothness`) stops a build for a failed UI test, a
+crash, scroll-anchor drift, an unexpected scroll jump or reversal, flicker, or a blank span. It
+also logs hitch time, the longest stall and frozen-frame runs, marked as not pass/fail: they
+follow how busy the Mac is (one commit measured 11.05 ms/s loaded and 6.18 ms/s quiet), so the
+10 ms/s limit was removed on 2026-12-21 and shouldn't come back.
 
 To install a build without TestFlight, publish it to the Mac's over-the-air page and
 install it from Home's [Builds](#cantrip-home) tab.

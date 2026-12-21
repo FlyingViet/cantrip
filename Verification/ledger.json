@@ -79,6 +79,7 @@
   "suite-home-prefix-counts-own-turns": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "HomeFTS5RetrievalXCTests in the gate's own test process, after HandoffProvedLaterXCTests, which leaves a Home transcript behind: the prefix test saves a leftover Home transcript itself, the new Home session restores it, and the two turns it sends are the only user turns counted, each with its prompt usage"},
   "contract-home-prefix-test-starts-empty": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the Home prefix test saves a leftover Home transcript, creates the Home session and empties its messages before the first turn, in that order"},
   "suite-home-run-blob-cleanup-off-main": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "HomeRunBlobCleanupXCTests: retiring a real Home background run (discardCantripHomeRun) returns with the run's rows deleted and its blob still on disk while the maintenance queue is held, and the cleanup removes it once the queue runs; a full cleanup started from another thread between a session event's blob being indexed and its row being written deletes nothing, and the blob still loads"},
+  "diff-streaming-ui-gate-ignores-load": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real iOS streaming UI gate script gives the wanted verdict for 10 recorded or altered runs: hitch time and frozen-frame runs (which follow machine load) never fail it; anchor drift, scroll jumps and reversals, flicker, blank spans, a crash and a probe that never ran do"},
   "contract-home-run-blob-prune-deferred": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "deleteSession queues the unreferenced-blob cleanup instead of running it inline, and a session event's blob is stored inside the transaction that references it"},
   "suite-smart-tier-routes-unpinned": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SmartTierRoutingXCTests on the real ChatSession and router: an automated child-tab first turn with an inherited pin is routed (deep kept), an owner pin is not, a model at its own usage limit yields to the next on the same backend, and the inherited flag survives a reload"},
   "contract-smart-tier-inherited-pin-not-owner-pin": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "inherited pins are not owner pins, child tabs copy pins as inherited, and smart routing runs before the backup chain and no longer skips automated turns"},
@@ -397,6 +398,14 @@
    "status": "fixed",
    "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-21: SmartTierRoutingXCTests pass (4 tests). Negative control seen: with isOwnerPinnedModel ignoring the inherited flag, 6 assertions fail in 2 tests (the child-tab turn stays on its inherited model, unrouted). The installed host still has the old router (parent tab's deploy hold)."},
    "obligations": ["suite-smart-tier-routes-unpinned", "contract-smart-tier-inherited-pin-not-owner-pin"]
+  },
+  {
+   "id": "ios-streaming-ui-gate-failed-on-machine-load",
+   "title": "The iOS streaming UI gate failed working builds when the Mac was busy: its 10 ms/s streaming hitch limit, 60 ms/s full-run limit and frozen-run limit follow machine load. Commit 3c39862d measured 11.05 ms/s loaded and 6.18 quiet; 9e940462 measured 12.01 and 6.83. Removed as pass/fail by the owner's decision on 2026-12-21; the numbers are still logged. No obligation covered them. Don't restore them",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "fixed",
+   "install": {"host": "n/a", "clients": "n/a", "evidence": "2026-12-21: in 44 saved runs of this gate's streaming test the checks kept as pass/fail don't follow load: at 38.72 and 63.97 ms/s there was no drift, reversal, jump, flicker or blank span. The gate's 180 s limit on the UI test also followed load: five runs on 2026-12-19 whose UI test passed were failed by it, so it is now a 420 s hang limit. The only other hits are one scroll jump in each of three runs of a 2026-12-16 work in progress, one of them on a quiet Mac (6.77 ms/s). Script tests pass (28), including synthetic recordings through the real analyzer: a blank span and a scroll jump fail, a frozen stretch passes. Negative controls: the hitch limit put back fails the two loaded runs; a gate that fails nothing misses all seven defects."},
+   "obligations": ["diff-streaming-ui-gate-ignores-load"]
   },
   {
    "id": "home-run-retire-scans-blobs-on-main-thread",

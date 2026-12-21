@@ -160,7 +160,8 @@ jobs:
             --device "iPhone Duo" \
             --audit-archive "$RUNNER_TEMP/Hermes.xcarchive"
 
-      - name: UI smoothness & live SSE streaming gate
+      # Hitch, stall and frozen-frame numbers are logged only: they follow the runner's load.
+      - name: Live SSE streaming UI gate
         run: |
           BUNDLE_ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$RUNNER_TEMP/Hermes.xcarchive/Products/Applications/Hermes.app/Info.plist")
           /usr/bin/python3 ../../Scripts/ios-ui-smoothness-gate.py \

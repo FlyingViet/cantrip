@@ -18,6 +18,6 @@
       "fleet": { "capability": "xcode", "toolchain": "xcode" }
     },
     "ios-release-launch-ship": { "lane": "serial", "simulator": true, "simulatorDevice": "iPhone Duo" },
-    "ios-ui-smoothness-ship": { "lane": "timing", "simulator": true, "simulatorDevice": "iPhone Duo" }
+    "ios-ui-smoothness-ship": { "lane": "serial", "simulator": true, "simulatorDevice": "iPhone Duo" }
   }
 }

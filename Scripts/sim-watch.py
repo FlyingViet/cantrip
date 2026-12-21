@@ -1050,6 +1050,25 @@ def cmd_analyze(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_command(command: list[str], timeout: float | None) -> int:
+    """Runs `command` in its own process group and leaves none of it behind. `xcodebuild` may be a
+    wrapper around the real one, which outlived a timeout and kept its Simulator in use."""
+    proc = subprocess.Popen(command, start_new_session=True)
+    try:
+        return proc.wait(timeout=timeout)
+    finally:
+        if proc.poll() is None:
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                try:
+                    os.killpg(proc.pid, sig)
+                except (ProcessLookupError, PermissionError):  # nobody left (macOS: EPERM for zombies)
+                    break
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    pass
+
+
 def cmd_run(args: argparse.Namespace, wrapped_cmd: list[str]) -> int:
     if not wrapped_cmd:
         raise SimWatchError("Missing command after `--`. Example: cantrip sim watch --udid <UDID> --out <dir> -- <cmd...>")
@@ -1065,8 +1084,7 @@ def cmd_run(args: argparse.Namespace, wrapped_cmd: list[str]) -> int:
 
     cmd_rc = 1
     try:
-        completed = subprocess.run(wrapped_cmd, timeout=args.max_seconds if args.max_seconds > 0 else None)
-        cmd_rc = completed.returncode
+        cmd_rc = _run_command(wrapped_cmd, args.max_seconds if args.max_seconds > 0 else None)
     except subprocess.TimeoutExpired:
         cmd_rc = 124
         print(f"[sim-watch] wrapped command timed out after {args.max_seconds}s", file=sys.stderr)

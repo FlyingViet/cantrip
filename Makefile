@@ -414,11 +414,13 @@ test-ios-release-launch:
 		--device "iPhone Duo" \
 		--stay-alive 10
 
-# Unit tests for `cantrip sim watch` video analyzer/contact-sheet generator & UI smoothness gate.
+# Unit tests for `cantrip sim watch` video analyzer/contact-sheet generator & iOS streaming UI gate.
 test-sim-watch:
 	@PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -m unittest discover -s Tests/SimWatchTests -p 'test_*.py' -v
 
-# Path-scoped iOS/Duo live SSE streaming smoothness & visual inspection gate (SHA-cached on clean commits).
+# Path-scoped iOS/Duo live SSE streaming UI gate (SHA-cached on clean commits). Fails on UI test failures,
+# crashes, anchor drift, scroll jumps or reversals, flicker and blank spans. Hitch, stall and frozen-frame
+# numbers are logged as information only: they depend on machine load (owner's decision, 2026-12-21).
 test-ios-ui-smoothness:
 	@PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 Scripts/ios-ui-smoothness-gate.py --device "iPhone Duo"
 

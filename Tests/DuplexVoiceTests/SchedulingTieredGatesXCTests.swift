@@ -653,8 +653,8 @@ final class SchedulingTieredGatesXCTests: XCTestCase {
             XCTAssertTrue(shipIDs.contains(id), "\(id) in gate-scheduling.json is not a ship gate")
             XCTAssertEqual(raw.validated, raw, "\(id)'s schedule has a part that would be dropped")
         }
-        XCTAssertEqual(scheduling.schedule(for: "ios-ui-smoothness-ship").effectiveLane, .timing,
-                       "the stall/smoothness gate measures time: it waits for CPU headroom")
+        XCTAssertEqual(scheduling.schedule(for: "ios-ui-smoothness-ship").effectiveLane, .serial,
+                       "its hitch numbers are informational, so it doesn't wait for a quiet Mac")
         for id in ["ios-ui-smoothness-ship", "ios-release-launch-ship"] {
             let schedule = scheduling.schedule(for: id)
             XCTAssertTrue(schedule.usesSimulator, "\(id) leases its own Simulator")

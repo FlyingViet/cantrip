@@ -516,6 +516,60 @@ def duo_sdk_build_settings(root: Path) -> List[Result]:
         json.dumps(bad[0], sort_keys=True) if bad else "")]
 
 
+# Numbers the iOS streaming UI gate recorded on Macs under different load (all for working builds),
+# and the same quiet run with one real defect each.
+STREAMING_UI_QUIET = ({"totalFrames": 2769, "streamingHitchTimeRatioMsPerSec": 6.18, "hitchTimeRatioMsPerSec": 16.11},
+                      {"frame_count": 4989})
+STREAMING_UI_ROWS = [
+    ("quiet Mac", {}, {}, 0, False),
+    ("loaded Mac, 11.05 ms/s", {"streamingHitchTimeRatioMsPerSec": 11.05, "hitchTimeRatioMsPerSec": 19.87}, {}, 0, False),
+    ("overloaded Mac, 63.97 ms/s and a frozen run",
+     {"streamingHitchTimeRatioMsPerSec": 63.97, "hitchTimeRatioMsPerSec": 82.1},
+     {"active_frozen_run_count": 1, "max_active_frozen_ms": 9683.3}, 0, False),
+    ("anchor drift", {"maxStreamingAnchorDriftPt": 4.5}, {}, 0, True),
+    ("scroll reversal", {"unexpectedScrollReversals": 1}, {}, 0, True),
+    ("scroll jump", {}, {"scroll_jump_count": 1}, 0, True),
+    ("flicker", {}, {"flicker_count": 1}, 0, True),
+    ("blank span", {}, {"sustained_blank_count": 1}, 0, True),
+    ("crash", {}, {}, 1, True),
+    ("probe never ran", {"totalFrames": 0}, {}, 0, True),
+]
+
+
+def streaming_ui_gate_mismatches(violations: Callable[[dict, dict, list], list]) -> List[str]:
+    """The rows whose verdict isn't the wanted one."""
+    probe, watch = STREAMING_UI_QUIET
+    return [name for name, probe_part, watch_part, crashes, fails in STREAMING_UI_ROWS
+            if bool(violations(dict(probe, **probe_part), dict(watch, **watch_part), [Path("App.ips")] * crashes)) != fails]
+
+
+def streaming_ui_gate(root: Path) -> Result:
+    """The real gate script's verdicts: machine load never fails it, a defect in the app does."""
+    script = _load_script(root / "Scripts" / "ios-ui-smoothness-gate.py")
+    limits = {"max_anchor_drift_pt": script.DEFAULT_MAX_ANCHOR_DRIFT_PT,
+              "max_flicker_events": script.DEFAULT_MAX_FLICKER_EVENTS,
+              "max_scroll_jumps": script.DEFAULT_MAX_SCROLL_JUMPS,
+              "max_blank_frames": script.DEFAULT_MAX_BLANK_FRAMES}
+
+    def real(probe, watch, crashes):
+        return script.collect_violations(probe, watch, crashes, limits)
+
+    def with_hitch_limit(probe, watch, crashes):
+        return real(probe, watch, crashes) + (["hitch"] if probe["streamingHitchTimeRatioMsPerSec"] > 10 else [])
+
+    bad = streaming_ui_gate_mismatches(real)
+    limited = streaming_ui_gate_mismatches(with_hitch_limit)
+    lenient = streaming_ui_gate_mismatches(lambda *_: [])
+    caught = bool(limited) and len(lenient) == sum(row[4] for row in STREAMING_UI_ROWS)
+    return Result(
+        "diff-streaming-ui-gate-ignores-load", "DIFFERENTIAL", not bad,
+        f"{len(STREAMING_UI_ROWS)} recorded or altered runs through the real iOS streaming UI gate: hitch time and frozen "
+        f"runs never fail it; drift, jumps, reversals, flicker, blanks, crashes and a dead probe do"
+        if not bad else "wrong verdict for: " + ", ".join(bad),
+        Control("the removed 10 ms/s hitch limit put back, and a gate that fails nothing", caught,
+                f"wrong for {', '.join(limited)}; the empty gate is wrong for {len(lenient)} defects"))
+
+
 # --- REPLAY FIXTURE ---------------------------------------------------------------------------
 
 def rows_overlap(rows: List[dict]) -> Optional[str]:

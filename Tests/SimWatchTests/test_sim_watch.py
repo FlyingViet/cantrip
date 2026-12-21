@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -204,6 +205,26 @@ class SimWatchAnalyzerTests(unittest.TestCase):
             self.assertFalse(report["passed"])
             self.assertGreaterEqual(report["active_frozen_run_count"], 1, report)
             self.assertEqual(report["worst_anomaly"]["kind"], "frozen")
+
+    def test_a_timed_out_command_leaves_no_child_behind(self):
+        with tempfile.TemporaryDirectory(prefix="sim-watch-timeout-") as tmp:
+            pid_file = Path(tmp) / "pid"
+            # A wrapper whose child does the work, as the build queue's xcodebuild is.
+            script = f"sleep 60 & echo $! > {pid_file}; wait"
+            with self.assertRaises(subprocess.TimeoutExpired):
+                self.mod._run_command(["/bin/sh", "-c", script], timeout=1.0)
+            child = int(pid_file.read_text())
+            for _ in range(50):
+                try:
+                    os.kill(child, 0)
+                except ProcessLookupError:
+                    return
+                time.sleep(0.1)
+            os.kill(child, 9)
+            self.fail("the wrapper's child is still running")
+
+    def test_a_commands_exit_code_is_returned(self):
+        self.assertEqual(self.mod._run_command(["/bin/sh", "-c", "exit 7"], timeout=10), 7)
 
     def test_parses_multidisplay_candidates_for_duo(self):
         stderr = (
