@@ -884,6 +884,10 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
               "retiring a real Home background run leaves the unreferenced-blob scan to the maintenance queue "
               "and the cleanup still removes the run's blob; a cleanup started between a session event's blob "
               "being indexed and its row being written deletes nothing"),
+        suite("suite-storage-upkeep-xcrun-off-main", ["StorageUpkeepMainThreadXCTests"],
+              "the host's real 5-minute free-space check looks for simctl zero times on the main thread, and each "
+              "cleanup looks once, off it: Xcode missing skips the simulator step, installed since sweeps, removed "
+              "since skips again"),
         suite("suite-smart-tier-routes-unpinned", ["SmartTierRoutingXCTests"],
               "Smart tier routing on the real ChatSession: an automated child-tab turn with an inherited pin is "
               "routed (deep kept for a first-pass implementation turn), an owner's pin is not, a model at its own "

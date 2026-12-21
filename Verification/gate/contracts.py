@@ -588,6 +588,17 @@ CONTRACTS = [
          "        _ = try? database.pruneUnreferencedBlobs()\n    }\n"),
     ),
     Contract(
+        "contract-storage-upkeep-xcrun-off-main",
+        "making a storage-upkeep configuration runs no command: the cleanup asks for simctl itself, each time",
+        [("Sources/Cantrip/StorageUpkeep.swift",
+          ["static var findSimctl: () -> Bool = {",
+           "simulators: simulators, hasSimulatorTools: { StorageUpkeep.findSimctl() },",
+           "if let options = c.simulators, c.hasSimulatorTools() {"])],
+        ("Sources/Cantrip/StorageUpkeep.swift",
+         "                simulators: simulators,\n",
+         "                simulators: StorageUpkeep.findSimctl() ? simulators : nil,\n"),
+    ),
+    Contract(
         "contract-home-prefix-test-starts-empty",
         "the Home prefix test saves a leftover Home transcript, sees the new session restore it, and empties "
         "it before its first turn",

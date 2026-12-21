@@ -6,6 +6,12 @@ import Foundation
 /// `cantrip cleanup` on demand. It never touches project checkouts, uncommitted files, commits
 /// that exist nowhere else, or anything a running process, a Cantrip tab or a memory note uses.
 enum StorageUpkeep {
+    /// Asks xcrun for simctl: a command, so never on the main thread. Tests replace it.
+    static var findSimctl: () -> Bool = {
+        (try? ProcessRunner.run("/usr/bin/xcrun", ["--find", "simctl"], errorOutput: .discard, timeout: 20))?
+            .succeeded == true
+    }
+
     static let defaultSessionRetentionDays = 14
     static let sessionRetentionDays = 3...365
     static let worktreeIdleDays = 3
@@ -83,8 +89,12 @@ enum StorageUpkeep {
         var git = "/usr/bin/git"
         /// A fresh look at running processes; called again right before each removal.
         var processes: () -> ProcessSnapshot = ProcessSnapshot.current
-        /// Simulator cleanup (`SimulatorPool.sweep`); nil skips it (no Xcode, or tests).
+        /// Simulator cleanup (`SimulatorPool.sweep`); nil skips it (tests).
         var simulators: SimulatorPool.SweepOptions?
+        /// Whether simctl is there now. It runs a command, so the cleanup asks when it gets to the
+        /// simulators, never while a configuration is made (the host makes one every 5 minutes on
+        /// its main thread). Asked each time: Xcode can come and go while the host runs.
+        var hasSimulatorTools: () -> Bool = { true }
         var simulatorPool = SimulatorPool.Context()
         /// Build and package caches (`BuildCaches.sweep`); nil skips them (tests).
         var caches: BuildCaches.SweepOptions?
@@ -106,8 +116,6 @@ enum StorageUpkeep {
             let memoryOn = defaults.object(forKey: "memoryEnabled") == nil || defaults.bool(forKey: "memoryEnabled")
             // With memory on, a vault that can't be read stops the session sweep (`noteTokens`).
             let checkedVault = memoryOn || FileManager.default.fileExists(atPath: vault.path) ? vault : nil
-            let hasSimulators = (try? ProcessRunner.run("/usr/bin/xcrun", ["--find", "simctl"], errorOutput: .discard,
-                                                        timeout: 20))?.succeeded == true
             var simulators = SimulatorPool.SweepOptions.pool(SimulatorPool.Policy.standard(defaults))
             simulators.includeUnmanaged = defaults.bool(forKey: "storageSimulatorCleanup")
             return Configuration(
@@ -124,7 +132,8 @@ enum StorageUpkeep {
                 sessionRetention: TimeInterval(retentionDays(defaults)) * 86_400,
                 protectedPaths: protectedPaths(defaults: defaults, childTabs: cache.appendingPathComponent("child-tabs.json")),
                 now: now,
-                simulators: hasSimulators ? simulators : nil,
+                simulators: simulators,
+                hasSimulatorTools: { StorageUpkeep.findSimctl() },
                 caches: .standard(home: home, now: now),
                 disposableCaches: DisposableCacheOptions(cacheRoot: cache),
                 turnCheckpointStore: StateStore.shared,
@@ -449,7 +458,7 @@ enum StorageUpkeep {
         }
         sweepWorktrees(c, processes: processes, protections: protections, dryRun: dryRun, report: &report, log: log)
         sweepSessions(c, processes: processes, protections: protections, dryRun: dryRun, report: &report, log: log)
-        if let options = c.simulators {
+        if let options = c.simulators, c.hasSimulatorTools() {
             var pool = c.simulatorPool
             pool.commandLines = { processes.commandLines }
             pool.now = { c.now }
