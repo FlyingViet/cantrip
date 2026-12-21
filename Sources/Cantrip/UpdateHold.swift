@@ -18,7 +18,8 @@ final class UpdateHold {
     private var loggedSummary: String?
 
     /// Runs with each update check. `build` names the update waiting to install (nil: none).
-    func check(build: String?, sessions: [ChatSession], homeJobs: Int, now: Date = Date()) {
+    func check(build: String?, sessions: [ChatSession], homeJobs: Int, deployHolds: [String] = [],
+               now: Date = Date()) {
         guard let build else {
             (self.build, since, holders, loggedSummary) = (nil, nil, [], nil)
             return
@@ -27,8 +28,12 @@ final class UpdateHold {
         let busy = sessions.filter(\.holdsRestart)
         holders = busy.map(Self.describe)
             + (homeJobs > 0 ? ["Cantrip Home (\(homeJobs) background job\(homeJobs == 1 ? "" : "s"))"] : [])
+            + deployHolds
         guard let since, now.timeIntervalSince(since) >= Self.noticeDelay, !holders.isEmpty else { return }
-        for session in busy where session.isStreaming { session.noteUpdateWaiting(build: build) }
+        // While a deploy hold keeps the update staged anyway, no turn is asked to wrap up for it.
+        if deployHolds.isEmpty {
+            for session in busy where session.isStreaming { session.noteUpdateWaiting(build: build) }
+        }
         let summary = holders.joined(separator: ", ")
         guard summary != loggedSummary else { return }
         loggedSummary = summary
@@ -39,6 +44,15 @@ final class UpdateHold {
     var snapshot: [String: Any]? {
         guard let build, let since, !holders.isEmpty else { return nil }
         return ["build": build, "since": ISO8601DateFormatter().string(from: since), "heldBy": holders]
+    }
+
+    /// What a deploy hold adds to the holders ("deploy hold “…” (until …)").
+    static func deployHolders(_ readiness: DeployHoldMonitor.Readiness) -> [String] {
+        switch readiness {
+        case .clear: return []
+        case .checking: return ["a check of the fleet for protected work"]
+        case .held(let holds): return holds.map { "deploy hold \($0.summary)" }
+        }
     }
 
     static func describe(_ session: ChatSession) -> String {

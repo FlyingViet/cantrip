@@ -712,4 +712,8 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
         suite("suite-home-prefix-counts-own-turns", ["HomeFTS5RetrievalXCTests"],
               "Home's prefix, suffix and prompt-usage test in the process that runs the other Home suites: Home "
               "starts from a restored transcript and the test counts only its own two turns"),
+        suite("suite-deploy-holds", ["DeployHoldXCTests"],
+              "a wait that says so, a held exclusive lease and a saved hold keep installs and restarts away: the "
+              "update watcher counts no idle check, restart --now is refused and --when-idle waits, a staged build "
+              "stays staged at launch, and the hold ends with its wait, lease or time"),
     ]

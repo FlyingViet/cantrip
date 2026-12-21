@@ -101,7 +101,8 @@
   "suite-verification-stamp": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "VerificationStampXCTests: the restart gate's embedded-stamp check and logged override"},
 
   "gate-fixtures-current": {"tier": "GOVERNANCE", "exercises": "fixture", "summary": "the committed fixtures and phrase corpus are exactly what their generators write"},
-  "ledger-coverage": {"tier": "GOVERNANCE", "exercises": "ledger", "summary": "every ledger obligation ran and passed, fixed entries keep real-code coverage, nothing was dropped since the last commit"}
+  "ledger-coverage": {"tier": "GOVERNANCE", "exercises": "ledger", "summary": "every ledger obligation ran and passed, fixed entries keep real-code coverage, nothing was dropped since the last commit"},
+  "suite-deploy-holds": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "DeployHoldXCTests: only a wait that declares it, a held lease the fleet names exclusive and a saved hold are deploy holds, each ending with its wait, lease or time (a saved hold with no end after a day); under a hold the engine's update watcher counts no idle check (nor while the fleet check has not answered), the real restart coordinator refuses --now with 409 and keeps --when-idle armed until the hold clears, a staged build stays staged at launch, and cantrip deploy-hold adds, lists and releases holds in a file store"}
  },
  "entries": [
   {
@@ -327,6 +328,14 @@
    "status": "fixed",
    "install": {"host": "n/a", "clients": "n/a", "evidence": "2026-12-20: tests and gate only, nothing to install. Found by bisecting: at 7f56efbd the test passes; at a2318954, which added HandoffProvedLaterXCTests, it fails in one process with that class (HomeFTS5RetrievalXCTests.swift:832, 3 is not equal to 2, then :833), and with that class's testEachLaterProofGetsOneStepWhoseCheckGradesOnlyThatProof alone as the other test; with the class's other tests it passes. That test appends a user turn to a session with Home's fixed ID and the handoff refresh saves it; ChatSession.init then restores it for the next test that makes a Home session. The gate's filter ran HandoffProvedLaterXCTests without HomeFTS5RetrievalXCTests, so the gate passed and only CI's whole swift test failed. Now the prefix test saves a leftover transcript itself, checks that it is restored, and empties it before its first turn, as the other Home tests already did; the gate runs the class. Negative control seen: without the line that empties the transcript the test fails when run alone, with the two failures CI showed."},
    "obligations": ["suite-home-prefix-counts-own-turns", "contract-home-prefix-test-starts-empty"]
+  },
+  {
+   "id": "deploy-holds",
+   "title": "Cantrip installed a staged build or restarted as soon as no tab was busy, whatever else depended on the running build: a multi-day measurement of this build or a benchmark on the fleet could be cut short by an install. A wait (cantrip schedule wait --hold-deploys), an exclusive fleet lease, a protected process on a fleet Mac or a saved hold (cantrip deploy-hold) now keeps installs and restarts away until it ends (behaviour change)",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "fixed",
+   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-20: in no installed host build yet; the running host does not read deploy holds. DeployHoldXCTests 6/6 pass. Negative controls seen against deliberately broken code: with the update watcher ignoring the hold, testTheUpdateWatcherCountsNoIdleCheckUnderAHold counts 2 and 3 idle checks where 0 are expected; with a wait's flag ignored, testOnlyDeclaredHoldsHoldDeploys finds the lease alone. Removing only evaluatePending's own hold check was not caught: a --when-idle restart is still held through the busy list, which names the hold."},
+   "obligations": ["suite-deploy-holds"]
   }
  ],
  "unresolved_failures": [
@@ -499,6 +508,14 @@
    "summary": "The saving is a replay of one recorded day, not a measurement: about 20% fewer input tokens, with the five largest turns near 35% of the day (41% before). The handoff's target of under 25% is not expected from checkpoints alone, because a new session still starts from the system prompt and tools and the turns stay long.",
    "evidence": "2026-12-20: cantrip telemetry turns --days 1 --json, 147 turns; the replay matched the recorded input within 5% before any ceiling was applied.",
    "closes_when": "48 hours after an installed host has run with checkpoints on, cantrip telemetry turns --days 1 --json shows the five largest turns' share of input tokens and the failed-turn count against the 2026-12-20 baseline."
+  },
+  {
+   "id": "deploy-holds-pending-install",
+   "entry": "deploy-holds",
+   "kind": "missing proof",
+   "summary": "No installed host enforces deploy holds yet, and no real install has been seen waiting on one. The fleet probe for protected processes (SSH) runs only on a live host and is not in the stamp; a worker that does not answer holds nothing.",
+   "evidence": "2026-12-20: DeployHoldXCTests against the real restart coordinator and a file store. Pending install.",
+   "closes_when": "On an installed host, cantrip status shows a staged update held by a deploy hold, and the log shows the install only after cantrip deploy-hold list is empty."
   } ],
  "referenced_suites": ["ios-fuzz-and-transcript", "watch-fuzz", "make-test", "feature-map"],
  "assumptions": [

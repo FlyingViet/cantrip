@@ -119,6 +119,8 @@ if HostMode.isHeadless, let other = CrashRecovery.otherRunningHost() {
     exit(busyExit)
 }
 
+// A staged build is not installed over a deploy hold, at launch either.
+PendingUpdate.launchHold = { DeployHolds.launchHold() }
 PendingUpdate.installIfReady()
 PendingUpdate.recordLaunchedExecutable()
 

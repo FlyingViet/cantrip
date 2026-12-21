@@ -66,6 +66,9 @@ struct RegisteredWait: Codable, Equatable, Identifiable {
     /// (both in ~/.cache/Cantrip/home/waits/).
     var outputPath: String?
     var statusPath: String?
+    /// Started with `--hold-deploys`: while it's listed, Cantrip installs and restarts wait
+    /// (`DeployHolds`). Optional: older records, and older builds reading newer ones, lack it.
+    var holdsDeploys: Bool? = nil
 }
 
 /// Plain-language words for a recurring Mac job, set with `cantrip schedule describe`.

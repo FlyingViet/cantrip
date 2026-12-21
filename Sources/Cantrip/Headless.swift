@@ -43,8 +43,8 @@ enum HeadlessHost {
     /// The background engine restarts into a new build once nothing is running: the bundle it runs
     /// from was replaced (a new copy in Applications), or an update is staged beside it (`make app`,
     /// the release updater), which the restart installs.
-    /// Idle means no tab streaming, queued or running a shell command and no Home background job,
-    /// twice in a row 30 seconds apart.
+    /// Idle means no tab streaming, queued or running a shell command, no Home background job and
+    /// no deploy hold (`DeployHolds`), twice in a row 30 seconds apart.
     @MainActor
     private static func watchForUpdates(_ services: HostServices) {
         let app = Bundle.main.bundleURL
@@ -55,21 +55,35 @@ enum HeadlessHost {
             MainActor.assumeIsolated {
                 let replaced = PendingUpdate.launchedExecutableReplaced()
                 let staged = PendingUpdate.stagedBuild(for: app)
-                services.updateHold.check(build: replaced ? "a new Cantrip.app" : staged?.identity,
-                                          sessions: services.manager.sessions,
-                                          homeJobs: CantripHomeStore.shared.runner.jobs.count)
                 guard replaced || staged != nil else {
+                    services.updateHold.check(build: nil, sessions: [], homeJobs: 0)
                     idleChecks = 0
                     return
                 }
-                idleChecks = services.busyWork > 0 ? 0 : idleChecks + 1
-                guard idleChecks >= 2 else { return }
+                // A deploy hold (a measurement on this build, a benchmark, a sweep) keeps the
+                // update staged like running work does.
+                let deploy = DeployHoldMonitor.shared.readiness()
+                services.updateHold.check(build: replaced ? "a new Cantrip.app" : staged?.identity,
+                                          sessions: services.manager.sessions,
+                                          homeJobs: CantripHomeStore.shared.runner.jobs.count,
+                                          deployHolds: UpdateHold.deployHolders(deploy))
+                idleChecks = idleChecksAfter(idleChecks, busyWork: services.busyWork, deploy: deploy)
+                guard idleChecks >= idleChecksNeeded else { return }
                 Log.write("engine: \(replaced ? "Cantrip.app was updated" : "an update is staged"); restarting into it now that nothing is running")
                 restartInPlace()
             }
         }
         timer.resume()
         updateTimer = timer
+    }
+
+    /// Idle checks in a row before the engine moves to an update.
+    static let idleChecksNeeded = 2
+
+    /// The count of idle checks after one more: running work, a deploy hold, or a fleet check that
+    /// hasn't answered starts the count again.
+    static func idleChecksAfter(_ checks: Int, busyWork: Int, deploy: DeployHoldMonitor.Readiness) -> Int {
+        busyWork > 0 || deploy != .clear ? 0 : checks + 1
     }
 
     @MainActor private static var updateTimer: DispatchSourceTimer?

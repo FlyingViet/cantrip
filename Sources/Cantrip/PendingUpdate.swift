@@ -58,6 +58,10 @@ enum PendingUpdate {
     static func installIfReady() {
         let app = Bundle.main.bundleURL
         guard app.pathExtension == "app" else { return }
+        if let hold = heldAtLaunch(app: app, hold: launchHold) {
+            Log.write("update: kept staged build because \(hold)")
+            return
+        }
         let bundleIdentifier = Bundle.main.bundleIdentifier
         // A release install takes only Cantrip's notarized Developer ID build, as its updater staged it:
         // /Applications is writable by any admin process, and this swap bypasses Gatekeeper.
@@ -91,6 +95,16 @@ enum PendingUpdate {
             execv(executable, CommandLine.unsafeArgv)
             Log.write("update: could not start the installed build (\(String(cString: strerror(errno)))); continuing with the previous process")
         }
+    }
+
+    /// Why a staged build may not be installed at this launch (a deploy hold); nil when it may.
+    /// The host sets it before `installIfReady`. The build stays staged and installs once the
+    /// hold has ended and nothing is running.
+    static var launchHold: () -> String? = { nil }
+
+    /// The hold that keeps `app`'s staged build where it is; nil with nothing staged or no hold.
+    static func heldAtLaunch(app: URL, hold: () -> String?) -> String? {
+        isDirectory(pendingURL(for: app)) ? hold() : nil
     }
 
     static func install(app: URL,

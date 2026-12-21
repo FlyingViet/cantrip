@@ -61,12 +61,26 @@ final class GracefulRestartCoordinator {
     var relaunchHandler: ((Bool) throws -> Void)?
     /// Why the staged build may not be installed (see `VerificationStamp`); nil when it may.
     var stagedBuildProblem: () -> String? = { VerificationStamp.stagedBuildProblem() }
+    /// Whether a deploy hold keeps restarts away (`DeployHolds`). The running host asks its
+    /// monitor; anything else (tests) is clear unless it says otherwise.
+    var deployReadiness: () -> DeployHoldMonitor.Readiness = { .clear }
 
     private init() {}
 
     func attach(services: HostServices) {
         self.services = services
         self.manager = services.manager
+        deployReadiness = { DeployHoldMonitor.shared.readiness() }
+    }
+
+    /// What holds a restart besides running work: each active deploy hold, or the fleet check that
+    /// hasn't answered yet.
+    private func deployHoldDescriptions() -> [String] {
+        switch deployReadiness() {
+        case .clear: return []
+        case .checking: return ["a check of the fleet for protected work"]
+        case .held(let holds): return holds.map { "deploy hold \($0.summary)" }
+        }
     }
 
     func attachForTesting(manager: SessionManager, services: HostServices? = nil) {
@@ -185,6 +199,15 @@ final class GracefulRestartCoordinator {
 
         let homeStreaming = callerID == ChatSession.cantripHomeID && manager.homeSession.isStreaming
         let busyHolders = busyDescriptions(excludingHome: callerID == ChatSession.cantripHomeID)
+        // A deploy hold is never restarted over: --when-idle waits for it like running work.
+        let deployHolders = deployHoldDescriptions()
+        if mode == .now, !deployHolders.isEmpty {
+            throw GracefulRestartError(
+                409,
+                "A deploy hold is active (\(deployHolders.joined(separator: ", "))), so Cantrip won't restart now. "
+                    + "Use `when-idle` to restart once it ends, or end it (`cantrip deploy-hold list`)."
+            )
+        }
 
         switch mode {
         case .whenIdle:
@@ -252,6 +275,7 @@ final class GracefulRestartCoordinator {
         current.waitingOnQuietWindowRule = nil
         pending = current
 
+        if !deployHoldDescriptions().isEmpty { return false }
         if current.mode == .whenIdle {
             let holders = busyDescriptions(excludingHome: false)
             if !holders.isEmpty {
@@ -551,6 +575,7 @@ final class GracefulRestartCoordinator {
         let busy = sessions.filter(\.holdsRestart).map(UpdateHold.describe)
         let jobs = homeJobsProvider()
         return busy + (jobs > 0 ? ["Cantrip Home (\(jobs) background job\(jobs == 1 ? "" : "s"))"] : [])
+            + deployHoldDescriptions()
     }
 
     private func notifyRunningTabs(reason: String) {

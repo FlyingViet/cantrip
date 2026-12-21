@@ -4,7 +4,7 @@ import Foundation
 /// `cantrip daemon|pair|config|status|doctor`: a terminal client of the running Cantrip host (the
 /// menu bar app or `--headless`), over the user-only CLI socket. Runs instead of the app.
 enum CantripCLI {
-    static let commands: Set<String> = ["daemon", "pair", "config", "status", "doctor", "cleanup", "seed-worktree", "tab", "tabs", "action", "trigger", "artifact", "runs", "handoffs", "queue", "restart", "sandbox", "telemetry", "eval", "gates", "sim", "lease", "goal", "hooks", "hook", "mcp", "api", "skills", "instructions", "secret", "secrets", "env", "weather", "build-queue", "fleet", "schedule", "privacy", "muse", "mascot", "protocol", "export", "import", "search", "records", "backup", "help"]
+    static let commands: Set<String> = ["daemon", "pair", "config", "status", "doctor", "cleanup", "seed-worktree", "tab", "tabs", "action", "trigger", "artifact", "runs", "handoffs", "queue", "restart", "sandbox", "telemetry", "eval", "gates", "sim", "lease", "goal", "hooks", "hook", "mcp", "api", "skills", "instructions", "secret", "secrets", "env", "weather", "build-queue", "fleet", "schedule", "deploy-hold", "deploy-holds", "privacy", "muse", "mascot", "protocol", "export", "import", "search", "records", "backup", "help"]
 
     struct Failure: Error { let message: String; var code: Int32 = 1 }
 
@@ -40,6 +40,7 @@ enum CantripCLI {
             case "build-queue": return try buildQueue(Array(arguments.dropFirst()))
             case "fleet": return try FleetCLI.main(Array(arguments.dropFirst()))
             case "schedule": return try schedule(Array(arguments.dropFirst()))
+            case "deploy-hold", "deploy-holds": return try deployHold(Array(arguments.dropFirst()))
             case "privacy": return try privacy(Array(arguments.dropFirst()))
             case "muse": return try muse(Array(arguments.dropFirst()))
             case "mascot": return try mascot(Array(arguments.dropFirst()))
@@ -131,9 +132,14 @@ enum CantripCLI {
                                   [--tab ID] -- MESSAGE
                                   At TIME ("22:35", "2026-11-20 08:00", "+2h") Cantrip queues MESSAGE in the tab
                                   (default: the one running this). Listed in Home's Upcoming until then
-      cantrip schedule wait --title "What it waits for" [--detail TEXT] [--until TIME] (--pid PID | -- COMMAND…)
+      cantrip schedule wait --title "What it waits for" [--detail TEXT] [--until TIME] [--hold-deploys]
+                                  (--pid PID | -- COMMAND…)
                                   Start a background waiter through Cantrip (or list one already running), so it
-                                  shows in Upcoming and can be stopped there
+                                  shows in Upcoming and can be stopped there. --hold-deploys keeps Cantrip
+                                  installs and restarts away until it ends (a measurement, a benchmark, a sweep)
+      cantrip deploy-hold list | add --title TEXT [--until TIME] [--wait WAIT_ID] [--lease NAME] | release ID
+                                  What keeps Cantrip installs and restarts away now, and holds of your own
+                                  (`cantrip deploy-hold help`)
       cantrip schedule describe LABEL --title TEXT [--detail TEXT]
                                   Plain words for one of this Mac's recurring LaunchAgents in Upcoming
       cantrip schedule list [--json] | cancel ID | resume ID
@@ -322,7 +328,7 @@ enum CantripCLI {
                 rest = Array(arguments[(index + 1)...])
                 break
             }
-            if ["--when-home-quiet", "--json"].contains(argument) {
+            if ["--when-home-quiet", "--json", "--hold-deploys"].contains(argument) {
                 flags.insert(argument)
             } else if argument.hasPrefix("--") {
                 index += 1
@@ -358,9 +364,10 @@ enum CantripCLI {
             payload["ancestors"] = ancestorPIDs().map(Int.init)
         case "wait":
             guard let title = options["--title"] else {
-                throw Failure(message: "Usage: cantrip schedule wait --title TEXT [--until TIME] (--pid PID | -- COMMAND…)", code: 2)
+                throw Failure(message: "Usage: cantrip schedule wait --title TEXT [--until TIME] [--hold-deploys] (--pid PID | -- COMMAND…)", code: 2)
             }
             payload.merge(["action": "wait", "title": title]) { $1 }
+            if flags.contains("--hold-deploys") { payload["holdDeploys"] = true }
             payload["detail"] = options["--detail"]
             payload["until"] = try time("--until")
             payload["tab"] = tab

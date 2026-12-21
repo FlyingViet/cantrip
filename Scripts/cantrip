@@ -20,6 +20,7 @@ Usage:
           · goal list|create|pause|resume · lease acquire|release|list|status|gate
           · api · weather [PLACE] · build-queue · fleet status|pick|run|fanout|route|ssh|scp|rsync · seed-worktree PATH   (see `cantrip help`)
   cantrip schedule add|wait|describe|list|cancel|resume   (Home's Upcoming: steps for later)
+  cantrip deploy-hold list|add|release   (what keeps Cantrip installs and restarts away)
 
 If the app isn't running, the exact bundle next to this script's repo is
 launched (never LaunchServices' pick among stale copies), with a warning
@@ -337,6 +338,8 @@ COMMAND_ACTIONS = {
     "build-queue": {"run", "status", "list", "help"},
     "fleet": {"status", "pick", "run", "fanout", "route", "ssh", "scp", "rsync", "help"},
     "schedule": {"add", "wait", "describe", "list", "cancel", "resume", "help"},
+    "deploy-hold": {"list", "add", "release", "help"},
+    "deploy-holds": {"list", "add", "release", "help"},
 }
 
 

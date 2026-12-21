@@ -193,6 +193,9 @@ final class HomeUpcoming {
         }
     }
 
+    /// Every wait Cantrip lists now, ended ones included until they're reaped (`DeployHolds`).
+    var registeredWaits: [RegisteredWait] { records.waits }
+
     func hasActiveWait(id: UUID) -> Bool {
         records.waits.contains { $0.id == id }
     }
@@ -731,9 +734,11 @@ final class HomeUpcoming {
                 wait.until = (request["until"] as? Double).map(Date.init(timeIntervalSince1970:))
                 wait.outputPath = request["output"] as? String
                 wait.statusPath = request["status"] as? String
+                if request["holdDeploys"] as? Bool == true { wait.holdsDeploys = true }
                 let saved = try addWait(wait)
+                let holds = saved.holdsDeploys == true ? " Cantrip installs and restarts wait until it ends." : ""
                 return ["id": "wait:\(saved.id.uuidString)",
-                        "text": "Listed “\(saved.title)” (process \(pid)) in Home's Upcoming as wait:\(saved.id.uuidString)."]
+                        "text": "Listed “\(saved.title)” (process \(pid)) in Home's Upcoming as wait:\(saved.id.uuidString).\(holds)"]
             case "describe":
                 guard let label = request["label"] as? String, let title = request["title"] as? String else {
                     throw Failure(status: 400, message: "Give the LaunchAgent's label and --title.")
