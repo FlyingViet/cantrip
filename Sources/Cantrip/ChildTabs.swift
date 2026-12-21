@@ -1117,7 +1117,8 @@ enum ChildTabAutoFork {
     static let unclearFiles = "Independent; its files are unclear, so it waits for Run in Child Tab"
 
     static func verdict(touches: [String], readOnly: Bool = false, hasRepository: Bool, changedFiles: [String],
-                        activity: [String], children: [RunningChild] = []) -> Verdict {
+                        activity: [String], children: [RunningChild] = [],
+                        parentWorking: Bool = true) -> Verdict {
         // Reviews, audits and plans change nothing, so nothing can overlap.
         if readOnly { return .fork }
         guard hasRepository else { return .stay("Independent; outside a repository it waits for Run in Child Tab") }
@@ -1125,7 +1126,10 @@ enum ChildTabAutoFork {
             let key = normalized(touch)
             return key.isEmpty ? nil : (touch, key)
         }
-        guard !wanted.isEmpty else { return .stay(unclearFiles) }
+        if wanted.isEmpty {
+            guard !parentWorking, changedFiles.isEmpty else { return .stay(unclearFiles) }
+            return .fork
+        }
         let changed = changedFiles.map(normalized)
         if let hit = wanted.first(where: { touch in
             changed.contains { overlaps(touch.key, $0) } || activity.contains { mentions($0, touch.key) }

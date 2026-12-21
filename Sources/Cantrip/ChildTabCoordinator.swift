@@ -834,6 +834,8 @@ final class ChildTabCoordinator {
     /// asked again meanwhile.
     private var autoForkChecks: Set<UUID> = []
     private var autoForkRechecks: Set<UUID> = []
+    /// Queued handoffs whose plan on a wait-parked parent was decided once (`ChildTabWaitQueue`).
+    var waitPlanned: Set<UUID> = []
     private var capacityRetry: Task<Void, Never>?
     /// How long a message waiting on the Mac's resources waits before the next check.
     static var capacityRetryInterval: UInt64 = 60_000_000_000
@@ -858,6 +860,7 @@ final class ChildTabCoordinator {
             autoForkRechecks.insert(parent.id)
             return
         }
+        planQueueOfWaitingParent(parent)
         // Independent messages auto-fork can't take say why.
         for item in parent.queued where !parent.isAutoForkCandidate(item) {
             guard let plan = parent.queuePlans[item.id], plan.kind == .fork else { continue }
@@ -945,7 +948,9 @@ final class ChildTabCoordinator {
             let readOnly = group.allSatisfy { parent.queuePlans[$0.id]?.readOnly == true }
             let children = running.map { ChildTabAutoFork.RunningChild(id: $0.id, title: $0.title, touches: $0.touches) }
             let verdict = ChildTabAutoFork.verdict(touches: touches, readOnly: readOnly, hasRepository: root != nil,
-                                                   changedFiles: changed, activity: activity, children: children)
+                                                   changedFiles: changed,
+                                                   activity: parent.isStreaming ? activity : [],
+                                                   children: children, parentWorking: parent.isStreaming)
             switch verdict {
             case .follow(let childID, let reason):
                 if let record = running.first(where: { $0.id == childID }), record.parentID == parent.id {
@@ -1029,10 +1034,11 @@ final class ChildTabCoordinator {
         considerAutoForkEverywhere()
     }
 
-    /// Every working tab checks its queue again.
+    /// Every working or wait-parked tab checks its queue again.
     private func considerAutoForkEverywhere() {
         guard AppSettings.shared.childTabsAutoFork, let manager else { return }
-        for session in manager.sessions where session.isStreaming && !session.queued.isEmpty {
+        for session in manager.sessions
+        where (session.isStreaming || session.hasQueueHoldingActiveWaits) && !session.queued.isEmpty {
             considerAutoFork(session)
         }
     }

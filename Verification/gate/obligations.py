@@ -728,4 +728,9 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
               "the build is installed once when the hold ends; a returned child is not checked again until its "
               "branch moved and then ships with the next train; no trusted config on the target, no train; a "
               "failing target is checked once; this repository's own train config is usable"),
+        suite("suite-wait-parked-queue", ["ChildTabWaitQueueXCTests"],
+              "a tab parked on a waiter lets independent Home handoffs start in child tabs up to ChildTabCapacity "
+              "(and wakes when a slot frees or when the planner said after-current-task), while handoffs marked "
+              "dependsOn that waiter, explicit user Queue messages, exclusive deploy waits and dirty-file overlaps "
+              "stay queued"),
     ]

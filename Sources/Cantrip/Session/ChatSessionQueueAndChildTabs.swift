@@ -274,6 +274,7 @@ extension ChatSession {
             do {
                 let decision = try await MessageRouter.planQueue(snapshot, provider: provider)
                 guard let self, !Task.isCancelled else { return }
+                if self.planningRound == round { self.planningInFlight = false }
                 let plans = QueuePlanningPolicy.plans(decision, items: items, repositories: context.repos,
                                                       children: children.map { .init(id: $0.id, title: $0.title) })
                 let live = Set(self.queued.map(\.id))
@@ -285,6 +286,8 @@ extension ChatSession {
                 Log.write("queue-planning: \(error.localizedDescription)")
                 guard let self, !Task.isCancelled else { return }
                 self.plannedKey = ""
+                if self.planningRound == round { self.planningInFlight = false }
+                self.onQueuePlansChanged?(self)
             }
         }
     }
