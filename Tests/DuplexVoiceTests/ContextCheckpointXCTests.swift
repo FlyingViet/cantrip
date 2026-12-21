@@ -36,6 +36,8 @@ final class ContextCheckpointXCTests: XCTestCase {
         var checkpointReplies: [String] = []
         /// Finish the task when asked for a checkpoint.
         var finishesInstead = false
+        /// Write the checkpoint when asked, then carry on with the task in the same turn.
+        var carriesOnAfterCheckpoint = false
         var onStep: ((Int) -> Void)?
         var onRequest: (() -> Void)?
 
@@ -112,7 +114,12 @@ final class ContextCheckpointXCTests: XCTestCase {
                 sink(.context(BackendContextUsage(
                     tokens: context,
                     invocation: BackendCallUsage(input: context, cached: max(0, context - 2_000), subagent: false))))
-                if asked {
+                if asked, carriesOnAfterCheckpoint {
+                    asked = false
+                    let text = Self.goodCheckpoint + "\n\nOne more step fits, so I'll carry on.\n\n"
+                    characters += text.count
+                    sink(.textDelta(text))
+                } else if asked {
                     asked = false
                     if finishesInstead { return finish("Everything is done.\n\nSummary: finished early.") }
                     let reply = checkpointReplies.isEmpty ? Self.goodCheckpoint : checkpointReplies.removeFirst()
@@ -556,6 +563,31 @@ final class ContextCheckpointXCTests: XCTestCase {
         let row = HarnessTelemetryStore.shared.loadRecords(since: Date().addingTimeInterval(-600)).last { $0.tabKey != nil && $0.kind == .turn }
         XCTAssertEqual(row?.profile?.checkpoints, 0)
         XCTAssertNil(row?.profile?.segments)
+    }
+
+    /// A checkpoint the agent wrote and then worked past is stale: the turn that finishes after it
+    /// ends as any turn does, and no new session starts from old notes.
+    @MainActor
+    func testACheckpointTheAgentWorkedPastIsNotUsed() async throws {
+        let backend = LongTurnBackend(totalSteps: 16)
+        backend.carriesOnAfterCheckpoint = true
+        let tab = makeTab(backend)
+        var stepsAtRequest: Int?
+        backend.onRequest = { stepsAtRequest = backend.stepsDone }
+        try await run(tab, "Run the sweep.")
+
+        let asked = try XCTUnwrap(stepsAtRequest)
+        XCTAssertGreaterThan(backend.stepsDone, asked, "the agent ran more steps after writing its checkpoint")
+        XCTAssertEqual(backend.stepsDone, 16)
+        XCTAssertEqual(backend.requests.count, 1)
+        XCTAssertEqual(backend.sessionPrompts.count, 1, "the stale checkpoint started no new session")
+        XCTAssertEqual(backend.resets, 0)
+        let reply = try XCTUnwrap(tab.messages.last { $0.role == .assistant })
+        XCTAssertTrue(reply.text.contains("```cantrip-checkpoint"))
+        XCTAssertTrue(reply.text.hasSuffix("Summary: sweep finished."))
+        XCTAssertFalse(reply.activities.contains { $0.toolName == ContextCheckpoint.toolName })
+        Self.recording["stale"] = ["stepsAfterCheckpoint": backend.stepsDone - asked,
+                                   "sessions": backend.sessionPrompts.count] as [String: Any]
     }
 
     /// An incomplete checkpoint is asked for once more in the same session. Still incomplete: the

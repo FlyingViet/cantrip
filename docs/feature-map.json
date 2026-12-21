@@ -1634,7 +1634,7 @@
         "assertions": [
           "A scripted 45-step turn on the real ChatSession runs as 4 backend sessions in one run and one reply; each new session starts under half the context before it, from a prompt holding the checkpoint, the registered wait, the branch and the original request",
           "No checkpoint is asked for while the tab holds a lease or the backend has background work, and one written under a lease keeps its session",
-          "An incomplete checkpoint is asked for once more and never replaces a context; a task that finishes instead simply ends",
+          "An incomplete checkpoint is asked for once more and never replaces a context, a checkpoint the agent worked past is not used, and a task that finishes instead simply ends",
           "Home, Familiar, specialist agents, private tabs, backends without support and the setting leave a turn alone",
           "One telemetry row per turn carries `checkpoints` and per-segment tool calls, input tokens and first and peak context"
         ]

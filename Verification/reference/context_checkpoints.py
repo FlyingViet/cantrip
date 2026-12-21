@@ -109,7 +109,8 @@ def on_one_context(turn: dict) -> dict:
 
 
 def guard_violations(recording: dict) -> List[str]:
-    """A held lease puts the checkpoint off; an incomplete checkpoint never costs the context."""
+    """A held lease puts the checkpoint off; a checkpoint the agent worked past is not used; an
+    incomplete checkpoint never costs the context."""
     out = []
     lease = recording.get("lease") or {}
     if lease.get("requestsWhileHeld") != 0:
@@ -118,6 +119,11 @@ def guard_violations(recording: dict) -> List[str]:
         out.append("the lease recording never reached the ceiling, so it shows nothing")
     if lease.get("checkpointsAfterRelease", 0) < 1:
         out.append("no checkpoint after the lease was released")
+    stale = recording.get("stale") or {}
+    if stale.get("stepsAfterCheckpoint", 0) < 1:
+        out.append("the stale-checkpoint recording has no step after the checkpoint, so it shows nothing")
+    if stale.get("sessions") != 1:
+        out.append("a checkpoint the agent had worked past started a new session")
     incomplete = recording.get("incomplete") or {}
     if incomplete.get("sessionsAfterTwoIncomplete") != 1:
         out.append("a context was replaced without a complete checkpoint")

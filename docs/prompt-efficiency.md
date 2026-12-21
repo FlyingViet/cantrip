@@ -279,6 +279,8 @@ A checkpoint is never taken:
 - without a complete checkpoint: an incomplete one is asked for once more in
   the same session, and if it is still incomplete the run keeps its context and
   checkpoints are off for the rest of that run;
+- from a checkpoint the agent wrote and then worked past: only one written
+  after the turn's last step is used;
 - in Cantrip Home, Familiar, specialist agents, private tabs or council runs.
 
 If the agent finishes the task instead of writing a checkpoint, the turn simply

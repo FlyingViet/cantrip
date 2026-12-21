@@ -28,6 +28,12 @@ extension ChatSession {
         guard activity.toolName != ContextCheckpoint.toolName, watchesContextCheckpoint else { return }
         if contextCheckpoint == nil { contextCheckpoint = ContextCheckpointMonitor() }
         guard contextCheckpoint?.tool(activity.id) == true else { return }
+        // A step started after the request: a checkpoint written before it is stale. Only what
+        // the agent writes after its last step is read as the checkpoint.
+        if case .requested(let reason, _, _) = contextCheckpoint?.phase {
+            let reply = messages.last { $0.role == .assistant }
+            contextCheckpoint?.phase = .requested(reason, messageID: reply?.id, replyOffset: reply?.text.count ?? 0)
+        }
         if contextCheckpoint?.requestOverdue == true {
             Log.write("checkpoint: the turn kept working past the request; asking again later")
             contextCheckpoint?.requestLapsed()

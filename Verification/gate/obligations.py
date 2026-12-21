@@ -393,7 +393,8 @@ def differential(swift: Optional[dict]) -> List[Result]:
         (f"the real ChatSession's {turn.get('toolCalls')}-step turn ran as {turn.get('sessions')} segments, each new one "
          f"starting under half the context before it from a prompt holding the checkpoint, the registered wait and the "
          f"request; {turn.get('inputTokens')} input tokens against {turn.get('singleContextInputTokens')} on one context; "
-         f"nothing was asked while a lease was held, and an incomplete checkpoint replaced no context")
+         f"nothing was asked while a lease was held, and neither an incomplete checkpoint nor one the agent worked "
+         f"past replaced a context")
         if turn and not bad_turn and not guards else ("; ".join((bad_turn + guards)[:3]) if turn else "no recording"),
         Control("the same turn as a host without checkpoints leaves it: one session for every step", bool(caught_turn),
                 f"{len(caught_turn)} violations, first: {caught_turn[0]}" if caught_turn else "accepted"),
@@ -700,7 +701,8 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
         suite("suite-context-checkpoints", ["ContextCheckpointXCTests"],
               "a long turn on the real ChatSession continues in a fresh backend session from its checkpoint as one run "
               "and one telemetry turn with its segments; a held lease, background work, an unsupported backend and the "
-              "setting put it off; an incomplete checkpoint is asked for once more and never costs the context; Home, "
+              "setting put it off; an incomplete checkpoint is asked for once more and never costs the context, and one "
+              "the agent worked past is not used; Home, "
               "Familiar and agents are exempt; a resume right after a checkpoint carries it"),
         suite("suite-handoff-proved-later", ["HandoffProvedLaterXCTests"],
               "a handoff's later proofs on the real delegations and Upcoming: done now met plus waiting (not notMet) "
