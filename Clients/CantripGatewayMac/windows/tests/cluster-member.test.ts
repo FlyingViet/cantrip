@@ -10,6 +10,7 @@ import type { SecretBox } from "../src/main/store";
 import { MemberAgent } from "../src/main/host/cluster/member";
 import { ClusterKernel } from "../src/main/host/cluster/kernel";
 import { clusterPaths, loadOrCreateKey } from "../src/main/host/cluster/clusterCli";
+import { fileKeyStore } from "../src/main/host/cluster/keyStore";
 import { cryptoReady, generateDeviceKey, sign } from "../src/main/host/cluster/crypto";
 import { approvalText, removalText } from "../src/main/host/cluster/protocol";
 
@@ -24,7 +25,7 @@ function fakeBox(): SecretBox {
 
 async function startHost(): Promise<{ host: WindowsHostServer; base: string; dir: string }> {
   const dir = mkdtempSync(join(tmpdir(), "cantrip-cluster-host-"));
-  const host = new WindowsHostServer({ dataDir: dir, secretBox: fakeBox(), loopbackPortOverride: 0 });
+  const host = new WindowsHostServer({ dataDir: dir, secretBox: fakeBox(), loopbackPortOverride: 0, clusterOverrides: { keyStore: fileKeyStore(join(dir, "cluster", "device-key.json")) } });
   await host.start();
   cleanups.push(async () => {
     await host.stop();

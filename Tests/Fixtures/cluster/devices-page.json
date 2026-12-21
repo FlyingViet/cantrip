@@ -734,7 +734,7 @@
        "key": "cluster.approver.client:0a1b2c3d-0000",
        "type": "info",
        "label": "Phone",
-       "value": "Can approve · key 7bcf eb7e 0324 4f5b"
+       "value": "Can approve · key 4d4c bff1 60ad 92fe"
       },
       {
        "key": "cluster.revoke.client:0a1b2c3d-0000",
@@ -754,7 +754,7 @@
        "key": "cluster.waiting.client:tablet-0001",
        "type": "info",
        "label": "Tablet",
-       "value": "Asks to approve · key 679d fd62 9ed0 bea9. Check that it shows the same key.",
+       "value": "Asks to approve · key 9509 9147 dadb f2ec. Check that it shows the same key.",
        "tone": "warning"
       },
       {
@@ -1608,7 +1608,7 @@
        "key": "cluster.approver.client:0a1b2c3d-0000",
        "type": "info",
        "label": "Phone",
-       "value": "Can approve · key 7bcf eb7e 0324 4f5b"
+       "value": "Can approve · key 4d4c bff1 60ad 92fe"
       },
       {
        "key": "cluster.revoke.client:0a1b2c3d-0000",
@@ -1629,7 +1629,7 @@
        "key": "cluster.waiting.client:tablet-0001",
        "type": "info",
        "label": "Tablet",
-       "value": "Asks to approve · key 679d fd62 9ed0 bea9. Check that it shows the same key.",
+       "value": "Asks to approve · key 9509 9147 dadb f2ec. Check that it shows the same key.",
        "tone": "warning"
       },
       {
@@ -1756,9 +1756,9 @@
   }
  ],
  "p256": {
-  "publicKey": "BLwrEtSST85XJbnl6+Kn2T0PSqKZothBKrghSjL61RXMVKaqxJQonVsAuZ51sPdWZ1QdEDH81o4Y9lO6rPv46wE=",
+  "publicKey": "BHTt4OCt1awzWqNUFfeqQgqIfRsGdiAFAxo8gvquwxknXx57HDrQkj1eCoXSUEnfT1dY2FKEh/TaVrkQBnp5VDc=",
   "text": "cantrip-cluster/join-approval/v1\nrequest=r1\nkey=k\ntailnet=\ntier=member\nroles=runner\nnonce=n\nexpires=1\ncode=123456\nsigner=client:0a1b2c3d-0000",
-  "signature": "0bstxWnKb9x+WN7ufgokGHZyK+9hiZGz3agBtEM38LaSDH0j6KXIhMNAsp91TO0pzafzY6bZzHaMTyE7OWU4TA=="
+  "signature": "rGwBP6gWwDKkVWXBVGyJQ0GyH/PpSvQIWOY03Fz+CSUgAlEog8bTCIaFJThvR5WpMSWdTh6L7uINJE+EDYXpOg=="
  },
  "approver": "cantrip-cluster/approver/v1\nid=client:0a1b2c3d-0000\nname=Phone\nkey=k\nnonce=n\nsigner=desk-a",
  "revoke": "cantrip-cluster/approver-revoke/v1\nid=client:0a1b2c3d-0000\nkey=k\nepoch=3\nsigner=desk-a"

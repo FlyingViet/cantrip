@@ -350,9 +350,13 @@ final class ClusterSettingsXCTests: XCTestCase {
         let stale = await ClusterSettings.runCommand(["changes": ["buildQueueSlots": 1], "revision": "old"], s)
         XCTAssertEqual(stale["status"] as? Int, 409)
         let wanted = before == 1 ? 2 : 1
-        let ok = await ClusterSettings.runCommand(["changes": ["buildQueueSlots": wanted], "revision": own.revision], s)
+        // The same values under another status line are accepted; other values aren't.
+        let values = own.revision.split(separator: "-")[0]
+        let ok = await ClusterSettings.runCommand(["changes": ["buildQueueSlots": wanted], "revision": "\(values)-moved"], s)
         XCTAssertNil(ok["error"])
         XCTAssertEqual(s.buildQueueSlots, wanted)
+        let old = await ClusterSettings.runCommand(["changes": ["buildQueueSlots": before], "revision": own.revision], s)
+        XCTAssertEqual(old["status"] as? Int, 409, "the values changed")
     }
 
     func testChecksASignInOnEitherDevice() async throws {

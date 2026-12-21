@@ -1,22 +1,57 @@
-// The Windows host's cluster side, loaded with a dynamic import only when a kernel file exists or a
-// /cluster/v1/ request arrives: a single device never loads libsodium or node:sqlite (design 19.1).
+// The Windows host's cluster side, loaded with a dynamic import only when a kernel or membership file
+// exists or a /cluster/v1/ request arrives: a single device never loads libsodium or node:sqlite (design 19.1).
+import type { HostBackendMonitor } from "../cliDiscovery";
+import type { HostConfigStore, HostListenerStatus } from "../hostConfig";
+import type { HostMCPStore, HostSkillsStore } from "../hostExtras";
+import type { AgentPolicyStore } from "../policyAndHooks";
+import { HostBundles } from "./bundles";
+import { clusterPaths, hostKeyStore } from "./clusterCli";
 import { cryptoReady } from "./crypto";
-import { ClusterKernel } from "./kernel";
-import { ClusterService } from "./service";
-import { clusterPaths, loadOrCreateKey } from "./clusterCli";
-import { clusterStatus, singleDeviceStatus } from "./status";
+import { HostMember } from "./hostMember";
+import { ClusterError, ClusterKernel } from "./kernel";
+import { type DeviceKeyStore, loadOrCreate } from "./keyStore";
 import { sanitizeId } from "./member";
+import { type ConfirmOwner, windowsHello } from "./ownerPresence";
+import type { ProbeReport } from "./probe";
+import { ClusterService } from "./service";
+import { ClusterSettings } from "./settings";
+import { clusterStatus, memberStatus, singleDeviceStatus } from "./status";
+
+export { SettingsRefusal } from "./settings";
+
+export interface HostClusterOptions {
+  dataDir: string;
+  hostName(): string;
+  config: HostConfigStore;
+  policy: AgentPolicyStore;
+  mcp: HostMCPStore;
+  skills: HostSkillsStore;
+  monitor: HostBackendMonitor;
+  listener(): HostListenerStatus;
+  applyChanges(changes: Record<string, unknown>): Promise<void>;
+  workersFile: string;
+  /** Tests: a file key and a person who isn't there. */
+  keyStore?: DeviceKeyStore;
+  confirmOwner?: ConfirmOwner;
+  probe?: () => Promise<ProbeReport>;
+  log?: (line: string) => void;
+}
 
 export interface HostCluster {
   readonly service: ClusterService;
+  readonly settings: ClusterSettings;
+  readonly member: HostMember;
   kernel(): ClusterKernel | null;
   status(now: number): unknown;
+  /** `cantrip cluster` changed the files from its own process. */
+  reload(): void;
   close(): void;
 }
 
-export async function createHostCluster(dataDir: string, hostName: () => string): Promise<HostCluster> {
+export async function createHostCluster(options: HostClusterOptions): Promise<HostCluster> {
   await cryptoReady();
-  const paths = clusterPaths(dataDir, "");
+  const paths = clusterPaths(options.dataDir, options.workersFile);
+  const keys = options.keyStore ?? hostKeyStore(paths);
   let kernel: ClusterKernel | null = null;
   const open = (): ClusterKernel | null => {
     if (kernel) return kernel;
@@ -26,23 +61,56 @@ export async function createHostCluster(dataDir: string, hostName: () => string)
   };
   const found = (): ClusterKernel => {
     const existing = open();
-    if (existing) return existing;
-    const k = ClusterKernel.open(paths.kernel);
-    const key = loadOrCreateKey(paths.key);
-    const name = hostName();
+    if (existing?.clusterId) return existing;
+    const key = loadOrCreate(keys);
+    const k = existing ?? ClusterKernel.open(paths.kernel);
+    const name = options.hostName();
     k.found({ clusterName: name, device: { id: sanitizeId(name), name, publicKey: key.publicKey, tier: "member", capabilities: ["windows"], probe: {}, signins: {} } }, Date.now());
     kernel = k;
     return k;
   };
-  const service = new ClusterService({ kernel: open, found });
+  const member = new HostMember(paths.dir, keys);
+  let settings: ClusterSettings | null = null;
+  const service = new ClusterService({ kernel: open, found: () => {
+      const m = member.membership();
+      // One device is in one cluster: joins go to its coordinator.
+      if (m) throw new ClusterError("member", `This device is in a cluster coordinated by ${m.cluster?.coordinatorName ?? "another device"}. Join there.`, 409);
+      return found();
+    }, onChange: () => settings?.refresh() });
+  settings = new ClusterSettings({
+    config: options.config,
+    bundles: new HostBundles(options.policy, options.mcp, options.skills),
+    monitor: options.monitor,
+    service,
+    member,
+    kernel: open,
+    deviceKey: () => loadOrCreate(keys),
+    confirmOwner: options.confirmOwner ?? windowsHello,
+    listener: options.listener,
+    applyChanges: options.applyChanges,
+    workersFile: options.workersFile,
+    diskPath: options.dataDir,
+    probe: options.probe,
+    log: options.log,
+  });
+  settings.refresh();
   return {
     service,
+    settings,
+    member,
     kernel: open,
     status: (now) => {
+      const m = member.membership();
+      if (m) return memberStatus(m, member.state.steps, options.hostName());
       const k = open();
-      return k ? clusterStatus(k, now) : singleDeviceStatus(hostName());
+      return k ? clusterStatus(k, now) : singleDeviceStatus(options.hostName());
+    },
+    reload: () => {
+      member.reload();
+      settings.refresh();
     },
     close: () => {
+      settings.close();
       kernel?.close();
       kernel = null;
     },

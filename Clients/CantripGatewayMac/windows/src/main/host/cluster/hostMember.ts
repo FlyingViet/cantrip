@@ -1,0 +1,287 @@
+// The Windows host as a full member of another device's cluster (design 10.2-10.5 and 19.5): signed
+// heartbeats, cluster settings it verifies itself, its own settings for `?device=`, and the changes a
+// paired client addressed to it. Nothing here runs, and no file exists, until a join is approved.
+import { join } from "node:path";
+import { readFileSync } from "node:fs";
+import { hashHex } from "./crypto";
+import { ClusterError } from "./errors";
+import type { DeviceKeyStore } from "./keyStore";
+import type { Approver, SettingRow } from "./kernel";
+import { isSignedSetting } from "./kernel";
+import { MemberAgent, writePrivate, type Fetch, type Membership } from "./member";
+import type { ProbeReport } from "./probe";
+import { ClusterTrust } from "./trust";
+import { BUNDLE_LABELS, MCP_KEY, type Managed } from "./bundles";
+
+export const SEED_PREFIX = "seed.";
+const HEARTBEAT_MS = 2000;
+const PROBE_EVERY = 60;
+
+/** What this PC took from the cluster, next to its membership. */
+export interface AppliedState {
+  settingsRevision: number;
+  /** Newest revision applied of each signed setting. */
+  applied: Record<string, number>;
+  /** Cluster values as applied here, so a change made around Settings is put back. */
+  values: Record<string, string>;
+  seeded: boolean;
+  managed: Managed;
+  bundles: Record<string, string>;
+  /** What still needs a person on this PC, by bundle or refused setting. */
+  steps: Record<string, string[]>;
+}
+
+export interface HostMemberLocal {
+  /** Applies one verified value; returns it as this PC stored it, or why it can't. Null: not a setting here. */
+  apply(key: string, text: string): { stored: string } | { step: string } | null;
+  settings(): { revision: string; manifest: Record<string, unknown> };
+  run(command: Record<string, unknown>): Promise<Record<string, unknown>>;
+  probe(): Promise<ProbeReport>;
+  applyBundle(key: string, body: string, managed: Managed): string[];
+}
+
+export function memberAddress(text: string): string {
+  const trimmed = text.trim().replace(/\/+$/, "");
+  const full = trimmed.includes("://") ? trimmed : `https://${trimmed}`;
+  let url: URL | null = null;
+  try {
+    url = new URL(full);
+  } catch {
+    url = null;
+  }
+  const loopback = url?.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+  if (!trimmed || !url?.hostname || url.username || url.password || url.search || url.hash || (url.protocol !== "https:" && !loopback)) {
+    throw new ClusterError("bad-address", "Use the other device's https address, such as https://desk-a.example.ts.net.");
+  }
+  return full;
+}
+
+const emptyState = (): AppliedState => ({ settingsRevision: 0, applied: {}, values: {}, seeded: false, managed: { servers: [], skills: [] }, bundles: {}, steps: {} });
+
+export class HostMember extends MemberAgent {
+  local: HostMemberLocal | null = null;
+  onChange: (() => void) | null = null;
+  online = false;
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private beating = false;
+  private beats = 0;
+  private wantsProbe = true;
+  private sentSettings = "";
+  private results: Array<Record<string, unknown>> = [];
+  private finished: string[] = [];
+  private cachedState: AppliedState | null = null;
+
+  constructor(dir: string, keys: DeviceKeyStore, http?: Fetch, clock?: () => number) {
+    super(dir, "member", http, clock, dir, keys);
+  }
+
+  private get statePath(): string {
+    return join(this.stateDir, "applied.json");
+  }
+
+  get state(): AppliedState {
+    if (!this.cachedState) {
+      try {
+        this.cachedState = { ...emptyState(), ...(JSON.parse(readFileSync(this.statePath, "utf8")) as Partial<AppliedState>) };
+      } catch {
+        this.cachedState = emptyState();
+      }
+    }
+    return this.cachedState;
+  }
+
+  /** Reads what another process (`cantrip cluster join`) wrote. */
+  reload(): void {
+    this.cachedState = null;
+    this.forgetKey();
+  }
+
+  override async requestJoin(address: string, opts: Parameters<MemberAgent["requestJoin"]>[1] = {}): ReturnType<MemberAgent["requestJoin"]> {
+    if (this.membership()) throw new ClusterError("exists", "This PC is already in a cluster. Run `cantrip cluster leave` first.", 409);
+    return super.requestJoin(memberAddress(address), opts);
+  }
+
+  override eraseClusterMaterial(): void {
+    this.stop();
+    super.eraseClusterMaterial();
+    this.removeFile(this.statePath);
+    this.cachedState = null;
+    this.online = false;
+    this.onChange?.();
+  }
+
+  start(): void {
+    if (this.timer || !this.membership()) return;
+    void this.beat();
+    this.timer = setInterval(() => void this.beat(), HEARTBEAT_MS);
+    this.timer.unref();
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+
+  probeSoon(): void {
+    this.wantsProbe = true;
+  }
+
+  async beat(): Promise<"ok" | "removed" | "unreachable" | "not-member" | "busy"> {
+    if (this.beating) return "busy";
+    this.beating = true;
+    try {
+      let outcome = await this.exchange();
+      // A finished command answers right away, not a beat later.
+      if (outcome === "ok" && this.results.length) outcome = await this.exchange();
+      return outcome;
+    } finally {
+      this.beating = false;
+    }
+  }
+
+  private async exchange(): Promise<"ok" | "removed" | "unreachable" | "not-member"> {
+    const m = this.membership();
+    const local = this.local;
+    if (!m?.cluster || !local) return "not-member";
+    const state = this.state;
+    const before = JSON.stringify([m, state]);
+    this.beats += 1;
+    const probing = this.wantsProbe || this.beats % PROBE_EVERY === 0;
+    this.wantsProbe = false;
+    const sending = [...this.results];
+    const own = local.settings();
+    const body: Record<string, unknown> = { settingsRevision: state.settingsRevision };
+    if (sending.length) body.results = sending;
+    if (own.revision !== this.sentSettings) body.settings = own;
+    if (probing) {
+      this.retryServers(state, local);
+      const probe = await local.probe();
+      probe.details.pendingManualSteps = Object.keys(state.steps).sort().flatMap((k) => state.steps[k]);
+      this.lastProbe = probe;
+      body.probe = probe;
+    }
+    const reply = await this.signed(m, "POST", "/cluster/v1/heartbeat", JSON.stringify(body));
+    if (reply?.status === 401 && reply.json.code === "revoked") {
+      this.eraseClusterMaterial();
+      return "removed";
+    }
+    if (reply?.status !== 200) {
+      if (probing) this.wantsProbe = true;
+      if (this.online) {
+        this.online = false;
+        this.onChange?.();
+      }
+      return "unreachable";
+    }
+    const json = reply.json;
+    this.sentSettings = own.revision;
+    this.results = this.results.slice(sending.length);
+    const next: Membership = {
+      ...m,
+      epoch: Number(json.epoch ?? m.epoch),
+      revoked: (json.revoked as string[]) ?? m.revoked,
+      members: (json.members as Membership["members"]) ?? m.members,
+      roles: (json.roles as Membership["roles"]) ?? m.roles,
+      state: String(json.state ?? m.state),
+      secrets: (json.secrets as Membership["secrets"]) ?? [],
+      cluster: { ...m.cluster, name: String(json.clusterName ?? m.cluster.name), coordinatorName: String(json.coordinatorName ?? m.cluster.coordinatorName) },
+    };
+    if (json.probe === true) this.wantsProbe = true;
+    await this.applySettings(json, next, state, local);
+    const changed = JSON.stringify([next, state]) !== before;
+    // Written when something changed, and once a minute for "Settings from …" while offline.
+    if (changed || this.clock() - m.lastHeartbeat > 60_000) {
+      next.lastHeartbeat = this.clock();
+      this.save(next);
+    }
+    if (changed) writePrivate(this.statePath, JSON.stringify(state));
+    const visible = changed || !this.online;
+    this.online = true;
+    for (const command of (json.commands as Array<Record<string, unknown>>) ?? []) {
+      const id = String(command.id ?? "");
+      if (!id || this.finished.includes(id)) continue;
+      this.finished = [...this.finished.slice(-50), id];
+      this.results.push({ ...(await local.run(command)), id });
+    }
+    if (next.state === "draining") await this.signed(next, "POST", "/cluster/v1/drained", "{}");
+    if (visible) this.onChange?.();
+    return "ok";
+  }
+
+  private async signed(m: Membership, method: string, path: string, body = ""): Promise<{ status: number; json: Record<string, unknown> } | null> {
+    try {
+      const res = await this.http(`${m.address.replace(/\/+$/, "")}${path}`, { method, headers: await this.signedHeaders(m.deviceId, method, path, body), ...(body ? { body } : {}) });
+      return { status: res.status, json: ((await res.json()) ?? {}) as Record<string, unknown> };
+    } catch {
+      return null;
+    }
+  }
+
+  private async applySettings(json: Record<string, unknown>, m: Membership, state: AppliedState, local: HostMemberLocal): Promise<void> {
+    if (typeof json.settingsRevision !== "number") return;
+    const trust = new ClusterTrust(m.cluster!.coordinatorId, m.cluster!.coordinatorKey, (json.approvers as Approver[]) ?? [], m.revoked);
+    const rows = ((json.settings as SettingRow[]) ?? []).filter((r) => typeof r?.key === "string" && typeof r.value === "string" && Number.isInteger(r.revision)).sort((a, b) => a.revision - b.revision);
+    for (const row of rows) {
+      const refusal = trust.refusal(row, state.applied[row.key] ?? 0);
+      if (refusal) {
+        state.steps[row.key] = [`The change to ${BUNDLE_LABELS[row.key] ?? row.key} was refused: ${refusal}`];
+        continue;
+      }
+      if (BUNDLE_LABELS[row.key]) {
+        if (!(await this.applyBundle(row.key, row.value, m, state, local))) return; // Asked for again next time.
+      } else if (row.key.startsWith(SEED_PREFIX)) {
+        if (!state.seeded) local.apply(row.key.slice(SEED_PREFIX.length), row.value);
+      } else {
+        const result = local.apply(row.key, row.value);
+        delete state.steps[row.key];
+        if (result && "stored" in result) state.values[row.key] = result.stored;
+        else if (result) state.steps[row.key] = [result.step];
+      }
+      if (isSignedSetting(row.key)) state.applied[row.key] = row.revision;
+    }
+    state.seeded = true;
+    state.settingsRevision = json.settingsRevision;
+  }
+
+  /** False when the bundle couldn't be fetched now. */
+  private async applyBundle(key: string, hash: string, m: Membership, state: AppliedState, local: HostMemberLocal): Promise<boolean> {
+    if (!/^[0-9a-f]{64}$/.test(hash)) {
+      state.steps[key] = [`The shared ${BUNDLE_LABELS[key]} couldn't be read`];
+      return true;
+    }
+    const reply = await this.signed(m, "GET", `/cluster/v1/blob/${hash}`);
+    if (reply?.status !== 200 || typeof reply.json.body !== "string") return false;
+    const body = reply.json.body;
+    if (hashHex(body) !== hash) {
+      state.steps[key] = [`The shared ${BUNDLE_LABELS[key]} didn't match its signature`];
+      return true;
+    }
+    try {
+      state.steps[key] = local.applyBundle(key, body, state.managed);
+      state.bundles[key] = hash;
+      if (key === MCP_KEY) writePrivate(this.serversPath, body);
+    } catch (e) {
+      state.steps[key] = [e instanceof Error ? e.message : String(e)];
+    }
+    if (!state.steps[key].length) delete state.steps[key];
+    return true;
+  }
+
+  private get serversPath(): string {
+    return join(this.stateDir, "bundle-mcp.servers.json");
+  }
+
+  /** A tool installed since then makes its server usable: checked with each probe. */
+  private retryServers(state: AppliedState, local: HostMemberLocal): void {
+    if (!state.steps[MCP_KEY]?.length || !state.bundles[MCP_KEY]) return;
+    try {
+      const body = readFileSync(this.serversPath, "utf8");
+      if (hashHex(body) !== state.bundles[MCP_KEY]) return;
+      const steps = local.applyBundle(MCP_KEY, body, state.managed);
+      if (steps.length) state.steps[MCP_KEY] = steps;
+      else delete state.steps[MCP_KEY];
+    } catch {
+      /* fetched again when it changes */
+    }
+  }
+}

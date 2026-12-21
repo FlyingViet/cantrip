@@ -631,7 +631,7 @@ enum ClusterSettings {
         let before = try manifest(device: id)
         var body: [String: Any] = [:]
         if let changes = json["changes"] as? [String: Any] {
-            guard json["revision"] as? String == before["revision"] as? String else {
+            guard sameValues(json["revision"], before["revision"] as? String ?? "") else {
                 throw SettingsManifestError(status: 409, message: "Settings changed on another device. They've been reloaded; try again.")
             }
             body = ["changes": changes, "revision": json["revision"]!]
@@ -701,7 +701,19 @@ enum ClusterSettings {
             if !sections.isEmpty { pages.append(["id": page.id, "title": page.title, "sections": sections]) }
         }
         let manifest: [String: Any] = ["version": SettingsManifest.version, "pages": pages]
-        return (String(ClusterCrypto.hashHex(ClusterBundles.text(manifest)).prefix(24)), manifest)
+        // What can be changed from another device first, then everything shown: a status line that
+        // moves by itself is sent again but doesn't refuse an edit.
+        let values = pages.flatMap { ($0["sections"] as? [[String: Any]] ?? []).flatMap { $0["fields"] as? [[String: Any]] ?? [] } }
+            .filter { $0["type"] as? String != "info" && $0["readOnly"] as? Bool != true }
+            .map { ["key": $0["key"] ?? "", "value": $0["value"] ?? NSNull()] }
+        let revision = ClusterCrypto.hashHex(ClusterBundles.text(["values": values])).prefix(12) + "-" + ClusterCrypto.hashHex(ClusterBundles.text(manifest)).prefix(11)
+        return (String(revision), manifest)
+    }
+
+    /// Whether two revisions of a device's settings have the same changeable values (the part before "-").
+    static func sameValues(_ a: Any?, _ b: String) -> Bool {
+        guard let a = a as? String else { return false }
+        return a.split(separator: "-").first == b.split(separator: "-").first
     }
 
     /// What another device may change here: this Mac's own settings, except its connection, paths,
@@ -723,7 +735,7 @@ enum ClusterSettings {
                 throw SettingsManifestError(status: 422, message: "Change \(fields[key]?.label ?? "this") on \(SettingsManifest.displayName).")
             }
             if let changes = command["changes"] as? [String: Any] {
-                guard command["revision"] as? String == ownSettings(s).revision else {
+                guard sameValues(command["revision"], ownSettings(s).revision) else {
                     throw SettingsManifestError(status: 409, message: "Settings changed on another device. They've been reloaded; try again.")
                 }
                 try SettingsManifest.apply(changes, settings: s, local: false)

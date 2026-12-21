@@ -83,7 +83,7 @@ Named Pipe (never storing pairing tokens in plaintext):
 - `cantrip lease [list|release] [id]` — inspect/release Resource Leases
 - `cantrip tab [list|new]` — list or create tabs
 - `cantrip config [list|get KEY|set KEY VALUE]` — view or update host config
-- `cantrip cluster [status|approve|cordon|drain|remove|...]` — the optional cluster ([docs/cluster.md](cluster.md)); runs locally, same kernel schema as the Mac. The device key is a user-only file (not the credential store yet) and approval asks you to type the device name (not Windows Hello yet)
+- `cantrip cluster [status|join|leave|approve|cordon|drain|remove|...]` — the optional cluster ([docs/cluster.md](cluster.md)), with the same kernel schema, Devices page, Settings scopes, `?device=` and signed settings as the Mac. The device key is in Windows Credential Manager (a key file from an earlier build moves in once), and approving in the app asks for Windows Hello. Differences from the Mac: the agent policy is shared only between Windows PCs, because the two hosts' rules can't express each other; shared tool servers that need options or a credential show a "Needs you" step instead of being installed
 
 ## What is and is not available
 

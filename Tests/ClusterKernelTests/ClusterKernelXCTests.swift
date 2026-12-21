@@ -29,6 +29,14 @@ final class ClusterKernelXCTests: XCTestCase {
 
     func code(_ e: Error) -> String { (e as? ClusterError)?.code ?? "\(e)" }
 
+    /// "\r\n" is one Swift Character, so a check by Character would let it through.
+    func testNoValueCanAddALineToASignedText() throws {
+        XCTAssertNoThrow(try ClusterText.approver(id: "c", name: "Phone", publicKey: "k", nonce: "n", signerId: "a"))
+        for bad in ["x\nkey=other", "x\rkey=other", "x\r\nkey=other"] {
+            XCTAssertThrowsError(try ClusterText.approver(id: "c", name: bad, publicKey: "k", nonce: "n", signerId: "a")) { XCTAssertEqual(self.code($0), "unsignable") }
+        }
+    }
+
     // MARK: item 3
 
     func testJoinRefusalsEachWithAnAcceptedControl() throws {

@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { ClusterError, ClusterKernel, type DeviceRecord } from "./kernel";
 import { CLUSTER_PROTOCOL_VERSION, CLUSTER_ROUTE_PREFIX, requestAuthText, type DeviceTier, type Role } from "./protocol";
 import { hashHex } from "./crypto";
+import { sortedJSON } from "./valueText";
 
 export { CLUSTER_ROUTE_PREFIX };
 const CLOCK_SKEW_MS = 60_000;
@@ -22,6 +23,8 @@ export interface ClusterServiceOptions {
   /** Tailscale-verified node of the caller, if the request came over the tailnet. */
   tailnetNode?(remoteAddress: string): string | undefined;
   now?(): number;
+  /** The Devices page may look different now. */
+  onChange?(): void;
 }
 
 /** Signed-request headers every member sends. */
@@ -36,6 +39,30 @@ export class ClusterService {
   private seenNonces = new Map<string, number>();
 
   constructor(private readonly opts: ClusterServiceOptions) {}
+
+  private waiters = new Map<string, (result: Record<string, unknown>) => void>();
+  private delivered: string[] = [];
+
+  /** A member's answer to a queued command, or null when it doesn't come in time. */
+  result(id: string, ms: number): Promise<Record<string, unknown> | null> {
+    const saved = this.opts.kernel()?.commandResult(id);
+    if (saved) return Promise.resolve(JSON.parse(saved) as Record<string, unknown>);
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.waiters.delete(id);
+        resolve(null);
+      }, ms);
+      this.waiters.set(id, (r) => {
+        clearTimeout(timer);
+        this.waiters.delete(id);
+        resolve(r);
+      });
+    });
+  }
+
+  wasDelivered(id: string): boolean {
+    return this.delivered.includes(id);
+  }
 
   private now(): number {
     return this.opts.now ? this.opts.now() : Date.now();
@@ -100,6 +127,7 @@ export class ClusterService {
         },
         this.now(),
       );
+      this.opts.onChange?.();
       // The code is shown on the joining device; the owner types it into the approval card.
       return { status: 202, body: { requestId: request.id, code: request.tailnetNode ? null : code, expiresAt: request.expiresAt, clusterId: k.clusterId } };
     }
@@ -110,7 +138,14 @@ export class ClusterService {
       const r = k.joinRequest(sub.slice("join/".length));
       if (!r) throw new ClusterError("no-request", "No such join request.", 404);
       const d = r.state === "admitted" ? k.device(r.deviceId) : null;
-      return { status: 200, body: { state: r.state, device: d ? { id: d.id, roles: d.roles, tier: d.tier } : null, clusterId: k.clusterId, epoch: k.epoch } };
+      const founder = k.coordinatorId ? k.device(k.coordinatorId) : null;
+      return {
+        status: 200,
+        body: {
+          state: r.state, device: d ? { id: d.id, roles: d.roles, tier: d.tier } : null, clusterId: k.clusterId, epoch: k.epoch, clusterName: k.clusterName,
+          coordinator: founder?.id ?? "", coordinatorName: founder?.name ?? "", coordinatorKey: founder?.publicKey ?? "",
+        },
+      };
     }
 
     const device = this.authenticate(k, method, path, headers, rawBody);
@@ -120,14 +155,42 @@ export class ClusterService {
       if (body.probe && typeof body.probe === "object") {
         const p = body.probe as { capabilities?: string[]; signins?: Record<string, never>; details?: Record<string, unknown>; protocol?: number };
         k.recordProbe(device.id, { capabilities: p.capabilities ?? [], signins: p.signins, details: p.details ?? {}, protocol: Number(p.protocol ?? device.protocol) }, now);
+        this.opts.onChange?.();
+      }
+      const own = body.settings as { revision?: unknown; manifest?: unknown } | undefined;
+      if (device.tier === "member" && own && typeof own.revision === "string" && own.manifest && typeof own.manifest === "object") {
+        const text = sortedJSON(own.manifest);
+        if (text.length <= 1_048_576) k.saveDeviceSettings(device.id, text, own.revision, now);
+      }
+      for (const result of Array.isArray(body.results) ? (body.results as Array<Record<string, unknown>>) : []) {
+        if (typeof result?.id !== "string") continue;
+        k.answerCommand(device.id, result.id, JSON.stringify(result));
+        // Only the device the command was for can finish it.
+        const saved = k.commandResult(result.id);
+        if (saved) this.waiters.get(result.id)?.(JSON.parse(saved) as Record<string, unknown>);
       }
       k.tick(now);
       const me = k.device(device.id)!;
       const secrets = k.secretList().filter((s) => s.recipients.includes(device.id)).map((s) => ({ name: s.name, version: s.version }));
       const members = k.devices().map((d) => ({ id: d.id, publicKey: d.publicKey, state: d.state }));
+      const full: Record<string, unknown> = {};
+      if (k.takeProbeRequest(device.id)) full.probe = true;
+      // Settings, approval keys and commands go to full members only.
+      if (me.tier === "member") {
+        const since = Number(body.settingsRevision ?? 0) || 0;
+        full.clusterName = k.clusterName;
+        full.coordinatorName = (k.coordinatorId && k.device(k.coordinatorId)?.name) || "";
+        full.settingsRevision = k.settingsRevision;
+        full.settings = k.settingRows(since > k.settingsRevision ? 0 : since).map((r) => ({ ...r, signerId: r.signerId ?? null, signature: r.signature ?? null }));
+        full.approvers = k.approvers();
+        full.commands = k.pendingCommands(device.id, now).map((c) => {
+          this.delivered = [...this.delivered.slice(-50), c.id];
+          return { ...(JSON.parse(c.body) as Record<string, unknown>), id: c.id };
+        });
+      }
       return {
         status: 200,
-        body: { epoch: k.epoch, members, state: me.state, roles: me.roles, revoked: k.revokedKeys(), holds: k.holdsFor(device.id, now), secrets, coordinator: k.coordinatorId, protocol: CLUSTER_PROTOCOL_VERSION },
+        body: { ...full, epoch: k.epoch, members, state: me.state, roles: me.roles, revoked: k.revokedKeys(), holds: k.holdsFor(device.id, now), secrets, coordinator: k.coordinatorId, protocol: CLUSTER_PROTOCOL_VERSION },
       };
     }
 
@@ -136,6 +199,12 @@ export class ClusterService {
       // Only envelopes sealed to the caller are delivered; others look absent.
       if (!env || !env.sealed[device.id]) throw new ClusterError("no-secret", "No such secret for this device.", 404);
       return { status: 200, body: { envelope: env } };
+    }
+
+    if (method === "GET" && sub.startsWith("blob/")) {
+      const text = device.tier === "member" ? k.blob(sub.slice("blob/".length)) : null;
+      if (text === null) throw new ClusterError("no-blob", "No such bundle.", 404);
+      return { status: 200, body: { body: text } };
     }
 
     if (method === "POST" && sub === "drained") {

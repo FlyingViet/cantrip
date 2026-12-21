@@ -1,0 +1,1913 @@
+{
+ "recordedFrom": "v1.1.39",
+ "manifests": {
+  "fresh-local": {
+   "version": 1,
+   "revision": "<revision>",
+   "mac": "<host>",
+   "local": true,
+   "pages": [
+    {
+     "id": "macs",
+     "title": "Host & Pairing",
+     "sections": [
+      {
+       "id": "windowsHost",
+       "title": "This Windows Host",
+       "footer": "Loopback API: http://127.0.0.1:8765. Pairing tokens are encrypted with Windows DPAPI.",
+       "fields": [
+        {
+         "key": "remoteAccessEnabled",
+         "type": "toggle",
+         "label": "Allow remote connections",
+         "help": "Accept encrypted LAN (TLS-PSK) and Tailscale HTTPS connections from Cantrip Agent on iPhone, Mac, or another PC.",
+         "value": false
+        },
+        {
+         "key": "hostName",
+         "type": "text",
+         "label": "Host name",
+         "placeholder": "Windows PC",
+         "value": "<host>",
+         "maxLength": 80
+        },
+        {
+         "key": "lanPort",
+         "type": "port",
+         "label": "Encrypted LAN port",
+         "help": "Port for direct TLS-PSK connections on your home network (0 picks one automatically).",
+         "value": 0,
+         "min": 0,
+         "max": 65535,
+         "zeroLabel": "Automatic",
+         "guarded": false,
+         "visibleWhen": {
+          "key": "remoteAccessEnabled",
+          "values": [
+           true
+          ]
+         }
+        },
+        {
+         "key": "tailscaleURL",
+         "type": "text",
+         "label": "Tailscale HTTPS URL",
+         "placeholder": "https://your-pc.tailnet.ts.net/",
+         "help": "Optional HTTPS address from `tailscale serve` for access away from home.",
+         "value": "",
+         "maxLength": 256,
+         "visibleWhen": {
+          "key": "remoteAccessEnabled",
+          "values": [
+           true
+          ]
+         }
+        },
+        {
+         "key": "directStatus",
+         "type": "info",
+         "label": "Direct LAN address",
+         "value": "Remote access is off (loopback only for This PC)."
+        },
+        {
+         "key": "configureTailscale",
+         "type": "action",
+         "label": "Configure Tailscale Serve",
+         "help": "Runs `tailscale serve --bg http://127.0.0.1:8765` so your PC is reachable over Tailscale HTTPS.",
+         "visibleWhen": {
+          "key": "remoteAccessEnabled",
+          "values": [
+           true
+          ]
+         }
+        },
+        {
+         "key": "showPairingLink",
+         "type": "action",
+         "label": "Show Pairing Link & QR",
+         "help": "Creates a cantripagent://pair link for Cantrip Agent on iPhone/iPad or another computer.",
+         "readOnly": false,
+         "readOnlyReason": "Open Settings on this Windows PC to view or copy its pairing link.",
+         "visibleWhen": {
+          "key": "remoteAccessEnabled",
+          "values": [
+           true
+          ]
+         }
+        },
+        {
+         "key": "rotatePairingToken",
+         "type": "action",
+         "label": "Replace Pairing Token",
+         "help": "Generates a new pairing token. Other devices must re-pair; a remote change reverts after 60 s unless kept.",
+         "destructive": true,
+         "guarded": false,
+         "confirmation": "Replace this Windows host's pairing token? Other paired devices will lose access until re-paired.",
+         "visibleWhen": {
+          "key": "remoteAccessEnabled",
+          "values": [
+           true
+          ]
+         }
+        },
+        {
+         "key": "keepRunningInBackground",
+         "type": "toggle",
+         "label": "Keep hosting in system tray when window closes",
+         "help": "Closing the window keeps this PC's Cantrip host and active agent runs alive in the system tray.",
+         "value": true
+        },
+        {
+         "key": "launchAtLogin",
+         "type": "toggle",
+         "label": "Start Cantrip when signing in to Windows",
+         "value": false
+        },
+        {
+         "key": "globalHotkey",
+         "type": "choice",
+         "label": "Quick-open global shortcut",
+         "help": "Opens or hides Cantrip from anywhere on Windows (falls back to Ctrl+Space if Alt+Space is taken).",
+         "value": "Alt+Space",
+         "choices": [
+          {
+           "value": "Alt+Space",
+           "label": "Alt+Space"
+          },
+          {
+           "value": "Ctrl+Space",
+           "label": "Ctrl+Space"
+          },
+          {
+           "value": "Off",
+           "label": "Off"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "models",
+     "title": "Models",
+     "sections": [
+      {
+       "id": "defaultBackend",
+       "title": "Default Backend",
+       "fields": [
+        {
+         "key": "backend",
+         "type": "choice",
+         "label": "Backend",
+         "value": "Claude Code",
+         "choices": [
+          {
+           "value": "Claude Code",
+           "label": "Claude Code"
+          },
+          {
+           "value": "Copilot",
+           "label": "Copilot"
+          },
+          {
+           "value": "Codex",
+           "label": "Codex"
+          },
+          {
+           "value": "Antigravity",
+           "label": "Antigravity"
+          },
+          {
+           "value": "Local Model",
+           "label": "Local Model"
+          }
+         ]
+        },
+        {
+         "key": "allowActions",
+         "type": "toggle",
+         "label": "Act on my behalf",
+         "help": "Approves tool calls not blocked or asked about by Agent Policy or Cantrip Hooks.",
+         "value": false
+        },
+        {
+         "key": "defaultWorkdir",
+         "type": "path",
+         "label": "Default working folder",
+         "value": "<home>"
+        },
+        {
+         "key": "memoryDir",
+         "type": "path",
+         "label": "Cantrip Memory folder",
+         "help": "Read-only Markdown vault surfaced in Cantrip Memory (MEMORY.md, USER.md, notes/, sessions/).",
+         "readOnly": false,
+         "readOnlyReason": "Memory folder path can only be changed directly on this Windows PC.",
+         "value": "<home>/Cantrip Memory",
+         "maxLength": 512
+        }
+       ]
+      },
+      {
+       "id": "claudeSettings",
+       "title": "Claude Code",
+       "link": true,
+       "summary": "CLI default",
+       "fields": [
+        {
+         "key": "claudeModel",
+         "type": "text",
+         "label": "Model",
+         "placeholder": "CLI default",
+         "value": "",
+         "maxLength": 120
+        },
+        {
+         "key": "claudeEffort",
+         "type": "choice",
+         "label": "Effort",
+         "value": "",
+         "choices": [
+          {
+           "value": "",
+           "label": "Default"
+          },
+          {
+           "value": "low",
+           "label": "Low"
+          },
+          {
+           "value": "medium",
+           "label": "Medium"
+          },
+          {
+           "value": "high",
+           "label": "High"
+          },
+          {
+           "value": "xhigh",
+           "label": "Extra High"
+          }
+         ]
+        },
+        {
+         "key": "claudePath",
+         "type": "path",
+         "label": "CLI path",
+         "placeholder": "Auto-detect on PATH",
+         "value": "",
+         "maxLength": 512
+        }
+       ]
+      },
+      {
+       "id": "copilotSettings",
+       "title": "Copilot",
+       "link": true,
+       "summary": "CLI default",
+       "fields": [
+        {
+         "key": "copilotModel",
+         "type": "text",
+         "label": "Model",
+         "placeholder": "CLI default",
+         "value": "",
+         "maxLength": 120
+        },
+        {
+         "key": "copilotEffort",
+         "type": "choice",
+         "label": "Effort",
+         "value": "",
+         "choices": [
+          {
+           "value": "",
+           "label": "Default"
+          },
+          {
+           "value": "low",
+           "label": "Low"
+          },
+          {
+           "value": "medium",
+           "label": "Medium"
+          },
+          {
+           "value": "high",
+           "label": "High"
+          },
+          {
+           "value": "xhigh",
+           "label": "Extra High"
+          }
+         ]
+        },
+        {
+         "key": "copilotPath",
+         "type": "path",
+         "label": "CLI path",
+         "placeholder": "Auto-detect on PATH",
+         "value": "",
+         "maxLength": 512
+        }
+       ]
+      },
+      {
+       "id": "codexSettings",
+       "title": "Codex",
+       "link": true,
+       "summary": "CLI default",
+       "fields": [
+        {
+         "key": "codexModel",
+         "type": "text",
+         "label": "Model",
+         "placeholder": "CLI default",
+         "value": "",
+         "maxLength": 120
+        },
+        {
+         "key": "codexEffort",
+         "type": "choice",
+         "label": "Effort",
+         "value": "",
+         "choices": [
+          {
+           "value": "",
+           "label": "Default"
+          },
+          {
+           "value": "low",
+           "label": "Low"
+          },
+          {
+           "value": "medium",
+           "label": "Medium"
+          },
+          {
+           "value": "high",
+           "label": "High"
+          },
+          {
+           "value": "xhigh",
+           "label": "Extra High"
+          }
+         ]
+        },
+        {
+         "key": "codexPath",
+         "type": "path",
+         "label": "CLI path",
+         "placeholder": "Auto-detect on PATH",
+         "value": "",
+         "maxLength": 512
+        }
+       ]
+      },
+      {
+       "id": "antigravitySettings",
+       "title": "Antigravity",
+       "link": true,
+       "summary": "Auto",
+       "fields": [
+        {
+         "key": "agyModel",
+         "type": "text",
+         "label": "Model",
+         "placeholder": "Auto",
+         "value": "",
+         "maxLength": 120
+        },
+        {
+         "key": "agyEffort",
+         "type": "choice",
+         "label": "Effort",
+         "value": "",
+         "choices": [
+          {
+           "value": "",
+           "label": "Default"
+          },
+          {
+           "value": "low",
+           "label": "Low"
+          },
+          {
+           "value": "medium",
+           "label": "Medium"
+          },
+          {
+           "value": "high",
+           "label": "High"
+          },
+          {
+           "value": "xhigh",
+           "label": "Extra High"
+          }
+         ]
+        },
+        {
+         "key": "agyPath",
+         "type": "path",
+         "label": "CLI path",
+         "placeholder": "Auto-detect on PATH",
+         "value": "",
+         "maxLength": 512
+        }
+       ]
+      },
+      {
+       "id": "localModelSettings",
+       "title": "Local <vendor>-Compatible Model",
+       "link": true,
+       "summary": "http://127.0.0.1:11434/v1",
+       "fields": [
+        {
+         "key": "localBaseURL",
+         "type": "text",
+         "label": "Base URL",
+         "placeholder": "http://127.0.0.1:11434/v1",
+         "value": "http://127.0.0.1:11434/v1",
+         "maxLength": 256
+        },
+        {
+         "key": "localModel",
+         "type": "text",
+         "label": "Model",
+         "placeholder": "qwen2.5-coder:32b",
+         "value": "",
+         "maxLength": 120
+        },
+        {
+         "key": "localAPIKey",
+         "type": "secret",
+         "label": "API Key (optional)",
+         "isSet": false,
+         "maxLength": 512
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "tools",
+     "title": "Tools & sign-ins",
+     "sections": [
+      {
+       "id": "backendUpdates",
+       "title": "CLI Updates",
+       "fields": [
+        {
+         "key": "backendAutoUpdate",
+         "type": "toggle",
+         "label": "Keep backend CLIs up to date",
+         "help": "Checks installed CLIs every 6 hours between 9 AM and 9 PM while idle.",
+         "value": true
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "about",
+     "title": "About",
+     "sections": [
+      {
+       "id": "hostInfo",
+       "title": "Cantrip Windows Host",
+       "fields": [
+        {
+         "key": "platformInfo",
+         "type": "info",
+         "label": "Platform",
+         "value": "<platform>"
+        },
+        {
+         "key": "hostNameInfo",
+         "type": "info",
+         "label": "Hostname",
+         "value": "<host>"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "fresh-remote": {
+   "version": 1,
+   "revision": "<revision>",
+   "mac": "<host>",
+   "local": false,
+   "pages": [
+    {
+     "id": "macs",
+     "title": "Host & Pairing",
+     "sections": [
+      {
+       "id": "windowsHost",
+       "title": "This Windows Host",
+       "footer": "Loopback API: http://127.0.0.1:8765. Pairing tokens are encrypted with Windows DPAPI.",
+       "fields": [
+        {
+         "key": "remoteAccessEnabled",
+         "type": "toggle",
+         "label": "Allow remote connections",
+         "help": "Accept encrypted LAN (TLS-PSK) and Tailscale HTTPS connections from Cantrip Agent on iPhone, Mac, or another PC.",
+         "value": false
+        },
+        {
+         "key": "hostName",
+         "type": "text",
+         "label": "Host name",
+         "placeholder": "Windows PC",
+         "value": "<host>",
+         "maxLength": 80
+        },
+        {
+         "key": "lanPort",
+         "type": "port",
+         "label": "Encrypted LAN port",
+         "help": "Port for direct TLS-PSK connections on your home network (0 picks one automatically).",
+         "value": 0,
+         "min": 0,
+         "max": 65535,
+         "zeroLabel": "Automatic",
+         "guarded": true,
+         "visibleWhen": {
+          "key": "remoteAccessEnabled",
+          "values": [
+           true
+          ]
+         }
+        },
+        {
+         "key": "tailscaleURL",
+         "type": "text",
+         "label": "Tailscale HTTPS URL",
+         "placeholder": "https://your-pc.tailnet.ts.net/",
+         "help": "Optional HTTPS address from `tailscale serve` for access away from home.",
+         "value": "",
+         "maxLength": 256,
+         "visibleWhen": {
+          "key": "remoteAccessEnabled",
+          "values": [
+           true
+          ]
+         }
+        },
+        {
+         "key": "directStatus",
+         "type": "info",
+         "label": "Direct LAN address",
+         "value": "Remote access is off (loopback only for This PC)."
+        },
+        {
+         "key": "configureTailscale",
+         "type": "action",
+         "label": "Configure Tailscale Serve",
+         "help": "Runs `tailscale serve --bg http://127.0.0.1:8765` so your PC is reachable over Tailscale HTTPS.",
+         "visibleWhen": {
+          "key": "remoteAccessEnabled",
+          "values": [
+           true
+          ]
+         }
+        },
+        {
+         "key": "showPairingLink",
+         "type": "action",
+         "label": "Show Pairing Link & QR",
+         "help": "Creates a cantripagent://pair link for Cantrip Agent on iPhone/iPad or another computer.",
+         "readOnly": true,
+         "readOnlyReason": "Open Settings on this Windows PC to view or copy its pairing link.",
+         "visibleWhen": {
+          "key": "remoteAccessEnabled",
+          "values": [
+           true
+          ]
+         }
+        },
+        {
+         "key": "rotatePairingToken",
+         "type": "action",
+         "label": "Replace Pairing Token",
+         "help": "Generates a new pairing token. Other devices must re-pair; a remote change reverts after 60 s unless kept.",
+         "destructive": true,
+         "guarded": true,
+         "confirmation": "Replace this Windows host's pairing token? Other paired devices will lose access until re-paired.",
+         "visibleWhen": {
+          "key": "remoteAccessEnabled",
+          "values": [
+           true
+          ]
+         }
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "models",
+     "title": "Models",
+     "sections": [
+      {
+       "id": "defaultBackend",
+       "title": "Default Backend",
+       "fields": [
+        {
+         "key": "backend",
+         "type": "choice",
+         "label": "Backend",
+         "value": "Claude Code",
+         "choices": [
+          {
+           "value": "Claude Code",
+           "label": "Claude Code"
+          },
+          {
+           "value": "Copilot",
+           "label": "Copilot"
+          },
+          {
+           "value": "Codex",
+           "label": "Codex"
+          },
+          {
+           "value": "Antigravity",
+           "label": "Antigravity"
+          },
+          {
+           "value": "Local Model",
+           "label": "Local Model"
+          }
+         ]
+        },
+        {
+         "key": "allowActions",
+         "type": "toggle",
+         "label": "Act on my behalf",
+         "help": "Approves tool calls not blocked or asked about by Agent Policy or Cantrip Hooks.",
+         "value": false
+        },
+        {
+         "key": "defaultWorkdir",
+         "type": "path",
+         "label": "Default working folder",
+         "value": "<home>"
+        },
+        {
+         "key": "memoryDir",
+         "type": "path",
+         "label": "Cantrip Memory folder",
+         "help": "Read-only Markdown vault surfaced in Cantrip Memory (MEMORY.md, USER.md, notes/, sessions/).",
+         "readOnly": true,
+         "readOnlyReason": "Memory folder path can only be changed directly on this Windows PC.",
+         "value": "<home>/Cantrip Memory",
+         "maxLength": 512
+        }
+       ]
+      },
+      {
+       "id": "claudeSettings",
+       "title": "Claude Code",
+       "link": true,
+       "summary": "CLI default",
+       "fields": [
+        {
+         "key": "claudeModel",
+         "type": "text",
+         "label": "Model",
+         "placeholder": "CLI default",
+         "value": "",
+         "maxLength": 120
+        },
+        {
+         "key": "claudeEffort",
+         "type": "choice",
+         "label": "Effort",
+         "value": "",
+         "choices": [
+          {
+           "value": "",
+           "label": "Default"
+          },
+          {
+           "value": "low",
+           "label": "Low"
+          },
+          {
+           "value": "medium",
+           "label": "Medium"
+          },
+          {
+           "value": "high",
+           "label": "High"
+          },
+          {
+           "value": "xhigh",
+           "label": "Extra High"
+          }
+         ]
+        },
+        {
+         "key": "claudePath",
+         "type": "path",
+         "label": "CLI path",
+         "placeholder": "Auto-detect on PATH",
+         "value": "",
+         "maxLength": 512
+        }
+       ]
+      },
+      {
+       "id": "copilotSettings",
+       "title": "Copilot",
+       "link": true,
+       "summary": "CLI default",
+       "fields": [
+        {
+         "key": "copilotModel",
+         "type": "text",
+         "label": "Model",
+         "placeholder": "CLI default",
+         "value": "",
+         "maxLength": 120
+        },
+        {
+         "key": "copilotEffort",
+         "type": "choice",
+         "label": "Effort",
+         "value": "",
+         "choices": [
+          {
+           "value": "",
+           "label": "Default"
+          },
+          {
+           "value": "low",
+           "label": "Low"
+          },
+          {
+           "value": "medium",
+           "label": "Medium"
+          },
+          {
+           "value": "high",
+           "label": "High"
+          },
+          {
+           "value": "xhigh",
+           "label": "Extra High"
+          }
+         ]
+        },
+        {
+         "key": "copilotPath",
+         "type": "path",
+         "label": "CLI path",
+         "placeholder": "Auto-detect on PATH",
+         "value": "",
+         "maxLength": 512
+        }
+       ]
+      },
+      {
+       "id": "codexSettings",
+       "title": "Codex",
+       "link": true,
+       "summary": "CLI default",
+       "fields": [
+        {
+         "key": "codexModel",
+         "type": "text",
+         "label": "Model",
+         "placeholder": "CLI default",
+         "value": "",
+         "maxLength": 120
+        },
+        {
+         "key": "codexEffort",
+         "type": "choice",
+         "label": "Effort",
+         "value": "",
+         "choices": [
+          {
+           "value": "",
+           "label": "Default"
+          },
+          {
+           "value": "low",
+           "label": "Low"
+          },
+          {
+           "value": "medium",
+           "label": "Medium"
+          },
+          {
+           "value": "high",
+           "label": "High"
+          },
+          {
+           "value": "xhigh",
+           "label": "Extra High"
+          }
+         ]
+        },
+        {
+         "key": "codexPath",
+         "type": "path",
+         "label": "CLI path",
+         "placeholder": "Auto-detect on PATH",
+         "value": "",
+         "maxLength": 512
+        }
+       ]
+      },
+      {
+       "id": "antigravitySettings",
+       "title": "Antigravity",
+       "link": true,
+       "summary": "Auto",
+       "fields": [
+        {
+         "key": "agyModel",
+         "type": "text",
+         "label": "Model",
+         "placeholder": "Auto",
+         "value": "",
+         "maxLength": 120
+        },
+        {
+         "key": "agyEffort",
+         "type": "choice",
+         "label": "Effort",
+         "value": "",
+         "choices": [
+          {
+           "value": "",
+           "label": "Default"
+          },
+          {
+           "value": "low",
+           "label": "Low"
+          },
+          {
+           "value": "medium",
+           "label": "Medium"
+          },
+          {
+           "value": "high",
+           "label": "High"
+          },
+          {
+           "value": "xhigh",
+           "label": "Extra High"
+          }
+         ]
+        },
+        {
+         "key": "agyPath",
+         "type": "path",
+         "label": "CLI path",
+         "placeholder": "Auto-detect on PATH",
+         "value": "",
+         "maxLength": 512
+        }
+       ]
+      },
+      {
+       "id": "localModelSettings",
+       "title": "Local <vendor>-Compatible Model",
+       "link": true,
+       "summary": "http://127.0.0.1:11434/v1",
+       "fields": [
+        {
+         "key": "localBaseURL",
+         "type": "text",
+         "label": "Base URL",
+         "placeholder": "http://127.0.0.1:11434/v1",
+         "value": "http://127.0.0.1:11434/v1",
+         "maxLength": 256
+        },
+        {
+         "key": "localModel",
+         "type": "text",
+         "label": "Model",
+         "placeholder": "qwen2.5-coder:32b",
+         "value": "",
+         "maxLength": 120
+        },
+        {
+         "key": "localAPIKey",
+         "type": "secret",
+         "label": "API Key (optional)",
+         "isSet": false,
+         "maxLength": 512
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "tools",
+     "title": "Tools & sign-ins",
+     "sections": [
+      {
+       "id": "backendUpdates",
+       "title": "CLI Updates",
+       "fields": [
+        {
+         "key": "backendAutoUpdate",
+         "type": "toggle",
+         "label": "Keep backend CLIs up to date",
+         "help": "Checks installed CLIs every 6 hours between 9 AM and 9 PM while idle.",
+         "value": true
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "about",
+     "title": "About",
+     "sections": [
+      {
+       "id": "hostInfo",
+       "title": "Cantrip Windows Host",
+       "fields": [
+        {
+         "key": "platformInfo",
+         "type": "info",
+         "label": "Platform",
+         "value": "<platform>"
+        },
+        {
+         "key": "hostNameInfo",
+         "type": "info",
+         "label": "Hostname",
+         "value": "<host>"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "upgraded-local": {
+   "version": 1,
+   "revision": "<revision>",
+   "mac": "Example PC",
+   "local": true,
+   "pages": [
+    {
+     "id": "macs",
+     "title": "Host & Pairing",
+     "sections": [
+      {
+       "id": "windowsHost",
+       "title": "This Windows Host",
+       "footer": "Loopback API: http://127.0.0.1:8765. Pairing tokens are encrypted with Windows DPAPI.",
+       "fields": [
+        {
+         "key": "remoteAccessEnabled",
+         "type": "toggle",
+         "label": "Allow remote connections",
+         "help": "Accept encrypted LAN (TLS-PSK) and Tailscale HTTPS connections from Cantrip Agent on iPhone, Mac, or another PC.",
+         "value": true
+        },
+        {
+         "key": "hostName",
+         "type": "text",
+         "label": "Host name",
+         "placeholder": "Windows PC",
+         "value": "Example PC",
+         "maxLength": 80
+        },
+        {
+         "key": "lanPort",
+         "type": "port",
+         "label": "Encrypted LAN port",
+         "help": "Port for direct TLS-PSK connections on your home network (0 picks one automatically).",
+         "value": 8899,
+         "min": 0,
+         "max": 65535,
+         "zeroLabel": "Automatic",
+         "guarded": false,
+         "visibleWhen": {
+          "key": "remoteAccessEnabled",
+          "values": [
+           true
+          ]
+         }
+        },
+        {
+         "key": "tailscaleURL",
+         "type": "text",
+         "label": "Tailscale HTTPS URL",
+         "placeholder": "https://your-pc.tailnet.ts.net/",
+         "help": "Optional HTTPS address from `tailscale serve` for access away from home.",
+         "value": "",
+         "maxLength": 256,
+         "visibleWhen": {
+          "key": "remoteAccessEnabled",
+          "values": [
+           true
+          ]
+         }
+        },
+        {
+         "key": "directStatus",
+         "type": "info",
+         "label": "Direct LAN address",
+         "value": "Starting listener…"
+        },
+        {
+         "key": "configureTailscale",
+         "type": "action",
+         "label": "Configure Tailscale Serve",
+         "help": "Runs `tailscale serve --bg http://127.0.0.1:8765` so your PC is reachable over Tailscale HTTPS.",
+         "visibleWhen": {
+          "key": "remoteAccessEnabled",
+          "values": [
+           true
+          ]
+         }
+        },
+        {
+         "key": "showPairingLink",
+         "type": "action",
+         "label": "Show Pairing Link & QR",
+         "help": "Creates a cantripagent://pair link for Cantrip Agent on iPhone/iPad or another computer.",
+         "readOnly": false,
+         "readOnlyReason": "Open Settings on this Windows PC to view or copy its pairing link.",
+         "visibleWhen": {
+          "key": "remoteAccessEnabled",
+          "values": [
+           true
+          ]
+         }
+        },
+        {
+         "key": "rotatePairingToken",
+         "type": "action",
+         "label": "Replace Pairing Token",
+         "help": "Generates a new pairing token. Other devices must re-pair; a remote change reverts after 60 s unless kept.",
+         "destructive": true,
+         "guarded": false,
+         "confirmation": "Replace this Windows host's pairing token? Other paired devices will lose access until re-paired.",
+         "visibleWhen": {
+          "key": "remoteAccessEnabled",
+          "values": [
+           true
+          ]
+         }
+        },
+        {
+         "key": "keepRunningInBackground",
+         "type": "toggle",
+         "label": "Keep hosting in system tray when window closes",
+         "help": "Closing the window keeps this PC's Cantrip host and active agent runs alive in the system tray.",
+         "value": true
+        },
+        {
+         "key": "launchAtLogin",
+         "type": "toggle",
+         "label": "Start Cantrip when signing in to Windows",
+         "value": false
+        },
+        {
+         "key": "globalHotkey",
+         "type": "choice",
+         "label": "Quick-open global shortcut",
+         "help": "Opens or hides Cantrip from anywhere on Windows (falls back to Ctrl+Space if Alt+Space is taken).",
+         "value": "Alt+Space",
+         "choices": [
+          {
+           "value": "Alt+Space",
+           "label": "Alt+Space"
+          },
+          {
+           "value": "Ctrl+Space",
+           "label": "Ctrl+Space"
+          },
+          {
+           "value": "Off",
+           "label": "Off"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "models",
+     "title": "Models",
+     "sections": [
+      {
+       "id": "defaultBackend",
+       "title": "Default Backend",
+       "fields": [
+        {
+         "key": "backend",
+         "type": "choice",
+         "label": "Backend",
+         "value": "Codex",
+         "choices": [
+          {
+           "value": "Claude Code",
+           "label": "Claude Code"
+          },
+          {
+           "value": "Copilot",
+           "label": "Copilot"
+          },
+          {
+           "value": "Codex",
+           "label": "Codex"
+          },
+          {
+           "value": "Antigravity",
+           "label": "Antigravity"
+          },
+          {
+           "value": "Local Model",
+           "label": "Local Model"
+          }
+         ]
+        },
+        {
+         "key": "allowActions",
+         "type": "toggle",
+         "label": "Act on my behalf",
+         "help": "Approves tool calls not blocked or asked about by Agent Policy or Cantrip Hooks.",
+         "value": true
+        },
+        {
+         "key": "defaultWorkdir",
+         "type": "path",
+         "label": "Default working folder",
+         "value": "C:\\Example"
+        },
+        {
+         "key": "memoryDir",
+         "type": "path",
+         "label": "Cantrip Memory folder",
+         "help": "Read-only Markdown vault surfaced in Cantrip Memory (MEMORY.md, USER.md, notes/, sessions/).",
+         "readOnly": false,
+         "readOnlyReason": "Memory folder path can only be changed directly on this Windows PC.",
+         "value": "C:\\Example\\Memory",
+         "maxLength": 512
+        }
+       ]
+      },
+      {
+       "id": "claudeSettings",
+       "title": "Claude Code",
+       "link": true,
+       "summary": "CLI default",
+       "fields": [
+        {
+         "key": "claudeModel",
+         "type": "text",
+         "label": "Model",
+         "placeholder": "CLI default",
+         "value": "",
+         "maxLength": 120
+        },
+        {
+         "key": "claudeEffort",
+         "type": "choice",
+         "label": "Effort",
+         "value": "",
+         "choices": [
+          {
+           "value": "",
+           "label": "Default"
+          },
+          {
+           "value": "low",
+           "label": "Low"
+          },
+          {
+           "value": "medium",
+           "label": "Medium"
+          },
+          {
+           "value": "high",
+           "label": "High"
+          },
+          {
+           "value": "xhigh",
+           "label": "Extra High"
+          }
+         ]
+        },
+        {
+         "key": "claudePath",
+         "type": "path",
+         "label": "CLI path",
+         "placeholder": "Auto-detect on PATH",
+         "value": "",
+         "maxLength": 512
+        }
+       ]
+      },
+      {
+       "id": "copilotSettings",
+       "title": "Copilot",
+       "link": true,
+       "summary": "CLI default",
+       "fields": [
+        {
+         "key": "copilotModel",
+         "type": "text",
+         "label": "Model",
+         "placeholder": "CLI default",
+         "value": "",
+         "maxLength": 120
+        },
+        {
+         "key": "copilotEffort",
+         "type": "choice",
+         "label": "Effort",
+         "value": "",
+         "choices": [
+          {
+           "value": "",
+           "label": "Default"
+          },
+          {
+           "value": "low",
+           "label": "Low"
+          },
+          {
+           "value": "medium",
+           "label": "Medium"
+          },
+          {
+           "value": "high",
+           "label": "High"
+          },
+          {
+           "value": "xhigh",
+           "label": "Extra High"
+          }
+         ]
+        },
+        {
+         "key": "copilotPath",
+         "type": "path",
+         "label": "CLI path",
+         "placeholder": "Auto-detect on PATH",
+         "value": "",
+         "maxLength": 512
+        }
+       ]
+      },
+      {
+       "id": "codexSettings",
+       "title": "Codex",
+       "link": true,
+       "summary": "example-model",
+       "fields": [
+        {
+         "key": "codexModel",
+         "type": "text",
+         "label": "Model",
+         "placeholder": "CLI default",
+         "value": "example-model",
+         "maxLength": 120
+        },
+        {
+         "key": "codexEffort",
+         "type": "choice",
+         "label": "Effort",
+         "value": "",
+         "choices": [
+          {
+           "value": "",
+           "label": "Default"
+          },
+          {
+           "value": "low",
+           "label": "Low"
+          },
+          {
+           "value": "medium",
+           "label": "Medium"
+          },
+          {
+           "value": "high",
+           "label": "High"
+          },
+          {
+           "value": "xhigh",
+           "label": "Extra High"
+          }
+         ]
+        },
+        {
+         "key": "codexPath",
+         "type": "path",
+         "label": "CLI path",
+         "placeholder": "Auto-detect on PATH",
+         "value": "",
+         "maxLength": 512
+        }
+       ]
+      },
+      {
+       "id": "antigravitySettings",
+       "title": "Antigravity",
+       "link": true,
+       "summary": "Auto",
+       "fields": [
+        {
+         "key": "agyModel",
+         "type": "text",
+         "label": "Model",
+         "placeholder": "Auto",
+         "value": "",
+         "maxLength": 120
+        },
+        {
+         "key": "agyEffort",
+         "type": "choice",
+         "label": "Effort",
+         "value": "",
+         "choices": [
+          {
+           "value": "",
+           "label": "Default"
+          },
+          {
+           "value": "low",
+           "label": "Low"
+          },
+          {
+           "value": "medium",
+           "label": "Medium"
+          },
+          {
+           "value": "high",
+           "label": "High"
+          },
+          {
+           "value": "xhigh",
+           "label": "Extra High"
+          }
+         ]
+        },
+        {
+         "key": "agyPath",
+         "type": "path",
+         "label": "CLI path",
+         "placeholder": "Auto-detect on PATH",
+         "value": "",
+         "maxLength": 512
+        }
+       ]
+      },
+      {
+       "id": "localModelSettings",
+       "title": "Local <vendor>-Compatible Model",
+       "link": true,
+       "summary": "http://127.0.0.1:11434/v1",
+       "fields": [
+        {
+         "key": "localBaseURL",
+         "type": "text",
+         "label": "Base URL",
+         "placeholder": "http://127.0.0.1:11434/v1",
+         "value": "http://127.0.0.1:11434/v1",
+         "maxLength": 256
+        },
+        {
+         "key": "localModel",
+         "type": "text",
+         "label": "Model",
+         "placeholder": "qwen2.5-coder:32b",
+         "value": "",
+         "maxLength": 120
+        },
+        {
+         "key": "localAPIKey",
+         "type": "secret",
+         "label": "API Key (optional)",
+         "isSet": false,
+         "maxLength": 512
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "tools",
+     "title": "Tools & sign-ins",
+     "sections": [
+      {
+       "id": "backendUpdates",
+       "title": "CLI Updates",
+       "fields": [
+        {
+         "key": "backendAutoUpdate",
+         "type": "toggle",
+         "label": "Keep backend CLIs up to date",
+         "help": "Checks installed CLIs every 6 hours between 9 AM and 9 PM while idle.",
+         "value": true
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "about",
+     "title": "About",
+     "sections": [
+      {
+       "id": "hostInfo",
+       "title": "Cantrip Windows Host",
+       "fields": [
+        {
+         "key": "platformInfo",
+         "type": "info",
+         "label": "Platform",
+         "value": "<platform>"
+        },
+        {
+         "key": "hostNameInfo",
+         "type": "info",
+         "label": "Hostname",
+         "value": "Example PC"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "upgraded-remote": {
+   "version": 1,
+   "revision": "<revision>",
+   "mac": "Example PC",
+   "local": false,
+   "pages": [
+    {
+     "id": "macs",
+     "title": "Host & Pairing",
+     "sections": [
+      {
+       "id": "windowsHost",
+       "title": "This Windows Host",
+       "footer": "Loopback API: http://127.0.0.1:8765. Pairing tokens are encrypted with Windows DPAPI.",
+       "fields": [
+        {
+         "key": "remoteAccessEnabled",
+         "type": "toggle",
+         "label": "Allow remote connections",
+         "help": "Accept encrypted LAN (TLS-PSK) and Tailscale HTTPS connections from Cantrip Agent on iPhone, Mac, or another PC.",
+         "value": true
+        },
+        {
+         "key": "hostName",
+         "type": "text",
+         "label": "Host name",
+         "placeholder": "Windows PC",
+         "value": "Example PC",
+         "maxLength": 80
+        },
+        {
+         "key": "lanPort",
+         "type": "port",
+         "label": "Encrypted LAN port",
+         "help": "Port for direct TLS-PSK connections on your home network (0 picks one automatically).",
+         "value": 8899,
+         "min": 0,
+         "max": 65535,
+         "zeroLabel": "Automatic",
+         "guarded": true,
+         "visibleWhen": {
+          "key": "remoteAccessEnabled",
+          "values": [
+           true
+          ]
+         }
+        },
+        {
+         "key": "tailscaleURL",
+         "type": "text",
+         "label": "Tailscale HTTPS URL",
+         "placeholder": "https://your-pc.tailnet.ts.net/",
+         "help": "Optional HTTPS address from `tailscale serve` for access away from home.",
+         "value": "",
+         "maxLength": 256,
+         "visibleWhen": {
+          "key": "remoteAccessEnabled",
+          "values": [
+           true
+          ]
+         }
+        },
+        {
+         "key": "directStatus",
+         "type": "info",
+         "label": "Direct LAN address",
+         "value": "Starting listener…"
+        },
+        {
+         "key": "configureTailscale",
+         "type": "action",
+         "label": "Configure Tailscale Serve",
+         "help": "Runs `tailscale serve --bg http://127.0.0.1:8765` so your PC is reachable over Tailscale HTTPS.",
+         "visibleWhen": {
+          "key": "remoteAccessEnabled",
+          "values": [
+           true
+          ]
+         }
+        },
+        {
+         "key": "showPairingLink",
+         "type": "action",
+         "label": "Show Pairing Link & QR",
+         "help": "Creates a cantripagent://pair link for Cantrip Agent on iPhone/iPad or another computer.",
+         "readOnly": true,
+         "readOnlyReason": "Open Settings on this Windows PC to view or copy its pairing link.",
+         "visibleWhen": {
+          "key": "remoteAccessEnabled",
+          "values": [
+           true
+          ]
+         }
+        },
+        {
+         "key": "rotatePairingToken",
+         "type": "action",
+         "label": "Replace Pairing Token",
+         "help": "Generates a new pairing token. Other devices must re-pair; a remote change reverts after 60 s unless kept.",
+         "destructive": true,
+         "guarded": true,
+         "confirmation": "Replace this Windows host's pairing token? Other paired devices will lose access until re-paired.",
+         "visibleWhen": {
+          "key": "remoteAccessEnabled",
+          "values": [
+           true
+          ]
+         }
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "models",
+     "title": "Models",
+     "sections": [
+      {
+       "id": "defaultBackend",
+       "title": "Default Backend",
+       "fields": [
+        {
+         "key": "backend",
+         "type": "choice",
+         "label": "Backend",
+         "value": "Codex",
+         "choices": [
+          {
+           "value": "Claude Code",
+           "label": "Claude Code"
+          },
+          {
+           "value": "Copilot",
+           "label": "Copilot"
+          },
+          {
+           "value": "Codex",
+           "label": "Codex"
+          },
+          {
+           "value": "Antigravity",
+           "label": "Antigravity"
+          },
+          {
+           "value": "Local Model",
+           "label": "Local Model"
+          }
+         ]
+        },
+        {
+         "key": "allowActions",
+         "type": "toggle",
+         "label": "Act on my behalf",
+         "help": "Approves tool calls not blocked or asked about by Agent Policy or Cantrip Hooks.",
+         "value": true
+        },
+        {
+         "key": "defaultWorkdir",
+         "type": "path",
+         "label": "Default working folder",
+         "value": "C:\\Example"
+        },
+        {
+         "key": "memoryDir",
+         "type": "path",
+         "label": "Cantrip Memory folder",
+         "help": "Read-only Markdown vault surfaced in Cantrip Memory (MEMORY.md, USER.md, notes/, sessions/).",
+         "readOnly": true,
+         "readOnlyReason": "Memory folder path can only be changed directly on this Windows PC.",
+         "value": "C:\\Example\\Memory",
+         "maxLength": 512
+        }
+       ]
+      },
+      {
+       "id": "claudeSettings",
+       "title": "Claude Code",
+       "link": true,
+       "summary": "CLI default",
+       "fields": [
+        {
+         "key": "claudeModel",
+         "type": "text",
+         "label": "Model",
+         "placeholder": "CLI default",
+         "value": "",
+         "maxLength": 120
+        },
+        {
+         "key": "claudeEffort",
+         "type": "choice",
+         "label": "Effort",
+         "value": "",
+         "choices": [
+          {
+           "value": "",
+           "label": "Default"
+          },
+          {
+           "value": "low",
+           "label": "Low"
+          },
+          {
+           "value": "medium",
+           "label": "Medium"
+          },
+          {
+           "value": "high",
+           "label": "High"
+          },
+          {
+           "value": "xhigh",
+           "label": "Extra High"
+          }
+         ]
+        },
+        {
+         "key": "claudePath",
+         "type": "path",
+         "label": "CLI path",
+         "placeholder": "Auto-detect on PATH",
+         "value": "",
+         "maxLength": 512
+        }
+       ]
+      },
+      {
+       "id": "copilotSettings",
+       "title": "Copilot",
+       "link": true,
+       "summary": "CLI default",
+       "fields": [
+        {
+         "key": "copilotModel",
+         "type": "text",
+         "label": "Model",
+         "placeholder": "CLI default",
+         "value": "",
+         "maxLength": 120
+        },
+        {
+         "key": "copilotEffort",
+         "type": "choice",
+         "label": "Effort",
+         "value": "",
+         "choices": [
+          {
+           "value": "",
+           "label": "Default"
+          },
+          {
+           "value": "low",
+           "label": "Low"
+          },
+          {
+           "value": "medium",
+           "label": "Medium"
+          },
+          {
+           "value": "high",
+           "label": "High"
+          },
+          {
+           "value": "xhigh",
+           "label": "Extra High"
+          }
+         ]
+        },
+        {
+         "key": "copilotPath",
+         "type": "path",
+         "label": "CLI path",
+         "placeholder": "Auto-detect on PATH",
+         "value": "",
+         "maxLength": 512
+        }
+       ]
+      },
+      {
+       "id": "codexSettings",
+       "title": "Codex",
+       "link": true,
+       "summary": "example-model",
+       "fields": [
+        {
+         "key": "codexModel",
+         "type": "text",
+         "label": "Model",
+         "placeholder": "CLI default",
+         "value": "example-model",
+         "maxLength": 120
+        },
+        {
+         "key": "codexEffort",
+         "type": "choice",
+         "label": "Effort",
+         "value": "",
+         "choices": [
+          {
+           "value": "",
+           "label": "Default"
+          },
+          {
+           "value": "low",
+           "label": "Low"
+          },
+          {
+           "value": "medium",
+           "label": "Medium"
+          },
+          {
+           "value": "high",
+           "label": "High"
+          },
+          {
+           "value": "xhigh",
+           "label": "Extra High"
+          }
+         ]
+        },
+        {
+         "key": "codexPath",
+         "type": "path",
+         "label": "CLI path",
+         "placeholder": "Auto-detect on PATH",
+         "value": "",
+         "maxLength": 512
+        }
+       ]
+      },
+      {
+       "id": "antigravitySettings",
+       "title": "Antigravity",
+       "link": true,
+       "summary": "Auto",
+       "fields": [
+        {
+         "key": "agyModel",
+         "type": "text",
+         "label": "Model",
+         "placeholder": "Auto",
+         "value": "",
+         "maxLength": 120
+        },
+        {
+         "key": "agyEffort",
+         "type": "choice",
+         "label": "Effort",
+         "value": "",
+         "choices": [
+          {
+           "value": "",
+           "label": "Default"
+          },
+          {
+           "value": "low",
+           "label": "Low"
+          },
+          {
+           "value": "medium",
+           "label": "Medium"
+          },
+          {
+           "value": "high",
+           "label": "High"
+          },
+          {
+           "value": "xhigh",
+           "label": "Extra High"
+          }
+         ]
+        },
+        {
+         "key": "agyPath",
+         "type": "path",
+         "label": "CLI path",
+         "placeholder": "Auto-detect on PATH",
+         "value": "",
+         "maxLength": 512
+        }
+       ]
+      },
+      {
+       "id": "localModelSettings",
+       "title": "Local <vendor>-Compatible Model",
+       "link": true,
+       "summary": "http://127.0.0.1:11434/v1",
+       "fields": [
+        {
+         "key": "localBaseURL",
+         "type": "text",
+         "label": "Base URL",
+         "placeholder": "http://127.0.0.1:11434/v1",
+         "value": "http://127.0.0.1:11434/v1",
+         "maxLength": 256
+        },
+        {
+         "key": "localModel",
+         "type": "text",
+         "label": "Model",
+         "placeholder": "qwen2.5-coder:32b",
+         "value": "",
+         "maxLength": 120
+        },
+        {
+         "key": "localAPIKey",
+         "type": "secret",
+         "label": "API Key (optional)",
+         "isSet": false,
+         "maxLength": 512
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "tools",
+     "title": "Tools & sign-ins",
+     "sections": [
+      {
+       "id": "backendUpdates",
+       "title": "CLI Updates",
+       "fields": [
+        {
+         "key": "backendAutoUpdate",
+         "type": "toggle",
+         "label": "Keep backend CLIs up to date",
+         "help": "Checks installed CLIs every 6 hours between 9 AM and 9 PM while idle.",
+         "value": true
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "about",
+     "title": "About",
+     "sections": [
+      {
+       "id": "hostInfo",
+       "title": "Cantrip Windows Host",
+       "fields": [
+        {
+         "key": "platformInfo",
+         "type": "info",
+         "label": "Platform",
+         "value": "<platform>"
+        },
+        {
+         "key": "hostNameInfo",
+         "type": "info",
+         "label": "Hostname",
+         "value": "Example PC"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

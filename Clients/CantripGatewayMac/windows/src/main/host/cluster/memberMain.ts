@@ -28,7 +28,7 @@ function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-async function joinAndWait(agent: MemberAgent, address: string): Promise<boolean> {
+async function joinAndWait(agent: MemberAgent, address: string): Promise<string> {
   const roles: Role[] = process.env.CANTRIP_MEMBER_STORAGE === "1" ? ["executor", "storage"] : ["executor"];
   const { requestId, code } = await agent.requestJoin(address, { deviceId: process.env.CANTRIP_MEMBER_ID, name: process.env.CANTRIP_MEMBER_NAME, roles });
   log(`join requested (${requestId.slice(0, 8)}) for ${roles.join(" ")}. Approve it with \`cantrip cluster approve ${requestId.slice(0, 8)}\` on the coordinator.${code ? ` Confirmation code: ${code}` : ""}`);
@@ -41,13 +41,31 @@ async function joinAndWait(agent: MemberAgent, address: string): Promise<boolean
     }
     if (state === "admitted") {
       log("admitted");
-      return true;
+      return state;
     }
     if (state !== "pending") {
       log(`join ${state}`);
-      return false;
+      return state;
     }
     await sleep(3000);
+  }
+}
+
+/** Keeps asking while requests expire unanswered or the coordinator is out of reach; a refusal ends it. */
+export async function joinUntilAnswered(ask: () => Promise<string>, wait: (ms: number) => Promise<void> = sleep, say: (line: string) => void = log): Promise<boolean> {
+  for (let failures = 0; ; ) {
+    let state: string;
+    try {
+      state = await ask();
+      failures = 0;
+    } catch (e) {
+      say(`couldn't ask to join: ${e instanceof Error ? e.message : String(e)}`);
+      state = "unreachable";
+      failures++;
+    }
+    if (state === "admitted") return true;
+    if (state === "refused") return false;
+    await wait(Math.min(300_000, 15_000 * 2 ** Math.max(0, failures - 1)));
   }
 }
 
@@ -60,8 +78,8 @@ async function run(agent: MemberAgent): Promise<void> {
     const address = process.env.CANTRIP_JOIN_ADDRESS;
     if (!address || existsSync(removedMarker)) {
       log(existsSync(removedMarker) ? "removed from the cluster; not rejoining until the volume is cleared" : "not a member; set CANTRIP_JOIN_ADDRESS or run `cantrip-member join <address>`");
-    } else if (!(await joinAndWait(agent, address))) {
-      log("not joined");
+    } else if (!(await joinUntilAnswered(() => joinAndWait(agent, address)))) {
+      log("not joined: the owner refused this device. Restart the container to ask again");
     }
   }
   let beat = 0;
@@ -109,7 +127,7 @@ export async function memberMain(argv: string[]): Promise<number> {
       process.stderr.write("usage: cantrip-member join <coordinator address>\n");
       return 1;
     }
-    return (await joinAndWait(agent, address)) ? 0 : 1;
+    return (await joinAndWait(agent, address)) === "admitted" ? 0 : 1;
   }
   if (cmd === "run") {
     await run(agent);

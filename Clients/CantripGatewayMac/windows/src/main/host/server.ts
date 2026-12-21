@@ -26,9 +26,9 @@ import { AgentPolicyStore, CantripHookEngine } from "./policyAndHooks";
 import { HOME_BG_SESSION_ID, HostSessionManager } from "./sessionManager";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { hostname } from "node:os";
+import { homedir, hostname } from "node:os";
 import { CLUSTER_PROTOCOL_VERSION, CLUSTER_ROUTE_PREFIX } from "./cluster/protocol";
-import type { HostCluster } from "./cluster/hostCluster";
+import type { HostCluster, HostClusterOptions } from "./cluster/hostCluster";
 import { singleDeviceStatus } from "./cluster/status";
 
 export const LOCAL_CLIENT_KEY_HEADER = "x-cantrip-local-key";
@@ -53,6 +53,8 @@ export interface WindowsHostOptions {
   onInstallUpdate?: (installerPath: string) => void;
   /** Optional fetch override for Maintenance tests. */
   fetchImpl?: typeof fetch;
+  /** Tests: where the cluster keeps its key and who confirms, instead of Credential Manager and Windows Hello. */
+  clusterOverrides?: Partial<Pick<HostClusterOptions, "keyStore" | "confirmOwner" | "workersFile" | "probe">>;
   /** Optional log sink (never logs secrets or message content). */
   log?: (line: string) => void;
 }
@@ -95,14 +97,30 @@ export class WindowsHostServer {
   private cluster: HostCluster | null = null;
   private clusterLoad: Promise<HostCluster> | null = null;
 
-  private clusterKernelExists(): boolean {
-    return existsSync(join(this.options.dataDir, "cluster", "kernel.sqlite"));
+  private clusterFilesExist(): boolean {
+    return ["kernel.sqlite", "membership.json"].some((name) => existsSync(join(this.options.dataDir, "cluster", name)));
   }
 
   private loadCluster(): Promise<HostCluster> {
     if (!this.clusterLoad) {
       this.clusterLoad = import("./cluster/hostCluster.js").then(async (m) => {
-        const cluster = await m.createHostCluster(this.options.dataDir, () => this.configStore.current.hostName || hostname());
+        const cluster = await m.createHostCluster({
+          dataDir: this.options.dataDir,
+          hostName: () => this.configStore.current.hostName || hostname(),
+          config: this.configStore,
+          policy: this.policyStore,
+          mcp: this.mcp,
+          skills: this.skills,
+          monitor: this.monitor,
+          listener: () => this.listenerStatus(),
+          applyChanges: async (changes) => {
+            const reply = await this.saveSettingsChanges(changes, false);
+            if (reply) throw new m.SettingsRefusal(reply.status, String(reply.body.error), reply.body.fields as Record<string, string> | undefined);
+          },
+          workersFile: join(homedir(), ".cache", "Cantrip", "fleet", "workers.json"),
+          log: this.log,
+          ...this.options.clusterOverrides,
+        });
         this.cluster = cluster;
         return cluster;
       });
@@ -183,7 +201,10 @@ export class WindowsHostServer {
       onInstallUpdate: options.onInstallUpdate,
     });
     this.cliPipe = new HostCliPipeServer(options.dataDir, (cmd, args, body) => this.handleCliCommand(cmd, args, body));
-    this.configStore.setOnMutate(() => this.options.onSettingsChanged?.());
+    this.configStore.setOnMutate(() => {
+      this.cluster?.settings.settle();
+      this.options.onSettingsChanged?.();
+    });
   }
 
   get loopbackPort(): number {
@@ -225,7 +246,7 @@ export class WindowsHostServer {
 
   async start(): Promise<void> {
     if (this.httpServer) return;
-    if (this.clusterKernelExists()) await this.loadCluster();
+    if (this.clusterFilesExist()) await this.loadCluster();
     const server = http.createServer((req, res) => {
       void this.handleRequest(req, res);
     });
@@ -461,7 +482,7 @@ export class WindowsHostServer {
       }
 
       if (pathname === "/api/v1/cluster/status" && method === "GET") {
-        const status = this.cluster || this.clusterKernelExists() ? (await this.loadCluster()).status(Date.now()) : singleDeviceStatus(this.configStore.current.hostName || hostname());
+        const status = this.cluster || this.clusterFilesExist() ? (await this.loadCluster()).status(Date.now()) : singleDeviceStatus(this.configStore.current.hostName || hostname());
         this.sendJSON(req, res, 200, status);
         return;
       }
@@ -528,7 +549,7 @@ export class WindowsHostServer {
       }
 
       if (pathname === "/api/v1/settings") {
-        await this.handleSettingsRoute(req, res, method);
+        await this.handleSettingsRoute(req, res, method, url.searchParams.get("device") ?? "");
         return;
       }
 
@@ -1549,8 +1570,35 @@ export class WindowsHostServer {
     this.sendError(req, res, 404, "Not found.");
   }
 
-  private async handleSettingsRoute(req: http.IncomingMessage, res: http.ServerResponse, method: string): Promise<void> {
+  /** Runs a cluster request; a refusal becomes the same 4xx body the rest of this route sends. */
+  private async clusterReply(req: http.IncomingMessage, res: http.ServerResponse, local: boolean, run: () => Promise<Record<string, unknown> | void>, device = ""): Promise<boolean> {
+    try {
+      const body = await run();
+      if (!body) return false;
+      this.sendJSON(req, res, 200, body);
+    } catch (e) {
+      const r = e as { status?: number; message?: string; fields?: Record<string, string> };
+      if (typeof r.status !== "number") throw e;
+      this.sendJSON(req, res, r.status, {
+        error: r.message,
+        ...(r.fields && Object.keys(r.fields).length ? { fields: r.fields } : {}),
+        ...(r.status === 409 ? { settings: device ? this.cluster?.settings.deviceManifest(device) : this.configStore.buildManifest(local, this.listenerStatus()) } : {}),
+      });
+    }
+    return true;
+  }
+
+  private async handleSettingsRoute(req: http.IncomingMessage, res: http.ServerResponse, method: string, device = ""): Promise<void> {
     const local = this.isLocalClient(req);
+    // Another member's own settings. Without a cluster there is no other device, and this PC answers as before.
+    if (device && this.cluster && !this.cluster.settings.isThisDevice(device)) {
+      const settings = this.cluster.settings;
+      if (method !== "GET" && method !== "POST") return this.sendError(req, res, 405, "Method not allowed.");
+      const body = method === "POST" ? await this.readJSON(req) : null;
+      if (method === "POST" && !body) return this.sendError(req, res, 400, "Send a JSON object.");
+      await this.clusterReply(req, res, local, async () => (body ? settings.handleDevice(device, body) : settings.deviceManifest(device)), device);
+      return;
+    }
     if (method === "GET") {
       this.sendJSON(req, res, 200, this.configStore.buildManifest(local, this.listenerStatus()));
       return;
@@ -1584,6 +1632,14 @@ export class WindowsHostServer {
     }
 
     if (typeof body.action === "string") {
+      const cluster = this.cluster;
+      if (cluster && body.action.startsWith("cluster.")) {
+        await this.clusterReply(req, res, local, async () => {
+          const result = await cluster.settings.perform(body, local);
+          return this.configStore.buildManifest(local, this.listenerStatus(), result ?? {});
+        });
+        return;
+      }
       if (body.action === "showPairingLink") {
         if (!local) return this.sendError(req, res, 403, "Pairing links can only be viewed directly on this Windows PC.");
         if (!this.configStore.current.remoteAccessEnabled) {
@@ -1652,23 +1708,34 @@ export class WindowsHostServer {
       });
     }
 
-    const { updates, localAPIKey, errors, guardedKeys } = this.configStore.validateChanges(
-      body.changes as Record<string, unknown>,
-      local,
-    );
-    if (Object.keys(errors).length > 0) {
-      return this.sendJSON(req, res, 422, { error: "Check the highlighted settings.", fields: errors });
+    const changes = body.changes as Record<string, unknown>;
+    const cluster = this.cluster;
+    if (cluster) {
+      let refused = false;
+      let write: (() => void) | null = null;
+      refused = await this.clusterReply(req, res, local, async () => {
+        const { errors } = this.configStore.validateChanges(changes, local);
+        if (Object.keys(errors).length === 0) write = await cluster.settings.prepare(changes, body.approvals, local);
+        (write as (() => void) | null)?.();
+      });
+      if (refused) return;
     }
+    const reply = await this.saveSettingsChanges(changes, local);
+    if (reply) {
+      return this.sendJSON(req, res, reply.status, { ...reply.body, ...(reply.status === 409 ? { settings: this.configStore.buildManifest(local, this.listenerStatus()) } : {}) });
+    }
+    this.sendJSON(req, res, 200, this.configStore.buildManifest(local, this.listenerStatus()));
+  }
+
+  /** Checks and saves changes with their side effects; returns the refusal, or null when saved. */
+  private async saveSettingsChanges(changes: Record<string, unknown>, local: boolean): Promise<{ status: number; body: Record<string, unknown> } | null> {
+    const { updates, localAPIKey, errors, guardedKeys } = this.configStore.validateChanges(changes, local);
+    if (Object.keys(errors).length > 0) return { status: 422, body: { error: "Check the highlighted settings.", fields: errors } };
 
     const prevBackend = this.configStore.current.backend;
     const prevLANPort = this.configStore.current.lanPort;
     if (guardedKeys.length > 0) {
-      if (this.configStore.pendingChange) {
-        return this.sendJSON(req, res, 409, {
-          error: "Keep or undo the pending change before making another guarded change.",
-          settings: this.configStore.buildManifest(local, this.listenerStatus()),
-        });
-      }
+      if (this.configStore.pendingChange) return { status: 409, body: { error: "Keep or undo the pending change before making another guarded change." } };
       this.configStore.beginGuardedChange(
         guardedKeys,
         `LAN port ${updates.lanPort ?? prevLANPort}`,
@@ -1686,8 +1753,7 @@ export class WindowsHostServer {
     if ("remoteAccessEnabled" in updates || "lanPort" in updates) {
       await this.syncLANListener();
     }
-
-    this.sendJSON(req, res, 200, this.configStore.buildManifest(local, this.listenerStatus()));
+    return null;
   }
 
   // MARK: - Local CLI Pipe Dispatch (`cantrip status|pair|hooks|goal|lease|tab|config`)
@@ -1778,6 +1844,12 @@ export class WindowsHostServer {
       return { ok: false, error: "Usage: cantrip tab [list|new]" };
     }
 
+    // `cantrip cluster join`, `leave` or `approve` wrote the cluster files from its own process.
+    if (command === "cluster-changed") {
+      if (this.cluster || this.clusterFilesExist()) (await this.loadCluster()).reload();
+      return { ok: true };
+    }
+
     if (command === "config") {
       const cfg = this.configStore.current as unknown as Record<string, unknown>;
       if (sub === "list" || !args[0]) return { ok: true, data: cfg };
@@ -1794,6 +1866,8 @@ export class WindowsHostServer {
         if (UI_ONLY_KEYS.has(key)) {
           return { ok: false, error: `'${key}' is security-sensitive and can only be changed in the Settings window on this PC.` };
         }
+        const refusal = this.cluster?.settings.configRefusal(key);
+        if (refusal) return { ok: false, error: refusal };
         const raw = args.slice(2).join(" ");
         const parsed = raw === "true" ? true : raw === "false" ? false : /^\d+$/.test(raw) ? Number(raw) : raw;
         const { updates, errors } = this.configStore.validateChanges({ [key]: parsed }, true);

@@ -2,11 +2,12 @@
 // scoped secret delivery and the local health endpoint. Used by the standalone
 // Linux member (`cantrip-member`, the seed of the phase 3 `cantrip-witness`).
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { cryptoReady, generateDeviceKey, hashHex, randomNonceText, sign, type DeviceKeyPair } from "./crypto";
+import { cryptoReady, hashHex, randomNonceText, sign, type DeviceKeyPair } from "./crypto";
+import { fileKeyStore, loadOrCreate, type DeviceKeyStore } from "./keyStore";
 import { openEnvelope, type SecretEnvelope } from "./secrets";
 import { CLUSTER_PROTOCOL_VERSION, requestAuthText, type DeviceTier, type Role } from "./protocol";
 import { probeLocal, type ProbeReport } from "./probe";
@@ -24,6 +25,8 @@ export interface Membership {
   secrets: Array<{ name: string; version: number }>;
   seen: Record<string, number>;
   lastHeartbeat: number;
+  /** Full members only: who coordinates, with its key pinned at the join (hostMember.ts). */
+  cluster?: { name: string; coordinatorId: string; coordinatorName: string; coordinatorKey: string };
 }
 
 export type Fetch = (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => Promise<{ status: number; json(): Promise<unknown> }>;
@@ -33,14 +36,9 @@ const defaultFetch: Fetch = async (url, init) => {
   return { status: res.status, json: () => res.json() };
 };
 
-function writePrivate(path: string, text: string): void {
+export function writePrivate(path: string, text: string): void {
   const tmp = `${path}.${process.pid}.tmp`;
   writeFileSync(tmp, text, { mode: 0o600 });
-  try {
-    chmodSync(tmp, 0o600);
-  } catch {
-    /* Windows */
-  }
   renameSync(tmp, path);
 }
 
@@ -50,28 +48,26 @@ export class MemberAgent {
   private key: DeviceKeyPair | null = null;
   private server: Server | null = null;
   lastProbe: ProbeReport | null = null;
+  protected readonly keys: DeviceKeyStore;
 
   constructor(
     readonly stateDir: string,
     readonly tier: DeviceTier = "linux-member",
-    private readonly http: Fetch = defaultFetch,
-    private readonly clock: () => number = Date.now,
+    protected readonly http: Fetch = defaultFetch,
+    protected readonly clock: () => number = Date.now,
     readonly diskPath = stateDir,
+    keys?: DeviceKeyStore,
   ) {
-    mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+    // A full member's folder appears with its first join, so a single device has none.
+    if (tier === "linux-member") mkdirSync(stateDir, { recursive: true, mode: 0o700 });
     this.keyPath = join(stateDir, "device-key.json");
     this.membershipPath = join(stateDir, "membership.json");
+    this.keys = keys ?? fileKeyStore(this.keyPath);
   }
 
   async deviceKey(): Promise<DeviceKeyPair> {
     await cryptoReady();
-    if (this.key) return this.key;
-    if (existsSync(this.keyPath)) {
-      this.key = JSON.parse(readFileSync(this.keyPath, "utf8")) as DeviceKeyPair;
-    } else {
-      this.key = generateDeviceKey();
-      writePrivate(this.keyPath, JSON.stringify(this.key));
-    }
+    this.key ??= loadOrCreate(this.keys);
     return this.key;
   }
 
@@ -84,17 +80,27 @@ export class MemberAgent {
     }
   }
 
-  private save(m: Membership): void {
+  protected save(m: Membership): void {
+    mkdirSync(this.stateDir, { recursive: true, mode: 0o700 });
     writePrivate(this.membershipPath, JSON.stringify(m));
+  }
+
+  protected forgetKey(): void {
+    this.key = null;
+  }
+
+  protected removeFile(path: string): void {
+    rmSync(path, { force: true });
   }
 
   /** After removal: erase the key, the membership and every cached value (design 10.5 step 3). */
   eraseClusterMaterial(): void {
-    for (const p of [this.keyPath, this.membershipPath]) rmSync(p, { force: true });
+    for (const p of [this.membershipPath, join(this.stateDir, "pending-join.json")]) rmSync(p, { force: true });
     this.key = null;
+    this.keys.delete();
   }
 
-  private async signedHeaders(deviceId: string, method: string, path: string, body: string): Promise<Record<string, string>> {
+  protected async signedHeaders(deviceId: string, method: string, path: string, body: string): Promise<Record<string, string>> {
     const key = await this.deviceKey();
     const ts = this.clock();
     const nonce = randomNonceText();
@@ -112,11 +118,12 @@ export class MemberAgent {
   async requestJoin(address: string, opts: { deviceId?: string; name?: string; roles?: Role[]; protocol?: number } = {}): Promise<{ requestId: string; code: string | null; deviceId: string }> {
     const key = await this.deviceKey();
     const deviceId = opts.deviceId ?? sanitizeId(hostname());
-    const roles: Role[] = opts.roles ?? (this.tier === "linux-member" ? ["executor"] : ["runner", "executor"]);
+    const roles: Role[] = opts.roles ?? (this.tier === "linux-member" ? ["executor"] : ["runner", "executor", "service", "storage"]);
     const body = JSON.stringify({ deviceId, name: opts.name ?? deviceId, publicKey: key.publicKey, tier: this.tier, roles, nonce: randomUUID(), protocol: opts.protocol ?? CLUSTER_PROTOCOL_VERSION });
     const res = await this.http(`${trimSlash(address)}/cluster/v1/join`, { method: "POST", headers: { "content-type": "application/json" }, body });
     const json = (await res.json()) as { requestId?: string; code?: string | null; error?: string };
     if (res.status !== 202 || !json.requestId) throw new Error(json.error ?? `join failed (${res.status})`);
+    mkdirSync(this.stateDir, { recursive: true, mode: 0o700 });
     writePrivate(join(this.stateDir, "pending-join.json"), JSON.stringify({ address, requestId: json.requestId, deviceId, roles }));
     return { requestId: json.requestId, code: json.code ?? null, deviceId };
   }
@@ -127,7 +134,7 @@ export class MemberAgent {
     if (!existsSync(pendingPath)) return this.membership() ? "admitted" : "expired";
     const pending = JSON.parse(readFileSync(pendingPath, "utf8")) as { address: string; requestId: string; deviceId: string };
     const res = await this.http(`${trimSlash(pending.address)}/cluster/v1/join/${pending.requestId}`, { method: "GET", headers: {} });
-    const json = (await res.json()) as { state?: string; device?: { roles: Role[]; tier: DeviceTier } | null; clusterId?: string; epoch?: number };
+    const json = (await res.json()) as { state?: string; device?: { roles: Role[]; tier: DeviceTier } | null; clusterId?: string; epoch?: number; clusterName?: string; coordinator?: string; coordinatorName?: string; coordinatorKey?: string };
     const state = (json.state ?? "expired") as "pending" | "admitted" | "refused" | "expired";
     if (state === "admitted" && json.device && json.clusterId) {
       this.save({
@@ -143,6 +150,7 @@ export class MemberAgent {
         secrets: [],
         seen: {},
         lastHeartbeat: 0,
+        ...(this.tier === "member" ? { cluster: { name: json.clusterName ?? "Cantrip", coordinatorId: json.coordinator ?? "", coordinatorName: json.coordinatorName ?? json.coordinator ?? "", coordinatorKey: json.coordinatorKey ?? "" } } : {}),
       });
       rmSync(pendingPath, { force: true });
     } else if (state !== "pending") {

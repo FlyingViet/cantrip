@@ -129,9 +129,10 @@ public enum ClusterCrypto {
         return out.map { String(format: "%02x", $0) }.joined()
     }
 
-    /// What people compare on two screens: the first 16 hex digits of the key's digest, in fours.
+    /// What people compare on two screens: the first 16 hex digits of the key's SHA-256, in fours
+    /// (SHA-256 so a phone or browser can show its own without libsodium).
     public static func fingerprint(_ publicKey: String) -> String {
-        let hex = Array(hashHex(publicKey).prefix(16))
+        let hex = Array(SHA256.hash(data: Data(publicKey.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined())
         return stride(from: 0, to: hex.count, by: 4).map { String(hex[$0..<min($0 + 4, hex.count)]) }.joined(separator: " ")
     }
 

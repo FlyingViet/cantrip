@@ -203,7 +203,7 @@ export class HostMemoryReader {
 
 // MARK: - 2. Shared MCP Servers Store
 
-interface StoredMCPServer {
+export interface StoredMCPServer {
   name: string;
   remote: boolean;
   oauth: boolean;
@@ -261,6 +261,21 @@ export class HostMCPStore {
       if (typeof overrides[role] === "boolean") return !overrides[role];
       return role === "home" && DEFAULT_HOME_EXCLUDED_MCP_SERVERS.has(lower);
     });
+  }
+
+  /** The stored servers, for the cluster's signed tool-server bundle. */
+  definitions(): StoredMCPServer[] {
+    return structuredClone(this.doc.servers);
+  }
+
+  /** Replaces the servers a cluster installed here earlier; this PC's own servers are never touched. */
+  replaceManaged(previous: string[], next: StoredMCPServer[]): void {
+    const kept = this.doc.servers.filter((s) => !previous.includes(s.name));
+    const added = next.map((n) => this.doc.servers.find((s) => s.name === n.name && previous.includes(s.name) && s.command === n.command && JSON.stringify(s.args ?? []) === JSON.stringify(n.args ?? [])) ?? n);
+    const servers = [...kept, ...added];
+    if (JSON.stringify(servers) === JSON.stringify(this.doc.servers)) return;
+    this.doc.servers = servers;
+    this.save();
   }
 
   /** Never returns raw env vars or auth headers — exposes state and boolean `credentials` only. */
@@ -394,6 +409,15 @@ export class HostSkillsStore {
 
   private saveState(): void {
     writeAtomicJSON(this.stateFile, { disabled: [...this.disabled].sort() });
+  }
+
+  /** Folder names in Cantrip's own library; `all` includes skills turned off here. */
+  libraryNames(all = false): string[] {
+    if (!existsSync(this.libraryDir)) return [];
+    return readdirSync(this.libraryDir, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && !e.name.startsWith(".") && existsSync(join(this.libraryDir, e.name, "SKILL.md")) && (all || !this.disabled.has(e.name)))
+      .map((e) => e.name)
+      .sort();
   }
 
   private discover(): Array<{ name: string; description?: string; enabled: boolean; backends: string[] }> {

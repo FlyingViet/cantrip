@@ -1,13 +1,17 @@
 // `cantrip cluster ...` on a host. Works on the local kernel file directly, so it
 // needs no running server and starts nothing. With no kernel, only `status` answers
 // (one device, every role) and nothing is created.
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { cryptoReady, generateDeviceKey, sign, type DeviceKeyPair } from "./crypto";
 import { ClusterError, ClusterKernel } from "./kernel";
+import { CREDENTIAL_TARGET, credentialHelper, credentialKeyStore, fileKeyStore, loadOrCreate, type DeviceKeyStore } from "./keyStore";
 import { approvalText, removalText, type Role } from "./protocol";
-import { clusterStatus, renderStatus, singleDeviceStatus } from "./status";
+import { clusterStatus, memberStatus, renderStatus, singleDeviceStatus } from "./status";
+import { HostMember } from "./hostMember";
+import { sanitizeId, type Fetch } from "./member";
 import { migrateWorkers } from "./migration";
 
 export interface ClusterCliIO {
@@ -20,6 +24,12 @@ export interface ClusterCliIO {
   /** Asks the person at the console to confirm; returns their typed answer. */
   prompt(question: string): Promise<string>;
   now(): number;
+  /** Where this device's key is; a file unless the caller says otherwise. */
+  keyStore?: DeviceKeyStore;
+  /** Tells the running app that `cantrip cluster` changed its files. */
+  announce?(): Promise<void>;
+  http?: Fetch;
+  wait?(ms: number): Promise<void>;
 }
 
 /** Environment markers that mean an agent, a hook, the sandbox or `secret run` is asking. */
@@ -44,17 +54,16 @@ export function clusterPaths(dataDir: string, workersFile: string): ClusterPaths
   return { dir: join(dataDir, "cluster"), kernel: join(dataDir, "cluster", "kernel.sqlite"), key: join(dataDir, "cluster", "device-key.json"), workers: workersFile };
 }
 
+/** The key in a private file: tests and throwaway clusters. A real PC passes `credentialKeyStore`. */
 export function loadOrCreateKey(path: string): DeviceKeyPair {
-  if (existsSync(path)) return JSON.parse(readFileSync(path, "utf8")) as DeviceKeyPair;
-  const key = generateDeviceKey();
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  writeFileSync(path, JSON.stringify(key), { mode: 0o600 });
-  try {
-    chmodSync(path, 0o600);
-  } catch {
-    /* Windows */
-  }
-  return key;
+  return loadOrCreate(fileKeyStore(path));
+}
+
+/** This PC's own store: Windows Credential Manager, one entry per Cantrip data folder. */
+export function hostKeyStore(paths: ClusterPaths, platform: string = process.platform): DeviceKeyStore {
+  if (platform !== "win32") return fileKeyStore(paths.key);
+  const folder = createHash("sha256").update(paths.dir.toLowerCase()).digest("hex").slice(0, 12);
+  return credentialKeyStore(paths.key, credentialHelper, `${CREDENTIAL_TARGET}/${folder}`);
 }
 
 function flag(args: string[], name: string): string | undefined {
@@ -80,8 +89,53 @@ export async function runClusterCli(args: string[], paths: ClusterPaths, io: Clu
   const json = args.includes("--json");
   const now = io.now();
   const hasKernel = ClusterKernel.exists(paths.kernel);
+  const keys = io.keyStore ?? fileKeyStore(paths.key);
+  const member = new HostMember(paths.dir, keys, io.http);
+  const membership = member.membership();
 
   try {
+    if (sub === "join") {
+      const refusal = ownerConsoleRefusal(io);
+      if (refusal) {
+        io.err(refusal);
+        return 2;
+      }
+      if (hasKernel) throw new ClusterError("exists", "This PC already coordinates a cluster.", 409);
+      if (!positional[0]) throw new ClusterError("no-address", "Give the other device's address: `cantrip cluster join https://desk-a.example.ts.net`.");
+      const name = flag(rest, "--name") ?? hostname();
+      const { code } = await member.requestJoin(positional[0], { name, deviceId: sanitizeId(name) });
+      io.out(code ? `Code: ${code}\nApprove ${name} in Settings › Devices on the other device or a paired phone, and type this code there. Waiting…` : `Approve ${name} in Settings › Devices on the other device or a paired phone. Waiting…`);
+      for (;;) {
+        const state = await member.pollJoin().catch(() => "pending");
+        if (state === "admitted") {
+          await io.announce?.();
+          io.out(`Joined ${member.membership()?.cluster?.coordinatorName ?? "the cluster"}.`);
+          return 0;
+        }
+        if (state !== "pending") {
+          io.err(state === "refused" ? "The owner refused this device." : "The request expired. Run the command again.");
+          return 1;
+        }
+        await (io.wait ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(2000);
+      }
+    }
+    if (sub === "leave") {
+      const refusal = ownerConsoleRefusal(io);
+      if (refusal) {
+        io.err(refusal);
+        return 2;
+      }
+      if (!membership) throw new ClusterError("not-member", "This PC isn't a member of another device's cluster.");
+      member.eraseClusterMaterial();
+      await io.announce?.();
+      io.out(`Left. This PC's cluster key is erased; its settings keep their last values. Remove it in Settings › Devices on ${membership.cluster?.coordinatorName ?? "the coordinator"} too.`);
+      return 0;
+    }
+    if (sub === "status" && membership) {
+      const status = memberStatus(membership, member.state.steps, hostname());
+      io.out(json ? JSON.stringify(status, null, 2) : renderStatus(status));
+      return 0;
+    }
     if (sub === "status") {
       const status = hasKernel ? withKernel(paths, (k) => clusterStatus(k, now)) : singleDeviceStatus(hostname());
       io.out(json ? JSON.stringify(status, null, 2) : renderStatus(status));
@@ -97,7 +151,7 @@ export async function runClusterCli(args: string[], paths: ClusterPaths, io: Clu
       return 1;
     }
     return await withKernelAsync(paths, async (k) => {
-      const ownerKey = loadOrCreateKey(paths.key);
+      const ownerKey = loadOrCreate(keys);
       const self = k.devices().find((d) => d.publicKey === ownerKey.publicKey);
       const needOwner = async (): Promise<boolean> => {
         const refusal = ownerConsoleRefusal(io);
@@ -126,6 +180,7 @@ export async function runClusterCli(args: string[], paths: ClusterPaths, io: Clu
           const device = k.admit({ ...unsigned, signature: sign(approvalText(unsigned), ownerKey.secretKey) }, now);
           const resealed = k.resealFor(device.id, { id: self!.id, key: ownerKey });
           io.out(`Admitted ${device.name} as ${device.roles.join(" ")}.${resealed.sealed.length ? ` Sealed ${resealed.sealed.length} secret(s) to it.` : ""}`);
+          await io.announce?.();
           if (!k.hasRecoveryKey()) io.out("Next: create the offline recovery key with `cantrip cluster recovery-key --out <file>` and keep it in your password manager.");
           return 0;
         }

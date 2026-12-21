@@ -68,7 +68,8 @@ public enum ClusterText {
     public static func canonical(_ domain: String, _ fields: [(String, String)]) throws -> String {
         var lines = ["cantrip-cluster/\(domain)/v1"]
         for (key, value) in fields {
-            if value.contains("\n") || value.contains("\r") || key.contains("=") || key.contains("\n") {
+            // Bytes, not Characters: "\r\n" is one Character, so `contains("\n")` misses it.
+            if value.utf8.contains(where: { $0 == 10 || $0 == 13 }) || key.contains("=") || key.utf8.contains(10) {
                 throw ClusterError(code: "unsignable", message: "field \(key) cannot be signed: contains a line break")
             }
             lines.append("\(key)=\(value)")

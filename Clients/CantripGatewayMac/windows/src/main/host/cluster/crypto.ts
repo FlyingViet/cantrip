@@ -1,7 +1,7 @@
 // Cluster cryptography: libsodium only (design section 11.2, owner decision 5).
 // Device identity is one Ed25519 key pair; its X25519 form receives sealed boxes.
 // Nothing here implements a cipher: every primitive is a libsodium call.
-import { createPublicKey, verify as nodeVerify } from "node:crypto";
+import { createHash, createPublicKey, verify as nodeVerify } from "node:crypto";
 import sodium from "libsodium-wrappers";
 
 let readyPromise: Promise<void> | null = null;
@@ -101,9 +101,9 @@ export function hashHex(text: string): string {
   return Buffer.from(s().crypto_generichash(32, Buffer.from(text, "utf8"), null)).toString("hex");
 }
 
-/** What people compare on two screens: the first 16 hex digits of the key's digest, in fours. */
+/** What people compare on two screens: the first 16 hex digits of the key's SHA-256, in fours (SHA-256 so a phone or browser can show its own without libsodium). */
 export function fingerprint(publicKey: string): string {
-  return hashHex(publicKey).slice(0, 16).replace(/(.{4})(?=.)/g, "$1 ");
+  return createHash("sha256").update(publicKey, "utf8").digest("hex").slice(0, 16).replace(/(.{4})(?=.)/g, "$1 ");
 }
 
 export function wipe(bytes: Uint8Array): void {

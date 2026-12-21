@@ -2,6 +2,7 @@
 // kernel file the view is computed without creating one: one device, every role.
 import { CLUSTER_PROTOCOL_VERSION, TIER_ROLES, type Role } from "./protocol";
 import type { ClusterKernel, DeviceRecord } from "./kernel";
+import type { Membership } from "./member";
 
 export interface StatusDevice {
   id: string;
@@ -59,6 +60,24 @@ export function singleDeviceStatus(name: string): ClusterStatus {
     secrets: [],
     joinRequests: [],
     recoveryKey: false,
+  };
+}
+
+/** A member's own view: itself, who coordinates it and what still needs a person here. */
+export function memberStatus(m: Membership, steps: Record<string, string[]>, name: string): ClusterStatus {
+  const device = (id: string, label: string, roles: string[], state: string, pending: string[]): StatusDevice => ({ id, name: label, tier: "member", roles, state, protocol: CLUSTER_PROTOCOL_VERSION, load: "—", capabilities: [], backends: [], probe: {}, pending });
+  return {
+    ...singleDeviceStatus(name),
+    cluster: true,
+    clusterId: m.clusterId,
+    name: m.cluster?.name ?? "Cantrip",
+    epoch: m.epoch,
+    coordinator: m.cluster?.coordinatorId ?? null,
+    devices: [
+      device(m.cluster?.coordinatorId ?? "coordinator", m.cluster?.coordinatorName ?? "Coordinator", ["coordinator"], "ready", []),
+      device(m.deviceId, name, m.roles, m.state, Object.keys(steps).sort().flatMap((k) => steps[k])),
+    ],
+    recoveryKey: true,
   };
 }
 

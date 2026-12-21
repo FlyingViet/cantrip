@@ -40,7 +40,7 @@ export async function runCantripCli(argv: string[], endpointFile = defaultCliEnd
       "  lease [list|release] [id]",
       "  tab [list|new]            List or create local host tabs",
       "  config [get|set] [k] [v]  Read or update host settings",
-      "  cluster status|approve|cordon|uncordon|drain|remove|recovery-key|hold|lease|secret|migrate",
+      "  cluster status|join|leave|approve|cordon|uncordon|drain|remove|recovery-key|hold|lease|secret|migrate",
     ].join("\n"));
     return 0;
   }
@@ -48,8 +48,12 @@ export async function runCantripCli(argv: string[], endpointFile = defaultCliEnd
   if (cmd === "cluster") {
     const idx = args.findIndex((a) => a.toLowerCase() === "cluster");
     const workers = join(homedir(), ".cache", "Cantrip", "fleet", "workers.json");
-    const { runClusterCli, clusterPaths } = await import("./cluster/clusterCli.js");
-    return runClusterCli(args.slice(idx + 1), clusterPaths(dirname(endpointFile), workers), {
+    const { runClusterCli, clusterPaths, hostKeyStore } = await import("./cluster/clusterCli.js");
+    const paths = clusterPaths(dirname(endpointFile), workers);
+    return runClusterCli(args.slice(idx + 1), paths, {
+      keyStore: hostKeyStore(paths),
+      // The app may not be running; it reads the files when it starts.
+      announce: async () => void (await sendCliCommand(endpointFile, "cluster-changed", [], {}).catch(() => undefined)),
       out: (l) => console.log(l),
       err: (l) => console.error(l),
       env: process.env,

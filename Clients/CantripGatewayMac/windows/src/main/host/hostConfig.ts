@@ -62,6 +62,12 @@ interface StoredHostConfig {
   localAPIKeyEnc?: string;
 }
 
+/** What a cluster adds to the settings manifest. */
+export interface ClusterSettingsView {
+  stamp(): string | null;
+  decorate(manifest: Record<string, unknown>, local: boolean): Record<string, unknown>;
+}
+
 export interface HostListenerStatus {
   loopbackPort: number;
   lanPort: number | null;
@@ -221,6 +227,8 @@ export class HostConfigStore {
   private revisionHash: string;
   private pending: HostSettingsPending | null = null;
   private onMutate: (() => void) | null = null;
+  /** Set only while this PC is in a cluster (cluster/settings.ts): a single device's manifest and revision stay as they are. */
+  private clusterView: ClusterSettingsView | null = null;
 
   constructor(private readonly file: string, private readonly box: SecretBox) {
     const defaults = defaultHostConfig();
@@ -252,7 +260,12 @@ export class HostConfigStore {
   }
 
   get revision(): string {
-    return this.revisionHash;
+    const stamp = this.clusterView?.stamp();
+    return stamp ? `${this.revisionHash}-${stamp}` : this.revisionHash;
+  }
+
+  setClusterView(view: ClusterSettingsView | null): void {
+    this.clusterView = view;
   }
 
   get pendingChange(): HostSettingsPending | null {
@@ -681,7 +694,7 @@ export class HostConfigStore {
 
     const manifest: Record<string, unknown> = {
       version: 1,
-      revision: this.revisionHash,
+      revision: this.revision,
       mac: c.hostName,
       local,
       pages,
@@ -697,7 +710,18 @@ export class HostConfigStore {
       };
     }
     if (result) manifest.result = result;
-    return manifest;
+    return this.clusterView ? this.clusterView.decorate(manifest, local) : manifest;
+  }
+
+  /** The manifest without what a cluster adds. */
+  plainManifest(listener: HostListenerStatus): Record<string, unknown> {
+    const view = this.clusterView;
+    this.clusterView = null;
+    try {
+      return this.buildManifest(false, listener);
+    } finally {
+      this.clusterView = view;
+    }
   }
 
   /** Validates and applies `changes`, returning field errors if any key is invalid. */
