@@ -107,6 +107,12 @@ final class TabModelCLIXCTests: XCTestCase {
         XCTAssertNil(tab.tabMetadata.claudeModelSettings)
         let missing = await refused(["id": UUID().uuidString])
         XCTAssertTrue(missing?.contains("No open tab") == true, missing ?? "accepted")
+        // A host-spawned process with no tab of its own is refused, not treated as the terminal.
+        let unverified = TabInsight.handle(["command": "tab", "action": "model", "id": tab.id.uuidString,
+                                            "model": "sonnet", "_verifiedCaller": "unverified", "from": "unverified"],
+                                           manager: manager)
+        XCTAssertTrue((unverified["error"] as? String)?.contains("Only Cantrip Home") == true, "\(unverified)")
+        XCTAssertNil(tab.tabMetadata.claudeModelSettings)
         // Another tab that isn't its parent (or Home) can't change it.
         XCTAssertThrowsError(try TabControlService.model(tabReference: tab.id.uuidString, model: "sonnet", effort: nil,
                                                          backend: nil, from: UUID(), manager: manager)) { error in

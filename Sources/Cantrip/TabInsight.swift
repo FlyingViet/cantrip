@@ -362,6 +362,10 @@ enum TabInsight {
                 return result.json
             case "model":
                 guard let id = request["id"] as? String else { throw Failure("Which tab? Give its ID.") }
+                // A host-spawned process with no tab of its own isn't the terminal: it can't change a model.
+                guard request["_verifiedCaller"] as? String != "unverified" else {
+                    throw Failure("Only Cantrip Home, the terminal, the tab or its parent can change a tab's model.")
+                }
                 let from = (request["from"] as? String).flatMap { UUID(uuidString: $0) }
                 let result = try TabControlService.model(
                     tabReference: id,

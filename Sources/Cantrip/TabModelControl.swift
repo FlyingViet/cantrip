@@ -72,6 +72,9 @@ extension TabControlService {
         guard !target.isLocalPrivate else {
             throw TabControlError(409, "Private Local cannot use cloud models. Open Private Local Settings.")
         }
+        guard !target.isPrivate || callerID == nil || callerID == target.id else {
+            throw TabControlError(403, "A private tab's model changes only in its own Tab Settings.")
+        }
         guard !target.isCantripHomeBackground else {
             throw TabControlError(409, "Background runs use Cantrip Home's model. Change it in Home.")
         }
