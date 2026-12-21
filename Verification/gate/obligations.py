@@ -733,4 +733,8 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
               "(and wakes when a slot frees or when the planner said after-current-task), while handoffs marked "
               "dependsOn that waiter, explicit user Queue messages, exclusive deploy waits and dirty-file overlaps "
               "stay queued"),
+        suite("suite-done-when-landing", ["DoneWhenLandingXCTests"],
+              "a child tab's handoff graded not met only because its commit wasn't on origin/main is re-checked once, "
+              "with git's word that it is there now, and ends met with nothing sent to any tab; nothing is re-checked "
+              "while the commit isn't on the remote branch, whatever the record says"),
     ]

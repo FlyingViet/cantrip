@@ -57,6 +57,9 @@ struct CantripHomeDelegation: Codable, Equatable, Identifiable {
     var doneWhenRechecks: Int?
     /// The newest later reply a re-check read; a re-check waits for a newer one.
     var doneWhenCheckedThrough: UUID?
+    /// The commit Cantrip found on the remote branch for a child tab's work after its check said
+    /// not met (`CantripHomeLanding`); it is re-checked with that fact once.
+    var doneWhenLanded: String?
     /// Each check's result, oldest first (`CantripHomeDoneWhen.historyLimit`).
     var doneWhenHistory: [CantripHomeDoneWhen.HistoryEntry]?
     /// Proofs that can only exist after the turn (`CantripHomeProvedLater`): never part of the
@@ -132,6 +135,7 @@ struct CantripHomeDelegation: Codable, Equatable, Identifiable {
             check["note"] = doneWhenNote
             check["sendBacks"] = doneWhenSendBacks
             check["rechecks"] = doneWhenRechecks
+            check["landed"] = doneWhenLanded
             check["doneNow"] = CantripHomeDoneWhen.label(doneWhenState, waiting: doneWhenWaiting)
             check["summary"] = CantripHomeProvedLater.summary(doneWhenState, waiting: doneWhenWaiting, later: provedLater)
             check["later"] = provedLater?.map(\.snapshot)
@@ -254,7 +258,7 @@ final class CantripHomeDelegations {
     nonisolated static let promptLimit = 6_000
     nonisolated static let resultLimit = 600
 
-    private weak var manager: SessionManager?
+    private(set) weak var manager: SessionManager?
     var attachedManager: SessionManager? { manager }
     private var observers: [UUID: AnyCancellable] = [:]
     private var sessionsObserver: AnyCancellable?
@@ -618,6 +622,9 @@ final class CantripHomeDelegations {
         // Later proofs of finished handoffs: each gets its scheduled check once, and one still
         // waiting after that check is graded again when its tab says something new.
         refreshProvedLater(handoffs, activeTabs: &activeTabs, now: now)
+        // A child tab's handoff checked before its commits reached the remote: checked once more
+        // when Cantrip sees them there.
+        refreshLandingRechecks(handoffs, now: now)
         for id in observers.keys where !activeTabs.contains(id) {
             observers[id] = nil
         }
@@ -798,7 +805,7 @@ final class CantripHomeDelegations {
             == handoff.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private var childStore: ChildTabStore { manager?.childTabs?.store ?? .shared }
+    var childStore: ChildTabStore { manager?.childTabs?.store ?? .shared }
 
     /// One handoff brought up to date: an active one follows its request into a child tab (or
     /// back) and is read from its tab; a finished one in a child tab follows the child's merge.
@@ -1052,7 +1059,9 @@ final class CantripHomeDelegations {
     }
 
     /// Re-checks running now (handoff IDs).
-    private var doneWhenRechecksRunning: Set<UUID> = []
+    var doneWhenRechecksRunning: Set<UUID> = []
+    /// When each child tab's landing was last looked for (`CantripHomeLanding`), by handoff and child state.
+    var landingProbes: [String: Date] = [:]
     /// Later proofs being graded now (item IDs; CantripHomeProvedLaterChecks).
     var provedLaterChecksRunning: Set<UUID> = []
 
@@ -1085,7 +1094,7 @@ final class CantripHomeDelegations {
 
     /// Updates a re-checked handoff in place: its card in Home's chat (or its Background entry)
     /// and, through `refresh`, the handoff log. A check that didn't run still counts toward the cap.
-    private func applyRecheck(_ id: UUID, through: UUID, verdict: Result<CantripHomeDoneWhen.Verdict, Error>,
+    func applyRecheck(_ id: UUID, through: UUID, verdict: Result<CantripHomeDoneWhen.Verdict, Error>,
                               now: Date = Date()) {
         guard let manager else { return }
         func decide(_ handoff: CantripHomeDelegation) -> CantripHomeDelegation {
