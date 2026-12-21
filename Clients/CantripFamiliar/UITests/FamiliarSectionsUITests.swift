@@ -73,6 +73,8 @@ final class FamiliarSectionsUITests: XCTestCase {
         let comingUp = element(app, "familiar.comingUp")
         comingUp.swipeUpUntilVisible(app, attempts: 10)
         XCTAssertTrue(comingUp.waitForExistence(timeout: 10), "Coming up never appeared")
+        app.swipeUp()
+        XCTAssertFalse(app.staticTexts["Live from your Mac"].exists, "the live views section was removed")
         shot("dashboard-coming-up")
     }
 

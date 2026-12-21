@@ -156,11 +156,9 @@ final class FamiliarStore: ObservableObject {
 
         async let suggestionsFetch: Void = refreshSuggestions(remote: remote, force: !silent)
         async let tasksFetch: Void = refreshDashboard(remote: remote, force: !silent)
-        async let viewsFetch: Void = remote.refreshHomeViews(force: !silent)
         async let connectFetch: Void = remote.refreshFamiliarConnect()
         async let upcomingFetch: Void = refreshUpcoming(remote: remote, force: !silent)
-        _ = await (suggestionsFetch, tasksFetch, viewsFetch, connectFetch, upcomingFetch)
-        await remote.refreshHomeViewThumbnails()
+        _ = await (suggestionsFetch, tasksFetch, connectFetch, upcomingFetch)
         resolveApprovals(session: remote.selectedSession)
     }
 

@@ -1,22 +1,14 @@
 import SwiftUI
 
-/// The life dashboard: a sentence about the day, then tiles from Home's tracker records, then
-/// Home's live views (calendar, homelab, project status) whose values Cantrip reads from
-/// read-only tools itself.
+/// The life dashboard: a sentence about the day, Today, the week ahead, tiles from Home's
+/// tracker records, and what's coming up.
 struct FamiliarDashboardSection: View {
     @ObservedObject var store: FamiliarStore
     @ObservedObject var remote: CantripRemoteModel
     var columns: Int = 2
     /// The unfolded Duo shows the suggestion count above this already, so it starts with a title.
     var showsSentence: Bool = true
-    @State private var openedView: CantripHomeViewSummary?
     @Environment(\.colorScheme) private var colorScheme
-
-    static let liveViewsPrompt = """
-    Add a live view to my Familiar dashboard named "Familiar status" with my calendar for today and \
-    tomorrow (personal calendar_events), homelab health (homelab_ops_status) and CrazyGame progress \
-    (crazygame_status), refreshed every 15 minutes, with a Refresh button.
-    """
 
     var body: some View {
         let p = FamiliarPalette.of(colorScheme)
@@ -45,31 +37,9 @@ struct FamiliarDashboardSection: View {
             if store.upcoming != nil || store.upcomingError != nil {
                 FamiliarComingUp(store: store)
             }
-            liveViews(p)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("familiar.dashboard")
-        .sheet(item: $openedView) { summary in
-            NavigationStack {
-                CantripHomeViewScreen(remote: remote, summary: summary) {
-                    openedView = nil
-                    store.openCompanion()
-                }
-                .navigationTitle(summary.name)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Done") { openedView = nil }
-                    }
-                    ToolbarItem(placement: .primaryAction) {
-                        Button("Ask") {
-                            openedView = nil
-                            store.askFamiliarInChat("Let's talk about my “\(summary.name)” view on the dashboard. What stands out right now?")
-                        }
-                    }
-                }
-            }
-        }
     }
 
     private func tileView(_ tile: FamiliarDashboardTile) -> some View {
@@ -80,49 +50,6 @@ struct FamiliarDashboardSection: View {
         }
     }
 
-    @ViewBuilder
-    private func liveViews(_ p: FamiliarPalette) -> some View {
-        Text("Live from your Mac")
-            .font(FamiliarType.rounded(18, .semibold))
-            .foregroundStyle(p.ink)
-            .padding(.top, 6)
-            .accessibilityAddTraits(.isHeader)
-        if remote.homeViews.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(remote.homeViewsError ?? "No live views yet.")
-                    .font(FamiliarType.rounded(15))
-                    .foregroundStyle(p.secondary)
-                Button {
-                    store.askFamiliarInChat(Self.liveViewsPrompt)
-                } label: {
-                    Label("Ask Familiar to add calendar, homelab and CrazyGame", systemImage: "plus.bubble")
-                        .font(FamiliarType.rounded(15, .semibold))
-                        .foregroundStyle(p.accent)
-                        .multilineTextAlignment(.leading)
-                        .frame(minHeight: 44, alignment: .leading)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("familiar.dashboard.addViews")
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .familiarGlass(cornerRadius: 24)
-        } else {
-            // One column fewer than the tiles, so view titles stay readable.
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: max(1, columns - 1)), spacing: 12) {
-                ForEach(remote.homeViews) { view in
-                    Button {
-                        guard CantripSwipeTaps.allowsTap() else { return }
-                        openedView = view
-                    } label: {
-                        CantripHomeViewThumbnail(view: view, detail: remote.homeViewThumbnails[view.id], remote: remote, height: 180)
-                    }
-                    .buttonStyle(.plain)
-                    .viewThumbnailAccessibility(view)
-                    .accessibilityIdentifier("familiar.dashboard.view.\(view.name)")
-                }
-            }
-        }
-    }
 }
 
 /// "Good morning. X is due Wednesday. 2 things need a yes." Built from real data only.

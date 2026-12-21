@@ -10,7 +10,7 @@ A personal companion for iPhone and iPhone Duo, paired with your Cantrip Mac. It
   the topic. Sending messages, spending money, placing orders and booking still need Cantrip's own
   confirmation after you approve.
 - **Dashboard:** tiles for Today, Bills, Follow-ups, Interviews and Trips, built from the records of
-  your Home trackers, plus the Home views on the Mac (calendar, homelab, projects). A tracker that
+  your Home trackers, with This week and Coming up above and below them. A tracker that
   is missing or hasn't run says so instead of showing filler. Tap a tile for detail, or ask the
   Companion about it. Account numbers and confirmation codes stay off the screen.
 - **Companion:** chat and full-duplex voice with Familiar, which has the same tools and context as

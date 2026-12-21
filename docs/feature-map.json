@@ -895,7 +895,7 @@
         "Clients/CantripFamiliar/Sources/FamiliarHostClient.swift",
         "Clients/CantripFamiliar/UITests/FamiliarSectionsUITests.swift"
       ],
-      "navigation": "Open Familiar -> Suggestions (Approve, Edit, Later, Dismiss on each card; approved cards show their outcome), Dashboard (This week: a 7-day strip with a now line and bills, trips and one-off reminders by day; Coming up: one-off Home tasks with Home's own Pause/Cancel; tiles from the Home trackers plus live Home views; tap a tile for detail or Ask Familiar), Companion (chat and voice).",
+      "navigation": "Open Familiar -> Suggestions (Approve, Edit, Later, Dismiss on each card; approved cards show their outcome), Dashboard (This week: a 7-day strip with a now line and bills, trips and one-off reminders by day; Coming up: one-off Home tasks with Home's own Pause/Cancel; tiles from the Home trackers; tap a tile for detail or Ask Familiar), Companion (chat and voice).",
       "driver": "xcuitest",
       "simDevice": "iPhone",
       "spec": {
