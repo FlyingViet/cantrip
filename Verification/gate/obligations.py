@@ -674,4 +674,7 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
               "with nothing sent back, one step per proof however often Home refreshes, a due step runs Cantrip's "
               "own check of that one proof once and delivers no message, stored items decode leniently; telemetry "
               "counts waiting apart from failed; cantrip handoffs --json has the notes unless --no-notes"),
+        suite("suite-home-prefix-counts-own-turns", ["HomeFTS5RetrievalXCTests"],
+              "Home's prefix, suffix and prompt-usage test in the process that runs the other Home suites: Home "
+              "starts from a restored transcript and the test counts only its own two turns"),
     ]

@@ -786,7 +786,18 @@ final class HomeFTS5RetrievalXCTests: XCTestCase {
         // Run two turns through an attended Home session and assert byte-identical `homeProtocol` +
         // per-turn suffix placement + HomeRepeatedData compaction + PromptUsage telemetry!
         let backend = CaptureHomeBackend()
+        // Home's ID is fixed and a new session restores its transcript from the store every test in
+        // this process shares, so Home may start with turns another test left (seeded here: the
+        // order of the suites must not decide the result). This test counts only its own turns.
+        _ = try XCTUnwrap(CantripPaths.xctestHomeDirectory, "Never use the running host's storage")
+        try StateStore.shared.saveMessages(sessionID: ChatSession.cantripHomeID, messages: [
+            ChatMessage(role: .user, text: "Left by an earlier test"),
+            ChatMessage(role: .assistant, text: "Left by an earlier test."),
+        ], sessionTitle: "Cantrip Home")
         let home = ChatSession(id: ChatSession.cantripHomeID, copilotBackend: backend)
+        XCTAssertEqual(home.messages.map(\.text), ["Left by an earlier test", "Left by an earlier test."],
+                       "A new Home session restores the saved transcript")
+        home.messages = []
         home.stateStoreOverride = store
         defer { home.cancel() }
 
@@ -829,7 +840,7 @@ final class HomeFTS5RetrievalXCTests: XCTestCase {
 
         // 3. PromptUsage telemetry records FTS5 retrieval metrics on both turns + compaction savings on turn 2!
         let userMessages = home.messages.filter { $0.role == .user }
-        XCTAssertEqual(userMessages.count, 2)
+        XCTAssertEqual(userMessages.count, 2, "User turns in Home: \(userMessages.map { String($0.text.prefix(60)) })")
         let usage1 = try XCTUnwrap(userMessages[0].promptUsage)
         let ret1 = try XCTUnwrap(usage1.retrieval)
         XCTAssertGreaterThanOrEqual(ret1.snippets, 2)

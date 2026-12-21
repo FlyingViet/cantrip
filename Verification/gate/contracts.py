@@ -44,6 +44,7 @@ def missing_snippets(text: str, snippets: List[str]) -> List[str]:
 RECOVERY = "Sources/Cantrip/Session/ChatSessionRecoveryAndActions.swift"
 LIMITS = "Sources/Cantrip/BackendLimits.swift"
 REMOTE_SSE_MODEL = "Clients/CantripIOS/Sources/Remote/CantripRemoteModel+SSE.swift"
+HOME_PREFIX_TEST = "Tests/DuplexVoiceTests/HomeFTS5RetrievalXCTests.swift"
 
 CONTRACTS = [
     Contract(
@@ -500,6 +501,20 @@ CONTRACTS = [
         ("Clients/CantripGatewayMac/Sources/Home/MacHomeSidebar.swift",
          "isSelected: session.id == selectedTabID)\n                .equatable()",
          "isSelected: session.id == selectedTabID)"),
+    ),
+    Contract(
+        "contract-home-prefix-test-starts-empty",
+        "the Home prefix test saves a leftover Home transcript, sees the new session restore it, and empties "
+        "it before its first turn",
+        [(HOME_PREFIX_TEST,
+          ["func testHomeStaticPrefixStabilityCompactionAndPromptUsageTelemetry()",
+           "try StateStore.shared.saveMessages(sessionID: ChatSession.cantripHomeID, messages: [",
+           "let home = ChatSession(id: ChatSession.cantripHomeID, copilotBackend: backend)",
+           "home.messages = [] home.stateStoreOverride = store",
+           'home.submit("Check the Metal shader cache tuning for Studio builds")',
+           "XCTAssertEqual(userMessages.count, 2,"])],
+        (HOME_PREFIX_TEST, "        home.messages = []\n        home.stateStoreOverride = store",
+         "        home.stateStoreOverride = store"),
     ),
 ]
 
