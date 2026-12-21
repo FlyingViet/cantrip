@@ -21,29 +21,38 @@ on that one host, with no fencing token and no view from any other device
 (`Sources/Cantrip/ResourceLeases.swift:147-165`,
 `Sources/Cantrip/Fleet/FleetLoadBalancer.swift:76-82`).
 
-The owner wants work to spread across as many devices as he adds, treated as
-peers. A single device must remain the default with no added setup or overhead.
-Private data must stay on the device that holds it. The macOS and Windows hosts
-must stay on one contract.
+The owner wants work to spread across as many devices as the owner adds, treated
+as peers. A single device must remain the default with no added setup or overhead,
+and setups without a NAS must be first-class at every size — no user-facing
+guarantee may assume a NAS exists. Private data must stay on the device that
+holds it. The macOS and Windows hosts must stay on one contract.
 
 ## Decision
 
 1. **Roles, not machines.** Any device can be coordinator, session runner,
-   executor, service host or voter, limited by probed capabilities and owner
-   approval.
+   executor, service host or voter (either as a full host or as a lightweight
+   witness-only voter that runs no Cantrip app, sessions or work), limited by
+   probed capabilities and owner approval.
 2. **Replicate only a small coordination kernel.** Membership, the session
    directory, placed work, leases, holds, paired clients and sealed secrets.
    Transcripts and event logs stay with the device running the session.
-3. **Topology follows membership.**
+3. **Topology follows membership, and no topology requires a NAS.**
    - One device, or one coordinator plus helpers: local SQLite, nothing else.
-   - Three or five always-on voters: rqlite as a sidecar holding the kernel. A
-     NAS container can be a voter.
-   - Two always-on devices without a witness: no automatic election. Manual
-     promotion of a standby, built only if needed.
+   - Three or five always-on voters: rqlite as a sidecar holding the kernel,
+     formed either by three or more full hosts or by two hosts plus a
+     standalone `cantrip-witness` witness-only binary or container on any small
+     always-on device (Raspberry Pi, old Mac, Linux box, Windows PC, or NAS
+     container).
+   - Two always-on devices without a witness: primary and standby with
+     continuous kernel copy and first-class manual promotion
+     (`cantrip cluster promote` or a phone approval tap) that raises the epoch
+     and preserves any post-split changes on a deposed primary as a reviewable
+     snapshot. Ships in phase 3 alongside the three-voter cluster.
 4. **The store's leader is not the coordinator.** The coordinator is a lease row
    in the kernel. Its epoch is the fencing token carried by every write and
    every command. An external action records an intent first and is never
-   replayed when its outcome is unknown.
+   replayed when its outcome is unknown. A witness-only voter can lead the
+   store and never coordinate work.
 5. **Private data is pinned.** Work that needs it runs on the device holding the
    OS grant; sessions that read it never move; the kernel holds no private
    content.
@@ -54,13 +63,16 @@ must stay on one contract.
    the leader; clients learn the list and go direct. A Tailscale service name is
    an optional alias.
 8. **Onboarding is one command and one approval tap.** Probing, role
-   assignment, config sync and a canary period are automatic. AI backend
-   sign-ins and OS privacy grants are done by the owner on each device; a device
-   takes no sessions for a backend until its sign-in is verified.
+   assignment, config sync and a canary period are automatic (with
+   `cantrip-witness` pairing through the same one-tap approval, bound strictly
+   to the witness-only role). AI backend sign-ins and OS privacy grants are
+   done by the owner on each device; a device takes no sessions for a backend
+   until its sign-in is verified.
 9. **Secrets are sealed to device keys and stored in the kernel** as signed
    versions, with per-secret scope, delivery as environment variables at launch,
-   a hash-chained audit log, rotation and revocation. AI backend logins are
-   excluded.
+   a hash-chained audit log, rotation and revocation. Witness-only voters are
+   never secret recipients and hold only ciphertext they cannot open. AI
+   backend logins are excluded.
 10. **Membership changes are signed by an owner device.** Joining takes one
     biometric-gated tap whose signature covers the whole request; config that
     can run code is signed too; an offline recovery key covers the loss of every
@@ -73,10 +85,10 @@ must stay on one contract.
 
 | Option | Outcome |
 |---|---|
-| rqlite | Chosen for three or more voters: synchronous majority replication on macOS, Windows and Linux, and one HTTP client for both hosts. |
+| rqlite | Chosen for three or more voters: synchronous majority replication on macOS, Windows and Linux (including `cantrip-witness` and containers), and one HTTP client for both hosts. |
 | dqlite | Rejected: Linux only. |
 | LiteFS | Rejected: needs FUSE on Linux; asynchronous. |
-| Litestream with a lease-based warm standby | Kept for the manual standby pair and for backups. Rejected as the cluster store: asynchronous, and the lease would still need a linearizable home. |
+| Litestream with a lease-based warm standby | Kept for the phase 3 two-device manual-standby pair (paired with owner-triggered epoch promotion) and for optional backups. Rejected as an automatic-failover cluster store: asynchronous, and an unattended lease would still need a linearizable home. |
 | etcd beside SQLite | Workable; weaker support on macOS and Windows and a second data model. |
 | Raft built into both hosts | Rejected: two implementations that must interoperate. |
 | Replicating all of `state.sqlite` | Rejected: write rate, size and privacy. |
@@ -86,15 +98,25 @@ must stay on one contract.
 **Good**
 
 - A single device is unchanged and pays nothing.
+- Setups without a NAS are first-class at every size: single device,
+  coordinator plus helpers, a two-device manual-standby pair, two devices plus
+  a lightweight witness-only voter on any small always-on hardware, or three or
+  more full hosts.
 - Moving agent work off the 16 GB machine needs only the first two phases and no
   replication.
-- Losing any one device stops no work except the private sessions pinned to it.
+- Losing any one device stops no work except the private sessions pinned to it
+  (with automatic failover at three or more voters and one-tap manual promotion
+  for a two-device pair).
 - A new device is useful within minutes of one approval.
 
 **Costs and risks**
 
-- A sidecar per voter in the three-voter topology, which must be signed, shipped
-  and upgraded with the app.
+- A sidecar per voter in the three-voter topology, plus the standalone
+  `cantrip-witness` binary and container image across Linux, macOS and Windows,
+  which must be signed, shipped and upgraded with the app.
+- A two-device pair without a witness requires an owner promotion step when the
+  primary fails rather than unattended takeover, trading automatic failover for
+  split-brain safety without a third device.
 - Client work in two code bases for member lists and leader hints.
 - Private work has no failover, by design.
 - The secret audit log is cooperative, not enforced by a server; tampering is

@@ -54,12 +54,16 @@ spike confirms them on real devices. Everything else is a proposal.
   transcripts and event logs stay on the device running the session and move
   only through an explicit handoff. Private data never moves.
 - **Replication is recommended only from three always-on voters upward**, using
-  rqlite (Raft over SQLite) as a sidecar that starts only in that topology. A NAS
-  container can be the third voter. Two devices without a witness get capacity,
-  not automatic failover, and promotion is manual.
+  rqlite (Raft over SQLite) as a sidecar that starts only in that topology.
+  Three always-on hosts need nothing else; two hosts can add a lightweight
+  **witness-only** voter on any small always-on device (a Raspberry Pi, an old
+  Mac, a Linux box, a Windows PC, or a NAS container). Two always-on devices
+  without a witness get capacity plus continuous standby replication and
+  one-step manual promotion, shipping in the same phase. No topology needs a
+  NAS.
 - **The Raft leader is not the Cantrip coordinator.** The coordinator is a lease
-  row in the kernel with an epoch that serves as the fencing token. A NAS can
-  lead the store and never coordinate work.
+  row in the kernel with an epoch that serves as the fencing token. A
+  witness-only voter can lead the store and never coordinate work.
 - **Sessions move at checkpoints.** A context checkpoint already replaces the
   backend's context with a written summary, so it is the natural point to continue
   on another device; the working tree travels as git refs between devices and
@@ -94,8 +98,8 @@ spike confirms them on real devices. Everything else is a proposal.
 
 - Multi-user or multi-tenant operation. The cluster belongs to one owner.
 - Running the session engine on Linux. The headless host is macOS only
-  (`docs/headless.md:5`); Linux devices take part as store voters, SSH or Docker
-  executors and service hosts.
+  (`docs/headless.md:5`); Linux devices take part as witness-only voters, SSH
+  or Docker executors and service hosts.
 - Moving private data between devices to make a session portable.
 - Sharing AI backend logins between devices (owner decision, see
   [section 10.4](#104-steps-that-stay-manual-by-design)).
@@ -113,9 +117,11 @@ spike confirms them on real devices. Everything else is a proposal.
 - **Fail closed on doubt.** A job whose outcome is unknown is never re-run
   automatically. This is already the fleet rule
   (`Sources/Cantrip/Fleet/FleetRunnerAndCLI.swift:16-20`, `:352-360`).
-- **Cost aware.** No new always-on server is required. The sidecar exists only
-  in the three-voter topology. Shared usage limits are tracked once for the
-  cluster so two devices do not burn the same quota blindly.
+- **Cost aware and NAS-free.** No NAS or dedicated server is required anywhere
+  a user-facing guarantee depends on it. The store sidecar exists only in the
+  three-voter topology, and a witness-only voter fits on any small always-on
+  device already on hand. Shared usage limits are tracked once for the cluster
+  so two devices do not burn the same quota blindly.
 - **Failures become gates.** Each phase adds model-checked or replayed
   obligations to `Verification/ledger.json`, as `AGENTS.md` requires.
 - **Parity.** Wire contracts are defined once with fixtures that both the Swift
@@ -227,12 +233,19 @@ git, the per-session `seq` with `resync`, and context checkpoints.
 
 The topology is derived from membership. Nobody picks a mode by hand.
 
+**No topology requires a NAS, and no user-facing guarantee assumes one.** The
+single-device, single-plus-helpers and three-or-more-always-on-device
+topologies need no NAS at all. A two-always-on-device setup needs no NAS
+either: it runs primary and standby with first-class manual promotion, or pairs
+a lightweight witness-only voter on any small always-on device ([section 5.1](#51-witness-only-voter)),
+where a NAS container is simply one option among many.
+
 | Topology | Coordinator | Kernel storage | Failover | Extra moving parts |
 |---|---|---|---|---|
 | **Single** (default) | The one device | Local SQLite | None needed | None |
 | **Single plus helpers** | One fixed device | Local SQLite on the coordinator | None. Helpers add capacity | A node channel to each helper |
-| **Pair with manual standby** | Primary, chosen by the owner | Local SQLite on the primary, continuously copied to the standby | Manual promotion | A copy stream |
-| **Cluster** (3 or 5 voters) | Whichever eligible device holds the lease | Replicated store | Automatic | One sidecar per voter |
+| **Pair with manual standby** | Primary, chosen by the owner | Local SQLite on the primary, continuously copied to the standby | Manual promotion (`promote` or phone tap) | A copy stream (no third device) |
+| **Cluster** (3 or 5 voters) | Whichever eligible host holds the lease | Replicated store across 3 or 5 voters (hosts or witness-only) | Automatic | One sidecar per voter (no NAS required) |
 
 ### 4.1 Single device
 
@@ -255,50 +268,79 @@ idle memory beyond a fixed budget.
 
 The most common small setup: one always-on device plus a laptop or a PC that
 comes and goes. The coordinator never moves. Helpers run sessions and jobs when
-they are awake. This is what phases 1 and 2 deliver, and it needs no replication
-at all.
+they are awake. This is what phases 1 and 2 deliver, and it needs no NAS, no
+witness and no replication at all.
 
 ### 4.3 Two always-on devices
 
 Two voters cannot form a majority when one dies: a majority of two is two. A
 two-voter store is therefore *less* available than one device, because losing
-either one stops both. Cantrip refuses to configure it and explains why.
+either one stops both. Cantrip refuses to configure an automatic two-voter
+quorum and explains why.
 
-There are two honest choices:
+There are two first-class choices, and both ship in phase 3:
 
-1. **Add a witness (recommended where one exists).** A third voter that stores
-   the small kernel log and runs no work: a NAS container or any small always-on
-   device. This is the three-voter cluster of section 4.4 with automatic failover.
-2. **Primary and standby with manual promotion.** The primary's kernel is copied
-   continuously to the standby. If the primary dies, the owner promotes the
-   standby with `cantrip cluster promote` or an approval tap on a paired phone.
-   Promotion raises the epoch. The owner is the tie-breaker, and is asked to
-   confirm the old primary is off or unreachable. If both were in fact alive and
-   cut off from each other, the higher epoch wins when they reconnect and the
-   loser's changes since the split are kept as a snapshot for review, never
-   merged silently.
-
-The standby path is the lowest priority to build. The owner's fleet has NAS
-boxes, so it goes straight to three voters.
+1. **Add a witness-only voter (automatic failover, no NAS required).** A third
+   voter that stores only the small kernel log and runs no Cantrip app,
+   sessions or work ([section 5.1](#51-witness-only-voter)): a Raspberry Pi, an
+   old Mac, a Linux box, a Windows PC, or a NAS container. This forms the
+   three-voter cluster of section 4.4 with automatic failover.
+2. **Primary and standby with manual promotion (no third device).** Both
+   devices actively run sessions and jobs while healthy, and the primary's
+   kernel is copied continuously to the standby over the mutual device-key
+   channel alongside the peer-to-peer checkpoint and working-tree bundles from
+   phase 2. If the primary dies, the owner promotes the standby with
+   `cantrip cluster promote <device>` (subject to the same interactive-console
+   and local-biometric rules as `approve`, [section 10.2](#102-trust)) or a
+   biometric-gated approval tap on a paired phone after confirming the old
+   primary is off or unreachable. The signed promotion binds `(target device,
+   old epoch, new epoch, approving device's highest-seen membership epoch and
+   revocations, nonce, expiry)`: the standby applies any newer signed
+   revocations before coordinating so a recent device removal cannot be lost in
+   the async copy window. Promotion raises the coordinator epoch, makes the
+   standby the active coordinator, and paired clients follow the member list to
+   it. If both devices were in fact alive across a partition, peers, runners
+   and clients enforce fencing by `(epoch, holder ID)` (breaking any equal-epoch
+   tie deterministically); once reconnected, the deposed primary stops
+   coordinating and saves its post-split changes as an encrypted, device-local,
+   expiring review snapshot (never replicated or auto-replayed; items are
+   imported individually, and membership, revocations, client verifiers and
+   secret scopes are never imported from the loser).
 
 ### 4.4 Three or more voters
 
 - Voters are always-on, wired devices. Three by default, five at most, always
   an odd number.
+- Three or more always-on Cantrip hosts (for example two Macs and an always-on
+  Windows PC or third Mac) form a complete voter quorum by themselves and need
+  no NAS and no witness at all.
 - Laptops and other devices that sleep are never voters. They join as
   ephemeral runners.
-- A NAS container counts as a voter, so a quorum does not need three Macs awake.
-- A second NAS is a standby voter that replaces a lost one. Four voters tolerate
-  no more failures than three.
+- Where an owner has only two always-on work machines, a **witness-only voter**
+  ([section 5.1](#51-witness-only-voter)) supplies the third vote so a quorum
+  never requires three workstations awake. Running that witness as a NAS
+  container is one option, not the baseline.
+- A fourth always-on device or second witness sits as a non-voting standby that
+  replaces a lost voter with `cantrip cluster voters add`. Four active voters
+  tolerate no more failures than three.
 - Devices beyond the voters are unlimited. They hold no vote and add no cost to
   elections.
 
 ### 4.5 Moving between topologies
 
-Growing from single to cluster happens when the third voter is approved: the
-local kernel tables are exported into the replicated store in one step that can
-be rolled back. Shrinking happens when voters leave: `cantrip cluster dissolve`
-copies the kernel back into local SQLite on the remaining device.
+- **Single to manual-standby pair:** approving a second always-on host without
+  a third voter starts continuous kernel copy from primary to standby.
+- **Single or pair to three-voter cluster:** approving a third always-on voter
+  (full host or witness-only) exports the local kernel tables into the
+  replicated store in one step that can be rolled back, then retires the
+  one-way standby copy stream.
+- **Shrinking or replacing a voter:** replacing a lost witness in a three-voter
+  cluster follows a replace-then-remove order (pair and add the new voter
+  before removing the old one so quorum stays at three). Removing a voter
+  without a replacement transitions the remaining two hosts into a
+  manual-standby pair (never a two-voter store), or back to single mode via
+  `cantrip cluster dissolve`, which copies the kernel back into local SQLite on
+  the remaining device.
 
 ---
 
@@ -310,23 +352,91 @@ copies the kernel back into local SQLite on the remaining device.
 | **Session runner** | Runs agent turns: backend CLI processes, the run journal, the working tree | The engine, a verified backend sign-in, the repository | Any number |
 | **Executor** | Runs builds, gates, simulators, benchmarks and other jobs | The capability the job declares | Any number |
 | **Service host** | Hosts a long-running service: Builds page, operations board, share, the local model API, voice | The service's requirements and its data | One per service |
-| **Voter** | Stores the kernel log and votes | Always on. No Cantrip code needed; a stock container is enough | 3 or 5 |
+| **Voter** | Stores the kernel log and votes | Always on. Either a full Cantrip member or a lightweight witness-only voter ([section 5.1](#51-witness-only-voter)) | 3 or 5 |
 
-A device holds any combination. Two membership tiers exist:
+A device holds any combination its tier permits. Three tiers exist:
 
-- **Members** run a Cantrip host, hold a device key and can take any role their
-  capabilities allow.
+- **Members** run a Cantrip host (macOS or Windows), hold a device key and can
+  take any role their capabilities allow.
+- **Witness-only voters** run the standalone `cantrip-witness` binary or
+  container, hold a device key scoped strictly to voting and upgrade health,
+  and never run the Cantrip app, sessions or jobs ([section 5.1](#51-witness-only-voter)).
 - **Attached workers** are SSH or Docker targets with no Cantrip installed,
   managed through one member. This is today's fleet model
   (`Sources/Cantrip/Fleet/FleetLoadBalancer.swift:9-42`) and it stays, so a
-  Windows PC with only OpenSSH or a NAS with Docker keeps working as an executor
-  or service host.
+  Windows PC with only OpenSSH or a Linux or NAS box with Docker keeps working
+  as an executor or service host.
 
 The division of labour that makes failover cheap: **runners own their turns end
 to end.** A runner executes the turn, writes events to its own database and
 buffers them if the coordinator is unreachable. The coordinator knows where a
 session lives and relays its stream, but a turn never depends on the coordinator
 being alive from one tool call to the next.
+
+### 5.1 Witness-only voter
+
+A witness-only voter gives a two-device setup automatic failover without a
+third workstation and without assuming a NAS.
+
+- **Form factor and platforms.** Shipped as one small standalone binary,
+  `cantrip-witness`, bundling only the cluster identity/upgrade shim and the
+  store voter sidecar, plus an OCI/Docker image built from the same binary. No
+  Cantrip app, GUI, session engine, AI backend CLI or git toolchain is
+  installed. Prebuilt for Linux (`arm64`, `amd64`), macOS (`arm64`, `x86_64`)
+  and Windows (`x86_64`, `arm64`), it runs on a Raspberry Pi, an old Mac, a
+  small Linux box, a spare Windows PC, or as a container on a NAS. A NAS
+  container is therefore just one packaging of the same witness, not a special
+  architecture.
+- **Install and pairing.** Installed as a background service (`cantrip-witness install`
+  wires up `systemd`, `launchd` or a Windows Service) or started from the
+  container image, then paired with `cantrip-witness join [<address>]` or
+  tailnet/Bonjour discovery. Pairing uses the exact same biometric-gated
+  one-tap approval on an owner device as member onboarding
+  ([section 10.2](#102-trust)), including the short confirmation code when
+  joining off-tailnet. The signed approval binds `role: witness-only`: every
+  node enforces that key as a voter only, refusing any runner, executor,
+  coordinator, client-gateway or secret-recipient request unless the owner
+  later installs a full host and signs a new role-widening approval.
+- **Resource budget.** Built for low-power spare hardware and enforced by a
+  phase 3 gate: under **64 MB idle RSS** (shim plus store sidecar on the small
+  kernel), under **1 percent idle CPU** on a Raspberry Pi-class ARM board,
+  under **200 MB of disk** including binary, WAL and snapshots (the kernel
+  tables themselves stay in the single-digit megabytes), and only a few
+  kilobytes per second of Raft heartbeat and low-rate kernel traffic.
+- **What data it holds — and never holds.**
+  - *Holds:* only the coordination kernel log ([section 6.1](#61-three-classes-of-state)):
+    membership records, public keys, advertised capability strings, the
+    coordinator lease and epoch, opaque session-directory rows, work placement
+    and intent records, cluster leases, deploy holds, paired-client verifiers
+    and upgrade state.
+  - *Cluster secrets:* held **only as signed ciphertext envelopes it cannot
+    open**. Because a witness-only voter executes no work and is never added to
+    any secret's recipient list ([section 11.2](#112-design)), no data key is
+    ever sealed to its device key; capturing its disk yields secret names,
+    scopes and unreadable ciphertext, never plaintext values.
+  - *Session state:* **never.** Transcripts, `session_events`, prompts, queue
+    payloads, run journals and working-tree git refs stay on session runners.
+  - *Pinned private state:* **never.** Private sessions appear in the kernel
+    only as an opaque ID, owning device and state; mail, messages, calendar,
+    contacts and personal conversations never reach a witness.
+- **Upgrade.** Upgraded one voter at a time by `cantrip cluster upgrade`
+  ([section 14.2](#142-order-and-safety)) under the same majority-quorum
+  preflight check as full voters. A binary install pins the release signing key
+  and the kernel's monotonic minimum version (so a rollback can never downgrade
+  below a security floor), verifies the signed artifact and verification stamp,
+  swaps `cantrip-witness` and its store sidecar atomically, restarts its
+  service and passes a store-health check before the rollout moves on. A
+  container install is updated externally by pulling the matching signed image
+  digest on its host (no member ever mounts or controls the witness host's
+  Docker socket); its version is verified over the authenticated voter channel
+  and remains compatible across the standard two-version window.
+- **How it shows in `cantrip cluster status`.** Listed in the `DEVICE` table
+  with role `voter (witness-only)`, state (`ready`, `offline`, `upgrading`,
+  `removed`), its `cantrip-witness` version, and `—` under `LOAD` because it
+  exposes zero session or build slots. It is omitted from `CAPABILITIES` and
+  `BACKENDS` work-placement lists and counted in the header voter quorum (for
+  example `kernel 3 of 3 voters (1 witness-only)`). A witness running in a NAS
+  container renders identically to one on a Raspberry Pi or spare PC.
 
 ---
 
@@ -343,14 +453,19 @@ being alive from one tool call to the next.
 Only the kernel is replicated. Putting the whole of `state.sqlite` through
 consensus is rejected for three reasons: its write rate
 (`Sources/Cantrip/State/StateStore.swift:625-634`), the size of transcripts and
-blobs, and privacy, since every voter including a NAS would receive private
-conversation text.
+blobs, and privacy, since every voter — including a witness-only device — would
+receive private conversation text.
 
 **What the kernel may hold.** Identifiers, device names, capability names,
-states, timestamps, epochs and sealed ciphertext. For a private session it holds
-an opaque ID, the owning device and a state, and nothing else: its title and
-preview are served live by the owning device. Queue text and prompts stay in the
-runner's journal, where they are today.
+states, timestamps, epochs and sealed ciphertext. Every session-directory row
+holds only an opaque ID, the owning device, epoch and state — titles, previews,
+queue text and prompts stay on the owning runner and are served live. Because a
+low-trust witness-only voter can lead the Raft store, security-governing kernel
+records (membership, roles, revocations, paired-client verifiers, secret
+envelopes, coordinator/promote claims and minimum-version floors) are signed by
+an owner or holder key and carry monotonic epochs checked by every reader, so a
+compromised store voter can at most withhold data, never forge or roll back
+trust state.
 
 The kernel is reached through one interface, `KernelStore`, with ordered writes,
 compare-and-set and change notification. It has a local SQLite backing and a
@@ -365,7 +480,7 @@ earlier work.
 | What it is | Raft over SQLite, reached over HTTP; one Go binary | Raft over SQLite as a C library | A FUSE filesystem that ships SQLite transactions | Streams the write-ahead log to a replica; restore to fail over | A Raft key-value store built for leases and elections |
 | macOS | Yes (Homebrew build) | No. Uses a Linux-specific async I/O call | No. Needs FUSE on Linux | Yes | Builds exist; not a production tier |
 | Windows | Yes, with a less formal build process | No | No | Yes | Experimental |
-| NAS container | Yes | Yes | Yes | Yes | Yes |
+| Linux / witness-only (Pi, PC, container) | Yes | Yes | Yes | Yes | Yes |
 | Replication | Synchronous by majority | Synchronous by majority | Asynchronous | Asynchronous | Synchronous by majority |
 | Automatic failover | Yes | Yes | Lease-based, with possible loss of recent writes | No. It is backup and restore | Yes |
 | Fits today's code | Kernel access must go through HTTP. Fine for a small kernel; wrong for `state.sqlite` | Would need a Swift binding and a Linux-only build | Not on a Mac | No code change: it copies an ordinary SQLite file | A second data model beside SQLite |
@@ -382,28 +497,34 @@ consensus.
 ### 6.3 Recommendation
 
 - **One device, or one coordinator plus helpers:** local SQLite. No replication.
-- **Three or five voters:** rqlite, started as a sidecar only in this topology,
-  holding only the kernel.
+- **Three or five voters:** rqlite, started as a sidecar only in this topology
+  (on full host voters and inside `cantrip-witness`), holding only the kernel.
 - **Two always-on devices without a witness:** local SQLite on the primary with
-  a continuous copy to the standby, and manual promotion.
-- **Backups:** the same copy mechanism can back up a runner's session state to a
-  NAS. It is off by default, and never enabled for pinned private state unless
-  the owner opts in per device with a key that stays on that device.
+  a continuous copy to the standby and first-class manual promotion, shipping
+  in phase 3 alongside the three-voter store.
+- **Backups:** the same copy mechanism can back up a runner's session state to
+  a peer device or optional storage such as a NAS. It is off by default, and
+  never enabled for pinned private state unless the owner opts in per device
+  with a key that stays on that device.
 
 Why rqlite rather than the alternatives: it is the only option with synchronous
-majority replication that runs on macOS, Windows and a Linux container; its HTTP
-interface gives the Swift host and the TypeScript host one identical client with
-no native binding; and the NAS voter runs a stock image with no Cantrip code.
+majority replication that runs on macOS, Windows and Linux (bare-metal or
+container); its HTTP interface gives the Swift host and the TypeScript host one
+identical client with no native binding; and a witness-only voter needs no
+session engine.
 
-Why Litestream alone is not enough for the cluster: it is asynchronous, so a
-failover can lose writes the coordinator already acknowledged, which for a work
-queue means a lost or doubly-dispatched job; and a lease still needs something
-linearizable to hold it, which is the very thing being chosen.
+Why Litestream alone is not enough for automatic cluster failover: it is
+asynchronous, so an unattended takeover can lose writes the coordinator already
+acknowledged, which for a work queue means a lost or doubly-dispatched job; and
+an automatic lease still needs something linearizable to hold it, which is the
+very thing being chosen. Paired with explicit owner promotion and an epoch
+raise, however, continuous copy fits the two-device manual-standby topology
+cleanly without requiring a third device.
 
 ### 6.4 The store's leader is not Cantrip's coordinator
 
-Any voter can lead the store, including a NAS that runs no Cantrip code. The
-coordinator is a separate, single row in the kernel:
+Any voter can lead the store, including a witness-only voter that runs no
+Cantrip engine. The coordinator is a separate, single row in the kernel:
 
 ```
 coordinator(epoch, holder, renew_count)
@@ -582,7 +703,8 @@ over the node channel:
   today (`Sources/Cantrip/TieredGates+Fleet.swift:637-642`);
 - the queue, backend and model settings.
 
-Working-tree refs travel device to device, or to a private bare mirror on a NAS.
+Working-tree refs travel directly device to device (and optionally to a private
+bare mirror on another always-on peer or NAS when configured, never required).
 They are **never pushed to the public remote**, since an unfinished tree can
 contain anything. Ignored files such as local environment files do not travel;
 a session that needs one declares it, and the value comes from cluster secrets.
@@ -676,10 +798,11 @@ What makes one tap sound:
 - **An approval signed by an owner device that has since been revoked** is
   refused.
 
-`cantrip cluster approve` on an existing member's console is the fallback when
-no paired device is at hand. It requires an interactive terminal and a local
-password or biometric prompt. It is refused when run by an agent, inside the
-agent sandbox, through the remote API or under `cantrip secret run`.
+`cantrip cluster approve` and `cantrip cluster promote` on an existing member's
+console are the fallbacks when no paired device is at hand. Both require an
+interactive terminal and a local password or biometric prompt, and both are
+refused when run by an agent, inside the agent sandbox, through the remote API
+or under `cantrip secret run`.
 
 **Recovery key.** When the second device joins, the cluster creates an offline
 recovery key that the owner stores outside the cluster, for example in a
@@ -703,7 +826,7 @@ Tailscale reports that the device carries the cluster's tag. Two notes:
 | Step | What happens |
 |---|---|
 | Capability probe | OS and version, architecture, memory, disk, cores, GPU, installed Xcode versions, simulator runtimes, presence of signing identities, the Windows toolchain, installed backends and whether each is signed in, power source and sleep settings, available routes. |
-| Role assignment | A desktop that stays on is a runner and executor and is *offered* as a voter. A laptop or anything on battery is an ephemeral runner and executor and is never a voter; its turns move at a checkpoint when it sleeps. A device with no engine is a voter, executor or service host only. |
+| Role assignment | A desktop that stays on is a runner and executor and is *offered* as a voter. A laptop or anything on battery is an ephemeral runner and executor and is never a voter; its turns move at a checkpoint when it sleeps. A `cantrip-witness` device joins strictly as `voter (witness-only)` and skips config sync, secret re-sealing, repository cloning and the gate canary, running a store-quorum health check instead. Another device with no engine is an attached executor or service host only. |
 | Config sync | Cluster-scoped settings, agent policy, the skills and rules library, server definitions without credentials, and the repository registry. Device-scoped settings and private grants do not sync. Anything that can cause code to run on a device (hooks, tool-server commands, skills, policy) is versioned and signed with an owner device's approval; a device applies only signed versions, so one compromised member cannot push commands to the rest. |
 | Secrets | Secrets whose scope includes the new device are re-sealed to its key by a device that can already read them ([section 11](#11-cluster-secrets)). |
 | Repositories | Cloned on first need, not up front. Worktrees are created per session. |
@@ -751,13 +874,14 @@ and remove it from the tailnet.
 
 ```
 cantrip cluster status [--json]
-cantrip cluster join [<address>]              # on the new device
+cantrip cluster join [<address>]              # on a new host member
+cantrip-witness join [<address>]              # on a new witness-only voter
 cantrip cluster approve <request>             # on a member, or one tap on a paired device
 cantrip cluster cordon | uncordon <device>    # stop or resume new placements
 cantrip cluster drain <device> [--deadline 10m]
 cantrip cluster remove <device> [--lost]
 cantrip cluster voters add | remove <device>
-cantrip cluster promote <device>              # manual standby promotion only
+cantrip cluster promote <device>              # promote standby in a 2-device pair (or phone tap)
 cantrip cluster upgrade [--device <device>] [--pause | --resume | --abort]
 cantrip cluster dissolve                      # back to one device
 ```
@@ -765,32 +889,33 @@ cantrip cluster dissolve                      # back to one device
 Device states: `joining`, `canary`, `ready`, `cordoned`, `draining`, `drained`,
 `suspect`, `asleep`, `offline`, `removed`.
 
-An illustration of the status view (not real output):
+An illustration of the status view (not real output; a witness running on a
+Raspberry Pi, spare PC or NAS container renders the same `voter (witness-only)`
+row):
 
 ```
-Cluster · 5 devices · coordinator desk-a (epoch 42) · kernel 3 of 3 voters
+Cluster · 5 devices · coordinator desk-a (epoch 42) · kernel 3 of 3 voters (1 witness-only)
 
-DEVICE   ROLES                               STATE    VERSION   LOAD
-desk-a   coordinator runner executor voter   ready    1.4-12    6 of 16 GB · 1 of 2 slots
-desk-b   runner executor service voter       ready    1.4-12    9 of 48 GB · 0 of 4 slots
-laptop   runner executor (ephemeral)         asleep   1.4-12    last seen 3 h ago
-pc       runner executor (ephemeral)         offline  1.4-11    last seen 2 d ago
-nas-a    voter service                       ready    store     —
+DEVICE      ROLES                               STATE    VERSION   LOAD
+desk-a      coordinator runner executor voter   ready    1.4-12    6 of 16 GB · 1 of 2 slots
+desk-b      runner executor service voter       ready    1.4-12    9 of 48 GB · 0 of 4 slots
+laptop      runner executor (ephemeral)         asleep   1.4-12    last seen 3 h ago
+pc          runner executor (ephemeral)         offline  1.4-11    last seen 2 d ago
+witness-a   voter (witness-only)                ready    1.4-12    —
 
 CAPABILITIES
-desk-a   xcode simulator signing testflight private:mail private:messages
-desk-b   xcode gpu-metal voice
-laptop   swift-macos
-pc       windows gpu-cuda
-nas-a    docker
+desk-a      xcode simulator signing testflight private:mail private:messages
+desk-b      xcode gpu-metal voice
+laptop      swift-macos
+pc          windows gpu-cuda
 
 BACKENDS (signed in)
-desk-a   all four
-desk-b   two of four · sign in to enable the others
-laptop   one of four
+desk-a      all four
+desk-b      two of four · sign in to enable the others
+laptop      one of four
 
 NEEDS YOU
-desk-b   grant private-data access to enable private capabilities (optional)
+desk-b      grant private-data access to enable private capabilities (optional)
 HOLDS
 deploy hold on desk-a until the measurement reports
 ```
@@ -817,10 +942,10 @@ The cache exists on one machine.
 
 1. **A native sealed store in the kernel.** Each secret is encrypted once with a
    random data key, and that key is sealed separately to the device key of every
-   device allowed to read it. The ciphertext lives in the kernel, so it
-   replicates with it, needs no extra server, and stays readable when a NAS is
-   down. A voter that is not a recipient, such as a NAS, holds ciphertext it
-   cannot open.
+   member allowed to read it. The ciphertext lives in the kernel, so it
+   replicates with it, needs no extra server or NAS, and stays readable on
+   every recipient device even when other hosts are down. A witness-only voter
+   is never a recipient and holds only signed ciphertext it cannot open.
 2. **Proven primitives only.** Sealing uses libsodium sealed boxes or age
    recipients, and an authenticated cipher from the same library for the value.
    Device private keys live in the Keychain on a Mac and the credential store on
@@ -892,13 +1017,13 @@ Two limits, stated plainly:
 | | Native sealed store (recommended) | Vaultwarden, self-hosted | Bitwarden Secrets Manager (cloud) | Infisical, self-hosted | OpenBao or Vault on a NAS | SOPS with age in git |
 |---|---|---|---|---|---|---|
 | Extra server | None | One container | Vendor cloud | App plus PostgreSQL plus Redis | One server; three for high availability | None |
-| Works with a NAS down | Yes | No, if hosted there | Yes | No, if hosted there | No, unless clustered | Yes |
+| Works without a NAS or extra server | Yes | No, if hosted there | Yes (cloud required) | No, if hosted there | No, unless clustered | Yes |
 | Works offline | Yes | On the LAN | No | On the LAN | On the LAN | Yes |
 | Per-device scope | Cryptographic, by recipient | By account or collection | By machine account | By identity and environment | By policy | Cryptographic, by recipient |
 | Read audit | Cooperative | Server events | Server events | Server audit log | Server audit log, enforceable | None |
 | Rotation and revocation | Re-key plus rotation list | Manual | Manual, per token | Built in for some sources | Built in, including dynamic secrets | Re-encrypt and commit; old ciphertext stays in history |
 | Operating burden | None beyond Cantrip | Low | None | High for a home | Highest: unsealing after every restart | Low, needs care with history |
-| Fit | Matches "no extra server" and "survives a NAS outage" | A password manager, not a machine-secrets service | Puts machine secrets in a cloud, against local-first | More than this fleet needs | Strongest audit, heaviest to run | Closest in spirit; lacks audit and runtime scope |
+| Fit | Matches "no extra server or NAS" and "works offline" | A password manager, not a machine-secrets service | Puts machine secrets in a cloud, against local-first | More than this fleet needs | Strongest audit, heaviest to run | Closest in spirit; lacks audit and runtime scope |
 
 **Recommendation:** the native sealed store. It is the same idea as SOPS with
 age, sealing to recipients, kept in the kernel instead of git so that scope,
@@ -1127,7 +1252,8 @@ them.
 7. **Offline devices** are upgraded when they return, before they take work, if
    they are more than one version behind.
 
-The store sidecar is upgraded by the same loop, one voter at a time.
+The store sidecar and any witness-only voters are upgraded by the same loop,
+one voter at a time ([section 5.1](#51-witness-only-voter)).
 
 ---
 
@@ -1137,7 +1263,8 @@ The store sidecar is upgraded by the same loop, one voter at a time.
 |---|---|---|
 | **Coordinator device dies** | Its lease stops renewing. Within about 15 seconds an eligible member takes the lease with the next epoch and rebuilds dispatch from the kernel. Runners elsewhere never stopped. Clients reconnect through any member and resume from their cursors. Sessions that were running *on* the dead device resume on another from their last shipped checkpoint if movable, or wait if pinned. Intents without a result are shown as "outcome unknown". | No acknowledged kernel write. For sessions on that device, work since their last checkpoint. |
 | **Network partition** | The side with a majority of voters continues and, if needed, elects a coordinator with a higher epoch. A coordinator on the minority side cannot renew, stops dispatching within the lease period and tells its clients it is read-only. Runners on the minority side keep their current turns going and buffer events, but receive no new work and no new cluster lease. When the network heals, the higher epoch wins; stale commands are rejected; buffered events are delivered in order. | None in the kernel. No job is dispatched twice. |
-| **NAS voter lost** | Two of three voters remain, so nothing changes for work. Status shows the kernel as degraded and an alert is raised. The rolling upgrade refuses to restart either remaining voter. The owner promotes the standby NAS with `cantrip cluster voters add`. If the NAS also held the private git mirror, working-tree refs go device to device. Secrets are unaffected. | None. |
+| **Witness-only voter lost** (Pi, spare PC or NAS container) | Two of three voters remain, so nothing changes for work. Status shows the kernel as degraded (`2 of 3 voters`) and an alert is raised. The rolling upgrade refuses to restart either remaining voter. The owner repairs the device or pairs a replacement witness (`cantrip-witness join` and `cantrip cluster voters add`). Working-tree refs continue device to device; secrets are unaffected. | None. |
+| **Primary dies or splits in a two-device manual-standby pair** | Turns already running on the standby continue. Unattended takeover does not run (preventing two-node split brain). Paired clients show the primary unreachable and offer standby promotion once the owner confirms the primary is off or unreachable (`cantrip cluster promote <standby>` or one biometric-gated tap on a paired phone). Promotion raises the coordinator epoch; the standby coordinates from its continuous kernel copy and resumes movable sessions from their last shipped checkpoint. If both devices were actually alive across a network split, reconnecting exposes the higher epoch: the old primary fences itself off at once and keeps its post-split kernel and session changes as a reviewable snapshot, never merging silently. | Kernel writes in flight during the brief async copy window before primary failure, and session work on the primary since its last shipped checkpoint. Divergent post-split work on a partitioned primary is preserved in a reviewable snapshot, not discarded. |
 | **Laptop sleeps mid-turn** | On the sleep notice the runner asks for a checkpoint, ships the bundle and releases the session if time allows, and the turn continues elsewhere. If it sleeps before finishing, the coordinator marks it asleep and waits a grace period, since laptops often return. After the grace period the session epoch is raised and the session resumes elsewhere from the last shipped checkpoint. When the laptop wakes it sees the higher epoch, stops, and keeps its local work as an orphan ref. | Nothing on a clean handoff. Otherwise work since the last shipped checkpoint, which stays recoverable on the laptop. |
 | **Runner process crashes, device stays up** | The device restarts the runner, which resumes from its journal as today (`Sources/Cantrip/ChatSession.swift:214`). The session does not move. | As today. |
 | **Quorum lost (two of three voters down)** | The kernel is read-only. Each device continues the turns it already owns and serves clients connected to it directly. No new placements, no cluster leases, no deploys. The owner can force one device to single mode, which raises the epoch and requires an approval from a paired device. | No acknowledged write. Work continues locally. |
@@ -1235,43 +1362,68 @@ Done when:
    by agent CLI processes falls by at least 70 percent under the same workload
    and swap stays at zero over 24 hours, measured by fleet telemetry.
 
-### Phase 3: replicated coordinator, failover and the client endpoint
+### Phase 3: replicated coordinator, witness-only voter, manual standby and the client endpoint
 
 Size: large. Starts with a spike whose results are appended to this document.
 
 Entry spike (decides whether the recommendation stands):
-- Three voters including a NAS container. Measure failover time, sidecar memory,
-  and write latency for a lease renewal.
+- Three voters, tested both with three full hosts and with two hosts plus a
+  `cantrip-witness` witness-only voter (as a standalone binary on low-power
+  hardware and as a container). Measure failover time, witness and sidecar
+  memory against the [section 5.1](#51-witness-only-voter) budget, and write
+  latency for a lease renewal.
+- Two-device manual-standby pair: measure continuous kernel copy lag and
+  end-to-end promotion recovery.
 - Confirm the sidecar can be signed and notarised inside the app, how the
-  local-network prompt behaves, and that the Windows build is acceptable.
-- A model-checked specification of the coordinator lease and session ownership
-  under `Specs/tla/`, each with a broken variant the checker must reject.
+  local-network prompt behaves, and that the Windows host sidecar and
+  multi-platform `cantrip-witness` builds are acceptable.
+- A model-checked specification of the coordinator lease, manual-standby epoch
+  fencing across a post-split reconnect, and session ownership under
+  `Specs/tla/`, each with a broken variant the checker must reject.
 
 Delivers: the replicated kernel backing; the coordinator lease and epochs;
 intent records; per-device client keys; every member as a gateway with mutual
 authentication between members; client member lists and leader hints; paired
-clients and push in the kernel; retirement of the shared token; the refusal of
-two-voter setups; manual standby promotion if the owner wants it.
+clients and push in the kernel; retirement of the shared token; the standalone
+`cantrip-witness` binary and container image with one-tap pairing and rolling
+upgrades; the refusal of automatic two-voter setups; first-class
+primary-plus-standby continuous kernel copy and manual promotion
+(`cantrip cluster promote` and paired-phone approval tap, epoch raise, and
+reviewable snapshot preservation for a deposed primary's post-split changes).
 
 Done when:
-1. Killing the coordinator 20 times: a new coordinator within 30 seconds at the
-   95th percentile; all five client kinds reconnect within 60 seconds with no
-   user action; zero acknowledged kernel writes lost.
+1. Killing the coordinator 20 times in a three-voter cluster (both with three
+   hosts and with two hosts plus a witness-only voter): a new coordinator
+   within 30 seconds at the 95th percentile; all five client kinds reconnect
+   within 60 seconds with no user action; zero acknowledged kernel writes lost.
 2. Across 1,000 randomised fault schedules in a deterministic simulation: never
    two coordinators in one epoch, no write from a stale epoch applied, no job
    dispatched twice. The model checker proves the same three properties.
-3. With the NAS voter stopped, the cluster stays writable, status shows
-   degraded, and the upgrade preflight refuses to restart a second voter.
-4. Turns running on other devices are not interrupted by a coordinator failover:
-   zero of the test's running turns stop.
-5. Pairing made before a failover still works after it, with no re-pair, and a
-   push notification arrives from the new coordinator. A forwarded request with
-   a forged or missing client claim is refused, and one client can be revoked
-   without affecting the others.
-6. The single-device gate from phase 1 still passes unchanged, and no sidecar
-   runs with fewer than three voters.
-7. An attempt to configure two voters is refused with the explanation in
-   section 4.3.
+3. With a witness-only voter stopped, the cluster stays writable, status shows
+   degraded, and the upgrade preflight refuses to restart a second voter. A
+   paired `cantrip-witness` instance stays within the memory and disk budget in
+   section 5.1, holds zero secret recipient keys and zero session transcripts,
+   and refuses any placement or role-widening message lacking a fresh
+   owner-signed membership change.
+4. Turns running on other devices are not interrupted by a coordinator failover
+   or a manual standby promotion: zero of the test's running turns stop.
+5. Pairing made before a failover or standby promotion still works after it,
+   with no re-pair, and a push notification arrives from the new coordinator. A
+   forwarded request with a forged or missing client claim is refused, and one
+   client can be revoked without affecting the others.
+6. The single-device gate from phase 1 still passes unchanged, and no store
+   sidecar runs on a single device, a coordinator-plus-helpers setup, or a
+   two-device manual-standby pair.
+7. An attempt to configure an automatic two-voter store is refused with the
+   explanation in section 4.3, pointing to witness-only pairing and
+   manual-standby mode.
+8. In a two-device manual-standby pair, killing the primary and promoting the
+   standby (`cantrip cluster promote` or a biometric-gated phone tap) raises
+   the epoch, reconnects paired clients within 60 seconds, and resumes movable
+   sessions from their last shipped checkpoint. In a simulated split where both
+   devices remain alive and the standby is promoted, healing the network fences
+   off the old primary at once and preserves its post-split changes as a
+   reviewable snapshot with zero silent overwrites.
 
 ### Phase 4: services that follow health
 
@@ -1327,11 +1479,11 @@ agent work off the 16 GB machine, with no replication at all.
 
 | Claim | Basis | Verified by |
 |---|---|---|
-| rqlite runs acceptably as a sidecar on macOS and Windows and in a NAS container | Project release pages and documentation | Phase 3 spike |
+| rqlite runs acceptably as a sidecar on macOS and Windows and inside `cantrip-witness` on Linux, macOS, Windows and containers within the section 5.1 budget | Project release pages and documentation | Phase 3 spike |
 | rqlite offers non-voting nodes and selectable read consistency | Project documentation | Phase 3 spike |
 | dqlite does not run on macOS | Project FAQ | No action; it is ruled out |
 | LiteFS requires FUSE on Linux and replicates asynchronously | Project documentation | No action; it is ruled out |
-| Litestream is backup and restore with a single writer | Project documentation | Before building the manual standby |
+| Litestream is backup and restore with a single writer, suitable for continuous primary-to-standby kernel copy | Project documentation | Phase 3 spike |
 | A Tailscale service host must use tag-based identity, and services are available on personal plans | Tailscale documentation | Before offering the optional alias |
 | A tagged Tailscale device has no user identity | Tailscale documentation | Before enabling automatic approval |
 | A bundled sidecar can be signed and notarised with the app, and its local-network prompt is manageable | Not yet tested | Phase 3 spike |
@@ -1343,6 +1495,13 @@ agent work off the 16 GB machine, with no replication at all.
 
 ## 18. Decisions needed before phase 1
 
+*Resolved on 2026-12-21:* Cantrip must not assume a NAS anywhere a user-facing
+guarantee depends on it. Both two-device paths — primary-plus-standby with
+manual promotion and the standalone `cantrip-witness` witness-only voter — ship
+as first-class parts of phase 3 alongside the three-voter cluster
+([sections 4.3](#43-two-always-on-devices), [5.1](#51-witness-only-voter) and
+[16](#16-phased-plan)).
+
 1. **Phase order.** Approve phases 1 to 5 as written, or amend.
 2. **Secret source of truth.** The native store becomes the source after a
    one-time import of the existing folder (recommended), or the folder stays the
@@ -1353,13 +1512,10 @@ agent work off the 16 GB machine, with no replication at all.
 4. **Private content in transit.** Clients connect directly to the owning device
    for private sessions (recommended), or private content may pass through the
    gateway device in memory.
-5. **Two-device setups without a witness.** Build manual standby promotion as
-   part of phase 3, or defer it until someone needs it (recommended, since the
-   owner's fleet has a witness).
-6. **Sealing library.** libsodium sealed boxes on both hosts (recommended for
+5. **Sealing library.** libsodium sealed boxes on both hosts (recommended for
    binding availability) or age recipients.
-7. **Windows as a coordinator.** Coordinator-capable from phase 3 for parity
+6. **Windows as a coordinator.** Coordinator-capable from phase 3 for parity
    (recommended), or runner and executor only.
-8. **Where the offline recovery key is kept.** In the owner's password manager
+7. **Where the offline recovery key is kept.** In the owner's password manager
    (recommended), printed, or not created at all, accepting that losing the only
    owner device then means rebuilding the cluster.
