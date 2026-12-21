@@ -72,6 +72,8 @@ connect to the same live sessions over LAN or Tailscale.
 
 [Mac fleet routing](docs/headless.md#fleet-ssh-routing) can select a trusted Thunderbolt, Ethernet or Tailscale path for SSH jobs and transfers.
 
+Optionally, several devices can form a [cluster](docs/cluster.md) (phase 1: device keys, one-tap join, a capability registry, sealed secrets, and a Linux member for a NAS that only runs non-private jobs). One device stays exactly as it was.
+
 | App | Runs on | Source |
 |---|---|---|
 | **Cantrip** (host + embedded Home window) | macOS 14+ (Home window: macOS 26+), Universal | [`Sources/Cantrip/`](Sources/Cantrip/) · [`Clients/CantripGatewayMac/`](Clients/CantripGatewayMac/) |
@@ -336,6 +338,7 @@ On Windows, follow [Windows setup](docs/windows.md) and open Cantrip with
 |---|---|---|
 | `cantrip "question"` | Ask the active backend (pipe input: `cat log \| cantrip "why?"`) | [Ask from Terminal](docs/everyday-tasks.md#ask-cantrip-from-terminal) |
 | `cantrip --backend NAME "question"` | Ask a specific backend (`claude`, `copilot`, `codex`, `agy` or `local`), e.g. `< changes.diff` | [Ask from Terminal](docs/everyday-tasks.md#ask-cantrip-from-terminal) |
+| `cantrip cluster status` / `approve` / `cordon` / `drain` / `remove` | See and manage the optional cluster of devices (one device prints that it holds every role) | [Cluster](docs/cluster.md) |
 | `cantrip runs [session-or-run-id]` | List recent runs, or show one session's or run's events | [Recover after a crash](docs/sessions-and-council.md#recover-after-a-crash-or-interruption) |
 | `cantrip tab list` / `read ID` / `ask ID "question"` | List tabs with their child tabs, read a tab's recent turns (read-only), or ask a tab via a temporary read-only copy (`--steer` steers a child; `--wait` defaults to 900 s with a 5-minute inactivity watchdog) | [Look into other tabs](docs/sessions-and-council.md#look-into-other-tabs) |
 | `cantrip handoffs [--days N] [--json] [--notes \| --no-notes]` / `fork HANDOFF_ID` | See where Home handoffs went (titles, states, Done when notes in `--json`, and met, failed, waiting and unchecked counts), or immediately fork a queued handoff into a child tab | [See where handoffs went](docs/sessions-and-council.md#see-where-handoffs-went) |

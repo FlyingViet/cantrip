@@ -1,0 +1,292 @@
+import Foundation
+import LocalAuthentication
+#if canImport(CantripCluster)
+import CantripCluster
+#endif
+
+/// `cantrip cluster ...` on the macOS host (design section 10.6). Works on the local kernel file,
+/// so it needs no running host and starts nothing. With no kernel only `status` and `migrate`
+/// answer, and no file is created.
+enum ClusterCLI {
+    static let usage = """
+    Usage: cantrip cluster <command>
+      status [--json]                         Devices, roles, probe, sign-ins, secrets (names), leases and holds
+      approve <request> [--code C] [--roles r,..]  Admit a device (owner, at an interactive console only)
+      cordon | uncordon <device>              Stop or resume new placements
+      drain <device> [--deadline 10m]         No new work; running work finishes or is cancelled by the deadline
+      remove <device> [--lost]                Revoke the device's key (owner, at a console)
+      recovery-key --out <file>               Create the offline recovery key (never printed)
+      hold add --scope cluster|device:<id>|role:coordinator --reason R [--for 2h] | hold lift <id> | hold
+      lease acquire <resource> [--holder H] [--ttl 30m] | lease check <resource> <generation> | lease release <resource> <generation> | lease
+      secret                                  Secret names, scopes and recipients (values are never shown)
+      migrate --dry-run [--json]              What approving a second device would migrate from workers.json
+    """
+
+    /// Environment markers that mean an agent, a hook, the sandbox or `secret run` is asking.
+    static let agentMarkers = ["CANTRIP_TAB_ID", "CANTRIP_HOOK", "CANTRIP_SANDBOX_MODE", "CANTRIP_SECRET_RUN", "CLAUDECODE", "CANTRIP_REMOTE_API"]
+
+    /// `approve`, `remove` and the recovery key need the owner at an interactive console (design 10.2).
+    static func ownerConsoleRefusal(environment: [String: String], stdinIsTTY: Bool, stdoutIsTTY: Bool) -> String? {
+        if let marker = agentMarkers.first(where: { !(environment[$0] ?? "").isEmpty }) {
+            return "Refused: this command needs the owner at a console, and \(marker) shows it was run by an agent, a hook or the sandbox. Run it yourself in a terminal on the coordinator."
+        }
+        if !stdinIsTTY || !stdoutIsTTY {
+            return "Refused: this command needs an interactive terminal. Run it yourself in a terminal on the coordinator."
+        }
+        return nil
+    }
+
+    static func flag(_ args: [String], _ name: String) -> String? {
+        if let i = args.firstIndex(of: name), i + 1 < args.count { return args[i + 1] }
+        return args.first { $0.hasPrefix("\(name)=") }.map { String($0.dropFirst(name.count + 1)) }
+    }
+
+    static func duration(_ text: String?, _ fallback: Int64) throws -> Int64 {
+        guard let text else { return fallback }
+        guard let m = text.range(of: "^[0-9]+[smh]?$", options: .regularExpression), m.lowerBound == text.startIndex else {
+            throw CantripCLI.Failure(message: "Can't read the duration \"\(text)\". Use 30s, 10m or 2h.")
+        }
+        let unit = text.last!
+        let n = Int64(text.filter(\.isNumber)) ?? 0
+        return n * (unit == "h" ? 3_600_000 : unit == "m" ? 60_000 : 1000)
+    }
+
+    /// Plan for `workers.json` (design 19.6). Gate offload is copied as is: absent or false stays off.
+    static func migrationPlan(_ data: Data?) -> [[String: Any]] {
+        guard let data, let file = try? JSONDecoder().decode(FleetConfigFile.self, from: data) else { return [] }
+        return file.workers.map { w in
+            var offload: [String: Any] = ["enabled": w.gateOffload?.enabled == true]
+            if let p = w.gateOffload?.protectedProcesses { offload["protectedProcesses"] = p }
+            if let e = w.gateOffload?.exclusiveLeases { offload["exclusiveLeases"] = e }
+            if let m = w.gateOffload?.maxProbeSeconds { offload["maxProbeSeconds"] = m }
+            return ["id": w.id, "name": w.displayLabel, "kind": "attached-worker", "state": w.isEnabled ? "ready" : "cordoned",
+                    "declaredCapabilities": w.capabilities.sorted(), "os": w.os.rawValue, "arch": w.arch, "maxSlots": w.clampedMaxSlots,
+                    "gateOffload": offload]
+        }
+    }
+
+    static func main(_ arguments: [String]) throws -> Int32 {
+        let sub = arguments.first ?? "status"
+        let rest = Array(arguments.dropFirst())
+        let json = arguments.contains("--json")
+        if sub == "help" || sub == "--help" { print(usage); return 0 }
+        if sub == "migrate" {
+            let plan = migrationPlan(try? Data(contentsOf: FleetConfigFile.defaultURL))
+            if json {
+                print(String(decoding: try JSONSerialization.data(withJSONObject: plan, options: [.prettyPrinted, .sortedKeys]), as: UTF8.self))
+            } else {
+                for e in plan { print("- \(e["name"] ?? ""): registry entry (\(e["state"] ?? "")), gate offload \(((e["gateOffload"] as? [String: Any])?["enabled"] as? Bool) == true ? "on" : "off") (unchanged)") }
+                print("workers.json is kept and still read for workers without Cantrip.")
+            }
+            return 0
+        }
+        #if canImport(CantripCluster)
+        return try run(sub, rest, json: json)
+        #else
+        print(sub == "status" ? "One device · this Mac holds every role" : "This build has no cluster support.")
+        return sub == "status" ? 0 : 1
+        #endif
+    }
+
+    #if canImport(CantripCluster)
+    static func nowMs() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
+
+    static func run(_ sub: String, _ rest: [String], json: Bool) throws -> Int32 {
+        let host = ClusterHost.shared
+        let positional = rest.enumerated().filter { i, a in !a.hasPrefix("--") && !(i > 0 && rest[i - 1].hasPrefix("--") && !rest[i - 1].contains("=")) }.map(\.element)
+        guard host.hasCluster, let k = host.openKernel() else {
+            if sub == "status" {
+                let name = Host.current().localizedName ?? "This Mac"
+                if json {
+                    let body: [String: Any] = ["cluster": false, "protocol": ClusterProtocol.version,
+                                               "devices": [["id": "this-device", "name": name, "tier": "member", "state": "ready",
+                                                            "roles": DeviceTier.member.allowedRoles.map(\.rawValue)]]]
+                    print(String(decoding: try JSONSerialization.data(withJSONObject: body, options: [.prettyPrinted, .sortedKeys]), as: UTF8.self))
+                } else {
+                    print("One device · \(name) holds every role · protocol \(ClusterProtocol.version)")
+                }
+                return 0
+            }
+            throw CantripCLI.Failure(message: "This Mac is not in a cluster. A cluster starts when another device runs `cantrip cluster join <this Mac>` and you approve it.")
+        }
+        let now = nowMs()
+        func requireOwner() throws -> (DeviceRecord, DeviceKeyPair) {
+            let env = ProcessInfo.processInfo.environment
+            if let refusal = ownerConsoleRefusal(environment: env, stdinIsTTY: isatty(0) == 1, stdoutIsTTY: isatty(1) == 1) {
+                throw CantripCLI.Failure(message: refusal, code: 2)
+            }
+            let key = try host.deviceKey()
+            guard let me = k.devices().first(where: { $0.publicKey == key.publicKey }), me.owner else {
+                throw CantripCLI.Failure(message: "Refused: this Mac is not an owner device.", code: 2)
+            }
+            try authenticateOwner("approve a change to your Cantrip cluster")
+            return (me, key)
+        }
+        switch sub {
+        case "status":
+            try k.tick(now)
+            if json {
+                print(String(decoding: try JSONSerialization.data(withJSONObject: statusJSON(k, now: now), options: [.prettyPrinted, .sortedKeys]), as: UTF8.self))
+            } else {
+                print(renderStatus(k, now: now))
+            }
+        case "approve":
+            let (me, key) = try requireOwner()
+            guard let id = positional.first, let request = k.pendingRequests(now: now).first(where: { $0.id.hasPrefix(id) }) else {
+                throw CantripCLI.Failure(message: "No pending join request with that ID. Run `cantrip cluster status` to see requests.")
+            }
+            let roles = flag(rest, "--roles").map { $0.split(separator: ",").compactMap { ClusterRole(rawValue: String($0)) } } ?? request.requestedRoles
+            var code = flag(rest, "--code") ?? ""
+            if request.tailnetNode.isEmpty, code.isEmpty {
+                print("Type the code shown on \(request.name): ", terminator: "")
+                code = readLine()?.trimmingCharacters(in: .whitespaces) ?? ""
+            }
+            var approval = k.approvalFor(request, signerId: me.id, roles: roles, now: now, code: code)
+            approval.signature = ClusterCrypto.sign(try ClusterText.approval(approval), secretKey: key.secretKey)
+            let device = try k.admit(approval, now: now)
+            print("Admitted \(device.name) as \(device.roles.map(\.rawValue).joined(separator: " ")).")
+            if !k.hasRecoveryKey { print("Next: create the offline recovery key with `cantrip cluster recovery-key --out <file>` and keep it in your password manager.") }
+        case "cordon", "uncordon":
+            let d = sub == "cordon" ? try k.cordon(positional.first ?? "") : try k.uncordon(positional.first ?? "")
+            print("\(d.name): \(d.state.rawValue)")
+        case "drain":
+            let deadline = now + (try duration(flag(rest, "--deadline"), 10 * 60_000))
+            let d = try k.drain(positional.first ?? "", deadline: deadline, now: now)
+            print("\(d.name): \(d.state.rawValue) · \(k.runningJobs(d.id).count) job(s) running")
+        case "remove":
+            let (me, key) = try requireOwner()
+            guard let target = k.device(positional.first ?? "") else { throw CantripCLI.Failure(message: "No such device.") }
+            let lost = rest.contains("--lost")
+            let text = try ClusterText.removal(deviceId: target.id, publicKey: target.publicKey, epoch: k.epoch, signerId: me.id, lost: lost)
+            let result = try k.remove(target.id, signerId: me.id, signature: ClusterCrypto.sign(text, secretKey: key.secretKey), lost: lost, now: now)
+            print("Removed \(target.name); its key is refused from epoch \(k.epoch).\(result.rotate.isEmpty ? "" : " Rotate at their source: \(result.rotate.joined(separator: ", ")).")")
+        case "recovery-key":
+            _ = try requireOwner()
+            guard let out = flag(rest, "--out") else { throw CantripCLI.Failure(message: "Give a file: `cantrip cluster recovery-key --out <file>`. The key is never printed.") }
+            guard !FileManager.default.fileExists(atPath: out) else { throw CantripCLI.Failure(message: "\(out) already exists.") }
+            let rk = ClusterCrypto.generateDeviceKey()
+            let body = try JSONSerialization.data(withJSONObject: ["kind": "cantrip-cluster-recovery-key", "clusterId": k.clusterId ?? "",
+                                                                   "publicKey": rk.publicKey, "secretKey": rk.secretKey], options: [.sortedKeys])
+            FileManager.default.createFile(atPath: out, contents: body, attributes: [.posixPermissions: 0o600])
+            try k.addRecoveryKey(rk.publicKey, now: now)
+            print("Wrote the recovery key to \(out). Move it into your password manager, then delete the file.")
+        case "hold":
+            switch positional.first {
+            case "add":
+                let until = try flag(rest, "--for").map { now + (try duration($0, 0)) }
+                let h = try k.setHold(scope: flag(rest, "--scope") ?? "cluster", source: flag(rest, "--source") ?? "person",
+                                      reason: flag(rest, "--reason") ?? "held", until: until)
+                print("Hold \(h.id) on \(h.scope)")
+            case "lift":
+                try k.liftHold(positional.dropFirst().first ?? "")
+                print("Lifted.")
+            default:
+                for h in k.holds(now: now) { print("\(h.id)  \(h.scope)  \(h.reason)  from \(h.source)") }
+            }
+        case "lease":
+            let resource = positional.dropFirst().first ?? ""
+            switch positional.first {
+            case "acquire":
+                let me = k.devices().first { $0.publicKey == (try? host.deviceKey())?.publicKey }
+                switch try k.acquireLease(resource, holder: flag(rest, "--holder") ?? "cli-\(getpid())", deviceId: me?.id ?? "this-device",
+                                          ttlMs: try duration(flag(rest, "--ttl"), 30 * 60_000), now: now) {
+                case .granted(let g): print("granted \(g.resource) generation \(g.generation)")
+                case .held(let h): print("held by \(h.holder) on \(h.deviceId) (generation \(h.generation))"); return 3
+                }
+            case "check":
+                try k.checkLease(resource, generation: Int(positional.dropFirst(2).first ?? "") ?? -1, now: now)
+                print("Current.")
+            case "release":
+                try k.releaseLease(resource, generation: Int(positional.dropFirst(2).first ?? "") ?? -1)
+                print("Released.")
+            default:
+                for l in k.leases(now: now) { print("\(l.resource)  \(l.holder) on \(l.deviceId)  generation \(l.generation)") }
+            }
+        case "secret", "secrets":
+            for s in k.secretList() { print("\(s.name)  v\(s.version)  \(s.recipients.joined(separator: " "))\(s.pending.isEmpty ? "" : "  waiting: \(s.pending.joined(separator: " "))")") }
+        default:
+            print(usage)
+            return 1
+        }
+        return 0
+    }
+
+    /// The local password or Touch ID prompt the design requires for console approvals.
+    static func authenticateOwner(_ reason: String) throws {
+        let context = LAContext()
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+            throw CantripCLI.Failure(message: "Refused: this Mac can't ask for your password or Touch ID (\(error?.localizedDescription ?? "unavailable")).", code: 2)
+        }
+        let done = DispatchSemaphore(value: 0)
+        var ok = false
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { success, _ in
+            ok = success
+            done.signal()
+        }
+        done.wait()
+        if !ok { throw CantripCLI.Failure(message: "Refused: not confirmed.", code: 2) }
+    }
+
+    static func statusJSON(_ k: ClusterKernel, now: Int64) -> [String: Any] {
+        [
+            "cluster": true, "clusterId": k.clusterId ?? "", "name": k.clusterName, "epoch": k.epoch, "coordinator": k.coordinatorId ?? "",
+            "protocol": ClusterProtocol.version,
+            "devices": k.devices().map { d -> [String: Any] in
+                ["id": d.id, "name": d.name, "tier": d.tier.rawValue, "roles": d.roles.map(\.rawValue), "state": d.state.rawValue, "protocol": d.proto,
+                 "capabilities": d.capabilities, "backends": d.signins.filter { $0.value == .verified }.keys.sorted(),
+                 "probe": (try? JSONSerialization.jsonObject(with: Data(d.probeJSON.utf8))) ?? [:]]
+            },
+            "holds": k.holds(now: now).map { ["scope": $0.scope, "reason": $0.reason, "source": $0.source] },
+            "leases": k.leases(now: now).map { ["resource": $0.resource, "holder": $0.holder, "device": $0.deviceId, "generation": $0.generation] },
+            "secrets": k.secretList().map { ["name": $0.name, "version": $0.version, "recipients": $0.recipients, "pending": $0.pending] },
+            "joinRequests": k.pendingRequests(now: now).map { ["id": $0.id, "device": $0.deviceId, "name": $0.name, "tier": $0.tier.rawValue,
+                                                               "roles": $0.requestedRoles.map(\.rawValue), "viaTailnet": !$0.tailnetNode.isEmpty] },
+            "recoveryKey": k.hasRecoveryKey,
+        ]
+    }
+
+    static func pad(_ s: String, _ n: Int) -> String { s.count >= n ? s + " " : s + String(repeating: " ", count: n - s.count) }
+
+    static func renderStatus(_ k: ClusterKernel, now: Int64) -> String {
+        var lines: [String] = []
+        let devices = k.devices()
+        let coordinator = devices.first { $0.id == k.coordinatorId }?.name ?? k.coordinatorId ?? "none"
+        lines.append("Cluster \(k.clusterName) · \(devices.count) device\(devices.count == 1 ? "" : "s") · coordinator \(coordinator) (epoch \(k.epoch)) · protocol \(ClusterProtocol.version)")
+        lines.append("")
+        lines.append(pad("DEVICE", 16) + pad("ROLES", 44) + pad("STATE", 10) + "PROTO")
+        for d in devices {
+            let roles = d.roles.map(\.rawValue).joined(separator: " ") + (d.tier == .linuxMember ? " (linux member)" : "")
+            lines.append(pad(d.name, 16) + pad(roles, 44) + pad(d.state.rawValue, 10) + String(d.proto))
+        }
+        lines.append("")
+        lines.append("CAPABILITIES")
+        for d in devices { lines.append(pad(d.name, 16) + (d.capabilities.isEmpty ? "—" : d.capabilities.joined(separator: " "))) }
+        lines.append("")
+        lines.append("BACKENDS (signed in)")
+        for d in devices {
+            let verified = d.signins.filter { $0.value == .verified }.keys.sorted()
+            lines.append(pad(d.name, 16) + (d.tier == .linuxMember ? "none (Linux members take no AI sessions)" : verified.isEmpty ? "none · sign in on this device to take sessions" : verified.joined(separator: " ")))
+        }
+        let requests = k.pendingRequests(now: now)
+        if !requests.isEmpty {
+            lines.append("")
+            lines.append("JOIN REQUESTS")
+            for r in requests { lines.append(pad(String(r.id.prefix(8)), 16) + "\(r.name) (\(r.tier.rawValue)) asks for \(r.requestedRoles.map(\.rawValue).joined(separator: " "))") }
+        }
+        let secrets = k.secretList()
+        if !secrets.isEmpty {
+            lines.append("")
+            lines.append("SECRETS (names and scopes only)")
+            for s in secrets { lines.append(pad(s.name, 16) + "v\(s.version) · \(s.recipients.count) device(s)") }
+        }
+        let holds = k.holds(now: now)
+        if !holds.isEmpty {
+            lines.append("")
+            lines.append("HOLDS")
+            for h in holds { lines.append("deploy hold (\(h.scope)) · \(h.reason) · from \(h.source)") }
+        }
+        return lines.joined(separator: "\n")
+    }
+    #endif
+}

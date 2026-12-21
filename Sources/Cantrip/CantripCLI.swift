@@ -4,7 +4,7 @@ import Foundation
 /// `cantrip daemon|pair|config|status|doctor`: a terminal client of the running Cantrip host (the
 /// menu bar app or `--headless`), over the user-only CLI socket. Runs instead of the app.
 enum CantripCLI {
-    static let commands: Set<String> = ["daemon", "pair", "config", "status", "doctor", "cleanup", "seed-worktree", "tab", "tabs", "action", "trigger", "artifact", "runs", "handoffs", "queue", "restart", "sandbox", "telemetry", "eval", "gates", "sim", "lease", "goal", "hooks", "hook", "mcp", "api", "skills", "instructions", "secret", "secrets", "env", "weather", "build-queue", "fleet", "schedule", "deploy-hold", "deploy-holds", "train", "privacy", "muse", "mascot", "protocol", "export", "import", "search", "records", "backup", "help"]
+    static let commands: Set<String> = ["daemon", "pair", "config", "status", "doctor", "cleanup", "seed-worktree", "tab", "tabs", "action", "trigger", "artifact", "runs", "handoffs", "queue", "restart", "sandbox", "telemetry", "eval", "gates", "sim", "lease", "goal", "hooks", "hook", "mcp", "api", "skills", "instructions", "secret", "secrets", "env", "weather", "build-queue", "fleet", "cluster", "schedule", "deploy-hold", "deploy-holds", "train", "privacy", "muse", "mascot", "protocol", "export", "import", "search", "records", "backup", "help"]
 
     struct Failure: Error { let message: String; var code: Int32 = 1 }
 
@@ -39,6 +39,7 @@ enum CantripCLI {
             case "weather": try weather(Array(arguments.dropFirst()))
             case "build-queue": return try buildQueue(Array(arguments.dropFirst()))
             case "fleet": return try FleetCLI.main(Array(arguments.dropFirst()))
+            case "cluster": return try ClusterCLI.main(Array(arguments.dropFirst()))
             case "schedule": return try schedule(Array(arguments.dropFirst()))
             case "deploy-hold", "deploy-holds": return try deployHold(Array(arguments.dropFirst()))
             case "train": return try train(Array(arguments.dropFirst()))
@@ -123,6 +124,7 @@ enum CantripCLI {
                                   Start/stop background simulator recording or analyze an existing MP4 recording
       cantrip build-queue         Builds running and waiting for a slot (buildQueueEnabled, buildQueueSlots)
       cantrip fleet status|pick|run|fanout|route|ssh|scp|rsync   Fleet scheduling and authenticated links (`cantrip fleet help`)
+      cantrip cluster status|approve|cordon|drain|remove|...   Devices in your cluster (`cantrip cluster help`)
       cantrip goal list|show|create|pause|resume|cancel|evaluate|advance
                                   Manage multi-milestone Goal DAGs, exit predicates, and circuit breakers (`cantrip goal help`)
       cantrip lease acquire|release|renew|list|status

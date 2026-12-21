@@ -69,7 +69,8 @@ extension SessionTabTests {
             precondition(Date().timeIntervalSince(started) < 0.5,
                          "liveness must not wait for MainActor")
             precondition((response as! HTTPURLResponse).statusCode == 200)
-            precondition(String(decoding: data, as: UTF8.self) == #"{"status":"ok"}"#)
+            let health = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+            precondition(health["status"] as? String == "ok" && health["protocol"] as? Int == 1)
             var timedReady = ready
             timedReady.timeoutInterval = 1.2
             do {

@@ -118,7 +118,10 @@
   "contract-deploy-holds-keep-installs-away": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Headless's idle count restarts under a deploy hold, GracefulRestart refuses --now and returns before relaunch while one is active, and PendingUpdate keeps a staged build staged at launch under one"},
   "contract-release-train-blames-and-holds": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "ReleaseTrainDeploy.step installs only when clear, the train halves to find the child that brought a failure in and tests the target alone before blaming the first child, ChildTabTrain needs the config trusted and skips a returned child's unchanged branch"},
   "contract-wait-holds-only-dependent-work": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "ChildTabWaitQueue gives a dependsOn handoff a queue plan and an independent Home handoff a child-tab plan on a wait-parked tab, and considerAutoFork plans that queue first"},
-  "contract-landing-recheck-verified-by-git": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "CantripHomeLanding requires the merge commit on the remote tracking branch, the landing re-check goes through applyRecheck (never a send-back), and refresh looks for landings"}
+  "contract-landing-recheck-verified-by-git": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "CantripHomeLanding requires the merge commit on the remote tracking branch, the landing re-check goes through applyRecheck (never a send-back), and refresh looks for landings"},
+  "suite-cluster-parity": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterParityXCTests: the Swift cluster kernel reproduces the Windows host's committed parity fixture (keys, canonical texts, signatures, digests, placements, a sealed envelope, an audit chain with an edited copy rejected)"},
+  "suite-cluster-kernel": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterKernelXCTests: join refusals each with an accepted control, 10,000 seeded placements with no violation, Linux-member restrictions, drain/remove, lease generations, hold scopes, secret scope/rollback, signed settings, no plaintext in the kernel file"},
+  "suite-cluster-host": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterHostXCTests: single device creates no cluster file and keeps its health body; a Linux member joins over the real routes, gets only its own secret and is refused after removal; forged and old-protocol requests refused; console approval refuses agents; gate-offload migration exact"}
  },
  "entries": [
   {
@@ -432,6 +435,14 @@
    "status": "unresolved",
    "install": {"host": "n/a", "clients": "pending install", "evidence": "2026-12-21: bug seen in CI: Gateway Windows app runs 50800599261 (46161a26) and 50861409058 (1189a165) failed tests/checkpoint-host.test.ts (Claude Code long turn) with EPERM, syscall rm, on the cantrip-checkpoint-work-* directory, the fake CLI's cwd, because the session set isStreaming=false on the result line's done and the test's cleanup removed the directory before the CLI exited. Windows tests/host-cli-exit.test.ts (4/4) drives the real runClaudeStream, runCodexStream and runCopilotACP against scripted CLIs and checks the CLI's pid is gone when done arrives (including a Claude CLI that ignores the closed stdin, ended after the grace). Negative control seen: with origin/main's backends.ts all 4 fail (the CLI was still running when done arrived); checkpoint-host.test.ts (4/4) still passes with the fix. The macOS host keeps one Claude process across turns and terminates a replaced one without waiting, which POSIX tolerates (a process's cwd can be removed), so it has no matching bug."},
    "obligations": ["suite-make-check"]
+  },
+  {
+   "id": "cluster-phase1",
+   "title": "Distributed control plane phase 1 (docs/distributed-control-plane.md section 16): a SQLite coordination kernel on both hosts, device keys, one-tap join with signed approvals, capability probe and placement, leases with generations and deploy-hold scopes, the sealed secret store with signed versions and an audit chain, protocol version in /health, the config migration, and an optional Linux member (cantrip-member) for a NAS with executor and storage roles only; nothing changes on a single device",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "unresolved",
+   "install": {"host": "pending install", "clients": "pending install", "evidence": "2026-12-21: swift test ClusterParityXCTests (5), ClusterKernelXCTests (6), ClusterHostXCTests (5) pass; Windows tests/cluster-kernel, cluster-secrets, cluster-member and cluster-fixtures pass. Negative controls inside the suites: each join refusal has an accepted twin; a sidecar listener is caught by the single-device listener check; a planted canary is caught by the secret-leak gate and a masked one is not; an edited audit copy is rejected. A live check on a Docker NAS: the cantrip-member container joined a throwaway coordinator with a wrong code refused, was listed as executor storage (linux member), received only its own secret, was never placed private, signing, simulator or AI-session work, drained, and erased its key on removal."},
+   "obligations": ["suite-cluster-parity", "suite-cluster-kernel", "suite-cluster-host"]
   }
  ],
  "unresolved_failures": [
@@ -680,6 +691,22 @@
    "summary": "Neither the macOS host nor the Windows PC has an installed build with the cross-backend checkpoint contract yet (deploy hold wait:B630FECB), and the conformance tests drive scripted CLIs rather than signed-in Codex, Copilot, Antigravity or ACP providers.",
    "evidence": "2026-12-20: BackendCheckpointConformanceXCTests (5/5) and Windows tests/checkpoint-host.test.ts (4/4) pass against scripted CLIs and the real MCP relay / host terminal. Pending install.",
    "closes_when": "After install, at least one long non-Claude turn on macOS shows 2 or more checkpoint segments in cantrip telemetry turns --json and finishes, and a Windows-hosted long turn on winpc checkpoints and continues."
+  },
+  {
+   "id": "cluster-phase1-pending-install",
+   "entry": "cluster-phase1",
+   "kind": "external wait",
+   "summary": "Neither host has an installed build with the cluster kernel yet (deploy hold), so cantrip cluster status on the installed Mac has not listed real members, and the single-device process, port, start time and memory gate has not been measured on an installed build.",
+   "evidence": "2026-12-21: suites pass against the built sources and a throwaway coordinator; pending install.",
+   "closes_when": "After install, cantrip cluster status on the Mac mini lists the Mac mini, Studio and the NAS with correct probes, and a fresh single-device check shows no extra process or port with start time and idle memory within 2 percent and 5 MB of the pre-install baseline."
+  },
+  {
+   "id": "cluster-phase1-settings-devices-page",
+   "entry": "cluster-phase1",
+   "kind": "missing proof",
+   "summary": "Phase 1's Settings scopes (This device / Cluster), the Devices page and the per-device Settings link are not built yet; only the status CLI and the authenticated status route exist.",
+   "evidence": "2026-12-21: not started in this slice.",
+   "closes_when": "The Settings manifest shows scopes and a Devices page only when a cluster exists, with a single-device settings-parity test whose negative control (an added Cluster field) fails."
   } ],
  "referenced_suites": ["ios-fuzz-and-transcript", "watch-fuzz", "make-test", "feature-map"],
  "assumptions": [

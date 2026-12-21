@@ -61,7 +61,8 @@ final class RemoteControlServer {
     let voiceVocabulary: VoiceVocabularyService
     let requestLog: (String) -> Void
     let sendTimeout: TimeInterval
-    static let healthBody = Data(#"{"status":"ok"}"#.utf8)
+    /// Single-device health body; `ClusterHost.healthBody()` adds the cluster fields when a cluster exists.
+    static let healthBody = Data(#"{"protocol":1,"status":"ok"}"#.utf8)
     static weak var activeServer: RemoteControlServer?
     var listener: NWListener?
     var lanListener: NWListener?
@@ -920,7 +921,15 @@ final class RemoteControlServer {
                 connection.trace.enter(.parse)
                 if !voiceOnly, !pairExchangeOnly, request.method == "GET", request.path == "/health" {
                     self.send(status: 200, contentType: "application/json; charset=utf-8",
-                              body: Self.healthBody, on: connection)
+                              body: ClusterHost.shared.healthBody(), on: connection)
+                    return
+                }
+                // Cluster member routes: signed by device keys, not the pairing token, and off the main actor.
+                if !voiceOnly, !pairExchangeOnly, request.path.hasPrefix(ClusterHost.routePrefix) {
+                    let reply = ClusterHost.shared.handle(method: request.method, path: request.path,
+                                                          headers: request.headers, body: request.body)
+                    self.send(status: reply.status, contentType: "application/json; charset=utf-8",
+                              body: reply.data, on: connection)
                     return
                 }
                 if !voiceOnly, !pairExchangeOnly, request.method == "GET",

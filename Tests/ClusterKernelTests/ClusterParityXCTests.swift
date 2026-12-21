@@ -1,0 +1,111 @@
+import CantripCluster
+import Foundation
+import XCTest
+
+/// Phase 1 item 9: the macOS kernel agrees with the TypeScript kernel (Windows host and
+/// Linux member) on Tests/Fixtures/cluster/parity.json, written by
+/// Clients/CantripGatewayMac/windows/tests/cluster-fixtures.test.ts.
+final class ClusterParityXCTests: XCTestCase {
+    struct Fixture: Decodable {
+        struct Keys: Decodable { let ownerSeed, memberSeed, ownerPublic, memberPublic: String }
+        struct Hash: Decodable { let text, blake2b: String }
+        struct Proto: Decodable { let local, remote: Int; let ok: Bool }
+        struct PlacementCase: Decodable { let devices: [PlacementDevice]; let work: WorkUnit; let expected: String? }
+        struct Sealed: Decodable { let envelope: SecretEnvelope; let plaintext: String; let audit: [AuditEntry] }
+        struct Migration: Decodable { let input: String }
+        let keys: Keys
+        let approval: JoinApproval
+        let texts: [String: String]
+        let signatures: [String: String]
+        let hashes: [Hash]
+        let `protocol`: [Proto]
+        let sanitize: [String]
+        let prng: [Double]
+        let placements: [PlacementCase]
+        let sealed: Sealed
+    }
+
+    static func fixture() throws -> Fixture {
+        var dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        while !FileManager.default.fileExists(atPath: dir.appendingPathComponent("Package.swift").path) { dir.deleteLastPathComponent() }
+        let data = try Data(contentsOf: dir.appendingPathComponent("Tests/Fixtures/cluster/parity.json"))
+        return try JSONDecoder().decode(Fixture.self, from: data)
+    }
+
+    static func seed(_ hex: String) -> [UInt8] {
+        stride(from: 0, to: hex.count, by: 2).map { i in
+            UInt8(hex[hex.index(hex.startIndex, offsetBy: i)..<hex.index(hex.startIndex, offsetBy: i + 2)], radix: 16)!
+        }
+    }
+
+    func testKeysTextsAndSignaturesAreByteIdentical() throws {
+        let f = try Self.fixture()
+        let owner = ClusterCrypto.generateDeviceKey(seed: Self.seed(f.keys.ownerSeed))
+        let member = ClusterCrypto.generateDeviceKey(seed: Self.seed(f.keys.memberSeed))
+        XCTAssertEqual(owner.publicKey, f.keys.ownerPublic)
+        XCTAssertEqual(member.publicKey, f.keys.memberPublic)
+        var a = f.approval
+        a.signature = ""
+        let texts: [String: String] = [
+            "approval": try ClusterText.approval(a),
+            "removal": try ClusterText.removal(deviceId: "nas", publicKey: member.publicKey, epoch: 7, signerId: "desk-a", lost: true),
+            "request": try ClusterText.requestAuth(deviceId: "nas", method: "post", path: "/cluster/v1/heartbeat", timestamp: 1_766_300_000_000, nonce: "n1", bodyHash: ClusterCrypto.hashHex("{}")),
+            "setting": try ClusterText.setting(key: "agentPolicy", value: "v1", revision: 4, signerId: "desk-a"),
+            "audit": try ClusterText.audit(seq: 1, prev: "genesis", secret: "s", version: 1, device: "nas", job: "j", at: 1_766_300_000_000),
+        ]
+        XCTAssertEqual(texts, f.texts)
+        for (k, text) in texts {
+            // Ed25519 is deterministic: the same key and text give the same signature on both hosts.
+            XCTAssertEqual(ClusterCrypto.sign(text, secretKey: owner.secretKey), f.signatures[k], k)
+            XCTAssertTrue(ClusterCrypto.verify(text, signature: f.signatures[k]!, publicKey: owner.publicKey), k)
+        }
+        for h in f.hashes { XCTAssertEqual(ClusterCrypto.hashHex(h.text), h.blake2b) }
+    }
+
+    func testProtocolTableAndTierFilter() throws {
+        let f = try Self.fixture()
+        for p in f.protocol {
+            XCTAssertEqual(ClusterText.checkProtocol(local: p.local, remote: p.remote, remoteName: "pc").isOK, p.ok, "\(p.local) vs \(p.remote)")
+        }
+        XCTAssertEqual(ClusterCapabilities.sanitize(["linux", "signing", "backend:claude", "private:mail", "simulator", "docker", "arch:amd64", "xcode"], tier: .linuxMember), f.sanitize)
+    }
+
+    func testPlacementCorpusAgrees() throws {
+        let f = try Self.fixture()
+        var prng = Mulberry32(seed: 7)
+        XCTAssertEqual((0..<5).map { _ in prng.next() }, f.prng)
+        XCTAssertEqual(f.placements.count, 300)
+        var mismatches = 0
+        for c in f.placements where ClusterPlacement.place(c.devices, c.work) != c.expected { mismatches += 1 }
+        XCTAssertEqual(mismatches, 0)
+        XCTAssertGreaterThan(f.placements.filter { $0.expected != nil }.count, 30)
+    }
+
+    func testOpensTheWindowsSealedEnvelopeAndVerifiesItsAuditChain() throws {
+        let f = try Self.fixture()
+        let owner = ClusterCrypto.generateDeviceKey(seed: Self.seed(f.keys.ownerSeed))
+        let member = ClusterCrypto.generateDeviceKey(seed: Self.seed(f.keys.memberSeed))
+        let plain = try ClusterSecrets.open(f.sealed.envelope, reader: ("nas", member), signerKey: owner.publicKey, seenVersion: 0)
+        XCTAssertEqual(String(decoding: plain, as: UTF8.self), f.sealed.plaintext)
+        // Control: the owner is outside this secret's scope and cannot open it.
+        XCTAssertThrowsError(try ClusterSecrets.open(f.sealed.envelope, reader: ("desk-a", owner), signerKey: owner.publicKey, seenVersion: 0))
+        var swapped = f.sealed.envelope
+        swapped.cipher = String(swapped.cipher.reversed())
+        XCTAssertThrowsError(try ClusterSecrets.open(swapped, reader: ("nas", member), signerKey: owner.publicKey, seenVersion: 0))
+        XCTAssertNil(ClusterKernel.verifyAudit(f.sealed.audit) { $0 == "nas" ? member.publicKey : nil })
+        var edited = f.sealed.audit
+        edited[1].job = "innocent"
+        XCTAssertEqual(ClusterKernel.verifyAudit(edited) { $0 == "nas" ? member.publicKey : nil }?.reason, "entry edited")
+    }
+
+    func testAnEnvelopeSealedOnMacOSHasTheSameShape() throws {
+        // The reverse direction: what the Mac writes, the TypeScript fixture test can decode (same keys).
+        let k = try ClusterKernel(path: ":memory:")
+        let owner = ClusterCrypto.generateDeviceKey(seed: [UInt8](repeating: 1, count: 32))
+        try k.found(clusterName: "t", id: "desk-a", name: "desk-a", publicKey: owner.publicKey, capabilities: [], now: 0)
+        let env = try k.putSecret("x", value: Array("v".utf8), scope: SecretScope(allMembers: true), writer: ("desk-a", owner))
+        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(env)) as! [String: Any]
+        XCTAssertEqual(Set(json.keys), ["name", "version", "scope", "nonce", "cipher", "sealed", "signerId", "signature"])
+        XCTAssertEqual(String(decoding: try k.openSecret("x", reader: ("desk-a", owner)), as: UTF8.self), "v")
+    }
+}

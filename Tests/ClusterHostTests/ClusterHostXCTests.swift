@@ -1,0 +1,120 @@
+import CantripCluster
+import Foundation
+import XCTest
+@testable import Cantrip
+
+/// The macOS host's member routes, driven the way `cantrip-member` drives them (signed requests),
+/// and the single-device side: no kernel file, the same health body, no extra listener.
+final class ClusterHostXCTests: XCTestCase {
+    var dir: URL!
+
+    override func setUp() {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("cluster-host-\(UUID().uuidString)")
+    }
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: dir)
+    }
+
+    func makeHost() -> ClusterHost {
+        ClusterHost(kernelPath: dir.appendingPathComponent("cluster/kernel.sqlite").path,
+                    keyStore: .file(dir.appendingPathComponent("cluster/device-key.json")), deviceName: { "desk-a" })
+    }
+
+    func json(_ r: ClusterHost.Reply) -> [String: Any] { r.body }
+
+    func signed(_ host: ClusterHost, _ id: String, _ key: DeviceKeyPair, _ method: String, _ path: String, _ body: String, now: Int64) -> ClusterHost.Reply {
+        let nonce = ClusterCrypto.randomNonceText()
+        let text = try! ClusterText.requestAuth(deviceId: id, method: method, path: path, timestamp: now, nonce: nonce, bodyHash: ClusterCrypto.hashHex(body))
+        return host.handle(method: method, path: path, headers: ["x-cantrip-device": id, "x-cantrip-ts": String(now), "x-cantrip-nonce": nonce,
+                                                                 "x-cantrip-signature": ClusterCrypto.sign(text, secretKey: key.secretKey)],
+                           body: Data(body.utf8), now: now)
+    }
+
+    func testSingleDeviceHasNoKernelAndTheSameHealthBody() throws {
+        let host = makeHost()
+        XCTAssertEqual(String(decoding: host.healthBody(), as: UTF8.self), #"{"protocol":1,"status":"ok"}"#)
+        XCTAssertEqual(host.healthBody(), RemoteControlServer.healthBody)
+        XCTAssertEqual(host.handle(method: "GET", path: "/cluster/v1/discovery", headers: [:], body: Data()).body["cluster"] as? Bool, false)
+        XCTAssertEqual(host.handle(method: "POST", path: "/cluster/v1/heartbeat", headers: [:], body: Data("{}".utf8)).status, 404)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path), "a single device must not create cluster files")
+        XCTAssertNil(host.openKernel())
+    }
+
+    func testLinuxMemberJoinsHeartbeatsGetsOnlyItsSecretAndIsRemoved() throws {
+        let host = makeHost()
+        let now: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+        let member = ClusterCrypto.generateDeviceKey()
+        let join = #"{"deviceId":"nas","name":"nas","publicKey":"\#(member.publicKey)","tier":"linux-member","roles":["executor","storage"],"nonce":"n1","protocol":1}"#
+        let joined = host.handle(method: "POST", path: "/cluster/v1/join", headers: [:], body: Data(join.utf8), now: now)
+        XCTAssertEqual(joined.status, 202)
+        let requestId = try XCTUnwrap(joined.body["requestId"] as? String)
+        let code = try XCTUnwrap(joined.body["code"] as? String)
+
+        // The one tap: the owner (this Mac's key) signs.
+        let k = try XCTUnwrap(host.openKernel())
+        let ownerKey = try host.deviceKey()
+        let owner = try XCTUnwrap(k.devices().first { $0.owner })
+        var approval = k.approvalFor(try XCTUnwrap(k.joinRequest(requestId)), signerId: owner.id, roles: [.executor, .storage], now: now, code: code)
+        approval.signature = ClusterCrypto.sign(try ClusterText.approval(approval), secretKey: ownerKey.secretKey)
+        try k.admit(approval, now: now)
+        XCTAssertEqual(host.handle(method: "GET", path: "/cluster/v1/join/\(requestId)", headers: [:], body: Data(), now: now).body["state"] as? String, "admitted")
+
+        let probe = #"{"probe":{"protocol":1,"capabilities":["linux","arch:amd64","signing","backend:claude"],"signins":{"claude":"verified"},"details":{"arch":"amd64","totalRamGB":32}}}"#
+        let beat = signed(host, "nas", member, "POST", "/cluster/v1/heartbeat", probe, now: now)
+        XCTAssertEqual(beat.status, 200)
+        XCTAssertEqual(k.device("nas")?.capabilities, ["arch:amd64", "linux"])
+        XCTAssertEqual(k.device("nas")?.signins, [:])
+        let health = try JSONSerialization.jsonObject(with: host.healthBody()) as! [String: Any]
+        XCTAssertEqual(health["clusterId"] as? String, k.clusterId)
+        XCTAssertEqual(health["memberRevision"] as? Int, k.epoch)
+
+        try k.putSecret("nas-only", value: Array("v".utf8), scope: SecretScope(devices: ["nas"]), writer: (owner.id, ownerKey))
+        try k.putSecret("everyone", value: Array("x".utf8), scope: SecretScope(allMembers: true), writer: (owner.id, ownerKey))
+        let got = signed(host, "nas", member, "GET", "/cluster/v1/secret/nas-only", "", now: now)
+        XCTAssertEqual(got.status, 200)
+        let env = try JSONDecoder().decode(SecretEnvelope.self, from: JSONSerialization.data(withJSONObject: got.body["envelope"]!))
+        XCTAssertEqual(String(decoding: try ClusterSecrets.open(env, reader: ("nas", member), signerKey: ownerKey.publicKey, seenVersion: 0), as: UTF8.self), "v")
+        XCTAssertEqual(signed(host, "nas", member, "GET", "/cluster/v1/secret/everyone", "", now: now).status, 404)
+
+        // Replay and forgery are refused.
+        let forged = host.handle(method: "POST", path: "/cluster/v1/heartbeat", headers: ["x-cantrip-device": "nas", "x-cantrip-ts": String(now), "x-cantrip-nonce": "z",
+                                                                                         "x-cantrip-signature": ClusterCrypto.sign("x", secretKey: member.secretKey)], body: Data("{}".utf8), now: now)
+        XCTAssertEqual(forged.status, 401)
+
+        let text = try ClusterText.removal(deviceId: "nas", publicKey: member.publicKey, epoch: k.epoch, signerId: owner.id, lost: false)
+        try k.remove("nas", signerId: owner.id, signature: ClusterCrypto.sign(text, secretKey: ownerKey.secretKey), lost: false, now: now)
+        let after = signed(host, "nas", member, "POST", "/cluster/v1/heartbeat", "{}", now: now + 1)
+        XCTAssertEqual(after.status, 401)
+        XCTAssertEqual(after.body["code"] as? String, "revoked")
+    }
+
+    func testProtocolTwoBehindIsRefusedWithTheFix() {
+        let host = makeHost()
+        let key = ClusterCrypto.generateDeviceKey()
+        let r = host.handle(method: "POST", path: "/cluster/v1/join", headers: [:],
+                            body: Data(#"{"deviceId":"old","name":"old","publicKey":"\#(key.publicKey)","tier":"member","roles":["executor"],"nonce":"n","protocol":3}"#.utf8))
+        XCTAssertEqual(r.status, 426)
+        XCTAssertTrue((r.body["error"] as? String ?? "").contains("Update Cantrip on the coordinator"))
+    }
+
+    func testConsoleApprovalIsRefusedForAgentsAndWithoutATerminal() {
+        XCTAssertNil(ClusterCLI.ownerConsoleRefusal(environment: [:], stdinIsTTY: true, stdoutIsTTY: true))
+        for marker in ClusterCLI.agentMarkers {
+            XCTAssertNotNil(ClusterCLI.ownerConsoleRefusal(environment: [marker: "1"], stdinIsTTY: true, stdoutIsTTY: true), marker)
+        }
+        XCTAssertNotNil(ClusterCLI.ownerConsoleRefusal(environment: [:], stdinIsTTY: false, stdoutIsTTY: true))
+    }
+
+    func testMigrationKeepsGateOffloadExactlyIncludingOff() throws {
+        let workers = #"{"version":1,"workers":[{"id":"studio","label":"Studio","transport":"ssh","sshTarget":"studio","os":"macos","arch":"arm64","maxSlots":4,"capabilities":["xcode"],"gateOffload":{"enabled":false,"protectedProcesses":["bench"]}},{"id":"macbook","transport":"ssh","sshTarget":"macbook","os":"macos","arch":"arm64","maxSlots":2,"capabilities":[]},{"id":"winpc","transport":"ssh","sshTarget":"winpc","os":"windows","arch":"x86_64","maxSlots":2,"capabilities":[],"enabled":false,"gateOffload":{"enabled":true,"exclusiveLeases":["x"],"maxProbeSeconds":2}}]}"#
+        let plan = ClusterCLI.migrationPlan(Data(workers.utf8))
+        let offload = plan.map { ($0["id"] as! String, NSDictionary(dictionary: $0["gateOffload"] as! [String: Any])) }
+        XCTAssertEqual(offload.map(\.0), ["studio", "macbook", "winpc"])
+        XCTAssertEqual(offload[0].1, ["enabled": false, "protectedProcesses": ["bench"]])
+        XCTAssertEqual(offload[1].1, ["enabled": false])
+        XCTAssertEqual(offload[2].1, ["enabled": true, "exclusiveLeases": ["x"], "maxProbeSeconds": 2])
+        XCTAssertEqual(plan[2]["state"] as? String, "cordoned")
+        XCTAssertFalse(String(describing: plan).contains("sshTarget"))
+    }
+}

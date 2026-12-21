@@ -972,10 +972,12 @@ available in the live host session; it does not restore archived disk history.
 
 ## Liveness, readiness, and stall diagnostics
 
-`GET /health` returns the pre-encoded `{"status":"ok"}` response on the host's
+`GET /health` returns the pre-encoded `{"protocol":1,"status":"ok"}` response on the host's
 network queue, without waiting for MainActor or transcript JSON encoding.
 It requires no HTTP bearer token (the native LAN transport still requires its
 TLS pairing key). This is **liveness only**, not proof that sessions are usable.
+`protocol` is the [cluster](cluster.md) protocol version; a host in a cluster also
+reports `clusterId`, `memberRevision` and `leader`. Clients read `status` only.
 
 Pairing-authenticated `GET /api/v1/ready` exercises the same MainActor session
 snapshots and JSON queue as `GET /api/v1/sessions`. It returns `status: "ready"`

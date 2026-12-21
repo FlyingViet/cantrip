@@ -83,6 +83,7 @@ Named Pipe (never storing pairing tokens in plaintext):
 - `cantrip lease [list|release] [id]` — inspect/release Resource Leases
 - `cantrip tab [list|new]` — list or create tabs
 - `cantrip config [list|get KEY|set KEY VALUE]` — view or update host config
+- `cantrip cluster [status|approve|cordon|drain|remove|...]` — the optional cluster ([docs/cluster.md](cluster.md)); runs locally, same kernel schema as the Mac. The device key is a user-only file (not the credential store yet) and approval asks you to type the device name (not Windows Hello yet)
 
 ## What is and is not available
 

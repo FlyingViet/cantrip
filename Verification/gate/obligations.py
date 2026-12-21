@@ -786,6 +786,21 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
         suite("suite-home-prefix-counts-own-turns", ["HomeFTS5RetrievalXCTests"],
               "Home's prefix, suffix and prompt-usage test in the process that runs the other Home suites: Home "
               "starts from a restored transcript and the test counts only its own two turns"),
+        suite("suite-cluster-parity", ["ClusterParityXCTests"],
+              "the macOS cluster kernel against the Windows host's committed fixture: the same keys, canonical "
+              "texts and Ed25519 signatures byte for byte, the same BLAKE2b digests, protocol table, capability "
+              "sanitising and PRNG, all 300 placements, a sealed envelope from the other host opened, and an "
+              "audit chain verified with an edited copy rejected"),
+        suite("suite-cluster-kernel", ["ClusterKernelXCTests"],
+              "join refusals (each with its accepted control), 10,000 seeded placements with no rule broken, a "
+              "Linux member that never gets private, signing, simulator or AI-session work, drain, remove, "
+              "lease generations, deploy-hold scopes, secret scope and rollback, signed settings and the kernel "
+              "file holding no plaintext"),
+        suite("suite-cluster-host", ["ClusterHostXCTests"],
+              "the macOS host's member routes driven like cantrip-member: one device creates no cluster file and "
+              "keeps its health body, a Linux member joins, is stripped to its roles, gets only its own secret and "
+              "is refused after removal; forged and two-behind requests are refused; console approval refuses "
+              "agents; the gate-offload settings migrate exactly"),
         suite("suite-deploy-holds", ["DeployHoldXCTests"],
               "a wait that says so, a held exclusive lease and a saved hold keep installs and restarts away: the "
               "update watcher counts no idle check, restart --now is refused and --when-idle waits, a staged build "

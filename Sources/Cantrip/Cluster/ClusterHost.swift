@@ -1,0 +1,240 @@
+import Foundation
+import Security
+#if canImport(CantripCluster)
+import CantripCluster
+
+/// The macOS host's side of the cluster (design sections 10-12): the member routes on the
+/// existing server, the protocol fields in `/health`, and the device key in the Keychain.
+/// A single device never opens the kernel: every entry point first checks that the file exists.
+final class ClusterHost: @unchecked Sendable {
+    static let shared = ClusterHost()
+
+    static let routePrefix = "/cluster/v1/"
+    static let clockSkewMs: Int64 = 60_000
+
+    let kernelPath: String
+    private let lock = NSLock()
+    private var kernel: ClusterKernel?
+    private var seenNonces: [String: Int64] = [:]
+    private let keyStore: ClusterKeyStore
+    private let deviceName: () -> String
+
+    init(kernelPath: String = CantripPaths.appSupport("cluster/kernel.sqlite").path,
+         keyStore: ClusterKeyStore = .keychain,
+         deviceName: @escaping () -> String = { Host.current().localizedName ?? ProcessInfo.processInfo.hostName }) {
+        self.kernelPath = kernelPath
+        self.keyStore = keyStore
+        self.deviceName = deviceName
+    }
+
+    var hasCluster: Bool { ClusterKernel.exists(kernelPath) }
+
+    /// Opens the kernel only when a cluster exists.
+    func openKernel() -> ClusterKernel? {
+        lock.withLock {
+            if let kernel { return kernel }
+            guard ClusterKernel.exists(kernelPath) else { return nil }
+            kernel = try? ClusterKernel(path: kernelPath)
+            return kernel
+        }
+    }
+
+    func deviceKey() throws -> DeviceKeyPair {
+        try keyStore.loadOrCreate()
+    }
+
+    static func deviceID(_ name: String) -> String {
+        let lowered = name.lowercased().replacingOccurrences(of: "[^a-z0-9._-]+", with: "-", options: .regularExpression)
+        let trimmed = lowered.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        return String(trimmed.prefix(64)).isEmpty ? "mac" : String(trimmed.prefix(64))
+    }
+
+    /// Founds the cluster when the first join request arrives: this device becomes the owner member with every role.
+    func foundIfNeeded(now: Int64) throws -> ClusterKernel {
+        if let k = openKernel(), k.clusterId != nil { return k }
+        let key = try deviceKey()
+        return try lock.withLock {
+            let k = try kernel ?? ClusterKernel(path: kernelPath)
+            if k.clusterId == nil {
+                let name = deviceName()
+                try k.found(clusterName: name, id: Self.deviceID(name), name: name, publicKey: key.publicKey, capabilities: ["macos"], now: now)
+            }
+            kernel = k
+            return k
+        }
+    }
+
+    // MARK: /health
+
+    /// Single device: `{"status":"ok","protocol":1}`. In a cluster the response also names the cluster, the
+    /// member list revision and the leader. Additive: clients ignore fields they don't know.
+    func healthBody() -> Data {
+        var body: [String: Any] = ["status": "ok", "protocol": ClusterProtocol.version]
+        if hasCluster, let k = openKernel(), let id = k.clusterId {
+            body["clusterId"] = id
+            body["memberRevision"] = k.epoch
+            body["leader"] = k.coordinatorId ?? NSNull()
+        }
+        return (try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])) ?? Data(#"{"status":"ok"}"#.utf8)
+    }
+
+    // MARK: member routes
+
+    struct Reply {
+        var status: Int
+        var body: [String: Any]
+        var data: Data { (try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])) ?? Data("{}".utf8) }
+    }
+
+    func handle(method: String, path: String, headers: [String: String], body: Data, now: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> Reply {
+        do {
+            return try route(method.uppercased(), path, headers, body, now)
+        } catch let e as ClusterError {
+            return Reply(status: e.status, body: ["error": e.message, "code": e.code])
+        } catch {
+            return Reply(status: 500, body: ["error": "cluster request failed"])
+        }
+    }
+
+    private func route(_ method: String, _ path: String, _ headers: [String: String], _ raw: Data, _ now: Int64) throws -> Reply {
+        let sub = String(path.dropFirst(Self.routePrefix.count))
+        let json = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any] ?? [:]
+        if method == "GET", sub == "discovery" {
+            guard let k = openKernel(), let id = k.clusterId else { return Reply(status: 200, body: ["cluster": false, "protocol": ClusterProtocol.version]) }
+            return Reply(status: 200, body: ["cluster": true, "clusterId": id, "name": k.clusterName, "protocol": ClusterProtocol.version,
+                                             "supported": [ClusterProtocol.version - 1, ClusterProtocol.version + 1]])
+        }
+        if method == "POST", sub == "join" {
+            let k = try foundIfNeeded(now: now)
+            let tier: DeviceTier = (json["tier"] as? String) == DeviceTier.linuxMember.rawValue ? .linuxMember : .member
+            let roles = ((json["roles"] as? [String]) ?? []).compactMap(ClusterRole.init(rawValue:))
+            let request = try lock.withLock {
+                try k.requestJoin(deviceId: json["deviceId"] as? String ?? "", name: json["name"] as? String ?? "",
+                                  publicKey: json["publicKey"] as? String ?? "", tier: tier, requestedRoles: roles,
+                                  nonce: json["nonce"] as? String ?? UUID().uuidString, tailnetNode: nil,
+                                  proto: (json["protocol"] as? NSNumber)?.intValue ?? 0, now: now)
+            }
+            return Reply(status: 202, body: ["requestId": request.id, "code": request.code, "expiresAt": request.expiresAt, "clusterId": k.clusterId ?? ""])
+        }
+        guard let k = openKernel(), k.clusterId != nil else { throw ClusterError(code: "no-cluster", message: "This device has no cluster.", status: 404) }
+        if method == "GET", sub.hasPrefix("join/") {
+            guard let r = k.joinRequest(String(sub.dropFirst("join/".count))) else { throw ClusterError(code: "no-request", message: "No such join request.", status: 404) }
+            var device: Any = NSNull()
+            if r.state == "admitted", let d = k.device(r.deviceId) { device = ["id": d.id, "roles": d.roles.map(\.rawValue), "tier": d.tier.rawValue] }
+            return Reply(status: 200, body: ["state": r.state, "device": device, "clusterId": k.clusterId ?? "", "epoch": k.epoch])
+        }
+        let device = try authenticate(k, method: method, path: path, headers: headers, body: raw, now: now)
+        return try lock.withLock {
+            if method == "POST", sub == "heartbeat" {
+                if let probe = json["probe"] as? [String: Any] {
+                    let details = (try? JSONSerialization.data(withJSONObject: probe["details"] ?? [:])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+                    let signins = ((probe["signins"] as? [String: String]) ?? [:]).compactMapValues(SigninState.init(rawValue:))
+                    try k.recordProbe(device.id, capabilities: probe["capabilities"] as? [String] ?? [], signins: signins, detailsJSON: details,
+                                      proto: (probe["protocol"] as? NSNumber)?.intValue ?? device.proto, now: now)
+                }
+                try k.tick(now)
+                let me = k.device(device.id)!
+                let secrets = k.secretList().filter { $0.recipients.contains(device.id) }.map { ["name": $0.name, "version": $0.version] as [String: Any] }
+                let members = k.devices().map { ["id": $0.id, "publicKey": $0.publicKey, "state": $0.state.rawValue] }
+                let holds = k.holdsFor(device.id, now: now).map { ["id": $0.id, "scope": $0.scope, "reason": $0.reason, "source": $0.source] }
+                return Reply(status: 200, body: ["epoch": k.epoch, "members": members, "state": me.state.rawValue, "roles": me.roles.map(\.rawValue),
+                                                 "revoked": k.revokedKeys(), "holds": holds, "secrets": secrets,
+                                                 "coordinator": k.coordinatorId ?? "", "protocol": ClusterProtocol.version])
+            }
+            if method == "GET", sub.hasPrefix("secret/") {
+                let name = String(sub.dropFirst("secret/".count)).removingPercentEncoding ?? ""
+                guard let env = k.envelope(name), env.sealed[device.id] != nil else {
+                    throw ClusterError(code: "no-secret", message: "No such secret for this device.", status: 404)
+                }
+                let envJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(env))
+                return Reply(status: 200, body: ["envelope": envJSON])
+            }
+            if method == "POST", sub == "drained" {
+                for job in k.runningJobs(device.id) { try k.finishJob(job) }
+                try k.tick(now)
+                return Reply(status: 200, body: ["state": k.device(device.id)!.state.rawValue])
+            }
+            throw ClusterError(code: "not-found", message: "Unknown cluster route.", status: 404)
+        }
+    }
+
+    private func authenticate(_ k: ClusterKernel, method: String, path: String, headers: [String: String], body: Data, now: Int64) throws -> DeviceRecord {
+        guard let id = headers["x-cantrip-device"], let sig = headers["x-cantrip-signature"], let nonce = headers["x-cantrip-nonce"],
+              let ts = headers["x-cantrip-ts"].flatMap(Int64.init) else {
+            throw ClusterError(code: "unsigned", message: "Signed request required.", status: 401)
+        }
+        guard abs(now - ts) <= Self.clockSkewMs else { throw ClusterError(code: "clock", message: "Request timestamp is too far from the coordinator's clock.", status: 401) }
+        let text = try ClusterText.requestAuth(deviceId: id, method: method, path: path, timestamp: ts, nonce: nonce,
+                                               bodyHash: ClusterCrypto.hashHex(String(decoding: body, as: UTF8.self)))
+        return try lock.withLock {
+            let nonceKey = "\(id):\(nonce)"
+            if seenNonces[nonceKey] != nil { throw ClusterError(code: "replayed", message: "Request replayed.", status: 401) }
+            let device = try k.authenticate(id, text: text, signature: sig, now: now)
+            seenNonces[nonceKey] = now
+            seenNonces = seenNonces.filter { now - $0.value <= 2 * Self.clockSkewMs }
+            return device
+        }
+    }
+}
+
+/// Where this Mac keeps its device key: the login Keychain, readable without a prompt only by
+/// Cantrip's own signed binary (design section 11.2 item 5). Tests use a file in a temporary folder.
+struct ClusterKeyStore {
+    var load: () throws -> Data?
+    var save: (Data) throws -> Void
+
+    func loadOrCreate() throws -> DeviceKeyPair {
+        if let data = try load(), let key = try? JSONDecoder().decode(DeviceKeyPair.self, from: data) { return key }
+        let key = ClusterCrypto.generateDeviceKey()
+        try save(try JSONEncoder().encode(key))
+        return key
+    }
+
+    static let keychainService = "Cantrip Cluster"
+    static let keychainAccount = "device-key"
+
+    static let keychain = ClusterKeyStore(load: {
+        var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: keychainService,
+                                    kSecAttrAccount as String: keychainAccount, kSecReturnData as String: true,
+                                    kSecMatchLimit as String: kSecMatchLimitOne]
+        query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess else { throw ClusterError(code: "keychain", message: "Can't read this Mac's cluster key (\(status)).", status: 500) }
+        return result as? Data
+    }, save: { data in
+        let item: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: keychainService,
+                                   kSecAttrAccount as String: keychainAccount, kSecValueData as String: data,
+                                   kSecAttrLabel as String: "Cantrip cluster device key",
+                                   kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        let status = SecItemAdd(item as CFDictionary, nil)
+        guard status == errSecSuccess else { throw ClusterError(code: "keychain", message: "Can't store this Mac's cluster key (\(status)).", status: 500) }
+    })
+
+    static func file(_ url: URL) -> ClusterKeyStore {
+        ClusterKeyStore(load: { try? Data(contentsOf: url) }, save: { data in
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url, options: [.atomic])
+            chmod(url.path, 0o600)
+        })
+    }
+}
+#else
+/// Standalone `swiftc` test binaries compile Sources/Cantrip without the libsodium-backed
+/// CantripCluster module; they get the single-device behaviour only.
+final class ClusterHost: @unchecked Sendable {
+    static let shared = ClusterHost()
+    static let routePrefix = "/cluster/v1/"
+    struct Reply {
+        var status: Int
+        var body: [String: Any]
+        var data: Data { (try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])) ?? Data("{}".utf8) }
+    }
+    var hasCluster: Bool { false }
+    func healthBody() -> Data { RemoteControlServer.healthBody }
+    func handle(method: String, path: String, headers: [String: String], body: Data) -> Reply {
+        Reply(status: 404, body: ["error": "This build has no cluster support.", "code": "no-cluster"])
+    }
+}
+#endif
