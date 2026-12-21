@@ -719,5 +719,59 @@ class RepoAndWorkflowIntegrationTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
 
+class TurnContractCheckTests(unittest.TestCase):
+    def _copy_turn_contract_tree(self, root: Path) -> None:
+        import shutil
+        for rel in (
+            "Specs/turn-events",
+            "Verification/reference/turn_contract.py",
+            "Sources/Cantrip/TurnEvents.swift",
+            "Sources/Cantrip/ContextCheckpoint.swift",
+            "Clients/CantripGatewayMac/windows/src/main/host/turnEvents.ts",
+            "Clients/CantripGatewayMac/windows/src/main/host/checkpointEngine.ts",
+            "Tests/DuplexVoiceTests/BackendCheckpointConformanceXCTests.swift",
+            "Clients/CantripGatewayMac/windows/tests/checkpoint-host.test.ts",
+        ):
+            src = REPO_ROOT / rel
+            dst = root / rel
+            if src.is_dir():
+                shutil.copytree(src, dst)
+            else:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dst)
+
+    def test_valid_turn_contract_passes_and_broken_schema_or_drift_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._copy_turn_contract_tree(root)
+            self.assertEqual(chk.check_turn_contract(root), [])
+
+            # Deliberately break a schema field type in turn-events.v1.json.
+            contract_file = root / "Specs/turn-events/turn-events.v1.json"
+            original = contract_file.read_text(encoding="utf-8")
+            broken = json.loads(original)
+            broken["events"]["modelCall"]["fields"]["inputTokens"]["type"] = "bogusType"
+            contract_file.write_text(json.dumps(broken, indent=2), encoding="utf-8")
+            findings = chk.check_turn_contract(root)
+            self.assertTrue(any(f.rule == "turn-contract" and "bogusType" in f.message for f in findings), findings)
+            contract_file.write_text(original, encoding="utf-8")
+            self.assertEqual(chk.check_turn_contract(root), [])
+
+            # Drift TypeScript policy default away from contract.
+            ts_engine = root / "Clients/CantripGatewayMac/windows/src/main/host/checkpointEngine.ts"
+            ts_orig = ts_engine.read_text(encoding="utf-8")
+            ts_engine.write_text(ts_orig.replace("minToolCalls: 40,", "minToolCalls: 99,"), encoding="utf-8")
+            findings = chk.check_turn_contract(root)
+            self.assertTrue(any("minToolCalls" in f.message for f in findings), findings)
+            ts_engine.write_text(ts_orig, encoding="utf-8")
+
+            # Point a capability row at a non-existent proof test.
+            caps_file = root / "Specs/turn-events/capabilities.v1.json"
+            caps_orig = caps_file.read_text(encoding="utf-8")
+            caps_file.write_text(caps_orig.replace("testClaudeCodeIsNativeOnEveryCount", "testDoesNotExist"), encoding="utf-8")
+            findings = chk.check_turn_contract(root)
+            self.assertTrue(any("does not exist" in f.message for f in findings), findings)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -21,6 +21,12 @@ Rules:
   11. macos-fullsize-window-init Prevents mutating `NSWindow(contentViewController:)` to add
                       `.fullSizeContentView` later (which leaves `NSTitlebarContainerView`
                       behind `contentView` and hides top-bar buttons).
+  12. turn-contract   The normalized turn-event contract (`Specs/turn-events/turn-events.v1.json`)
+                      is well formed, and the Swift host (`TurnEvents.swift`) and the Windows
+                      host (`turnEvents.ts`, `checkpointEngine.ts`) declare its events, decisions,
+                      capability fields, version and policy; every backend row of
+                      `capabilities.v1.json` is valid and names a proof test that exists; the
+                      shared fixtures match the reference engine.
 """
 
 from __future__ import annotations
@@ -1514,6 +1520,238 @@ def check_voice_mic_startup_auth(root: Path) -> list[Finding]:
 # Runner / CLI
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# Rule 12: Normalized turn-event contract (`turn-contract`)
+# ---------------------------------------------------------------------------
+
+TURN_CONTRACT = "Specs/turn-events/turn-events.v1.json"
+TURN_CAPABILITIES = "Specs/turn-events/capabilities.v1.json"
+TURN_FIXTURE_SCRIPT = "Specs/turn-events/make_fixtures.py"
+TURN_REFERENCE = "Verification/reference/turn_contract.py"
+TURN_SWIFT = "Sources/Cantrip/TurnEvents.swift"
+TURN_SWIFT_POLICY = "Sources/Cantrip/ContextCheckpoint.swift"
+TURN_WINDOWS_DIR = "Clients/CantripGatewayMac/windows"
+TURN_TS = f"{TURN_WINDOWS_DIR}/src/main/host/turnEvents.ts"
+TURN_TS_ENGINE = f"{TURN_WINDOWS_DIR}/src/main/host/checkpointEngine.ts"
+TURN_CONTRACT_FIX = (
+    "Change `Specs/turn-events/turn-events.v1.json` and both hosts together (Swift `TurnEvents.swift`, "
+    "Windows `turnEvents.ts` / `checkpointEngine.ts`), then run `python3 Specs/turn-events/make_fixtures.py`."
+)
+
+
+def read_text(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def _quoted(text: str) -> list[str]:
+    return re.findall(r'"([^"\\]*)"', text)
+
+
+def _block_after(source: str, anchor: str, opener: str, closer: str) -> str | None:
+    """The text between `opener` and its matching `closer`, starting at the first one after `anchor`."""
+    start = source.find(anchor)
+    if start < 0:
+        return None
+    begin = source.find(opener, start + len(anchor))
+    if begin < 0:
+        return None
+    depth = 0
+    for index in range(begin, len(source)):
+        if source[index] == opener:
+            depth += 1
+        elif source[index] == closer:
+            depth -= 1
+            if depth == 0:
+                return source[begin + 1:index]
+    return None
+
+
+def _number(text: str) -> int | None:
+    """An integer literal, or a product of them (`60 * 60`, `180_000`)."""
+    parts = [part.strip().replace("_", "") for part in text.split("*")]
+    if not parts or not all(part.isdigit() for part in parts):
+        return None
+    value = 1
+    for part in parts:
+        value *= int(part)
+    return value
+
+
+def _swift_turn_declarations(events: str, policy: str) -> dict:
+    out: dict = {}
+    version = re.search(r"enum TurnEventContract\s*\{\s*static let version = (\d+)", events)
+    out["version"] = int(version.group(1)) if version else None
+    for key, anchor in (("events", "enum TurnEvent:"), ("decisions", "enum CheckpointDecision:")):
+        scope = events[events.find(anchor):] if anchor in events else ""
+        names = _block_after(scope, "static let typeNames =", "[", "]")
+        out[key] = _quoted(names) if names is not None else None
+    capabilities = events[events.find("struct BackendTurnCapabilities"):] if "struct BackendTurnCapabilities" in events else ""
+    fields = _block_after(capabilities, "static let fieldNames =", "[", "]")
+    out["fields"] = _quoted(fields) if fields is not None else None
+    out["values"] = {}
+    for field, enum in (("noteDelivery", "NoteDelivery"), ("contextUsage", "ContextUsage"),
+                        ("sessionReset", "SessionReset"), ("backgroundWork", "BackgroundWork")):
+        body = _block_after(capabilities, f"enum {enum}:", "{", "}")
+        cases: list[str] = []
+        for line in strip_swift_comments_preserve_lines(body or "").splitlines():
+            found = re.match(r"\s*case\s+(.+)", line)
+            if found:
+                cases += [name.strip().strip("`") for name in found.group(1).split(",") if name.strip()]
+        out["values"][field] = cases
+    out["policy"] = {}
+    body = _block_after(policy, "struct ContextCheckpointPolicy", "{", "}") or ""
+    depth = 0
+    for line in strip_swift_comments_preserve_lines(body).splitlines():
+        if depth == 0:
+            found = re.match(r"^\s*var (\w+)(?::\s*\w+)?\s*=\s*(.+)$", line)
+            if found:
+                name, value = found.group(1), found.group(2).strip()
+                out["policy"][name] = {"true": True, "false": False}.get(value, _number(value))
+        depth += line.count("{") - line.count("}")
+    return out
+
+
+def _typescript_turn_declarations(events: str, engine: str) -> dict:
+    out: dict = {}
+    version = re.search(r"TURN_EVENT_CONTRACT_VERSION\s*=\s*(\d+)", events)
+    out["version"] = int(version.group(1)) if version else None
+    for key, constant in (("events", "TURN_EVENT_TYPES"), ("decisions", "CHECKPOINT_DECISION_TYPES")):
+        names = _block_after(events, f"export const {constant} =", "[", "]")
+        out[key] = _quoted(names) if names is not None else None
+    interface = _block_after(events, "export interface BackendTurnCapabilities", "{", "}") or ""
+    out["fields"] = []
+    out["values"] = {}
+    for name, values in re.findall(r"^\s*(\w+):\s*([^;]+);", interface, re.MULTILINE):
+        out["fields"].append(name)
+        out["values"][name] = _quoted(values)
+    out["rows"] = {}
+    rows = _block_after(events, "export const WINDOWS_TURN_CAPABILITIES", "{", "}")
+    for backend, body in re.findall(r'"([^"]+)":\s*\{([^}]*)\}', "{" + (rows or "") + "}"):
+        out["rows"][backend] = dict(re.findall(r'(\w+):\s*"([^"]*)"', body))
+    out["policy"] = {}
+    body = _block_after(engine, "export const DEFAULT_CHECKPOINT_POLICY", "{", "}") or ""
+    for name, value in re.findall(r"^\s*(\w+):\s*([^,\n]+),", body, re.MULTILINE):
+        value = value.strip()
+        out["policy"][name] = {"true": True, "false": False}.get(value, _number(value))
+    return out
+
+
+def _proof_exists(root: Path, host: str, proof: str) -> bool:
+    if host == "macOS":
+        name, _, test = proof.partition("/")
+        path = root / "Tests/DuplexVoiceTests" / f"{name}.swift"
+        return bool(test) and path.exists() and re.search(rf"\bfunc {re.escape(test)}\(", read_text(path)) is not None
+    file, _, title = proof.partition(": ")
+    path = root / TURN_WINDOWS_DIR / file
+    return bool(title) and path.exists() and f'it("{title}"' in read_text(path)
+
+
+def check_turn_contract(root: Path) -> list[Finding]:
+    contract_path = root / TURN_CONTRACT
+    if not contract_path.exists():
+        return []
+    findings: list[Finding] = []
+
+    def fail(path: str, message: str, fix: str = TURN_CONTRACT_FIX) -> None:
+        findings.append(Finding("turn-contract", path, None, message, fix))
+
+    try:
+        contract = json.loads(read_text(contract_path))
+    except ValueError as error:
+        fail(TURN_CONTRACT, f"The contract is not valid JSON: {error}")
+        return findings
+
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("cantrip_turn_contract_check", root / TURN_REFERENCE)
+    if spec is None or spec.loader is None or not (root / TURN_REFERENCE).exists():
+        fail(TURN_REFERENCE, "The reference implementation of the turn-event contract is missing.")
+        return findings
+    reference = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(reference)
+
+    problems = reference.contract_problems(contract)
+    for problem in problems:
+        fail(TURN_CONTRACT, problem)
+    if problems:
+        # The declarations below can't be compared against a contract that is not well formed.
+        return findings
+
+    wanted = {
+        "version": contract["version"],
+        "events": list(contract["events"]),
+        "decisions": list(contract["decisions"]),
+        "fields": list(contract["capabilities"]["fields"]),
+        "values": {name: list(field["values"]) for name, field in contract["capabilities"]["fields"].items()},
+        "policy": contract["policy"],
+    }
+    swift_events, swift_policy = root / TURN_SWIFT, root / TURN_SWIFT_POLICY
+    ts_events, ts_engine = root / TURN_TS, root / TURN_TS_ENGINE
+    declared = []
+    if swift_events.exists() and swift_policy.exists():
+        declared.append(("Swift", TURN_SWIFT, TURN_SWIFT_POLICY,
+                         _swift_turn_declarations(read_text(swift_events), read_text(swift_policy))))
+    else:
+        fail(TURN_SWIFT, "The macOS host's turn-event declarations are missing.")
+    if ts_events.exists() and ts_engine.exists():
+        declared.append(("TypeScript", TURN_TS, TURN_TS_ENGINE,
+                         _typescript_turn_declarations(read_text(ts_events), read_text(ts_engine))))
+    else:
+        fail(TURN_TS, "The Windows host's turn-event declarations are missing.")
+
+    for language, path, policy_path, found in declared:
+        if found["version"] != wanted["version"]:
+            fail(path, f"{language} declares contract version {found['version']!r}; the contract is version {wanted['version']!r}.")
+        for key, what in (("events", "turn events"), ("decisions", "checkpoint decisions"), ("fields", "capability fields")):
+            if found[key] != wanted[key]:
+                fail(path, f"{language} {what} are {found[key]!r}; the contract names {wanted[key]!r}.")
+        for name, values in wanted["values"].items():
+            if found["values"].get(name) != values:
+                fail(path, f"{language} capability `{name}` takes {found['values'].get(name)!r}; the contract says {values!r}.")
+        for name, value in wanted["policy"].items():
+            if found["policy"].get(name) != value:
+                fail(policy_path, f"{language} policy default `{name}` is {found['policy'].get(name)!r}; the contract says {value!r}.")
+
+    table_path = root / TURN_CAPABILITIES
+    try:
+        table = json.loads(read_text(table_path))
+    except (OSError, ValueError) as error:
+        fail(TURN_CAPABILITIES, f"The capability table is missing or not valid JSON: {error}")
+        return findings
+    for problem in reference.table_problems(contract, table):
+        fail(TURN_CAPABILITIES, problem)
+    for host, rows in (table.get("hosts") or {}).items():
+        for backend, row in (rows if isinstance(rows, dict) else {}).items():
+            if not isinstance(row, dict) or row.get("hosted") is False:
+                continue
+            proof = row.get("proof")
+            if proof and not _proof_exists(root, host, proof):
+                fail(TURN_CAPABILITIES, f"{host}/{backend} names a proof test that does not exist: {proof}",
+                     "Name the conformance test that proves the row (`Class/testName` in Tests/DuplexVoiceTests, or "
+                     "`tests/file.test.ts: title` in the Windows host), or declare the row unsupported with a `gap`.")
+            if host == "Windows":
+                for language, path, _, found in declared:
+                    if language != "TypeScript":
+                        continue
+                    ts_row = found["rows"].get(backend)
+                    table_row = {name: row.get(name) for name in wanted["fields"]}
+                    if ts_row != table_row:
+                        fail(path, f"`WINDOWS_TURN_CAPABILITIES[{backend!r}]` is {ts_row!r}; `capabilities.v1.json` says {table_row!r}.")
+
+    script = root / TURN_FIXTURE_SCRIPT
+    if script.exists():
+        env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+        result = subprocess.run([sys.executable, str(script), "--check"], cwd=root, env=env, capture_output=True, text=True)
+        if result.returncode != 0:
+            detail = (result.stdout + result.stderr).strip().splitlines()
+            fail("Specs/turn-events/fixtures/turns.json",
+                 "The shared fixtures do not match the contract's reference engine: " + (detail[-1] if detail else "no output"),
+                 "Run `python3 Specs/turn-events/make_fixtures.py`, then the Swift and Windows conformance tests.")
+    else:
+        fail(TURN_FIXTURE_SCRIPT, "The fixture generator is missing.")
+    return findings
+
+
 def run_all_checks(
     root: Path,
     base_ref: str | None = None,
@@ -1537,6 +1775,7 @@ def run_all_checks(
     findings.extend(check_swiftui_stack_safety(root))
     findings.extend(check_macos_fullsize_window_init(root))
     findings.extend(check_voice_mic_startup_auth(root))
+    findings.extend(check_turn_contract(root))
 
     if run_typecheck:
         changed = _changed_files(root, base_ref) if not force_typecheck else set()
