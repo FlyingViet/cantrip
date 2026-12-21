@@ -1914,9 +1914,22 @@
         "Tests/ClusterKernelTests/ClusterParityXCTests.swift",
         "Tests/ClusterKernelTests/ClusterKernelXCTests.swift",
         "Tests/ClusterHostTests/ClusterHostXCTests.swift",
-        "Tests/Fixtures/cluster/parity.json"
+        "Sources/Cantrip/Cluster/ClusterSettings.swift",
+        "Sources/Cantrip/Cluster/ClusterMember.swift",
+        "Sources/Cantrip/Cluster/ClusterBundles.swift",
+        "Sources/CantripCluster/ClusterDevicesPage.swift",
+        "Tests/ClusterHostTests/ClusterSettingsXCTests.swift",
+        "Tests/ClusterHostTests/SingleDeviceSettingsParityXCTests.swift",
+        "Tests/Fixtures/cluster/parity.json",
+        "Sources/Cantrip/RemoteControl/RemoteWebApp+Settings.swift",
+        "Tests/ClusterHostTests/ClusterWebSettingsXCTests.swift",
+        "Clients/CantripIOS/Sources/Cluster/ClusterApproval.swift",
+        "Clients/CantripIOS/Sources/Cluster/ClusterApprovalViews.swift",
+        "Clients/CantripIOS/Tests/ClusterApprovalTests.swift",
+        "Clients/CantripIOS/UITests/CantripClusterDevicesUITests.swift",
+        "Clients/CantripGatewayMac/Tests/ClusterDevicesMacRenderTests.swift"
       ],
-      "navigation": "Run cantrip cluster status (one device prints 'One device ... holds every role'); after a member asks to join, run cantrip cluster approve REQUEST_ID in a terminal.",
+      "navigation": "Settings › Devices once a cluster exists: join requests, members and their pages. Run cantrip cluster status (one device prints 'One device ... holds every role'); after a member asks to join, run cantrip cluster approve REQUEST_ID in a terminal.",
       "driver": "shell-test",
       "spec": {
         "command": [
@@ -1925,7 +1938,7 @@
           "-j",
           "3",
           "--filter",
-          "ClusterParityXCTests|ClusterKernelXCTests|ClusterHostXCTests"
+          "ClusterKernelTests|ClusterHostTests"
         ]
       },
       "proof": {
@@ -1933,7 +1946,10 @@
           "A single device creates no cluster file and /health stays {\"protocol\":1,\"status\":\"ok\"}",
           "Keys, signed texts, digests and placements match the Windows host's fixture byte for byte",
           "A Linux member joins with a signed approval and code, keeps only executor and storage roles, gets only secrets scoped to it, and is refused after removal",
-          "Private, signing, simulator and AI-session work is never placed on a Linux member in 10,000 seeded scenarios"
+          "Private, signing, simulator and AI-session work is never placed on a Linux member in 10,000 seeded scenarios",
+          "One device answers Settings exactly as v1.1.39 did; an added Cluster name field fails the same comparison",
+          "A paired phone approves with one signature and each refusal has an accepted twin",
+          "The browser draws the same Devices page with every approval locked"
         ]
       }
     },
@@ -1951,7 +1967,20 @@
         "Clients/CantripGatewayMac/windows/tests/cluster-kernel.test.ts",
         "Clients/CantripGatewayMac/windows/tests/cluster-secrets.test.ts",
         "Clients/CantripGatewayMac/windows/tests/cluster-member.test.ts",
-        "Clients/CantripGatewayMac/windows/tests/cluster-fixtures.test.ts"
+        "Clients/CantripGatewayMac/windows/tests/cluster-fixtures.test.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/cluster/settings.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/cluster/hostMember.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/cluster/devicesPage.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/cluster/keyStore.ts",
+        "Clients/CantripGatewayMac/windows/tests/cluster-devices-page.test.ts",
+        "Clients/CantripGatewayMac/windows/tests/cluster-settings.test.ts",
+        "Clients/CantripGatewayMac/windows/tests/single-device-settings-parity.test.ts",
+        "Clients/CantripGatewayMac/windows/src/gateway/ui/settings/ClusterApproval.tsx",
+        "Clients/CantripGatewayMac/windows/src/gateway/ui/settings/clusterApprovalLogic.ts",
+        "Clients/CantripGatewayMac/windows/tests/cluster-client.test.ts",
+        "Clients/CantripGatewayMac/windows/tests/clusterDemoHost.ts",
+        "Clients/CantripGatewayMac/windows/member/smoke.sh",
+        ".github/workflows/cantrip-member.yml"
       ],
       "navigation": "On the Windows host run cantrip cluster status; on a Linux box run the cantrip-member container with CANTRIP_JOIN_ADDRESS set, then approve its request on the coordinator.",
       "driver": "shell-test",
@@ -1966,7 +1995,11 @@
           "tests/cluster-kernel.test.ts",
           "tests/cluster-secrets.test.ts",
           "tests/cluster-member.test.ts",
-          "tests/cluster-fixtures.test.ts"
+          "tests/cluster-fixtures.test.ts",
+          "tests/cluster-devices-page.test.ts",
+          "tests/cluster-settings.test.ts",
+          "tests/single-device-settings-parity.test.ts",
+          "tests/cluster-client.test.ts"
         ]
       },
       "proof": {
@@ -1974,7 +2007,10 @@
           "A single device opens no kernel and adds no listener; a sidecar listener is caught by the same check",
           "A Linux member joins over real HTTP, is refused with a wrong code, forged signature or a protocol two versions behind, and erases its key when removed",
           "The canary-secret gate finds a planted secret in output and passes masked output",
-          "The committed parity fixture is regenerated identically"
+          "The committed parity fixture is regenerated identically",
+          "One device answers Settings exactly as v1.1.39 did; an added Cluster name field and the real Devices page fail the same comparison",
+          "A paired phone approves with one signature, and each refusal (wrong code, forged, replayed, widened, revoked) has an accepted twin",
+          "A member refuses unsigned, forged and replayed signed settings"
         ]
       }
     }

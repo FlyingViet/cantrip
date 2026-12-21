@@ -1,0 +1,65 @@
+name: cantrip-member image
+
+# The optional Linux member (docs/cluster.md): one image for amd64 and arm64, started on each before it
+# counts. Kept as a run artifact; nothing is published.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Clients/CantripGatewayMac/windows/src/main/host/cluster/**"
+      - "Clients/CantripGatewayMac/windows/member/**"
+      - "Clients/CantripGatewayMac/windows/scripts/build-member.mjs"
+      - "Clients/CantripGatewayMac/windows/package-lock.json"
+      - ".github/workflows/cantrip-member.yml"
+  pull_request:
+    paths:
+      - "Clients/CantripGatewayMac/windows/src/main/host/cluster/**"
+      - "Clients/CantripGatewayMac/windows/member/**"
+      - "Clients/CantripGatewayMac/windows/scripts/build-member.mjs"
+      - "Clients/CantripGatewayMac/windows/package-lock.json"
+      - ".github/workflows/cantrip-member.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cantrip-member-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: Clients/CantripGatewayMac/windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: Clients/CantripGatewayMac/windows/package-lock.json
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      - run: npm run build:member
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@v3
+      - name: Build and start each architecture
+        run: |
+          for arch in amd64 arm64; do
+            docker buildx build --platform "linux/$arch" --load -t "cantrip-member:$arch" -f member/Dockerfile .
+            sh member/smoke.sh "cantrip-member:$arch" "$arch"
+          done
+      - name: Pack one image for both
+        run: docker buildx build --platform linux/amd64,linux/arm64 -f member/Dockerfile --output type=oci,dest=cantrip-member-oci.tar .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cantrip-member-oci
+          path: Clients/CantripGatewayMac/windows/cantrip-member-oci.tar
+          if-no-files-found: error
