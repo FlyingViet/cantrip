@@ -231,6 +231,9 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
     /// The root can hand a forwarded request to a background agent (`side-*`) mid-turn.
     var supportsParallelSubagents: Bool { !readOnly && supportsMidTurnInjection }
 
+    var supportsContextCheckpoints: Bool { !readOnly }
+    var hasLiveBackgroundWork: Bool { !liveBackgroundTasks.isEmpty || waitingOnBackground }
+
     func injectMidTurn(_ text: String) -> Bool {
         guard process?.isRunning == true, stdinHandle != nil else { return false }
         queue.async { [weak self] in

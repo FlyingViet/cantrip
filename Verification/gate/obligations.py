@@ -16,8 +16,8 @@ VERIFICATION = Path(__file__).resolve().parent.parent
 if str(VERIFICATION) not in sys.path:
     sys.path.insert(0, str(VERIFICATION))
 
-from reference import (duo_sdk_settings, engine_recovery, familiar_approvals, familiar_roundups,  # noqa: E402
-                       handoff_proved_later, limit_phrases, replay_window)
+from reference import (context_checkpoints, duo_sdk_settings, engine_recovery, familiar_approvals,  # noqa: E402
+                       familiar_roundups, handoff_proved_later, limit_phrases, replay_window)
 from specs import engine  # noqa: E402
 from specs.backend_failover import BackendFailoverLifecycle  # noqa: E402
 from specs.prompt_delivery import InputPromptDelivery  # noqa: E402
@@ -371,6 +371,34 @@ def differential(swift: Optional[dict]) -> List[Result]:
                 f"{len(caught)} real briefs disagree with it" if caught else "no disagreement"),
         json.dumps(bad[0], sort_keys=True) if bad else "", "swift-host"))
 
+    checkpoints = artifacts.get("context_checkpoints.json") or {}
+    checkpoint_rows = checkpoints.get("decisions") or []
+    bad = context_checkpoints.decision_mismatches(checkpoint_rows)
+    caught = context_checkpoints.decision_mismatches(checkpoint_rows, context_checkpoints.due_by_backstops_only)
+    results.append(Result(
+        "diff-context-checkpoint-decisions", "DIFFERENTIAL", bool(checkpoint_rows) and not bad,
+        f"{len(checkpoint_rows)} segments (tool calls, context, input tokens and wall time under three policies): "
+        f"ContextCheckpointPolicy.due decides as the reference does"
+        if checkpoint_rows and not bad
+        else (f"{len(bad)} of {len(checkpoint_rows)} decisions disagree" if checkpoint_rows else "no recording"),
+        Control("the rule without its context ceiling (tool calls, input tokens and wall time alone)", bool(caught),
+                f"{len(caught)} real decisions disagree with it" if caught else "no disagreement"),
+        json.dumps(bad[0], sort_keys=True) if bad else "", "swift-host"))
+    turn = checkpoints.get("turn") or {}
+    bad_turn = context_checkpoints.turn_violations(turn) if turn else []
+    guards = context_checkpoints.guard_violations(checkpoints) if turn else []
+    caught_turn = context_checkpoints.turn_violations(context_checkpoints.on_one_context(turn)) if turn else []
+    results.append(Result(
+        "diff-context-checkpoint-long-turn", "DIFFERENTIAL", bool(turn) and not bad_turn and not guards,
+        (f"the real ChatSession's {turn.get('toolCalls')}-step turn ran as {turn.get('sessions')} segments, each new one "
+         f"starting under half the context before it from a prompt holding the checkpoint, the registered wait and the "
+         f"request; {turn.get('inputTokens')} input tokens against {turn.get('singleContextInputTokens')} on one context; "
+         f"nothing was asked while a lease was held, and an incomplete checkpoint replaced no context")
+        if turn and not bad_turn and not guards else ("; ".join((bad_turn + guards)[:3]) if turn else "no recording"),
+        Control("the same turn as a host without checkpoints leaves it: one session for every step", bool(caught_turn),
+                f"{len(caught_turn)} violations, first: {caught_turn[0]}" if caught_turn else "accepted"),
+        "; ".join(bad_turn + guards), "swift-host"))
+
     # Probes of two open questions in the ledger: each is expected to fail while its item is open.
     strict = relay_mismatches(rows, MCPRelayIdentity(strict_stamp=True))
     example = strict[0]["hello"] if strict else {}
@@ -669,6 +697,11 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
               "Familiar; Familiar still can't hand work to a project tab or a coding agent directly"),
         suite("suite-familiar-approvals", ["FamiliarApprovalXCTests"],
               "Familiar's Approve with an edit, refused edits, Dismiss suppression and the Scout's open scope"),
+        suite("suite-context-checkpoints", ["ContextCheckpointXCTests"],
+              "a long turn on the real ChatSession continues in a fresh backend session from its checkpoint as one run "
+              "and one telemetry turn with its segments; a held lease, background work, an unsupported backend and the "
+              "setting put it off; an incomplete checkpoint is asked for once more and never costs the context; Home, "
+              "Familiar and agents are exempt; a resume right after a checkpoint carries it"),
         suite("suite-handoff-proved-later", ["HandoffProvedLaterXCTests"],
               "a handoff's later proofs on the real delegations and Upcoming: done now met plus waiting (not notMet) "
               "with nothing sent back, one step per proof however often Home refreshes, a due step runs Cantrip's "

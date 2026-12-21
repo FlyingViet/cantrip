@@ -218,6 +218,10 @@ final class ChatSession: ObservableObject {
     var lastJournalRunID: UUID?
     var currentRunStartedAt: Date?
     var turnProfiler: HarnessTurnProfiler?
+    /// The running turn's segment counters and checkpoint request (`ContextCheckpoint`).
+    var contextCheckpoint: ContextCheckpointMonitor?
+    /// The prompt the running turn was sent, for the segments that follow a checkpoint.
+    var contextCheckpointOriginal: String?
     var currentRunStart: Date? { currentRunStartedAt }
     var lastRunOutcome: LiveStatusRunOutcome?
     var currentRunMode: RunJournal.Mode?
@@ -1943,6 +1947,7 @@ final class ChatSession: ObservableObject {
             let outgoing = self.preparedDispatch(finalRequest, route: route, materials: materials,
                                                  repeatSections: repeatSections)
             self.turnProfiler?.dispatch()
+            self.contextCheckpointOriginal = outgoing.prompt
             backend.send(outgoing, workdir: self.workdir) { [weak self] event in
                 DispatchQueue.main.async {
                     guard let self, self.streamGeneration == generation else {

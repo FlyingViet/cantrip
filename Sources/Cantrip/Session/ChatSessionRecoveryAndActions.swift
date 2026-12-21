@@ -682,6 +682,9 @@ extension ChatSession {
             preamble += "\nSteps already taken before the interruption:\n\(steps)"
         }
         if let context = interruptedUserContext(runs: runs) { preamble += "\n\n\(context)" }
+        if let checkpoint = latestContextCheckpoint(runs: runs) {
+            preamble += "\n\nYour last checkpoint in that run, written before Cantrip replaced its context:\n\(checkpoint)"
+        }
         preamble += "\nResume that task from where it left off: verify which steps already completed, then continue — don't redo finished work or start over.)"
         return preamble
     }

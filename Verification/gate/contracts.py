@@ -373,6 +373,23 @@ CONTRACTS = [
         ("Sources/Cantrip/RemoteControl/RemoteHomeRoutes.swift", "upcoming.prepared { list() }", "list()"),
     ),
     Contract(
+        "contract-context-checkpoint-wired-into-turn",
+        "the turn's event handler feeds every tool step and model call to the checkpoint monitor and, when the "
+        "backend ends its turn, continues from a checkpoint before the run can be finished; the context is "
+        "replaced only after a complete checkpoint and a lease check",
+        [("Sources/Cantrip/Session/ChatSessionCouncil.swift",
+          ["turnProfiler?.activity(activity)", "noteContextCheckpoint(activity)",
+           "turnProfiler?.context(context)", "noteContextCheckpoint(context)",
+           "if let emptyTurn = emptyTurnFailure() {", "if continueAfterContextCheckpoint() { return }",
+           "turnProfiler?.backendDone()"]),
+         ("Sources/Cantrip/Session/ChatSessionContextCheckpoint.swift",
+          ["guard facts.leases.isEmpty else {", "backend.injectMidTurn(ContextCheckpoint.requestNote(reason))",
+           "case .valid(let block):", "if !facts.leases.isEmpty || backend.hasLiveBackgroundWork {",
+           "self.switchContext(at: index, reason: reason, block: block, facts: facts, backend: backend)",
+           "backend.reset()", "previousTurns: completedConversationTurns(upTo: runStart), compactReplay: true"])],
+        ("Sources/Cantrip/Session/ChatSessionCouncil.swift", "if continueAfterContextCheckpoint() { return }", ""),
+    ),
+    Contract(
         "contract-engine-start-off-main",
         "the window app never starts the engine on its own thread: its timer goes through EngineStart, a repair "
         "waits for a start, and the saved error is cleared when an engine appears",

@@ -695,6 +695,8 @@ extension ChatSession {
         lastJournalRunID = runID
         let started = Date()
         currentRunStartedAt = started
+        contextCheckpoint = nil
+        contextCheckpointOriginal = nil
         let repairing = MainTabGateEngine.isAutoFixPrompt(prompt)
         if !isPrivate && !isLocalPrivate {
             turnProfiler = HarnessTurnProfiler(
@@ -1004,6 +1006,7 @@ extension ChatSession {
 
     private func recordHarnessTurn(_ runID: UUID, status: String, at now: Date) {
         if !isPrivate && !isLocalPrivate {
+            turnProfiler?.segments(contextCheckpoint, at: now)
             let snapshot = turnProfiler?.finish(success: status == "succeeded", at: now)
             if status == "succeeded" { learnScopedProcedure(run: runID, snapshot: snapshot, now: now) }
             if let route = promptRoute, let profiler = turnProfiler, status == "succeeded",
@@ -1130,6 +1133,8 @@ extension ChatSession {
         currentRunID = nil
         currentRunStartedAt = nil
         turnProfiler = nil
+        contextCheckpoint = nil
+        contextCheckpointOriginal = nil
         promptMaterials = .init()
         promptRoute = nil
         currentRunMode = nil

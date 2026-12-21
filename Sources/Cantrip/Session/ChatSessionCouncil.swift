@@ -891,6 +891,7 @@ extension ChatSession {
             }
         case .activity(let activity):
             turnProfiler?.activity(activity)
+            noteContextCheckpoint(activity)
             pauseDeliveryAwaitingResume = false
             updateActivity(activity)
             dropWaitNoticesRead(by: activity)
@@ -941,6 +942,7 @@ extension ChatSession {
             updatePromptUsage { promptUsage, _ in promptUsage.apply(usage) }
         case .context(let context):
             turnProfiler?.context(context)
+            noteContextCheckpoint(context)
             updatePromptUsage { $0.apply(context, typedCharacters: $1) }
             if isAttendedHomeOrFamiliar, let tokens = context.tokens { homeRepeated.observe(contextTokens: tokens) }
         case .approval(let approval):
@@ -993,6 +995,7 @@ extension ChatSession {
                 handle(.failure(emptyTurn))
                 return
             }
+            if continueAfterContextCheckpoint() { return }
             if continueWithCantripHomeCorrection() { return }
             turnProfiler?.backendDone()
             finalizeRunningActivities(as: .succeeded)

@@ -76,6 +76,11 @@ struct HarnessTurnProfile: Codable, Equatable, Sendable {
     var required: [HarnessProof] = []
     var observed: [HarnessProof] = []
     var prompt: PromptEfficiency?
+    /// Context checkpoints this turn took (`ContextCheckpoint`): 0 for a turn that was watched and
+    /// needed none, nil for one that is exempt or ran before checkpoints existed.
+    var checkpoints: Int?
+    /// The turn's segments, the one it finished in last; nil without a checkpoint.
+    var segments: [ContextCheckpointSegmentRecord]?
 }
 
 /// One event sweep: parallel calls count once; explicit waits take precedence over tool execution.
@@ -257,6 +262,7 @@ extension HarnessTelemetryRecord {
             "repairMS": profile?.repairMS,
             "repeatedReads": profile?.repeatedReads, "modelCalls": profile?.modelCalls,
             "interruptions": profile?.interruptions, "repairs": profile?.repairTurns,
+            "checkpoints": profile?.checkpoints, "segments": profile?.segments?.count,
         ].compactMapValues { $0 }
     }
 }
@@ -323,6 +329,10 @@ extension HarnessTurnProfiler {
         tools.removeAll()
         waitingForBackground = false
         profile.interruptions += 1
+    }
+    func segments(_ monitor: ContextCheckpointMonitor?, at now: Date = Date()) {
+        profile.checkpoints = monitor?.checkpoints
+        profile.segments = monitor?.records(now: now)
     }
     func repair(at now: Date = Date()) {
         profile.repairTurns += 1

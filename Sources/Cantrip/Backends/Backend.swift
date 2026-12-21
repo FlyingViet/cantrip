@@ -716,6 +716,13 @@ protocol Backend {
     var canSteerTurns: Bool { get }
     /// The live turn can hand a request to a background agent and report its result later.
     var supportsParallelSubagents: Bool { get }
+    /// A long turn on this backend can continue in a new session from a checkpoint the agent
+    /// wrote (`ContextCheckpoint`): `reset()` right after a finished turn leaves nothing behind,
+    /// and each model call's context reaches Cantrip as a `.context` event.
+    var supportsContextCheckpoints: Bool { get }
+    /// Background agents or commands of the running turn are still alive, so its session can't be
+    /// replaced without losing them.
+    var hasLiveBackgroundWork: Bool { get }
     /// Completion confirms transport acceptance, not model consumption.
     func injectMidTurn(_ text: String, completion: @escaping (MidTurnDelivery) -> Void)
     /// Like `injectMidTurn`, for a message the user pushed ahead of the current work. Copilot also
@@ -736,6 +743,8 @@ extension Backend {
     var supportsMidTurnInjection: Bool { false }
     var canSteerTurns: Bool { false }
     var supportsParallelSubagents: Bool { false }
+    var supportsContextCheckpoints: Bool { false }
+    var hasLiveBackgroundWork: Bool { false }
     func injectMidTurn(_ text: String, completion: @escaping (MidTurnDelivery) -> Void) {
         completion(injectMidTurn(text) ? .accepted(messageID: nil) : .notSent)
     }
