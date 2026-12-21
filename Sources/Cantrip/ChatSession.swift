@@ -1631,6 +1631,14 @@ final class ChatSession: ObservableObject {
             target = fallbackChain.first { $0.kind == kind } ?? FallbackEntry(backend: kind.rawValue)
         }
         if let kind = target?.kind { backendKind = kind }
+        // Resolve Smart tier before the backup chain: a routed model at its own usage limit yields to
+        // the next one on the same backend, so the chain only moves on when that backend can't run.
+        var smartDecision = prepareSmartTierRouting(
+            prompt: prompt,
+            backend: backendKind,
+            hasBackup: target != nil,
+            isResume: isResume
+        )
         // The chosen backend or its model is signed out, at its usage limit, or in outage cooldown:
         // start on the first healthy configured fallback instead of failing first.
         var limitNotice: String?
@@ -1652,14 +1660,10 @@ final class ChatSession: ObservableObject {
             target = fallback
             backendKind = fallbackKind
         }
-        // Resolve Smart tier only after checking the backup chain.
-        let smartDecision = prepareSmartTierRouting(
-            prompt: prompt,
-            backend: backendKind,
-            hasBackup: target != nil,
-            isResume: isResume,
-            isAutomated: automatedRun != nil
-        )
+        // A backup runs its chain entry's model, not the routed one.
+        if target != nil, smartDecision != nil || currentRunSmartRouting != nil {
+            smartDecision = prepareSmartTierRouting(prompt: prompt, backend: backendKind, hasBackup: true, isResume: isResume)
+        }
         if limitNotice == nil, let note = smartDecision?.reason {
             limitNotice = note
         }

@@ -284,40 +284,46 @@ extension ChatSession {
     }
 
     /// Computes and stores the opt-in telemetry-aware smart tier routing decision for the upcoming
-    /// turn. Always returns `nil` (leaving existing selection untouched) when disabled, on private
-    /// or local sessions, on usage-limit backups, or when resuming/running automated jobs.
+    /// turn. Returns `nil` (leaving existing selection untouched) when disabled, on private or local
+    /// sessions, on usage-limit backups, in council mode, or when resuming. Automated turns
+    /// (handoffs, child tabs, scheduled steps, waiters) are routed like any other.
     @discardableResult
     func prepareSmartTierRouting(
         prompt: String,
         backend: BackendKind,
         hasBackup: Bool,
-        isResume: Bool,
-        isAutomated: Bool
+        isResume: Bool
     ) -> SmartTierRoutingDecision? {
-        guard !hasBackup, !isResume, !isAutomated, !councilMode,
+        guard !hasBackup, !isResume, !councilMode,
               !isLocalPrivate, !isPrivate, backend != .localModel else {
             currentRunSmartRouting = nil
             return nil
         }
         let explicitTabSelection = ownModelSelection(for: backend)
-        let hasExplicitConcrete = explicitTabSelection.map {
-            !$0.model.isEmpty && ModelTier(model: $0.model) == nil
-        } ?? false
-        let requestedTier = explicitTabSelection.flatMap { ModelTier(model: $0.model) }
-            ?? ModelTier(model: settings.tabModelDefaults(for: backend).model)
+        let ownerPinned = explicitTabSelection?.isOwnerPinnedModel ?? false
+        let defaults = settings.tabModelDefaults(for: backend)
+        let ownTier = explicitTabSelection.flatMap { ModelTier(model: $0.model) }
+        let inheritedPin = explicitTabSelection.flatMap { $0.inherited == true && !$0.model.isEmpty ? $0 : nil }
+        let requestedTier = ownTier ?? (inheritedPin == nil ? ModelTier(model: defaults.model) : nil)
+        // No tier and no owner pin: the router chooses from the unpinned model's tier.
+        let unpinned: SessionModelSelection? = requestedTier != nil || ownerPinned ? nil
+            : inheritedPin ?? SessionModelSelection(model: settings.effectiveModel(backend, chosen: defaults.model),
+                                                    effort: defaults.effort, contextTier: "")
         let isFirstTurn = !messages.contains { $0.role == .user || $0.role == .assistant }
         let context = SmartTierTurnContext(
             prompt: prompt,
             isFirstTurnInConversation: isFirstTurn,
             hasAttachments: !attachments.isEmpty,
             isPrivateOrLocal: isLocalPrivate || isPrivate || backend == .localModel,
-            hasExplicitConcreteTabModel: hasExplicitConcrete
+            hasExplicitConcreteTabModel: ownerPinned,
+            unpinnedModel: unpinned?.model,
+            unpinnedEffort: unpinned?.effort ?? ""
         )
         let decision = settings.resolveSmartTier(
             requestedTier: requestedTier,
             on: backend,
             context: context,
-            effort: explicitTabSelection?.effort ?? settings.tabModelDefaults(for: backend).effort
+            effort: explicitTabSelection?.effort ?? defaults.effort
         )
         currentRunSmartRouting = decision
         if decision.smartRouted, let reason = decision.reason {

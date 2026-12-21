@@ -63,7 +63,8 @@ struct SessionTabMetadata: Equatable {
             guard let selection = value[key] as? [String: String],
                   let model = selection["model"], let effort = selection["effort"],
                   let contextTier = selection["contextTier"] else { return nil }
-            return SessionModelSelection(model: model, effort: effort, contextTier: contextTier)
+            return SessionModelSelection(model: model, effort: effort, contextTier: contextTier,
+                                         inherited: selection["inherited"] == "1" ? true : nil)
         }
         result.modelSettings = selection("modelSettings")
         result.claudeModelSettings = selection("claudeModelSettings")
@@ -113,7 +114,9 @@ struct SessionTabMetadata: Equatable {
                                  ("codexModelSettings", codexModelSettings),
                                  ("acpModelSettings", acpModelSettings)] {
             guard let selection else { continue }
-            value[key] = ["model": selection.model, "effort": selection.effort, "contextTier": selection.contextTier]
+            var stored = ["model": selection.model, "effort": selection.effort, "contextTier": selection.contextTier]
+            if selection.inherited == true { stored["inherited"] = "1" }
+            value[key] = stored
         }
         defaults.set(value, forKey: Self.key(id))
     }

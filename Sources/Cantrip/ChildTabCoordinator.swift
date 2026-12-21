@@ -203,10 +203,9 @@ final class ChildTabCoordinator {
         store.upsert(record)
         child.workdir = workdir
         try? child.updateTab(name: title)
-        try? child.saveModelSelection(parent.tabMetadata.modelSettings, for: .copilot)
-        try? child.saveModelSelection(parent.tabMetadata.claudeModelSettings, for: .claudeCode)
-        try? child.saveModelSelection(parent.tabMetadata.antigravityModelSettings, for: .antigravity)
-        try? child.saveModelSelection(parent.tabMetadata.codexModelSettings, for: .codex)
+        for kind in [BackendKind.copilot, .claudeCode, .antigravity, .codex] {
+            try? child.saveModelSelection(Self.inheritedModelSelection(parent.tabMetadata.modelSettings(for: kind)), for: kind)
+        }
         if let backend = parent.tabMetadata.backend {
             var metadata = child.tabMetadata
             metadata.backend = backend
@@ -252,6 +251,17 @@ final class ChildTabCoordinator {
     static func inheritedSandboxMode(from parent: ChatSession) -> WorkspaceSandboxMode? {
         if let explicit = parent.tabMetadata.sandboxMode { return explicit }
         return parent.effectiveSandboxResolution.projectDefault
+    }
+
+    /// What a child tab takes from its parent's model selection: a tier as is (smart routing still
+    /// applies), a concrete model only when the owner pinned the parent by hand, and then marked
+    /// inherited so routing still chooses for the child until the owner pins it there.
+    static func inheritedModelSelection(_ parent: SessionModelSelection?) -> SessionModelSelection? {
+        guard var selection = parent, !selection.model.isEmpty else { return parent }
+        if ModelTier(model: selection.model) != nil { return selection }
+        guard selection.inherited != true else { return nil }
+        selection.inherited = true
+        return selection
     }
 
     /// Fail-closed persistence of inherited sandbox settings onto a newly forked child tab.

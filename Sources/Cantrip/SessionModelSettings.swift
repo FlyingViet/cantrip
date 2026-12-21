@@ -5,6 +5,15 @@ struct SessionModelSelection: Codable, Equatable {
     var model: String
     var effort: String
     var contextTier: String
+    /// True when a child tab copied this concrete model from its parent rather than the owner
+    /// picking it here. Smart tier routing may still choose the model for an inherited pin; an
+    /// owner's own pick (nil/false) is always respected.
+    var inherited: Bool? = nil
+
+    /// A concrete model the owner picked by hand on this tab (not a tier, not inherited).
+    var isOwnerPinnedModel: Bool {
+        !model.isEmpty && ModelTier(model: model) == nil && inherited != true
+    }
 
     func validate(catalog: [CopilotModelInfo], fileDefaultModel: String?) throws {
         // A tier runs its own models' context windows; its effort applies where its model takes it.

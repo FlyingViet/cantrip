@@ -38,8 +38,14 @@ struct SmartTierTurnContext: Equatable, Sendable {
     var gateAutoFixAttempt: Int = 0
     var hasAttachments: Bool = false
     var isPrivateOrLocal: Bool = false
-    /// True when the user explicitly pinned a specific concrete model name (not a tier) on this tab.
+    /// True when the owner pinned a specific concrete model name (not a tier) on this tab by hand.
+    /// An inherited pin (a child tab's copy of its parent's) is not one.
     var hasExplicitConcreteTabModel: Bool = false
+    /// The concrete model this tab runs when nobody pinned it here: an inherited pin, or the Mac's
+    /// default model for the backend. Smart routing infers its tier and may choose another model,
+    /// including the next one on the same backend when this one is at its usage limit.
+    var unpinnedModel: String? = nil
+    var unpinnedEffort: String = ""
 }
 
 struct SmartTierRoutingDecision: Equatable, Sendable {
@@ -175,10 +181,11 @@ extension AppSettings {
     /// combining deterministic classification with local execution telemetry.
     ///
     /// - Preserves exact existing behavior when `smartTierRoutingEnabled == false`.
-    /// - Never overrides private/local tabs or explicit per-tab concrete model pins.
+    /// - Never overrides private/local tabs or a concrete model the owner pinned on the tab by hand;
+    ///   an inherited pin or the Mac's default concrete model is routed from its inferred tier.
     /// - Never downgrades first-pass architecture, debugging, or complex implementation turns.
     func resolveSmartTier(
-        requestedTier: ModelTier?,
+        requestedTier explicitTier: ModelTier?,
         on kind: BackendKind,
         context: SmartTierTurnContext,
         effort requestedEffort: String = "",
@@ -188,24 +195,106 @@ extension AppSettings {
         now: Date = Date()
     ) -> SmartTierRoutingDecision {
         let turnKind = SmartTierClassifier.classify(context)
-        let baseResolution = requestedTier.map {
-            resolveTier($0, on: kind, effort: requestedEffort, tracker: tracker, now: now)
-        }
 
         guard smartTierRoutingEnabled,
               !context.isPrivateOrLocal,
               !context.hasExplicitConcreteTabModel,
               Self.tierBackends.contains(kind) else {
             return SmartTierRoutingDecision(
-                requestedTier: requestedTier,
-                effectiveTier: requestedTier,
+                requestedTier: explicitTier,
+                effectiveTier: explicitTier,
                 turnKind: turnKind,
                 smartRouted: false,
-                resolution: baseResolution,
+                resolution: explicitTier.map {
+                    resolveTier($0, on: kind, effort: requestedEffort, tracker: tracker, now: now)
+                },
                 reason: nil,
                 telemetryPassRate: nil,
                 telemetryCostPerSolvedTurnUSD: nil
             )
+        }
+
+        // No tier asked for, and no owner pin: the router chooses from the tier the unpinned model
+        // (an inherited pin, or the Mac's default) belongs to. A model at its own usage limit yields to
+        // the next one on the same backend before the backup chain moves to another backend.
+        let unpinned = explicitTier == nil ? context.unpinnedModel.flatMap { $0.isEmpty ? nil : $0 } : nil
+        let unpinnedLimited = unpinned.map {
+            tracker.routingBlock(kind, now: now) == nil && tracker.routingBlock(kind, model: $0, now: now) != nil
+        } ?? false
+        let requestedTier = explicitTier
+            ?? unpinned.flatMap { inferredTier(forModel: $0, on: kind) ?? (unpinnedLimited ? .deep : nil) }
+        let effort = explicitTier == nil && unpinned != nil ? context.unpinnedEffort : requestedEffort
+        let decision = routeSmartTier(requestedTier: requestedTier, on: kind, turnKind: turnKind, effort: effort,
+                                      telemetry: telemetry, telemetryStore: telemetryStore, tracker: tracker, now: now)
+        guard let unpinned else { return decision }
+        return routedForUnpinned(decision, model: unpinned, effort: context.unpinnedEffort, on: kind,
+                                 limited: unpinnedLimited, tracker: tracker, now: now)
+    }
+
+    /// The tier a concrete model name belongs to on `kind`: the first tier listing it (deep first,
+    /// so a shared model never reads as cheaper), else its family name; nil when unknown.
+    func inferredTier(forModel model: String, on kind: BackendKind) -> ModelTier? {
+        let id = model.lowercased()
+        func base(_ s: String) -> String {
+            s.lowercased().replacingOccurrences(of: "[1m]", with: "").trimmingCharacters(in: .whitespaces)
+        }
+        for tier in [ModelTier.deep, .standard, .fast] where tierChoices(tier, on: kind).contains(where: {
+            $0.model.lowercased() == id || base($0.model) == base(id)
+        }) {
+            return tier
+        }
+        if ["opus", "fable", "mythos"].contains(where: id.contains) { return .deep }
+        if id.contains("sonnet") { return .standard }
+        if id.contains("haiku") { return .fast }
+        return nil
+    }
+
+    /// Marks a decision for an unpinned concrete model as routed when the router's pick differs from
+    /// the model the tab would otherwise run (its tier's choice, or a sibling past a usage limit).
+    /// The same model keeps its own effort, so routing never bumps the cost of an unchanged pick.
+    private func routedForUnpinned(_ decision: SmartTierRoutingDecision, model: String, effort: String,
+                                   on kind: BackendKind, limited: Bool, tracker: BackendLimitTracker,
+                                   now: Date) -> SmartTierRoutingDecision {
+        guard let resolution = decision.resolution, !resolution.model.isEmpty,
+              resolution.model.lowercased() != model.lowercased(),
+              !limited || tracker.routingBlock(kind, model: resolution.model, now: now) == nil else {
+            // Unchanged pick: the tab's own model and effort run as before.
+            if decision.smartRouted, let resolution = decision.resolution,
+               resolution.model.lowercased() == model.lowercased() {
+                return decision
+            }
+            return SmartTierRoutingDecision(
+                requestedTier: decision.requestedTier, effectiveTier: decision.effectiveTier,
+                turnKind: decision.turnKind, smartRouted: false, resolution: nil, reason: decision.reason,
+                telemetryPassRate: decision.telemetryPassRate,
+                telemetryCostPerSolvedTurnUSD: decision.telemetryCostPerSolvedTurnUSD
+            )
+        }
+        if decision.smartRouted, decision.reason != nil, !limited { return decision }
+        let why = limited
+            ? "\(fallbackModelLabel(kind, model)) is at its usage limit → \(tierLabel(resolution))"
+            : "\(decision.turnKind.shortLabel) → \(tierLabel(resolution))"
+        return SmartTierRoutingDecision(
+            requestedTier: decision.requestedTier, effectiveTier: decision.effectiveTier,
+            turnKind: decision.turnKind, smartRouted: true, resolution: resolution,
+            reason: "Smart routing: \(why)",
+            telemetryPassRate: decision.telemetryPassRate,
+            telemetryCostPerSolvedTurnUSD: decision.telemetryCostPerSolvedTurnUSD
+        )
+    }
+
+    private func routeSmartTier(
+        requestedTier: ModelTier?,
+        on kind: BackendKind,
+        turnKind: SmartTierTurnKind,
+        effort requestedEffort: String,
+        telemetry: HarnessTelemetrySummary?,
+        telemetryStore: HarnessTelemetryStore,
+        tracker: BackendLimitTracker,
+        now: Date
+    ) -> SmartTierRoutingDecision {
+        let baseResolution = requestedTier.map {
+            resolveTier($0, on: kind, effort: requestedEffort, tracker: tracker, now: now)
         }
 
         // The catalog, not a tier's first three defaults, determines availability.

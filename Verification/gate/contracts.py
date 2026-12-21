@@ -528,6 +528,27 @@ CONTRACTS = [
          "isSelected: session.id == selectedTabID)"),
     ),
     Contract(
+        "contract-smart-tier-inherited-pin-not-owner-pin",
+        "an inherited model pin is not an owner's pin, child tabs copy pins as inherited, and smart routing "
+        "runs before the backup chain without skipping automated turns",
+        [("Sources/Cantrip/SessionModelSettings.swift",
+          ["var inherited: Bool? = nil",
+           "!model.isEmpty && ModelTier(model: model) == nil && inherited != true"]),
+         ("Sources/Cantrip/ChildTabCoordinator.swift",
+          ["try? child.saveModelSelection(Self.inheritedModelSelection(parent.tabMetadata.modelSettings(for: kind)), for: kind)",
+           "guard selection.inherited != true else { return nil }", "selection.inherited = true"]),
+         ("Sources/Cantrip/Session/ChatSessionPersistence.swift",
+          ["guard !hasBackup, !isResume, !councilMode,",
+           "let ownerPinned = explicitTabSelection?.isOwnerPinnedModel ?? false",
+           "hasExplicitConcreteTabModel: ownerPinned,"]),
+         ("Sources/Cantrip/ChatSession.swift",
+          ["var smartDecision = prepareSmartTierRouting(",
+           "let resolvedOwnModel"])],
+        ("Sources/Cantrip/SessionModelSettings.swift",
+         "!model.isEmpty && ModelTier(model: model) == nil && inherited != true",
+         "!model.isEmpty && ModelTier(model: model) == nil"),
+    ),
+    Contract(
         "contract-home-prefix-test-starts-empty",
         "the Home prefix test saves a leftover Home transcript, sees the new session restore it, and empties "
         "it before its first turn",

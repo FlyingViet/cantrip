@@ -74,6 +74,8 @@
   "suite-handoff-proved-later": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "HandoffProvedLaterXCTests: on the real delegations, sessions and Upcoming a handoff with its finish line proved and later proofs open ends met plus waiting with nothing sent back; each proof has one Upcoming step however often Home refreshes; a due step runs Cantrip's own check of that one proof once and delivers no message; a cancelled step tells the handoff; stored items decode leniently; telemetry counts a waiting handoff apart from a failed one with first pass over graded handoffs only; cantrip handoffs --json has the Done when notes unless --no-notes"},
   "suite-home-prefix-counts-own-turns": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "HomeFTS5RetrievalXCTests in the gate's own test process, after HandoffProvedLaterXCTests, which leaves a Home transcript behind: the prefix test saves a leftover Home transcript itself, the new Home session restores it, and the two turns it sends are the only user turns counted, each with its prompt usage"},
   "contract-home-prefix-test-starts-empty": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the Home prefix test saves a leftover Home transcript, creates the Home session and empties its messages before the first turn, in that order"},
+  "suite-smart-tier-routes-unpinned": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SmartTierRoutingXCTests on the real ChatSession and router: an automated child-tab first turn with an inherited pin is routed (deep kept), an owner pin is not, a model at its own usage limit yields to the next on the same backend, and the inherited flag survives a reload"},
+  "contract-smart-tier-inherited-pin-not-owner-pin": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "inherited pins are not owner pins, child tabs copy pins as inherited, and smart routing runs before the backup chain and no longer skips automated turns"},
   "contract-familiar-approve-route-passes-edit": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the suggestions route passes the request's edited prompt to HomeSuggestions.accept and starts the work from the suggestion it returns"},
   "contract-familiar-edit-needs-host-support": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Familiar approves an edit in place only when the Mac reports supportsEditedApproval; otherwise Edit hands the text to the companion"},
   "suite-state-read-connection": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "StateReadConnectionXCTests: a long read on the read connection blocks neither sessionUpdatedAt nor a write, cached row counts and cached session times follow every write and rollback, retrieval returns before the blob cleanup"},
@@ -368,6 +370,14 @@
    "status": "fixed",
    "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-20: in no installed host build yet. DoneWhenLandingXCTests 2/2 pass. Negative controls seen: with the git check that the merge commit is on origin/main removed, the test re-checks a handoff whose record says merged but whose commit was never pushed (fails at 'Cantrip doesn't take the record's word'); with the landing pass left out of refresh, the handoff stays not met after the push (times out waiting for met, 0 checks)."},
    "obligations": ["suite-done-when-landing", "contract-landing-recheck-verified-by-git"]
+  },
+  {
+   "id": "smart-tier-routing-bypassed-on-almost-every-turn",
+   "title": "Smart tier routing was on but routed 0 of 593 turns in 7 days: automated turns (handoffs, child tabs, scheduled steps) were skipped outright, every child tab copied its parent's concrete model as if the owner had pinned it, an unpinned tab on a concrete default model had no tier to route, and a model at its own usage limit went to another backend before routing could pick a sibling on the same one",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "fixed",
+   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-21: SmartTierRoutingXCTests pass (4 tests). Negative control seen: with isOwnerPinnedModel ignoring the inherited flag, 6 assertions fail in 2 tests (the child-tab turn stays on its inherited model, unrouted). The installed host still has the old router (parent tab's deploy hold)."},
+   "obligations": ["suite-smart-tier-routes-unpinned", "contract-smart-tier-inherited-pin-not-owner-pin"]
   }
  ],
  "unresolved_failures": [
@@ -580,6 +590,14 @@
    "summary": "Not yet seen on real handoffs: the next child-tab handoffs on an installed host should end met once they land instead of staying not met. A child with no repository is matched only by commit hashes its replies name, in repositories under ~/Coding and ~/Projects; one that names none is not re-checked.",
    "evidence": "2026-12-20: synthetic repositories only. Pending install.",
    "closes_when": "A week after install, cantrip handoffs --days 7 shows no child-tab handoff graded not met only because its commits weren't on origin/main yet."
+  },
+  {
+   "id": "smart-tier-routing-pending-install",
+   "entry": "smart-tier-routing-bypassed-on-almost-every-turn",
+   "kind": "external wait",
+   "summary": "The router and cantrip tab model are on main but not in the installed host, which still routes no turns.",
+   "evidence": "2026-12-21: cantrip telemetry turns --days 7 --json before the change, 593 turns, 0 smartRouted.",
+   "closes_when": "After the host with these commits is installed, cantrip telemetry turns --days 2 --json shows smartRouted=true on routed turns."
   } ],
  "referenced_suites": ["ios-fuzz-and-transcript", "watch-fuzz", "make-test", "feature-map"],
  "assumptions": [
