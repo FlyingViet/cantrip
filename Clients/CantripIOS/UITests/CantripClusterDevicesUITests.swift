@@ -1,0 +1,101 @@
+import XCTest
+
+/// Settings › Devices in a cluster: the approval stays locked until this phone may approve, a wrong code is
+/// refused, and one approval lets the device in. Run against the throwaway cluster in
+/// `Clients/CantripGatewayMac/windows/tests/clusterDemoHost.ts` with `TEST_RUNNER_CANTRIP_UITEST_HOME_URL`,
+/// `TEST_RUNNER_CANTRIP_UITEST_HOME_TOKEN` and `TEST_RUNNER_CANTRIP_UITEST_CLUSTER_CONTROL` (its control URL).
+/// `TEST_RUNNER_CANTRIP_UITEST_SHOTS=<folder>` saves screenshots, named after
+/// `TEST_RUNNER_CANTRIP_UITEST_SHOT_PREFIX`.
+@MainActor
+final class CantripClusterDevicesUITests: XCTestCase {
+    private let environment = ProcessInfo.processInfo.environment
+    private var app: XCUIApplication!
+
+    func testAPhoneIsEnrolledThenLetsADeviceJoin() async throws {
+        guard let host = environment["CANTRIP_UITEST_HOME_URL"], let token = environment["CANTRIP_UITEST_HOME_TOKEN"],
+              environment["CANTRIP_UITEST_CLUSTER_CONTROL"] != nil else {
+            throw XCTSkip("Start tests/clusterDemoHost.ts and set CANTRIP_UITEST_HOME_URL, _HOME_TOKEN and _CLUSTER_CONTROL")
+        }
+        continueAfterFailure = false
+        let request = try await control("again") as! [String: String]
+        let name = request["name"]!, code = request["code"]!
+        app = XCUIApplication()
+        app.launchArguments = ["-CantripUITestRemoteURL", host, "-CantripUITestRemoteToken", token,
+                               "-CantripUITestLane", "home", "-CantripUITestSettings", "devices"]
+        if environment["CANTRIP_UITEST_LANDSCAPE"] != nil { app.launchArguments.append("-CantripUITestLandscape") }
+        app.launch()
+
+        let approve = app.buttons["Approve \(name)…"].firstMatch
+        XCTAssertTrue(approve.waitForExistence(timeout: 40), "the request is on the page")
+        save("devices")
+        if !approve.isEnabled {
+            let enroll = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Use This Device to Approve'")).firstMatch
+            show(enroll)
+            enroll.tap()
+            let confirm = app.buttons["cluster.approval.confirm"].firstMatch
+            XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+            save("enroll")
+            confirm.tap()
+            XCTAssertTrue(confirm.waitForNonExistence(timeout: 10), "the key went to the coordinator")
+            XCTAssertFalse(approve.exists && approve.isEnabled, "still locked until the coordinator trusts it")
+            let trusted = try await control("trust") as! [Int]
+            XCTAssertEqual(trusted, [200])
+            app.terminate()
+            app.launch()
+            XCTAssertTrue(approve.waitForExistence(timeout: 40))
+        }
+        XCTAssertTrue(approve.isEnabled, "this phone may approve now")
+        show(approve)
+        approve.tap()
+        let field = app.textFields["cluster.approval.code"].firstMatch, confirm = app.buttons["cluster.approval.confirm"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertFalse(confirm.isEnabled, "no code yet")
+        save("approve")
+        field.tap()
+        field.typeText(code == "000000" ? "111111" : "000000")
+        confirm.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["cluster.approval.error"].firstMatch.waitForExistence(timeout: 10), "a wrong code is refused")
+        save("refused")
+        var devices = (try await control("devices") as! [String: Any])["devices"] as! [String]
+        XCTAssertFalse(devices.contains(name), "and nothing joined")
+        field.tap()
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 6) + code)
+        confirm.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["cluster.done"].firstMatch.waitForExistence(timeout: 15), "the page says it joined")
+        save("joined")
+        devices = (try await control("devices") as! [String: Any])["devices"] as! [String]
+        XCTAssertTrue(devices.contains(name))
+        let member = app.buttons["settings.section.member.desk-b"].firstMatch
+        show(member)
+        member.tap()
+        XCTAssertTrue(app.staticTexts["Capabilities"].firstMatch.waitForExistence(timeout: 10))
+        save("member")
+    }
+
+    /// Scrolls until the control rests in the middle of the screen; a tap while the list still moves only stops it.
+    private func show(_ element: XCUIElement) {
+        let window = app.windows.firstMatch, height = window.frame.height
+        for _ in 0..<16 {
+            if element.exists, element.frame.minY > height * 0.15, element.frame.maxY < height * 0.8 { return }
+            let below = !element.exists || element.frame.midY > height / 2
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: below ? 0.65 : 0.4))
+                .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: below ? 0.35 : 0.7)),
+                       withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+    }
+
+    private func control(_ route: String) async throws -> Any {
+        let url = URL(string: environment["CANTRIP_UITEST_CLUSTER_CONTROL"]!)!.appendingPathComponent(route)
+        return try JSONSerialization.jsonObject(with: try await URLSession.shared.data(from: url).0)
+    }
+
+    private func save(_ name: String) {
+        let shot = XCUIScreen.main.screenshot(), attachment = XCTAttachment(screenshot: shot)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        guard let folder = environment["CANTRIP_UITEST_SHOTS"] else { return }
+        try? shot.pngRepresentation.write(to: URL(fileURLWithPath: folder)
+            .appendingPathComponent("\(environment["CANTRIP_UITEST_SHOT_PREFIX"] ?? "cluster")-\(name).png"))
+    }
+}

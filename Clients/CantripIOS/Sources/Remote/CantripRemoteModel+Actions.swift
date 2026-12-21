@@ -411,17 +411,18 @@ extension CantripRemoteModel {
     }
 
     /// The Mac's own settings (Macs from before the manifest throw `settingsUnsupported`).
-    func settingsManifest() async throws -> CantripSettingsManifest {
-        try await performHistoryRead { try await $0.settings() }
+    /// `device` asks for another cluster member's own settings.
+    func settingsManifest(device: String? = nil) async throws -> CantripSettingsManifest {
+        try await performHistoryRead { try await $0.settings(device: device) }
     }
 
     /// Saves a setting, runs a button, or keeps or undoes a waiting change; nil when it didn't go
     /// through (`lastSettingsError` says why, in the Mac's words for a refusal).
-    func updateSettings(_ change: CantripSettingsChange) async -> CantripSettingsReply? {
+    func updateSettings(_ change: CantripSettingsChange, device: String? = nil) async -> CantripSettingsReply? {
         lastSettingsError = nil
         let outcome: Result<CantripSettingsReply, CantripRemoteError>? = await mutate(prepare: { api in
             let key = CantripSettingsManifest.adaptivePromptsKey
-            if case .set(let changes, _) = change, changes[key] != nil {
+            if case .set(let changes, _, _) = change, changes[key] != nil {
                 let manifest = try await api.settings()
                 guard let field = manifest.field(key), field.type == .toggle, field.value?.bool != nil,
                       manifest.isVisible(field) else {
@@ -434,7 +435,7 @@ extension CantripRemoteModel {
             return try change.body
         }, { api, body in
             do {
-                return .success(try await api.updateSettings(body: body))
+                return .success(try await api.updateSettings(body: body, device: device))
             } catch CantripRemoteError.http(let status, let message) where (400..<500).contains(status) && status != 401 {
                 // A refusal, not a lost route: say why without disconnecting.
                 return .failure(.rejected(message))

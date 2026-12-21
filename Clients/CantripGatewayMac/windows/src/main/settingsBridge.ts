@@ -7,10 +7,15 @@ export interface SettingsBridgeRequest {
   method: "GET" | "POST";
   /** JSON for POST. */
   body?: string;
+  /** Another cluster member whose own settings these are. */
+  device?: string;
 }
 
 /** Setting keys (`cantrip config` names), action keys and pending-change IDs. */
 const NAME = /^[A-Za-z0-9_.-]{1,128}$/;
+/** A cluster button names a device, client, lease or request after `cluster.`. */
+const CLUSTER_ACTION = /^cluster\.[A-Za-z0-9_.:/@ -]{1,240}$/;
+const DEVICE = /^[A-Za-z0-9_.:-]{1,128}$/;
 /** The Mac refuses larger bodies (SettingsManifest.maximumBody). */
 const MAXIMUM_BODY = 65_536;
 
@@ -21,8 +26,10 @@ function isValue(value: unknown): boolean {
 /** The request Settings may make, or an error saying what's wrong with it. */
 export function settingsBridgeRequest(input: unknown): SettingsBridgeRequest | { error: string } {
   if (!input || typeof input !== "object") return { error: "Send a request." };
-  const { method, body } = input as { method?: unknown; body?: unknown };
-  if (method === "GET") return body === undefined ? { method: "GET" } : { error: "A settings request has no body." };
+  const { method, body, device } = input as { method?: unknown; body?: unknown; device?: unknown };
+  if (device !== undefined && (typeof device !== "string" || !DEVICE.test(device))) return { error: "That device's name isn't valid." };
+  const to = device === undefined ? {} : { device: device as string };
+  if (method === "GET") return body === undefined ? { method: "GET", ...to } : { error: "A settings request has no body." };
   if (method !== "POST" || !body || typeof body !== "object" || Array.isArray(body)) {
     return { error: "Send GET, or POST with changes, an action, keep or revert." };
   }
@@ -40,16 +47,23 @@ export function settingsBridgeRequest(input: unknown): SettingsBridgeRequest | {
       if (!isValue(value)) return { error: "A setting is on or off, a number or text." };
     }
     checked = { revision, changes: Object.fromEntries(entries) };
+  } else if (keys === "action,approval") {
+    // Approving in this PC's own window: Windows Hello confirms it in the host, so only a typed code goes along.
+    const { action, approval } = fields;
+    const code = (approval as { code?: unknown } | null)?.code;
+    if (typeof action !== "string" || !CLUSTER_ACTION.test(action)) return { error: "Name an action." };
+    if (typeof code !== "string" || !/^\d{0,6}$/.test(code) || Object.keys(approval as object).length !== 1) return { error: "Send the 6-digit code." };
+    checked = { action, approval: { code } };
   } else if (keys === "action" || keys === "keep" || keys === "revert") {
     const value = fields[keys];
-    if (typeof value !== "string" || !NAME.test(value)) return { error: keys === "action" ? "Name an action." : "Name the change." };
+    if (typeof value !== "string" || !(NAME.test(value) || (keys === "action" && CLUSTER_ACTION.test(value)))) return { error: keys === "action" ? "Name an action." : "Name the change." };
     checked = { [keys]: value };
   } else {
     return { error: "That request has fields it shouldn't." };
   }
   const json = JSON.stringify(checked);
   if (Buffer.byteLength(json) > MAXIMUM_BODY) return { error: "That change is too large." };
-  return { method: "POST", body: json };
+  return { method: "POST", body: json, ...to };
 }
 
 /** What the main window's tab-list poll says about the Mac's settings, checked before Settings hears it. */

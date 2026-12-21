@@ -1,5 +1,9 @@
 import Foundation
+import LocalAuthentication
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// One setting's value as the Mac sends it.
 enum CantripSettingValue: Codable, Hashable {
@@ -99,6 +103,12 @@ struct CantripSettingsManifest: Decodable, Equatable {
         var multiline: Bool? = nil
         var maxLength: Int? = nil
         var tone: String? = nil
+        /// Only in a cluster: where the value belongs, who it changes, what an approval covers, and
+        /// the device whose settings a button opens.
+        var scope: String? = nil
+        var scopeLabel: String? = nil
+        var signed: ClusterSigned? = nil
+        var device: String? = nil
 
         var id: String { key }
         var isReadOnly: Bool { readOnly == true }
@@ -134,13 +144,22 @@ struct CantripSettingsManifest: Decodable, Equatable {
         var footer: String? = nil
         var link: Bool? = nil
         var summary: String? = nil
-        let fields: [Field]
+        var scopeLabel: String? = nil
+        var fields: [Field]
     }
 
     struct Page: Decodable, Equatable, Identifiable {
         let id: String
         let title: String
-        let sections: [Section]
+        var sections: [Section]
+    }
+
+    /// Only in a cluster: which device answered and which one coordinates.
+    struct Cluster: Decodable, Equatable {
+        let name: String
+        let device: String
+        let coordinator: String
+        let coordinatorName: String
     }
 
     struct Pending: Decodable, Equatable {
@@ -154,8 +173,9 @@ struct CantripSettingsManifest: Decodable, Equatable {
     let revision: String
     let mac: String
     var local: Bool? = nil
-    let pages: [Page]
+    var pages: [Page]
     var pending: Pending? = nil
+    var cluster: Cluster? = nil
 
     func page(_ id: String) -> Page? { pages.first { $0.id == id } }
 
@@ -201,17 +221,20 @@ struct CantripSettingsReply: Decodable {
 }
 
 enum CantripSettingsChange {
-    case set([String: CantripSettingValue], revision: String)
-    case action(String)
+    case set([String: CantripSettingValue], revision: String, approvals: [String: ClusterApproval]? = nil)
+    case action(String, approval: ClusterApproval? = nil)
+    case enroll(ClusterApprover)
     case keep(String)
     case revert(String)
 
     var body: Data {
         get throws {
-            struct Changes: Encodable { let revision: String; let changes: [String: CantripSettingValue] }
+            struct Changes: Encodable { let revision: String; let changes: [String: CantripSettingValue]; let approvals: [String: ClusterApproval]? }
+            struct Action: Encodable { let action: String; var approval: ClusterApproval?; var approver: ClusterApprover? }
             switch self {
-            case .set(let changes, let revision): return try JSONEncoder().encode(Changes(revision: revision, changes: changes))
-            case .action(let key): return try JSONEncoder().encode(["action": key])
+            case .set(let changes, let revision, let approvals): return try JSONEncoder().encode(Changes(revision: revision, changes: changes, approvals: approvals))
+            case .action(let key, let approval): return try JSONEncoder().encode(Action(action: key, approval: approval))
+            case .enroll(let approver): return try JSONEncoder().encode(Action(action: CantripSettingsManifest.enrollKey, approver: approver))
             case .keep(let id): return try JSONEncoder().encode(["keep": id])
             case .revert(let id): return try JSONEncoder().encode(["revert": id])
             }
@@ -270,6 +293,25 @@ final class CantripSettingsStore: ObservableObject {
         let result: CantripSettingsActionResult
     }
 
+    /// A change to the cluster waiting for this device's approval, in its sheet.
+    @Published var approving: PendingApproval?
+
+    struct PendingApproval: Identifiable, Equatable {
+        let field: CantripSettingsManifest.Field
+        let signed: ClusterSigned
+        var value: CantripSettingValue? = nil
+        var id: String { field.key }
+    }
+
+    /// Another device in the cluster whose own settings these are (`?device=`); nil for the paired one.
+    let device: String?
+    let approvalKey: ClusterApprovalKey
+
+    init(device: String? = nil, approvalKey: ClusterApprovalKey? = nil) {
+        self.device = device
+        self.approvalKey = approvalKey ?? ClusterApprovalKey()
+    }
+
     private(set) var remote: CantripRemoteModel?
     private var loadedFor: UUID?
     private var loadGeneration = 0
@@ -297,7 +339,7 @@ final class CantripSettingsStore: ObservableObject {
         isLoading = true
         defer { if generation == loadGeneration { isLoading = false } }
         do {
-            let loaded = try await remote.settingsManifest()
+            let loaded = try await remote.settingsManifest(device: device)
             guard generation == loadGeneration, identity == remote.usageIdentity else { return }
             apply(loaded)
             loadedFor = identity
@@ -323,7 +365,7 @@ final class CantripSettingsStore: ObservableObject {
         }
     }
 
-    func set(_ field: CantripSettingsManifest.Field, _ value: CantripSettingValue) async {
+    func set(_ field: CantripSettingsManifest.Field, _ value: CantripSettingValue, approval: ClusterApproval? = nil) async {
         guard let remote, remote.isConfigured, let manifest, loadedFor == remote.usageIdentity,
               manifest.field(field.key) == field, manifest.isVisible(field), !field.isReadOnly else {
             errors[field.key] = "This setting changed or is unavailable. Refresh Settings and try again."
@@ -332,10 +374,15 @@ final class CantripSettingsStore: ObservableObject {
         guard !savingKeys.contains(field.key) else { return }
         let identity = remote.usageIdentity
         if field.type != .secret, let current = field.value, current.matches(value) { return }
+        if let signed = field.signed, signed.byHost != true, approval == nil {
+            approving = PendingApproval(field: field, signed: signed, value: value)
+            return
+        }
         errors[field.key] = nil
         savingKeys.insert(field.key)
         defer { savingKeys.remove(field.key) }
-        let reply = await remote.updateSettings(.set([field.key: value], revision: manifest.revision))
+        let reply = await remote.updateSettings(
+            .set([field.key: value], revision: manifest.revision, approvals: approval.map { [field.key: $0] }), device: device)
         guard identity == remote.usageIdentity else { return }
         if let reply {
             apply(reply.manifest)
@@ -349,13 +396,69 @@ final class CantripSettingsStore: ObservableObject {
         }
     }
 
+    /// Signs what the sheet showed, with this device's key or (in the host's own window) the host's,
+    /// and sends it. Says why when it didn't go through.
+    func approve(_ pending: PendingApproval, code: String) async -> String? {
+        guard let remote else { return "Not connected." }
+        let field = pending.field, signed = pending.signed
+        do {
+            if field.key == CantripSettingsManifest.enrollKey {
+                let name = Self.deviceName
+                let approver = try approvalKey.approver(name: name) ?? approvalKey.create(name: name)
+                guard let reply = await remote.updateSettings(.enroll(approver)) else { return remote.lastSettingsError ?? "That didn't work." }
+                apply(reply.manifest)
+                notes[field.key] = nil
+                enrolled = reply.result?.message
+                return nil
+            }
+            let approval = signed.byHost == true ? ClusterApproval(code: code)
+                : try await approvalKey.approve(signed, code: code, value: pending.value, reason: field.label.replacingOccurrences(of: "…", with: ""))
+            if let value = pending.value {
+                await set(field, value, approval: approval)
+                return errors.removeValue(forKey: field.key)
+            }
+            guard let reply = await remote.updateSettings(.action(field.key, approval: approval)) else {
+                let reason = remote.lastSettingsError ?? "That didn't work."
+                await load(force: true)
+                return reason
+            }
+            apply(reply.manifest)
+            done = reply.result?.message
+            return nil
+        } catch is CancellationError {
+            return "Not confirmed, so nothing changed."
+        } catch let error as LAError where [.userCancel, .systemCancel, .appCancel].contains(error.code) {
+            return "Not confirmed, so nothing changed."
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    /// What the last approval did, shown at the top of Devices until the next one.
+    @Published var done: String?
+    /// How to finish setting this device up, until it can approve.
+    @Published var enrolled: String?
+
+    static var deviceName: String {
+        #if os(macOS)
+        Host.current().localizedName ?? "Mac"
+        #else
+        UIDevice.current.name
+        #endif
+    }
+
     func run(_ field: CantripSettingsManifest.Field) async {
         guard let remote else { return }
+        if let signed = field.signed {
+            done = nil
+            approving = PendingApproval(field: field, signed: signed)
+            return
+        }
         errors[field.key] = nil
         notes[field.key] = nil
         savingKeys.insert(field.key)
         defer { savingKeys.remove(field.key) }
-        guard let reply = await remote.updateSettings(.action(field.key)) else {
+        guard let reply = await remote.updateSettings(.action(field.key), device: device) else {
             errors[field.key] = remote.lastSettingsError ?? "That didn't work."
             return
         }
@@ -378,7 +481,7 @@ final class CantripSettingsStore: ObservableObject {
 
     func keep() async {
         guard let remote, let pending = manifest?.pending else { return }
-        if let reply = await remote.updateSettings(.keep(pending.id)) {
+        if let reply = await remote.updateSettings(.keep(pending.id), device: device) {
             apply(reply.manifest)
         } else {
             loadError = remote.lastSettingsError
@@ -388,7 +491,7 @@ final class CantripSettingsStore: ObservableObject {
 
     func undo() async {
         guard let remote, let pending = manifest?.pending else { return }
-        if let reply = await remote.updateSettings(.revert(pending.id)) { apply(reply.manifest) }
+        if let reply = await remote.updateSettings(.revert(pending.id), device: device) { apply(reply.manifest) }
         else { await load(force: true) }
     }
 
@@ -398,7 +501,9 @@ final class CantripSettingsStore: ObservableObject {
         isLoading = false
         unsupported = false
         loadError = nil
-        self.manifest = manifest
+        let me = manifest.cluster == nil ? nil : approvalKey.approver(name: "")?.id
+        self.manifest = manifest.forApprover(me, available: ClusterApprovalKey.isAvailable)
+        if let me, manifest.field("cluster.approver.\(me)") != nil { enrolled = nil }
         pendingDeadline = manifest.pending.map { Date().addingTimeInterval(TimeInterval($0.secondsLeft)) }
     }
 }

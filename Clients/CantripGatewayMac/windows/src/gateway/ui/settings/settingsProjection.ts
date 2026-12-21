@@ -198,7 +198,7 @@ export function projectSettingsManifest(
             "privacy",
             false,
             "allTabs",
-            { id: "autonomy", title: "Autonomy & action consent", footer: "Every tool call is still checked against Agent Policy and Privacy Gate." },
+            { id: "autonomy", ...(section.scopeLabel ? { scopeLabel: section.scopeLabel } : {}), title: "Autonomy & action consent", footer: "Every tool call is still checked against Agent Policy and Privacy Gate." },
             autonomyFields,
           );
           break;
@@ -241,7 +241,7 @@ export function projectSettingsManifest(
             "devices",
             true,
             "thisMac",
-            { id: "remotePorts", title: "Network ports", footer: "Loopback HTTP port for Tailscale Serve and optional pinned LAN direct port." },
+            { id: "remotePorts", ...(section.scopeLabel ? { scopeLabel: section.scopeLabel } : {}), title: "Network ports", footer: "Loopback HTTP port for Tailscale Serve and optional pinned LAN direct port." },
             portFields,
           );
           break;
@@ -256,7 +256,10 @@ export function projectSettingsManifest(
           push(key, page.id, section.id, "privacy", false, "allTabs", section, section.fields);
           break;
         default: {
-          if (page.id === "models") {
+          if (page.id === "macs") {
+            // The cluster's sections, only there with more than one device.
+            push(key, page.id, section.id, "devices", false, "thisMac", section, section.fields);
+          } else if (page.id === "models") {
             push(key, page.id, section.id, "models", false, "allTabs", section, section.fields);
           } else {
             const fallback = migrateSettingsDestination(page.id) ?? "general";
@@ -368,7 +371,7 @@ export function searchSettings(
     for (const dest of SETTINGS_DESTINATIONS) {
       const bucket = projected[dest.id];
       for (const sec of [...bucket.primary, ...bucket.advanced]) {
-        const sLabel = scopeLabel(sec.scope, macName);
+        const sLabel = sec.section.scopeLabel ?? scopeLabel(sec.scope, macName);
         for (const field of sec.section.fields) {
           if (!matches([field.label, field.help ?? "", sec.section.title, dest.title, sec.isAdvanced ? "advanced" : "", sLabel])) {
             continue;

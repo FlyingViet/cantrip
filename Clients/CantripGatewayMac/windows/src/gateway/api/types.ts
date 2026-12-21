@@ -3357,6 +3357,27 @@ export interface SettingsField {
   maxLength?: number;
   /** Info lines. */
   tone?: "warning" | "error" | string;
+  /** Only in a cluster: where the value belongs and who it changes (set on the section when its fields agree). */
+  scope?: string;
+  scopeLabel?: string;
+  /** Needs the owner's approval. `byHost`: this is the host's own window, which asks for Touch ID or Windows Hello itself. */
+  signed?: SettingsSigned;
+  /** A button that opens this device's own settings (`?device=`). */
+  device?: string;
+}
+
+/** What an approval covers. This client never signs: on a paired PC these stay locked. */
+export interface SettingsSigned {
+  kind: "join" | "remove" | "revoke" | "setting" | "share" | "enroll" | string;
+  byHost?: boolean;
+  name?: string;
+  tier?: string;
+  roles?: string[];
+  tailnetNode?: string;
+  expiresAt?: number;
+  needsCode?: boolean;
+  lost?: boolean;
+  also?: { key: string; label: string }[];
 }
 
 /** A group of fields. `link` sections open on their own (a row showing `summary`) instead of inline. */
@@ -3366,6 +3387,8 @@ export interface SettingsSection {
   footer?: string;
   link?: boolean;
   summary?: string;
+  /** Only in a cluster: "All devices" or a device's name. */
+  scopeLabel?: string;
   fields: SettingsField[];
 }
 
@@ -3417,7 +3440,7 @@ export interface SettingsActionResult {
 
 /** POST /api/v1/settings: save `changes` (every one is checked before any is saved), run a button, or keep or undo `pending`. */
 export type SettingsChangeRequest = { revision: string; changes: Record<string, SettingsValue> };
-export type SettingsActionRequest = { action: string };
+export type SettingsActionRequest = { action: string; approval?: { code: string } };
 export type SettingsKeepRequest = { keep: string };
 export type SettingsRevertRequest = { revert: string };
 export type SettingsRequest = SettingsChangeRequest | SettingsActionRequest | SettingsKeepRequest | SettingsRevertRequest;

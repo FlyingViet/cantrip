@@ -859,7 +859,9 @@ function registerIPC(): void {
   // token is saved and kept here and never reaches the window.
   ipcMain.handle("gateway:settings", async (event, input: unknown) => {
     fromSettings(event);
-    const reply = await settingsHostRequest("/api/v1/settings", settingsBridgeRequest(input));
+    const request = settingsBridgeRequest(input);
+    const device = "error" in request ? undefined : request.device;
+    const reply = await settingsHostRequest(`/api/v1/settings${device ? `?device=${encodeURIComponent(device)}` : ""}`, request);
     if (reply.body === undefined) return reply;
     const { body, token } = takePairingToken(reply.body);
     return token === null ? { ...reply, body } : adoptPairingToken(token, body);

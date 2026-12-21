@@ -8,7 +8,8 @@ import type {
   SettingsActionResult, SettingsField, SettingsManifest, SettingsPage, SettingsRequest, SettingsSection, SettingsValue,
 } from "../../api/types";
 import { Icon } from "../icons";
-import { confirmDialog, FormSection, Spinner } from "../kit";
+import { confirmDialog, FormSection, Spinner, toast } from "../kit";
+import { askToApprove } from "./ClusterApproval";
 import { encodeQR, qrSvgPath } from "./qr";
 import {
   actionRequest, changeRequest, choiceToken, coerceValue, fieldDOMID, fieldsByKey, isUnchanged, keepRequest, needsReload,
@@ -48,6 +49,8 @@ export interface MacSettingsModel {
   /** Escape in a refused box: its reason goes with the typed value. */
   clearError(key: string): void;
   openLink(url: string): void;
+  /** Opens another cluster member's own settings. */
+  openDevice(field: SettingsField): void;
 }
 
 /**
@@ -58,7 +61,7 @@ export interface MacSettingsModel {
  */
 export function useMacSettings(
   transport: MacSettingsTransport,
-  options: { server: string | null; polled: SettingsRevisionInfo | null; connected: boolean },
+  options: { server: string | null; polled: SettingsRevisionInfo | null; connected: boolean; openDevice?(field: SettingsField): void },
 ): MacSettingsModel {
   const [manifest, setManifest] = useState<SettingsManifest | null>(null);
   const [phase, setPhase] = useState<MacSettingsPhase>("idle");
@@ -249,7 +252,13 @@ export function useMacSettings(
 
   async function run(field: SettingsField): Promise<void> {
     if (field.readOnly || busy.has(field.key)) return;
-    if (field.confirmation) {
+    if (field.device) return options.openDevice?.(field);
+    let code: string | undefined;
+    if (field.signed) {
+      const answer = await askToApprove(field.signed);
+      if (answer === null) return;
+      code = answer;
+    } else if (field.confirmation) {
       const ok = await confirmDialog({
         title: `${field.label}?`, message: field.confirmation, confirm: field.label, destructive: field.destructive === true,
       });
@@ -264,12 +273,14 @@ export function useMacSettings(
     mark(field.key, true);
     await enqueue(async (isCurrent) => {
       try {
-        const next = await transport.send(actionRequest(field.key));
+        const next = await transport.send(actionRequest(field.key, code));
         if (!isCurrent()) return;
         show(next);
         setNotice(null);
         const result = next.result;
-        if (result && (result.message || result.copy || result.link)) setResults((shown) => ({ ...shown, [field.key]: result }));
+        // An approved request is gone from the page, so its answer is a toast.
+        if (result?.message && !fieldsByKey(next).has(field.key)) toast(result.message);
+        else if (result && (result.message || result.copy || result.link)) setResults((shown) => ({ ...shown, [field.key]: result }));
       } catch (error) {
         if (isCurrent()) fail(error, [field.key]);
       } finally {
@@ -318,6 +329,7 @@ export function useMacSettings(
     dismissNotice: () => setNotice(null),
     clearError: (key) => setErrors({ [key]: null }),
     openLink: (url) => transport.openLink(url),
+    openDevice: (field) => options.openDevice?.(field),
   };
 }
 
@@ -398,7 +410,7 @@ export function MacSettingsProjectedList(props: {
   return (
     <div class="mac-settings">
       {groups.map((group) => group.kind === "links" ? (
-        <FormSection key={group.items.map((i) => i.id).join()} header={group.items[0].scopeLabel} class="mac-links">
+        <FormSection key={group.items.map((i) => i.id).join()} header={group.items[0].id.startsWith("macs/member.") ? "Members" : group.items[0].scopeLabel} class="mac-links">
           {group.items.map((item) => <LinkRow key={item.id} section={item.section} onOpen={onOpen} />)}
         </FormSection>
       ) : (
@@ -468,6 +480,27 @@ export function MacSettingsSectionPage(props: { model: MacSettingsModel; section
         {visibleFields(section, model.values).map((field) => <FieldRow key={field.key} field={field} model={model} />)}
       </FormSection>
     </div>
+  );
+}
+
+/** An open section as the last reply has it, so its status and buttons stay current. */
+export function freshSection(manifest: SettingsManifest | null, opened: SettingsSection): SettingsSection {
+  for (const page of manifest?.pages ?? []) for (const section of page.sections) if (section.id === opened.id && section.link) return section;
+  return opened;
+}
+
+/** Another cluster member's own settings, with their own revision and errors. */
+export function DeviceSettingsPage(props: { transport: MacSettingsTransport; device: string; title: string; connected: boolean }): JSX.Element {
+  const transport = useRef(props.transport);
+  const model = useMacSettings(transport.current, { server: props.device, polled: null, connected: props.connected });
+  return (
+    <>
+      <MacSettingsBanner model={model} showLoadError />
+      <p class="caption muted">Only this device's own settings. Shared ones are on their usual pages, and what's locked can be changed only on the device.</p>
+      {model.phase === "loading" ? <Spinner label={props.title} /> : null}
+      {model.phase === "unsupported" ? <p class="alert-text">That device hasn't sent its settings yet, or it's no longer in the cluster.</p> : null}
+      {(model.manifest?.pages ?? []).map((page) => <MacSettingsPage key={page.id} model={model} page={{ ...page, sections: page.sections.map((s) => ({ ...s, link: false })) }} onOpen={() => undefined} />)}
+    </>
   );
 }
 
@@ -549,6 +582,7 @@ function FieldRow(props: { field: SettingsField; model: MacSettingsModel }): JSX
     <div class={`form-row stack mac-field${field.readOnly ? " read-only" : ""}`} data-setting={field.key}>
       {line}
       {field.help ? <div id={`${id}-help`} class="caption muted mac-help">{field.help}</div> : null}
+      {field.scopeLabel ? <div class="caption muted" aria-label={`Applies to ${field.scopeLabel}`}>{field.scopeLabel}</div> : null}
       {reason ? <div id={`${id}-reason`} class="caption muted row mac-reason"><Icon name="lock.fill" size={12} />{reason}</div> : null}
       {error ? <div id={`${id}-error`} class="alert-text" role="alert"><Icon name="exclamationmark.triangle" size={14} />{error}</div> : null}
       {result ? <ActionResult result={result} onOpen={(url) => model.openLink(url)} onDone={() => model.dismissResult(field.key)} /> : null}

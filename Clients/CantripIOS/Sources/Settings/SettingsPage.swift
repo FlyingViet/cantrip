@@ -225,18 +225,21 @@ struct SettingsScopedSectionHeader: View {
     let title: String
     let scope: SettingsScopeKind
     let macName: String
+    /// The cluster's own label for the section, in place of the scope's.
+    var label: String? = nil
 
     var body: some View {
+        let label = label ?? scope.label(macName: macName)
         HStack(spacing: 6) {
             Text(title)
             Spacer(minLength: 4)
-            Text(scope.label(macName: macName))
+            Text(label)
                 .font(.caption2.weight(.medium))
-                .foregroundStyle(scope == .allPairedDevices ? Color.orange : Color.secondary)
+                .foregroundStyle(self.label == nil && scope == .allPairedDevices ? Color.orange : Color.secondary)
                 .textCase(nil)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(title), applies to \(scope.label(macName: macName))")
+        .accessibilityLabel("\(title), applies to \(label)")
     }
 }
 

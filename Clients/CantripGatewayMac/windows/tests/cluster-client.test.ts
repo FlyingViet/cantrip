@@ -1,0 +1,52 @@
+// The Windows Settings window's side of a cluster: the shared Devices page, the approval sheet's words and
+// the requests the bridge lets through.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import type { SettingsSection } from "../src/gateway/api/types";
+import { approvalCopy, codeDigits } from "../src/gateway/ui/settings/clusterApprovalLogic";
+import { actionRequest, normalizeManifest, settingsValues } from "../src/gateway/ui/settings/macSettingsLogic";
+import { projectSettingsManifest } from "../src/gateway/ui/settings/settingsProjection";
+import { settingsBridgeRequest } from "../src/main/settingsBridge";
+
+const fixture = JSON.parse(readFileSync(join(__dirname, "../../../../Tests/Fixtures/cluster/devices-page.json"), "utf8")) as { cases: Array<{ sections: SettingsSection[] }> };
+const manifests = fixture.cases.map((c) => normalizeManifest({ version: 1, revision: "r", mac: "Desk", pages: [{ id: "macs", title: "Devices", sections: c.sections }] })!);
+
+describe("the Devices page in the Windows Settings window", () => {
+  it("draws every section on Devices with the cluster's labels, and never offers this PC a key", () => {
+    for (const [i, manifest] of manifests.entries()) {
+      const drawn = projectSettingsManifest(manifest, settingsValues(manifest)).devices.primary;
+      const kept = fixture.cases[i].sections.filter((s) => s.fields.some((f) => f.key !== "cluster.enroll"));
+      expect(drawn.map((s) => s.wireSectionID)).toEqual(kept.map((s) => s.id));
+      expect(drawn.every((s) => s.section.scopeLabel)).toBe(true);
+      expect(drawn.flatMap((s) => s.section.fields).some((f) => f.key === "cluster.enroll")).toBe(false);
+    }
+  });
+
+  it("says what an approval covers, and takes six digits", () => {
+    const signed = manifests.flatMap((m) => m.pages[0].sections).flatMap((s) => s.fields).filter((f) => f.signed);
+    expect(new Set(signed.map((f) => f.signed!.kind))).toEqual(new Set(["join", "remove", "revoke", "share"]));
+    const join = approvalCopy({ kind: "join", name: "nas", tier: "linux-member", roles: ["executor", "storage"], tailnetNode: "", also: [{ key: "k", label: "Agent policy" }] });
+    expect(join.title).toBe("Let nas join?");
+    expect(join.rows).toEqual([["Device", "nas"], ["Type", "Linux member"], ["Does", "Jobs, Storage"], ["Identity", "Not verified"], ["Also shared", "Agent policy"]]);
+    expect(approvalCopy({ kind: "remove", name: "nas", lost: true }).detail).toContain("list of secrets");
+    expect(approvalCopy({ kind: "remove", name: "nas" }).destructive).toBe(true);
+    expect(codeDigits("12 34-567")).toBe("123456");
+  });
+
+  it("lets a code and another device through the bridge, and nothing else", () => {
+    const id = "cluster.approve.6F1C2B0E-2E55-4C59-9A7B-8E0D5C1F0A11";
+    expect(settingsBridgeRequest({ method: "POST", body: actionRequest(id, "123456") })).toEqual({ method: "POST", body: JSON.stringify({ action: id, approval: { code: "123456" } }) });
+    expect(settingsBridgeRequest({ method: "POST", body: { action: "cluster.trust.client:6f1c" } })).toHaveProperty("method");
+    expect(settingsBridgeRequest({ method: "GET", device: "desk-b" })).toEqual({ method: "GET", device: "desk-b" });
+    expect(settingsBridgeRequest({ method: "GET" })).toEqual({ method: "GET" });
+    // A window can't claim a signature, name another action's approval, or steer the path.
+    for (const bad of [
+      { method: "POST", body: { action: id, approval: { code: "123456", signature: "x", signerId: "desk-a" } } },
+      { method: "POST", body: { action: id, approval: { code: "12345a" } } },
+      { method: "POST", body: { action: "rotatePairingToken", approval: { code: "" } } },
+      { method: "POST", body: { action: "client:other" } },
+      { method: "GET", device: "../policy?x=" },
+    ]) expect(settingsBridgeRequest(bad), JSON.stringify(bad)).toHaveProperty("error");
+  });
+});

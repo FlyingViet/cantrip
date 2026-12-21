@@ -27,7 +27,9 @@ export function normalizeManifest(raw: unknown): SettingsManifest | null {
       if (!section || typeof section.id !== "string" || !Array.isArray(section.fields)) continue;
       const fields = section.fields.filter((field): field is SettingsField =>
         Boolean(field) && typeof field.key === "string" && typeof field.label === "string" && FIELD_TYPES.has(field.type)
-        && (field.value === undefined || isValue(field.value)));
+        && (field.value === undefined || isValue(field.value))
+        // This client has no approval key of its own (iPhone, iPad and Mac do).
+        && field.key !== "cluster.enroll");
       if (fields.length) sections.push({ ...section, title: String(section.title ?? ""), fields });
     }
     if (sections.length) pages.push({ id: page.id, title: String(page.title ?? page.id), sections });
@@ -188,8 +190,8 @@ export function changeRequest(revision: string, changes: Readonly<Record<string,
   return { revision, changes: { ...changes } };
 }
 
-export function actionRequest(key: string): SettingsActionRequest {
-  return { action: key };
+export function actionRequest(key: string, code?: string): SettingsActionRequest {
+  return code === undefined ? { action: key } : { action: key, approval: { code } };
 }
 
 export function keepRequest(pending: Pick<SettingsPending, "id">): SettingsKeepRequest {

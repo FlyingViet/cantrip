@@ -146,6 +146,9 @@ enum SettingsProjection {
             })
         }
 
+        // A cluster's own label ("All devices", or a device's name) for the section being projected.
+        var scopeLabel: String?
+
         func appendSection(
             id: String,
             wirePageID: String,
@@ -169,6 +172,7 @@ enum SettingsProjection {
                 footer: footer,
                 link: link,
                 summary: summary,
+                scopeLabel: scopeLabel,
                 fields: effectiveFields
             )
             let projected = ProjectedSection(
@@ -189,6 +193,7 @@ enum SettingsProjection {
 
         for page in manifest.pages {
             for section in page.sections {
+                scopeLabel = section.scopeLabel
                 switch (page.id, section.id) {
                 // 1. General
                 case ("appearance", "panel"):
@@ -276,6 +281,13 @@ enum SettingsProjection {
                                   footer: "Loopback HTTP port for Tailscale Serve and optional fixed LAN direct port.",
                                   link: nil, summary: nil, fields: portFields)
                 case ("macs", "pairing"), ("macs", "watch"), ("about", "access"):
+                    appendSection(id: "\(page.id)/\(section.id)", wirePageID: page.id, wireSectionID: section.id,
+                                  destination: .devices, isAdvanced: false, scope: .thisMac,
+                                  title: section.title, footer: section.footer, link: section.link,
+                                  summary: section.summary, fields: section.fields)
+
+                // The cluster's sections (Devices), only there with more than one device.
+                case ("macs", _):
                     appendSection(id: "\(page.id)/\(section.id)", wirePageID: page.id, wireSectionID: section.id,
                                   destination: .devices, isAdvanced: false, scope: .thisMac,
                                   title: section.title, footer: section.footer, link: section.link,

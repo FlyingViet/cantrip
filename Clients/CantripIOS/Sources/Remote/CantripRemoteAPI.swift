@@ -430,16 +430,21 @@ struct CantripRemoteAPI {
         try await request(path: "/api/v1/model-tiers", method: "POST", body: body)
     }
 
-    func settings() async throws -> CantripSettingsManifest {
+    func settings(device: String? = nil) async throws -> CantripSettingsManifest {
         do {
-            return try await request(path: "/api/v1/settings")
-        } catch CantripRemoteError.http(let status, _) where status == 404 || status == 405 {
+            return try await request(path: try Self.settingsPath(device))
+        } catch CantripRemoteError.http(let status, _) where device == nil && (status == 404 || status == 405) {
             throw CantripRemoteError.settingsUnsupported
         }
     }
 
-    func updateSettings(body: Data) async throws -> CantripSettingsReply {
-        try await request(path: "/api/v1/settings", method: "POST", body: body)
+    /// `?device=` only for another cluster member, so a single device's requests stay as they were.
+    static func settingsPath(_ device: String?) throws -> String {
+        try "/api/v1/settings" + (device.map { "?device=\(try pathComponent($0))" } ?? "")
+    }
+
+    func updateSettings(body: Data, device: String? = nil) async throws -> CantripSettingsReply {
+        try await request(path: try Self.settingsPath(device), method: "POST", body: body)
     }
 
     func agentPolicy() async throws -> CantripPolicySnapshot {

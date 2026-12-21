@@ -95,6 +95,8 @@ extension RemoteControlServer {
     function projectMacSettings(data,values,filterVisible=true){
       const buckets={};for(const d of SETTINGS_7_DESTINATIONS)buckets[d.id]={id:d.id,primary:[],advanced:[]};
       const add=(dest,adv,scope,wirePage,section,fields)=>{
+        // The browser can look at a cluster but has no key to approve with, so it never offers to.
+        fields=fields.filter(f=>f.key!=="cluster.enroll");
         const kept=filterVisible?fields.filter(f=>macSettingVisible(f,values)):fields;
         if(!kept.length)return;
         const item={id:`${wirePage}/${section.id}${adv?"/adv":""}`,wirePage,wireSection:section.id,scope,isAdvanced:adv,section:{...section,fields:kept}};
@@ -106,7 +108,7 @@ extension RemoteControlServer {
           if(key==="appearance/panel"||key==="about/startup"||key==="about/cli")add("general",false,"thisMac",page.id,section,section.fields||[]);
           else if(key==="models/defaults"){
             add("models",false,"allTabs",page.id,section,(section.fields||[]).filter(f=>f.key!=="allowActions"));
-            add("privacy",false,"allTabs",page.id,{id:"autonomy",title:"Autonomy & action consent",footer:"Every tool call is still checked against Agent Policy and Privacy Gate."},(section.fields||[]).filter(f=>f.key==="allowActions"));
+            add("privacy",false,"allTabs",page.id,{id:"autonomy",scopeLabel:section.scopeLabel,title:"Autonomy & action consent",footer:"Every tool call is still checked against Agent Policy and Privacy Gate."},(section.fields||[]).filter(f=>f.key==="allowActions"));
           }
           else if(key==="models/duplexVoice")add("voice",false,"thisMac",page.id,section,section.fields||[]);
           else if(key==="models/acp")add("models",true,"allTabs",page.id,section,section.fields||[]);
@@ -118,9 +120,10 @@ extension RemoteControlServer {
           else if(key==="macs/remote"){
             const ports=new Set(["remoteControlPort","remoteLANPort"]);
             add("devices",false,"allPairedDevices",page.id,section,(section.fields||[]).filter(f=>!ports.has(f.key)));
-            add("devices",true,"thisMac",page.id,{id:"remotePorts",title:"Network ports",footer:"Loopback HTTP port for Tailscale Serve and optional fixed LAN direct port."},(section.fields||[]).filter(f=>ports.has(f.key)));
+            add("devices",true,"thisMac",page.id,{id:"remotePorts",scopeLabel:section.scopeLabel,title:"Network ports",footer:"Loopback HTTP port for Tailscale Serve and optional fixed LAN direct port."},(section.fields||[]).filter(f=>ports.has(f.key)));
           }
           else if(key==="macs/pairing"||key==="macs/watch"||key==="about/access")add("devices",false,"thisMac",page.id,section,section.fields||[]);
+          else if(page.id==="macs")add("devices",false,"thisMac",page.id,section,section.fields||[]);
           else if(key==="location/mac"||key==="memory/context")add("privacy",false,"allTabs",page.id,section,section.fields||[]);
           else add(migrateWebSettingsPage(page.id)||"general",false,"allTabs",page.id,section,section.fields||[]);
         }
@@ -141,7 +144,7 @@ extension RemoteControlServer {
       const projected=projectMacSettings(data,values,false);
       for(const d of SETTINGS_7_DESTINATIONS){
         for(const item of [...projected[d.id].primary,...projected[d.id].advanced]){
-          const sLabel=macSettingsScopeLabel(item.scope,mac);
+          const sLabel=item.section.scopeLabel||macSettingsScopeLabel(item.scope,mac);
           for(const f of item.section.fields){
             if(!matches([f.label,f.help||"",item.section.title||"",d.title,item.isAdvanced?"advanced":"",sLabel]))continue;
             const id="field."+f.key;if(seen.has(id))continue;seen.add(id);
@@ -172,12 +175,16 @@ extension RemoteControlServer {
         activeDest:restoreWebSettingsPage(),mobileView:"detail",search:"",highlightKey:null};
       $("macSettingsError").textContent="";$("macSettingsStatus").textContent="";$("macSettingsPending").classList.add("hidden");$("macSettingsBody").replaceChildren(el("p","muted","Loading…"));$("macSettingsEditor").showModal();loadMacSettings();
     }
+    // Another cluster member's own settings, read and changed through this Mac.
+    function macSettingsPath(state){return `/api/v1/settings${state.device?`?device=${encodeURIComponent(state.device)}`:""}`}
+    function openMacSettingsDevice(device){const state=macSettingsState;if(!state)return;Object.assign(state,{device,data:null,errors:{},error:"",queue:{},result:null,search:"",activeDest:device?"general":"devices",mobileView:"detail"});
+      $("macSettingsBody").replaceChildren(el("p","muted","Loading…"));$("macSettingsStatus").textContent="";if(state.loading){state.loading=false}loadMacSettings()}
     function noteMacSettings(listed){macSettingsSupported=listed?.supportsSettings===true;$("tabMacSettings").classList.toggle("hidden",!macSettingsSupported);const state=macSettingsState;
-      if(state?.data&&typeof listed?.settingsRevision==="string"&&listed.settingsRevision!==state.data.revision&&!state.saving&&!state.running&&!state.answering)loadMacSettings()}
+      if(state?.data&&!state.device&&typeof listed?.settingsRevision==="string"&&listed.settingsRevision!==state.data.revision&&!state.saving&&!state.running&&!state.answering)loadMacSettings()}
     async function loadMacSettings(){const state=macSettingsState;if(!state||state.loading)return;clearTimeout(state.timer);state.loading=true;let retry=false;
-      try{const data=await api("/api/v1/settings");if(macSettingsState!==state)return;state.error="";showMacSettings(state,data)}
-      catch(error){if(macSettingsState!==state)return;retry=error.status!==404;
-        state.error=error.status===404?"Update Cantrip on the Mac to change its settings here.":state.data?`Can't reach the Mac (${error.message}). Still trying…`:(error.message||"The Mac's settings aren't available.");renderMacSettings()}
+      const device=state.device;try{const data=await api(macSettingsPath(state));if(macSettingsState!==state||state.device!==device)return;state.error="";showMacSettings(state,data)}
+      catch(error){if(macSettingsState!==state||state.device!==device)return;retry=error.status!==404;
+        state.error=error.status===404&&device?(error.message||"That device has sent no settings."):error.status===404?"Update Cantrip on the Mac to change its settings here.":state.data?`Can't reach the Mac (${error.message}). Still trying…`:(error.message||"The Mac's settings aren't available.");renderMacSettings()}
       finally{if(macSettingsState===state){state.loading=false;if(retry){clearTimeout(state.timer);state.timer=setTimeout(loadMacSettings,2000)}}}}
     function showMacSettings(state,data){if(!data||!Array.isArray(data.pages))return;state.data=data;const pending=data.pending,seconds=Math.max(0,Number(pending?.secondsLeft)||0);
       clearTimeout(state.timer);if(pending)state.timer=setTimeout(loadMacSettings,5000);state.deadline=pending?Date.now()+seconds*1000:0;if(pending&&pending.id!==state.pendingID)$("macSettingsStatus").textContent=`${pending.summary} is undone in ${seconds} seconds unless you keep it.`;
@@ -249,7 +256,7 @@ extension RemoteControlServer {
     function renderMacSettingsSectionBox(state,item,mac){
       const section=item.section,id=`${item.wirePage}/${item.wireSection}`,title=el(section.link?"strong":"h4","",section.title||"");
       title.id=macSettingID("section",id);
-      const scopeText=macSettingsScopeLabel(item.scope,mac);
+      const scopeText=section.scopeLabel||macSettingsScopeLabel(item.scope,mac);
       let box;
       if(section.link){
         box=el("details","settings-section");box.open=state.open.has(id);
@@ -258,7 +265,7 @@ extension RemoteControlServer {
         summary.append(title);if(section.summary)summary.append(el("span","muted",section.summary));box.append(summary);
       }else{
         box=el("div","settings-section");box.setAttribute("role","group");
-        const head=el("div","settings-section-head");head.append(title,el("span",`settings-scope${item.scope==="allPairedDevices"?" warning":""}`,scopeText));
+        const head=el("div","settings-section-head");head.append(title,el("span",`settings-scope${item.scope==="allPairedDevices"&&!section.scopeLabel?" warning":""}`,scopeText));
         box.append(head);
       }
       box.setAttribute("aria-labelledby",title.id);
@@ -266,7 +273,7 @@ extension RemoteControlServer {
       if(section.footer)box.append(el("p","settings-footer",section.footer));
       return box;
     }
-    function renderMacSettings(){const state=macSettingsState;if(!state)return;$("macSettingsError").textContent=state.error||"";renderMacSettingsPending(state);const data=state.data;if(!data)return;
+    function renderMacSettings(){const state=macSettingsState;if(!state)return;$("macSettingsError").textContent=state.error||"";renderMacSettingsPending(state);const data=state.data;if(!data){if(state.device&&state.error){const back=el("button","control settings-back-btn","‹ Back to all devices");back.type="button";back.onclick=()=>openMacSettingsDevice(null);$("macSettingsBody").replaceChildren(back)}return}
       $("macSettingsTitle").textContent=data.mac?`Mac Settings · ${data.mac}`:"Mac Settings";
       const active=document.activeElement,activeID=Object.keys(state.nodes).find(id=>state.nodes[id]===active),
         draft=activeID&&active._saved!==undefined&&active.value!==active._saved?{value:active.value,start:active.selectionStart,end:active.selectionEnd}:null;
@@ -278,6 +285,7 @@ extension RemoteControlServer {
       searchInput.id="macSettingsSearch";searchInput.placeholder="Search settings";searchInput.setAttribute("aria-label","Search settings");
       searchInput.value=state.search||"";searchInput._saved=searchInput.value;state.nodes[searchInput.id]=searchInput;
       searchInput.oninput=()=>{state.search=searchInput.value;renderMacSettings()};
+      if(state.device){const back=el("button","control settings-back-btn","‹ Back to all devices");back.type="button";back.id="macSettingsDeviceBack";state.nodes[back.id]=back;back.onclick=()=>openMacSettingsDevice(null);sidebar.append(back)}
       sidebar.append(searchInput);
       if((state.search||"").trim()){
         const destMatches=filterWebSettingsDestinations(state.search),hits=searchMacSettings(state.search,data,values);
@@ -505,7 +513,7 @@ extension RemoteControlServer {
       const again=activeID&&state.nodes[activeID];if(again){if(draft){again.value=draft.value;try{again.setSelectionRange(draft.start,draft.end)}catch{}}again.focus()}}
     function macSettingField(state,field){const id=macSettingID(field.key),readOnly=field.readOnly===true,problem=state.errors[field.key],row=el("div",`settings-field ${field.type}${state.highlightKey===field.key?" highlighted":""}`),line=el("div","settings-row"),notes=[];
       const note=(className,text,part)=>{if(!text)return;const node=el("p",className,String(text));node.id=macSettingID(field.key,part);notes.push(node)};
-      note("settings-help",field.help,"help");if(readOnly)note("settings-note",field.readOnlyReason||"Read-only here.","reason");note("settings-problem",problem,"problem");
+      note("settings-help",field.help,"help");note("settings-note",field.scopeLabel,"scope");if(readOnly)note("settings-note",field.readOnlyReason||"Read-only here.","reason");note("settings-problem",problem,"problem");
       const label=()=>{const node=el("label","",field.label);node.htmlFor=id;return node};
       const own=(node,part)=>{node.id=part?macSettingID(field.key,part):id;state.nodes[node.id]=node;if(readOnly)node.disabled=true;
         if(!part){if(notes.length)node.setAttribute("aria-describedby",notes.map(item=>item.id).join(" "));if(problem)node.setAttribute("aria-invalid","true")}return node};
@@ -548,7 +556,7 @@ extension RemoteControlServer {
     async function macSettingCopy(area){area.focus();area.select();try{await navigator.clipboard.writeText(area.value);$("macSettingsStatus").textContent="Copied."}catch{$("macSettingsStatus").textContent="Selected. Copy it with ⌘C or Ctrl+C."}}
     function saveMacSetting(key,value){const state=macSettingsState;if(!state?.data)return;state.queue[key]=value;delete state.errors[key];flushMacSettings(state)}
     async function flushMacSettings(state){if(state.saving||macSettingsState!==state||!Object.keys(state.queue).length)return;const changes=state.queue;state.queue={};state.saving=true;$("macSettingsStatus").textContent="Saving…";
-      try{const data=await api("/api/v1/settings",{method:"POST",body:JSON.stringify({revision:state.data.revision,changes})});if(macSettingsState!==state)return;
+      try{const data=await api(macSettingsPath(state),{method:"POST",body:JSON.stringify({revision:state.data.revision,changes})});if(macSettingsState!==state)return;
         state.errors={};state.error="";$("macSettingsStatus").textContent="Saved.";showMacSettings(state,data)}
       catch(error){if(macSettingsState===state)macSettingsFailure(state,error)}
       finally{state.saving=false;flushMacSettings(state)}}
@@ -556,9 +564,9 @@ extension RemoteControlServer {
       if(error.status===409&&body.settings){state.errors={};showMacSettings(state,body.settings);return}
       if(error.status===422&&body.fields&&typeof body.fields==="object")state.errors={...state.errors,...body.fields};
       renderMacSettings()}
-    async function runMacSettingAction(field){const state=macSettingsState;if(!state?.data||state.running)return;if(field.confirmation&&!confirm(field.confirmation))return;
+    async function runMacSettingAction(field){const state=macSettingsState;if(!state?.data||state.running)return;if(field.device){openMacSettingsDevice(field.device);return}if(field.confirmation&&!confirm(field.confirmation))return;
       state.running=field.key;state.result=null;state.error="";$("macSettingsStatus").textContent=`${field.label}…`;renderMacSettings();
-      try{const data=await api("/api/v1/settings",{method:"POST",body:JSON.stringify({action:field.key})}),result=data?.result&&typeof data.result==="object"?data.result:{};
+      try{const data=await api(macSettingsPath(state),{method:"POST",body:JSON.stringify({action:field.key})}),result=data?.result&&typeof data.result==="object"?data.result:{};
         if(typeof result.pairingToken==="string"&&result.pairingToken)startTokenHandoff(result.pairingToken,data.pending);
         if(macSettingsState!==state)return;state.running=null;$("macSettingsStatus").textContent=result.message||`${field.label}: done.`;
         state.result=result.message||typeof result.copy==="string"||typeof result.link==="string"?{key:field.key,title:result.title,message:result.message,copy:result.copy,link:result.link}:null;showMacSettings(state,data)}

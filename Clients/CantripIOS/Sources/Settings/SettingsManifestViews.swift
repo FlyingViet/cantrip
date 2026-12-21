@@ -130,7 +130,9 @@ private struct SettingsProjectedManifestBody<Fallback: View>: View {
                                 .accessibilityIdentifier("settings.section.\(item.wireSectionID)")
                             }
                         } header: {
-                            if showScopeBadges, let first = group.sections.first {
+                            if group.sections.first?.wireSectionID.hasPrefix("member.") == true {
+                                Text("Members")
+                            } else if showScopeBadges, let first = group.sections.first, first.section.scopeLabel == nil {
                                 SettingsScopeLabel.forKind(first.scope, macName: macName)
                             }
                         }
@@ -308,8 +310,8 @@ struct SettingsAdvancedGroup<ExtraContent: View>: View {
                                 let visibleFields = manifest.visibleFields(item.section)
                                 if !visibleFields.isEmpty {
                                     VStack(alignment: .leading, spacing: 2) {
-                                        if showScopeBadges {
-                                            SettingsScopedSectionHeader(title: item.section.title, scope: item.scope, macName: macName)
+                                        if showScopeBadges || item.section.scopeLabel != nil {
+                                            SettingsScopedSectionHeader(title: item.section.title, scope: item.scope, macName: macName, label: item.section.scopeLabel)
                                                 .font(.caption.weight(.semibold))
                                                 .foregroundStyle(.secondary)
                                         } else {
@@ -555,7 +557,9 @@ struct SettingsManifestSectionView: View {
             } header: {
                 if showsHeader {
                     if let (scope, macName) = scopeBadge {
-                        SettingsScopedSectionHeader(title: section.title, scope: scope, macName: macName)
+                        SettingsScopedSectionHeader(title: section.title, scope: scope, macName: macName, label: section.scopeLabel)
+                    } else if let label = section.scopeLabel {
+                        SettingsScopedSectionHeader(title: section.title, scope: .thisMac, macName: "", label: label)
                     } else {
                         Text(section.title)
                     }
@@ -583,6 +587,12 @@ struct SettingsManifestFieldRow: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityHidden(field.type == .toggle)
+            }
+            if let label = field.scopeLabel {
+                Text(label)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Applies to \(label)")
             }
             if field.isReadOnly, let reason = field.readOnlyReason {
                 Label(reason, systemImage: "lock")
@@ -643,7 +653,14 @@ private struct SettingsManifestControl: View {
         case .secret:
             SettingsSecretField(store: store, field: field)
         case .action:
-            SettingsActionButton(store: store, field: field)
+            if let device = field.device, let remote = store.remote {
+                NavigationLink(field.label) {
+                    ClusterDeviceSettingsPage(remote: remote, device: device, title: field.label)
+                        .settingsBack(to: SettingsDestination.devices.title)
+                }
+            } else {
+                SettingsActionButton(store: store, field: field)
+            }
         case .info:
             VStack(alignment: .leading, spacing: 2) {
                 Text(field.label).font(.subheadline)

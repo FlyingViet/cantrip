@@ -1,0 +1,51 @@
+@testable import Cantrip
+import Foundation
+import JavaScriptCore
+import XCTest
+
+/// The browser shows the same Devices page, from the hosts' shared fixture, and never offers to approve.
+@MainActor
+final class ClusterWebSettingsXCTests: XCTestCase {
+    private func context() throws -> JSContext {
+        let js = try XCTUnwrap(JSContext())
+        js.exceptionHandler = { _, error in XCTFail("Settings JavaScript: \(error?.toString() ?? "")") }
+        js.evaluateScript("""
+        const localStorage={};let calls=[];function setTimeout(){return 0}function clearTimeout(){}
+        function node(tag){return {tagName:tag,children:[],attributes:{},textContent:"",classList:{add(){},remove(){},toggle(){},contains(){return false}},
+          append(...i){this.children.push(...i.filter(x=>x!=null).map(x=>typeof x==="string"?{textContent:x}:x))},replaceChildren(...i){this.children=[];this.append(...i)},setAttribute(k,v){this.attributes[k]=v},focus(){},addEventListener(){},showModal(){}}}
+        const document={activeElement:null,createElement:node},elements={};const $=id=>elements[id]||(elements[id]=node("div"));
+        function el(tag,cls="",text){const n=node(tag);n.className=cls;if(text!==undefined)n.textContent=text;return n}
+        function all(n,out=[]){out.push(n);for(const c of n.children||[])all(c,out);return out}
+        function text(n){return all(n).map(x=>x.textContent||"").join(" ")}
+        function api(path){calls.push(path);return new Promise(()=>{})}
+        """)
+        js.evaluateScript(RemoteControlServer.webAppSettingsScript)
+        return js
+    }
+
+    func testDrawsTheSharedDevicesPageLockedAndOpensAnotherDevice() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let fixture = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("Tests/Fixtures/cluster/devices-page.json"))) as? [String: Any])
+        let cases = try XCTUnwrap(fixture["cases"] as? [[String: Any]])
+        let sections = try XCTUnwrap(cases.compactMap { $0["sections"] as? [[String: Any]] }.first { sections in
+            sections.contains { $0["id"] as? String == "joinRequests" && ($0["fields"] as? [[String: Any]])?.contains { $0["readOnly"] as? Bool == true } == true }
+        }, "a paired client's page with a join request")
+        let js = try context()
+        let manifest: [String: Any] = ["version": 1, "revision": "r", "mac": "Desk", "pages": [["id": "macs", "title": "Devices", "sections": sections]]]
+        js.setObject(manifest, forKeyedSubscript: "manifest" as NSString)
+        js.evaluateScript("""
+        const drawn=projectMacSettings(manifest,{},true).devices.primary;
+        const state={open:new Set(),errors:{},nodes:{},result:null};
+        const boxes=drawn.map(item=>renderMacSettingsSectionBox(state,item,"Desk"));
+        const buttons=boxes.flatMap(b=>all(b)).filter(n=>n.tagName==="button");
+        """)
+        func check(_ script: String, _ message: String) { XCTAssertEqual(js.evaluateScript(script)?.toBool(), true, message) }
+        XCTAssertEqual(js.evaluateScript("drawn.length")?.toInt32(), Int32(sections.count), "every section, all on Devices")
+        check(#"!buttons.some(b=>b.textContent.includes("Use This Device"))"#, "the browser has no key to enrol")
+        check(#"buttons.filter(b=>b.textContent.startsWith("Approve ")).length>0&&buttons.filter(b=>/^(Approve |Remove )/.test(b.textContent)).every(b=>b.disabled)"#, "approvals are locked")
+        check(#"boxes.some(b=>text(b).includes("Approve on a paired device."))"#, "and say where to go")
+        check(#"boxes.some(b=>text(b).includes("All devices"))"#, "with the cluster's own scope labels")
+        check(#"buttons.some(b=>b.textContent==="Cordon"&&!b.disabled)"#, "unsigned actions stay live")
+        check(#"macSettingsPath({device:null})==="/api/v1/settings"&&macSettingsPath({device:"desk b"})==="/api/v1/settings?device=desk%20b""#, "a single device's requests are unchanged")
+    }
+}

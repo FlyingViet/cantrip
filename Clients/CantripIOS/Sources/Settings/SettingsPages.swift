@@ -29,6 +29,7 @@ struct SettingsVoiceAlertsPage: View {
                 footer: item.section.footer,
                 link: item.section.link,
                 summary: item.section.summary,
+                scopeLabel: item.section.scopeLabel,
                 fields: extraFields
             )
             return SettingsProjection.ProjectedSection(
@@ -485,16 +486,24 @@ struct SettingsDevicesPage: View {
             ?? SettingsProjection.ProjectedDestination(destination: .devices, primary: [], advanced: [])
     }
 
+    /// Join requests expire in minutes, so they're the first thing on the page.
+    private var joinRequests: [SettingsProjection.ProjectedSection] {
+        projected.primary.filter { $0.wireSectionID == ClusterRequestSections.sectionID }
+    }
+
     var body: some View {
         SettingsMacsPage(
             env: env,
             remote: remote,
             canChangeGateway: canChangeGateway,
-            navigationTitleText: SettingsDestination.devices.title
+            navigationTitleText: SettingsDestination.devices.title,
+            leading: macSettings.flatMap { store in
+                store.manifest?.cluster == nil ? nil : AnyView(ClusterRequestSections(store: store, sections: joinRequests))
+            }
         ) {
             SettingsProjectedManifestSections(
                 destination: .devices,
-                sections: projected.primary,
+                sections: projected.primary.filter { $0.wireSectionID != ClusterRequestSections.sectionID },
                 macName: remote.macName,
                 showScopeBadges: true,
                 highlightedFieldKey: focus?.fieldKey,

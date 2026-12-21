@@ -9,6 +9,8 @@ struct SettingsMacsPage<ManifestContent: View>: View {
     @ObservedObject var remote: CantripRemoteModel
     var canChangeGateway = true
     var navigationTitleText = "Macs"
+    /// Above the paired Macs: a cluster's join requests.
+    var leading: AnyView? = nil
     let hasCustomManifest: Bool
     let manifestContent: ManifestContent
     @ObservedObject private var servers: ServerProfiles
@@ -19,12 +21,14 @@ struct SettingsMacsPage<ManifestContent: View>: View {
         remote: CantripRemoteModel,
         canChangeGateway: Bool = true,
         navigationTitleText: String = "Macs",
+        leading: AnyView? = nil,
         @ViewBuilder manifestContent: () -> ManifestContent
     ) {
         self.env = env
         self.remote = remote
         self.canChangeGateway = canChangeGateway
         self.navigationTitleText = navigationTitleText
+        self.leading = leading
         self.hasCustomManifest = true
         self.manifestContent = manifestContent()
         _servers = ObservedObject(wrappedValue: remote.servers)
@@ -47,6 +51,7 @@ struct SettingsMacsPage<ManifestContent: View>: View {
 
     var body: some View {
         Form {
+            if let leading { leading }
             Section {
                 if servers.servers.isEmpty {
                     Text("No Mac paired yet.").foregroundStyle(.secondary)

@@ -108,6 +108,7 @@ struct SettingsView: View {
             if connected { Task { await macSettings.refresh(revision: remote.settingsRevision, reconnected: true) } }
         }
         .sheet(item: $macSettings.shownResult) { SettingsActionResultSheet(shown: $0) }
+        .sheet(item: $macSettings.approving) { ClusterApprovalSheet(store: macSettings, pending: $0) }
         // Clear any pending search focus when the user backs out to the root list or switches destinations manually.
         .onChange(of: page) { _, selected in
             if let selected {

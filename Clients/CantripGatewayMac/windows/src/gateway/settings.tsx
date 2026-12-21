@@ -17,7 +17,8 @@ import { HooksList, type HooksSnapshot, type HooksTransport } from "./ui/sheets/
 import { MCPServerList, type MCPTransport } from "./ui/sheets/MCPServerList";
 import { VoiceSettingsPanel } from "./ui/voice/VoiceControls";
 import { forgetFix, PRECISE_KEY, readFlag, readPosition, SHARE_KEY, writeFlag } from "./state/location";
-import { MacSettingsBanner, MacSettingsProjectedList, MacSettingsSectionPage, useMacSettings, type MacSettingsTransport } from "./ui/settings/MacSettings";
+import { ClusterApprovalLayer } from "./ui/settings/ClusterApproval";
+import { DeviceSettingsPage, freshSection, MacSettingsBanner, MacSettingsProjectedList, MacSettingsSectionPage, useMacSettings, type MacSettingsTransport } from "./ui/settings/MacSettings";
 import { isEditableTarget, normalizeManifest, settingsBackKey, type SettingsRevisionInfo } from "./ui/settings/macSettingsLogic";
 import {
   backendSectionID, BACKEND_SECTION_IDS, filterSettingsDestinations, partitionWindowsBackends, projectSettingsManifest,
@@ -94,7 +95,7 @@ interface SettingsBridge {
   /** GET or POST /api/v1/hooks through the main process (toggle, trust/revoke repo, dry-run test, logs). */
   hooks(request: { method: "GET" } | { method: "POST"; body: Record<string, unknown> }): Promise<HostReply>;
   /** GET or POST /api/v1/settings the same way. A replaced pairing token is saved by the app and never comes here. */
-  settings(request: { method: "GET" } | { method: "POST"; body: SettingsRequest }): Promise<HostReply>;
+  settings(request: ({ method: "GET" } | { method: "POST"; body: SettingsRequest }) & { device?: string }): Promise<HostReply>;
   /** Runs GitHub's device sign-in in Cantrip Home, in the main window. */
   githubSignIn(): Promise<{ ok?: boolean; error?: string }>;
   openExternal(url: string): void;
@@ -165,6 +166,15 @@ const macSettingsTransport: MacSettingsTransport = {
   openLink: (url) => settings.openExternal(url),
 };
 
+/** Another cluster member's own settings, read and changed through this one. */
+function deviceSettingsTransport(device: string): MacSettingsTransport {
+  return {
+    load: () => manifestBody(settings.settings({ method: "GET", device })),
+    send: (body) => manifestBody(settings.settings({ method: "POST", body, device })),
+    openLink: (url) => settings.openExternal(url),
+  };
+}
+
 function SettingsApp(): JSX.Element {
   const [tab, setTab] = useState<SettingsDestinationID>(() => restoreSettingsDestination(localStorage));
   const [state, setState] = useState<State | null>(null);
@@ -198,6 +208,7 @@ function SettingsApp(): JSX.Element {
 
   const mac = useMacSettings(macSettingsTransport, {
     server: state?.selectedID ?? null, polled, connected: state?.status.connected ?? false,
+    openDevice: (field) => open({ id: `device/${field.device}`, title: field.label, fields: [] }),
   });
   const macName = mac.manifest?.mac || state?.status.server || "your Mac";
   const projected = projectSettingsManifest(mac.manifest, mac.values, { filterVisible: true });
@@ -295,8 +306,8 @@ function SettingsApp(): JSX.Element {
     items.map((item) => ({
       id: item.id,
       section: item.section,
-      scopeLabel: includeScope ? scopeLabel(item.scope, macName) : undefined,
-      warningScope: item.scope === "allPairedDevices",
+      scopeLabel: item.section.scopeLabel ?? (includeScope ? scopeLabel(item.scope, macName) : undefined),
+      warningScope: item.scope === "allPairedDevices" && !item.section.scopeLabel,
     }));
 
   const isMixedScope = current.id === "general" || current.id === "voice" || current.id === "devices" || current.id === "privacy";
@@ -373,7 +384,9 @@ function SettingsApp(): JSX.Element {
                   <span aria-hidden="true">{current.title}</span>
                 </button>
               </div>
-              <MacSettingsSectionPage key={opened.id} model={mac} section={opened} />
+              {opened.id.startsWith("device/")
+                ? <DeviceSettingsPage key={opened.id} transport={deviceSettingsTransport(opened.id.slice("device/".length))} device={opened.id} title={opened.title} connected={state?.status.connected ?? false} />
+                : <MacSettingsSectionPage key={opened.id} model={mac} section={freshSection(mac.manifest, opened)} />}
             </>
           ) : (
             <>
@@ -550,6 +563,7 @@ function SettingsApp(): JSX.Element {
       </div>
       <MenuLayer />
       <ConfirmLayer />
+      <ClusterApprovalLayer />
       <ToastLayer />
     </div>
   );
