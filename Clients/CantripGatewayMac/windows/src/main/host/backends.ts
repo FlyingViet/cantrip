@@ -208,6 +208,58 @@ function safeWriteLine(child: ChildProcessWithoutNullStreams | null, payload: un
   }
 }
 
+/** How long a CLI gets to exit by itself once its turn has ended and its input is closed. */
+const CLI_EXIT_GRACE_MS = 5_000;
+/** How long to wait for an ended CLI's process tree to go before reporting the turn's end anyway. */
+const CLI_KILL_WAIT_MS = 5_000;
+
+/**
+ * Resolves once the CLI has exited and its pipes have closed, or it failed to start. Call right
+ * after `spawn`, so the `close` event is never missed.
+ */
+function whenClosed(child: ChildProcessWithoutNullStreams): Promise<void> {
+  return new Promise((resolve) => {
+    child.once("close", () => resolve());
+    child.once("error", () => resolve());
+  });
+}
+
+/**
+ * Ends a CLI whose turn is over and reports the turn's end only after its process is gone.
+ *
+ * A turn's end lets the session start the next segment or queued turn (which may `--resume` the
+ * same CLI session) and lets callers remove the work directory. While the CLI still runs it holds
+ * that directory as its current directory and its session files open, which Windows refuses to
+ * delete (EPERM). `endInput` closes stdin and gives the CLI {@link CLI_EXIT_GRACE_MS} to exit by
+ * itself before ending its tree; `kill` ends it now (servers that never exit on their own). If the
+ * tree still has not closed {@link CLI_KILL_WAIT_MS} after being ended, the end is reported anyway
+ * so a stuck process cannot hold the turn open forever.
+ */
+function reportAfterExit(
+  child: ChildProcessWithoutNullStreams,
+  closed: Promise<void>,
+  how: "endInput" | "kill",
+  report: () => void,
+): void {
+  let reported = false;
+  let grace: ReturnType<typeof setTimeout> | undefined;
+  const deliver = () => {
+    if (reported) return;
+    reported = true;
+    if (grace) clearTimeout(grace);
+    clearTimeout(cap);
+    report();
+  };
+  if (how === "kill") {
+    killTree(child, "SIGTERM");
+  } else {
+    try { child.stdin.end(); } catch { /* ignore */ }
+    grace = setTimeout(() => killTree(child, "SIGTERM"), CLI_EXIT_GRACE_MS);
+  }
+  const cap = setTimeout(deliver, (how === "kill" ? 0 : CLI_EXIT_GRACE_MS) + CLI_KILL_WAIT_MS);
+  void closed.then(deliver);
+}
+
 function withAttachmentNote(prompt: string, attachments: string[] | undefined): string {
   if (!attachments?.length) return prompt;
   return `${prompt}\n\nAttached files:\n${attachments.map((p) => `- ${p}`).join("\n")}`;
@@ -291,6 +343,7 @@ export function runClaudeStream(
     windowsHide: true,
     stdio: ["pipe", "pipe", "pipe"],
   });
+  const closed = whenClosed(child);
 
   let finished = false;
   let sawText = false;
@@ -304,6 +357,12 @@ export function runClaudeStream(
     if (finished) return;
     finished = true;
     onEvent(event);
+  };
+  /** The `result` line ends the turn, but the CLI is still running: report once it has exited. */
+  const finishAfterExit = (event: BackendRunEvent) => {
+    if (finished) return;
+    finished = true;
+    reportAfterExit(child, closed, "endInput", () => onEvent(event));
   };
 
   child.stdin.on("error", () => { /* ignore EPIPE */ });
@@ -450,11 +509,10 @@ export function runClaudeStream(
         onEvent({ type: "textDelta", text: obj.result });
       }
       if (obj.is_error === true) {
-        finish({ type: "failure", message: String(obj.result ?? "Claude Code reported an error.") });
+        finishAfterExit({ type: "failure", message: String(obj.result ?? "Claude Code reported an error.") });
       } else {
-        finish({ type: "done" });
+        finishAfterExit({ type: "done" });
       }
-      try { child.stdin.end(); } catch { /* ignore */ }
     }
   };
 
@@ -504,6 +562,8 @@ function runAntigravityStream(
     hookServer = null;
     onEvent(event);
   };
+  /** The `result` line ends the turn, but the CLI is still running: report once it has exited. */
+  let finishAfterExit = finish;
 
   void (async () => {
     try {
@@ -551,6 +611,14 @@ function runAntigravityStream(
         stdio: ["pipe", "pipe", "pipe"],
       });
       child = proc;
+      const closed = whenClosed(proc);
+      finishAfterExit = (event) => {
+        if (finished) return;
+        finished = true;
+        hookServer?.stop();
+        hookServer = null;
+        reportAfterExit(proc, closed, "endInput", () => onEvent(event));
+      };
 
       let buffer = "";
       let stderr = "";
@@ -654,11 +722,10 @@ function runAntigravityStream(
               }
               const status = String(res.status ?? "SUCCESS").toUpperCase();
               if (status === "SUCCESS" || status === "CANCELED" || status === "INTERRUPTED") {
-                finish({ type: "done" });
+                finishAfterExit({ type: "done" });
               } else {
-                finish({ type: "failure", message: String(res.error ?? res.response ?? `Antigravity ended with ${status}.`) });
+                finishAfterExit({ type: "failure", message: String(res.error ?? res.response ?? `Antigravity ended with ${status}.`) });
               }
-              try { proc.stdin.end(); } catch { /* ignore */ }
             }
           } catch { /* ignore non-JSON */ }
         }
@@ -706,6 +773,7 @@ export function runCodexStream(
     windowsHide: true,
     stdio: ["pipe", "pipe", "pipe"],
   });
+  const closed = whenClosed(child);
 
   let finished = false;
   let buffer = "";
@@ -721,8 +789,8 @@ export function runCodexStream(
     finished = true;
     for (const p of pendingRPC.values()) p.reject(new Error("Codex session ended."));
     pendingRPC.clear();
-    onEvent(event);
-    killTree(child, "SIGTERM");
+    // The app-server never exits by itself: end it, and report once it is gone.
+    reportAfterExit(child, closed, "kill", () => onEvent(event));
   };
 
   const rpc = (method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> =>
@@ -1017,6 +1085,7 @@ export function runCopilotACP(
     windowsHide: true,
     stdio: ["pipe", "pipe", "pipe"],
   });
+  const closed = whenClosed(child);
 
   let finished = false;
   let buffer = "";
@@ -1031,8 +1100,8 @@ export function runCopilotACP(
     finished = true;
     for (const waiter of pendingRPC.values()) waiter.reject(new Error("Copilot ACP session ended."));
     pendingRPC.clear();
-    killTree(child, "SIGTERM");
-    onEvent(event);
+    // The ACP server never exits by itself: end it, and report once it is gone.
+    reportAfterExit(child, closed, "kill", () => onEvent(event));
   };
 
   const rpc = (method: string, params: Record<string, unknown>, timeoutMs = 30_000): Promise<Record<string, unknown>> =>
