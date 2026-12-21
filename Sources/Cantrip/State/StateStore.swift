@@ -412,21 +412,24 @@ final class StateStore: @unchecked Sendable {
         seqLock.unlock()
         // Scrub any hidden git checkpoint refs BEFORE deleting SQLite rows so Private-mode
         // switches and tab deletions never leave orphaned refs behind in git repositories.
-        let checkpointsToScrub = allTurnCheckpointsForScrubbing(sessionID: sessionID)
-        for ckpt in checkpointsToScrub {
-            TurnCheckpointEngine.deleteRefs(in: ckpt.repoRoot, sessionID: ckpt.sessionID, checkpointID: ckpt.id)
+        MainThreadWork.step("delete-session.checkpoint-refs") {
+            for ckpt in allTurnCheckpointsForScrubbing(sessionID: sessionID) {
+                TurnCheckpointEngine.deleteRefs(in: ckpt.repoRoot, sessionID: ckpt.sessionID, checkpointID: ckpt.id)
+            }
         }
         let sid = sessionID.uuidString
-        try database.inTransaction {
-            try database.run("DELETE FROM turn_checkpoints WHERE session_id = ?", [.text(sid)])
-            try database.run("DELETE FROM messages_fts WHERE session_id = ?", [.text(sid)])
-            try database.run("DELETE FROM handoffs_fts WHERE target_id = ? OR child_id = ?", [.text(sid), .text(sid)])
-            try database.run("DELETE FROM handoffs WHERE target_id = ? OR child_id = ?", [.text(sid), .text(sid)])
-            try database.run("DELETE FROM idempotency_keys WHERE session_id = ?", [.text(sid)])
-            try database.run("DELETE FROM session_events WHERE session_id = ?", [.text(sid)])
-            try database.run("DELETE FROM messages WHERE session_id = ?", [.text(sid)])
-            try database.run("DELETE FROM sessions WHERE id = ?", [.text(sid)])
-            noteSessionRowDeleted(sessionID)
+        try MainThreadWork.step("delete-session.rows") {
+            try database.inTransaction {
+                try database.run("DELETE FROM turn_checkpoints WHERE session_id = ?", [.text(sid)])
+                try database.run("DELETE FROM messages_fts WHERE session_id = ?", [.text(sid)])
+                try database.run("DELETE FROM handoffs_fts WHERE target_id = ? OR child_id = ?", [.text(sid), .text(sid)])
+                try database.run("DELETE FROM handoffs WHERE target_id = ? OR child_id = ?", [.text(sid), .text(sid)])
+                try database.run("DELETE FROM idempotency_keys WHERE session_id = ?", [.text(sid)])
+                try database.run("DELETE FROM session_events WHERE session_id = ?", [.text(sid)])
+                try database.run("DELETE FROM messages WHERE session_id = ?", [.text(sid)])
+                try database.run("DELETE FROM sessions WHERE id = ?", [.text(sid)])
+                noteSessionRowDeleted(sessionID)
+            }
         }
         // Scrub any >64 KB external blob files orphaned by deleting this session, behind the
         // caller: the scan reads every row that can reference a blob (seconds on a large, cold

@@ -587,7 +587,9 @@ final class CantripHomeBackgroundRunner {
         }
         Log.write("home: background run \(jobID.uuidString) finished: \(status)")
         let cards = session.messages.last { $0.role == .assistant }?.cardDocuments(linkPreviews: false) ?? []
-        store.complete(runID: jobID, status: status, summary: text, cards: cards)
+        MainThreadWork.step("home-run.complete") {
+            store.complete(runID: jobID, status: status, summary: text, cards: cards)
+        }
         if let owner = session.ownerAgentID, session.isFamiliarBot, let taskID,
            store.tasks.contains(where: { $0.id == taskID && $0.ownerAgentID == owner }),
            let agent = SpecialistAgentStore.shared.agent(id: owner) {
@@ -717,10 +719,10 @@ final class CantripHomeBackgroundRunner {
     private func retire(_ session: ChatSession) {
         if !session.isFamiliarBot, let log = manager?.homeBackgroundSession {
             SessionOutputFolders.shared.transfer(from: session.id, to: log.id)
-            log.appendCantripHomeRun(session.messages)
+            MainThreadWork.step("home-run.append-to-log") { log.appendCantripHomeRun(session.messages) }
         }
-        session.discardCantripHomeRun()
-        manager?.releaseCantripHomeRun(session)
+        MainThreadWork.step("home-run.discard") { session.discardCantripHomeRun() }
+        MainThreadWork.step("home-run.release") { manager?.releaseCantripHomeRun(session) }
     }
 
     func stop(runID: UUID, now: Date) throws {

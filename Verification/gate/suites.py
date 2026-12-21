@@ -30,6 +30,7 @@ SWIFT_FILTER = "|".join([
     "HomeFTS5RetrievalXCTests", "ContextCheckpointXCTests", "DeployHoldXCTests",
     "ReleaseTrainXCTests", "ChildTabTrainXCTests", "DoneWhenLandingXCTests", "ChildTabWaitQueueXCTests",
     "SmartTierRoutingXCTests", "HomeRunBlobCleanupXCTests", "StorageUpkeepMainThreadXCTests",
+    "MainThreadWorkXCTests",
     "TabModelCLIXCTests", "TabChecksXCTests",
     "TurnContractConformanceXCTests", "BackendCheckpointConformanceXCTests",
     "ClusterParityXCTests", "ClusterKernelXCTests", "ClusterHostXCTests",

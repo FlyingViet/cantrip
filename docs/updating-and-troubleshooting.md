@@ -624,6 +624,10 @@ cantrip runs
 
 The log rotates at 10 MB; older lines are in `Cantrip.log.1` to `.3`.
 
+`main-work: step=<name> ms=<duration>` names a step of the engine's own work
+that kept its main thread busy for a quarter of a second or longer. The steps
+after a Home background run and the snapshot for remote clients are timed.
+
 When a log line can't be written (a full disk, a log folder Cantrip can't write
 to), Cantrip keeps running and drops the line. It says so at most once a minute
 on standard error and in the system log (category `log` under Cantrip's bundle

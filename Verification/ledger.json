@@ -83,6 +83,7 @@
   "contract-home-run-blob-prune-deferred": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "deleteSession queues the unreferenced-blob cleanup instead of running it inline, and a session event's blob is stored inside the transaction that references it"},
   "suite-storage-upkeep-xcrun-off-main": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "StorageUpkeepMainThreadXCTests: the real free-space check (StorageUpkeepStatus.checkFreeSpace) looks for simctl zero times on the main thread, and each real cleanup looks once off it, so Xcode being installed or removed is still noticed"},
   "contract-storage-upkeep-xcrun-off-main": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "StorageUpkeep.Configuration.standard() runs no command; run() asks for simctl when it reaches the simulator step"},
+  "suite-main-thread-work-named": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "MainThreadWorkXCTests: steps of 0.25 s or longer on the main thread are reported by name, quick ones and ones off it aren't, and a real Home run retired while another writer holds the database names the delete step that waited"},
   "suite-smart-tier-routes-unpinned": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SmartTierRoutingXCTests on the real ChatSession and router: an automated child-tab first turn with an inherited pin is routed (deep kept), an owner pin is not, a model at its own usage limit yields to the next on the same backend, and the inherited flag survives a reload"},
   "contract-smart-tier-inherited-pin-not-owner-pin": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "inherited pins are not owner pins, child tabs copy pins as inherited, and smart routing runs before the backup chain and no longer skips automated turns"},
   "suite-tab-model-cli": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "TabModelCLIXCTests: cantrip tab model get and set through the real CLI socket and HostControl, revision-checked, refusals for stale revisions, unknown models and backends and unrelated tabs; inherited pins survive a same-selection re-save and stay off the wire"},
@@ -426,6 +427,14 @@
    "obligations": ["suite-storage-upkeep-xcrun-off-main", "contract-storage-upkeep-xcrun-off-main"]
   },
   {
+   "id": "main-thread-stall-after-home-run-unnamed",
+   "title": "A 2.16 s main-thread stall at 3:34 AM on 2026-12-21, right after a Home background run finished, could not be explained: the stack sample is taken 2 s into a stall and caught only what ran next",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "unresolved",
+   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-21: the stall began about 0.5 s after the run finished, as the day's 16 blob-scan stalls did, but its sample shows 68 ms of main-thread work and no scan, so the cause is not proven. Added: main-work log lines naming each step after a Home run (complete, append to log, discard, release, checkpoint refs, rows, blob scan) and the snapshot publish when it takes 0.25 s or longer. MainThreadWorkXCTests pass (2 tests). Negative control seen: with the checkpoint step untimed, the retire test fails (only the outer home-run.discard is named)."},
+   "obligations": ["suite-main-thread-work-named"]
+  },
+  {
    "id": "shared-turn-event-checkpoint-contract",
    "title": "Context checkpoints were Claude Code only and macOS only: a shared normalized turn-event contract (Specs/turn-events/) and per-backend capability declaration now drive both the macOS Swift and Windows TypeScript checkpoint engines, with MCP-relay and host-terminal tool-result fallbacks where a backend takes no mid-turn input and transcript context estimation where it reports no per-call usage (behaviour change)",
    "refs": {"handoffs": ["E8FAF1B7"], "commits": ["ca04eb28", "2f244758", "eb3e037d", "fd6a1f42"]},
@@ -728,6 +737,14 @@
    "summary": "Neither host has an installed build with the cluster kernel yet (deploy hold), so cantrip cluster status on the installed Mac has not listed real members, and the single-device process, port, start time and memory gate has not been measured on an installed build.",
    "evidence": "2026-12-21: suites pass against the built sources and a throwaway coordinator; pending install.",
    "closes_when": "After install, cantrip cluster status on the Mac mini lists the Mac mini, Studio and the NAS with correct probes, and a fresh single-device check shows no extra process or port with start time and idle memory within 2 percent and 5 MB of the pre-install baseline."
+  },
+  {
+   "id": "main-thread-stall-0334-cause-unproven",
+   "entry": "main-thread-stall-after-home-run-unnamed",
+   "kind": "missing proof",
+   "summary": "What blocked the main thread for 2.16 s at 3:34 AM on 2026-12-21 is likely, not proven, to be the blob scan that no longer runs there.",
+   "evidence": "2026-12-21: the stall's timing matches the blob-scan stalls; its stack sample does not show the scan.",
+   "closes_when": "Over 24 h on a host with this logging, no stall follows a finished Home run, or a main-work line names the step that caused one and it is fixed."
   },
   {
    "id": "home-run-blob-cleanup-unproven-on-host",

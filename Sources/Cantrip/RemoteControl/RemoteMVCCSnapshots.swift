@@ -421,7 +421,7 @@ extension RemoteControlServer {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.mvccPublishScheduled = false
-            self.publishMVCCSnapshot()
+            MainThreadWork.step("remote-snapshot.publish") { self.publishMVCCSnapshot() }
         }
     }
 

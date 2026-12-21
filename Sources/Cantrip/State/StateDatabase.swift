@@ -979,7 +979,8 @@ final class StateDatabase: @unchecked Sendable {
         // something, or can't tell, does the write transaction below repeat the scan and decide
         // what to unlink. A caller inside its own transaction keeps the one locked scan, which
         // sees its uncommitted rows.
-        if !ownsOpenTransaction(), hasUnreferencedBlobs() == false { return 0 }
+        if !ownsOpenTransaction(),
+           MainThreadWork.step("blob-scan", { hasUnreferencedBlobs() }) == false { return 0 }
         var orphans: [(hash: String, relativePath: String)] = []
         var removed = 0
         var firstFailure: (path: String, code: Int32)?
