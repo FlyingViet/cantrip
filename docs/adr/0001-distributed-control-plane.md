@@ -80,6 +80,19 @@ holds it. The macOS and Windows hosts must stay on one contract.
     more than one member serves them.
 11. **Upgrades roll one device at a time** across two adjacent versions, with
     the coordinator last and deploy holds honoured.
+12. **Settings follow scope, and one device sees no change.** Every setting is
+    cluster-wide (signed where it can run code or widen what agents may do),
+    per device, pinned to its device, per session, or a sealed secret. The
+    shared settings manifest gains a Devices page (members, roles, voter and
+    witness status, backend sign-ins, secret names and scopes, leases and
+    holds, join, drain and promote) served identically to the Mac, Windows,
+    iPhone, iPad and browser clients. Cluster values are written only through
+    the coordinator with revision checks and no silent merging; a member that
+    is offline keeps its last values and cannot change cluster ones. Today's
+    configuration migrates once, when the second device is approved, keeping
+    every worker's gate-offload choice as it is. A gate fails if a single
+    device shows any new setting
+    ([section 19 of the design](../distributed-control-plane.md#19-settings-and-migration)).
 
 ## Options considered for the replicated kernel
 
@@ -108,6 +121,8 @@ holds it. The macOS and Windows hosts must stay on one contract.
   (with automatic failover at three or more voters and one-tap manual promotion
   for a two-device pair).
 - A new device is useful within minutes of one approval.
+- Settings stay one manifest for every client, and a single device's Settings
+  are unchanged, enforced by a gate.
 
 **Costs and risks**
 
@@ -122,6 +137,8 @@ holds it. The macOS and Windows hosts must stay on one contract.
 - The secret audit log is cooperative, not enforced by a server; tampering is
   detectable, silent reads by a compromised device are not.
 - Config changes that can run code, and new devices, each need an owner tap.
+- Some settings have no obvious scope (the memory vault, capacity limits, local
+  model endpoints); they are open decisions until the owner picks.
 - The recommendation for the store rests on documentation until the phase 3
   spike measures it on real devices.
 
@@ -134,4 +151,5 @@ are in [section 16 of the design](../distributed-control-plane.md#16-phased-plan
 
 ## Open decisions
 
-Listed in [section 18 of the design](../distributed-control-plane.md#18-decisions-needed-before-phase-1).
+Listed in [section 18 of the design](../distributed-control-plane.md#18-decisions-needed-before-phase-1),
+including the settings whose scope is not obvious (items 8 to 14).

@@ -5,7 +5,7 @@
 | **Status** | Proposed. Nothing here is built. Awaiting the owner's approval of the phase plan. |
 | **Date** | 2026-12-21 |
 | **Decision record** | [ADR 0001](adr/0001-distributed-control-plane.md) |
-| **Evidence base** | Repository at commit `9ecb7594` (`origin/main`). Citations are `path:line` at that commit. |
+| **Evidence base** | Repository at commit `9ecb7594` (`origin/main`). Citations are `path:line` at that commit, except section 19, which cites commit `98b5d167`. |
 
 This document proposes how Cantrip grows from one host that does everything into
 a cluster that can span any number of the owner's devices, while a single device
@@ -38,6 +38,7 @@ spike confirms them on real devices. Everything else is a proposal.
 16. [Phased plan](#16-phased-plan)
 17. [Unverified claims and what would verify them](#17-unverified-claims-and-what-would-verify-them)
 18. [Decisions needed before phase 1](#18-decisions-needed-before-phase-1)
+19. [Settings and migration](#19-settings-and-migration)
 
 ---
 
@@ -827,7 +828,7 @@ Tailscale reports that the device carries the cluster's tag. Two notes:
 |---|---|
 | Capability probe | OS and version, architecture, memory, disk, cores, GPU, installed Xcode versions, simulator runtimes, presence of signing identities, the Windows toolchain, installed backends and whether each is signed in, power source and sleep settings, available routes. |
 | Role assignment | A desktop that stays on is a runner and executor and is *offered* as a voter. A laptop or anything on battery is an ephemeral runner and executor and is never a voter; its turns move at a checkpoint when it sleeps. A `cantrip-witness` device joins strictly as `voter (witness-only)` and skips config sync, secret re-sealing, repository cloning and the gate canary, running a store-quorum health check instead. Another device with no engine is an attached executor or service host only. |
-| Config sync | Cluster-scoped settings, agent policy, the skills and rules library, server definitions without credentials, and the repository registry. Device-scoped settings and private grants do not sync. Anything that can cause code to run on a device (hooks, tool-server commands, skills, policy) is versioned and signed with an owner device's approval; a device applies only signed versions, so one compromised member cannot push commands to the rest. |
+| Config sync | Cluster-scoped settings, agent policy, the skills and rules library, server definitions without credentials, and the repository registry. Device-scoped settings and private grants do not sync; "device, seeded" settings are offered to the new device as starting values. The scope of every existing setting, the sync and conflict rules and the one-time migration are in [section 19](#19-settings-and-migration). Anything that can cause code to run on a device (hooks, tool-server commands, skills, policy) is versioned and signed with an owner device's approval; a device applies only signed versions, so one compromised member cannot push commands to the rest. |
 | Secrets | Secrets whose scope includes the new device are re-sealed to its key by a device that can already read them ([section 11](#11-cluster-secrets)). |
 | Repositories | Cloned on first need, not up front. Worktrees are created per session. |
 | Canary period | The device takes light work first: read-only tasks and light gates. Its first gate results are compared with a trusted device running the same commit. After a set number of agreeing results it takes heavy work. Disagreements or failures send it back to canary and raise an alert. |
@@ -844,8 +845,9 @@ Tailscale reports that the device carries the cluster's tag. Two notes:
 | **Turning on SSH for an attached worker** | An OS setting; only needed for the agentless tier. |
 | **Power settings on a voter** | A device may only vote if it does not sleep; the owner confirms this once. |
 
-The probe reports each pending manual step by name in `cantrip cluster status`,
-so nothing is silently missing.
+The probe reports each pending manual step by name in `cantrip cluster status`
+and on the device's row of the Devices page in Settings
+([section 19.4](#194-the-devices-page)), so nothing is silently missing.
 
 ### 10.5 Offboarding
 
@@ -888,6 +890,9 @@ cantrip cluster dissolve                      # back to one device
 
 Device states: `joining`, `canary`, `ready`, `cordoned`, `draining`, `drained`,
 `suspect`, `asleep`, `offline`, `removed`.
+
+The same view, with the same actions, is the Devices page in Settings on every
+client ([section 19.4](#194-the-devices-page)).
 
 An illustration of the status view (not real output; a witness running on a
 Raspberry Pi, spare PC or NAS container renders the same `voter (witness-only)`
@@ -1300,6 +1305,9 @@ Delivers:
 - The sealed secret store with signed versions, its delivery path and its
   audit chain; signed config sync; the offline recovery key.
 - A protocol version in the health response.
+- Settings: scopes in the manifest, the Devices page, cluster settings with
+  revision checks, and the one-time migration of today's configuration
+  ([section 19.7](#197-which-phase-delivers-what-and-the-single-device-settings-gate)).
 
 Done when:
 1. A fresh install with no cluster starts no extra process and opens no extra
@@ -1331,6 +1339,14 @@ Done when:
    with a message naming the fix.
 9. The Windows host passes the same kernel and protocol fixtures as the macOS
    host.
+10. The `single-device-settings-parity` gate passes on both hosts and fails on
+    its negative control ([section 19.7](#197-which-phase-delivers-what-and-the-single-device-settings-gate)).
+    Migrating a fixture of today's configuration keeps every worker's gate
+    offload exactly as it was, including off; a stale-revision save of a cluster
+    setting gets 409; a signed setting changed without an owner signature is
+    refused by every member; and the Devices page shows the same members,
+    sign-ins, secrets (names and scopes only) and holds on the Mac app, the
+    iPhone and iPad client, the Windows client and the browser.
 
 ### Phase 2: remote session runners and session mobility
 
@@ -1338,7 +1354,9 @@ Done when:
 
 Delivers: sessions that run on any member; the handoff bundle; moves between
 turns and at checkpoints; recovery after a runner is lost; the repository
-registry with clone on demand; sleep handling for ephemeral devices.
+registry with clone on demand; sleep handling for ephemeral devices; per-tab
+settings carried in the session record
+([section 19.6](#196-migration-from-todays-configuration)).
 
 Done when:
 1. A coding session with no private data runs a complete turn on a second
@@ -1386,7 +1404,9 @@ intent records; per-device client keys; every member as a gateway with mutual
 authentication between members; client member lists and leader hints; paired
 clients and push in the kernel; retirement of the shared token; the standalone
 `cantrip-witness` binary and container image with one-tap pairing and rolling
-upgrades; the refusal of automatic two-voter setups; first-class
+upgrades; voter, witness and Promote controls on the Devices page and per-client
+revoke in place of Replace Pairing Token ([section 19.7](#197-which-phase-delivers-what-and-the-single-device-settings-gate));
+the refusal of automatic two-voter setups; first-class
 primary-plus-standby continuous kernel copy and manual promotion
 (`cantrip cluster promote` and paired-phone approval tap, epoch raise, and
 reviewable snapshot preservation for a deposed primary's post-split changes).
@@ -1431,7 +1451,8 @@ Size: medium.
 
 Delivers: a service registry in the kernel; each service declares its
 requirements and where its data lives; stable addresses through the gateway; a
-service moves when its host drains or fails.
+service moves when its host drains or fails; service settings move from a device
+page to a service page ([section 19.7](#197-which-phase-delivers-what-and-the-single-device-settings-gate)).
 
 Done when:
 1. Draining the device that hosts the Builds page makes the page reachable at
@@ -1449,7 +1470,7 @@ Size: medium. Depends on the release train and deploy holds.
 
 Delivers: `cantrip cluster upgrade`; build once and distribute; the ordered,
 health-gated rollout; automatic pause and reinstall; hold awareness; the
-two-version fixture replay in CI.
+two-version fixture replay in CI; upgrade controls on the Devices page.
 
 Done when:
 1. A full upgrade with a long turn running on every device loses zero turns, and
@@ -1519,3 +1540,376 @@ as first-class parts of phase 3 alongside the three-voter cluster
 7. **Where the offline recovery key is kept.** In the owner's password manager
    (recommended), printed, or not created at all, accepting that losing the only
    owner device then means rebuilding the cluster.
+
+Settings scopes that are not obvious ([section 19.3](#193-every-existing-setting-by-page)):
+
+8. **Memory vault.** The vault (`memoryPath`, its search index and Gemini
+   consolidation) is pinned to one "memory home" device, and runners elsewhere
+   receive only the excerpts picked for a turn (recommended, because the vault
+   holds personal notes); or the vault is synced to every member. `memoryEnabled`
+   is cluster-wide in both cases.
+9. **Capacity limits.** `cantripHomeParallelRuns`, `childTabsPerParentLimit` and
+   `childTabsOverallLimit` become cluster-wide totals, with each device also
+   capped by its own free memory (recommended); or they stay per device.
+10. **Local and ACP model endpoints.** `localBaseURL`, `localModel` and
+    `acpAddress` are per device (recommended, since a loopback address means a
+    different server on each device); or cluster-wide, for a model server shared
+    on the network.
+11. **Gemini Flash routing** (`agyAuxiliaryRouting`). One cluster-wide choice,
+    applied only on devices where that CLI is installed (recommended); or per
+    device.
+12. **Device-hosted endpoints.** The Apple Watch internet route and the
+    OpenAI-compatible API stay per device until phase 4 makes them services
+    (recommended); or they become services in phase 1.
+13. **State backups.** Each device backs up its own state with its own folder
+    and interval, and every voter keeps kernel snapshots (recommended); or one
+    device backs up everything.
+14. **Adding a device from a single device's Settings.** No entry point: joining
+    starts on the new device and is approved by one tap, so a single device's
+    Settings stay identical (recommended); or one optional "Add a device" action
+    under About, which the parity gate would then have to allow.
+
+---
+
+## 19. Settings and migration
+
+The sections above describe the cluster. This one says what the owner sees in
+Settings, where every existing setting lives once there is more than one device,
+and how today's configuration carries over. The rule from
+[section 2](#2-goals-non-goals-and-principles) holds here too: **a single device
+looks and behaves exactly as it does today.**
+
+Citations in this section are `path:line` at commit `98b5d167` on `origin/main`.
+`SettingsManifest.swift` and `Settings.swift` are in `Sources/Cantrip/`.
+
+### 19.1 How Settings work today
+
+- **One manifest, every client.** `SettingsManifest.pages(_:local:)`
+  (`SettingsManifest.swift:332`) builds seven pages (Macs, Models, Tools &
+  sign-ins, Home & tabs, Memory, Location, Appearance, About & Updates;
+  `SettingsManifest.swift:725-829`). The Mac app draws them locally; paired
+  clients read and write them through `GET/POST /api/v1/settings`
+  (`RemoteControl/RemoteRouter.swift:259`): the iPhone, iPad and Home window
+  client (`Clients/CantripIOS/Sources/Remote/CantripRemoteAPI.swift:435-442`,
+  `Clients/CantripIOS/Sources/Settings/CantripSettingsManifest.swift:56`), the
+  Windows client (`Clients/CantripGatewayMac/windows/src/gateway/ui/settings/MacSettings.tsx:1`)
+  and the browser (`RemoteControl/RemoteWebApp+Settings.swift:178`). The
+  Windows host serves the same route (`Clients/CantripGatewayMac/windows/src/main/host/server.ts:477`).
+- **Access levels.** A field is changeable from `anywhere`, only `atMac`, or
+  seen only by the Mac's own window (`macApp`) (`SettingsManifest.swift:74-81`).
+- **Optimistic concurrency.** Every value is hashed into a revision
+  (`SettingsManifest.swift:323-327`); a save carrying a stale revision gets 409,
+  and a change that could cut a remote device off (ports, the pairing token) is
+  undone unless that device confirms it over its new route
+  (`SettingsManifest.swift:202-207`).
+- **Values live in the Mac's preferences** (`AppSettings`, `Settings.swift`),
+  except the pairing token (Keychain, `Settings.swift:202`,
+  `Settings.swift:1626`). Rich settings keep their own stores and routes: model
+  tiers (`Settings.swift:617`, `/api/v1/model-tiers`), agent policy
+  (`AgentPolicy.swift:1007-1008`, `/api/v1/policy`), tool servers
+  (`MCPManager.swift:20`, `/api/v1/mcp`), skills, rules and secrets
+  (`RemoteControl/RemoteRouter.swift:132-173`).
+- **Per-tab model settings** are stored per tab, one selection per backend
+  (`SessionTabMetadata.swift:17-45`, key at `SessionTabMetadata.swift:128`).
+- **Workers** come from `~/.cache/Cantrip/fleet/workers.json`
+  (`Fleet/FleetLoadBalancer.swift:6-82`), including each worker's
+  gate-offload terms (`Fleet/FleetLoadBalancer.swift:41`, `:65-74`), which are
+  off unless set.
+- **Windows host settings** are one `HostConfig` record
+  (`Clients/CantripGatewayMac/windows/src/main/host/hostConfig.ts:24-55`), with
+  the pairing token and local-model key encrypted by the OS
+  (`hostConfig.ts:57-63`).
+
+### 19.2 Scopes
+
+Every setting gets exactly one scope.
+
+| Scope | Meaning | Where the value lives |
+|---|---|---|
+| **Cluster** | One value for every member. | Kernel settings table, with a revision. |
+| **Cluster, signed** | Cluster, and the setting can make code run or widen what agents may do, so a change needs an owner device's signature ([section 10.3](#103-automatic-after-approval)). | Kernel, as a signed version. |
+| **Device** | Each member has its own value, changed on that member's page. | The member's own preferences, as today. |
+| **Device, seeded** | Device, but a joining member starts from the founding device's value instead of the built-in default. | As Device. |
+| **Pinned** | Tied to private data or an OS grant on one device. Never copied or synced; other devices see only whether it is on. | That device only. |
+| **Session** | Belongs to a tab and travels with it when it moves ([section 9](#9-session-mobility)). | The session record and its handoff bundle. |
+| **Secret** | A credential. Values are never shown; only name, scope and status. | The sealed store ([section 11](#11-cluster-secrets)). |
+
+Buttons run on, and status lines describe, the device whose page shows them.
+A scope only takes effect once a second device joins; until then every value
+stays where it is today ([section 19.6](#196-migration-from-todays-configuration)).
+
+### 19.3 Every existing setting, by page
+
+Generated from the field definitions in `pages(_:local:)` and the matching
+`AppSettings` properties, not written from memory. "Field" is where the field is
+built in `SettingsManifest.swift`; "Stored" is the `AppSettings` property in
+`Settings.swift`. **Decision** marks a scope that is not obvious; each is listed
+in [section 18](#18-decisions-needed-before-phase-1).
+
+**Macs** (becomes the Devices page when clustered; [section 19.4](#194-the-devices-page))
+
+| Key | Field | Stored | Scope | Notes |
+|---|---|---|---|---|
+| `remoteControlEnabled` | SettingsManifest.swift:342 | Settings.swift:44 | Device | Each member runs its own listener; `atMac` stays. |
+| `remoteControlPort` | SettingsManifest.swift:345 | Settings.swift:52 | Device | Guarded change, as today. |
+| `remoteLANPort` | SettingsManifest.swift:351 | Settings.swift:57 | Device | Guarded change, as today. |
+| `remoteLANStatus`, `remoteControlError` | SettingsManifest.swift:358, :365 | Settings.swift:63, :39 | Device (status) | |
+| `rotatePairingToken` | SettingsManifest.swift:367 | Settings.swift:202 | Device until phase 3, then replaced | Phase 3 retires the shared token; the action becomes "revoke this client" per paired client. |
+| `revokePairingTickets` | SettingsManifest.swift:376 | — | Device until phase 3, then Cluster | Tickets move into the kernel with paired clients. |
+| `showPairingCode` | SettingsManifest.swift:380 | — | Device (action) | From phase 3 a ticket from any member pairs with the whole cluster. |
+| `watchInternetRouteEnabled` | SettingsManifest.swift:384 | Settings.swift:515 | Device, then service — **Decision** | Publishes one device's port; becomes a service that follows health in phase 4. |
+
+**Models**
+
+| Key | Field | Stored | Scope | Notes |
+|---|---|---|---|---|
+| `adaptivePromptConstruction` | SettingsManifest.swift:735 | Settings.swift:624 | Cluster | |
+| `backend` | SettingsManifest.swift:389 | Settings.swift:308 | Cluster | Default for new tabs; placement only picks devices signed in to it. |
+| `allowActions` | SettingsManifest.swift:391 | Settings.swift:794 | Cluster, signed | Widens what agents do without asking. |
+| `smartTierRoutingEnabled` | SettingsManifest.swift:742 | Settings.swift:622 | Cluster | |
+| `claudeModel`, `claudeEffort` | SettingsManifest.swift:393, :396 | Settings.swift:324, :329 | Cluster | A model a device's login cannot use makes that device ineligible, not the setting wrong. |
+| `claudePermissionMode` | SettingsManifest.swift:403 | Settings.swift:342 | Cluster, signed | |
+| `copilotModel`, `copilotEffort`, `copilotContextTier` | SettingsManifest.swift:407, :413, :422 | Settings.swift:388, :396, :410 | Cluster | |
+| `copilotAllowTools` | SettingsManifest.swift:431 | Settings.swift:392 | Cluster, signed | |
+| `copilotAllowSubagents`, `copilotMCPApps` | SettingsManifest.swift:433, :435 | Settings.swift:496, :501 | Cluster | |
+| `codexModel`, `codexEffort` | SettingsManifest.swift:441, :445 | Settings.swift:692, :684 | Cluster | |
+| `codexPermissionMode` | SettingsManifest.swift:449 | Settings.swift:689 | Cluster, signed | |
+| `agyModel`, `agyEffort` | SettingsManifest.swift:455, :458 | Settings.swift:700, :704 | Cluster | |
+| `agyPermissionMode` | SettingsManifest.swift:460 | Settings.swift:708 | Cluster, signed | |
+| `agyAuxiliaryRouting` | SettingsManifest.swift:468 | Settings.swift:753 | Cluster — **Decision** | Sends routing messages to a third party; shown only where that CLI is installed. |
+| `refreshClaudeModels`, `refreshCopilotModels`, `refreshCodexModels`, `refreshAntigravityModels` | SettingsManifest.swift:401, :437, :452, :464 | — | Device (action) | Catalogs depend on each device's own login; the cluster page shows which devices offer each model. |
+| `localBaseURL`, `localModel` | SettingsManifest.swift:472, :474 | Settings.swift:779, :782 | Device — **Decision** | A `localhost` address means a different server on every device. |
+| `localAPIKey` | SettingsManifest.swift:476 | Settings.swift:785 | Secret | Moves to the sealed store, scoped to the device(s) using it. |
+| `localSystemPrompt` | SettingsManifest.swift:481 | Settings.swift:788 | Cluster | |
+| `acpAddress` | SettingsManifest.swift:484 | Settings.swift:361 | Device — **Decision** | Usually a loopback tunnel. |
+| `acpDefaultProfileID`, `detectACPProfiles` | SettingsManifest.swift:487, :495 | Settings.swift:365 | Device | Profiles resolve to installed binaries. |
+| `duplexVoiceModel`, `duplexVoiceEffort` | SettingsManifest.swift:881 | Settings.swift:445, :449 | Device | Runs where the voice capability is. |
+
+**Tools & sign-ins**
+
+| Key | Field | Stored | Scope | Notes |
+|---|---|---|---|---|
+| `openAIEndpointEnabled`, `openAIEndpointPort` | SettingsManifest.swift:499, :501 | Settings.swift:148, :151 | Device, then service — **Decision** | A loopback API per device; a phase 4 service candidate. |
+| `openAIEndpointModel`, `openAIEndpointEffort`, `openAIEndpointContextTier` | SettingsManifest.swift:896, :910, :917 | Settings.swift:156, :160, :163 | Device | Follow that device's backend. |
+| `openAIEndpointNote`, `openAIEndpointStatus` | SettingsManifest.swift:507, :513 | — | Device (status) | |
+| `makeOpenAIEndpointKey`, `removeOpenAIEndpointKey` | SettingsManifest.swift:518, :525 | — | Secret (action) | The proxy key is a secret scoped to its device. |
+| `claudePath`, `copilotPath`, `codexPath`, `agyPath` | SettingsManifest.swift:773-776 | Settings.swift:313, :352, :679, :696 | Device | `atMac` stays. |
+| `backendAutoUpdate` | SettingsManifest.swift:777 | Settings.swift:510 | Cluster | Each device updates its own CLIs while none of its runs uses them. |
+| `skillsAutoLink` | SettingsManifest.swift:781 | Settings.swift:835 | Cluster | The library itself is Cluster, signed. |
+| `codeModeEnabled` | SettingsManifest.swift:785 | Settings.swift:839 | Cluster | |
+| Muse status, feeds and actions | SettingsManifest.swift:1178-1214 | — | Device | Muse is signed in per device, like the AI backends. |
+
+**Home & tabs**
+
+| Key | Field | Stored | Scope | Notes |
+|---|---|---|---|---|
+| `cantripHomeEnabled` | SettingsManifest.swift:539 | Settings.swift:66 | Cluster | One Home for the owner, run by the coordinator. |
+| `cantripHomeParallelRuns` | SettingsManifest.swift:541 | Settings.swift:74 | Cluster — **Decision** | Today it protects one machine's memory. |
+| `cantripHomeBackgroundNotifications` | SettingsManifest.swift:550 | Settings.swift:81 | Cluster | |
+| `childTabsAutoFork` | SettingsManifest.swift:553 | Settings.swift:417 | Cluster | |
+| `childTabsPerParentLimit`, `childTabsOverallLimit` | SettingsManifest.swift:555, :558 | Settings.swift:456, :464 | Cluster — **Decision** | Same question as background runs. |
+| `buildQueueEnabled`, `buildQueueSlots` | SettingsManifest.swift:561, :563 | Settings.swift:470, :479 | Device | "Builds on this Mac". |
+| `contextCheckpointsEnabled`, `contextCheckpointTokens` | SettingsManifest.swift:568, :570 | Settings.swift:484, :487 | Cluster | |
+| `claudeWorkdir` | SettingsManifest.swift:575 | Settings.swift:319 | Device | Paths differ per device; the repository registry maps each repository to a path per device. |
+| `copilotIdleReleaseMinutes` | SettingsManifest.swift:579 | Settings.swift:520 | Device, seeded | Trades that device's memory for speed. |
+| `linkPreviewsEnabled` | SettingsManifest.swift:585 | Settings.swift:505 | Cluster | |
+
+**Memory**
+
+| Key | Field | Stored | Scope | Notes |
+|---|---|---|---|---|
+| `memoryEnabled` | SettingsManifest.swift:588 | Settings.swift:822 | Cluster — **Decision** | |
+| `memoryPath` | SettingsManifest.swift:590 | Settings.swift:825 | Pinned — **Decision** | The vault holds personal notes. |
+| `memorySearchIndex` | SettingsManifest.swift:594 | Settings.swift:830 | Pinned, with the vault | |
+| `agyMemoryConsolidation` | SettingsManifest.swift:599 | Settings.swift:758 | Pinned, with the vault | Sends notes to a third party. |
+| `fileRAGEnabled` | SettingsManifest.swift:604 | Settings.swift:802 | Pinned | That device's Spotlight index. |
+| `shareCalendar` | SettingsManifest.swift:606 | Settings.swift:806 | Pinned | An OS grant on that device. |
+
+**Location, Appearance**
+
+| Key | Field | Stored | Scope | Notes |
+|---|---|---|---|---|
+| `shareLocation` | SettingsManifest.swift:613 | Settings.swift:798 | Pinned | `macApp`; every device sends its own. |
+| `interfaceMode`, `panelOpacity`, `attachScreen`, `voiceMode` | SettingsManifest.swift:619, :625, :630, :633 | Settings.swift:49, :818, :810, :814 | Device | The app on that device, not the engine. |
+
+**About & Updates**
+
+| Key | Field | Stored | Scope | Notes |
+|---|---|---|---|---|
+| `launchAtLogin`, `launchAtLoginError` | SettingsManifest.swift:637, :642 | Settings.swift:1247, :38 | Device | |
+| `backgroundEngine` | SettingsManifest.swift:860 | `BackgroundEngine.swift:23` | Device | A voter must keep its engine running. |
+| `commandLineToolStatus`, `installCommandLineTool`, `openOnboardingWizard` | SettingsManifest.swift:649, :655, :661 | — | Device (action) | |
+| `remoteDesktopEnabled` | SettingsManifest.swift:669 | `RemoteDesktop.swift:86` | Pinned | Screen and input of that device. |
+| `openScreenRecordingSettings`, `openAccessibilitySettings` | SettingsManifest.swift:673, :675 | — | Device (action) | |
+| `storageUpkeepEnabled`, `storageSessionRetentionDays`, `storageSimulatorCleanup` | SettingsManifest.swift:677, :679, :684 | Settings.swift:86, :124, :90 | Device, seeded | |
+| `storageStatus`, `cleanUpStorageNow` | SettingsManifest.swift:706, :707 | — | Device (status, action) | |
+| `buildRoot` | SettingsManifest.swift:688 | Settings.swift:849 | Device | A disk mounted on that device. |
+| `stateBackupDirectory`, `stateBackupIntervalHours` | SettingsManifest.swift:692, :696 | Settings.swift:133, :142 | Device — **Decision** | Each device's own state; kernel backups are a separate question. |
+| `stateBackupStatus`, `runStateBackupNow` | SettingsManifest.swift:700, :704 | — | Device (status, action) | |
+| `simulatorPoolPhone`, `simulatorPoolPhoneOS`, `simulatorPoolDuoOS` | SettingsManifest.swift:715, :717, :719 | Settings.swift:94, :97, :100 | Device, seeded | Only on devices with the `simulator` capability. |
+| `simulatorPoolMaxBooted`, `simulatorPoolMinFreeMemoryGB`, `simulatorPoolWaitMinutes`, `simulatorPoolIdleMinutes` | SettingsManifest.swift:824-827 | Settings.swift:105, :108, :111, :115 | Device, seeded | |
+
+**Not on a manifest page**
+
+| Setting | Where | Scope | Notes |
+|---|---|---|---|
+| Model tiers | Settings.swift:617, `ModelTiers.swift:29` | Cluster | Part of the manifest revision (`SettingsManifest.swift:325`). |
+| Usage-limit fallback order | Settings.swift:575 | Cluster | Each device skips backends it is not signed in to. |
+| Council members and scope | Settings.swift:559, :569 | Cluster | |
+| Full-duplex voice on, worker address | Settings.swift:435, :439 | Device | |
+| Tool-result trimming, scoped agent context | `ModelToolResult.swift:5`, `ScopedContext.swift:6` | Cluster | |
+| Browser previews | `BrowserPreview.swift:21` | Cluster | |
+| Enabled plugins, plugin tool servers | `Plugins.swift:112`, `:127` | Device | Plugins are installed per app. |
+| Agent policy | `AgentPolicy.swift:1007-1008` | Cluster, signed | |
+| Tool-server definitions | `MCPManager.swift:20` | Cluster, signed; credentials become Secret | [Section 19.6](#196-migration-from-todays-configuration). |
+| Skills library, project rules | `/api/v1/skills`, `/api/v1/rules` | Cluster, signed | |
+| Private local model configuration | `PrivateLocalSettings.swift:16` | Pinned | |
+| GitHub build runner settings | `RemoteControl/RemoteRouter.swift:137` | Device | Runners are registered per machine. |
+| Pairing token | Settings.swift:202 | Device until phase 3 | Then per-client keys in the kernel ([section 12.5](#125-pairing-and-owner-identity-on-every-node)). |
+| Per-tab backend, model selections, sandbox, child-merge timing, post-turn gate | `SessionTabMetadata.swift:17-45` | Session | |
+| Fleet workers and gate offload | `Fleet/FleetLoadBalancer.swift:6-74` | Device registry | [Section 19.6](#196-migration-from-todays-configuration). |
+
+The Windows host's `HostConfig` fields map by name: `backend`, `allowActions`,
+model and effort fields, `backendAutoUpdate` and `usageFallback` are Cluster
+(`allowActions` signed); `hostEnabled`, `remoteAccessEnabled`, `loopbackPort`,
+`lanPort`, `tailscaleURL`, `keepRunningInBackground`, `launchAtLogin`,
+`globalHotkey`, `defaultWorkdir` and the CLI paths are Device; `hostName`
+becomes the device's display name in the registry; `memoryDir` is Pinned;
+`localBaseURL` and `localModel` follow the decision for the Mac's; and the
+encrypted local-model key is a Secret
+(`Clients/CantripGatewayMac/windows/src/main/host/hostConfig.ts:24-63`).
+
+### 19.4 The Devices page
+
+When a second device joins, the Macs page becomes **Devices**. It is built from
+the same manifest, so every client gets it without client-specific screens: the
+Mac app, the Home window, the iPhone and iPad client, the Windows client and the
+browser. It reuses the existing building blocks: linked sections with a summary
+line (`SettingsManifest.swift:172-174`), info, toggle, choice and action fields,
+destructive confirmation, and guarded changes. No new field kind is needed for
+phase 1.
+
+| Section | Contents |
+|---|---|
+| **Cluster** | Topology in words ("One device", "Primary and standby", "3 voters, 1 witness-only"), coordinator and epoch, kernel health, the owner's recovery key status. |
+| **Members** | One linked row per device: name, roles, state ([section 10.6](#106-commands-and-the-status-view)), version, load. Opening a row shows its roles; voter status (voter, witness-only voter, not a voter; a laptop says "Laptops never vote"); capabilities; **backend sign-ins** with one line per backend: Verified, Not signed in, or Expired, plus "Takes sessions for this backend: yes / no, sign in on this device"; private-data grants; pending manual steps; and **Settings on this device**, which opens that device's Device and Pinned settings. |
+| **Actions on a member** | Check again (re-run the probe), Cordon or Uncordon, Drain (with a deadline), Make voter or Stop voting (disabled with the reason for laptops and when it would break the majority), Promote (only on the standby of a two-device pair), Remove (destructive), Remove as lost (destructive). |
+| **Join requests** | Each pending request as an approval card with the identity Tailscale verified and, when needed, the code field ([section 10.2](#102-trust)). |
+| **Secrets** | Name, scope ("All members", "Devices with signing", "Only desk-a"), version, last rotated, devices still waiting for a sealed copy. **Values are never shown or returned by the API**, as for `localAPIKey` today (`SettingsManifest.swift:476-480`). Actions: Change scope, Rotate, Show audit. |
+| **Leases and holds** | Cluster leases (resource, holder, generation, expiry) and deploy holds (scope, reason, who set it, until). Actions: Lift hold; Break lease (destructive, needs the reason). |
+| **Joining** | Automatic approval (off by default; [section 18](#18-decisions-needed-before-phase-1) item 3), how to add a witness-only voter, Dissolve cluster (destructive). |
+
+Who may do what:
+
+- Reading the page is open to every paired client.
+- Anything that changes membership, roles, voters, secret scopes or
+  automatic approval needs an owner device's signature: one biometric tap in
+  the Mac app (Touch ID), the iPhone and iPad client (Face ID) or the Windows
+  client (Windows Hello). The browser can view but not sign; it shows "Approve on
+  a paired device". This adds one access level next to `atMac` and `macApp`.
+- Agents cannot perform these actions, through `cantrip config` or the API, as
+  for `cantrip cluster approve` today ([section 10.2](#102-trust)).
+
+Layout per client:
+
+- **Mac app and Home window:** sidebar entry Devices; members as a list with a
+  detail pane.
+- **iPad, and an iPhone Duo with both screens:** the same two-pane list and
+  detail.
+- **iPhone:** a list that pushes each member's page, back at the top left.
+- **Windows client:** the same sections in its settings window.
+- **Browser:** the same, read-only for signed actions.
+
+The API grows in a backward-compatible way:
+
+- `GET /api/v1/settings?device=<id>` returns that device's Device and Pinned
+  settings, forwarded by the gateway. Pinned values are returned only as on or
+  off.
+- Each field carries `scope`. On every page, a Cluster field shows "All
+  devices"; a Device field shows the device name.
+- A client too old to know `scope` still renders and saves correctly, because
+  the device parameter defaults to the device it is connected to.
+- **The manifest adds nothing on a single device**: no `scope`, no Devices page,
+  no new field.
+
+### 19.5 Sync and conflicts for cluster settings
+
+1. **One writer.** Cluster values are rows in the kernel. Writes go through the
+   coordinator and carry its epoch ([section 6.4](#64-the-stores-leader-is-not-cantrips-coordinator)),
+   so a deposed coordinator's write is refused.
+2. **Revision check, no merging.** The manifest keeps today's contract: a save
+   names the revision it was based on and gets 409 when it is stale
+   (`SettingsManifest.swift:202`). The revision covers the cluster values and the
+   target device's values, so a save made from an old screen fails instead of
+   overwriting a newer value. There is no last-writer-wins.
+3. **Who may change them.**
+   - Cluster: any paired client of the owner.
+   - Cluster, signed: an owner device's signature, which a device checks before
+     applying the value ([section 10.3](#103-automatic-after-approval)).
+   - Device: that device, or a paired client addressing it. `atMac` keeps
+     meaning "only on that device itself".
+   - Pinned: only on that device.
+4. **Applying.** Each member watches the settings revision and runs the same
+   apply step it runs today (for example, refreshing the calendar when
+   `shareCalendar` turns on, `SettingsManifest.swift:608-610`).
+5. **Offline.** A member that cannot reach the coordinator:
+   - keeps using its last known cluster values;
+   - shows "Settings from 14:02 · can't reach the cluster" and makes Cluster
+     fields read-only. Writes are not queued, so nothing can conflict later;
+   - can still change its Device and Pinned settings;
+   - catches up to the current revision on return.
+6. **Two-device manual standby.** Only the primary writes. Settings changed on a
+   deposed primary after a split are kept in the reviewable snapshot from
+   [section 4.3](#43-two-always-on-devices), never applied silently.
+7. **Mixed versions.** A member keeps settings it does not understand and does
+   not drop them. Its page says "Needs version N" for any such setting
+   ([section 14](#14-rolling-upgrades-with-mixed-versions)).
+
+### 19.6 Migration from today's configuration
+
+**When.** Nothing moves while there is one device. Migration runs once, on the
+existing device, when the owner approves the second device. `cantrip cluster
+migrate --dry-run` prints the plan first. Every step is recorded with a
+fingerprint of its source. `cantrip cluster dissolve` writes the values back
+into the remaining device's preferences.
+
+| Today | After migration |
+|---|---|
+| **`workers.json`** (`Fleet/FleetLoadBalancer.swift:6-82`) | Each worker becomes a registry entry. A worker that later installs Cantrip and joins replaces its entry. The owner matches them on the approval card, never by hostname. Field mapping: `label` becomes the name; `os`, `arch`, `maxSlots` and `capabilities` are declared capabilities until a probe replaces them; `neverInterruptProcesses`, `diskPaths` and the free-memory and free-disk floors become that device's settings; `enabled: false` becomes cordoned; the SSH alias and routes stay with the device that uses them. As phase 1 already says, the file is still read for workers without Cantrip. |
+| **Per-worker gate offload** (`gateOffload`, `Fleet/FleetLoadBalancer.swift:41`, `:65-74`) | Copied as-is: `enabled`, protected processes, exclusive leases, probe limit. **Absent or `false` stays off.** Migration never turns gate offload on, so the two Mac workers the owner has set to off stay off. A migration test with a negative control asserts this. |
+| **Pairing token and Tailscale Serve** (Settings.swift:202; Windows `hostConfig.ts:60`) | Phases 1 and 2: unchanged. The founding device keeps the token, its Serve mapping and its ports, and stays the clients' endpoint. Phase 3: each paired client gets its own client key the next time it connects over its current route, using the token once to bootstrap. The shared token is retired only after every known client has moved, or when the owner confirms. Each member gets its own Serve mapping to its own port. The founding device's address stays valid as one member address, and the service alias is opt-in. Pending pairing tickets are not carried over; they expire in five minutes. |
+| **Model tiers and smart routing** (Settings.swift:617, :622) | Copied verbatim as cluster values. A tier choice that names a model some device cannot use is not rewritten; placement prefers devices that offer it. The usage-limit fallback order (Settings.swift:575) is copied the same way. |
+| **Agent policy** (`AgentPolicy.swift:1007-1008`) | Imported as signed version 1. The tap that approves the second device also signs it. Other devices apply only signed versions. |
+| **Tool-server definitions** (`MCPManager.swift:20`) | Command, arguments and requirements become a signed cluster definition. `env` values that look like credentials (the existing check in `SecretScan.swift`) move to the sealed store, scoped to the founding device only, and are replaced by references. Scopes are never widened automatically; the owner widens them. A server whose command is missing on a device shows "Not installed on desk-b". A server that reads private data is pinned. The original file stays on the founding device as a read-only backup until dissolve. |
+| **Per-tab model settings** (`SessionTabMetadata.swift:17-45`) | No change at migration. They become part of the session record and travel in the handoff bundle when a tab moves ([section 9.3](#93-the-handoff-bundle)). A tab that follows the default backend (`backend` nil) follows the cluster default. A tab pinned to a backend cannot move to a device that is not signed in to it. |
+| **Everything else in AppSettings** | Cluster keys are copied from the founding device into the kernel. Device keys stay put. "Device, seeded" keys are offered to each new device as its starting values. Pinned keys never leave their device. |
+| **Windows host** (`hostConfig.ts:24-63`) | The same mapping by field name ([section 19.3](#193-every-existing-setting-by-page)), whichever host founds the cluster. |
+
+**A single device after the update.** Pages, sections, fields, order, labels,
+values, the revision hash, the onboarding wizard, `cantrip config` output and
+every API response are identical to the release before. Values stay in the same
+store. This is checked by the gate in [section 19.7](#197-which-phase-delivers-what-and-the-single-device-settings-gate).
+
+### 19.7 Which phase delivers what, and the single-device settings gate
+
+| Phase | Settings changes |
+|---|---|
+| **1** | Scopes in the manifest; `?device=`; the Devices page with members, roles, states, capabilities, backend sign-ins and the placement they allow, join requests, cordon, drain and remove; secrets list with scopes and audit; leases and holds; the signed-action access level; cluster values in the kernel with revision checks; migration of `workers.json`, gate offload, model tiers, smart routing, fallback order, agent policy, tool servers and skills; the same pages served by the Windows host. |
+| **2** | Per-tab settings in the session record and handoff bundle; the repository registry's per-device paths behind `claudeWorkdir`; each tab shows which device runs it. |
+| **3** | Voter and witness status; Make voter and Stop voting; Promote for a two-device pair; per-client keys replacing Replace Pairing Token with per-client revoke; pairing tickets in the kernel; offline and post-split rules from section 19.5. |
+| **4** | The Apple Watch internet route, the OpenAI-compatible API and other services become services with requirements; their settings move from a device page to a service page ("Runs on: any device with …"). |
+| **5** | Upgrade, Pause, Resume and Abort on the Devices page; a version column; skipped devices under a hold. |
+
+**Gate: `single-device-settings-parity`** (added to `Verification/ledger.json` in
+phase 1 and kept in every later phase, on both hosts). On a fresh single-device
+install and on a sanitized fixture of today's configuration upgraded in place,
+it fails if:
+
+- `GET /api/v1/settings` (local and remote) differs from the previous release's
+  snapshot in any page, section, field key, kind, order, access level or value;
+- any field carries `scope` or a new requirement;
+- the onboarding wizard gains a step;
+- `cantrip cluster status` reports a pending manual step.
+
+Negative control: a build that adds one optional "Cluster name" field to a
+single-device manifest must fail the gate.
