@@ -43,6 +43,52 @@ final class ClusterHost: @unchecked Sendable {
         try keyStore.loadOrCreate()
     }
 
+    /// The folder with the kernel (on the coordinator) or the membership (on a member).
+    var folder: URL { URL(fileURLWithPath: kernelPath).deletingLastPathComponent() }
+
+    /// One caller at a time on the kernel; nil when there is none.
+    func withKernel<T>(_ body: (ClusterKernel) throws -> T) rethrows -> T? {
+        guard let k = openKernel(), k.clusterId != nil else { return nil }
+        return try lock.withLock { try body(k) }
+    }
+
+    /// Called after a request that changes what Settings show (a join, a probe, an answered command).
+    var onChange: (@Sendable () -> Void)?
+
+    /// Signs an approval as this device. Callers confirm with the owner first (Touch ID or password).
+    func sign(_ text: String) throws -> String { ClusterCrypto.sign(text, secretKey: try deviceKey().secretKey) }
+
+    /// After this Mac left or was removed: the next cluster gets a new key.
+    func forgetDeviceKey() throws { try keyStore.delete() }
+
+    /// The answer to a queued command, or nil after `seconds`. No timer runs unless one is waited for.
+    func result(of id: String, seconds: Double) async -> [String: Any]? {
+        await withCheckedContinuation { (continuation: CheckedContinuation<[String: Any]?, Never>) in
+            let timeout = DispatchSource.makeTimerSource(queue: .global(qos: .userInitiated))
+            timeout.schedule(deadline: .now() + seconds)
+            timeout.setEventHandler { [weak self] in self?.finish(id, nil) }
+            waitLock.withLock { waiters[id] = (continuation, timeout) }
+            timeout.resume()
+            // Answered before this started waiting.
+            if let saved = withKernel({ $0.commandResult(id) }) ?? nil {
+                finish(id, (try? JSONSerialization.jsonObject(with: Data(saved.utf8))) as? [String: Any])
+            }
+        }
+    }
+
+    /// Whether the member already received the command.
+    func wasDelivered(_ id: String) -> Bool { waitLock.withLock { delivered.contains(id) } }
+
+    private func finish(_ id: String, _ result: [String: Any]?) {
+        guard let waiter = waitLock.withLock({ waiters.removeValue(forKey: id) }) else { return }
+        waiter.1.cancel()
+        waiter.0.resume(returning: result)
+    }
+
+    private let waitLock = NSLock()
+    private var waiters: [String: (CheckedContinuation<[String: Any]?, Never>, DispatchSourceTimer)] = [:]
+    private var delivered: [String] = []
+
     static func deviceID(_ name: String) -> String {
         let lowered = name.lowercased().replacingOccurrences(of: "[^a-z0-9._-]+", with: "-", options: .regularExpression)
         let trimmed = lowered.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
@@ -114,6 +160,7 @@ final class ClusterHost: @unchecked Sendable {
                                   nonce: json["nonce"] as? String ?? UUID().uuidString, tailnetNode: nil,
                                   proto: (json["protocol"] as? NSNumber)?.intValue ?? 0, now: now)
             }
+            onChange?()
             return Reply(status: 202, body: ["requestId": request.id, "code": request.code, "expiresAt": request.expiresAt, "clusterId": k.clusterId ?? ""])
         }
         guard let k = openKernel(), k.clusterId != nil else { throw ClusterError(code: "no-cluster", message: "This device has no cluster.", status: 404) }
@@ -121,7 +168,9 @@ final class ClusterHost: @unchecked Sendable {
             guard let r = k.joinRequest(String(sub.dropFirst("join/".count))) else { throw ClusterError(code: "no-request", message: "No such join request.", status: 404) }
             var device: Any = NSNull()
             if r.state == "admitted", let d = k.device(r.deviceId) { device = ["id": d.id, "roles": d.roles.map(\.rawValue), "tier": d.tier.rawValue] }
-            return Reply(status: 200, body: ["state": r.state, "device": device, "clusterId": k.clusterId ?? "", "epoch": k.epoch])
+            let founder = k.coordinatorId.flatMap(k.device)
+            return Reply(status: 200, body: ["state": r.state, "device": device, "clusterId": k.clusterId ?? "", "epoch": k.epoch, "clusterName": k.clusterName,
+                                             "coordinator": founder?.id ?? "", "coordinatorName": founder?.name ?? "", "coordinatorKey": founder?.publicKey ?? ""])
         }
         let device = try authenticate(k, method: method, path: path, headers: headers, body: raw, now: now)
         return try lock.withLock {
@@ -129,17 +178,47 @@ final class ClusterHost: @unchecked Sendable {
                 if let probe = json["probe"] as? [String: Any] {
                     let details = (try? JSONSerialization.data(withJSONObject: probe["details"] ?? [:])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
                     let signins = ((probe["signins"] as? [String: String]) ?? [:]).compactMapValues(SigninState.init(rawValue:))
+                    defer { onChange?() }
                     try k.recordProbe(device.id, capabilities: probe["capabilities"] as? [String] ?? [], signins: signins, detailsJSON: details,
                                       proto: (probe["protocol"] as? NSNumber)?.intValue ?? device.proto, now: now)
+                }
+                if device.tier == .member, let own = json["settings"] as? [String: Any], let revision = own["revision"] as? String,
+                   let manifest = own["manifest"] as? [String: Any],
+                   let data = try? JSONSerialization.data(withJSONObject: manifest, options: [.sortedKeys]), data.count <= 1_048_576 {
+                    try k.saveDeviceSettings(device.id, manifest: String(decoding: data, as: UTF8.self), revision: revision, now: now)
+                }
+                for case let result as [String: Any] in json["results"] as? [Any] ?? [] {
+                    guard let id = result["id"] as? String, let data = try? JSONSerialization.data(withJSONObject: result) else { continue }
+                    try k.answerCommand(device.id, id: id, result: String(decoding: data, as: UTF8.self))
+                    // Only the device the command was for can finish it.
+                    if k.commandResult(id) != nil { finish(id, result) }
                 }
                 try k.tick(now)
                 let me = k.device(device.id)!
                 let secrets = k.secretList().filter { $0.recipients.contains(device.id) }.map { ["name": $0.name, "version": $0.version] as [String: Any] }
                 let members = k.devices().map { ["id": $0.id, "publicKey": $0.publicKey, "state": $0.state.rawValue] }
                 let holds = k.holdsFor(device.id, now: now).map { ["id": $0.id, "scope": $0.scope, "reason": $0.reason, "source": $0.source] }
-                return Reply(status: 200, body: ["epoch": k.epoch, "members": members, "state": me.state.rawValue, "roles": me.roles.map(\.rawValue),
-                                                 "revoked": k.revokedKeys(), "holds": holds, "secrets": secrets,
-                                                 "coordinator": k.coordinatorId ?? "", "protocol": ClusterProtocol.version])
+                var body: [String: Any] = ["epoch": k.epoch, "members": members, "state": me.state.rawValue, "roles": me.roles.map(\.rawValue),
+                                           "revoked": k.revokedKeys(), "holds": holds, "secrets": secrets,
+                                           "coordinator": k.coordinatorId ?? "", "protocol": ClusterProtocol.version]
+                if try k.takeProbeRequest(device.id) { body["probe"] = true }
+                // Settings, approval keys and commands go to full members only.
+                if me.tier == .member {
+                    body["clusterName"] = k.clusterName
+                    body["coordinatorName"] = k.coordinatorId.flatMap(k.device)?.name ?? ""
+                    body["settingsRevision"] = k.settingsRevision
+                    let since = (json["settingsRevision"] as? NSNumber)?.intValue ?? 0
+                    body["settings"] = k.settingRows(since: since > k.settingsRevision ? 0 : since).map { row -> [String: Any] in
+                        ["key": row.key, "value": row.value, "revision": row.revision, "signerId": row.signerId ?? NSNull(), "signature": row.signature ?? NSNull()]
+                    }
+                    body["approvers"] = k.approvers().map { ["id": $0.id, "name": $0.name, "publicKey": $0.publicKey, "nonce": $0.nonce, "signerId": $0.signerId, "signature": $0.signature] }
+                    body["commands"] = k.pendingCommands(device.id, now: now).compactMap { command -> [String: Any]? in
+                        guard let inner = (try? JSONSerialization.jsonObject(with: Data(command.body.utf8))) as? [String: Any] else { return nil }
+                        waitLock.withLock { delivered = delivered.suffix(50) + [command.id] }
+                        return inner.merging(["id": command.id]) { $1 }
+                    }
+                }
+                return Reply(status: 200, body: body)
             }
             if method == "GET", sub.hasPrefix("secret/") {
                 let name = String(sub.dropFirst("secret/".count)).removingPercentEncoding ?? ""
@@ -148,6 +227,12 @@ final class ClusterHost: @unchecked Sendable {
                 }
                 let envJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(env))
                 return Reply(status: 200, body: ["envelope": envJSON])
+            }
+            if method == "GET", sub.hasPrefix("blob/") {
+                guard device.tier == .member, let text = k.blob(String(sub.dropFirst("blob/".count))) else {
+                    throw ClusterError(code: "no-blob", message: "No such bundle.", status: 404)
+                }
+                return Reply(status: 200, body: ["body": text])
             }
             if method == "POST", sub == "drained" {
                 for job in k.runningJobs(device.id) { try k.finishJob(job) }
@@ -182,6 +267,7 @@ final class ClusterHost: @unchecked Sendable {
 struct ClusterKeyStore {
     var load: () throws -> Data?
     var save: (Data) throws -> Void
+    var delete: () throws -> Void
 
     func loadOrCreate() throws -> DeviceKeyPair {
         if let data = try load(), let key = try? JSONDecoder().decode(DeviceKeyPair.self, from: data) { return key }
@@ -210,6 +296,12 @@ struct ClusterKeyStore {
                                    kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
         let status = SecItemAdd(item as CFDictionary, nil)
         guard status == errSecSuccess else { throw ClusterError(code: "keychain", message: "Can't store this Mac's cluster key (\(status)).", status: 500) }
+    }, delete: {
+        let status = SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: keychainService,
+                                    kSecAttrAccount as String: keychainAccount] as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw ClusterError(code: "keychain", message: "Can't erase this Mac's cluster key (\(status)).", status: 500)
+        }
     })
 
     static func file(_ url: URL) -> ClusterKeyStore {
@@ -217,7 +309,7 @@ struct ClusterKeyStore {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: url, options: [.atomic])
             chmod(url.path, 0o600)
-        })
+        }, delete: { if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) } })
     }
 }
 #else

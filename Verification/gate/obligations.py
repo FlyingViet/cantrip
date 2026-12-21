@@ -845,6 +845,10 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
               "texts and Ed25519 signatures byte for byte, the same BLAKE2b digests, protocol table, capability "
               "sanitising and PRNG, all 300 placements, a sealed envelope from the other host opened, and an "
               "audit chain verified with an edited copy rejected"),
+        suite("suite-cluster-devices-page", ["ClusterDevicesPageXCTests"],
+              "the Devices page and its approvals on the macOS kernel: the same sections as the Windows host's "
+              "fixture, a P-256 phone key that approves, removes and signs a setting, and each refusal beside its "
+              "accepted control"),
         suite("suite-cluster-kernel", ["ClusterKernelXCTests"],
               "join refusals (each with its accepted control), 10,000 seeded placements with no rule broken, a "
               "Linux member that never gets private, signing, simulator or AI-session work, drain, remove, "
@@ -855,6 +859,16 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
               "keeps its health body, a Linux member joins, is stripped to its roles, gets only its own secret and "
               "is refused after removal; forged and two-behind requests are refused; console approval refuses "
               "agents; the gate-offload settings migrate exactly"),
+        suite("suite-cluster-settings", ["ClusterSettingsXCTests"],
+              "Settings in a cluster on the macOS host: every manifest key has one scope, a paired phone approves "
+              "with one signature and each refusal (wrong code, forged, replayed, widened, revoked, not enrolled) has "
+              "an accepted control, members refuse unsigned, forged and replayed signed settings, a stale revision "
+              "is a 409, gate offload stays off, credentials stay home, another device's settings change over its "
+              "heartbeat"),
+        suite("single-device-settings-parity", ["SingleDeviceSettingsParityXCTests"],
+              "a Mac with one device answers with exactly the Settings manifest recorded from the release before the "
+              "Devices page (fresh and upgraded, this Mac and remote); an added Cluster name field and the real "
+              "Devices page both fail the same comparison"),
         suite("suite-deploy-holds", ["DeployHoldXCTests"],
               "a wait that says so, a held exclusive lease and a saved hold keep installs and restarts away: the "
               "update watcher counts no idle check, restart --now is refused and --when-idle waits, a staged build "

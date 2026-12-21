@@ -102,6 +102,7 @@ final class HostControl {
         case "config":
             if let values = request["set"] as? [String: Any] {
                 guard !values.isEmpty else { return ["error": "Nothing to set."] }
+                if let refusal = ClusterSettings.configRefusal(Array(values.keys)) { return ["error": refusal] }
                 let current = settings.dotfileValues
                 var typed: [String: Any] = [:]
                 var fallbackEntries: [FallbackEntry]?

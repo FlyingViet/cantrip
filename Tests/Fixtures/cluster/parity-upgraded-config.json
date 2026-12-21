@@ -1,0 +1,16 @@
+{
+  "defaults": {
+    "remoteControlEnabled": true, "remoteControlPort": 8765, "remoteLANPort": 8766, "cantripHomeEnabled": true,
+    "cantripHomeParallelRuns": 3, "backend": "Copilot", "allowActions": true, "claudeModel": "sonnet", "claudeEffort": "high",
+    "claudePermissionMode": "acceptEdits", "copilotModel": "gpt-example", "copilotAllowTools": true, "codexPermissionMode": "bypassPermissions",
+    "smartTierRoutingEnabled": true, "childTabsAutoFork": true, "childTabsPerParentLimit": 2, "buildQueueEnabled": true, "buildQueueSlots": 2,
+    "copilotIdleReleaseMinutes": 20, "memoryEnabled": true, "memoryPath": "/Volumes/Example/Notes", "fileRAGEnabled": false, "shareLocation": false,
+    "shareCalendar": false, "localSystemPrompt": "Be brief.", "localModel": "example-local", "claudeWorkdir": "/Users/example/Projects",
+    "storageSessionRetentionDays": 45, "simulatorPoolMaxBooted": 1, "panelOpacity": 0.9, "voiceMode": true, "councilScope": "always"
+  },
+  "workers": {"version": 1, "workers": [
+    {"id": "desk-b", "label": "Desk B", "transport": "ssh", "sshTarget": "desk-b", "os": "macos", "arch": "arm64", "maxSlots": 4, "capabilities": ["xcode"], "gateOffload": {"enabled": false, "protectedProcesses": ["bench"]}},
+    {"id": "laptop", "transport": "ssh", "sshTarget": "laptop", "os": "macos", "arch": "arm64", "maxSlots": 2, "capabilities": [], "gateOffload": {"enabled": false}}
+  ]},
+  "mcp": {"mcpServers": {"notes": {"command": "example-notes", "args": []}}}
+}

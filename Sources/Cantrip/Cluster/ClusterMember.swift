@@ -1,0 +1,357 @@
+import Foundation
+#if canImport(CantripCluster)
+import CantripCluster
+
+/// This Mac as a member of another device's cluster (design sections 10.2-10.5 and 19.5): it asks
+/// to join, sends a signed heartbeat, applies cluster settings it can verify, reports its own
+/// settings and runs the changes a paired client addressed to it. Nothing here runs, and no file
+/// exists, until `cantrip cluster join` is approved.
+final class ClusterMember: @unchecked Sendable {
+    static let shared = ClusterMember(host: .shared)
+
+    struct Membership: Codable, Equatable {
+        var address: String
+        var clusterId: String
+        var clusterName: String
+        var deviceId: String
+        var coordinatorId: String
+        var coordinatorName: String
+        /// The founding device's key, pinned when this device was admitted.
+        var coordinatorKey: String
+        var roles: [String] = []
+        var state = "ready"
+        var epoch = 0
+        var settingsRevision = 0
+        /// Newest revision applied of each signed setting.
+        var applied: [String: Int] = [:]
+        /// Cluster values as applied here, so a change made around Settings is put back.
+        var values: [String: String] = [:]
+        var seeded = false
+        var managed = ClusterBundles.Managed()
+        /// Bundle key → digest applied.
+        var bundles: [String: String] = [:]
+        /// What still needs a person on this device, by bundle or refused setting.
+        var steps: [String: [String]] = [:]
+        var lastHeartbeat: Int64 = 0
+    }
+
+    private struct PendingJoin: Codable { var address: String; var requestId: String; var deviceId: String }
+
+    /// What the member reads and changes on this Mac. Tests replace it.
+    struct Local {
+        /// Applies one verified value; returns the value as this Mac stored it.
+        var apply: @MainActor (String, String) -> String?
+        /// This Mac's Device and Pinned settings, and a digest that moves when they do.
+        var settings: @MainActor () -> (revision: String, manifest: [String: Any])
+        /// Runs a paired client's change: `{changes}`, `{action}` or `{verify}`. The reply goes back as is.
+        var run: @MainActor ([String: Any]) async -> [String: Any]
+        var probe: @MainActor () async -> ClusterProbe
+        var bundles: ClusterBundles
+    }
+
+    typealias Transport = (URLRequest) async throws -> (Data, Int)
+
+    let host: ClusterHost
+    var local: Local?
+    private let send: Transport
+    private let clock: () -> Int64
+    private let lock = NSLock()
+    private var cached: Membership?
+    private var loaded = false
+    private var timer: DispatchSourceTimer?
+    private var beating = false
+    private var beats = 0
+    private var wantsProbe = true
+    private var sentSettings = ""
+    private var results: [[String: Any]] = []
+    private var finished: [String] = []
+    private var steps: [String] = []
+    /// Whether the last heartbeat reached the coordinator.
+    private(set) var online = false
+    /// The membership or what Settings show about it changed.
+    var onChange: (@Sendable () -> Void)?
+
+    static let interval: DispatchTimeInterval = .seconds(2)
+    static let probeEvery = 60
+
+    init(host: ClusterHost, clock: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
+         send: @escaping Transport = ClusterMember.http) {
+        self.host = host
+        self.clock = clock
+        self.send = send
+    }
+
+    static let http: Transport = { request in
+        let (data, response) = try await URLSession.shared.data(for: request)
+        return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+    }
+
+    var membershipFile: URL { host.folder.appendingPathComponent("membership.json") }
+    private var pendingFile: URL { host.folder.appendingPathComponent("pending-join.json") }
+
+    var membership: Membership? {
+        lock.withLock {
+            if !loaded {
+                loaded = true
+                cached = (try? Data(contentsOf: membershipFile)).flatMap { try? JSONDecoder().decode(Membership.self, from: $0) }
+            }
+            return cached
+        }
+    }
+
+    func reload() { lock.withLock { loaded = false } }
+
+    private func save(_ m: Membership) throws {
+        try PrivateFile.write(m, to: membershipFile)
+        lock.withLock { cached = m; loaded = true }
+    }
+
+    // MARK: Join
+
+    /// A full member talks only to an encrypted address (Tailscale Serve's https) or this Mac itself.
+    static func address(_ text: String) throws -> String {
+        let trimmed = text.trimmingCharacters(in: CharacterSet(charactersIn: " /"))
+        let full = trimmed.contains("://") ? trimmed : "https://\(trimmed)"
+        guard let url = URL(string: full), let host = url.host, !host.isEmpty, url.user == nil, url.query == nil,
+              url.scheme == "https" || (url.scheme == "http" && ["127.0.0.1", "localhost", "::1"].contains(host)) else {
+            throw ClusterError(code: "bad-address", message: "Use the other device's https address, such as https://desk-a.example.ts.net.")
+        }
+        return full
+    }
+
+    private func request(_ address: String, _ method: String, _ path: String, body: Data = Data(), signedAs device: String? = nil) async throws -> (json: [String: Any], status: Int) {
+        guard let url = URL(string: address + path) else { throw ClusterError(code: "bad-address", message: "Malformed address.") }
+        var r = URLRequest(url: url, timeoutInterval: 10)
+        r.httpMethod = method
+        if !body.isEmpty { r.httpBody = body }
+        r.setValue("application/json", forHTTPHeaderField: "content-type")
+        if let device {
+            let ts = clock(), nonce = ClusterCrypto.randomNonceText()
+            let text = try ClusterText.requestAuth(deviceId: device, method: method, path: path, timestamp: ts, nonce: nonce,
+                                                   bodyHash: ClusterCrypto.hashHex(String(decoding: body, as: UTF8.self)))
+            r.setValue(device, forHTTPHeaderField: "x-cantrip-device")
+            r.setValue(String(ts), forHTTPHeaderField: "x-cantrip-ts")
+            r.setValue(nonce, forHTTPHeaderField: "x-cantrip-nonce")
+            r.setValue(try host.sign(text), forHTTPHeaderField: "x-cantrip-signature")
+        }
+        let (data, status) = try await send(r)
+        return ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:], status)
+    }
+
+    /// Asks to join; returns the code the owner types in, or nil when Tailscale vouches for this device.
+    func requestJoin(_ text: String, name: String) async throws -> String? {
+        guard membership == nil else { throw ClusterError(code: "exists", message: "This Mac is already in a cluster. Run `cantrip cluster leave` first.", status: 409) }
+        guard !host.hasCluster else { throw ClusterError(code: "exists", message: "This Mac already coordinates a cluster.", status: 409) }
+        let address = try Self.address(text)
+        let id = ClusterHost.deviceID(name)
+        let body = try JSONSerialization.data(withJSONObject: [
+            "deviceId": id, "name": name, "publicKey": try host.deviceKey().publicKey, "tier": "member",
+            "roles": ["runner", "executor", "service", "storage"], "nonce": UUID().uuidString.lowercased(), "protocol": ClusterProtocol.version,
+        ] as [String: Any])
+        let reply = try await request(address, "POST", "/cluster/v1/join", body: body)
+        guard reply.status == 202, let requestId = reply.json["requestId"] as? String else {
+            throw ClusterError(code: reply.json["code"] as? String ?? "join", message: reply.json["error"] as? String ?? "The other device didn't take the request (\(reply.status)).", status: reply.status)
+        }
+        try PrivateFile.write(PendingJoin(address: address, requestId: requestId, deviceId: id), to: pendingFile)
+        return reply.json["code"] as? String
+    }
+
+    /// "pending", "admitted", "refused" or "expired".
+    func pollJoin() async throws -> String {
+        guard let pending = try PrivateFile.read(PendingJoin.self, from: pendingFile) else { return membership == nil ? "expired" : "admitted" }
+        let reply = try await request(pending.address, "GET", "/cluster/v1/join/\(pending.requestId)")
+        let state = reply.json["state"] as? String ?? (reply.status == 404 ? "expired" : "pending")
+        if state == "pending" { return state }
+        if state == "admitted", let device = reply.json["device"] as? [String: Any], let cluster = reply.json["clusterId"] as? String,
+           let key = reply.json["coordinatorKey"] as? String, !key.isEmpty, let coordinator = reply.json["coordinator"] as? String {
+            try save(Membership(address: pending.address, clusterId: cluster, clusterName: reply.json["clusterName"] as? String ?? "Cantrip",
+                                deviceId: pending.deviceId, coordinatorId: coordinator, coordinatorName: reply.json["coordinatorName"] as? String ?? coordinator,
+                                coordinatorKey: key, roles: device["roles"] as? [String] ?? []))
+        }
+        try? FileManager.default.removeItem(at: pendingFile)
+        return state
+    }
+
+    /// Erases the key and everything the cluster gave this device; its settings keep their last values.
+    func erase() {
+        stop()
+        for file in [membershipFile, pendingFile] { try? FileManager.default.removeItem(at: file) }
+        try? host.forgetDeviceKey()
+        lock.withLock { cached = nil; loaded = true; online = false }
+        onChange?()
+    }
+
+    // MARK: Heartbeat
+
+    func start() {
+        guard membership != nil, timer == nil else { return }
+        let t = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+        t.schedule(deadline: .now(), repeating: Self.interval, leeway: .milliseconds(200))
+        t.setEventHandler { [weak self] in
+            guard let self else { return }
+            Task { await self.beat() }
+        }
+        timer = t
+        t.resume()
+    }
+
+    func stop() {
+        timer?.cancel()
+        timer = nil
+    }
+
+    func probeSoon() { lock.withLock { wantsProbe = true } }
+
+    enum Outcome: Equatable { case ok, removed, unreachable, notMember, busy }
+
+    @discardableResult
+    func beat() async -> Outcome {
+        guard lock.withLock({ () -> Bool in if beating { return false }; beating = true; return true }) else { return .busy }
+        defer { lock.withLock { beating = false } }
+        var outcome = await exchange()
+        // A finished command answers right away, not a beat later.
+        if outcome == .ok, lock.withLock({ !results.isEmpty }) { outcome = await exchange() }
+        return outcome
+    }
+
+    private func exchange() async -> Outcome {
+        guard var m = membership, let local else { return .notMember }
+        let (probeNow, sending) = lock.withLock { () -> (Bool, [[String: Any]]) in
+            beats += 1
+            let due = wantsProbe || beats % Self.probeEvery == 0
+            wantsProbe = false
+            return (due, results)
+        }
+        var body: [String: Any] = ["settingsRevision": m.settingsRevision]
+        if !sending.isEmpty { body["results"] = sending }
+        if probeNow {
+            await retryBundles(&m, local)
+            var probe = await local.probe()
+            probe.details["pendingManualSteps"] = m.steps.sorted { $0.key < $1.key }.flatMap(\.value)
+            body["probe"] = probe.json
+        }
+        let own = await local.settings()
+        if own.revision != lock.withLock({ sentSettings }) { body["settings"] = ["revision": own.revision, "manifest": own.manifest] }
+        guard let data = try? JSONSerialization.data(withJSONObject: body) else { return .unreachable }
+        let reply: (json: [String: Any], status: Int)
+        do { reply = try await request(m.address, "POST", "/cluster/v1/heartbeat", body: data, signedAs: m.deviceId) } catch {
+            if probeNow { probeSoon() }
+            return offline()
+        }
+        if reply.status == 401, reply.json["code"] as? String == "revoked" {
+            Log.write("cluster: this Mac was removed; its cluster key is erased")
+            erase()
+            return .removed
+        }
+        guard reply.status == 200 else {
+            if probeNow { probeSoon() }
+            return offline()
+        }
+        lock.withLock {
+            sentSettings = own.revision
+            results.removeFirst(min(sending.count, results.count))
+        }
+        let before = m
+        m.epoch = reply.json["epoch"] as? Int ?? m.epoch
+        m.state = reply.json["state"] as? String ?? m.state
+        m.roles = reply.json["roles"] as? [String] ?? m.roles
+        m.clusterName = reply.json["clusterName"] as? String ?? m.clusterName
+        m.coordinatorName = reply.json["coordinatorName"] as? String ?? m.coordinatorName
+        if reply.json["probe"] as? Bool == true { probeSoon() }
+        await applySettings(reply.json, &m, local)
+        var visible = m != before
+        m.lastHeartbeat = clock()
+        if visible { try? save(m) } else { lock.withLock { cached = m } }
+        if !online { visible = true }
+        lock.withLock { online = true }
+        for command in reply.json["commands"] as? [[String: Any]] ?? [] { await run(command, local) }
+        if m.state == "draining" { _ = try? await request(m.address, "POST", "/cluster/v1/drained", body: Data("{}".utf8), signedAs: m.deviceId) }
+        if visible { onChange?() }
+        return .ok
+    }
+
+    private func offline() -> Outcome {
+        let changed = lock.withLock { () -> Bool in defer { online = false }; return online }
+        if changed { onChange?() }
+        return .unreachable
+    }
+
+    private func run(_ command: [String: Any], _ local: Local) async {
+        guard let id = command["id"] as? String, !lock.withLock({ finished.contains(id) }) else { return }
+        lock.withLock { finished = finished.suffix(50) + [id] }
+        var result = await local.run(command)
+        result["id"] = id
+        lock.withLock { results.append(result) }
+    }
+
+    // MARK: Cluster settings
+
+    static func rows(_ json: [String: Any]) -> [ClusterSettingRow] {
+        (json["settings"] as? [[String: Any]] ?? []).compactMap { r in
+            guard let key = r["key"] as? String, let value = r["value"] as? String, let revision = r["revision"] as? Int else { return nil }
+            return ClusterSettingRow(key: key, value: value, revision: revision, signerId: r["signerId"] as? String, signature: r["signature"] as? String)
+        }.sorted { $0.revision < $1.revision }
+    }
+
+    private func applySettings(_ json: [String: Any], _ m: inout Membership, _ local: Local) async {
+        guard let revision = json["settingsRevision"] as? Int else { return }
+        let approvers = (json["approvers"] as? [[String: Any]] ?? []).compactMap { a -> ClusterApprover? in
+            guard let id = a["id"] as? String, let name = a["name"] as? String, let key = a["publicKey"] as? String, let nonce = a["nonce"] as? String,
+                  let signer = a["signerId"] as? String, let signature = a["signature"] as? String else { return nil }
+            return ClusterApprover(id: id, name: name, publicKey: key, nonce: nonce, signerId: signer, signature: signature)
+        }
+        let trust = ClusterTrust(founderId: m.coordinatorId, founderKey: m.coordinatorKey, approvers: approvers, revoked: json["revoked"] as? [String] ?? [])
+        let seeding = !m.seeded
+        for row in Self.rows(json) {
+            if let reason = trust.refusal(row, applied: m.applied[row.key] ?? 0) {
+                m.steps[row.key] = ["The change to \(ClusterBundles.labels[row.key] ?? row.key) was refused: \(reason)"]
+                Log.write("cluster: refused \(row.key) (\(reason))")
+                continue
+            }
+            if ClusterBundles.labels[row.key] != nil {
+                guard await applyBundle(row.key, row.value, &m, local) else { return } // Asked for again next time.
+            } else if row.key.hasPrefix(ClusterSettings.seedPrefix) {
+                if seeding { _ = await local.apply(String(row.key.dropFirst(ClusterSettings.seedPrefix.count)), row.value) }
+            } else if let stored = await local.apply(row.key, row.value) {
+                m.values[row.key] = stored
+                m.steps[row.key] = nil
+            }
+            if ClusterKernel.isSignedSetting(row.key) { m.applied[row.key] = row.revision }
+        }
+        m.seeded = true
+        m.settingsRevision = revision
+    }
+
+    /// False when the bundle couldn't be fetched now.
+    private func applyBundle(_ key: String, _ hash: String, _ m: inout Membership, _ local: Local) async -> Bool {
+        guard let reply = try? await request(m.address, "GET", "/cluster/v1/blob/\(hash)", signedAs: m.deviceId), reply.status == 200,
+              let body = reply.json["body"] as? String else { return false }
+        guard ClusterCrypto.hashHex(body) == hash else {
+            m.steps[key] = ["The shared \(ClusterBundles.labels[key] ?? key) didn't match its signature"]
+            return true
+        }
+        do {
+            m.steps[key] = try local.bundles.apply(key, body: body, managed: &m.managed)
+            m.bundles[key] = hash
+            try? PrivateFile.write(Data(body.utf8), to: bundleFile(key))
+        } catch {
+            m.steps[key] = [error.localizedDescription]
+            Log.write("cluster: couldn't apply \(key): \(error.localizedDescription)")
+        }
+        return true
+    }
+
+    private func bundleFile(_ key: String) -> URL { host.folder.appendingPathComponent("bundle-\(key).json") }
+
+    /// A tool installed since then makes its server usable: checked with each probe.
+    private func retryBundles(_ m: inout Membership, _ local: Local) async {
+        guard m.steps[ClusterBundles.mcpKey]?.isEmpty == false, let hash = m.bundles[ClusterBundles.mcpKey],
+              let data = try? Data(contentsOf: bundleFile(ClusterBundles.mcpKey)) else { return }
+        let body = String(decoding: data, as: UTF8.self)
+        guard ClusterCrypto.hashHex(body) == hash,
+              let steps = try? local.bundles.apply(ClusterBundles.mcpKey, body: body, managed: &m.managed), steps != m.steps[ClusterBundles.mcpKey] else { return }
+        m.steps[ClusterBundles.mcpKey] = steps
+        try? save(m)
+    }
+}
+#endif

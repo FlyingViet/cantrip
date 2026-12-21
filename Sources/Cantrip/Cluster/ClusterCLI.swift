@@ -11,6 +11,8 @@ enum ClusterCLI {
     static let usage = """
     Usage: cantrip cluster <command>
       status [--json]                         Devices, roles, probe, sign-ins, secrets (names), leases and holds
+      join <address>                          Ask another device's cluster to take this Mac (shows a code; its owner approves)
+      leave                                   Erase this Mac's membership and cluster key
       approve <request> [--code C] [--roles r,..]  Admit a device (owner, at an interactive console only)
       cordon | uncordon <device>              Stop or resume new placements
       drain <device> [--deadline 10m]         No new work; running work finishes or is cancelled by the deadline
@@ -94,7 +96,20 @@ enum ClusterCLI {
     static func run(_ sub: String, _ rest: [String], json: Bool) throws -> Int32 {
         let host = ClusterHost.shared
         let positional = rest.enumerated().filter { i, a in !a.hasPrefix("--") && !(i > 0 && rest[i - 1].hasPrefix("--") && !rest[i - 1].contains("=")) }.map(\.element)
+        if sub == "join" { return try join(positional.first, name: flag(rest, "--name")) }
+        if sub == "leave" { return try leave() }
         guard host.hasCluster, let k = host.openKernel() else {
+            if sub == "status", let m = ClusterMember.shared.membership {
+                if json {
+                    let body: [String: Any] = ["cluster": true, "clusterId": m.clusterId, "name": m.clusterName, "device": m.deviceId, "coordinator": m.coordinatorId,
+                                               "roles": m.roles, "state": m.state, "lastHeartbeat": m.lastHeartbeat, "pendingManualSteps": m.steps.sorted { $0.key < $1.key }.flatMap(\.value)]
+                    print(String(decoding: try JSONSerialization.data(withJSONObject: body, options: [.prettyPrinted, .sortedKeys]), as: UTF8.self))
+                } else {
+                    print("Member of \(m.clusterName) · coordinated by \(m.coordinatorName) · \(m.roles.joined(separator: " ")) · \(m.state)")
+                    for step in m.steps.sorted(by: { $0.key < $1.key }).flatMap(\.value) { print("Needs you: \(step)") }
+                }
+                return 0
+            }
             if sub == "status" {
                 let name = Host.current().localizedName ?? "This Mac"
                 if json {
@@ -110,6 +125,8 @@ enum ClusterCLI {
             throw CantripCLI.Failure(message: "This Mac is not in a cluster. A cluster starts when another device runs `cantrip cluster join <this Mac>` and you approve it.")
         }
         let now = nowMs()
+        // The app keeps its own view of the kernel; tell it once this command changed something.
+        defer { if !["status", "secret", "secrets"].contains(sub) { ClusterSettings.announce() } }
         func requireOwner() throws -> (DeviceRecord, DeviceKeyPair) {
             let env = ProcessInfo.processInfo.environment
             if let refusal = ownerConsoleRefusal(environment: env, stdinIsTTY: isatty(0) == 1, stdoutIsTTY: isatty(1) == 1) {
@@ -143,7 +160,16 @@ enum ClusterCLI {
             }
             var approval = k.approvalFor(request, signerId: me.id, roles: roles, now: now, code: code)
             approval.signature = ClusterCrypto.sign(try ClusterText.approval(approval), secretKey: key.secretKey)
+            // The same approval signs the settings this Mac shares, as a tap on the Devices page does.
+            let share = request.tier == .member ? MainActor.assumeIsolated { ClusterSettings.share() } : []
+            let signatures = try Dictionary(uniqueKeysWithValues: share.map {
+                ($0.key, ClusterCrypto.sign(try ClusterText.setting(key: $0.key, value: $0.value, revision: $0.revision, signerId: me.id), secretKey: key.secretKey))
+            })
             let device = try k.admit(approval, now: now)
+            MainActor.assumeIsolated {
+                ClusterSettings.applyShare(share, signer: me.id, signatures: signatures)
+                ClusterSettings.admitted(device.id)
+            }
             print("Admitted \(device.name) as \(device.roles.map(\.rawValue).joined(separator: " ")).")
             if !k.hasRecoveryKey { print("Next: create the offline recovery key with `cantrip cluster recovery-key --out <file>` and keep it in your password manager.") }
         case "cordon", "uncordon":
@@ -208,6 +234,56 @@ enum ClusterCLI {
             print(usage)
             return 1
         }
+        return 0
+    }
+
+    /// Runs `body` to its end from the synchronous CLI.
+    private static func wait<T: Sendable>(_ body: @escaping @Sendable () async throws -> T) throws -> T {
+        let done = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var result: Result<T, Error>!
+        Task.detached {
+            do { result = .success(try await body()) } catch { result = .failure(error) }
+            done.signal()
+        }
+        done.wait()
+        do { return try result.get() } catch let e as ClusterError { throw CantripCLI.Failure(message: e.message) }
+    }
+
+    /// Joining lets another device change this Mac's settings, so an agent can't ask for it.
+    static func join(_ address: String?, name: String?) throws -> Int32 {
+        guard let address else { throw CantripCLI.Failure(message: "Give the other device's address: `cantrip cluster join https://desk-a.example.ts.net`.") }
+        if let refusal = ownerConsoleRefusal(environment: ProcessInfo.processInfo.environment, stdinIsTTY: isatty(0) == 1, stdoutIsTTY: isatty(1) == 1) {
+            throw CantripCLI.Failure(message: refusal.replacingOccurrences(of: " on the coordinator", with: " on this Mac"), code: 2)
+        }
+        let member = ClusterMember.shared
+        let own = name ?? Host.current().localizedName ?? "Mac"
+        let code = try wait { try await member.requestJoin(address, name: own) }
+        if let code { print("Code: \(code)") }
+        print("Asked to join. Approve \(own) in Cantrip's Settings › Devices on the other device or a paired phone. Waiting up to 5 minutes…")
+        let state = try wait { () -> String in
+            while true {
+                let state = (try? await member.pollJoin()) ?? "pending"
+                if state != "pending" { return state }
+                try await Task.sleep(for: .seconds(2)) // check:allow-timer: bounded by the request's 5-minute expiry, in the CLI process only
+            }
+        }
+        guard state == "admitted", let m = member.membership else {
+            print(state == "refused" ? "The owner refused the request." : "The request expired. Run the command again.")
+            return 1
+        }
+        ClusterSettings.announce()
+        print("Joined \(m.clusterName) as \(m.roles.joined(separator: " ")). Shared settings now come from \(m.coordinatorName).")
+        return 0
+    }
+
+    static func leave() throws -> Int32 {
+        guard let m = ClusterMember.shared.membership else { throw CantripCLI.Failure(message: "This Mac isn't a member of another device's cluster.") }
+        if let refusal = ownerConsoleRefusal(environment: ProcessInfo.processInfo.environment, stdinIsTTY: isatty(0) == 1, stdoutIsTTY: isatty(1) == 1) {
+            throw CantripCLI.Failure(message: refusal.replacingOccurrences(of: " on the coordinator", with: " on this Mac"), code: 2)
+        }
+        ClusterMember.shared.erase()
+        ClusterSettings.announce()
+        print("Left \(m.clusterName) and erased this Mac's cluster key. Remove it on \(m.coordinatorName) too, under Settings › Devices.")
         return 0
     }
 

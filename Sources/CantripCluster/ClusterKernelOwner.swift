@@ -12,6 +12,14 @@ public struct ClusterApprover: Equatable, Sendable {
     public var nonce: String
     public var signerId: String
     public var signature: String
+    public init(id: String, name: String, publicKey: String, nonce: String, signerId: String, signature: String) {
+        self.id = id
+        self.name = name
+        self.publicKey = publicKey
+        self.nonce = nonce
+        self.signerId = signerId
+        self.signature = signature
+    }
 }
 
 public struct ApproverRequest: Equatable, Sendable {

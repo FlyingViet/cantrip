@@ -150,9 +150,15 @@ extension RemoteControlServer {
     @MainActor
     func handleSettings(_ request: HTTPRequest, json: [String: Any]?, on connection: RemoteRequestConnection) {
         let local = LocalClientKey.matches(request.headers[LocalClientKey.header])
+        // Another cluster member's own settings; absent, or this Mac's ID, is this Mac.
+        let device = request.query("device").flatMap { $0.isEmpty || ClusterSettings.isThisDevice($0) ? nil : $0 }
         switch request.method {
         case "GET":
-            sendJSON(SettingsManifest.manifest(local: local), on: connection)
+            do {
+                sendJSON(try device.map(ClusterSettings.manifest(device:)) ?? SettingsManifest.manifest(local: local), on: connection)
+            } catch {
+                sendError((error as? SettingsManifestError)?.status ?? 500, error.localizedDescription, on: connection)
+            }
         case "POST":
             guard request.body.count <= SettingsManifest.maximumBody, let json else {
                 sendError(400, "Send a JSON object.", on: connection)
@@ -160,13 +166,18 @@ extension RemoteControlServer {
             }
             Task { @MainActor in
                 do {
-                    let reply = try await SettingsManifest.handle(json, local: local, connection: connection)
+                    let reply: [String: Any]
+                    if let device {
+                        reply = try await ClusterSettings.handle(device: device, json)
+                    } else {
+                        reply = try await SettingsManifest.handle(json, local: local, connection: connection)
+                    }
                     publishMVCCSnapshot()
                     sendJSON(reply, on: connection)
                 } catch let error as SettingsManifestError {
                     var body: [String: Any] = ["error": error.message]
                     if !error.fields.isEmpty { body["fields"] = error.fields }
-                    if error.status == 409 { body["settings"] = SettingsManifest.manifest(local: local) }
+                    if error.status == 409 { body["settings"] = try? device.map(ClusterSettings.manifest(device:)) ?? SettingsManifest.manifest(local: local) }
                     sendJSON(body, status: error.status, on: connection)
                 } catch {
                     sendError(500, "Could not change settings on the Mac.", on: connection)

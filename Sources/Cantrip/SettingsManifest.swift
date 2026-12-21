@@ -202,6 +202,8 @@ struct SettingsManifestError: Error, LocalizedError {
 /// - `{"revision", "changes": {key: value}}` saves; 409 when the revision is stale, 422 with
 ///   `fields` naming each bad key (nothing is saved then).
 /// - `{"action": key}` runs a button; the reply may carry `result` (`message`, `link`, `copy`).
+/// - `?device=<id>` on GET and POST addresses another cluster member's own settings, and
+///   `approval`/`approvals` carry a paired client's signature (`ClusterSettings`; docs/cluster.md).
 /// - `{"keep": id}` / `{"revert": id}` answer a guarded change (`pending`): one a paired device
 ///   makes that could cut it off (ports, the pairing token) is undone after `revertSeconds`
 ///   unless that device, back over its new route, keeps it.
@@ -323,6 +325,7 @@ enum SettingsManifest {
     static func revision(_ s: AppSettings = .shared) -> String {
         var lines = values(s).sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.fingerprint)" }
         lines.append("modelTiers=\(ModelTierRemote.snapshot(settings: s).revision)")
+        if let cluster = ClusterSettings.stamp() { lines.append("cluster=\(cluster)") }
         let text = lines.joined(separator: "\n")
         return SHA256.hash(data: Data(text.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
     }
@@ -972,7 +975,7 @@ enum SettingsManifest {
             },
         ]
         if let pending { object["pending"] = pendingJSON(pending) }
-        return object
+        return ClusterSettings.decorate(object, s, local: local)
     }
 
     private static func pendingJSON(_ pending: Pending, now: Date = Date()) -> [String: Any] {
@@ -999,7 +1002,12 @@ enum SettingsManifest {
             return manifest(s, local: local)
         }
         if let action = json["action"] as? String {
-            let result = try await perform(action, settings: s, local: local, connection: connection)
+            let result: [String: Any]
+            if let cluster = try await ClusterSettings.perform(json, s, local: local) {
+                result = cluster
+            } else {
+                result = try await perform(action, settings: s, local: local, connection: connection)
+            }
             var object = manifest(s, local: local)
             if !result.isEmpty { object["result"] = result }
             return object
@@ -1013,12 +1021,29 @@ enum SettingsManifest {
         guard revision == self.revision(s) else {
             throw SettingsManifestError(status: 409, message: "Settings changed on another device. They've been reloaded; try again.")
         }
-        try apply(changes, settings: s, local: local)
+        let approved = try await ClusterSettings.prepare(changes, approvals: json["approvals"], s, local: local)
+        try apply(changes, settings: s, local: local, beforeSaving: approved)
         return manifest(s, local: local)
     }
 
+    /// A button another device pressed, already checked by `ClusterSettings.runCommand`.
+    static func runAction(_ key: String, settings s: AppSettings) async throws -> [String: Any] {
+        try await perform(key, settings: s, local: false)
+    }
+
+    /// Saves a value the cluster already checked, with the field's own side effects.
+    static func saveTrusted(_ key: String, _ value: SettingValue, settings s: AppSettings) {
+        if let field = pages(s, local: true).flatMap({ $0.sections.flatMap(\.fields) }).first(where: { $0.key == key }) {
+            save(field, value, settings: s)
+        } else {
+            s.applySettings([key: value.json])
+        }
+    }
+
     /// Checks every change first, then saves them all; nothing is saved when one is refused.
-    static func apply(_ changes: [String: Any], settings s: AppSettings = .shared, local: Bool) throws {
+    /// `beforeSaving` runs in between (a cluster approval) and stops the save by throwing.
+    static func apply(_ changes: [String: Any], settings s: AppSettings = .shared, local: Bool,
+                      beforeSaving: (() throws -> Void)? = nil) throws {
         let fields = Dictionary(pages(s, local: local).flatMap { $0.sections.flatMap(\.fields) }.map { ($0.key, $0) },
                                 uniquingKeysWith: { first, _ in first })
         var checked: [(SettingsField, SettingValue)] = []
@@ -1048,6 +1073,7 @@ enum SettingsManifest {
         if !guardedKeys.isEmpty, pending != nil {
             throw SettingsManifestError(status: 409, message: "Keep or undo the last connection change first.")
         }
+        try beforeSaving?()
         let before = values(s)
         for (field, value) in checked where before[field.key] != value || field.kind == .secret {
             save(field, value, settings: s)

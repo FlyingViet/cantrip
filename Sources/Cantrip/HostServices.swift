@@ -176,6 +176,7 @@ final class HostServices {
         GitHubAutoHealCoordinator.shared.attach(manager: manager)
         MCPHost.shared.start(remote: remoteControlServer, postsMacNotifications: postsMacNotifications)
         BackendStatusMonitor.shared.remote = remoteControlServer
+        ClusterSettings.start()
         StorageUpkeepStatus.shared.remote = remoteControlServer
         WatchInternetRoute.shared.start(server: remoteControlServer)
         CantripHomeDelegations.shared.onAgentReportBack = { [weak self] delegation, origin, result, agentSession in

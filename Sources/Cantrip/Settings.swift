@@ -1390,7 +1390,8 @@ final class AppSettings: ObservableObject {
         )
     }
 
-    private init() {
+    /// `shared` everywhere; the parity gate makes one per saved configuration.
+    init() {
         if !Self.isXCTestHost,
            let problem = Self.borrowedIdentityProblem(bundleIdentifier: Bundle.main.bundleIdentifier,
                                                       bundlePath: Bundle.main.bundlePath) {
