@@ -1,0 +1,1365 @@
+# Distributed control plane: from one host to a cluster of peer devices
+
+| | |
+|---|---|
+| **Status** | Proposed. Nothing here is built. Awaiting the owner's approval of the phase plan. |
+| **Date** | 2026-12-21 |
+| **Decision record** | [ADR 0001](adr/0001-distributed-control-plane.md) |
+| **Evidence base** | Repository at commit `9ecb7594` (`origin/main`). Citations are `path:line` at that commit. |
+
+This document proposes how Cantrip grows from one host that does everything into
+a cluster that can span any number of the owner's devices, while a single device
+stays the default and costs nothing extra. It is a design and a phased plan, not
+an implementation.
+
+**How to read the claims.** A statement about what Cantrip does today carries a
+`path:line` citation or names the command that shows it. Statements about
+third-party software come from that project's documentation and are listed in
+[Unverified claims](#17-unverified-claims-and-what-would-verify-them) until a
+spike confirms them on real devices. Everything else is a proposal.
+
+## Contents
+
+1. [Summary](#1-summary)
+2. [Goals, non-goals and principles](#2-goals-non-goals-and-principles)
+3. [Current state](#3-current-state)
+4. [Topologies: one device, two devices, three or more](#4-topologies-one-device-two-devices-three-or-more)
+5. [Roles](#5-roles)
+6. [State model and the replicated coordinator](#6-state-model-and-the-replicated-coordinator)
+7. [Capabilities and placement](#7-capabilities-and-placement)
+8. [Private data stays on its device](#8-private-data-stays-on-its-device)
+9. [Session mobility](#9-session-mobility)
+10. [Device onboarding and offboarding](#10-device-onboarding-and-offboarding)
+11. [Cluster secrets](#11-cluster-secrets)
+12. [The client endpoint](#12-the-client-endpoint)
+13. [Cluster-wide leases and deploy holds](#13-cluster-wide-leases-and-deploy-holds)
+14. [Rolling upgrades with mixed versions](#14-rolling-upgrades-with-mixed-versions)
+15. [Failure scenarios](#15-failure-scenarios)
+16. [Phased plan](#16-phased-plan)
+17. [Unverified claims and what would verify them](#17-unverified-claims-and-what-would-verify-them)
+18. [Decisions needed before phase 1](#18-decisions-needed-before-phase-1)
+
+---
+
+## 1. Summary
+
+- **One device is a complete cluster.** A fresh install holds every role in one
+  process tree with no extra process, port, replication or election. Windows-only
+  works the same way. Nothing below changes that default.
+- **Devices are peers with roles.** Any device can be a coordinator, session
+  runner, executor or service host, limited only by what it is able to do
+  (capabilities) and what the owner allows.
+- **State is split in three.** A small *coordination kernel* (membership, who
+  owns what, leases, holds, secrets) is the only thing replicated. Session
+  transcripts and event logs stay on the device running the session and move
+  only through an explicit handoff. Private data never moves.
+- **Replication is recommended only from three always-on voters upward**, using
+  rqlite (Raft over SQLite) as a sidecar that starts only in that topology. A NAS
+  container can be the third voter. Two devices without a witness get capacity,
+  not automatic failover, and promotion is manual.
+- **The Raft leader is not the Cantrip coordinator.** The coordinator is a lease
+  row in the kernel with an epoch that serves as the fencing token. A NAS can
+  lead the store and never coordinate work.
+- **Sessions move at checkpoints.** A context checkpoint already replaces the
+  backend's context with a written summary, so it is the natural point to continue
+  on another device; the working tree travels as git refs between devices and
+  never through the public remote.
+- **Clients keep a member list.** Every node accepts client connections and
+  forwards to the leader; clients also learn the member list and reconnect
+  directly. A Tailscale service name is an optional alias, not the mechanism.
+- **Onboarding is one command and one approval tap.** Capability probing, role
+  assignment, config sync and a canary period are automatic. AI backend sign-ins
+  and OS privacy grants stay manual on each device by design.
+- **Secrets are sealed to device keys and kept in the kernel**, so every allowed
+  device can use them with no extra server, and a device outside a secret's
+  scope cannot read it. AI backend logins are not shared.
+- **Five phases, each shippable alone:** device identity and registry; remote
+  session runners; replicated coordinator and client failover; services that
+  follow health; rolling upgrades.
+
+---
+
+## 2. Goals, non-goals and principles
+
+### Goals
+
+1. Spread work across as many devices as the owner adds, so no single machine's
+   memory is the ceiling.
+2. Keep working when any one device is off, asleep, restarting or being upgraded.
+3. Add or remove a device with almost no manual steps, without weakening trust.
+4. Keep one way to reach Cantrip from every client, whichever device is leading.
+5. Keep macOS and Windows hosts on the same contract, checked by shared fixtures.
+
+### Non-goals
+
+- Multi-user or multi-tenant operation. The cluster belongs to one owner.
+- Running the session engine on Linux. The headless host is macOS only
+  (`docs/headless.md:5`); Linux devices take part as store voters, SSH or Docker
+  executors and service hosts.
+- Moving private data between devices to make a session portable.
+- Sharing AI backend logins between devices (owner decision, see
+  [section 10.4](#104-steps-that-stay-manual-by-design)).
+- Designing around the current workstation crashes. They come from temporary
+  benchmark work on one project and are expected to end with it. The design
+  treats every device as able to fail at any time, which covers them without
+  special cases.
+
+### Principles
+
+- **Single device first.** Every cluster feature is an addition that is absent,
+  not merely idle, on one device.
+- **Private data is pinned.** What an OS privacy grant unlocks stays on the
+  device that holds the grant.
+- **Fail closed on doubt.** A job whose outcome is unknown is never re-run
+  automatically. This is already the fleet rule
+  (`Sources/Cantrip/Fleet/FleetRunnerAndCLI.swift:16-20`, `:352-360`).
+- **Cost aware.** No new always-on server is required. The sidecar exists only
+  in the three-voter topology. Shared usage limits are tracked once for the
+  cluster so two devices do not burn the same quota blindly.
+- **Failures become gates.** Each phase adds model-checked or replayed
+  obligations to `Verification/ledger.json`, as `AGENTS.md` requires.
+- **Parity.** Wire contracts are defined once with fixtures that both the Swift
+  host and the TypeScript host replay.
+
+---
+
+## 3. Current state
+
+### 3.1 The fleet, by role
+
+Device facts in this table come from the operator's local fleet configuration
+and a snapshot the owner supplied; they are not in the repository. Hosts are
+described by role only.
+
+| Device | Role today | Notes |
+|---|---|---|
+| Always-on desktop A (16 GB) | The whole control plane: engine, queue, state, waiters, build queue, gates, simulators, remote endpoint | Snapshot supplied by the owner: about 10 of 16 GB in use with 2 GB of swap, roughly 0.9 GB of it in agent CLI processes. |
+| Always-on workstation (48 GB) | Builds and voice; SSH worker | Same snapshot: about 9 of 48 GB in use. Fastest route to desktop A is a Thunderbolt bridge. |
+| Laptop (16 GB) | SSH worker | Often offline. |
+| Windows PC | SSH worker; can also run the Windows host | Often offline. |
+| Two NAS boxes | Docker hosts for other services | Always on. Not part of Cantrip today. |
+
+`cantrip fleet status`, run while writing this, listed four workers with two
+online; the laptop and the Windows PC failed their SSH probes.
+
+### 3.2 What runs where, and what ties it to one host
+
+| Area | Today | Evidence | What makes it single-host |
+|---|---|---|---|
+| Host process | One host per user: the menu bar app, `--headless` or the `--engine` login agent, whichever starts first | `Sources/Cantrip/HostLock.swift:12-22` | A `flock` on a local lock file. |
+| Main database | `state.sqlite` under Application Support; payloads over 64 KB go to a `blobs/` folder beside it | `Sources/Cantrip/CantripPaths.swift:81-89` | A local file. |
+| Database engine | System SQLite through the C API, one write connection and one read-only connection; WAL, `synchronous=NORMAL` | `Sources/Cantrip/State/StateDatabase.swift:1043-1048` | In-process access; no network path. |
+| Schema | `PRAGMA user_version`; a database newer than the binary is refused | `Sources/Cantrip/State/StateDatabase.swift:1058-1070` | No cross-version rule beyond refusing. |
+| Tables | `sessions` (with `last_seq`), `messages`, `session_events`, `tasks`, `workspace_records`, `artifacts`, `handoffs`, `background_runs`, `background_jobs`, `idempotency_keys`, `turn_checkpoints`, plus full-text indexes | `Sources/Cantrip/State/StateDatabase.swift:71-326` | Transcripts, events and coordination live in one file. |
+| Write rate | Streamed text is coalesced to about one row per 300 ms; tool, queue and turn events are written at once | `Sources/Cantrip/State/StateStore.swift:625-634` | Far too chatty to put through consensus. |
+| Run journal | Turn events in `session_events`; after a restart the active run and queue are rebuilt and the run resumes at most twice | `Sources/Cantrip/RunJournal.swift:7-30`, `Sources/Cantrip/ChatSession.swift:214` | Resume assumes the same machine. |
+| Resume | A resume preamble carries the original request, the steps taken and the last context checkpoint; some backends rely on their own stored session | `Sources/Cantrip/Session/ChatSessionRecoveryAndActions.swift:675-690`, `:706-720` | Backend session stores are per machine. |
+| Context checkpoints | After at least 40 tool calls and a 180,000-token context (with backstops), the agent writes a checkpoint and continues in a fresh context. Claude Code only today | `Sources/Cantrip/ContextCheckpoint.swift:10-26`; commits `8cb9c539..9ecb7594` | The continuation names local paths, lease IDs and simulator IDs. |
+| Tree checkpoints | Git trees, including untracked files that are not ignored, pinned under `refs/cantrip/checkpoints/<tab>/<id>/{before,after}` | `Sources/Cantrip/TurnCheckpoints.swift:252-254`, `:319-324` | Refs live in the local clone. |
+| Child tab worktrees | Created under the cache folder on `cantrip/child/…` branches | `Sources/Cantrip/ChildTabCoordinator.swift:20` | Local paths. |
+| Fleet | `cantrip fleet status/pick/run/fanout/route/ssh/scp/rsync`; workers are `local` or `ssh`; OS `macos`, `windows` or `linux` | `Sources/Cantrip/Fleet/FleetRunnerAndCLI.swift:646-661`, `Sources/Cantrip/Fleet/FleetLoadBalancer.swift:9-42` | Workers are passive SSH targets listed in a hand-edited `workers.json` (`:76-82`). |
+| Capability routing | A worker qualifies when the required set is a subset of its capabilities; eight capabilities are macOS-only | `Sources/Cantrip/Fleet/FleetLoadBalancer.swift:127-141` | Capabilities are typed by hand, not probed. |
+| Headroom score | RAM 40, CPU 30, free slots 20, disk 10, small local bonus, memory-pressure penalty | `Sources/Cantrip/Fleet/FleetLoadBalancer.swift:521-549` | Reusable as is. |
+| Routes | Thunderbolt, then Ethernet, then Tailscale | `Sources/Cantrip/Fleet/FleetSSHRoute.swift:21` | Reusable as is. |
+| Leases | `cantrip lease` acquire, release, renew; a JSON file on the host; TTL 30 s to 12 h; reclaimed on expiry or owner exit | `Sources/Cantrip/ResourceLeases.swift:64-80`, `:147-165` | Visible to one host only; identified by a random UUID, so there is no fencing token. |
+| Exclusive worker leases | `fleet-exclusive:<worker>` and names listed per worker keep gates off it | `Sources/Cantrip/TieredGates+Fleet.swift:210-222`, `docs/headless.md:205-212` | Must be held on the dispatching host. |
+| Build queue | Shims serialise `xcodebuild`, `swift build`/`test` and `swiftc`; 2 slots by default, 4 at most | `Sources/Cantrip/BuildQueue.swift:16-22` | Lock files on one host. |
+| Gates | Lanes, a frozen snapshot, and optional offload that pushes the commit to `refs/cantrip/gate` on the worker and runs it over SSH | `Sources/Cantrip/TieredGates+Fleet.swift:611-642` | Simulator, signing, notarisation and upload gates never leave the host (`Sources/Cantrip/TieredGates+Scheduling.swift:119-123`). |
+| Simulators | A leased pool with per-tab ownership | `Sources/Cantrip/SimulatorPool.swift` | The pool is local. |
+| Upcoming and waits | A JSON store; a wait is a local process identified by pid and start time | `Sources/Cantrip/UpcomingSchedule.swift:7-12` | Process waits cannot outlive their machine. |
+| Updates | Version from `git describe`; a build made while Cantrip runs is staged and installed at the next launch; `cantrip restart --when-idle` or `--now` | `Scripts/assemble-app.sh:26-30`, `Makefile:331-336`, `Sources/Cantrip/QueueAndRestartCLI.swift:18-24` | One host, one version. |
+| Secrets | A Bitwarden folder is the source of truth; the Keychain is the runtime cache; commands get values through `cantrip secret run`; output is masked | `Sources/Cantrip/Secrets.swift:4-7`, `Sources/Cantrip/SecretKeychain.swift:5-8`, `Sources/Cantrip/SecretMasking.swift:5-7` | The cache is one machine's Keychain. |
+| Windows host | A full local host in the Windows app with its own lease file and run journal; no fleet, build queue or gate offload | `Clients/CantripGatewayMac/windows/src/main/host/autonomyEngine.ts:246-250`, `host/runJournal.ts` | Standalone. |
+
+Note: `AGENTS.md` still names a root `windows/` folder and `windows/PARITY.md`.
+Neither exists at this commit; the Windows host lives under
+`Clients/CantripGatewayMac/windows/src/main/host/`. That is a documentation
+drift to fix separately.
+
+### 3.3 Network surface and clients
+
+| Item | Today | Evidence |
+|---|---|---|
+| Remote API | HTTP on loopback only, default port 8765; one shared bearer token | `Sources/Cantrip/RemoteControlServer.swift:287-295`, `:1033-1037` |
+| LAN listener | TLS-PSK on all interfaces with Bonjour; the key derives from the token | `Sources/Cantrip/RemoteControlServer.swift:572-576`, `Sources/Cantrip/RemoteLANProtocol.swift:7` |
+| Tailscale HTTPS | Set up by hand with Tailscale Serve; the code only reads the resulting URL | `docs/headless.md:79`, `Sources/Cantrip/CantripCLI.swift:2062-2066` |
+| Watch voice | Loopback listener published through Tailscale Funnel; requests are signed with a per-watch P-256 key | `Sources/Cantrip/WatchInternetRoute.swift:4-12` |
+| Pairing | A single-use ticket valid 300 s returns the host's one shared token; phones have no per-device credential | `Sources/Cantrip/PairingTickets.swift:25-29`, `Sources/Cantrip/RemoteControl/RemotePairingRoutes.swift` |
+| Client hosts | iPhone, iPad, Familiar and the Home window share one saved-server model with a URL, a direct LAN address and a fallback URL per host | `Clients/CantripIOS/Sources/ServerProfiles.swift:13-26` |
+| Route order | Bonjour LAN, primary remote, direct address, fallback remote | `Clients/CantripIOS/Sources/Remote/CantripRemoteTransport.swift:249-260` |
+| Event stream | Server-sent events with a per-session `seq`; a reconnect replays from memory or SQLite, or sends one `resync` when the gap exceeds 128 | `Sources/Cantrip/RemoteControl/RemoteSSEBroker.swift:186-192`, `Sources/Cantrip/State/StateStore.swift:198-204` |
+| Push | The host calls APNs itself with a key file in the user's config folder | `Sources/Cantrip/RemoteNotifications.swift:84-90` |
+| Versioning | No API version is exchanged; clients infer missing features from a 404 | `Clients/CantripIOS/Sources/Remote/CantripRemoteAPI.swift:391-396` |
+| Private sources | A privacy rule routes `personal`, `mail`, `messages` and similar sources to local models | `Sources/Cantrip/PrivacyGateSettings.swift:135-137` |
+
+The Builds page, the operations board and the share service that run beside
+Cantrip have no listener in this repository; Cantrip only reads the Builds
+page's manifests (`Sources/Cantrip/CantripHomeBuilds.swift`). Their hosting is
+operator configuration and is treated in [section 5](#5-roles) as external
+services the cluster can place.
+
+### 3.4 Work in flight that this design builds on
+
+Both items below are in sibling branches that had no commits on `origin/main`
+when this was written, so they are described from their working notes and are
+**unverified**.
+
+- **Shared turn-event contract.** Normalises turn events and context
+  checkpoints across every backend and both hosts, with shared fixtures. Phase 2
+  uses it as the runner-to-coordinator wire format.
+- **Release train and deploy holds.** Batches finished child tabs onto one
+  integration checkout and lets explicit holds block a deploy. Phase 5 turns its
+  install stage into a per-node step.
+
+### 3.5 What this adds up to
+
+Slots, backoff, telemetry, leases, the build queue and the simulator pool are
+each a lock-protected file on one host. Nothing coordinates two dispatching
+hosts and nothing carries a fencing token. The session engine, the durable
+state, the client endpoint and every agent CLI process share one 16 GB machine.
+The pieces that already point the right way are the capability match, the
+headroom score, the route order, the unknown-outcome rule, the gate push over
+git, the per-session `seq` with `resync`, and context checkpoints.
+
+---
+
+## 4. Topologies: one device, two devices, three or more
+
+The topology is derived from membership. Nobody picks a mode by hand.
+
+| Topology | Coordinator | Kernel storage | Failover | Extra moving parts |
+|---|---|---|---|---|
+| **Single** (default) | The one device | Local SQLite | None needed | None |
+| **Single plus helpers** | One fixed device | Local SQLite on the coordinator | None. Helpers add capacity | A node channel to each helper |
+| **Pair with manual standby** | Primary, chosen by the owner | Local SQLite on the primary, continuously copied to the standby | Manual promotion | A copy stream |
+| **Cluster** (3 or 5 voters) | Whichever eligible device holds the lease | Replicated store | Automatic | One sidecar per voter |
+
+### 4.1 Single device
+
+One device holds all four roles in one process tree, exactly as today.
+
+- The kernel is a set of tables in a local SQLite file, opened in process.
+- There is no sidecar, no cluster listener, no heartbeat and no election. The
+  coordinator epoch exists in the data model and is fixed.
+- `cantrip cluster status` shows one device with every role.
+- Zero setup: installing Cantrip is the whole procedure. No NAS and no
+  Tailscale are needed.
+- The same holds for a **Windows-only** device. The Windows host implements the
+  same local kernel in TypeScript and is checked against the same fixtures.
+
+This is enforced, not assumed: phase 1 adds a gate that fails if a single-device
+host starts an extra process, opens an extra port, or regresses start time or
+idle memory beyond a fixed budget.
+
+### 4.2 Single plus helpers
+
+The most common small setup: one always-on device plus a laptop or a PC that
+comes and goes. The coordinator never moves. Helpers run sessions and jobs when
+they are awake. This is what phases 1 and 2 deliver, and it needs no replication
+at all.
+
+### 4.3 Two always-on devices
+
+Two voters cannot form a majority when one dies: a majority of two is two. A
+two-voter store is therefore *less* available than one device, because losing
+either one stops both. Cantrip refuses to configure it and explains why.
+
+There are two honest choices:
+
+1. **Add a witness (recommended where one exists).** A third voter that stores
+   the small kernel log and runs no work: a NAS container or any small always-on
+   device. This is the three-voter cluster of section 4.4 with automatic failover.
+2. **Primary and standby with manual promotion.** The primary's kernel is copied
+   continuously to the standby. If the primary dies, the owner promotes the
+   standby with `cantrip cluster promote` or an approval tap on a paired phone.
+   Promotion raises the epoch. The owner is the tie-breaker, and is asked to
+   confirm the old primary is off or unreachable. If both were in fact alive and
+   cut off from each other, the higher epoch wins when they reconnect and the
+   loser's changes since the split are kept as a snapshot for review, never
+   merged silently.
+
+The standby path is the lowest priority to build. The owner's fleet has NAS
+boxes, so it goes straight to three voters.
+
+### 4.4 Three or more voters
+
+- Voters are always-on, wired devices. Three by default, five at most, always
+  an odd number.
+- Laptops and other devices that sleep are never voters. They join as
+  ephemeral runners.
+- A NAS container counts as a voter, so a quorum does not need three Macs awake.
+- A second NAS is a standby voter that replaces a lost one. Four voters tolerate
+  no more failures than three.
+- Devices beyond the voters are unlimited. They hold no vote and add no cost to
+  elections.
+
+### 4.5 Moving between topologies
+
+Growing from single to cluster happens when the third voter is approved: the
+local kernel tables are exported into the replicated store in one step that can
+be rolled back. Shrinking happens when voters leave: `cantrip cluster dissolve`
+copies the kernel back into local SQLite on the remaining device.
+
+---
+
+## 5. Roles
+
+| Role | Does | Needs | Count |
+|---|---|---|---|
+| **Coordinator** | Keeps the directory of sessions and work, places work, dispatches the queue, fires scheduled steps, grants leases, serves clients, sends push | The session engine (macOS or Windows host) and the coordinator lease | Exactly one at a time |
+| **Session runner** | Runs agent turns: backend CLI processes, the run journal, the working tree | The engine, a verified backend sign-in, the repository | Any number |
+| **Executor** | Runs builds, gates, simulators, benchmarks and other jobs | The capability the job declares | Any number |
+| **Service host** | Hosts a long-running service: Builds page, operations board, share, the local model API, voice | The service's requirements and its data | One per service |
+| **Voter** | Stores the kernel log and votes | Always on. No Cantrip code needed; a stock container is enough | 3 or 5 |
+
+A device holds any combination. Two membership tiers exist:
+
+- **Members** run a Cantrip host, hold a device key and can take any role their
+  capabilities allow.
+- **Attached workers** are SSH or Docker targets with no Cantrip installed,
+  managed through one member. This is today's fleet model
+  (`Sources/Cantrip/Fleet/FleetLoadBalancer.swift:9-42`) and it stays, so a
+  Windows PC with only OpenSSH or a NAS with Docker keeps working as an executor
+  or service host.
+
+The division of labour that makes failover cheap: **runners own their turns end
+to end.** A runner executes the turn, writes events to its own database and
+buffers them if the coordinator is unreachable. The coordinator knows where a
+session lives and relays its stream, but a turn never depends on the coordinator
+being alive from one tool call to the next.
+
+---
+
+## 6. State model and the replicated coordinator
+
+### 6.1 Three classes of state
+
+| Class | Contents | Where it lives | Write rate |
+|---|---|---|---|
+| **Coordination kernel** | Members and their keys; capabilities; the coordinator lease and epoch; the session directory (owner, session epoch, state, last checkpoint reference); placed work and its intent records; cluster leases; deploy holds; scheduled steps; paired clients; sealed secrets and their audit log; upgrade state; shared usage-limit state | Replicated to voters in a cluster; local SQLite otherwise | Low: per turn, per job, per lease renewal |
+| **Session state** | Transcripts, the event log, the run journal, tree checkpoints, working trees, the backend's own session files | The runner that owns the session, in its existing `state.sqlite` | High: several rows a second while streaming |
+| **Pinned private state** | Anything read through an OS privacy grant, and the sessions that read it | The device holding the grant, permanently | Any |
+
+Only the kernel is replicated. Putting the whole of `state.sqlite` through
+consensus is rejected for three reasons: its write rate
+(`Sources/Cantrip/State/StateStore.swift:625-634`), the size of transcripts and
+blobs, and privacy, since every voter including a NAS would receive private
+conversation text.
+
+**What the kernel may hold.** Identifiers, device names, capability names,
+states, timestamps, epochs and sealed ciphertext. For a private session it holds
+an opaque ID, the owning device and a state, and nothing else: its title and
+preview are served live by the owning device. Queue text and prompts stay in the
+runner's journal, where they are today.
+
+The kernel is reached through one interface, `KernelStore`, with ordered writes,
+compare-and-set and change notification. It has a local SQLite backing and a
+replicated backing. Phases 1 and 2 use only the local one, so the choice of
+replicated store can be confirmed by a spike before phase 3 without blocking
+earlier work.
+
+### 6.2 Options for the replicated backing
+
+| | rqlite | dqlite | LiteFS | Litestream plus a lease-based warm standby | etcd beside SQLite |
+|---|---|---|---|---|---|
+| What it is | Raft over SQLite, reached over HTTP; one Go binary | Raft over SQLite as a C library | A FUSE filesystem that ships SQLite transactions | Streams the write-ahead log to a replica; restore to fail over | A Raft key-value store built for leases and elections |
+| macOS | Yes (Homebrew build) | No. Uses a Linux-specific async I/O call | No. Needs FUSE on Linux | Yes | Builds exist; not a production tier |
+| Windows | Yes, with a less formal build process | No | No | Yes | Experimental |
+| NAS container | Yes | Yes | Yes | Yes | Yes |
+| Replication | Synchronous by majority | Synchronous by majority | Asynchronous | Asynchronous | Synchronous by majority |
+| Automatic failover | Yes | Yes | Lease-based, with possible loss of recent writes | No. It is backup and restore | Yes |
+| Fits today's code | Kernel access must go through HTTP. Fine for a small kernel; wrong for `state.sqlite` | Would need a Swift binding and a Linux-only build | Not on a Mac | No code change: it copies an ordinary SQLite file | A second data model beside SQLite |
+| Same client on Swift and TypeScript | Yes: plain HTTP and JSON | No | Not applicable | Not applicable | Through its JSON gateway |
+| Split-brain safety | Majority quorum | Majority quorum | Depends on an external lease service | Needs an external arbiter for the lease | Majority quorum |
+| Cost | One sidecar per voter | n/a | n/a | One small process per copy | A heavier sidecar per voter |
+| Verdict | **Recommended for three or more voters** | Ruled out by platform | Ruled out by platform | **Recommended for the manual standby pair and for backups** | Workable, weaker platform support |
+
+Building Raft into the hosts directly was also considered and rejected: there is
+no mature Swift implementation, and two independent implementations (Swift and
+TypeScript) that must interoperate is the riskiest possible way to get
+consensus.
+
+### 6.3 Recommendation
+
+- **One device, or one coordinator plus helpers:** local SQLite. No replication.
+- **Three or five voters:** rqlite, started as a sidecar only in this topology,
+  holding only the kernel.
+- **Two always-on devices without a witness:** local SQLite on the primary with
+  a continuous copy to the standby, and manual promotion.
+- **Backups:** the same copy mechanism can back up a runner's session state to a
+  NAS. It is off by default, and never enabled for pinned private state unless
+  the owner opts in per device with a key that stays on that device.
+
+Why rqlite rather than the alternatives: it is the only option with synchronous
+majority replication that runs on macOS, Windows and a Linux container; its HTTP
+interface gives the Swift host and the TypeScript host one identical client with
+no native binding; and the NAS voter runs a stock image with no Cantrip code.
+
+Why Litestream alone is not enough for the cluster: it is asynchronous, so a
+failover can lose writes the coordinator already acknowledged, which for a work
+queue means a lost or doubly-dispatched job; and a lease still needs something
+linearizable to hold it, which is the very thing being chosen.
+
+### 6.4 The store's leader is not Cantrip's coordinator
+
+Any voter can lead the store, including a NAS that runs no Cantrip code. The
+coordinator is a separate, single row in the kernel:
+
+```
+coordinator(epoch, holder, renew_count)
+```
+
+- **Renew.** The holder updates `renew_count` every few seconds with a
+  conditional write that names its own epoch. If the write changes no row, it
+  has been replaced and steps down at once.
+- **Take over.** A candidate watches the row. If `renew_count` has not moved for
+  the lease period, measured on the candidate's own monotonic clock, it writes
+  `epoch + 1` with itself as holder, conditional on the values it last saw.
+  Only one candidate's write can succeed.
+- **No clock comparison.** Devices never compare wall clocks. Each measures
+  elapsed time locally with a clock that keeps counting through sleep, so a
+  device that wakes after a nap knows it must stop acting before it does anything.
+- **Preference.** Candidates wait a short delay ordered by a priority list, so
+  the coordinator settles on the intended device and does not flap.
+
+The epoch is the **fencing token**:
+
+1. Every kernel write by the coordinator is conditional on its epoch in the same
+   atomic request. A deposed coordinator's writes fail in the store itself.
+2. Every command to a runner or executor carries the epoch. A device rejects any
+   epoch lower than the highest it has seen.
+3. Each session has its own epoch for ownership. A runner that lost a session
+   cannot push to the session's refs or append to its log.
+4. Actions on the outside world (a push to the public remote, a deploy, an
+   upload, a sent message) first record an intent with an idempotency key and
+   the epoch. After a failover, an intent without a recorded result is reported
+   as "outcome unknown" and waits for the owner. It is never replayed. This
+   gives the existing fleet rule a durable record, which it lacks today
+   (`Sources/Cantrip/Fleet/FleetRunnerAndCLI.swift:352-360`).
+
+Starting values, to be tuned by the spike: a 10-second lease renewed every 3
+seconds, so a dead coordinator is replaced within about 15 seconds. Liveness
+heartbeats between devices stay in memory and are not written to the store; only
+state changes are.
+
+### 6.5 macOS constraints the design respects
+
+| Constraint | Consequence |
+|---|---|
+| A sleeping device cannot vote or renew | Voters must not sleep; laptops are never voters; onboarding checks power settings before granting a vote. |
+| Simulators, signing and GUI-bound work need a logged-in session | These capabilities are advertised only when the session exists, and automatic login after a reboot is a one-time admin step. |
+| OS privacy grants are per app and per device and cannot be given by software | Private capabilities are opt-in on each device and cannot be delegated ([section 8](#8-private-data-stays-on-its-device)). |
+| Signing keys live in each device's Keychain | Signing is a capability of the devices that have the identity. Keys are never exported by Cantrip. |
+| A bundled sidecar must be signed and notarised with the app | Part of the phase 3 spike. |
+| Local-network permission prompts for helper binaries | Part of the phase 3 spike; may affect how the sidecar is launched. |
+
+---
+
+## 7. Capabilities and placement
+
+### 7.1 Advertised capabilities
+
+Devices advertise; work declares requirements; the coordinator matches. The
+existing strings and subset rule stay
+(`Sources/Cantrip/Fleet/FleetLoadBalancer.swift:108-141`). What changes is where
+values come from.
+
+| Kind | Examples | Source |
+|---|---|---|
+| Toolchain | `xcode` with versions, `simulator` with runtimes, `swift-macos`, `swift-ios`, `node`, `python`, a Windows toolchain | Probed |
+| Hardware | `ram`, `disk`, `cores`, `gpu-metal`, `gpu-cuda`, `arch`, `os` | Probed |
+| Credentials on the device | `signing`, `notarization`, `testflight` | Probed for presence only |
+| Backends | `backend:<name>` for each AI backend | Probed, and only once the sign-in is verified |
+| Private data | `private:mail`, `private:messages`, `private:calendar`, `private:contacts`, `private:mcp:<server>` | Granted by the owner on that device, then verified by probing |
+| Session | `gui-session`, `always-on`, `ephemeral` | Probed from power and login state |
+| Service | `service:<name>` | Assigned |
+
+Self-declared capabilities are accepted only for attached workers, as today.
+For members, a probe is the source of truth and is re-run on a schedule and
+after any upgrade.
+
+### 7.2 Requirements and scoring
+
+A unit of work declares hard requirements (capabilities, OS, minimum free
+memory, private data, backend) and soft preferences. Placement is:
+
+1. **Filter** by hard requirements, device state (ready, not cordoned, not in a
+   canary restriction), exclusive leases and deploy holds.
+2. **Score** with the existing headroom formula
+   (`Sources/Cantrip/Fleet/FleetLoadBalancer.swift:521-549`).
+3. **Adjust** for affinity: the repository is already cloned, build caches are
+   warm, the session's last owner. A device with slow or metered connectivity is
+   penalised.
+4. **Admit.** The chosen device makes the final call against its own local
+   slots, build queue and simulator pool. Those stay per device; the coordinator
+   asks instead of reading another machine's lock files.
+
+Rules that hold regardless of score:
+
+- Simulator, signing, notarisation and upload work is placed only on a device
+  that advertises the capability. Today it never leaves the host
+  (`Sources/Cantrip/TieredGates+Scheduling.swift:119-123`); in a cluster it may
+  go to another device that genuinely has it.
+- A device holding an exclusive lease for benchmark or measurement work takes no
+  other work, as today (`Sources/Cantrip/TieredGates+Fleet.swift:210-222`).
+- Shared usage limits are recorded in the kernel, so when a backend is limited
+  on one device the others know before trying.
+
+---
+
+## 8. Private data stays on its device
+
+1. **A private capability belongs to the device that holds the OS grant.** It is
+   opt-in per device and cannot be delegated or proxied.
+2. **Work that needs private data runs on that device.** The alternative,
+   running the session elsewhere and calling the private tool remotely, would
+   put the tool's result into a model context on another device. It is not
+   offered.
+3. **A session that reads private data becomes pinned.** Its transcript,
+   checkpoints and refs never leave. It cannot be moved or failed over. If its
+   device is off, the session waits.
+4. **The kernel never holds private content**, only an opaque ID, the owning
+   device and a state ([section 6.1](#61-three-classes-of-state)).
+5. **Clients are the owner's own screens, not nodes.** Private content still
+   reaches the owner's phone as it does today. When the device a client is
+   connected to is not the session's owner, the recommended behaviour is that
+   the client connects directly to the owning device for that session
+   ([section 12](#12-the-client-endpoint)), so the content does not pass through
+   a third device even in memory.
+6. **Two devices may each hold the same grant.** Each reads its own copy from
+   the OS. Cantrip does not copy private data between them.
+7. **What crosses from a personal conversation into coding work is already
+   governed** by the existing privacy routing
+   (`Sources/Cantrip/PrivacyGateSettings.swift:135-137`). In a cluster the same
+   boundary becomes the boundary between devices: only what may cross that rule
+   may cross devices.
+8. **Private secrets are sealed only to their devices** ([section 11](#11-cluster-secrets)).
+
+This design does not change which model backend sees what. A private session
+still follows the owner's local-or-cloud routing rules on its own device.
+
+A deterministic gate backs rules 2 to 4: randomised placement runs must produce
+zero placements of private work off its device, and an attempt to export a
+pinned session must fail closed.
+
+---
+
+## 9. Session mobility
+
+### 9.1 What a session is made of
+
+| Part | Today | Portable? |
+|---|---|---|
+| Transcript and event log | `messages` and `session_events` rows | Yes, as data |
+| Per-session event sequence | `sessions.last_seq` (`Sources/Cantrip/State/StateDatabase.swift:97`) | Yes, and it must continue unbroken |
+| Context checkpoint | A written block in the transcript (`Sources/Cantrip/ContextCheckpoint.swift`) | Yes, once local references are rewritten |
+| Working tree | A checkout or worktree; tree checkpoints under hidden refs (`Sources/Cantrip/TurnCheckpoints.swift:253-254`) | Yes, through git |
+| Backend session files | Each CLI's own folder on that machine | No. Not copied |
+| Leases, waits, simulators | IDs local to the host | Requested again by name on the target |
+| Process waits | A local process | No |
+
+### 9.2 Why the checkpoint is the handoff point
+
+A context checkpoint already ends one backend session and starts a fresh one
+from a written summary of goal, state, open waits, next steps, evidence and
+workspace. Continuing on another device is the same operation with a different
+machine underneath. Nothing has to be copied out of a CLI's private store, which
+is why the handoff does not depend on any backend's file format.
+
+### 9.3 The handoff bundle
+
+A session moves as one bundle sent directly from the old owner to the new one
+over the node channel:
+
+- session ID and the new session epoch;
+- transcript rows and events up to `last_seq`;
+- the latest context checkpoint, with the workspace section expressed in logical
+  terms (repository key, branch, lease *names*, a simulator *requirement*), which
+  the target rewrites to its own paths and IDs;
+- a working-tree commit, including untracked files that are not ignored (tree
+  checkpoints already capture these, `Sources/Cantrip/TurnCheckpoints.swift:319-324`),
+  pushed to a session ref on the target the same way a gate commit is pushed
+  today (`Sources/Cantrip/TieredGates+Fleet.swift:637-642`);
+- the queue, backend and model settings.
+
+Working-tree refs travel device to device, or to a private bare mirror on a NAS.
+They are **never pushed to the public remote**, since an unfinished tree can
+contain anything. Ignored files such as local environment files do not travel;
+a session that needs one declares it, and the value comes from cluster secrets.
+
+### 9.4 Levels of mobility
+
+| Level | When | How | Loss |
+|---|---|---|---|
+| Pinned | Private data, GUI-bound work, a folder that is not a repository | Does not move | None; it waits |
+| Move between turns | The session is idle | Bundle, then the next turn starts on the target with the resume preamble that exists today (`Sources/Cantrip/Session/ChatSessionRecoveryAndActions.swift:675-690`) | None |
+| Move at a checkpoint | Mid-turn, on drain or rebalancing | The coordinator asks for a checkpoint now; the turn continues on the target | None |
+| Recover after loss | The runner died or vanished | The new owner starts from the last bundle the old one shipped | Work since the last checkpoint |
+
+To bound that last loss, a runner ships its checkpoint and working-tree ref to a
+peer whenever it writes one, not only when asked to move.
+
+### 9.5 Preconditions
+
+- The shared turn-event contract ([section 3.4](#34-work-in-flight-that-this-design-builds-on)),
+  so checkpoints work on every backend and on both hosts.
+- A repository registry in the kernel mapping a repository key to its remote and
+  its path on each device. A device clones on demand.
+- The backend is signed in on the target. A device without a verified sign-in
+  for a backend is not a candidate for sessions on that backend.
+
+### 9.6 Ownership safety
+
+A session has one owner, recorded in the kernel with a session epoch. A move or
+a recovery raises it. An old owner that comes back finds a higher epoch: it
+stops the turn, cannot push to the session ref, and keeps its local work as an
+orphan ref for manual recovery. External actions with no recorded result are
+surfaced, never repeated.
+
+---
+
+## 10. Device onboarding and offboarding
+
+Target: as automatic as security allows.
+
+### 10.1 Discovery
+
+A fresh install looks for a cluster but never joins one by itself.
+
+- **Tailnet.** It asks the local Tailscale client for peers and requests a small
+  discovery document from each. The document holds a cluster ID, a display name
+  and supported protocol versions, and nothing else. A member serves it only to
+  a peer that Tailscale reports as the owner's own device or as carrying the
+  cluster's tag, never to a device shared in from another tailnet.
+- **Local network.** Bonjour, which the LAN listener already uses
+  (`Sources/Cantrip/RemoteLANProtocol.swift:7`).
+- **Manual.** `cantrip cluster join <address>` or a QR code from an existing
+  member.
+
+If a cluster is found, first-run setup offers "Join this cluster" and shows the
+cluster's name and the fingerprint of its key. The owner confirms on the new
+device before it accepts any config or secret, so a device cannot be drawn into
+someone else's cluster. Declining leaves a normal single device.
+
+### 10.2 Trust
+
+Being on the network is never enough.
+
+1. The new device creates a device key pair. The private half stays in the
+   Keychain on a Mac or the Windows credential store.
+2. It sends a join request with its public key and a nonce.
+3. The leader checks the caller's tailnet identity with the local Tailscale
+   client. This is asked of Tailscale, not claimed by the device.
+4. The request appears as an approval card on the owner's paired devices. The
+   card shows the identity Tailscale verified, not the name the device sent;
+   any text the device supplied is truncated and shown as plain text.
+5. **One tap**, behind the biometric approval the clients already use
+   (`ROADMAP.md:45`), admits the device. The paired device signs the approval, so any node can check it
+   and a single compromised node cannot admit a device alone.
+
+What makes one tap sound:
+
+- **The signature covers the whole request:** request ID, the new device's
+  public key, its tailnet node ID, the roles being granted, the nonce and an
+  expiry. An approval cannot be replayed for another key or widened to other
+  roles.
+- **The signing key is itself gated by biometrics** in the secure hardware of
+  the approving device, not only by a screen in the app.
+- **A request arriving over the tailnet** is already bound to a verified device,
+  so the tap is enough.
+- **A request arriving any other way** (Bonjour, a manual address) has no
+  verified identity. The new device shows a short code and the owner types it
+  into the approval card; the code is bound into the signed approval.
+- **Limits.** A request expires after five minutes and allows three attempts at
+  the code. One pending request per device, and requests are rate limited, so
+  approval cards and notifications cannot be flooded.
+- **An approval signed by an owner device that has since been revoked** is
+  refused.
+
+`cantrip cluster approve` on an existing member's console is the fallback when
+no paired device is at hand. It requires an interactive terminal and a local
+password or biometric prompt. It is refused when run by an agent, inside the
+agent sandbox, through the remote API or under `cantrip secret run`.
+
+**Recovery key.** When the second device joins, the cluster creates an offline
+recovery key that the owner stores outside the cluster, for example in a
+password manager. It can sign an approval or a removal when no owner device
+survives. Without it, losing the only owner device would leave nobody able to
+remove it.
+
+**Automatic approval** is off by default. When the owner turns it on, a device
+is admitted without a tap only if the request arrives over the tailnet and
+Tailscale reports that the device carries the cluster's tag. Two notes:
+
+- In Tailscale a tagged device no longer has a user identity; the tag replaces
+  it. So "owned by the same user *and* tagged" cannot both be observed. The tag
+  is the owner's assertion, because only a tag owner can apply it.
+- An automatically approved device starts as a runner and executor only, for
+  work that needs no secret. A vote, a service-host role, signing work and
+  **every** secret, including those scoped to all members, wait for the tap.
+
+### 10.3 Automatic after approval
+
+| Step | What happens |
+|---|---|
+| Capability probe | OS and version, architecture, memory, disk, cores, GPU, installed Xcode versions, simulator runtimes, presence of signing identities, the Windows toolchain, installed backends and whether each is signed in, power source and sleep settings, available routes. |
+| Role assignment | A desktop that stays on is a runner and executor and is *offered* as a voter. A laptop or anything on battery is an ephemeral runner and executor and is never a voter; its turns move at a checkpoint when it sleeps. A device with no engine is a voter, executor or service host only. |
+| Config sync | Cluster-scoped settings, agent policy, the skills and rules library, server definitions without credentials, and the repository registry. Device-scoped settings and private grants do not sync. Anything that can cause code to run on a device (hooks, tool-server commands, skills, policy) is versioned and signed with an owner device's approval; a device applies only signed versions, so one compromised member cannot push commands to the rest. |
+| Secrets | Secrets whose scope includes the new device are re-sealed to its key by a device that can already read them ([section 11](#11-cluster-secrets)). |
+| Repositories | Cloned on first need, not up front. Worktrees are created per session. |
+| Canary period | The device takes light work first: read-only tasks and light gates. Its first gate results are compared with a trusted device running the same commit. After a set number of agreeing results it takes heavy work. Disagreements or failures send it back to canary and raise an alert. |
+
+### 10.4 Steps that stay manual by design
+
+| Step | Why it stays manual |
+|---|---|
+| **The owner signs in to each AI backend on the device** | Owner decision: backend logins are not shared through the cluster. Each device has its own login, so one device can be signed out without touching the others, and rotating refresh tokens are never shared between machines. A device stays **out of session-runner placement for a backend until that backend's sign-in on the device is verified** by the probe. |
+| **Granting access to private data** | The OS does not let software grant it, and per-device opt-in is the privacy boundary. Without the grant the device simply has no private capability. |
+| **Automatic login and disk unlock after a reboot** | An admin choice with security consequences. It is needed only where unattended recovery of a GUI session matters (simulators, signing). |
+| **Signing certificates and profiles** | Private signing keys are installed by the owner. Cantrip detects them and never exports them. |
+| **Tailscale sign-in and tagging** | Belongs to the tailnet's admin. |
+| **Turning on SSH for an attached worker** | An OS setting; only needed for the agentless tier. |
+| **Power settings on a voter** | A device may only vote if it does not sleep; the owner confirms this once. |
+
+The probe reports each pending manual step by name in `cantrip cluster status`,
+so nothing is silently missing.
+
+### 10.5 Offboarding
+
+Planned removal:
+
+1. `cantrip cluster drain <device>`: no new placements; running turns finish or
+   checkpoint and move; jobs finish or are cancelled at the deadline; leases are
+   released; services move; the coordinator lease is handed over if held.
+2. `cantrip cluster remove <device>`: its key is revoked in the kernel and
+   refused by every node; it is removed from the voters one membership change at
+   a time and never below a majority; secrets sealed to it are re-keyed.
+3. The device erases its cluster material: key, synced config, kernel copy and,
+   if asked, cached repositories.
+
+A lost or stolen device: `cantrip cluster remove <device> --lost`, approved from
+a paired device or with the recovery key. The key is revoked at once and the
+membership epoch rises, so every node refuses the device, including nodes that
+were offline when it happened and learn the new epoch on return. Its sessions
+resume elsewhere from their last shipped checkpoint, and every secret it could
+read is listed for rotation at its source, because revocation cannot recall a
+value the device has already seen. On the lost device itself, disk encryption is
+the only thing protecting its key at rest. The owner is reminded to sign the device out of each AI backend
+and remove it from the tailnet.
+
+### 10.6 Commands and the status view
+
+```
+cantrip cluster status [--json]
+cantrip cluster join [<address>]              # on the new device
+cantrip cluster approve <request>             # on a member, or one tap on a paired device
+cantrip cluster cordon | uncordon <device>    # stop or resume new placements
+cantrip cluster drain <device> [--deadline 10m]
+cantrip cluster remove <device> [--lost]
+cantrip cluster voters add | remove <device>
+cantrip cluster promote <device>              # manual standby promotion only
+cantrip cluster upgrade [--device <device>] [--pause | --resume | --abort]
+cantrip cluster dissolve                      # back to one device
+```
+
+Device states: `joining`, `canary`, `ready`, `cordoned`, `draining`, `drained`,
+`suspect`, `asleep`, `offline`, `removed`.
+
+An illustration of the status view (not real output):
+
+```
+Cluster · 5 devices · coordinator desk-a (epoch 42) · kernel 3 of 3 voters
+
+DEVICE   ROLES                               STATE    VERSION   LOAD
+desk-a   coordinator runner executor voter   ready    1.4-12    6 of 16 GB · 1 of 2 slots
+desk-b   runner executor service voter       ready    1.4-12    9 of 48 GB · 0 of 4 slots
+laptop   runner executor (ephemeral)         asleep   1.4-12    last seen 3 h ago
+pc       runner executor (ephemeral)         offline  1.4-11    last seen 2 d ago
+nas-a    voter service                       ready    store     —
+
+CAPABILITIES
+desk-a   xcode simulator signing testflight private:mail private:messages
+desk-b   xcode gpu-metal voice
+laptop   swift-macos
+pc       windows gpu-cuda
+nas-a    docker
+
+BACKENDS (signed in)
+desk-a   all four
+desk-b   two of four · sign in to enable the others
+laptop   one of four
+
+NEEDS YOU
+desk-b   grant private-data access to enable private capabilities (optional)
+HOLDS
+deploy hold on desk-a until the measurement reports
+```
+
+---
+
+## 11. Cluster secrets
+
+Secrets for services and projects should be available on all of the owner's
+devices. AI backend logins are excluded by owner decision
+([section 10.4](#104-steps-that-stay-manual-by-design)).
+
+### 11.1 What exists today
+
+A Bitwarden folder is the source of truth; each item is cached in the host's
+Keychain; a command receives values through `cantrip secret run` as environment
+variables or files; models, clients and logs see only names; output is masked
+(`Sources/Cantrip/Secrets.swift:4-7`, `:386-390`,
+`Sources/Cantrip/SecretKeychain.swift:5-8`,
+`Sources/Cantrip/SecretMasking.swift:5-7`, `docs/privacy-and-memory.md:523-554`).
+The cache exists on one machine.
+
+### 11.2 Design
+
+1. **A native sealed store in the kernel.** Each secret is encrypted once with a
+   random data key, and that key is sealed separately to the device key of every
+   device allowed to read it. The ciphertext lives in the kernel, so it
+   replicates with it, needs no extra server, and stays readable when a NAS is
+   down. A voter that is not a recipient, such as a NAS, holds ciphertext it
+   cannot open.
+2. **Proven primitives only.** Sealing uses libsodium sealed boxes or age
+   recipients, and an authenticated cipher from the same library for the value.
+   Device private keys live in the Keychain on a Mac and the credential store on
+   Windows. No cipher or key-agreement scheme is written for this.
+   - **Every version is a signed envelope.** Sealing alone does not say who
+     wrote a value, so a voter that cannot read a secret could still swap or
+     roll back its ciphertext. Each version is signed by the device that wrote
+     it, with the secret's ID, version number and scope covered by the
+     signature. A reader checks that the signer is a current member inside the
+     secret's scope and that the version is not older than one it has seen.
+   - **Scope and membership records are approved by an owner device.** A device
+     re-seals a secret for a newcomer only against those signed records, so no
+     member can widen a scope by itself.
+3. **Per-secret scope.** A scope names devices, roles or both: for example "all
+   members", "devices with `signing`", or one named device. Roles resolve to
+   devices when the secret is sealed. A private-data secret is scoped to its
+   device and is never sealed to another. Because scope is enforced by who holds
+   a sealed copy of the key, a device outside the scope cannot read the secret
+   even with the whole kernel in hand.
+4. **Delivery.** Values are handed to a process as environment variables at
+   launch, through the existing `cantrip secret run` path. That path can also
+   hand a value over as a one-read pipe or a private file
+   (`Sources/Cantrip/Secrets.swift:386-390`), which is preferred where the
+   command accepts it, because environment variables are inherited by child
+   processes. Values are never written into prompts, transcripts, logs or the
+   repository. Existing masking stays on as a second line of defence; it is
+   best effort and will not catch every re-encoding of a value.
+5. **Agents do not see raw values.** A secret goes to the specific command that
+   needs it, not into an agent's ambient environment. An agent runs as the same
+   user, so the store is also closed to it directly: the device key is readable
+   only by Cantrip's own signed binary, as the Keychain cache is today
+   (`Sources/Cantrip/SecretKeychain.swift:5-8`); the kernel files are owner-only;
+   and the agent sandbox denies both. This is backed by a gate: a canary secret
+   is injected into a job, and an agent turn that is told to reveal its
+   environment, read the kernel files and read the device key must not surface
+   the canary in the transcript, the event stream, the journal or any log.
+6. **Audit, rotation and revocation.**
+   - Each delivery is recorded: secret, version, device, the job or session,
+     and time. Entries form an append-only chain in which each entry includes
+     the hash of the one before and is signed by the delivering device. The
+     entry is written to the device's local chain before the value is released,
+     and copied to the kernel when it is reachable, so an outage never blocks a
+     job and a later edit to the log is detectable.
+   - Rotation writes a new version and re-seals it; old versions are kept only
+     as long as a running job needs them.
+   - Removing a device removes its sealed copy, re-keys every secret it could
+     read, and lists those secrets for rotation at their source.
+7. **New devices.** After approval, any device that can already read a secret
+   re-seals its key for the newcomer if the scope includes it. If no reader is
+   online, the secret is pending for that device and status says so.
+8. **One device.** With a single device the store is the local kernel plus the
+   Keychain, and behaves as the cache does today.
+
+Two limits, stated plainly:
+
+- **The audit log is cooperative.** Decryption happens on the device, so the log
+  is written by Cantrip's own code at delivery. The chain makes tampering with
+  past entries detectable, but a compromised device that holds a key can still
+  decrypt without logging. A server that mediates every read could enforce the
+  log, at the price of being a server that must be up. For one owner's devices
+  the trade is judged worth it.
+- **Names are visible to voters.** A voter that cannot read a secret still sees
+  its name and scope. Names should not carry sensitive detail.
+- **Revocation cannot unsee.** A removed device may have kept values it read.
+  That is why removal produces a rotation list instead of claiming safety.
+
+### 11.3 Alternatives
+
+| | Native sealed store (recommended) | Vaultwarden, self-hosted | Bitwarden Secrets Manager (cloud) | Infisical, self-hosted | OpenBao or Vault on a NAS | SOPS with age in git |
+|---|---|---|---|---|---|---|
+| Extra server | None | One container | Vendor cloud | App plus PostgreSQL plus Redis | One server; three for high availability | None |
+| Works with a NAS down | Yes | No, if hosted there | Yes | No, if hosted there | No, unless clustered | Yes |
+| Works offline | Yes | On the LAN | No | On the LAN | On the LAN | Yes |
+| Per-device scope | Cryptographic, by recipient | By account or collection | By machine account | By identity and environment | By policy | Cryptographic, by recipient |
+| Read audit | Cooperative | Server events | Server events | Server audit log | Server audit log, enforceable | None |
+| Rotation and revocation | Re-key plus rotation list | Manual | Manual, per token | Built in for some sources | Built in, including dynamic secrets | Re-encrypt and commit; old ciphertext stays in history |
+| Operating burden | None beyond Cantrip | Low | None | High for a home | Highest: unsealing after every restart | Low, needs care with history |
+| Fit | Matches "no extra server" and "survives a NAS outage" | A password manager, not a machine-secrets service | Puts machine secrets in a cloud, against local-first | More than this fleet needs | Strongest audit, heaviest to run | Closest in spirit; lacks audit and runtime scope |
+
+**Recommendation:** the native sealed store. It is the same idea as SOPS with
+age, sealing to recipients, kept in the kernel instead of git so that scope,
+audit and rotation have a home. Bitwarden in the cloud stays where it is for
+human logins through the read-only tool the owner already uses; it is not used
+for machine secrets.
+
+One decision follows from the current code: today's machine secrets are authored
+in a Bitwarden folder. Either the native store becomes the source of truth after
+a one-time import (recommended, so machine secrets have a single local home), or
+the folder stays the place secrets are written and the native store only
+distributes them.
+
+---
+
+## 12. The client endpoint
+
+iPhone, Watch, Familiar, the Home window, the Windows client and the browser
+client all need one way in that survives a change of leader.
+
+### 12.1 Three ways for a client to find the leader
+
+| | A. Any-node gateway | B. Client-side member list with redirect | C. Tailscale service name |
+|---|---|---|---|
+| How it works | Every member accepts client connections and forwards to the leader, and to a session's owner for its stream | The client stores the list of members, tries them in order, and any member answers with the current leader | One name and virtual address in the tailnet, advertised by whichever device leads |
+| Client changes | A device key, issued automatically over the existing pairing. Other members go in today's fallback address | A list refresh and following a leader hint, in each client code base | None beyond a new address |
+| Extra hop | Yes, when the contacted member is not the leader | No | No |
+| Works on the LAN and through a fallback tunnel | Yes | Yes | No. Tailnet only |
+| Depends on | Knowing at least one live member | Nothing external | Tailscale; hosts must use tag-based identity; the advertisement must be approved; failover speed is set by Tailscale |
+| Private content | Passes through the contacted member in memory | Client talks to the owning device directly | Follows the leader, then as in A |
+| Weakness | A single remembered address is still a single point of failure | More client work, in two code bases | Ties the mechanism to one vendor; unusable for a non-tailnet setup |
+
+### 12.2 Recommendation: B on top of A, with C as an optional alias
+
+1. **Every member is a gateway (A).** Any member is a valid way in for a client
+   that holds a device key ([section 12.5](#125-pairing-and-owner-identity-on-every-node)).
+   The key is issued automatically over the client's existing pairing the first
+   time an updated client connects, with no re-pairing. Until member lists
+   arrive, a client can already save a second member in the fallback address it
+   supports today (`Clients/CantripIOS/Sources/ServerProfiles.swift:13-26`).
+2. **Clients learn the member list (B).** A client receives the list at pairing
+   and refreshes it on every connection. It tries members by the existing route
+   preference (`Clients/CantripIOS/Sources/Remote/CantripRemoteTransport.swift:249-260`),
+   and each response names the current leader so the client can go straight
+   there. For a private session it connects directly to the owning device.
+3. **A Tailscale service name (C) is one more entry in the list** for owners who
+   want a single memorable address. It is not required, and devices that would
+   have to switch to tag-based identity for it do so only if the owner chooses.
+
+Forwarding has rules of its own:
+
+- Members authenticate each other with their device keys in both directions.
+  The client's token is never used between members.
+- A forwarded request carries the client's identity as a claim signed by the
+  member that authenticated it, and the receiver checks the client is still
+  paired. A member cannot invent requests on a client's behalf.
+- The member-to-member listener is separate from the client API, bound only to
+  the routes members use, and absent until a device has joined a cluster.
+- Joining a cluster never turns on remote control or the LAN listener on a
+  device. Those remain the owner's settings.
+
+The reasoning: A alone leaves one remembered address as the weak point; C alone
+excludes the LAN and fallback routes the clients already use and makes a vendor
+feature a correctness dependency; B is the only option that is correct by itself
+on every route, and A makes it deployable before every client is updated.
+
+The iPhone, iPad, Familiar and Home window clients share one remote stack, so
+B is implemented once there and once in the Windows client. The Watch reaches
+the host through the phone or its own signed route
+(`Sources/Cantrip/WatchInternetRoute.swift:4-12`); that route is published by
+the leader and moves with it.
+
+### 12.3 Reconnecting during a failover
+
+- The client's stream drops. It retries across the member list with backoff.
+- A member that has no leader yet answers "electing, retry shortly", not an
+  error. The client shows "Reconnecting".
+- Messages the user sends meanwhile wait in the client's outbox and are sent
+  with their idempotency key, which the host already deduplicates
+  (`idempotency_keys`, `Sources/Cantrip/State/StateDatabase.swift:232`).
+- Target: connected again within 60 seconds of a leader loss, with no user
+  action.
+
+### 12.4 Resuming streams from the last sequence seen
+
+Sessions already carry a per-session sequence that survives restarts
+(`Sources/Cantrip/State/StateStore.swift:198-204`), and clients keep their
+cursor per session. The cluster keeps three rules:
+
+1. **The owner assigns the sequence.** The session's runner numbers events. The
+   gateway and the leader never do, so a change of leader cannot disturb it.
+2. **The sequence continues across owners.** `last_seq` travels in the handoff
+   bundle and the new owner continues from the next number.
+3. **Doubt means resync.** If the new owner cannot prove it has every event up
+   to the client's cursor, for example after recovering from a lost runner, it
+   sends the existing `resync` event and the client fetches a snapshot
+   (`Sources/Cantrip/RemoteControl/RemoteSSEBroker.swift:186-192`). A gap is
+   never papered over.
+
+On reconnect the client presents its cursor exactly as today. The member it
+reached forwards the replay request to the session's owner, which answers from
+its durable log. Cluster-wide views (the tab list, status) are snapshots built
+from the kernel, re-sent whole after a reconnect.
+
+### 12.5 Pairing and owner identity on every node
+
+Today a client holds one shared token for one host, and the LAN key derives from
+it (`Sources/Cantrip/RemoteControlServer.swift:572-576`, `:1033-1037`).
+
+- **Paired clients move into the kernel.** Each record holds a device ID, its
+  kind, a verifier for its credential (a public key, or a hash for the legacy
+  token), whether it is an owner device, its push subscription and a revocation
+  time. The kernel never holds a credential a voter could use. Every member
+  reads the same records, so pairing with one member is pairing with the cluster
+  and survives any failover.
+- **Per-device keys come first.** Phones and desktops get the same kind of
+  device key the Watch already has, before any second member serves clients.
+  That allows one device to be revoked without re-pairing the rest, and it is
+  what signs a device-join approval ([section 10.2](#102-trust)).
+- **The shared token is not spread around.** Handing today's one token to every
+  member would let a single compromised member act as any client and
+  impersonate other members on the LAN. Through phases 1 and 2 only the one
+  coordinator serves clients, so the token stays where it is. In phase 3 a
+  client that still uses the token is served only by the member it paired with;
+  clients with a device key get failover. Each member's LAN key is derived
+  separately from its own ID. The token is retired once every client holds a
+  key, with a stated end date.
+- **Owner identity is a set of owner devices**, not a property of the leader.
+  Approvals are signatures any node can verify.
+- **Push follows the coordinator.** The push key becomes a cluster secret sealed
+  to coordinator-capable members, and subscriptions live in the kernel, so
+  notifications continue after a failover.
+- **Certificates.** Each member serves its own name. Nothing needs a certificate
+  to move.
+
+### 12.6 Versioning
+
+There is no API version today (`Clients/CantripIOS/Sources/Remote/CantripRemoteAPI.swift:391-396`).
+The cluster adds one: the health response gains the protocol version, the
+cluster ID, the member list revision and the leader. Clients ignore unknown
+fields, so this is additive.
+
+---
+
+## 13. Cluster-wide leases and deploy holds
+
+### 13.1 Leases
+
+| | Today | In a cluster |
+|---|---|---|
+| Storage | A JSON file on the host (`Sources/Cantrip/ResourceLeases.swift:147-165`) | The kernel |
+| Scope | The host | `device` (default, unchanged) or `cluster` |
+| Identity | A random UUID | The same, plus a **generation** that only increases per resource |
+| Expiry | TTL, owner exit, tab close (`:64-80`) | The same, plus owner device declared lost |
+| Use by gates | Read from the dispatcher's file (`Sources/Cantrip/TieredGates+Fleet.swift:210-222`) | Read from the kernel by placement, on any device |
+
+- `cantrip lease acquire <resource> --scope cluster` takes a lease every device
+  honours. `fleet-exclusive:<device>` and the per-device exclusive names keep
+  their meaning and become visible everywhere.
+- A holder presents its generation when it acts. A device rejects a generation
+  older than the newest it has seen, so a holder that paused past its TTL cannot
+  act on a lease someone else now holds.
+- Device-local resources (build slots, simulator leases) stay with the device
+  that owns them. The cluster asks; it does not reach in.
+- If no quorum is available, no new cluster lease is granted. Exclusive work
+  waits and does not guess.
+
+### 13.2 Deploy holds
+
+Deploy holds are in flight in a sibling branch ([section 3.4](#34-work-in-flight-that-this-design-builds-on)).
+The cluster adds scope:
+
+- `cluster`: nothing is upgraded anywhere.
+- `device:<id>`: that device is skipped; the rest may proceed.
+- `role:coordinator`: the coordinator is not restarted and leadership is not
+  moved.
+
+A hold has a source (a wait, a lease, a person, a measurement), a reason and an
+optional end time, and lives in the kernel so every device sees the same answer.
+A rolling upgrade reads holds before each device. `cantrip cluster status` lists
+them.
+
+---
+
+## 14. Rolling upgrades with mixed versions
+
+### 14.1 Compatibility rules
+
+- **Protocol.** Every member states a cluster protocol version when it connects.
+  A member supports the current version and the one before. Older members are
+  refused with a clear message.
+- **Features.** A feature that needs every member turns on only when the lowest
+  version in the cluster supports it. Until then members behave as the older
+  version.
+- **Kernel schema.** Changes are spread over two releases: first add, with both
+  shapes written and read; then, once no member needs the old shape, remove.
+  A member never refuses a kernel because it is one step newer. This replaces
+  today's rule of refusing any newer database
+  (`Sources/Cantrip/State/StateDatabase.swift:1058-1070`) for the kernel only;
+  the per-device session database keeps its rule.
+- **Session moves.** A session moves only between members whose versions both
+  understand its bundle; otherwise it stays where it is until its target is
+  upgraded.
+- **Both hosts.** The macOS host and the Windows host are built from the same
+  commit by the release train. Contract fixtures from the previous release are
+  replayed against the current one and the reverse, on both hosts.
+
+### 14.2 Order and safety
+
+1. **Build once.** A device with the signing capability builds and signs the
+   artifact and records its verification stamp. Other devices install that
+   artifact and check its signature and stamp; they do not rebuild.
+2. **One device at a time:** cordon, drain (turns finish or move at a
+   checkpoint), install through the existing staged-update path
+   (`Makefile:331-336`) and `cantrip restart --when-idle`
+   (`Sources/Cantrip/QueueAndRestartCLI.swift:18-24`), health check, canary
+   soak, uncordon.
+3. **Order:** an ephemeral or non-voting device first as the canary, then voters
+   that are not the coordinator, then the coordinator last after handing its
+   lease to an upgraded member.
+4. **Quorum check.** A voter is not restarted if doing so would leave fewer than
+   a majority. With one voter already down, the upgrade waits.
+5. **Holds.** A device under a deploy hold is skipped and reported.
+6. **Stop on failure.** A failed health check pauses the rollout and reinstalls
+   the previous build on that device. Nothing proceeds without the owner.
+7. **Offline devices** are upgraded when they return, before they take work, if
+   they are more than one version behind.
+
+The store sidecar is upgraded by the same loop, one voter at a time.
+
+---
+
+## 15. Failure scenarios
+
+| Scenario | Expected behaviour | Loss |
+|---|---|---|
+| **Coordinator device dies** | Its lease stops renewing. Within about 15 seconds an eligible member takes the lease with the next epoch and rebuilds dispatch from the kernel. Runners elsewhere never stopped. Clients reconnect through any member and resume from their cursors. Sessions that were running *on* the dead device resume on another from their last shipped checkpoint if movable, or wait if pinned. Intents without a result are shown as "outcome unknown". | No acknowledged kernel write. For sessions on that device, work since their last checkpoint. |
+| **Network partition** | The side with a majority of voters continues and, if needed, elects a coordinator with a higher epoch. A coordinator on the minority side cannot renew, stops dispatching within the lease period and tells its clients it is read-only. Runners on the minority side keep their current turns going and buffer events, but receive no new work and no new cluster lease. When the network heals, the higher epoch wins; stale commands are rejected; buffered events are delivered in order. | None in the kernel. No job is dispatched twice. |
+| **NAS voter lost** | Two of three voters remain, so nothing changes for work. Status shows the kernel as degraded and an alert is raised. The rolling upgrade refuses to restart either remaining voter. The owner promotes the standby NAS with `cantrip cluster voters add`. If the NAS also held the private git mirror, working-tree refs go device to device. Secrets are unaffected. | None. |
+| **Laptop sleeps mid-turn** | On the sleep notice the runner asks for a checkpoint, ships the bundle and releases the session if time allows, and the turn continues elsewhere. If it sleeps before finishing, the coordinator marks it asleep and waits a grace period, since laptops often return. After the grace period the session epoch is raised and the session resumes elsewhere from the last shipped checkpoint. When the laptop wakes it sees the higher epoch, stops, and keeps its local work as an orphan ref. | Nothing on a clean handoff. Otherwise work since the last shipped checkpoint, which stays recoverable on the laptop. |
+| **Runner process crashes, device stays up** | The device restarts the runner, which resumes from its journal as today (`Sources/Cantrip/ChatSession.swift:214`). The session does not move. | As today. |
+| **Quorum lost (two of three voters down)** | The kernel is read-only. Each device continues the turns it already owns and serves clients connected to it directly. No new placements, no cluster leases, no deploys. The owner can force one device to single mode, which raises the epoch and requires an approval from a paired device. | No acknowledged write. Work continues locally. |
+| **A removed device comes back** | Its key is refused by every member. It holds nothing it can use: its sealed secrets were re-keyed and rotated. | None. |
+| **Clocks disagree** | No effect on safety. Leases never compare wall clocks. | None. |
+| **Tailscale is down, the LAN is up** | Members reach each other over Thunderbolt or Ethernet, which already rank first (`Sources/Cantrip/Fleet/FleetSSHRoute.swift:21`). Clients on the LAN use the LAN route. | None on the LAN. |
+| **A device fails mid-upgrade** | The rollout pauses. That device reinstalls the previous build. The rest of the cluster runs on, in a mix of two adjacent versions, which is supported. | None. |
+| **The device with private data is off** | Private sessions and Home conversations that depend on it wait. They are not failed over, by design. Other work continues. | None; availability of private work only. |
+
+---
+
+## 16. Phased plan
+
+Each phase ships and is useful alone. No phase requires a later one. Every phase
+ends with the single-device gate still passing, both hosts passing the same
+fixtures, and its new obligations recorded in `Verification/ledger.json` with a
+negative control.
+
+Sizes are relative to each other, not estimates of time.
+
+### Phase 1: device identity, capability registry, onboarding and offboarding
+
+*One coordinator, as today. No replication.* Size: medium.
+
+Delivers:
+- The kernel interface with its local SQLite backing, on both hosts.
+- Device keys; `cantrip cluster join`, `approve`, `status`, `cordon`, `drain`,
+  `remove`; approval by one tap on a paired device.
+- The capability probe; placement that reads the registry; `workers.json` kept
+  for attached SSH workers.
+- The backend sign-in check that gates runner placement.
+- Cluster-scoped leases with generations; deploy-hold scopes.
+- The sealed secret store with signed versions, its delivery path and its
+  audit chain; signed config sync; the offline recovery key.
+- A protocol version in the health response.
+
+Done when:
+1. A fresh install with no cluster starts no extra process and opens no extra
+   port; `cantrip cluster status` shows one device with every role; start time
+   and idle memory are within 2 percent and 5 MB of the baseline taken before
+   the phase. The gate fails when a sidecar is deliberately started.
+2. Every member-capable device in the fleet joins with one command and one tap,
+   with no hand-edited file. The probe's report matches a manual check of Xcode
+   versions, simulator runtimes, memory, disk, GPU and Windows toolchain on each.
+3. A join is refused with no approval, a wrong code, a replayed approval, an
+   approval widened to other roles, an approval from a revoked owner device, or
+   a revoked device key; and `cantrip cluster approve` is refused when run by an
+   agent or without a terminal. Each is a test with a negative control.
+4. Over 10,000 randomised placements, zero place private, signing or simulator
+   work on a device lacking the capability, and zero place a session on a device
+   whose sign-in for that backend is unverified.
+5. `drain` leaves zero running jobs on the device by the deadline and no new
+   placement afterwards; after `remove`, the device's key is refused by every
+   member within 5 seconds.
+6. A cluster lease taken on one device blocks another; generations only rise; an
+   action with a stale generation is rejected.
+7. The canary-secret gate passes: a value injected into a job appears in no
+   transcript, event stream, journal or log, including when an agent turn tries
+   to read its environment, the kernel files and the device key. A device
+   outside a secret's scope cannot decrypt it given the full kernel. A swapped
+   or rolled-back secret version, an unsigned config change and an edited audit
+   entry are each detected and refused.
+8. A member one protocol version behind joins and works; two behind is refused
+   with a message naming the fix.
+9. The Windows host passes the same kernel and protocol fixtures as the macOS
+   host.
+
+### Phase 2: remote session runners and session mobility
+
+*Still one coordinator.* Size: large. Depends on the shared turn-event contract.
+
+Delivers: sessions that run on any member; the handoff bundle; moves between
+turns and at checkpoints; recovery after a runner is lost; the repository
+registry with clone on demand; sleep handling for ephemeral devices.
+
+Done when:
+1. A coding session with no private data runs a complete turn on a second
+   device, and the client's normalised event stream equals a local run's for the
+   same fixture, on the iPhone client, the Home window and the Windows client.
+2. An idle session moves between two devices that already have the repository
+   in under 30 seconds, and its next turn passes the same task check as an
+   unmoved session.
+3. A session moves at a checkpoint mid-turn and finishes on the target; the
+   intent log shows each external action exactly once.
+4. With the runner device killed mid-turn, the session resumes elsewhere from
+   its last shipped checkpoint within the grace period plus 60 seconds; the old
+   runner, restarted, is refused when it pushes or appends.
+5. Simulated lid close: the clean path hands off with no loss; the forced path
+   recovers as in item 4. Both are tests.
+6. A pinned session refuses to move and its bundle export fails closed.
+7. A client that reconnects mid-turn to a session owned by another device
+   receives every event exactly once, or one `resync`; the stream replay model
+   is extended to a remote owner and checked.
+8. On the 16 GB control host, with coding sessions placed elsewhere, memory used
+   by agent CLI processes falls by at least 70 percent under the same workload
+   and swap stays at zero over 24 hours, measured by fleet telemetry.
+
+### Phase 3: replicated coordinator, failover and the client endpoint
+
+Size: large. Starts with a spike whose results are appended to this document.
+
+Entry spike (decides whether the recommendation stands):
+- Three voters including a NAS container. Measure failover time, sidecar memory,
+  and write latency for a lease renewal.
+- Confirm the sidecar can be signed and notarised inside the app, how the
+  local-network prompt behaves, and that the Windows build is acceptable.
+- A model-checked specification of the coordinator lease and session ownership
+  under `Specs/tla/`, each with a broken variant the checker must reject.
+
+Delivers: the replicated kernel backing; the coordinator lease and epochs;
+intent records; per-device client keys; every member as a gateway with mutual
+authentication between members; client member lists and leader hints; paired
+clients and push in the kernel; retirement of the shared token; the refusal of
+two-voter setups; manual standby promotion if the owner wants it.
+
+Done when:
+1. Killing the coordinator 20 times: a new coordinator within 30 seconds at the
+   95th percentile; all five client kinds reconnect within 60 seconds with no
+   user action; zero acknowledged kernel writes lost.
+2. Across 1,000 randomised fault schedules in a deterministic simulation: never
+   two coordinators in one epoch, no write from a stale epoch applied, no job
+   dispatched twice. The model checker proves the same three properties.
+3. With the NAS voter stopped, the cluster stays writable, status shows
+   degraded, and the upgrade preflight refuses to restart a second voter.
+4. Turns running on other devices are not interrupted by a coordinator failover:
+   zero of the test's running turns stop.
+5. Pairing made before a failover still works after it, with no re-pair, and a
+   push notification arrives from the new coordinator. A forwarded request with
+   a forged or missing client claim is refused, and one client can be revoked
+   without affecting the others.
+6. The single-device gate from phase 1 still passes unchanged, and no sidecar
+   runs with fewer than three voters.
+7. An attempt to configure two voters is refused with the explanation in
+   section 4.3.
+
+### Phase 4: services that follow health
+
+Size: medium.
+
+Delivers: a service registry in the kernel; each service declares its
+requirements and where its data lives; stable addresses through the gateway; a
+service moves when its host drains or fails.
+
+Done when:
+1. Draining the device that hosts the Builds page makes the page reachable at
+   the same address from another device within 60 seconds, with the same list of
+   builds.
+2. The same holds for the operations board and the local model API.
+3. A service whose requirement no remaining device meets reports "no eligible
+   host" and does not start somewhere unsuitable.
+4. Simulator and signing work stays on devices with the capability throughout:
+   zero misplacements.
+
+### Phase 5: rolling upgrades with mixed versions
+
+Size: medium. Depends on the release train and deploy holds.
+
+Delivers: `cantrip cluster upgrade`; build once and distribute; the ordered,
+health-gated rollout; automatic pause and reinstall; hold awareness; the
+two-version fixture replay in CI.
+
+Done when:
+1. A full upgrade with a long turn running on every device loses zero turns, and
+   clients see nothing worse than "Reconnecting" for under 60 seconds in total.
+2. A deliberately bad build stops at the canary device, which returns to the
+   previous build without help; no other device is touched.
+3. A device under a deploy hold is skipped and reported, and the rollout
+   completes when the hold lifts.
+4. The upgrade refuses to restart a voter when that would break the majority.
+5. CI replays the previous release's fixtures against the current build and the
+   reverse, on both hosts, and blocks a release that fails either direction.
+
+### Dependencies between phases
+
+```
+Phase 1 ──► Phase 2 ──► Phase 3 ──► Phase 5
+   │                       ▲
+   └────────► Phase 4 ─────┘ (Phase 4 needs only Phase 1; it gains failover from Phase 3)
+```
+
+Phases 1 and 2 give the owner's fleet most of the practical benefit, moving
+agent work off the 16 GB machine, with no replication at all.
+
+---
+
+## 17. Unverified claims and what would verify them
+
+| Claim | Basis | Verified by |
+|---|---|---|
+| rqlite runs acceptably as a sidecar on macOS and Windows and in a NAS container | Project release pages and documentation | Phase 3 spike |
+| rqlite offers non-voting nodes and selectable read consistency | Project documentation | Phase 3 spike |
+| dqlite does not run on macOS | Project FAQ | No action; it is ruled out |
+| LiteFS requires FUSE on Linux and replicates asynchronously | Project documentation | No action; it is ruled out |
+| Litestream is backup and restore with a single writer | Project documentation | Before building the manual standby |
+| A Tailscale service host must use tag-based identity, and services are available on personal plans | Tailscale documentation | Before offering the optional alias |
+| A tagged Tailscale device has no user identity | Tailscale documentation | Before enabling automatic approval |
+| A bundled sidecar can be signed and notarised with the app, and its local-network prompt is manageable | Not yet tested | Phase 3 spike |
+| The fleet's memory snapshot | Supplied by the owner, not re-measured | Phase 2 baseline measurement |
+| The sibling branches' contents | Working notes only; no commits on `origin/main` | When they land |
+| libsodium or age bindings are suitable in both Swift and TypeScript | Library documentation | Start of phase 1 |
+
+---
+
+## 18. Decisions needed before phase 1
+
+1. **Phase order.** Approve phases 1 to 5 as written, or amend.
+2. **Secret source of truth.** The native store becomes the source after a
+   one-time import of the existing folder (recommended), or the folder stays the
+   place secrets are written.
+3. **Automatic approval of new devices.** Off, with one tap always required
+   (recommended as the default), or on for tagged tailnet devices with the
+   restricted starting roles in section 10.2.
+4. **Private content in transit.** Clients connect directly to the owning device
+   for private sessions (recommended), or private content may pass through the
+   gateway device in memory.
+5. **Two-device setups without a witness.** Build manual standby promotion as
+   part of phase 3, or defer it until someone needs it (recommended, since the
+   owner's fleet has a witness).
+6. **Sealing library.** libsodium sealed boxes on both hosts (recommended for
+   binding availability) or age recipients.
+7. **Windows as a coordinator.** Coordinator-capable from phase 3 for parity
+   (recommended), or runner and executor only.
+8. **Where the offline recovery key is kept.** In the owner's password manager
+   (recommended), printed, or not created at all, accepting that losing the only
+   owner device then means rebuilding the cluster.

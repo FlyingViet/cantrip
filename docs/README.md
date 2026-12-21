@@ -56,7 +56,9 @@ of Cantrip.
 
 For implementation details rather than user instructions, see the
 [repository overview](../README.md), [plugin reference](../PLUGINS.md), and
-[backend onboarding guide](../BACKEND-ONBOARDING.md). The iPhone/iPad/Watch client is
+[backend onboarding guide](../BACKEND-ONBOARDING.md). Proposed designs and their
+decision records are under [adr/](adr/), starting with the
+[distributed control plane](distributed-control-plane.md). The iPhone/iPad/Watch client is
 [Cantrip Agent](../Clients/CantripIOS/), the personal companion app is
 [Familiar](../Clients/CantripFamiliar/), and the embedded macOS Home Window plus
 unified **Cantrip for Windows** (full local Windows host + remote client) live in

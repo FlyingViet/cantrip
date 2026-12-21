@@ -227,6 +227,16 @@ Actively landing across parallel branches:
 5. **Broader Feature Map & Cross-Client Verification:**
    Continue expanding end-to-end simulator, host, and Windows automated
    verification coverage in `docs/feature-map.json` via `Scripts/cantrip-verify`.
+6. **Distributed Control Plane Across Peer Devices (proposed, not approved):**
+   Today one host runs the session engine, durable state, queue, gates and the
+   client endpoint, and other devices are SSH workers
+   (`Sources/Cantrip/Fleet/FleetLoadBalancer.swift`). The
+   [design](docs/distributed-control-plane.md) and
+   [ADR 0001](docs/adr/0001-distributed-control-plane.md) propose roles any
+   device can take, a small replicated coordination kernel, session moves at
+   checkpoints, one-tap device onboarding, sealed cluster secrets and rolling
+   upgrades, in five phases that each ship alone. A single device stays the
+   default with no added setup.
 
 ---
 
