@@ -128,6 +128,16 @@ final class RemoteControlServer {
     let mvccHub = RemoteMVCCSnapshotHub()
     var mvccCancellables: Set<AnyCancellable> = []
     var mvccPublishScheduled = false
+    /// Scheduled full publishes run at most this often on average; two may run back to back, so a
+    /// lone change shows at once even just after another. No change waits longer than this.
+    var mvccPublishInterval: DispatchTimeInterval = .milliseconds(100)
+    /// When the publishes so far, spread `mvccPublishInterval` apart, end.
+    var mvccPublishesSpreadUntil: DispatchTime?
+    var mvccPublishTimer: DispatchSourceTimer?
+    /// Tabs with streamed text that isn't in the hub yet.
+    var mvccStreamedSessions: [UUID: ChatSession] = [:]
+    var mvccStreamedRefreshScheduled = false
+    private(set) lazy var homeTasksPublisher = RemoteHomeTasksPublisher(hub: mvccHub, broker: sseBroker)
     /// One-tab states built outside a full publish (`notifySessionMutated`), and full publishes.
     var mvccSessionStateBuilds = 0
     var mvccFullPublishes = 0

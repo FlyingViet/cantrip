@@ -892,6 +892,11 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
               "a step of a quarter second or longer on the main thread is reported by name, a quick one or one off "
               "the main thread isn't, and a real Home run retired while the database is held names the step that "
               "waited"),
+        suite("suite-remote-snapshot-publish", ["RemoteSnapshotPublishXCTests"],
+              "a running server's snapshot publishes: 50 with an unchanged Home list encode nothing, both list "
+              "variants are byte for byte what the main-actor route sends (and its tasks what the old code built), "
+              "encoding is never on the main thread, no homeRevisions tick leaves before the list it names, a "
+              "second of schedule calls stays within the cap and ends with the last state"),
         suite("suite-smart-tier-routes-unpinned", ["SmartTierRoutingXCTests"],
               "Smart tier routing on the real ChatSession: an automated child-tab turn with an inherited pin is "
               "routed (deep kept for a first-pass implementation turn), an owner's pin is not, a model at its own "

@@ -30,7 +30,7 @@ struct RemoteMVCCSessionState: @unchecked Sendable {
 
 /// Immutable, atomically published versioned snapshot of the entire remote read surface.
 struct RemoteMVCCHostSnapshot: Sendable {
-    let version: UInt64
+    var version: UInt64
     let publishedAt: Date
     let cantripHomeEnabled: Bool
     let memoryEnabled: Bool
@@ -46,8 +46,8 @@ struct RemoteMVCCHostSnapshot: Sendable {
     /// Static/low-churn listing envelope (`sections`, `mascotProfile`, revisions, `homeInputs`).
     /// Empty when a structural/settings/home-background change is mid-flight so reads fall back safely.
     let listingMetadataJSON: Data
-    let homeTasksSeparateJSON: Data?
-    let homeTasksFullJSON: Data?
+    var homeTasksSeparateJSON: Data?
+    var homeTasksFullJSON: Data?
     let homeTasksRevision: String
     let homeTasksRevisionWithLiveCards: String
     let homeTasksStorageError: String?
@@ -55,7 +55,7 @@ struct RemoteMVCCHostSnapshot: Sendable {
     /// Compact privacy-safe sidebar status payload for SSE `sessionsStatus` multiplexing.
     let sessionsStatusJSON: Data?
     /// Compact Home section revision stamps for SSE `homeRevisions` multiplexing.
-    let homeRevisionsJSON: Data?
+    var homeRevisionsJSON: Data?
 }
 
 /// Lock-free (unfair-lock atomic pointer swap) MVCC snapshot store.
@@ -67,6 +67,8 @@ final class RemoteMVCCSnapshotHub: @unchecked Sendable {
     private struct State {
         var snapshot: RemoteMVCCHostSnapshot?
         var revokedSessions: Set<UUID> = []
+        /// The Home list is changing: only the publish after the change may put it back.
+        var homeTasksInvalidated = false
         var nextVersion: UInt64 = 1
     }
 
@@ -114,6 +116,7 @@ final class RemoteMVCCSnapshotHub: @unchecked Sendable {
         let next = build(version)
         state.withLock { s in
             s.snapshot = next
+            s.homeTasksInvalidated = false
             // Clear revocations only for sessions that are explicitly public again in `next`.
             for id in next.sessionsByID.keys {
                 s.revokedSessions.remove(id)
@@ -185,6 +188,7 @@ final class RemoteMVCCSnapshotHub: @unchecked Sendable {
 
     func invalidateHomeTasks() {
         state.withLock { s in
+            s.homeTasksInvalidated = true
             guard let snap = s.snapshot else { return }
             s.snapshot = RemoteMVCCHostSnapshot(
                 version: snap.version,
@@ -207,6 +211,25 @@ final class RemoteMVCCSnapshotHub: @unchecked Sendable {
                 sessionsStatusJSON: snap.sessionsStatusJSON,
                 homeRevisionsJSON: snap.homeRevisionsJSON
             )
+        }
+    }
+
+    /// Adds the encoded Home lists, and the Home revisions that go with them, to a snapshot
+    /// published without them. False, changing nothing, when that snapshot is gone or its list has
+    /// changed since. Thread-safe, so a busy main thread doesn't hold the lists up.
+    func installHomeTasks(_ encoded: RemoteHomeTasksPublisher.Encoded, for key: RemoteHomeTasksPublisher.Key,
+                          homeRevisionsJSON: Data?) -> Bool {
+        state.withLock { s in
+            guard !s.homeTasksInvalidated, var next = s.snapshot,
+                  next.homeTasksRevision == key.separateRevision,
+                  next.homeTasksRevisionWithLiveCards == key.fullRevision else { return false }
+            next.version = s.nextVersion
+            s.nextVersion &+= 1
+            next.homeTasksSeparateJSON = encoded.separate
+            next.homeTasksFullJSON = encoded.full
+            next.homeRevisionsJSON = homeRevisionsJSON
+            s.snapshot = next
+            return true
         }
     }
 
@@ -278,10 +301,12 @@ extension RemoteControlServer {
         server.scheduleMVCCPublish()
     }
 
-    /// A streamed text or thinking delta changed `session`. Its state in the hub is rebuilt by the
-    /// one full publish that ends this main-queue turn, not once (or more) per delta: that
-    /// publish reads the reply and `latestSeq` together, after the delta's SSE frame has its
-    /// sequence number. A tab turned private still leaves every hub at once.
+    /// A streamed text or thinking delta changed `session`. Its state in the hub is rebuilt once
+    /// when this main-queue turn ends, not once (or more) per delta: by the full publish, or on its
+    /// own while the next full publish waits out `mvccPublishInterval`. Either reads the reply and
+    /// `latestSeq` together, after the delta's SSE frame has its sequence number. A delta changes
+    /// nothing in the tab list's envelope, so that stays readable. A tab turned private still
+    /// leaves every hub at once.
     @MainActor
     static func noteSessionStreamed(_ session: ChatSession) {
         guard let server = activeServer else { return }
@@ -290,10 +315,25 @@ extension RemoteControlServer {
             return
         }
         guard !session.isLocalPrivate, session.id != ChatSession.privateLocalID else { return }
-        if session.isCantripHomeRun {
-            server.mvccHub.invalidateListing()
-        }
+        server.mvccStreamedSessions[session.id] = session
         server.scheduleMVCCPublish()
+    }
+
+    /// Streamed tabs are current when the turn ends even while the full publish waits, so a client
+    /// that reads a tab after a delta never gets an older reply than the delta.
+    @MainActor
+    private func refreshStreamedSessionsAfterTurn() {
+        guard !mvccStreamedRefreshScheduled, !mvccStreamedSessions.isEmpty else { return }
+        mvccStreamedRefreshScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.mvccStreamedRefreshScheduled = false
+            let sessions = self.mvccStreamedSessions.values
+            self.mvccStreamedSessions = [:]
+            for session in sessions {
+                if let state = self.buildMVCCSessionState(session) { self.mvccHub.upsertSession(state) }
+            }
+        }
     }
 
     @MainActor
@@ -406,6 +446,9 @@ extension RemoteControlServer {
         let teardown: @MainActor () -> Void = { [weak self] in
             self?.mvccCancellables.removeAll()
             self?.mvccPublishScheduled = false
+            self?.mvccPublishTimer?.cancel()
+            self?.mvccPublishTimer = nil
+            self?.mvccStreamedSessions = [:]
         }
         if Thread.isMainThread {
             MainActor.assumeIsolated(teardown)
@@ -414,15 +457,40 @@ extension RemoteControlServer {
         }
     }
 
+    /// A full publish at the end of this main-queue turn or, when the cap is reached
+    /// (`mvccPublishInterval`), as soon as it allows. Changes until then share it, and it reads the
+    /// state as it is when it runs, so the last change of a burst is always published.
     @MainActor
     func scheduleMVCCPublish() {
-        guard !mvccPublishScheduled else { return }
-        mvccPublishScheduled = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.mvccPublishScheduled = false
-            MainThreadWork.step("remote-snapshot.publish") { self.publishMVCCSnapshot() }
+        if !mvccPublishScheduled {
+            mvccPublishScheduled = true
+            let now = DispatchTime.now()
+            let earliest = mvccPublishesSpreadUntil.map { $0 - mvccPublishInterval } ?? now
+            if earliest <= now {
+                DispatchQueue.main.async { [weak self] in self?.runScheduledMVCCPublish() }
+            } else {
+                let timer = DispatchSource.makeTimerSource(queue: .main)
+                timer.schedule(deadline: earliest, leeway: .milliseconds(5))
+                timer.setEventHandler { [weak self] in
+                    MainActor.assumeIsolated { self?.runScheduledMVCCPublish() }
+                }
+                mvccPublishTimer = timer
+                timer.resume()
+            }
         }
+        if mvccPublishTimer != nil { refreshStreamedSessionsAfterTurn() }
+    }
+
+    @MainActor
+    private func runScheduledMVCCPublish() {
+        guard mvccPublishScheduled else { return }  // detached meanwhile
+        mvccPublishScheduled = false
+        mvccPublishTimer?.cancel()
+        mvccPublishTimer = nil
+        MainThreadWork.step("remote-snapshot.publish") { publishMVCCSnapshot() }
+        // Counted from the end, so a slow publish on a busy Mac still leaves the thread free after it.
+        let now = DispatchTime.now()
+        mvccPublishesSpreadUntil = max(mvccPublishesSpreadUntil ?? now, now) + mvccPublishInterval
     }
 
     /// Synchronously builds and atomically publishes a consistent immutable MVCC snapshot of all
@@ -434,6 +502,7 @@ extension RemoteControlServer {
             return
         }
         mvccFullPublishes &+= 1
+        mvccStreamedSessions = [:]
         let homeEnabled = AppSettings.shared.cantripHomeEnabled
         let memoryEnabled = AppSettings.shared.memoryEnabled
         let dummyTrace = RemoteRequestTrace(log: { _ in })
@@ -544,21 +613,22 @@ extension RemoteControlServer {
             ? (try? JSONSerialization.data(withJSONObject: homeRevs, options: [.sortedKeys]))
             : nil
 
-        // Snapshot Home tasks for lock-free GET /api/v1/home/tasks reads.
+        // Home's task list for lock-free GET /api/v1/home/tasks reads: encoded only when it changed,
+        // off this thread (`RemoteHomeTasksPublisher`).
         let store = CantripHomeStore.shared
         let storageError = store.storageError
         let warning = storageError ?? Consolidator.healthWarning
-        let sepRev = store.revision.uuidString
-        let fullRev = store.revisionWithLiveCards
-        let sepSnap = CantripHomeTasksSnapshot(tasks: store.tasks, revision: sepRev, error: warning, separateLiveCards: true)
-        let fullSnap = CantripHomeTasksSnapshot(tasks: store.tasks, revision: fullRev, error: warning, separateLiveCards: false)
-        let sepJSON = try? Self.stableEncoder.encode(sepSnap)
-        let fullJSON = try? Self.stableEncoder.encode(fullSnap)
-
         let homeSessionID = manager.homeSession.id
         let familiarSessionID = manager.familiarSession.id
         let now = Date()
-        mvccHub.publish { version in
+        let homeTasksKey = RemoteHomeTasksPublisher.Key(store: store, storageError: storageError, warning: warning, now: now)
+        // Starts rebuilds of stale live cards, as building the list does.
+        LiveCards.shared.check(RemoteHomeTasksPublisher.Key.liveRuns(store.tasks, now: now)
+            .flatMap { ($0.cards ?? []).filter { $0.refresh != nil } }, now: now)
+        homeTasksPublisher.publish(
+            key: homeTasksKey, homeRevisionsJSON: homeRevisionsJSON,
+            source: { .init(store: store, now: now) }
+        ) { version, homeTasks, homeRevisionsJSON in
             RemoteMVCCHostSnapshot(
                 version: version,
                 publishedAt: now,
@@ -571,10 +641,10 @@ extension RemoteControlServer {
                 homeSessionID: homeSessionID,
                 familiarSessionID: familiarSessionID,
                 listingMetadataJSON: listingMetadataJSON,
-                homeTasksSeparateJSON: sepJSON,
-                homeTasksFullJSON: fullJSON,
-                homeTasksRevision: sepRev,
-                homeTasksRevisionWithLiveCards: fullRev,
+                homeTasksSeparateJSON: homeTasks?.separate,
+                homeTasksFullJSON: homeTasks?.full,
+                homeTasksRevision: homeTasksKey.separateRevision,
+                homeTasksRevisionWithLiveCards: homeTasksKey.fullRevision,
                 homeTasksStorageError: storageError,
                 homeTasksWarning: warning,
                 sessionsStatusJSON: sessionsStatusJSON,
@@ -586,13 +656,6 @@ extension RemoteControlServer {
                 event: "sessionsStatus",
                 payloadJSON: sessionsStatusJSON,
                 deduplicateKey: "sessionsStatus"
-            )
-        }
-        if let homeRevisionsJSON {
-            sseBroker.publishBroadcast(
-                event: "homeRevisions",
-                payloadJSON: homeRevisionsJSON,
-                deduplicateKey: "homeRevisions"
             )
         }
     }

@@ -599,6 +599,22 @@ CONTRACTS = [
          "                simulators: StorageUpkeep.findSimctl() ? simulators : nil,\n"),
     ),
     Contract(
+        "contract-remote-snapshot-home-list-off-main",
+        "a snapshot publish encodes no Home task list itself: RemoteHomeTasksPublisher reuses the encoded lists or "
+        "encodes them on its queue, and sends homeRevisions only with a snapshot that has the list",
+        [("Sources/Cantrip/RemoteControl/RemoteHomeTasksPublisher.swift",
+          ["hub.publish { snapshot($0, ready.encoded, homeRevisionsJSON) } tick(homeRevisionsJSON)",
+           "hub.publish { snapshot($0, nil, previous) } held = (key, homeRevisionsJSON) if running == key {",
+           "queue.async { [self] in",
+           "hub.installHomeTasks(encoded, for: key, homeRevisionsJSON: held.homeRevisionsJSON) { self.held = nil "
+           "tick(held.homeRevisionsJSON) }"]),
+         ("Sources/Cantrip/RemoteControl/RemoteMVCCSnapshots.swift",
+          ["guard !s.homeTasksInvalidated, var next = s.snapshot,", "homeTasksPublisher.publish("])],
+        ("Sources/Cantrip/RemoteControl/RemoteHomeTasksPublisher.swift",
+         "            held = (key, homeRevisionsJSON)\n",
+         "            held = (key, homeRevisionsJSON)\n            tick(homeRevisionsJSON)\n"),
+    ),
+    Contract(
         "contract-home-prefix-test-starts-empty",
         "the Home prefix test saves a leftover Home transcript, sees the new session restore it, and empties "
         "it before its first turn",

@@ -84,6 +84,8 @@
   "suite-storage-upkeep-xcrun-off-main": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "StorageUpkeepMainThreadXCTests: the real free-space check (StorageUpkeepStatus.checkFreeSpace) looks for simctl zero times on the main thread, and each real cleanup looks once off it, so Xcode being installed or removed is still noticed"},
   "contract-storage-upkeep-xcrun-off-main": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "StorageUpkeep.Configuration.standard() runs no command; run() asks for simctl when it reaches the simulator step"},
   "suite-main-thread-work-named": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "MainThreadWorkXCTests: steps of 0.25 s or longer on the main thread are reported by name, quick ones and ones off it aren't, and a real Home run retired while another writer holds the database names the delete step that waited"},
+  "suite-remote-snapshot-publish": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "RemoteSnapshotPublishXCTests: 50 publishes of an unchanged Home list encode it zero times; both variants are byte for byte the main-actor route's, reused or new; no homeRevisions tick leaves before the list it names is in the snapshot, with the encoding held back and overtaken; about 2,000 schedule calls in a second stay within the cap and the last state is published; streamed text is readable when its turn ends while a publish waits"},
+  "contract-remote-snapshot-home-list-off-main": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "publishMVCCSnapshot hands the Home lists to RemoteHomeTasksPublisher, which reuses or encodes them on its queue and sends homeRevisions only with a snapshot that has the list"},
   "suite-smart-tier-routes-unpinned": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SmartTierRoutingXCTests on the real ChatSession and router: an automated child-tab first turn with an inherited pin is routed (deep kept), an owner pin is not, a model at its own usage limit yields to the next on the same backend, and the inherited flag survives a reload"},
   "contract-smart-tier-inherited-pin-not-owner-pin": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "inherited pins are not owner pins, child tabs copy pins as inherited, and smart routing runs before the backup chain and no longer skips automated turns"},
   "suite-tab-model-cli": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "TabModelCLIXCTests: cantrip tab model get and set through the real CLI socket and HostControl, revision-checked, refusals for stale revisions, unknown models and backends and unrelated tabs; inherited pins survive a same-selection re-save and stay off the wire"},
@@ -435,6 +437,14 @@
    "obligations": ["suite-main-thread-work-named"]
   },
   {
+   "id": "snapshot-publish-encodes-home-list-on-main-thread",
+   "title": "Every publish of the remote snapshot encoded the whole Home task list twice on the main thread, changed or not, and every main-queue turn with a change published one: 13 stalls of 2.0 to 4.5 s in 50 minutes on a busy Mac, the publish in 5 of 6 samples",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "fixed",
+   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-21, one publish on the main thread with a 1.3 MB list (13 tasks, 312 records) and nine tabs: 26.9 ms before; 7.0 ms with the list unchanged and 7.8 ms with it changed after. 2,065 schedule calls in a second made 12 publishes, the last state 97 ms after the last change. RemoteSnapshotPublishXCTests pass (7 tests). Negative controls seen in one build: with the tick sent before its list the ordering test fails; with every publish encoding again the reuse test counts 100 lists instead of 0; with the cap off the burst makes 80 publishes where 12 are allowed; with the full list built without its live cards the byte comparison fails."},
+   "obligations": ["suite-remote-snapshot-publish", "contract-remote-snapshot-home-list-off-main"]
+  },
+  {
    "id": "shared-turn-event-checkpoint-contract",
    "title": "Context checkpoints were Claude Code only and macOS only: a shared normalized turn-event contract (Specs/turn-events/) and per-backend capability declaration now drive both the macOS Swift and Windows TypeScript checkpoint engines, with MCP-relay and host-terminal tool-result fallbacks where a backend takes no mid-turn input and transcript context estimation where it reports no per-call usage (behaviour change)",
    "refs": {"handoffs": ["E8FAF1B7"], "commits": ["ca04eb28", "2f244758", "eb3e037d", "fd6a1f42"]},
@@ -745,6 +755,14 @@
    "summary": "What blocked the main thread for 2.16 s at 3:34 AM on 2026-12-21 is likely, not proven, to be the blob scan that no longer runs there.",
    "evidence": "2026-12-21: the stall's timing matches the blob-scan stalls; its stack sample does not show the scan.",
    "closes_when": "Over 24 h on a host with this logging, no stall follows a finished Home run, or a main-work line names the step that caused one and it is fixed."
+  },
+  {
+   "id": "snapshot-publish-unproven-on-host",
+   "entry": "snapshot-publish-encodes-home-list-on-main-thread",
+   "kind": "external wait",
+   "summary": "Measured on a fixture, not yet on the installed host over a day. Building the tab summaries (86 of the 243 publish samples) is still on the main thread.",
+   "evidence": "2026-12-21: before the fix, a 503-sample stall had 129 samples in the two list encodes and 86 in the tab summaries.",
+   "closes_when": "Over 24 h on a host with the fix, no main-stall sample shows a Home task list being encoded under publishMVCCSnapshot."
   },
   {
    "id": "home-run-blob-cleanup-unproven-on-host",

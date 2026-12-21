@@ -645,26 +645,22 @@ struct CantripHomeTasksSnapshot: Encodable {
     /// `/api/v1/home/suggestions` serves proactive suggestions and Scout settings.
     var supportsSuggestions = true
 
-    /// What clients get: run cards as they are now (the latest run's forecast stays live) and the
-    /// workspaces' record cards. With `separateLiveCards` the latest run's live cards come as
-    /// stored, marked `live`, so a rebuilt forecast doesn't change the list (`/api/v1/home/live-cards`).
-    @MainActor
-    init(tasks: [CantripHomeTask], revision: String, error: String?, separateLiveCards: Bool = false,
-         now: Date = Date()) {
+    /// What clients get, from values alone, so any thread can build it. `liveCards` comes from
+    /// `currentLiveCards` (RemoteHomeTasksPublisher.swift); nil sends live cards separately.
+    init(tasks: [CantripHomeTask], revision: String, error: String?, liveCards: [UUID: [CardDocument]]?, now: Date) {
         self.tasks = tasks.map { task in
             var task = task
             for index in task.runs.indices {
                 guard let cards = task.runs[index].cards else { continue }
-                if separateLiveCards {
-                    task.runs[index].cards = cards.map { card in
-                        var shown = card.presented
-                        if index == 0, card.refresh != nil { shown.live = true }
-                        return shown
-                    }
+                if let liveCards {
+                    task.runs[index].cards = (index == 0 ? liveCards[task.runs[index].id] : nil) ?? cards.map(\.presented)
                     continue
                 }
-                let live = index == 0 && now.timeIntervalSince(task.runs[index].finishedAt) < LiveCards.liveWindow
-                task.runs[index].cards = cards.map { LiveCards.shared.presented($0, live: live, now: now) }
+                task.runs[index].cards = cards.map { card in
+                    var shown = card.presented
+                    if index == 0, card.refresh != nil { shown.live = true }
+                    return shown
+                }
             }
             return task
         }

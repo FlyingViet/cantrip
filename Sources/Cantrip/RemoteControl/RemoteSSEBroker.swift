@@ -353,11 +353,15 @@ final class RemoteSSEBroker: @unchecked Sendable {
         }
     }
 
+    /// Tests: sees each host-wide tick as it is sent, before deduplication. Set before use.
+    var broadcastObserver: ((_ event: String, _ payloadJSON: Data) -> Void)?
+
     /// Multiplexes a lightweight host-wide state tick (such as `sessionsStatus` or `homeRevisions`)
     /// onto every currently connected SSE stream without blocking callers or advancing any session's
     /// durable `Last-Event-ID` `seq` cursor. Deduplicates unchanged payloads by `deduplicateKey`.
     func publishBroadcast(event: String, payloadJSON: Data, deduplicateKey: String? = nil) {
         guard !payloadJSON.isEmpty else { return }
+        broadcastObserver?(event, payloadJSON)
         queue.async { [self] in
             let dedupKey = deduplicateKey ?? event
             if self.lastBroadcastPayload[dedupKey] == payloadJSON {
