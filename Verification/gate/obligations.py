@@ -538,6 +538,47 @@ def duo_sdk_build_settings(root: Path) -> List[Result]:
         json.dumps(bad[0], sort_keys=True) if bad else "")]
 
 
+# (run, attempt) -> the jobs that never got a runner, read off the recorded run pages by hand.
+CI_RERUN_EXPECTED = {
+    (51084841465, 1): {"macOS Host Verification", "macOS Child-Tab Merge Verification"},
+    (51116675527, 1): {"macOS Host Verification"},
+    (51116675527, 2): {"macOS Host Verification", "macOS Child-Tab Merge Verification"},
+    (51131220860, 4): {"macOS Child-Tab Merge Verification"},
+    (50882475691, 1): set(),
+    (50871126757, 1): set(),
+}
+
+
+def ci_rerun_unassigned(root: Path) -> Result:
+    """The real selection of Scripts/ci-rerun-unassigned.py on recorded runs, and its limit in a
+    shortage that never ends. The control is what GitHub's rerun-failed-jobs would repeat."""
+    oid, title = "fixture-ci-rerun-unassigned", "every job of a run that isn't green, as rerun-failed-jobs repeats them"
+    try:
+        script = _load_script(root / "Scripts/ci-rerun-unassigned.py")
+        recorded = json.loads((root / "Tests/CIRerunTests/recorded-runs.json").read_text())
+        wrong, blanket = [], []
+        for entry in recorded:
+            key = (entry["run"]["id"], entry["run"]["run_attempt"])
+            if {j["name"] for j in script.selected(entry["jobs"], entry["annotations"])} != CI_RERUN_EXPECTED.get(key):
+                wrong.append(key)
+            if {j["name"] for j in entry["jobs"] if j["conclusion"] not in script.GOOD} != CI_RERUN_EXPECTED.get(key):
+                blanket.append(key)
+        shortage = next(e for e in recorded if e["run"]["id"] == 51084841465)
+        run, reruns = dict(shortage["run"]), 0
+        now = script.parse_time("2027-01-01T00:00:00Z")
+        while reruns < 100 and script.plan(run, shortage["jobs"], shortage["annotations"], now).action.startswith("rerun"):
+            reruns, run["run_attempt"] = reruns + 1, run["run_attempt"] + 1
+    except (OSError, ValueError, KeyError, AttributeError, StopIteration) as error:
+        return Result(oid, "REPLAY FIXTURE", False, f"unusable: {error}", Control(title, False, "unusable"))
+    ok = not wrong and len(recorded) == len(CI_RERUN_EXPECTED) and reruns == 4
+    return Result(
+        oid, "REPLAY FIXTURE", ok,
+        f"{len(recorded)} recorded CI attempts: only the jobs that never got a runner are selected, and an endless "
+        f"shortage gets {reruns} re-runs" if ok else f"wrong selection in {wrong}, {reruns} re-runs in an endless shortage",
+        Control(title, (51116675527, 1) in blanket, f"wrong in {len(blanket)} attempts, among them the one where a job "
+                f"ran and failed" if (51116675527, 1) in blanket else "not told apart"))
+
+
 # Numbers the iOS streaming UI gate recorded on Macs under different load (all for working builds),
 # and the same quiet run with one real defect each.
 STREAMING_UI_QUIET = ({"totalFrames": 2769, "streamingHitchTimeRatioMsPerSec": 6.18, "hitchTimeRatioMsPerSec": 16.11},
@@ -816,6 +857,7 @@ def _load_script(path: Path):
     import importlib.util
     spec = importlib.util.spec_from_file_location(path.stem, path)
     module = importlib.util.module_from_spec(spec)
+    sys.modules.setdefault(path.stem, module)  # dataclasses look their module up
     spec.loader.exec_module(module)
     return module
 

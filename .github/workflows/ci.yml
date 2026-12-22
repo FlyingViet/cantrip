@@ -15,6 +15,7 @@ on:
       - "Makefile"
       - "Package.swift"
       - ".github/workflows/ci.yml"
+      - ".github/workflows/ci-rerun-unassigned.yml"
       - ".github/workflows/ios-testflight.yml"
   pull_request:
     paths:
@@ -26,6 +27,7 @@ on:
       - "Makefile"
       - "Package.swift"
       - ".github/workflows/ci.yml"
+      - ".github/workflows/ci-rerun-unassigned.yml"
       - ".github/workflows/ios-testflight.yml"
   workflow_dispatch:
 
@@ -46,7 +48,7 @@ jobs:
       - name: Run Cantrip linter & cross-platform parity check
         run: make check CHECK_ARGS="--no-typecheck --no-privacy"
       - name: Run linter, verification CLI, and CLI routing self-tests
-        run: make test-check test-verify test-cli-routing
+        run: make test-check test-verify test-cli-routing test-ci-rerun
 
   host-swift:
     name: macOS Host Verification

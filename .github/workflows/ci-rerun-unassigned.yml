@@ -1,0 +1,51 @@
+name: Re-run CI jobs that never got a runner
+
+# GitHub cancels a job when it has no free hosted Mac for 15 minutes. This re-runs only those jobs,
+# only on main's newest CI run, at most 4 times (Scripts/ci-rerun-unassigned.py holds the rules).
+# Jobs that started keep their result.
+#
+# It has a token that can start runs, so it only ever runs main's own copy of the script: nothing
+# from the finished run (code, artifacts, branch or commit text) is checked out or read into a shell.
+
+on:
+  workflow_run:
+    workflows: ["Cantrip CI"]
+    types: [completed]
+    branches: [main]
+  # The waits between re-runs, and a run whose end started nothing.
+  schedule:
+    - cron: "13,43 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-rerun-unassigned
+  cancel-in-progress: false
+
+jobs:
+  rerun:
+    name: Re-run unassigned jobs
+    # A fork has its own CI, and a pull request's run is never re-run.
+    if: >-
+      github.repository == 'FlyingViet/cantrip' &&
+      (github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.head_repository.full_name == github.repository &&
+      contains(fromJSON('["push", "workflow_dispatch"]'), github.event.workflow_run.event)))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # start the re-run
+      checks: read # the reason GitHub gives for a cancelled job
+      contents: read # check out the script
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: Scripts/ci-rerun-unassigned.py
+          sparse-checkout-cone-mode: false
+      - name: Re-run jobs that never got a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 Scripts/ci-rerun-unassigned.py --apply

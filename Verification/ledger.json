@@ -166,7 +166,8 @@
   "suite-action-card-approval": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ActionCardFromAnywhereXCTests, over HTTP with only the pairing token: an approve without a proof answers at once with the ways to approve and opens nothing on the Mac; the Mac's dialog, asked for, leaves other requests answered while it blocks, approves only the revision it showed, and isn't asked about a card too long to show in full; an attested approver phone approves a card, on a member too; a token, a replay, a proof for another card, revision, Mac or wording, another key, app or build and a stopped phone are refused beside an accepted twin"},
   "suite-open-approvals": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "OpenApprovalsXCTests: the open approvals every client lists in Live, over HTTP: a pending card is listed newest first however many finished ones are newer, also after a restart; answered and overdue cards leave and the revision in the tab list moves, with Cantrip Home off too; no reply of the list carries the one-time value, not even for the Mac's own window; a private tab's cards stay on that Mac, also after the tab closes; only a merge-check card says Cancel means never asked again; a card raised notifies once, naming the card; a child tab says when it waits for one"},
   "contract-action-card-dialog-off-main": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the Mac's approval dialog has one caller, which runs it on a background queue, and the route opens it only for confirm: mac"},
-  "single-device-settings-parity": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SingleDeviceSettingsParityXCTests: the Settings manifest of a Mac with one device equals the one recorded from v1.1.39, fresh and upgraded, local and remote, plus one pinned section (Add a device); negative controls: an added Cluster name field, another field in that section and the real Devices page fail it; the comparison brings its own agy stand-in, so a Mac without Antigravity (CI) compares the same fields (the Windows host has the same gate in tests/single-device-settings-parity.test.ts)"}
+  "single-device-settings-parity": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SingleDeviceSettingsParityXCTests: the Settings manifest of a Mac with one device equals the one recorded from v1.1.39, fresh and upgraded, local and remote, plus one pinned section (Add a device); negative controls: an added Cluster name field, another field in that section and the real Devices page fail it; the comparison brings its own agy stand-in, so a Mac without Antigravity (CI) compares the same fields (the Windows host has the same gate in tests/single-device-settings-parity.test.ts)"},
+  "fixture-ci-rerun-unassigned": {"tier": "REPLAY FIXTURE", "exercises": "real-code", "summary": "Scripts/ci-rerun-unassigned.py on six recorded CI attempts selects only the jobs that never got a GitHub-hosted runner, and re-runs a run at most 4 times however long the shortage lasts; negative control: re-running every job that isn't green, which repeats a macOS job that ran and failed"}
  },
  "entries": [
   {
@@ -729,6 +730,23 @@
     "suite-voice-displays",
     "contract-said-place-reaches-delegated-work"
    ]
+  },
+  {
+   "id": "ci-red-without-a-runner",
+   "title": "Cantrip CI on main showed red when GitHub had no free hosted Mac: the macOS jobs were cancelled after 15 minutes without a runner, a step or a test",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "not needed (CI only)",
+    "clients": "not needed (CI only)",
+    "evidence": "2026-12-22: read-only runs against the GitHub API select both macOS jobs of 51084841465, one of 51116675527 attempt 1 (not the one that ran and failed) and both of attempt 2. Broken rules, each caught: going by the conclusion alone, and no limit."
+   },
+   "obligations": [
+    "fixture-ci-rerun-unassigned"
+   ]
   }
  ],
  "unresolved_failures": [
@@ -1156,6 +1174,14 @@
     "summary": "Not installed: no Mac runs this host and no device has the matching client. Opening a card from Live is proven in the iPhone, iPad and Duo simulators against fixture cards, never with a real card. The Windows notification has not been tried on a real PC, and the web, Windows and Mac Home window panes were tested in code but not looked at on screen.",
     "evidence": "2026-12-22: host, web, Windows and shared client tests, and the simulator UI test that opens Live from another tab.",
     "closes_when": "With the host and clients installed, Live lists the real open cards and the owner opens one from Live or its notification on the iPhone."
+  },
+  {
+   "id": "ci-rerun-not-seen-on-main",
+   "entry": "ci-red-without-a-runner",
+   "kind": "external wait",
+   "summary": "The workflow has not re-run a real shortage yet: it only starts once it is on main. GitHub's docs don't say whether the end of a re-run starts it again, so it also runs twice an hour. While a run on main is still going, or a newer one exists, an older red run stays red.",
+   "evidence": "2026-12-22: tests with a stand-in for the GitHub API, actionlint, and read-only runs against the real one.",
+   "closes_when": "A shortage on main's newest run is re-run by the workflow within its limit, and a run with a real failure stays red."
   }
  ],
  "referenced_suites": ["ios-fuzz-and-transcript", "watch-fuzz", "make-test", "feature-map"],
