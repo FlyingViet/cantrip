@@ -54,6 +54,7 @@ WAIT_QUEUE = "Sources/Cantrip/ChildTabWaitQueue.swift"
 LANDING = "Sources/Cantrip/CantripHomeDoneWhenLanding.swift"
 VOICE_FOOD = "Sources/Cantrip/VoiceDisplay/VoiceFood.swift"
 VOICE_GATEWAY = "Sources/Cantrip/DuplexVoiceGateway.swift"
+BUSY_MERGE_TEST = "Tests/SessionTabTests/ChildTabBusyMergeTests.swift"
 
 CONTRACTS = [
     Contract(
@@ -799,6 +800,15 @@ CONTRACTS = [
         [(VOICE_GATEWAY, ['if delegationKind != "watch", (obj["displays"] as? Int ?? 0) > 0 {',
                           "displays = VoiceDisplaySession()"])],
         (VOICE_GATEWAY, 'if delegationKind != "watch", (obj["displays"] as? Int ?? 0) > 0 {', "if true {"),
+    ),
+    Contract(
+        "contract-premerge-test-pauses-retries",
+        "the pre-merge check test stops the retry ticks, and waits for a running one, before it commits in a held "
+        "child's checkout",
+        [(BUSY_MERGE_TEST, ["await coordinator.waitingRetry?.value",
+                            "while coordinator.mergingChild != nil { await coordinator.mergeTask?.value }",
+                            'await pauseRetries() try write("fixed\\n"', 'await pauseRetries() try write("recovered\\n"'])],
+        (BUSY_MERGE_TEST, "        await pauseRetries()\n", ""),
     ),
 ]
 

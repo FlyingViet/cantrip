@@ -405,6 +405,34 @@ class FailClosedEvaluationTests(unittest.TestCase):
             self.assertTrue(result.control.caught, f"{result.id}: {result.control.detail}")
 
 
+class CIRerunTests(unittest.TestCase):
+    def test_obligation_passes_and_its_control_is_caught(self):
+        result = obligations.ci_rerun_unassigned(ROOT)
+        self.assertTrue(result.passed, result.detail)
+        self.assertTrue(result.control.caught, result.control.detail)
+
+    def test_a_rule_that_goes_by_the_conclusion_alone_fails(self):
+        source = (ROOT / "Scripts/ci-rerun-unassigned.py").read_text()
+        unchanged = "WAIT_MINUTES = (0, 15, 30, 60)"
+        for old, new in ((unchanged, unchanged), ('job.get("conclusion") == "cancelled"', 'job.get("conclusion") != "success"'),
+                         (unchanged, "WAIT_MINUTES = (0,) * 200")):
+            self.assertIn(old, source)
+            text = source.replace(old, new)
+            if "!=" in new:
+                for sign in ("        and not job.get(\"runner_id\")\n", "        and not job.get(\"runner_name\")\n",
+                             "        and not job.get(\"steps\")\n", ".startswith(NOT_ACQUIRED)"):
+                    self.assertIn(sign, text)
+                    text = text.replace(sign, "")
+            with tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                for rel in ("Scripts", "Tests/CIRerunTests"):
+                    (root / rel).mkdir(parents=True)
+                (root / "Scripts/ci-rerun-unassigned.py").write_text(text)
+                rel = "Tests/CIRerunTests/recorded-runs.json"
+                (root / rel).write_text((ROOT / rel).read_text())
+                self.assertIs(obligations.ci_rerun_unassigned(root).passed, old == new, new)
+
+
 class DuoSDKSettingsTests(unittest.TestCase):
     def test_flag_follows_the_sdk_and_per_version_pins_lose_it_on_the_next_xcode(self):
         for project in obligations.DUO_PROJECTS:

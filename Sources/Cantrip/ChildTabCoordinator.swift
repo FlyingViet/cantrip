@@ -713,7 +713,8 @@ final class ChildTabCoordinator {
     /// How often a merge that waits (uncommitted changes in the way, or an unfinished merge or
     /// rebase) is tried again, besides when its parent finishes a turn. Tests shorten it.
     static var waitingRetryInterval: UInt64 = 120_000_000_000
-    private var waitingRetry: Task<Void, Never>?
+    /// Readable so tests can wait for a tick that's already due.
+    private(set) var waitingRetry: Task<Void, Never>?
     private var waitingRetryIntervalActive: UInt64?
 
     static func isWaiting(_ record: ChildTab) -> Bool { record.state == .finished && record.note != nil }

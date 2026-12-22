@@ -376,6 +376,21 @@ extension SessionTabTests {
         parent.submitRemote("Main task", mode: .queue)
         try await waitForJournalTest { parentBackend.prompts.count == 1 }
 
+        // Each retry tick commits what a held child left in its checkout. A tick during this test's
+        // own `git add` and `git commit` there took index.lock first and failed the commit, so the
+        // ticks stop, and one that's due or running ends, before the test touches that checkout.
+        func pauseRetries() async {
+            ChildTabCoordinator.busyRetryInterval = 3_600_000_000_000
+            ChildTabCoordinator.waitingRetryInterval = 3_600_000_000_000
+            await coordinator.waitingRetry?.value
+            while coordinator.mergingChild != nil { await coordinator.mergeTask?.value }
+        }
+        func resumeRetries() {
+            ChildTabCoordinator.busyRetryInterval = 150_000_000
+            ChildTabCoordinator.waitingRetryInterval = 150_000_000
+            coordinator.scheduleWaitingRetry()
+        }
+
         // 2. Failing `make check` holds the busy merge with exact diagnostic and leaves main untouched.
         let headBefore = ChildTabGit.head(repo)
         parent.submitRemote("Break status", mode: .queue)
@@ -411,9 +426,11 @@ extension SessionTabTests {
         precondition(store.record(child1.id)?.state == .finished, "still held after parent idle")
 
         // 4. Fixing the issue in the child worktree with a new commit changes tip -> re-runs check -> auto-merges!
+        await pauseRetries()
         try write("fixed\n", tree1 + "/status.txt")
         git("add", "-A", in: tree1)
         git("commit", "-q", "-m", "Fix status", in: tree1)
+        resumeRetries()
         try await waitForJournalTest { store.record(child1.id)?.state == .merged }
         let merged1 = try requireBusyMerge(store.record(child1.id))
         precondition(merged1.heldSignature == nil && merged1.note == nil)
@@ -445,6 +462,7 @@ extension SessionTabTests {
 
         // Fix without waiting for retry timer, then invoke explicit Retry action -> clears heldSignature & merges.
         ChildTabMerge.preMergeCheckTimeout = 10
+        await pauseRetries()
         try write("recovered\n", tree2 + "/status.txt")
         git("add", "-A", in: tree2)
         git("commit", "-q", "-m", "Recover from timeout", in: tree2)

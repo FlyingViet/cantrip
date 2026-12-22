@@ -1,0 +1,611 @@
+[
+ {
+  "run": {
+   "id": 51084841465,
+   "run_attempt": 1,
+   "event": "push",
+   "head_branch": "main",
+   "status": "completed",
+   "conclusion": "failure",
+   "created_at": "2026-12-22T14:39:17Z",
+   "updated_at": "2026-12-22T14:54:22Z"
+  },
+  "jobs": [
+   {
+    "id": 157739196788,
+    "name": "macOS Child-Tab Merge Verification",
+    "status": "completed",
+    "conclusion": "cancelled",
+    "runner_id": 0,
+    "runner_name": "",
+    "labels": [
+     "macos-latest"
+    ],
+    "steps": []
+   },
+   {
+    "id": 157739197617,
+    "name": "macOS Host Verification",
+    "status": "completed",
+    "conclusion": "cancelled",
+    "runner_id": 0,
+    "runner_name": "",
+    "labels": [
+     "macos-latest"
+    ],
+    "steps": []
+   },
+   {
+    "id": 157739197758,
+    "name": "Linter & Parity (make check)",
+    "status": "completed",
+    "conclusion": "success",
+    "runner_id": 1000001553,
+    "runner_name": "GitHub Actions 1000001553",
+    "labels": [
+     "ubuntu-latest"
+    ],
+    "steps": [
+     {
+      "name": "Set up job",
+      "conclusion": "success"
+     },
+     {
+      "name": "Run actions/checkout@v5",
+      "conclusion": "success"
+     },
+     {
+      "name": "Run Cantrip linter & cross-platform parity check",
+      "conclusion": "success"
+     },
+     {
+      "name": "Run linter, verification CLI, and CLI routing self-tests",
+      "conclusion": "success"
+     },
+     {
+      "name": "Post Run actions/checkout@v5",
+      "conclusion": "success"
+     },
+     {
+      "name": "Complete job",
+      "conclusion": "success"
+     }
+    ]
+   }
+  ],
+  "annotations": {
+   "157739196788": [
+    {
+     "annotation_level": "failure",
+     "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
+    },
+    {
+     "annotation_level": "notice",
+     "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+    }
+   ],
+   "157739197617": [
+    {
+     "annotation_level": "failure",
+     "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
+    },
+    {
+     "annotation_level": "notice",
+     "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+    }
+   ],
+   "157739197758": []
+  }
+ },
+ {
+  "run": {
+   "id": 51116675527,
+   "run_attempt": 1,
+   "event": "push",
+   "head_branch": "main",
+   "status": "completed",
+   "conclusion": "failure",
+   "created_at": "2026-12-22T16:59:20Z",
+   "updated_at": "2026-12-22T17:15:57Z"
+  },
+  "jobs": [
+   {
+    "id": 157851107987,
+    "name": "macOS Child-Tab Merge Verification",
+    "status": "completed",
+    "conclusion": "failure",
+    "runner_id": 1000001558,
+    "runner_name": "GitHub Actions 1000001558",
+    "labels": [
+     "macos-latest"
+    ],
+    "steps": [
+     {
+      "name": "Set up job",
+      "conclusion": "success"
+     },
+     {
+      "name": "Run actions/checkout@v5",
+      "conclusion": "success"
+     },
+     {
+      "name": "Swift toolchain version",
+      "conclusion": "success"
+     },
+     {
+      "name": "Run child-tab busy-merge & pre-merge check gate tests",
+      "conclusion": "failure"
+     },
+     {
+      "name": "Post Run actions/checkout@v5",
+      "conclusion": "success"
+     },
+     {
+      "name": "Complete job",
+      "conclusion": "success"
+     }
+    ]
+   },
+   {
+    "id": 157851108811,
+    "name": "Linter & Parity (make check)",
+    "status": "completed",
+    "conclusion": "success",
+    "runner_id": 1000001560,
+    "runner_name": "GitHub Actions 1000001560",
+    "labels": [
+     "ubuntu-latest"
+    ],
+    "steps": [
+     {
+      "name": "Set up job",
+      "conclusion": "success"
+     },
+     {
+      "name": "Run actions/checkout@v5",
+      "conclusion": "success"
+     },
+     {
+      "name": "Run Cantrip linter & cross-platform parity check",
+      "conclusion": "success"
+     },
+     {
+      "name": "Run linter, verification CLI, and CLI routing self-tests",
+      "conclusion": "success"
+     },
+     {
+      "name": "Post Run actions/checkout@v5",
+      "conclusion": "success"
+     },
+     {
+      "name": "Complete job",
+      "conclusion": "success"
+     }
+    ]
+   },
+   {
+    "id": 157851109772,
+    "name": "macOS Host Verification",
+    "status": "completed",
+    "conclusion": "cancelled",
+    "runner_id": 0,
+    "runner_name": "",
+    "labels": [
+     "macos-latest"
+    ],
+    "steps": []
+   }
+  ],
+  "annotations": {
+   "157851107987": [
+    {
+     "annotation_level": "failure",
+     "message": "Process completed with exit code 2."
+    },
+    {
+     "annotation_level": "notice",
+     "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+    }
+   ],
+   "157851108811": [],
+   "157851109772": [
+    {
+     "annotation_level": "failure",
+     "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
+    },
+    {
+     "annotation_level": "notice",
+     "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+    }
+   ]
+  }
+ },
+ {
+  "run": {
+   "id": 51116675527,
+   "run_attempt": 2,
+   "event": "push",
+   "head_branch": "main",
+   "status": "completed",
+   "conclusion": "failure",
+   "created_at": "2026-12-22T17:16:20Z",
+   "updated_at": "2026-12-22T17:31:24Z"
+  },
+  "jobs": [
+   {
+    "id": 157864683636,
+    "name": "macOS Child-Tab Merge Verification",
+    "status": "completed",
+    "conclusion": "cancelled",
+    "runner_id": 0,
+    "runner_name": "",
+    "labels": [
+     "macos-latest"
+    ],
+    "steps": []
+   },
+   {
+    "id": 157864684085,
+    "name": "macOS Host Verification",
+    "status": "completed",
+    "conclusion": "cancelled",
+    "runner_id": 0,
+    "runner_name": "",
+    "labels": [
+     "macos-latest"
+    ],
+    "steps": []
+   },
+   {
+    "id": 157864688241,
+    "name": "Linter & Parity (make check)",
+    "status": "completed",
+    "conclusion": "success",
+    "runner_id": 1000001560,
+    "runner_name": "GitHub Actions 1000001560",
+    "labels": [
+     "ubuntu-latest"
+    ],
+    "steps": [
+     {
+      "name": "Set up job",
+      "conclusion": "success"
+     },
+     {
+      "name": "Run actions/checkout@v5",
+      "conclusion": "success"
+     },
+     {
+      "name": "Run Cantrip linter & cross-platform parity check",
+      "conclusion": "success"
+     },
+     {
+      "name": "Run linter, verification CLI, and CLI routing self-tests",
+      "conclusion": "success"
+     },
+     {
+      "name": "Post Run actions/checkout@v5",
+      "conclusion": "success"
+     },
+     {
+      "name": "Complete job",
+      "conclusion": "success"
+     }
+    ]
+   }
+  ],
+  "annotations": {
+   "157864683636": [
+    {
+     "annotation_level": "failure",
+     "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
+    },
+    {
+     "annotation_level": "notice",
+     "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+    }
+   ],
+   "157864684085": [
+    {
+     "annotation_level": "failure",
+     "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
+    },
+    {
+     "annotation_level": "notice",
+     "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+    }
+   ],
+   "157864688241": []
+  }
+ },
+ {
+  "run": {
+   "id": 51131220860,
+   "run_attempt": 4,
+   "event": "push",
+   "head_branch": "main",
+   "status": "completed",
+   "conclusion": "failure",
+   "created_at": "2026-12-22T19:06:16Z",
+   "updated_at": "2026-12-22T19:23:32Z"
+  },
+  "jobs": [
+   {
+    "id": 157948320098,
+    "name": "macOS Child-Tab Merge Verification",
+    "status": "completed",
+    "conclusion": "cancelled",
+    "runner_id": 0,
+    "runner_name": "",
+    "labels": [
+     "macos-latest"
+    ],
+    "steps": []
+   },
+   {
+    "id": 157948320228,
+    "name": "macOS Host Verification",
+    "status": "completed",
+    "conclusion": "failure",
+    "runner_id": 1000001604,
+    "runner_name": "GitHub Actions 1000001604",
+    "labels": [
+     "macos-latest"
+    ],
+    "steps": [
+     {
+      "name": "Set up job",
+      "conclusion": "success"
+     },
+     {
+      "name": "Run actions/checkout@v5",
+      "conclusion": "success"
+     },
+     {
+      "name": "Swift toolchain version",
+      "conclusion": "success"
+     },
+     {
+      "name": "Run SwiftPM host XCTests (DuplexVoice, MascotLibrary, WatchRoute)",
+      "conclusion": "failure"
+     },
+     {
+      "name": "Run fast deterministic host suites",
+      "conclusion": "skipped"
+     },
+     {
+      "name": "Post Run actions/checkout@v5",
+      "conclusion": "success"
+     },
+     {
+      "name": "Complete job",
+      "conclusion": "success"
+     }
+    ]
+   },
+   {
+    "id": 157948322165,
+    "name": "Linter & Parity (make check)",
+    "status": "completed",
+    "conclusion": "success",
+    "runner_id": 1000001570,
+    "runner_name": "GitHub Actions 1000001570",
+    "labels": [
+     "ubuntu-latest"
+    ],
+    "steps": [
+     {
+      "name": "Set up job",
+      "conclusion": "success"
+     },
+     {
+      "name": "Run actions/checkout@v5",
+      "conclusion": "success"
+     },
+     {
+      "name": "Run Cantrip linter & cross-platform parity check",
+      "conclusion": "success"
+     },
+     {
+      "name": "Run linter, verification CLI, and CLI routing self-tests",
+      "conclusion": "success"
+     },
+     {
+      "name": "Post Run actions/checkout@v5",
+      "conclusion": "success"
+     },
+     {
+      "name": "Complete job",
+      "conclusion": "success"
+     }
+    ]
+   }
+  ],
+  "annotations": {
+   "157948320098": [
+    {
+     "annotation_level": "failure",
+     "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
+    },
+    {
+     "annotation_level": "notice",
+     "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+    }
+   ],
+   "157948320228": [
+    {
+     "annotation_level": "failure",
+     "message": "Process completed with exit code 1."
+    },
+    {
+     "annotation_level": "notice",
+     "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+    }
+   ],
+   "157948322165": []
+  }
+ },
+ {
+  "run": {
+   "id": 50882475691,
+   "run_attempt": 1,
+   "event": "push",
+   "head_branch": "main",
+   "status": "completed",
+   "conclusion": "failure",
+   "created_at": "2026-12-21T19:37:44Z",
+   "updated_at": "2026-12-21T19:58:31Z"
+  },
+  "jobs": [
+   {
+    "id": 157057380287,
+    "name": "macOS Child-Tab Merge Verification",
+    "status": "completed",
+    "conclusion": "success",
+    "runner_id": 1000001401,
+    "runner_name": "GitHub Actions 1000001401",
+    "labels": [
+     "macos-latest"
+    ],
+    "steps": [
+     {
+      "name": "Set up job",
+      "conclusion": "success"
+     },
+     {
+      "name": "Run actions/checkout@v5",
+      "conclusion": "success"
+     },
+     {
+      "name": "Swift toolchain version",
+      "conclusion": "success"
+     },
+     {
+      "name": "Run child-tab busy-merge & pre-merge check gate tests",
+      "conclusion": "success"
+     },
+     {
+      "name": "Post Run actions/checkout@v5",
+      "conclusion": "success"
+     },
+     {
+      "name": "Complete job",
+      "conclusion": "success"
+     }
+    ]
+   },
+   {
+    "id": 157057380552,
+    "name": "macOS Host Verification",
+    "status": "completed",
+    "conclusion": "success",
+    "runner_id": 1000001400,
+    "runner_name": "GitHub Actions 1000001400",
+    "labels": [
+     "macos-latest"
+    ],
+    "steps": [
+     {
+      "name": "Set up job",
+      "conclusion": "success"
+     },
+     {
+      "name": "Run actions/checkout@v5",
+      "conclusion": "success"
+     },
+     {
+      "name": "Swift toolchain version",
+      "conclusion": "success"
+     },
+     {
+      "name": "Run SwiftPM host XCTests (DuplexVoice, MascotLibrary, WatchRoute)",
+      "conclusion": "success"
+     },
+     {
+      "name": "Run fast deterministic host suites",
+      "conclusion": "success"
+     },
+     {
+      "name": "Post Run actions/checkout@v5",
+      "conclusion": "success"
+     },
+     {
+      "name": "Complete job",
+      "conclusion": "success"
+     }
+    ]
+   },
+   {
+    "id": 157057380953,
+    "name": "Linter & Parity (make check)",
+    "status": "completed",
+    "conclusion": "failure",
+    "runner_id": 1000001397,
+    "runner_name": "GitHub Actions 1000001397",
+    "labels": [
+     "ubuntu-latest"
+    ],
+    "steps": [
+     {
+      "name": "Set up job",
+      "conclusion": "success"
+     },
+     {
+      "name": "Run actions/checkout@v5",
+      "conclusion": "success"
+     },
+     {
+      "name": "Run Cantrip linter & cross-platform parity check",
+      "conclusion": "success"
+     },
+     {
+      "name": "Run linter, verification CLI, and CLI routing self-tests",
+      "conclusion": "failure"
+     },
+     {
+      "name": "Post Run actions/checkout@v5",
+      "conclusion": "success"
+     },
+     {
+      "name": "Complete job",
+      "conclusion": "success"
+     }
+    ]
+   }
+  ],
+  "annotations": {
+   "157057380287": [
+    {
+     "annotation_level": "notice",
+     "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+    }
+   ],
+   "157057380552": [
+    {
+     "annotation_level": "notice",
+     "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+    }
+   ],
+   "157057380953": [
+    {
+     "annotation_level": "failure",
+     "message": "Process completed with exit code 2."
+    }
+   ]
+  }
+ },
+ {
+  "run": {
+   "id": 50871126757,
+   "run_attempt": 1,
+   "event": "push",
+   "head_branch": "main",
+   "status": "completed",
+   "conclusion": "cancelled",
+   "created_at": "2026-12-21T18:36:58Z",
+   "updated_at": "2026-12-21T18:47:34Z"
+  },
+  "jobs": [],
+  "annotations": {}
+ }
+]
