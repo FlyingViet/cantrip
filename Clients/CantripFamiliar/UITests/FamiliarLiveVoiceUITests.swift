@@ -6,7 +6,13 @@ final class FamiliarLiveVoiceUITests: XCTestCase {
     private static let recipe = "Give me a recipe for garlic butter pasta"
     private var isUnfolded: Bool { ProcessInfo.processInfo.environment["CANTRIP_FIXTURE_POSE"] == "unfolded" }
 
-    private func call(_ lines: [String], appearance: String = "light", textSize: String? = nil) throws -> XCUIApplication {
+    private func call(_ lines: [String], appearance: String = "light", textSize: String? = nil, pace: Int = 2) throws -> XCUIApplication {
+        let app = try open(lines, appearance: appearance, textSize: textSize, pace: pace)
+        element(app, "familiar.voice").tap()
+        return app
+    }
+
+    private func open(_ lines: [String] = [], appearance: String = "light", textSize: String? = nil, pace: Int = 2) throws -> XCUIApplication {
         let env = ProcessInfo.processInfo.environment
         guard let endpoint = env["CANTRIP_FIXTURE_URL"], URL(string: endpoint)?.host == "127.0.0.1",
               let key = env["CANTRIP_FIXTURE_TOKEN"], !key.isEmpty else {
@@ -18,12 +24,11 @@ final class FamiliarLiveVoiceUITests: XCTestCase {
                                "-familiar.appearance", appearance, "-familiar.timers", ""]
         // Not an argument: XCUITest rewrites arguments with an apostrophe in them.
         app.launchEnvironment["FAMILIAR_UITEST_VOICE_SAY"] = lines.joined(separator: "|")
+        app.launchEnvironment["FAMILIAR_UITEST_VOICE_PACE"] = "\(pace)"
         if isUnfolded { app.launchArguments += ["-FamiliarUITestUnknownHinge", "YES"] }
         if let textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", textSize] }
         app.launch()
-        let voice = element(app, "familiar.voice")
-        XCTAssertTrue(voice.waitForExistence(timeout: 30))
-        voice.tap()
+        XCTAssertTrue(element(app, "familiar.voice").waitForExistence(timeout: 30))
         return app
     }
 
@@ -64,6 +69,61 @@ final class FamiliarLiveVoiceUITests: XCTestCase {
         let (left, right) = (element(app, "familiar.voice.pane.display"), element(app, "familiar.voice.pane.voice"))
         XCTAssertTrue(left.exists && right.exists, "the unfolded Duo uses both sides")
         XCTAssertEqual(left.frame.width, right.frame.width, accuracy: 24, "the two sides are even")
+    }
+
+    /// A swipe away from the chat, then back into it: the conversation and the composer are there again.
+    func testChatIsThereAgainAfterSwipingAway() throws {
+        try XCTSkipIf(isUnfolded, "unfolded, the chat is always beside the other pages")
+        let app = try open()
+        let tile = element(app, "familiar.home.companion"), composer = element(app, "familiar.chat.composer")
+        for round in 1...2 {
+            tile.tap()
+            XCTAssertTrue(element(app, "familiar.back").waitForExistence(timeout: 10))
+            XCTAssertTrue(composer.waitForExistence(timeout: 10))
+            XCTAssertTrue(composer.isHittable, "the composer is off-screen when the chat opens, time \(round)")
+            XCTAssertTrue(app.windows.firstMatch.frame.contains(composer.frame), "\(composer.frame)")
+            shot("chat-open-\(round)")
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.52)))
+            XCTAssertTrue(tile.waitForExistence(timeout: 10), "an edge swipe didn't leave the chat")
+        }
+    }
+
+    private func mascot(_ app: XCUIApplication, becomes state: String) {
+        let mascot = element(app, "duplex.mascot")
+        let shows = NSPredicate(format: "exists == true AND value == %@", state)
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: shows, object: mascot)], timeout: 40), .completed, state)
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(mascot.frame), "\(state): \(mascot.frame)")
+        for control in ["duplex.mute", "duplex.end"] {
+            XCTAssertFalse(mascot.frame.intersects(element(app, control).frame), "\(state): the mascot covers \(control)")
+        }
+    }
+
+    /// The Cantrip mascot stands for the call, and looks different in each state.
+    func testMascotListensThinksAndSpeaks() throws {
+        let app = try call(["@listening", "@thinking", "@speaking", "@muted", "@interrupted"], pace: 7)
+        for (state, name) in [("Listening", "listening"), ("Thinking", "thinking"), ("Speaking", "speaking"),
+                              ("Muted", "muted"), ("Paused by another app", "interrupted")] {
+            mascot(app, becomes: state)
+            shot("mascot-\(name)")
+        }
+        checkPanes(app)
+    }
+
+    func testMascotBesideADisplay() throws {
+        let app = try call([Self.recipe, "@thinking", "@speaking"], pace: 7)
+        XCTAssertTrue(current(app, says: "Bring a large pot"))
+        for (state, name) in [("Thinking", "thinking"), ("Speaking", "speaking")] {
+            mascot(app, becomes: state)
+            XCTAssertFalse(element(app, "duplex.mascot").frame.intersects(element(app, "familiar.voice.step.current").frame))
+            shot("mascot-display-\(name)")
+        }
+    }
+
+    func testMascotDark() throws {
+        let app = try call(["@listening", "@speaking"], appearance: "dark", pace: 6)
+        mascot(app, becomes: "Speaking")
+        shot("mascot-dark")
     }
 
     func testRecipeMarksTheStepAndNextAndTapsMoveIt() throws {

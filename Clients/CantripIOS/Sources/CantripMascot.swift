@@ -302,6 +302,8 @@ struct CantripMascotView: View {
     var dynamicPreviewSprite: CantripDecodedSpriteMascot? = nil
     var layout: CantripDynamicMascotLayout = .avatar
     var audioLevel: Double = 0
+    /// Frames a second while it moves. A call uses fewer, to leave the processor to the audio.
+    var framesPerSecond: Double = 30
     @State private var celebrationStart: Date?
     @State private var lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
 
@@ -346,7 +348,7 @@ struct CantripMascotView: View {
             }
             return hostOutfit
         }()
-        return TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !animates)) { timeline in
+        return TimelineView(.animation(minimumInterval: 1.0 / framesPerSecond, paused: !animates)) { timeline in
             let time = frameTime ?? (animates ? timeline.date.timeIntervalSinceReferenceDate : 1)
             let celeb = celebrationProgress ?? celebration(at: timeline.date)
             let hasMotion = animates || frameTime != nil

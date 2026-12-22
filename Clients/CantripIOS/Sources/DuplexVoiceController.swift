@@ -391,6 +391,17 @@ final class DuplexVoiceController: ObservableObject {
         audioEngine.resumeFromInterruption()
     }
 
+    #if DEBUG
+    /// Holds the call in one state for a UI test's screenshot. Nothing is sent and no audio runs.
+    func showForTests(_ presence: DuplexVoicePresence, level: Float) {
+        isMuted = presence == .muted
+        isAudioInterrupted = presence == .interrupted
+        assistantState = presence == .thinking ? .thinking : presence == .speaking ? .speaking : .listening
+        micLevel = presence == .listening ? level : 0
+        playbackLevel = presence == .speaking ? level : 0
+    }
+    #endif
+
     /// Manual tap-to-interrupt or automatic AEC barge-in: cuts playback immediately and advances epoch.
     func triggerBargeIn() {
         guard mode.isLiveDuplex else { return }

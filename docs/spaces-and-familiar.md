@@ -93,6 +93,10 @@ In full-duplex voice, Familiar's screen shows what you asked for while the voice
 | "Open my workout Space" | The saved Space. |
 | Anything with several items or figures | A list, checklist, comparison, facts or schedule. |
 
+The mascot set in Cantrip stands for the call: it listens, thinks and speaks, moving with your voice and then its own. It
+dozes while the microphone is muted and holds still with Reduce Motion or Low Power Mode. Beside a display it sits small in the
+dock, or in the voice half of an unfolded Duo.
+
 The last few displays stay reachable as chips. On an unfolded iPhone Duo the display fills one half and the voice the other.
 
 The layouts are made of general blocks, and what the voice model is told about them lives on the Mac
