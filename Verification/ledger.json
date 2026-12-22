@@ -56,6 +56,7 @@
   "suite-engine-recovery": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "EngineRecoveryXCTests: confirm, register again, start directly, give up, daemon, test-home refusal"},
   "suite-familiar-team-message-total": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "FamiliarTeamMessageTotalXCTests: the real FamiliarTeamStore keeps counting past the 120-message trim and the count survives a reload"},
   "contract-familiar-chat-returns-after-swipe": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a finished swipe back puts its page back once closed (Familiar's chat stays mounted), and an empty chat always has a stand-in"},
+  "contract-call-mascot-follows-the-voice": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "calls show the Cantrip mascot, moved by the microphone and the playback, still with Reduce Motion or Low Power Mode"},
   "contract-familiar-root-observers-off-body": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "FamiliarRootView.body keeps its change observers in FamiliarRootObservers, off the body's own arm64 frame"},
   "contract-familiar-coming-up-one-off-home-tasks": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Familiar's Coming up keeps only one-off Home tasks and changes them through Home's own confirmed cancel and resume"},
   "suite-familiar-hands-off-to-cantrip": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SpecialistAgentsXCTests: a Familiar cantrip-delegate to Cantrip runs as a Cantrip Home turn and its answer comes back only to Familiar as a card; Familiar to a project tab or coding agent stays 403"},
@@ -185,6 +186,23 @@
    },
    "obligations": [
     "contract-familiar-chat-returns-after-swipe"
+   ]
+  },
+  {
+   "id": "call-screen-showed-a-gradient-circle",
+   "title": "A live call shows the Cantrip mascot, not a gradient circle: it listens, thinks and speaks with the voice, dozes while muted and frowns while another app has the audio (behaviour change)",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "unresolved",
+   "install": {
+    "host": "n/a",
+    "clients": "pending install",
+    "evidence": "2026-12-22: FamiliarVoiceMascotTests on the pool iPhone simulator compares real frames: every state moves over time and with the voice, and with Reduce Motion no pixel changes. FamiliarLiveVoiceUITests shows each state on the iPhone and the folded and unfolded Duo, clear of the controls and the display."
+   },
+   "obligations": [
+    "contract-call-mascot-follows-the-voice"
    ]
   },
   {
@@ -757,6 +775,14 @@
    "summary": "Nothing the stamp requires runs the Familiar client: the swipe and the chat's stand-ins run only in FamiliarChatOpensTests and FamiliarLiveVoiceUITests on a simulator. In no installed build yet.",
    "evidence": "The gate compiles no iOS code. Negative control seen on the simulator: all four tests that existed then failed before the fix.",
    "closes_when": "A real-code obligation runs the Familiar tests in the gate, and the owner's installed build no longer opens Chat blank."
+  },
+  {
+   "id": "call-mascot-outside-stamp",
+   "entry": "call-screen-showed-a-gradient-circle",
+   "kind": "missing proof",
+   "summary": "The mascot's frames are compared only on a simulator, with scripted levels; it hasn't been seen in a real call on a device.",
+   "evidence": "FamiliarVoiceMascotTests and FamiliarLiveVoiceUITests; both run outside the stamp.",
+   "closes_when": "A real-code obligation runs the Familiar tests in the gate, and the owner sees the mascot move in a real call."
   },
   {"id": "gate-package-clones-pending-install", "entry": "cleanup-removed-packages-gate-snapshots-use", "kind": "external wait", "summary": "The running host still has the old cleanup and gate code.", "evidence": "2026-12-22: proven in tests and with xcodebuild on copies of the real folder only.", "closes_when": "After an install, a nightly cleanup leaves Clients/CantripGatewayMac/.spm in place while a gate snapshot uses it, and gateway-mac-ship passes on a child merge."},
   {"id": "reply-checkpoint-rows-pending-install", "entry": "raw-context-checkpoint-in-reply", "kind": "external wait", "summary": "No installed client shows the rows yet.", "evidence": "2026-12-21: proven in tests and on the iPhone simulator only.", "closes_when": "On an installed iPhone build, a long turn that passed a checkpoint shows one collapsed Checkpoint row."},

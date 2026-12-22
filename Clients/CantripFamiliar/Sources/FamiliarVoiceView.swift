@@ -117,7 +117,7 @@ struct FamiliarVoiceView: View {
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
                 } else {
                     VStack(spacing: 18) {
-                        FamiliarPresenceOrb(size: 120, active: fallbackVoice.isListening || duplex.mode == .checking)
+                        CantripMascotView(mood: fallbackMood, size: 132, showsBackground: false)
                         Text(fallbackStatusText).familiarFont(18, .medium).foregroundStyle(p.ink).multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -149,6 +149,13 @@ struct FamiliarVoiceView: View {
         if let id = store.activeAgentID, let agent = remote.agents.first(where: { $0.id == id }) { return agent.name }
         if case .fallbackOnDevice(let reason) = duplex.mode, !reason.isEmpty { return reason }
         return duplex.mode == .checking ? "Connecting…" : "On-device voice"
+    }
+
+    private var fallbackMood: CantripMascotMood {
+        if duplex.mode == .checking { return .idle }
+        if fallbackVoice.isSpeaking { return .speaking }
+        if remote.selectedSession?.isStreaming == true { return .thinking }
+        return fallbackVoice.isListening ? .listening : .idle
     }
 
     private var fallbackStatusText: String {

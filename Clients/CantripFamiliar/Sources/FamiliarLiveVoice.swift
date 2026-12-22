@@ -44,7 +44,7 @@ struct FamiliarLiveVoice: View {
             .safeAreaBar(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
                     shelf
-                    FamiliarVoiceDock(duplex: duplex, onEnd: onEnd)
+                    FamiliarVoiceDock(duplex: duplex, showsMascot: displays.current != nil, onEnd: onEnd)
                         .padding(.horizontal, 12)
                         .padding(.bottom, 8)
                 }
@@ -93,7 +93,7 @@ struct FamiliarLiveVoice: View {
 
             VStack(spacing: 0) {
                 FamiliarPaneHeader(title: mascotName, subtitle: FamiliarVoiceStatus.text(duplex)) {
-                    FamiliarPresenceOrb(size: 38, active: duplex.assistantState == .thinking)
+                    FamiliarGlyph(symbol: duplex.presence.systemImage, tint: p.accent, size: 38)
                 }
                 FamiliarVoicePane(duplex: duplex, displays: displays, timers: timers, onEnd: onEnd)
             }
@@ -139,7 +139,7 @@ struct FamiliarLiveVoice: View {
                                      say: { duplex.say($0) })
                 .id(display.id)
         } else {
-            FamiliarVoiceIdle(duplex: duplex, showsOrb: showsTitle, examples: Self.examples)
+            FamiliarVoiceIdle(duplex: duplex, showsMascot: showsTitle, examples: Self.examples)
         }
     }
 }
@@ -159,6 +159,15 @@ enum FamiliarVoiceStatus {
         }
     }
 
+    /// In the caption's place before anything is said.
+    static func prompt(_ presence: DuplexVoicePresence) -> String {
+        switch presence {
+        case .muted: "The microphone is off"
+        case .interrupted: "Tap the microphone to go on"
+        case .listening, .thinking, .speaking: "Say anything"
+        }
+    }
+
     /// The one caption line: your words while you talk or it thinks, its words while it speaks.
     @MainActor
     static func caption(_ duplex: DuplexVoiceController) -> (text: String, isYours: Bool)? {
@@ -172,7 +181,7 @@ enum FamiliarVoiceStatus {
 /// Nothing on screen yet: the last answer large, or what can be asked.
 private struct FamiliarVoiceIdle: View {
     @ObservedObject var duplex: DuplexVoiceController
-    let showsOrb: Bool
+    let showsMascot: Bool
     let examples: [String]
     @Environment(\.colorScheme) private var scheme
 
@@ -181,7 +190,7 @@ private struct FamiliarVoiceIdle: View {
         let reply = duplex.assistantTranscript.isEmpty ? (duplex.lastDelegationSummary ?? "") : duplex.assistantTranscript
         ScrollView {
             VStack(spacing: 22) {
-                if showsOrb { FamiliarVoiceOrb(duplex: duplex, size: reply.isEmpty ? 150 : 84) }
+                if showsMascot { FamiliarVoiceMascot(duplex: duplex, size: reply.isEmpty ? 168 : 104) }
                 if reply.isEmpty {
                     VStack(spacing: 10) {
                         Text("Try asking").familiarFont(15).foregroundStyle(p.secondary)
@@ -209,24 +218,15 @@ private struct FamiliarVoiceIdle: View {
     }
 }
 
-/// The presence orb with a halo that follows the voice level.
-struct FamiliarVoiceOrb: View {
+/// The mascot set in Cantrip, in the call's own colours and under its own name.
+struct FamiliarVoiceMascot: View {
     @ObservedObject var duplex: DuplexVoiceController
     let size: CGFloat
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.familiarMascotName) private var mascotName
 
     var body: some View {
-        let level = duplex.isMuted ? 0 : CGFloat(min(1, max(duplex.micLevel, duplex.playbackLevel) * 6))
-        ZStack {
-            Circle().fill(FamiliarPalette.of(scheme).accent.opacity(0.14))
-                .frame(width: size, height: size)
-                .scaleEffect(0.78 + level * 0.22)
-                .animation(.easeOut(duration: 0.08), value: level)
-            FamiliarPresenceOrb(size: size * 0.7, active: duplex.assistantState == .thinking)
-                .opacity(duplex.isMuted ? 0.45 : 1)
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
+        DuplexVoiceMascot(duplex, size: size, tint: FamiliarPalette.of(scheme).accent, name: mascotName)
     }
 }
 
@@ -272,6 +272,8 @@ private extension View {
 /// The compact voice state: mute, one caption line (a tap stops the speech), end.
 private struct FamiliarVoiceDock: View {
     @ObservedObject var duplex: DuplexVoiceController
+    /// Beside a display. With nothing on screen the mascot has the page to itself.
+    let showsMascot: Bool
     let onEnd: () -> Void
     @Environment(\.colorScheme) private var scheme
 
@@ -279,13 +281,14 @@ private struct FamiliarVoiceDock: View {
         let p = FamiliarPalette.of(scheme)
         let isSpeaking = duplex.assistantState == .speaking
         let caption = FamiliarVoiceStatus.caption(duplex)
-        HStack(spacing: 12) {
+        HStack(spacing: showsMascot ? 8 : 12) {
             muteButton(duplex, p, size: 50)
+            if showsMascot { FamiliarVoiceMascot(duplex: duplex, size: 48) }
             Button { duplex.triggerBargeIn() } label: {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(isSpeaking ? "Speaking · tap to stop" : FamiliarVoiceStatus.text(duplex))
                         .familiarFont(13).foregroundStyle(p.secondary)
-                    Text(caption?.text ?? "Say anything").familiarFont(16, .medium)
+                    Text(caption?.text ?? FamiliarVoiceStatus.prompt(duplex.presence)).familiarFont(16, .medium)
                         .foregroundStyle(caption == nil ? p.secondary : p.ink)
                         .truncationMode(caption?.isYours == false ? .tail : .head)
                         .accessibilityIdentifier("familiar.voice.caption")
@@ -322,7 +325,7 @@ private struct FamiliarVoicePane: View {
         VStack(spacing: 14) {
             ScrollView {
                 VStack(spacing: 18) {
-                    FamiliarVoiceOrb(duplex: duplex, size: 132)
+                    FamiliarVoiceMascot(duplex: duplex, size: 152)
                     VStack(alignment: .leading, spacing: 10) {
                         if !duplex.userTranscript.isEmpty {
                             Text(duplex.userTranscript).familiarFont(16).foregroundStyle(p.secondary).lineLimit(3)
@@ -333,7 +336,7 @@ private struct FamiliarVoicePane: View {
                                 .accessibilityIdentifier("familiar.voice.caption")
                         }
                     }
-                    // Room for a usual answer, so the orb keeps its place from one to the next.
+                    // Room for a usual answer, so the mascot keeps its place from one to the next.
                     .frame(maxWidth: .infinity, minHeight: 132, alignment: .topLeading)
                 }
                 .padding(.horizontal, 16)
@@ -397,9 +400,12 @@ private struct FamiliarRecentDisplayChip: View {
 
 #if DEBUG
 /// UI tests: `FAMILIAR_UITEST_VOICE_SAY="first|second"` asks those things in the call the way a display's
-/// button does, against a paired test host. No microphone is used.
+/// button does, against a paired test host. No microphone is used. `@speaking` (or listening, thinking,
+/// muted, interrupted) holds the call in that state instead; `FAMILIAR_UITEST_VOICE_PACE` is the seconds
+/// between lines.
 struct FamiliarVoiceUITestScript {
     let lines: [String]
+    private var pace: Double { ProcessInfo.processInfo.environment["FAMILIAR_UITEST_VOICE_PACE"].flatMap(Double.init) ?? 2 }
 
     static var current: FamiliarVoiceUITestScript? {
         guard let raw = ProcessInfo.processInfo.environment["FAMILIAR_UITEST_VOICE_SAY"], !raw.isEmpty else { return nil }
@@ -409,8 +415,10 @@ struct FamiliarVoiceUITestScript {
     @MainActor
     func run(on duplex: DuplexVoiceController) async {
         for line in lines {
-            try? await Task.sleep(for: .seconds(2)) // check:allow-timer: DEBUG UI-test pacing between scripted asks
-            if line.contains(where: \.isLetter) { duplex.say(line) }
+            try? await Task.sleep(for: .seconds(pace)) // check:allow-timer: DEBUG UI-test pacing between scripted asks
+            if line.hasPrefix("@"), let presence = DuplexVoicePresence.allCases.first(where: { "@\($0)" == line }) {
+                duplex.showForTests(presence, level: 0.12)
+            } else if line.contains(where: \.isLetter) { duplex.say(line) }
         }
     }
 }

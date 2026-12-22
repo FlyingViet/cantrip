@@ -88,7 +88,7 @@ struct VoiceModeView: View {
             .allowsHitTesting(!duplex.mode.isLiveDuplex)
 
             if duplex.mode.isLiveDuplex {
-                DuplexVoiceLiveSurface(duplex: duplex) {
+                DuplexVoiceLiveSurface(duplex: duplex, isLocalPrivate: isLocalPrivate ?? (remote?.selectedSession?.isLocalPrivate == true)) {
                     duplex.stop()
                     onClose()
                 }

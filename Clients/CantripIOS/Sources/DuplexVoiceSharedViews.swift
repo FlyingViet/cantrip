@@ -83,7 +83,10 @@ struct DuplexVoiceDelegationBanner: View {
 /// Shared live duplex conversation surface (used by both CantripIOS and Familiar when duplex is live).
 struct DuplexVoiceLiveSurface: View {
     @ObservedObject var duplex: DuplexVoiceController
+    /// Set for a Private Local session, whose screen never shows a custom mascot from the Mac.
+    var isLocalPrivate = false
     let onClose: () -> Void
+    @AppStorage(CantripMascotName.storageKey) private var mascotName = ""
     @Environment(\.scenePhase) private var scenePhase
 
     private var statusText: String {
@@ -166,13 +169,17 @@ struct DuplexVoiceLiveSurface: View {
             : duplex.assistantTranscript
         if !content.isEmpty {
             VStack(spacing: 10) {
-                DuplexCompactActivityBar(
-                    micLevel: duplex.micLevel,
-                    playbackLevel: duplex.playbackLevel,
-                    tint: levelColor,
-                    isMuted: duplex.isMuted,
-                    statusText: statusText
-                )
+                HStack(spacing: 10) {
+                    mascot(size: 48)
+                    Text(statusText)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .lineLimit(1)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
+                .background(Color.white.opacity(0.08), in: Capsule())
                 ScrollView {
                     Markdown(content)
                         .markdownTextStyle { ForegroundColor(.white.opacity(0.93)) }
@@ -185,12 +192,7 @@ struct DuplexVoiceLiveSurface: View {
             }
         } else {
             VStack(spacing: 14) {
-                DuplexAudioLevelOrb(
-                    micLevel: duplex.micLevel,
-                    playbackLevel: duplex.playbackLevel,
-                    tint: levelColor,
-                    isMuted: duplex.isMuted
-                )
+                mascot(size: 150)
                 Text(statusText)
                     .font(.callout.weight(.medium))
                     .foregroundStyle(.white.opacity(0.84))
@@ -198,6 +200,13 @@ struct DuplexVoiceLiveSurface: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    /// Always on the dark call screen, whatever the app's appearance.
+    private func mascot(size: CGFloat) -> some View {
+        DuplexVoiceMascot(duplex, size: size, tint: levelColor, name: CantripMascotName.display(mascotName),
+                          isLocalPrivate: isLocalPrivate)
+            .environment(\.colorScheme, .dark)
     }
 
     private var liveControls: some View {
@@ -250,67 +259,6 @@ struct DuplexVoiceLiveSurface: View {
             .accessibilityIdentifier("duplex.end")
         }
         .padding(.vertical, 6)
-    }
-}
-
-private struct DuplexCompactActivityBar: View {
-    let micLevel: Float
-    let playbackLevel: Float
-    let tint: Color
-    let isMuted: Bool
-    let statusText: String
-
-    private var energy: CGFloat {
-        isMuted ? 0 : CGFloat(min(1, max(micLevel, playbackLevel) * 6.0))
-    }
-
-    var body: some View {
-        HStack(spacing: 10) {
-            ZStack {
-                Circle()
-                    .fill(tint.opacity(0.22))
-                    .frame(width: 24 + energy * 10, height: 24 + energy * 10)
-                Circle()
-                    .fill(tint)
-                    .frame(width: 10, height: 10)
-            }
-            .frame(width: 34, height: 34)
-            Text(statusText)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.white.opacity(0.85))
-                .lineLimit(1)
-            Spacer()
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(Color.white.opacity(0.08), in: Capsule())
-        .animation(.easeOut(duration: 0.08), value: energy)
-    }
-}
-
-private struct DuplexAudioLevelOrb: View {
-    let micLevel: Float
-    let playbackLevel: Float
-    let tint: Color
-    let isMuted: Bool
-
-    private var energy: CGFloat {
-        isMuted ? 0 : CGFloat(min(1, max(micLevel, playbackLevel) * 6.0))
-    }
-
-    var body: some View {
-        ZStack {
-            Circle()
-                .fill(tint.opacity(0.16))
-                .frame(width: 112 + energy * 38, height: 112 + energy * 38)
-            Circle()
-                .fill(tint.opacity(0.32))
-                .frame(width: 82 + energy * 20, height: 82 + energy * 20)
-            Image(systemName: isMuted ? "mic.slash.fill" : "waveform")
-                .font(.system(size: 28, weight: .semibold))
-                .foregroundStyle(.white)
-        }
-        .animation(.easeOut(duration: 0.08), value: energy)
     }
 }
 
