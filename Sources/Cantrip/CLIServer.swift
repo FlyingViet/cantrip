@@ -164,6 +164,8 @@ final class CLIServer {
 
     /// `cantrip status|pair|config` requests, answered on the main actor (set by HostServices).
     var controlHandler: (@MainActor ([String: Any]) -> [String: Any])?
+    /// Reads what a request needs from the database off the main thread, then calls back on it.
+    var controlPreparer: (@MainActor ([String: Any], @escaping @MainActor () -> Void) -> Void)?
     private let listenerQueue = DispatchQueue(label: "cantrip.cli.listener")
     private let clientReadQueue = DispatchQueue(label: "cantrip.cli.read", qos: .userInitiated)
     private let clientDispatchPool = IsolatedWorkPool(label: "cantrip.cli.dispatch", laneCount: 4, qos: .userInitiated)
@@ -442,10 +444,14 @@ final class CLIServer {
                 return
             }
             DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                let reply = MainActor.assumeIsolated { self.controlHandler?(verifiedObj) }
-                self.send(reply ?? ["error": "Cantrip is still starting. Try again in a moment."],
-                          on: connection, close: true)
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    let answer: @MainActor () -> Void = {
+                        self.send(self.controlHandler?(verifiedObj) ?? ["error": "Cantrip is still starting. Try again in a moment."],
+                                  on: connection, close: true)
+                    }
+                    if let prepare = self.controlPreparer { prepare(verifiedObj, answer) } else { answer() }
+                }
             }
             return
         }

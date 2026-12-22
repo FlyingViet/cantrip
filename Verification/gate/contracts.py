@@ -598,6 +598,15 @@ CONTRACTS = [
          ""),
     ),
     Contract(
+        "contract-cli-saved-tabs-off-main",
+        "the CLI server prepares a request before answering it, and the preparation reads saved tabs on its own queue",
+        [("Sources/Cantrip/HostServices.swift", ["CLIServer.shared.controlPreparer = { control.prepare($0, then: $1) }"]),
+         ("Sources/Cantrip/CLIServer.swift", ["if let prepare = self.controlPreparer { prepare(verifiedObj, answer) } else { answer() }"]),
+         ("Sources/Cantrip/HostControl.swift", ["Self.savedTabsQueue.async { let saved = TabInsight.SavedTabs.read(need, open: open)"])],
+        ("Sources/Cantrip/HostServices.swift", "        CLIServer.shared.controlPreparer = { control.prepare($0, then: $1) }\n",
+         ""),
+    ),
+    Contract(
         "contract-storage-upkeep-xcrun-off-main",
         "making a storage-upkeep configuration runs no command: the cleanup asks for simctl itself, each time",
         [("Sources/Cantrip/StorageUpkeep.swift",

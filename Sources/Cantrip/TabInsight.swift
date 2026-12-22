@@ -48,7 +48,7 @@ enum TabInsight {
     static func isVisible(_ id: UUID, in manager: SessionManager?) -> Bool {
         guard !isReservedID(id) else { return false }
         if let session = manager?.sessions.first(where: { $0.id == id }) { return isReadable(session) }
-        if StateStore.shared.sessionExists(id) { return true }
+        if savedTabs?.all.contains(id) ?? StateStore.shared.sessionExists(id) { return true }
         return FileManager.default.fileExists(atPath: SessionManager.chatsDir.appendingPathComponent("\(id.uuidString).json").path)
     }
 
@@ -68,7 +68,7 @@ enum TabInsight {
     static func resolve(_ reference: String, in manager: SessionManager,
                         store: ChildTabStore? = nil) throws -> Target {
         let store = store ?? .shared
-        let key = reference.trimmingCharacters(in: CharacterSet(charactersIn: " \t\n\"'“”<>")).uppercased()
+        let key = Self.key(reference)
         guard key.count >= 6, key.allSatisfy({ $0.isHexDigit || $0 == "-" }) else {
             throw Failure("Give a tab ID (or its first 8 characters) from `\(command) tab list`.")
         }
@@ -77,7 +77,7 @@ enum TabInsight {
         var candidates = Set(open.map(\.id))
             .union(agents.map(\.id))
             .union(store.records.keys)
-            .union(StateStore.shared.listSessionIDs(includeHomeRuns: false))
+            .union(savedTabs?.tabs ?? StateStore.shared.listSessionIDs(includeHomeRuns: false))
         let files = (try? FileManager.default.contentsOfDirectory(atPath: SessionManager.chatsDir.path)) ?? []
         for name in files where name.hasSuffix(".json") {
             if let id = UUID(uuidString: String(name.dropLast(5))) { candidates.insert(id) }
@@ -101,7 +101,7 @@ enum TabInsight {
         if let session = open.first(where: { $0.id == id }) {
             return Target(id: id, title: session.title, session: session, messages: session.messages, child: child)
         }
-        guard let messages = SessionManager.loadArchivedMessages(id: id) else {
+        guard let messages = savedTabs?.messages[id] ?? SessionManager.loadArchivedMessages(id: id) else {
             throw Failure("Tab \(id.uuidString) has no saved conversation Cantrip can read.")
         }
         let title = SessionTabMetadata.load(id: id).customTitle ?? child?.title

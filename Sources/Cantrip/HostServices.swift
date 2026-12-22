@@ -150,6 +150,7 @@ final class HostServices {
         // Unix-socket server for the `cantrip` CLI, including `cantrip status|pair|config`.
         let control = HostControl(manager: manager)
         CLIServer.shared.controlHandler = { control.handle($0) }
+        CLIServer.shared.controlPreparer = { control.prepare($0, then: $1) }
         CLIServer.shared.start()
 
         // Authenticated loopback HTTP for Tailscale plus encrypted Bonjour LAN access.

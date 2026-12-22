@@ -271,7 +271,7 @@ final class SessionManager: ObservableObject {
 
     /// Loads an archived (closed) non-private tab's saved transcript without restoring
     /// the tab into the open tab list.
-    static func loadArchivedMessages(id: UUID) -> [ChatMessage]? {
+    nonisolated static func loadArchivedMessages(id: UUID) -> [ChatMessage]? {
         if !StateStore.isExcludedSession(id),
            let messages = try? StateStore.shared.loadMessages(sessionID: id),
            !messages.isEmpty {
@@ -384,7 +384,7 @@ final class SessionManager: ObservableObject {
         }
     }
 
-    static var chatsDir: URL {
+    nonisolated static var chatsDir: URL {
         let dir = CantripPaths.cache("chats")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir

@@ -10,6 +10,26 @@ final class HostControl {
         self.manager = manager
     }
 
+    /// Requests about tabs (`handoffs`, `tab`, `queue`) look tabs up in the database and may load a
+    /// closed one's messages: seconds while another thread holds the write connection. That is read
+    /// here on a background queue; `answer` then runs on the main thread and finds it ready.
+    func prepare(_ request: [String: Any], then answer: @escaping @MainActor () -> Void) {
+        guard let need = TabInsight.SavedTabs.need(for: request) else { return answer() }
+        let open = Set(manager.sessions.map(\.id)).union(manager.agentSessions.keys)
+        Self.savedTabsQueue.async {
+            let saved = TabInsight.SavedTabs.read(need, open: open)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    TabInsight.savedTabs = saved
+                    defer { TabInsight.savedTabs = nil }
+                    answer()
+                }
+            }
+        }
+    }
+
+    private static let savedTabsQueue = DispatchQueue(label: "cantrip.cli.saved-tabs", qos: .userInitiated)
+
     func handle(_ request: [String: Any]) -> [String: Any] {
         let settings = AppSettings.shared
         switch request["command"] as? String {
