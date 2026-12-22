@@ -625,8 +625,7 @@ CONTRACTS = [
     Contract(
         "contract-windows-hook-test-no-clock",
         "the Windows client's agy hook test gets its six answers from the installed helper inside the test process, and its one real process start has no time limit; the hook engine test and the checkpointed turns, which start several real processes in a row, end by each step's own limit",
-        [("Clients/CantripGatewayMac/windows/tests/host-policy-hooks.test.ts", ["compileFunction(readFileSync(helperPath, \"utf8\")", "const runHelper = (env: Record<string, string>, payload: unknown) => runHelperHere(installed.helperPath, env, payload);", "{ timeout: 0 }, async () => {",
-           "and hard policy precedence\", { timeout: 0 }, async () => {"]),
+        [("Clients/CantripGatewayMac/windows/tests/host-policy-hooks.test.ts", ["compileFunction(readFileSync(helperPath, \"utf8\")", "and hard policy precedence\", { timeout: 0 }, async () => {", "const runHelper = (env: Record<string, string>, payload: unknown) => runHelperHere(installed.helperPath, env, payload);", "{ timeout: 0 }, async () => {"]),
          ("Clients/CantripGatewayMac/windows/tests/checkpoint-host.test.ts", ["const ENDS_WITH_ITS_STEPS = { timeout: 0 };", "each new segment is a new session\", ENDS_WITH_ITS_STEPS, async", "each new segment is a new thread\", ENDS_WITH_ITS_STEPS, async", "when checkpoints are off\", ENDS_WITH_ITS_STEPS, async"])],
         ("Clients/CantripGatewayMac/windows/tests/host-policy-hooks.test.ts", "=> runHelperHere(installed.helperPath, env, payload);",
          "=> startHelper(installed.helperPath, env, payload);"),
