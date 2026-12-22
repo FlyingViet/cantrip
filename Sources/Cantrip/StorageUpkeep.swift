@@ -1206,6 +1206,11 @@ enum StorageUpkeep {
         for folder in folders {
             let idle = BuildCaches.idleSince(folder.url, shape: folder.shape)
             guard c.now.timeIntervalSince(idle) >= c.worktreeOutputIdle, !c.processes().uses(folder.url.path) else { continue }
+            if folder.shape == .packageClones, let agentCache = c.caches?.agentCache,
+               BuildCaches.checkout(pointingInto: folder.url, among: BuildCaches.gateSnapshots(in: agentCache).map(\.url)) != nil {
+                log("build output \(folder.url.path) kept: a gate snapshot uses it")
+                continue
+            }
             let bytes = allocatedSize(folder.url)
             if !dryRun {
                 let parent = folder.url.deletingLastPathComponent()

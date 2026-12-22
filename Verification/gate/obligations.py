@@ -1071,6 +1071,10 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
               "the handoffs report and the tab and queue commands on a closed tab leave the main thread free while other threads hold both database connections, and the report and tab text are byte for byte those of the direct path"),
         suite("suite-gates-approval", ["GatesApprovalXCTests"],
               "two worktrees on an older and a newer approved gates.json both pass the trust check, a version nobody approved is refused, a new version on the target branch raises one card with the diff and both waiting child merges land after the owner approves it, a child's own edit is refused without a card, a declined version isn't asked about again, and no agent path proposes, answers or approves one"),
+        suite("suite-gate-package-clones", ["GatePackageClonesXCTests"],
+              "the real cleanup keeps a SwiftPM folder a gate snapshot points into or a snapshot or worktree has a "
+              "used copy of, and removes an unused one; a real gate run restores missing package files before it "
+              "builds, puts off a gate whose package nobody has as this Mac's problem, and still fails a code error"),
         suite("suite-storage-upkeep-xcrun-off-main", ["StorageUpkeepMainThreadXCTests"],
               "the host's real 5-minute free-space check looks for simctl zero times on the main thread, and each "
               "cleanup looks once, off it: Xcode missing skips the simulator step, installed since sweeps, removed "

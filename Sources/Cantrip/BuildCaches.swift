@@ -60,6 +60,8 @@ enum BuildCaches {
         var path: String
         var lockfiles: [String]
         var isDirectory = true
+
+        var isPackageClones: Bool { isDirectory && (path as NSString).lastPathComponent == ".spm" }
     }
 
     /// Dependency folders (and pinned project files) in `checkout`, at most `maxDepth` folders deep.
@@ -152,6 +154,7 @@ enum BuildCaches {
                     reasons[candidate.path] = "clonefile failed: \(String(cString: strerror(errno)))"
                     continue
                 }
+                if candidate.isPackageClones { repairPackageClones(at: target) }
             }
             reasons[candidate.path] = nil
             result.seeded.append(candidate.path)
@@ -235,6 +238,125 @@ enum BuildCaches {
                                                  timeout: 30),
               result.status == 0 || result.status == 1 else { return [] }
         return Set(result.output.split(separator: "\n").map(String.init))
+    }
+
+    // MARK: - SwiftPM clones that point at another checkout
+
+    /// SwiftPM records where each binary package is by absolute path, and trusts the record: a copied
+    /// clones folder keeps using the original's files, and once those are gone every build stops at
+    /// "no XCFramework found" without fetching them again.
+    private static func packageState(of clones: URL) -> [String: Any]? {
+        guard let data = try? Data(contentsOf: clones.appendingPathComponent("workspace-state.json")) else { return nil }
+        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    }
+
+    private static func artifacts(in state: [String: Any]?) -> [[String: Any]] {
+        (state?["object"] as? [String: Any])?["artifacts"] as? [[String: Any]] ?? []
+    }
+
+    /// The absolute paths of the binary packages a clones folder uses.
+    static func recordedArtifacts(of clones: URL) -> [String] {
+        artifacts(in: packageState(of: clones)).compactMap { $0["path"] as? String }
+    }
+
+    /// `path` relative to the clones folder it is in; nil for a package outside any (a local one).
+    private static func pathInsideClones(_ path: String) -> String? {
+        ["/artifacts/", "/checkouts/"].compactMap { path.range(of: $0, options: .backwards)?.lowerBound }.max()
+            .map { String(path[path.index(after: $0)...]) }
+    }
+
+    /// Makes a clones folder use its own binary packages. One it lacks is cloned from the first of
+    /// `donors` (clones folders of other checkouts) that has the same download; one nobody has is
+    /// taken off the record, so the next resolve downloads it. Returns where those belong.
+    @discardableResult
+    static func repairPackageClones(at clones: URL, donors: [URL] = []) -> [String] {
+        let fm = FileManager.default
+        guard var state = packageState(of: clones), var object = state["object"] as? [String: Any] else { return [] }
+        func checksum(_ artifact: [String: Any]) -> String? { (artifact["source"] as? [String: Any])?["checksum"] as? String }
+        var kept: [[String: Any]] = [], missing: [String] = [], changed = false
+        for var artifact in artifacts(in: state) {
+            guard let recorded = artifact["path"] as? String, let inside = pathInsideClones(recorded) else {
+                kept.append(artifact)
+                continue
+            }
+            let own = clones.appendingPathComponent(inside)
+            if !fm.fileExists(atPath: own.path), let wanted = checksum(artifact) {
+                for donor in donors {
+                    let source = donor.appendingPathComponent(inside)
+                    guard fm.fileExists(atPath: source.path),
+                          artifacts(in: packageState(of: donor)).contains(where: {
+                              checksum($0) == wanted && ($0["path"] as? String).flatMap(pathInsideClones) == inside
+                          }) else { continue }
+                    try? fm.createDirectory(at: own.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    if clonefile(source.path, own.path, UInt32(CLONE_NOFOLLOW)) == 0 { break }
+                }
+            }
+            if fm.fileExists(atPath: own.path) {
+                if recorded != own.path {
+                    artifact["path"] = own.path
+                    changed = true
+                }
+            } else if !fm.fileExists(atPath: recorded) {
+                missing.append(own.path)
+                changed = true
+                continue
+            }
+            kept.append(artifact)
+        }
+        guard changed else { return missing }
+        object["artifacts"] = kept
+        state["object"] = object
+        if let data = try? JSONSerialization.data(withJSONObject: state, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) {
+            try? data.write(to: clones.appendingPathComponent("workspace-state.json"), options: .atomic)
+        }
+        return missing
+    }
+
+    /// The checkouts gates verify commits in (`GateSnapshotPool`), with the `.git` folder of the
+    /// repository each belongs to: they borrow its objects.
+    static func gateSnapshots(in agentCache: URL) -> [(url: URL, repository: String)] {
+        entries(of: agentCache.appendingPathComponent("gate-snapshots"), depth: 2).compactMap { entry in
+            guard let objects = try? String(contentsOf: entry.url.appendingPathComponent(".git/objects/info/alternates"),
+                                            encoding: .utf8).split(separator: "\n").first else { return nil }
+            return (entry.url, StorageUpkeep.resolved((String(objects) as NSString).deletingLastPathComponent))
+        }
+    }
+
+    /// The one of `checkouts` with a clones folder that uses files inside `clones`, if any.
+    static func checkout(pointingInto clones: URL, among checkouts: [URL]) -> URL? {
+        let target = StorageUpkeep.resolved(clones.path)
+        return checkouts.first { checkout in
+            candidates(in: checkout).contains { candidate in
+                guard candidate.isPackageClones else { return false }
+                let folder = checkout.appendingPathComponent(candidate.path)
+                return StorageUpkeep.resolved(folder.path) != target
+                    && recordedArtifacts(of: folder).contains { StorageUpkeep.resolved($0).hasPrefix(target + "/") }
+            }
+        }
+    }
+
+    /// The gate snapshot or other checkout of the repository that `clones` (inside `repository`)
+    /// is kept for: it points into the folder, or has a copy of it that was used since `cutoff`.
+    /// New copies come from this folder, so using one of them is using it.
+    static func packageClonesUser(_ clones: URL, in repository: URL, snapshots: [(url: URL, repository: String)],
+                                  since cutoff: Date, git: String) -> URL? {
+        let own = StorageUpkeep.resolved(repository.path)
+        let checkouts = checkouts(of: repository.path, git: git)
+        let main = StorageUpkeep.resolved((checkouts.first ?? repository.path) + "/.git")
+        let others = checkouts.filter { StorageUpkeep.resolved($0) != own }.map { URL(fileURLWithPath: $0, isDirectory: true) }
+        if let user = checkout(pointingInto: clones, among: snapshots.map(\.url) + others) { return user }
+        let relative = clones.standardizedFileURL.pathComponents
+            .dropFirst(repository.standardizedFileURL.pathComponents.count).joined(separator: "/")
+        func copyUsed(_ checkout: URL, _ alsoUsed: Date = .distantPast) -> Bool {
+            let copy = checkout.appendingPathComponent(relative)
+            guard shape(of: copy) == .packageClones else { return false }
+            return max(idleSince(copy, shape: .packageClones), alsoUsed) > cutoff
+        }
+        // Every gate run checks a commit out in its snapshot, which rewrites these.
+        return snapshots.first { snapshot in
+            snapshot.repository == main && copyUsed(snapshot.url, [".git/index", ".git/FETCH_HEAD"]
+                .map { newestChange(snapshot.url.appendingPathComponent($0), depth: 0) }.max() ?? .distantPast)
+        }?.url ?? others.first { copyUsed($0) }
     }
 
     // MARK: - Sweeping
@@ -382,11 +504,17 @@ enum BuildCaches {
             log("build cache \(url.path) \(verb): \(StorageUpkeep.format(bytes)), \(reason)")
         }
 
+        let snapshots = gateSnapshots(in: o.agentCache)
+
         // Agents' ad hoc DerivedData and package clones in ~/.cache/Cantrip.
         for found in buildFolders(in: o.agentCache, maxDepth: 3) {
             let idle = idleSince(found.url, shape: found.shape)
             let limit = found.shape == .derivedData ? o.agentDerivedDataIdle : o.agentIdle
             guard o.now.timeIntervalSince(idle) >= limit, !processes.uses(found.url.path) else { continue }
+            if found.shape == .packageClones, let user = checkout(pointingInto: found.url, among: snapshots.map(\.url)) {
+                log("build cache \(found.url.path) kept: \(user.path) uses it")
+                continue
+            }
             remove(found.url, reason: "agent \(found.shape.label) unused for \(age(o.now, idle))",
                    category: .agentBuildFolders)
         }
@@ -401,6 +529,12 @@ enum BuildCaches {
                     let idle = idleSince(found.url, shape: found.shape)
                     guard o.now.timeIntervalSince(idle) >= o.repositoryIdle, !processes.uses(found.url.path),
                           isIgnored(found.url, git: o.git) else { continue }
+                    if found.shape == .packageClones,
+                       let user = packageClonesUser(found.url, in: repository, snapshots: snapshots,
+                                                    since: o.now.addingTimeInterval(-o.repositoryIdle), git: o.git) {
+                        log("build cache \(found.url.path) kept: \(user.path) uses it")
+                        continue
+                    }
                     remove(found.url, reason: "\(found.shape.label) unused for \(days(o.now, idle)) days",
                            category: .checkoutBuildOutput)
                 }

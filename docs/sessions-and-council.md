@@ -368,6 +368,9 @@ match ([details](updating-and-troubleshooting.md#new-worktrees-reuse-installed-p
 - **Checks before the merge:** a project with `.cantrip/gates.json` has its
   ship gates run first, on a frozen checkout of the exact commit that will
   merge (`~/.cache/Cantrip/gate-snapshots`), never in the child's worktree.
+  Package files missing there are restored from another checkout before anything
+  builds; when none has them and SwiftPM can't download them, the gate is put off
+  as a problem with this Mac, not failed.
   Edits made in the worktree meanwhile change neither what is checked nor
   whether a pass counts, and only the checked commit merges. Each pass is kept
   for that gate's inputs: when one gate fails or has to wait, the next try

@@ -172,6 +172,8 @@ struct GateSnapshot: Sendable {
     let sourceRoot: String
     /// Short stable name of the repository the snapshot belongs to (also names its remote copy).
     let repoKey: String
+    /// SwiftPM folders and binary packages no checkout on this Mac had when the run began.
+    var missingPackages: [String] = []
     fileprivate let lockDescriptor: Int32
 
     func release() {
@@ -263,9 +265,10 @@ enum GateSnapshotPool {
         do {
             let slot = folder.appendingPathComponent("slot-0", isDirectory: true).path
             try prepare(slot: slot, commonGitDirectory: common, commit: commit, freeDiskGB: freeDiskGB, log: log)
-            seedDependencies(slot: slot, sourceRoot: sourceRoot, commit: commit, log: log)
+            let missing = seedDependencies(slot: slot, sourceRoot: sourceRoot, commit: commit, log: log)
             return GateSnapshot(path: try WorkspaceSandbox.canonicalRealPath(slot, requireExisting: true),
-                                commit: commit, sourceRoot: sourceRoot, repoKey: key, lockDescriptor: fd)
+                                commit: commit, sourceRoot: sourceRoot, repoKey: key, missingPackages: missing,
+                                lockDescriptor: fd)
         } catch {
             flock(fd, LOCK_UN)
             close(fd)
@@ -352,7 +355,8 @@ enum GateSnapshotPool {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    private static func seedDependencies(slot: String, sourceRoot: String, commit: String, log: (String) -> Void) {
+    /// Returns the package files that are missing here and in every checkout they could come from.
+    private static func seedDependencies(slot: String, sourceRoot: String, commit: String, log: (String) -> Void) -> [String] {
         let marker = (slot as NSString).appendingPathComponent(".git/cantrip-dependency-fingerprint")
         let fingerprint = lockfileFingerprint(slot: slot, commit: commit)
         let slotURL = URL(fileURLWithPath: slot, isDirectory: true)
@@ -366,6 +370,59 @@ enum GateSnapshotPool {
         let seeded = BuildCaches.seed(worktree: slot, from: [sourceRoot] + others)
         if !seeded.seeded.isEmpty { log("cloned \(seeded.seeded.joined(separator: ", ")) into the verification checkout") }
         try? fingerprint.write(toFile: marker, atomically: true, encoding: .utf8)
+        return restorePackages(slot: slotURL, checkouts: [sourceRoot] + others, log: log)
+    }
+
+    /// What the snapshot has had: SwiftPM folders by path in it, and binary packages still to be downloaded.
+    private struct PackageRecord: Codable {
+        var folders: Set<String> = []
+        var artifacts: Set<String> = []
+    }
+
+    /// Makes the snapshot's SwiftPM folders whole before anything builds: each uses its own files,
+    /// and what a cleanup removed is cloned from another checkout. What nobody has is left for
+    /// SwiftPM to download and returned, now and on later runs until it is there.
+    private static func restorePackages(slot: URL, checkouts: [String], log: (String) -> Void) -> [String] {
+        let fm = FileManager.default
+        let record = slot.appendingPathComponent(".git/cantrip-packages.json")
+        var known = (try? JSONDecoder().decode(PackageRecord.self, from: Data(contentsOf: record))) ?? PackageRecord()
+        for candidate in BuildCaches.candidates(in: slot) where candidate.isPackageClones {
+            known.folders.insert(candidate.path)
+            let folder = slot.appendingPathComponent(candidate.path)
+            let donors = checkouts.map { URL(fileURLWithPath: $0, isDirectory: true).appendingPathComponent(candidate.path) }
+            let before = BuildCaches.recordedArtifacts(of: folder).filter { !fm.fileExists(atPath: $0) }
+            let lost = BuildCaches.repairPackageClones(at: folder, donors: donors)
+            known.artifacts.formUnion(lost)
+            if before.count > lost.count {
+                log("restored \(before.count - lost.count) missing package file(s) in \(candidate.path) of the verification checkout")
+            }
+        }
+        known.artifacts = known.artifacts.filter { !fm.fileExists(atPath: $0) }
+        try? JSONEncoder().encode(known).write(to: record, options: .atomic)
+        // A folder counts once SwiftPM finished one, and only while the commit still has its project.
+        let folders = known.folders.map { slot.appendingPathComponent($0) }.filter {
+            fm.fileExists(atPath: $0.deletingLastPathComponent().path)
+                && !fm.fileExists(atPath: $0.appendingPathComponent("workspace-state.json").path)
+        }
+        let missing = known.artifacts.sorted() + folders.map(\.path).sorted()
+        if !missing.isEmpty {
+            log("missing from every checkout on this Mac, SwiftPM has to download: \(missing.joined(separator: ", "))")
+        }
+        return missing
+    }
+
+    /// The missing package file or folder that made a gate fail, going by what it printed; nil when
+    /// the failure is about the code. SwiftPM names the file it lacks, or says it couldn't resolve.
+    static func missingPackage(in snapshot: GateSnapshot, output: String) -> String? {
+        let fm = FileManager.default
+        let slot = URL(fileURLWithPath: snapshot.path, isDirectory: true)
+        let gone = BuildCaches.candidates(in: slot).filter(\.isPackageClones).flatMap {
+            BuildCaches.recordedArtifacts(of: slot.appendingPathComponent($0.path))
+        }.filter { !fm.fileExists(atPath: $0) }
+        let artifacts = gone + snapshot.missingPackages.filter { !$0.hasSuffix("/.spm") && !fm.fileExists(atPath: $0) }
+        if let named = artifacts.first(where: { output.contains(($0 as NSString).lastPathComponent) }) { return named }
+        guard output.contains("Could not resolve package dependencies") else { return nil }
+        return artifacts.first ?? snapshot.missingPackages.first { $0.hasSuffix("/.spm") }
     }
 }
 
@@ -872,6 +929,15 @@ extension TieredGatesEngine {
         if raw.timedOut, outcome.status == .failed, let attempt = warmth.noteColdTimeout() {
             let reason = "timed out after \(Int(gate.effectiveTimeout)) s while its build folders in the verification checkout were still cold "
                 + "(try \(attempt) of \(GateWarmth.coldTimeoutsAllowed) before that is a failure); the build carries on from here next time"
+            log("[\(gate.id)] deferred: \(reason)")
+            outcome = CommandExecOutcome(status: .deferred, durationMS: outcome.durationMS, exitCode: Self.deferredExitCode,
+                                         summary: "… [\(gate.id)] deferred: \(reason)", output: outcome.output,
+                                         rawLogPath: outcome.rawLogPath)
+        } else if outcome.status == .failed, let package = GateSnapshotPool.missingPackage(
+            in: snapshot, output: raw.rawLogPath.flatMap { try? String(contentsOfFile: $0, encoding: .utf8) } ?? raw.output ?? "") {
+            // This Mac lacks a file the build needs: nothing was learned about the commit.
+            let reason = "a package file the build needs is missing on this Mac and couldn't be restored: \(package). "
+                + "This is a problem with the Mac's package folders or its connection, not with the change being checked"
             log("[\(gate.id)] deferred: \(reason)")
             outcome = CommandExecOutcome(status: .deferred, durationMS: outcome.durationMS, exitCode: Self.deferredExitCode,
                                          summary: "… [\(gate.id)] deferred: \(reason)", output: outcome.output,

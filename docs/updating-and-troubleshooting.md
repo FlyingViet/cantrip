@@ -430,7 +430,9 @@ sessions and worktrees daily**.
   nothing inside is tracked; and DerivedData in Xcode's folder or the
   [build disk](#build-disk) whose project no longer exists (a removed
   worktree's), after a day. A folder a running process uses stays, and so does
-  one whose project is on a disk that isn't mounted. Every removal checks
+  one whose project is on a disk that isn't mounted. A SwiftPM folder also stays
+  while a gate snapshot or another checkout of the repository points into it, or
+  has a copy of it that was used in those 7 days. Every removal checks
   running processes again right before it happens.
 - **Package caches** are measured each run and trimmed only while no build or
   install uses them: SwiftPM's (`~/Library/Caches/org.swift.swiftpm`, over
@@ -475,7 +477,8 @@ worktree's lockfile (`package-lock.json`, `npm-shrinkwrap.json`,
 `pnpm-lock.yaml`, `Podfile.lock`) and `patches/` are identical and the source
 was installed from that lockfile (npm's `node_modules/.package-lock.json`,
 pnpm's `.pnpm/lock.yaml`, CocoaPods' `Manifest.lock`); SwiftPM checks out its
-own pins. Only folders git ignores in the worktree are cloned, and existing
+own pins, and a cloned `.spm` is set to use its own binary packages, not the
+source's. Only folders git ignores in the worktree are cloned, and existing
 ones are never replaced. Worktrees made by hand get the same with
 `cantrip seed-worktree PATH`.
 
