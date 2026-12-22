@@ -86,16 +86,19 @@
       "ownerPaths": [
         "Sources/Cantrip/DuplexVoiceGateway.swift",
         "Sources/Cantrip/DuplexVoiceBrain.swift",
+        "Sources/Cantrip/VoiceDisplay/VoiceTimers.swift",
+        "Sources/Cantrip/VoiceDisplay/VoiceDisplaySession.swift",
         "Sources/Cantrip/WebSocketFrame.swift"
       ],
       "navigation": "Start Voice on iPhone, Familiar, or Apple Watch while Studio Speech I/O worker is enabled in Settings -> Voice & Alerts.",
       "driver": "shell-test",
       "spec": {
-        "command": ["swift", "test", "--filter", "DuplexVoiceHostXCTests"]
+        "command": ["swift", "test", "--filter", "DuplexVoiceHostXCTests|VoiceDisplayXCTests|VoiceDisplayRelayXCTests|VoiceFoodXCTests"]
       },
       "proof": {
         "assertions": [
-          "DuplexVoiceHostXCTests passes (URL policy, WebSocket relay, barge-in, delegation, hold acks, Watch weather push)"
+          "DuplexVoiceHostXCTests passes (URL policy, WebSocket relay, barge-in, delegation, hold acks, Watch weather push)",
+          "VoiceDisplayXCTests, VoiceDisplayRelayXCTests and VoiceFoodXCTests pass (recipe steps, weather numbers, timers, Uber Eats menu and cart)"
         ]
       }
     },
@@ -896,7 +899,13 @@
         "Clients/CantripFamiliar/Tests/FamiliarTests.swift",
         "Clients/CantripFamiliar/Tests/FamiliarDaylightTests.swift",
         "Clients/CantripFamiliar/Tests/FamiliarWeekAheadTests.swift",
-        "Clients/CantripFamiliar/Tests/FamiliarCompanionTests.swift"
+        "Clients/CantripFamiliar/Tests/FamiliarCompanionTests.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarVoiceDisplay.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarVoiceDisplayView.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarLiveVoice.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarVoiceView.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarTimers.swift",
+        "Clients/CantripFamiliar/Tests/FamiliarVoiceDisplayTests.swift"
       ],
       "navigation": "Open Familiar -> Home lists Suggestions, Dashboard and Companion; tap one to open it, back (top-left) returns. On an unfolded iPhone Duo, Suggestions and Dashboard sit on the left screen and the Companion on the right.",
       "driver": "xcuitest",
@@ -972,6 +981,123 @@
       "proof": {
         "assertions": [
           "FamiliarSectionsUITests passes with TEST_RUNNER_FAMILIAR_QA_URL/_TOKEN set to a loopback paired host (it skips without them), and its screenshots show Home, Suggestions, Dashboard (with This week and Coming up) and Companion filled from that host"
+        ]
+      }
+    },
+    {
+      "id": "familiar-voice-display",
+      "platform": "familiar",
+      "title": "Familiar Live Voice Displays · iPhone",
+      "ownerPaths": [
+        "Clients/CantripFamiliar/Sources/FamiliarVoiceDisplay.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarVoiceDisplayView.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarLiveVoice.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarVoiceView.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarTimers.swift",
+        "Clients/CantripFamiliar/UITests/FamiliarLiveVoiceUITests.swift",
+        "Sources/Cantrip/VoiceDisplay/VoiceDisplaySession.swift",
+        "Sources/Cantrip/VoiceDisplay/VoiceDisplayCatalog.swift",
+        "Sources/Cantrip/VoiceDisplay/VoiceFood.swift",
+        "Tests/DuplexVoiceTests/VoiceDisplaySimulatorHost.swift"
+      ],
+      "navigation": "Open Familiar -> the voice button in the top bar -> ask for a recipe, the weather, a timer or food from Uber Eats. The display fills the screen above one dock with a single caption line; unfolded, the display is left of the fold and the voice, captions, timers and controls are right of it. \"Next\", \"go back\", \"repeat\" or a tap move the step; back (top-left) or a swipe from the left edge leaves the call.",
+      "driver": "xcuitest",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripFamiliar",
+        "project": "CantripFamiliar.xcodeproj",
+        "scheme": "CantripFamiliarUITests",
+        "onlyTesting": [
+          "CantripFamiliarUITests/FamiliarLiveVoiceUITests"
+        ],
+        "hostFixture": "VoiceDisplaySimulatorHost",
+        "screenshots": true
+      },
+      "proof": {
+        "assertions": [
+          "FamiliarLiveVoiceUITests passes against the real gateway with live weather (speech and model scripted): the recipe's current step moves by voice and tap, the weather and the timer draw, the timer pauses and takes a minute, and a menu's dish goes into the cart (scripted Uber Eats tools)",
+          "Its screenshots of recipe, weather, timer, menu and cart are saved as familiar-voice-display-*.png"
+        ]
+      }
+    },
+    {
+      "id": "familiar-voice-display-folded",
+      "platform": "familiar",
+      "title": "Familiar Live Voice Displays · folded Duo",
+      "ownerPaths": [
+        "Clients/CantripFamiliar/Sources/FamiliarVoiceDisplay.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarVoiceDisplayView.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarLiveVoice.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarVoiceView.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarTimers.swift",
+        "Clients/CantripFamiliar/UITests/FamiliarLiveVoiceUITests.swift",
+        "Sources/Cantrip/VoiceDisplay/VoiceDisplaySession.swift",
+        "Sources/Cantrip/VoiceDisplay/VoiceDisplayCatalog.swift",
+        "Sources/Cantrip/VoiceDisplay/VoiceFood.swift",
+        "Tests/DuplexVoiceTests/VoiceDisplaySimulatorHost.swift"
+      ],
+      "navigation": "Open Familiar -> the voice button in the top bar -> ask for a recipe, the weather, a timer or food from Uber Eats. The display fills the screen above one dock with a single caption line; unfolded, the display is left of the fold and the voice, captions, timers and controls are right of it. \"Next\", \"go back\", \"repeat\" or a tap move the step; back (top-left) or a swipe from the left edge leaves the call.",
+      "driver": "xcuitest",
+      "simDevice": "iPhone Duo",
+      "simOS": "27.2",
+      "spec": {
+        "projectDir": "Clients/CantripFamiliar",
+        "project": "CantripFamiliar.xcodeproj",
+        "scheme": "CantripFamiliarUITests",
+        "onlyTesting": [
+          "CantripFamiliarUITests/FamiliarLiveVoiceUITests/testRecipeMarksTheStepAndNextAndTapsMoveIt",
+          "CantripFamiliarUITests/FamiliarLiveVoiceUITests/testWeather",
+          "CantripFamiliarUITests/FamiliarLiveVoiceUITests/testTimerStartsPausesAndTakesTime",
+          "CantripFamiliarUITests/FamiliarLiveVoiceUITests/testRecipeWithItsTimerAndRecentDisplays",
+          "CantripFamiliarUITests/FamiliarLiveVoiceUITests/testUberEatsMenuAndCart",
+          "CantripFamiliarUITests/FamiliarLiveVoiceUITests/testIdleOffersThingsToAsk"
+        ],
+        "hostFixture": "VoiceDisplaySimulatorHost",
+        "screenshots": true,
+        "pose": "folded"
+      },
+      "proof": {
+        "assertions": [
+          "FamiliarLiveVoiceUITests passes against the real gateway with live weather (speech and model scripted): the recipe's current step moves by voice and tap, the weather and the timer draw, the timer pauses and takes a minute, and a menu's dish goes into the cart (scripted Uber Eats tools)",
+          "Its screenshots of recipe, weather, timer, menu and cart are saved as familiar-voice-display-folded-*.png"
+        ]
+      }
+    },
+    {
+      "id": "familiar-voice-display-unfolded",
+      "platform": "familiar",
+      "title": "Familiar Live Voice Displays · unfolded Duo",
+      "ownerPaths": [
+        "Clients/CantripFamiliar/Sources/FamiliarVoiceDisplay.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarVoiceDisplayView.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarLiveVoice.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarVoiceView.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarTimers.swift",
+        "Clients/CantripFamiliar/UITests/FamiliarLiveVoiceUITests.swift",
+        "Sources/Cantrip/VoiceDisplay/VoiceDisplaySession.swift",
+        "Sources/Cantrip/VoiceDisplay/VoiceDisplayCatalog.swift",
+        "Sources/Cantrip/VoiceDisplay/VoiceFood.swift",
+        "Tests/DuplexVoiceTests/VoiceDisplaySimulatorHost.swift"
+      ],
+      "navigation": "Open Familiar -> the voice button in the top bar -> ask for a recipe, the weather, a timer or food from Uber Eats. The display fills the screen above one dock with a single caption line; unfolded, the display is left of the fold and the voice, captions, timers and controls are right of it. \"Next\", \"go back\", \"repeat\" or a tap move the step; back (top-left) or a swipe from the left edge leaves the call.",
+      "driver": "xcuitest",
+      "simDevice": "iPhone Duo",
+      "simOS": "27.2",
+      "spec": {
+        "projectDir": "Clients/CantripFamiliar",
+        "project": "CantripFamiliar.xcodeproj",
+        "scheme": "CantripFamiliarUITests",
+        "onlyTesting": [
+          "CantripFamiliarUITests/FamiliarLiveVoiceUITests"
+        ],
+        "hostFixture": "VoiceDisplaySimulatorHost",
+        "screenshots": true,
+        "pose": "unfolded"
+      },
+      "proof": {
+        "assertions": [
+          "FamiliarLiveVoiceUITests passes against the real gateway with live weather (speech and model scripted): the recipe's current step moves by voice and tap, the weather and the timer draw, the timer pauses and takes a minute, and a menu's dish goes into the cart (scripted Uber Eats tools)",
+          "Its screenshots of recipe, weather, timer, menu and cart are saved as familiar-voice-display-unfolded-*.png"
         ]
       }
     },

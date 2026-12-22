@@ -184,6 +184,52 @@ class CantripVerifyCLITests(unittest.TestCase):
             saved = json.loads(report_file.read_text(encoding="utf-8"))
             self.assertTrue(saved["ok"])
 
+    def _pose_map(self, root: Path, **changes) -> list[str]:
+        (root / "docs").mkdir(exist_ok=True)
+        (root / "Clients/App").mkdir(parents=True, exist_ok=True)
+        (root / "Clients/App/A.swift").write_text("// ok\n", encoding="utf-8")
+        spec = {"projectDir": "Clients/App", "project": "App.xcodeproj", "scheme": "App", "pose": changes.pop("pose", "unfolded")}
+        feature = {"id": "f", "platform": "familiar", "title": "F", "ownerPaths": ["Clients/App/A.swift"], "navigation": "Open",
+                   "driver": "xcuitest", "simDevice": "iPhone Duo", "spec": spec, "proof": {"assertions": ["ok"]}, **changes}
+        path = root / "docs/feature-map.json"
+        path.write_text(json.dumps({"version": 1, "features": [feature]}), encoding="utf-8")
+        return [e for e in cv.validate_feature_map(root, path) if "pose" in e]
+
+    def test_a_pose_needs_a_duo_and_a_known_name(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self._pose_map(Path(tmp)), [])
+            self.assertTrue(self._pose_map(Path(tmp), simDevice="iPhone"))
+            self.assertTrue(self._pose_map(Path(tmp), pose="tented"))
+
+    def test_ui_test_screenshots_are_exported_by_name_and_failures_left_out(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+
+            def fake_runner(cmd, **_kwargs):
+                raw = Path(cmd[cmd.index("--output-path") + 1])
+                for name in ("a.png", "b.png", "c.txt"):
+                    (raw / name).write_bytes(_make_png())
+                shot = "_0_21D12D9C-E264-47A8-9E65-66CCAC01B358.png"
+                (raw / "manifest.json").write_text(json.dumps([{"attachments": [
+                    {"exportedFileName": "a.png", "suggestedHumanReadableName": "recipe" + shot},
+                    {"exportedFileName": "b.png", "suggestedHumanReadableName": "crash" + shot, "isAssociatedWithFailure": True},
+                    {"exportedFileName": "c.txt", "suggestedHumanReadableName": "tree.txt"}]}]), encoding="utf-8")
+                return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            shots = cv._export_attachments(out / "x.xcresult", out, "voice", fake_runner)
+            self.assertEqual([Path(shot["path"]).name for shot in shots], ["voice-recipe.png"])
+            self.assertEqual((shots[0]["width"], shots[0]["ok"]), (390, True))
+            self.assertFalse((out / "voice-crash.png").exists())
+
+    def test_the_paired_host_gets_a_scratch_home_and_is_stopped(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = cv.HostFixture(Path(tmp), "SomeHost", lambda *_a, **_k: types.SimpleNamespace(returncode=1, stdout="boom", stderr=""))
+            self.assertNotEqual(fixture.home, Path.home())
+            with self.assertRaises(RuntimeError):
+                fixture.__enter__()
+            fixture.__exit__(None, None, None)
+            self.assertFalse(fixture.home.exists())
+
     def test_dry_run_plans_pool_acquire_and_release_without_running(self) -> None:
         report = cv.run_feature(
             repo_root=REPO_ROOT,

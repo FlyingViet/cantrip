@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 from dataclasses import asdict, dataclass
 import json
 import os
@@ -24,12 +25,15 @@ from pathlib import Path
 import plistlib
 import re
 import shutil
+import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
+import uuid
 from typing import Any, Iterable
 
 sys.dont_write_bytecode = True
@@ -149,6 +153,8 @@ def validate_feature_map(repo_root: Path, map_path: Path) -> list[str]:
                 errors.append(f"{fid}: spec.projectDir does not exist: {proj_dir!r}")
             if not spec.get("scheme"):
                 errors.append(f"{fid}: spec.scheme is required")
+            if spec.get("pose") not in (None, "folded", "unfolded") or (spec.get("pose") and sim_device != "iPhone Duo"):
+                errors.append(f"{fid}: spec.pose is folded or unfolded, on an iPhone Duo")
         if driver == "sim-launch":
             for key in ("sdk", "appProduct"):
                 if not spec.get(key):
@@ -349,10 +355,131 @@ def _run_shell_test(
     return ok, assertions, [cmd], (None if ok else tail or f"exited with {proc.returncode}")
 
 
+class HostFixture:
+    """A paired test host for a UI test: one opt-in XCTest class running the real server on loopback, with
+    its own scratch home, a free port and a random key. `spec.hostFixture` names that class."""
+
+    def __init__(self, repo_root: Path, test_class: str, runner: Any) -> None:
+        self.repo_root, self.test_class, self.runner = repo_root, test_class, runner
+        self.home = Path(tempfile.mkdtemp(prefix="cantrip-fixture-"))
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            self.port = sock.getsockname()[1]
+        self.key = str(uuid.uuid4()).upper()
+        self.process: subprocess.Popen[bytes] | None = None
+
+    def __enter__(self) -> dict[str, str]:
+        # A copy of the build products lets the host sources change while a UI run uses them.
+        bin_path = os.environ.get("CANTRIP_FIXTURE_PRODUCTS", "")
+        if not bin_path:
+            build = ["swift", "build", "--build-tests", "-j", "4"]
+            proc = self.runner(build, cwd=str(self.repo_root), capture_output=True, text=True)
+            if proc.returncode != 0:
+                raise RuntimeError("Test host build failed:\n" + "\n".join((proc.stdout or "").splitlines()[-15:]))
+            bin_path = self.runner([*build[:2], "--show-bin-path"], cwd=str(self.repo_root), capture_output=True, text=True).stdout.strip()
+        # One bundle per test target, or one for the package on older toolchains.
+        bundle = Path(bin_path) / "DuplexVoiceTests.xctest"
+        if not bundle.exists():
+            bundle = next(Path(bin_path).glob("*PackageTests.xctest"))
+        env = {**os.environ, "HOME": str(self.home), "CFFIXED_USER_HOME": str(self.home),
+               "CANTRIP_FIXTURE_PORT": str(self.port), "CANTRIP_FIXTURE_TOKEN": self.key}
+        with (self.home / "host.log").open("wb") as log:
+            self.process = subprocess.Popen(
+                ["xcrun", "xctest", "-XCTest", f"DuplexVoiceTests.{self.test_class}", str(bundle)],
+                cwd=str(self.repo_root), env=env, stdout=log, stderr=subprocess.STDOUT)
+        deadline = time.monotonic() + 40
+        while time.monotonic() < deadline and self.process.poll() is None:
+            try:
+                socket.create_connection(("127.0.0.1", self.port), timeout=1).close()
+                return {"TEST_RUNNER_CANTRIP_FIXTURE_URL": f"http://127.0.0.1:{self.port}",
+                        "TEST_RUNNER_CANTRIP_FIXTURE_TOKEN": self.key}
+            except OSError:
+                time.sleep(0.3)
+        tail = (self.home / "host.log").read_text(errors="replace")[-1500:]
+        self.__exit__(None, None, None)
+        raise RuntimeError(f"Test host {self.test_class} never listened:\n{tail}")
+
+    def __exit__(self, _exc_type: Any, _exc: Any, _tb: Any) -> None:
+        if self.process and self.process.poll() is None:
+            (self.home / "finish").touch()
+            try:
+                self.process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.process.terminate()
+        shutil.rmtree(self.home, ignore_errors=True)
+
+
+class DuoPose:
+    """Folds or unfolds a leased iPhone Duo for the length of a run, then leaves it folded and upright."""
+
+    HELPER = "serve-sim"
+
+    def __init__(self, udid: str, pose: str, runner: Any) -> None:
+        self.udid, self.pose, self.runner = udid, pose, runner
+        found = sorted(Path.home().glob(f".npm/_npx/*/node_modules/.bin/{self.HELPER}"))
+        self.tool = os.environ.get("CANTRIP_SERVE_SIM") or (str(found[-1]) if found else shutil.which(self.HELPER) or "")
+        self.process: subprocess.Popen[bytes] | None = None
+
+    def _hinge(self, *args: str) -> Any:
+        return self.runner([self.tool, "hinge", *args, "--device", self.udid], capture_output=True, text=True)
+
+    def __enter__(self) -> "DuoPose":
+        if not self.tool:
+            raise RuntimeError("Folding the Duo simulator needs @expo/serve-sim (or CANTRIP_SERVE_SIM).")
+        self.runner(["xcrun", "simctl", "bootstatus", self.udid, "-b"], capture_output=True, text=True)
+        self.process = subprocess.Popen(
+            [self.tool, "--host", "127.0.0.1", "--no-preview", "--quiet", self.udid],
+            cwd=tempfile.gettempdir(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        deadline = time.monotonic() + 90
+        while self._hinge().returncode != 0:
+            if time.monotonic() > deadline or self.process.poll() is not None:
+                self.__exit__(None, None, None)
+                raise RuntimeError("The Duo simulator's hinge helper never became ready.")
+            time.sleep(2)
+        moved = self._hinge("unfold" if self.pose == "unfolded" else "fold")
+        if moved.returncode != 0:
+            self.__exit__(None, None, None)
+            raise RuntimeError(f"Could not move the Duo to {self.pose}: {(moved.stdout or '') + (moved.stderr or '')}")
+        time.sleep(4)
+        return self
+
+    def __exit__(self, _exc_type: Any, _exc: Any, _tb: Any) -> None:
+        if self.pose == "unfolded":
+            self._hinge("fold")
+        self.runner([self.tool, "rotate", "portrait", "--device", self.udid], capture_output=True, text=True)
+        if self.process and self.process.poll() is None:
+            self.process.terminate()
+
+
+def _export_attachments(result: Path, out_dir: Path, feature_id: str, runner: Any) -> list[dict[str, Any]]:
+    """The UI tests' kept screenshots as `<feature>-<name>.png`, checked to be real images."""
+    raw = Path(tempfile.mkdtemp(prefix="cantrip-shots-"))
+    try:
+        runner(["xcrun", "xcresulttool", "export", "attachments", "--path", str(result), "--output-path", str(raw)],
+               capture_output=True, text=True)
+        manifest = raw / "manifest.json"
+        shots: list[dict[str, Any]] = []
+        for test in json.loads(manifest.read_text()) if manifest.exists() else []:
+            for item in test.get("attachments", []):
+                source = raw / item["exportedFileName"]
+                if source.suffix.lower() != ".png" or item.get("isAssociatedWithFailure"):
+                    continue
+                name = re.sub(r"_\d+_[0-9A-F-]{36}$", "", Path(item["suggestedHumanReadableName"]).stem)
+                target = out_dir / f"{feature_id}-{name}.png"
+                shutil.move(str(source), target)
+                width, height, nbytes = inspect_png(target)
+                shots.append({"check": "screenshot_png", "path": str(target), "width": width, "height": height,
+                              "bytes": nbytes, "ok": nbytes >= 1024})
+        return shots
+    finally:
+        shutil.rmtree(raw, ignore_errors=True)
+
+
 def _run_xcuitest(
     repo_root: Path,
     feat: dict[str, Any],
     cantrip_bin: str,
+    out_dir: Path,
     dry_run: bool,
     runner: Any,
 ) -> tuple[bool, str | None, list[dict[str, Any]], list[list[str]], str | None]:
@@ -386,11 +513,25 @@ def _run_xcuitest(
         ]
         for target in spec.get("onlyTesting", []):
             cmd.append(f"-only-testing:{target}")
+        fixture, pose = spec.get("hostFixture"), spec.get("pose")
+        result = out_dir / f"{feat['id']}.xcresult"
+        if spec.get("screenshots"):
+            cmd.extend(["-resultBundlePath", str(result)])
         commands.append(cmd)
         if dry_run:
             ok = True
         else:
-            proc = runner(cmd, cwd=str(project_dir), capture_output=True, text=True)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            if spec.get("screenshots"):
+                shutil.rmtree(result, ignore_errors=True)
+            with contextlib.ExitStack() as stack:
+                options: dict[str, Any] = {}
+                if fixture:
+                    options["env"] = {**os.environ, **stack.enter_context(HostFixture(repo_root, fixture, runner))}
+                    options["env"]["TEST_RUNNER_CANTRIP_FIXTURE_POSE"] = pose or ""
+                if pose:
+                    stack.enter_context(DuoPose(udid, pose, runner))
+                proc = runner(cmd, cwd=str(project_dir), capture_output=True, text=True, **options)
             ok = proc.returncode == 0
             output = (proc.stdout or "") + "\n" + (proc.stderr or "")
             summary_lines = [
@@ -399,6 +540,11 @@ def _run_xcuitest(
             ][-10:]
             assertions = [{"check": "xcodebuild_test", "scheme": spec["scheme"], "ok": ok, "summary": summary_lines}]
             err = None if ok else "\n".join(summary_lines) or f"exit {proc.returncode}"
+            if spec.get("screenshots"):
+                shots = _export_attachments(result, out_dir, feat["id"], runner)
+                assertions.extend(shots)
+                if ok and (not shots or not all(shot["ok"] for shot in shots)):
+                    ok, err = False, "The UI tests passed but left no usable screenshots."
     all_commands = [lease.acquire_command(), *commands, lease.release_command()]
     return ok, udid, assertions, all_commands, err
 
@@ -609,7 +755,7 @@ def run_feature(
         elif driver == "shell-test":
             ok, assertions, commands, error = _run_shell_test(repo_root, match, dry_run, cmd_runner)
         elif driver == "xcuitest":
-            ok, udid, assertions, commands, error = _run_xcuitest(repo_root, match, bin_path, dry_run, cmd_runner)
+            ok, udid, assertions, commands, error = _run_xcuitest(repo_root, match, bin_path, out_dir, dry_run, cmd_runner)
         elif driver == "sim-launch":
             ok, udid, screenshot, screenshot_size, assertions, commands, error = _run_sim_launch(
                 repo_root, match, bin_path, out_dir, dry_run, cmd_runner

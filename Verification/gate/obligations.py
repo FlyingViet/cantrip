@@ -830,6 +830,13 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
         suite("suite-familiar-hands-off-to-cantrip", ["SpecialistAgentsXCTests"],
               "Familiar hands work to Cantrip: it runs in Cantrip Home and only Cantrip's answer reports back to "
               "Familiar; Familiar still can't hand work to a project tab or a coding agent directly"),
+        suite("suite-voice-displays", ["VoiceDisplayXCTests", "VoiceDisplayRelayXCTests"],
+              "a recipe ask shows steps and next/go back move the current one, a weather ask shows and says only the "
+              "weather tool's numbers, timers start, pause, take time and finish, and a client that didn't ask for "
+              "displays gets none"),
+        suite("suite-voice-food", ["VoiceFoodXCTests"],
+              "Uber Eats by voice shows the tools' dishes, fees and total as returned, adds only what was asked for, "
+              "and has no way to place an order"),
         suite("suite-familiar-approvals", ["FamiliarApprovalXCTests"],
               "Familiar's Approve with an edit, refused edits, Dismiss suppression and the Scout's open scope"),
         suite("suite-context-checkpoints", ["ContextCheckpointXCTests"],

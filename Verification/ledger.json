@@ -65,6 +65,10 @@
   "diff-familiar-suggestion-private-by-default": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real HomeSuggestions makes finance and message cards private whatever the Scout flags, and a card without the flag private, as the reference does, so the widened Scout can't leak those details through a push"},
   "diff-familiar-reapproval-refused": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real HomeSuggestions refuses (409) to approve a card again after it was approved or dismissed, as the reference does, so a suggestion's work can't start twice"},
   "diff-familiar-approval-decisions": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real HomeSuggestions, through 20 recorded approvals (edited, refused, plain), 2 repeat approvals, a dismiss and the Scout prompt, decides as the reference does: an edited prompt is what runs, only for ask/createSpace; a dismissed topic stays out for a week; the Scout may suggest anything and works only after approval"},
+  "suite-voice-displays": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "VoiceDisplayXCTests and VoiceDisplayRelayXCTests: recipe steps move by next/go back, weather shows and says only the tool's numbers, timers start/pause/add/finish, a client that didn't ask gets no displays"},
+  "suite-voice-food": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "VoiceFoodXCTests: dishes, fees and total as the Uber Eats tools returned them, only what was asked for is added, a tap on a restaurant's wording is that dish and never something the user said, and nothing can place an order"},
+  "contract-voice-food-cannot-order": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a voice call itself runs only the Uber Eats search, menu, add-to-cart and cart tools"},
+  "contract-voice-displays-asked-for": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "displays go only to a client that says it draws them, never to the Watch"},
   "suite-familiar-approvals": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "FamiliarApprovalXCTests: the approved suggestion carries the edited prompt; an edit to a link is refused and the card stays active"},
   "diff-handoff-standing-splits-waiting-from-failed": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real CantripHomeProvedLater, over 154 handoffs (every done-now state, waiting reason and set of later proofs), counts and labels each as the reference does: a miss on what the tab could prove is failed, an open later proof is waiting on its kind, and first try counts done-now verdicts only"},
   "diff-handoff-later-check-decisions": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real later check, over 73 verdicts, turns a proof to met only when confirmed with a quote, to failed only on an observed failure with its quote, and otherwise leaves it waiting, as the reference does"},
@@ -626,6 +630,26 @@
    "status": "fixed",
    "install": {"host": "n/a", "clients": "n/a", "evidence": "2026-12-21: after a commit that changed only Tests/ClusterHostTests, the gate printed swift-host ok, cached; its key listed neither the cluster sources nor their tests. Gate tooling only, not in any app."},
    "obligations": ["gate-swift-inputs-complete", "single-device-settings-parity"]
+  },
+  {
+   "id": "voice-displays",
+   "title": "In Familiar's full-duplex voice, a recipe, the weather, a timer, a list or an Uber Eats menu and cart is drawn on screen while the voice says the short version. Before, a call showed only transcript text",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "pending install",
+    "clients": "pending install",
+    "evidence": "2026-12-22: 30 host tests pass (VoiceDisplayXCTests, VoiceDisplayRelayXCTests, VoiceFoodXCTests). Broken implementations, each caught: next stays on the same step, today's high one degree off, a pause that forgets the time already run, figures the tool never returned let through, the tip left out of the cart, displays sent to a client that didn't ask, a tapped dish taken as words the user said, page text reaching the voice model unmarked, a quantity nobody said. The first weather check accepted any number from the forecast and missed the wrong high; it now compares each figure. FamiliarLiveVoiceUITests pass in the simulator on iPhone and on the folded and unfolded Duo against the real gateway with scripted speech, model and food tools."
+   },
+   "obligations": [
+    "suite-voice-displays",
+    "suite-voice-food",
+    "contract-voice-food-cannot-order",
+    "contract-voice-displays-asked-for"
+   ]
   }
  ],
  "unresolved_failures": [
@@ -1018,7 +1042,16 @@
    "summary": "A phone's approval is proven in the simulator, where the key is a software key and Face ID is skipped for fixture hosts. The Secure Enclave key behind Face ID has not signed on a real iPhone.",
    "evidence": "2026-12-21: enrolled and approved a join on a throwaway coordinator from the simulator.",
    "closes_when": "The owner approves the NAS or Studio from the iPhone with a TestFlight build."
-  } ],
+  },
+  {
+   "id": "voice-displays-unproven-on-devices",
+   "entry": "voice-displays",
+   "kind": "external wait",
+   "summary": "Not seen on real devices: a display in a live call, the unfolded Duo's real hinge (the simulator reports none, so its test sets it by launch argument), and a timer's sound while a call holds the audio session or the phone is locked. No dish has been added to a real cart by voice.",
+   "evidence": "2026-12-22: simulators only. The live Uber Eats search, menu and (empty) cart were read; nothing was added or ordered.",
+   "closes_when": "With the host installed, the owner asks for a recipe and the weather in a call on the iPhone and the unfolded Duo, and hears a timer finish with the phone locked."
+  }
+ ],
  "referenced_suites": ["ios-fuzz-and-transcript", "watch-fuzz", "make-test", "feature-map"],
  "assumptions": [
   "Each trace recorder maps real Swift state to the spec's variables by hand; a wrong mapping could hide a divergence.",

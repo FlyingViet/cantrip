@@ -245,7 +245,9 @@ Only proof categories and counts enter telemetry, never script output.
 - **Full-duplex dual-brain voice:** low-latency streaming voice with barge-in
   across iPhone, iPhone Duo, Familiar, and Apple Watch — combining an optional
   local Speech I/O worker (VAD, STT, and streaming TTS) with a fast
-  conversational brain and full tool-capable background brain.
+  conversational brain and full tool-capable background brain. In Familiar the
+  screen shows what you asked for: recipe steps, the forecast, live timers, or
+  an Uber Eats menu and cart.
 - **Apple Watch companion & Watch Surfaces:** full-screen animated mascot face
   (`Idle`, `Listening`, `Thinking`, `Speaking`), Always-On OLED pendant mode,
   optional Watch GPS forwarding, and native **Watch Surfaces** (weather, timers,

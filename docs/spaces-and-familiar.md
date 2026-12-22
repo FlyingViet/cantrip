@@ -80,6 +80,26 @@ and island UI is on branch `feature/familiar-island`).
   hardcoded fixed-pixel elements scale cleanly on the folded outer display and restore crisp 100%
   scale when unfolded.
 
+### Displays in a voice call
+
+In full-duplex voice, Familiar's screen shows what you asked for while the voice says the short version:
+
+| Ask | On screen |
+| --- | --- |
+| A recipe or how-to | Ingredients and steps, with the current step marked. "Next", "go back", "repeat", "what is step 4" or a tap moves it. |
+| The weather | The forecast, with the same numbers as `cantrip weather`. |
+| "Start a 10 minute pasta timer" | A live countdown. Pause, resume, add or remove time, restart and cancel by voice or tap. It keeps counting and alerts with the app in the background. |
+| Uber Eats | Restaurants, a menu with photos, and the cart with every fee, the tip and the total as Uber Eats returns them. Placing an order always asks you first. |
+| "Open my workout Space" | The saved Space. |
+| Anything with several items or figures | A list, checklist, comparison, facts or schedule. |
+
+The last few displays stay reachable as chips. On an unfolded iPhone Duo the display fills one half and the voice the other.
+
+The layouts are made of general blocks, and what the voice model is told about them lives on the Mac
+(`Sources/Cantrip/VoiceDisplay/VoiceDisplayCatalog.swift`). A new kind made of those blocks needs no app update: an app
+that doesn't know a kind draws its blocks. The app says it draws displays with `"displays": 1` in `session.start`; other
+clients, and the Watch, get none.
+
 ## Spaces (`cantrip-space`)
 
 Whereas [Views](views.md) render fixed native card blocks from read-only bindings, **Spaces** let

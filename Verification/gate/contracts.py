@@ -52,6 +52,8 @@ TRAIN = "Sources/Cantrip/ReleaseTrain.swift"
 TRAIN_TABS = "Sources/Cantrip/ChildTabTrain.swift"
 WAIT_QUEUE = "Sources/Cantrip/ChildTabWaitQueue.swift"
 LANDING = "Sources/Cantrip/CantripHomeDoneWhenLanding.swift"
+VOICE_FOOD = "Sources/Cantrip/VoiceDisplay/VoiceFood.swift"
+VOICE_GATEWAY = "Sources/Cantrip/DuplexVoiceGateway.swift"
 
 CONTRACTS = [
     Contract(
@@ -754,6 +756,20 @@ CONTRACTS = [
                     "self.applyRecheck(id, through: UUID(), verdict: verdict)"]),
          ("Sources/Cantrip/CantripHomeDelegation.swift", ["refreshLandingRechecks(handoffs, now: now)"])],
         (LANDING, "            guard ChildTabGit.isAncestor(repo, tip, of: target.trackingRef) else { return nil }\n", ""),
+    ),
+    Contract(
+        "contract-voice-food-cannot-order",
+        "a voice call itself runs only the Uber Eats search, menu, add-to-cart and cart tools; ordering goes to Cantrip",
+        [(VOICE_FOOD, ['var tool: String { switch self { case .search: "uber_eats_search" case .menu: "uber_eats_menu" '
+                       'case .add: "uber_eats_add_to_cart" case .cart: "uber_eats_cart" } }'])],
+        (VOICE_FOOD, 'case .cart: "uber_eats_cart"', 'case .cart: "uber_eats_place_order"'),
+    ),
+    Contract(
+        "contract-voice-displays-asked-for",
+        "displays go only to a client that says it draws them, and never to the Watch",
+        [(VOICE_GATEWAY, ['if delegationKind != "watch", (obj["displays"] as? Int ?? 0) > 0 {',
+                          "displays = VoiceDisplaySession()"])],
+        (VOICE_GATEWAY, 'if delegationKind != "watch", (obj["displays"] as? Int ?? 0) > 0 {', "if true {"),
     ),
 ]
 
