@@ -389,7 +389,7 @@ final class CLIServer {
         return nil
     }
 
-    private static func parentProcessID(_ pid: pid_t) -> pid_t? {
+    static func parentProcessID(_ pid: pid_t) -> pid_t? {
         var info = kinfo_proc()
         var size = MemoryLayout<kinfo_proc>.stride
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]

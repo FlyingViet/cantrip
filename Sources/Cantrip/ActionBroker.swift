@@ -13,6 +13,9 @@ enum ActionBrokerKind: String, Codable, CaseIterable, Equatable, Sendable {
     case reminderCreate = "reminder_create"
     case serviceRestart = "service_restart"
     case safeScript = "safe_script"
+    /// A changed `.cantrip/gates.json` on a merge's target branch. Only the host raises it
+    /// (`GatesApprovalCards`); nothing an agent can call proposes, edits or cancels one.
+    case gatesTrust = "gates_trust"
 
     var verbTitle: String {
         switch self {
@@ -23,6 +26,7 @@ enum ActionBrokerKind: String, Codable, CaseIterable, Equatable, Sendable {
         case .reminderCreate: return "Create reminder"
         case .serviceRestart: return "Restart service"
         case .safeScript: return "Run safe script"
+        case .gatesTrust: return "Approve merge checks"
         }
     }
 
@@ -35,12 +39,13 @@ enum ActionBrokerKind: String, Codable, CaseIterable, Equatable, Sendable {
         case .reminderCreate: return "checklist"
         case .serviceRestart: return "arrow.clockwise.circle.fill"
         case .safeScript: return "terminal.fill"
+        case .gatesTrust: return "checkmark.shield.fill"
         }
     }
 
     var isHighRisk: Bool {
         switch self {
-        case .mailSend, .messageSend, .serviceRestart, .safeScript: return true
+        case .mailSend, .messageSend, .serviceRestart, .safeScript, .gatesTrust: return true
         case .mailDraft, .calendarCreate, .reminderCreate: return false
         }
     }
@@ -51,6 +56,7 @@ enum ActionBrokerKind: String, Codable, CaseIterable, Equatable, Sendable {
         case .messageSend: return "Sends message externally"
         case .serviceRestart: return "Restarts local service"
         case .safeScript: return "Runs allowlisted local script"
+        case .gatesTrust: return "These commands run on this Mac before child tabs merge"
         case .calendarCreate: return "Modifies Calendar (invites send externally)"
         case .reminderCreate: return "Adds Reminder on this Mac"
         case .mailDraft: return "Creates unsent Mail draft"
@@ -59,7 +65,7 @@ enum ActionBrokerKind: String, Codable, CaseIterable, Equatable, Sendable {
 
     var requiresExplicitConfirm: Bool {
         switch self {
-        case .mailSend, .messageSend, .serviceRestart, .safeScript: return true
+        case .mailSend, .messageSend, .serviceRestart, .safeScript, .gatesTrust: return true
         case .mailDraft, .calendarCreate, .reminderCreate: return false
         }
     }
@@ -235,6 +241,8 @@ struct ActionBrokerPayload: Codable, Equatable, Sendable {
             return serviceID ?? "Service"
         case .safeScript:
             return scriptID ?? "Script"
+        case .gatesTrust:
+            return title ?? "a repository"
         }
     }
 
@@ -274,6 +282,9 @@ struct ActionBrokerPayload: Codable, Equatable, Sendable {
                 lines.append("Arguments: \(pairs)")
             }
             if let reason { lines.append("Reason: \(reason)") }
+        case .gatesTrust:
+            if let subject { lines.append(subject) }
+            if let body { lines.append(body) }
         }
         return lines
     }
@@ -333,6 +344,7 @@ struct ActionBrokerCard: Codable, Equatable, Identifiable, Sendable {
         case .reminderCreate: return "Add reminder: \(targetSummary)"
         case .serviceRestart: return "Restart \(targetSummary)"
         case .safeScript: return "Run script: \(targetSummary)"
+        case .gatesTrust: return "Approve the new merge checks for \(targetSummary)"
         }
     }
 
@@ -384,7 +396,7 @@ struct ActionBrokerCard: Codable, Equatable, Identifiable, Sendable {
             "statusLine": statusLine,
             "expiresAt": expiresAt.timeIntervalSince1970,
             "updatedAt": updatedAt.timeIntervalSince1970,
-            "actions": isOpen ? ["approve", "edit", "cancel"] : [String](),
+            "actions": isOpen ? (kind == .gatesTrust ? ["approve", "cancel"] : ["approve", "edit", "cancel"]) : [String](),
         ]
         if includeApprovalNonce && isOpen {
             obj["approvalNonce"] = approvalNonce
@@ -494,6 +506,8 @@ struct DefaultActionBrokerExecutor: ActionBrokerExecutor {
             return try runServiceRestart(payload: card.payload, config: config)
         case .safeScript:
             return try runSafeScript(payload: card.payload, config: config)
+        case .gatesTrust:
+            return try GatesApproval.approve(card.payload)
         }
     }
 
@@ -827,15 +841,19 @@ final class ActionBroker {
     func propose(
         _ proposal: ActionBrokerProposal,
         originSessionID: UUID? = nil,
-        attachTo session: ChatSession? = nil
+        attachTo session: ChatSession? = nil,
+        fromHost: Bool = false
     ) throws -> ActionBrokerCard {
+        guard proposal.kind != .gatesTrust || fromHost else {
+            throw ActionBrokerError(403, "Only Cantrip itself asks for approval of merge checks.")
+        }
         let payload = proposal.payload.normalized()
         try validate(kind: proposal.kind, payload: payload)
         let config = configProvider()
         let manifest = try resolveExecutionManifest(kind: proposal.kind, payload: payload, config: config)
         let currentTime = now()
         let id = UUID()
-        let ttlMinutes = min(max(proposal.expiresInMinutes ?? 60, 5), 24 * 60)
+        let ttlMinutes = proposal.kind == .gatesTrust ? 30 * 24 * 60 : min(max(proposal.expiresInMinutes ?? 60, 5), 24 * 60)
         let digest = payload.canonicalDigest(actionID: id, revision: 1, kind: proposal.kind, manifest: manifest)
         let nonce = try Self.generateApprovalNonce()
         let findings = scanOutboundPrivacy(kind: proposal.kind, payload: payload)
@@ -884,6 +902,7 @@ final class ActionBroker {
         expireOverdue()
         guard var card = cards[id] else { throw ActionBrokerError(404, "Action card not found.") }
         guard card.isOpen else { throw ActionBrokerError(409, "Action card is already \(card.state.rawValue) and cannot be edited.") }
+        guard card.kind != .gatesTrust else { throw ActionBrokerError(422, "This card can't be edited: it approves the file as committed.") }
         let normalized = newPayload.normalized()
         try validate(kind: card.kind, payload: normalized)
         let manifest = try resolveExecutionManifest(kind: card.kind, payload: normalized, config: configProvider())
@@ -910,7 +929,7 @@ final class ActionBroker {
     var confirmRemotePresence: (ActionBrokerCard) -> Bool = ActionBroker.defaultMacPresencePrompt
 
     nonisolated static func defaultMacPresencePrompt(_ card: ActionBrokerCard) -> Bool {
-        let preview = card.payload.previewLines(kind: card.kind).prefix(4).joined(separator: "\n")
+        let preview = card.payload.previewLines(kind: card.kind).prefix(4).joined(separator: "\n").prefix(2_000)
         let msg = """
         A paired remote client requested approval for:
 
@@ -1042,6 +1061,8 @@ final class ActionBroker {
             guard let id = payload.serviceID, !id.isEmpty else { throw ActionBrokerError(422, "service_restart requires an allowlisted `serviceID`.") }
         case .safeScript:
             guard let id = payload.scriptID, !id.isEmpty else { throw ActionBrokerError(422, "safe_script requires an allowlisted `scriptID`.") }
+        case .gatesTrust:
+            guard GatesApproval.Version(payload) != nil else { throw ActionBrokerError(422, "gates_trust requires a repository, commit and hash.") }
         }
     }
 
@@ -1107,12 +1128,17 @@ final class ActionBroker {
         if let mid = card.messageID, let idx = session.messages.firstIndex(where: { $0.id == mid }) {
             session.messages[idx].actionCard = card
             session.messages[idx].text = card.fallbackText
+            if card.kind == .gatesTrust, !session.isStreaming { session.persistTranscript() }
         }
     }
 
-    private func loadFromDisk() {
-        guard let data = try? Data(contentsOf: storageURL),
-              let list = try? JSONDecoder().decode([ActionBrokerCard].self, from: data) else { return }
+    /// Older builds can't read a list that has a kind they don't know, so these cards have their own file.
+    private var gatesCardsURL: URL { storageURL.deletingLastPathComponent().appendingPathComponent("gates-cards.json") }
+
+    func loadFromDisk() {
+        let list = [storageURL, gatesCardsURL].flatMap { url in
+            (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([ActionBrokerCard].self, from: $0) } ?? []
+        }
         for var card in list {
             // Any card interrupted mid-executing across a crash must not auto-retry ambiguously.
             if card.state == .executing || card.state == .approved {
@@ -1126,10 +1152,12 @@ final class ActionBroker {
     private func persist() {
         let dir = storageURL.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let recent = cards.values.sorted { $0.updatedAt > $1.updatedAt }.prefix(200)
-        if let data = try? JSONEncoder().encode(Array(recent)) {
-            try? data.write(to: storageURL, options: .atomic)
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: storageURL.path)
+        for (url, gates) in [(storageURL, false), (gatesCardsURL, true)] {
+            let recent = cards.values.filter { ($0.kind == .gatesTrust) == gates }.sorted { $0.updatedAt > $1.updatedAt }.prefix(200)
+            if gates, recent.isEmpty, !FileManager.default.fileExists(atPath: url.path) { continue }
+            guard let data = try? JSONEncoder().encode(Array(recent)) else { continue }
+            try? data.write(to: url, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         }
     }
 
@@ -1188,6 +1216,9 @@ final class ActionBroker {
             case "cancel":
                 guard let raw = request["id"] as? String, let id = UUID(uuidString: raw) else {
                     throw ActionBrokerError(400, "Provide an action card UUID.")
+                }
+                guard card(id: id)?.kind != .gatesTrust else {
+                    throw ActionBrokerError(403, "Only the owner answers this card, in Cantrip.")
                 }
                 let updated = try cancel(id: id, actor: "cli")
                 return ["ok": true, "action": updated.snapshot(includeApprovalNonce: false)]

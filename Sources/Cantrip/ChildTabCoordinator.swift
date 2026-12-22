@@ -56,6 +56,8 @@ final class ChildTabCoordinator {
         ChildTabMerge.gateStarted = { [weak self] tabID, label in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.gateStarted(tabID, label: label) } }
         }
+        GatesApprovalCards.shared.attach(home: { [weak manager] in manager?.homeSession },
+                                         approved: { [weak self] in self?.retryAfterGatesApproval() })
     }
 
     // MARK: - Checks running
@@ -737,7 +739,19 @@ final class ChildTabCoordinator {
             guard let self, !Task.isCancelled else { return }
             self.waitingRetry = nil
             self.waitingRetryIntervalActive = nil
+            GatesApprovalCards.shared.closeApprovedElsewhere()
             for record in self.store.records.values where Self.isWaiting(record) { self.queueMerge(record.id) }
+        }
+    }
+
+    /// The owner approved a `.cantrip/gates.json`: waiting merges run now, those it had failed too.
+    func retryAfterGatesApproval() {
+        for var record in store.records.values where Self.isWaiting(record) {
+            if record.lastGateLabel == GatesApproval.label, record.heldSignature != nil {
+                record.heldSignature = nil
+                store.upsert(record)
+            }
+            queueMerge(record.id)
         }
     }
 
@@ -1511,7 +1525,7 @@ enum ChildTabMerge {
                 )
             }
             if let tabID { gateStarted?(tabID, "ship gates") }
-            let engine = TieredGatesEngine()
+            let engine = TieredGatesEngine(trustStore: GatesApproval.trustStore)
             let sem = DispatchSemaphore(value: 0)
             final class Box: @unchecked Sendable { var result: Result<TieredGateRunReport, Error>? }
             let box = Box()
@@ -1578,6 +1592,9 @@ enum ChildTabMerge {
                     passedLabel = "gates:ship (\(report.ranCount) ran, \(report.cachedCount) cached)"
                 }
             case .failure(let err):
+                if let waiting = GatesApproval.waiting(worktree: worktree, base: baseCommit, after: err) {
+                    return .deferred(label: GatesApproval.label, detail: waiting)
+                }
                 return .failed(label: ".cantrip/gates.json", detail: err.localizedDescription)
             case nil:
                 return .failed(label: ".cantrip/gates.json", detail: "Tiered ship gate did not return a result.")
@@ -1601,7 +1618,8 @@ enum ChildTabMerge {
 
     /// The note on a merge whose gates couldn't judge the commit yet (see `PreMergeCheckResult.deferred`).
     static func deferredNote(label: String, detail: String) -> String {
-        "Waiting: pre-merge check (\(label)) hasn't finished: \(detail). Cantrip tries again on its own; the gates that passed are kept."
+        label == GatesApproval.label ? "Waiting for your approval: \(detail)"
+            : "Waiting: pre-merge check (\(label)) hasn't finished: \(detail). Cantrip tries again on its own; the gates that passed are kept."
     }
 
     private static func summarizeCheckDiagnostic(_ raw: String, status: Int32) -> String {

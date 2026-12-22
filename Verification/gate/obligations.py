@@ -893,6 +893,8 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
               "saving a real tab returns at once while another thread holds the database; saves keep their order, a read, search, tab read or client delta right after one sees it, quitting and closing the store finish them, deleted and private tabs aren't written back, and saves, transactions, seq reads and streams don't deadlock"),
         suite("suite-cli-saved-tabs-off-main", ["SavedTabCommandsXCTests"],
               "the handoffs report and the tab and queue commands on a closed tab leave the main thread free while other threads hold both database connections, and the report and tab text are byte for byte those of the direct path"),
+        suite("suite-gates-approval", ["GatesApprovalXCTests"],
+              "two worktrees on an older and a newer approved gates.json both pass the trust check, a version nobody approved is refused, a new version on the target branch raises one card with the diff and both waiting child merges land after the owner approves it, a child's own edit is refused without a card, a declined version isn't asked about again, and no agent path proposes, answers or approves one"),
         suite("suite-storage-upkeep-xcrun-off-main", ["StorageUpkeepMainThreadXCTests"],
               "the host's real 5-minute free-space check looks for simctl zero times on the main thread, and each "
               "cleanup looks once, off it: Xcode missing skips the simulator step, installed since sweeps, removed "

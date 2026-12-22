@@ -1033,7 +1033,7 @@ extension TieredGatesEngine {
         if requireTrust, !trustStore.isTrusted(repoRoot: sourceRoot, configSHA256: loaded.sha256) {
             throw CantripHomeError(
                 403,
-                "\(Self.configRelativePath) in \(sourceRoot) is not trusted yet (sha256: \(loaded.sha256.prefix(12))). Inspect it and run `cantrip gates trust --dir \(sourceRoot)` first."
+                "\(Self.configRelativePath) in \(sourceRoot) is not trusted yet (sha256: \(loaded.sha256.prefix(12))). Only the owner can approve it, with `cantrip gates trust --dir \(sourceRoot)` in a terminal."
             )
         }
         if let baseCommit = baseCommitForTamperCheck, !baseCommit.isEmpty {

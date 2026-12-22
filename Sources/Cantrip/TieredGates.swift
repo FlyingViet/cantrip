@@ -224,10 +224,23 @@ enum TieredGateGlob {
 
 // MARK: - SHA-256 Repo Trust Store (`gates-trust.json`)
 
+/// What the owner approved for one repository. `configSHA256` is the latest approval, which is all
+/// older builds read and write; `approved` holds every version, so a worktree on an older approved
+/// version passes beside one on a newer version.
 struct TieredGateTrustRecord: Codable, Equatable, Sendable {
+    struct Approval: Codable, Equatable, Sendable {
+        let sha256: String
+        let at: Date
+    }
+
     let repoPath: String
     let configSHA256: String
     let trustedAt: Date
+    var approved: [Approval]?
+
+    func covers(_ sha256: String) -> Bool {
+        configSHA256 == sha256 || approved?.contains { $0.sha256 == sha256 } == true
+    }
 }
 
 final class TieredGatesTrustStore: @unchecked Sendable {
@@ -249,9 +262,10 @@ final class TieredGatesTrustStore: @unchecked Sendable {
         let commonRoot = Self.commonPrimaryRepoRoot(for: repoRoot)
         return lock.withLock {
             let records = loadLocked()
-            if records[repoRoot]?.configSHA256 == configSHA256 { return true }
-            if let commonRoot, records[commonRoot]?.configSHA256 == configSHA256 { return true }
-            return false
+            // A worktree's own record is from before approvals were kept per repository: it counts
+            // for that path only.
+            return records[repoRoot]?.covers(configSHA256) == true
+                || commonRoot.map { records[$0]?.covers(configSHA256) == true } == true
         }
     }
 
@@ -272,22 +286,39 @@ final class TieredGatesTrustStore: @unchecked Sendable {
         return primary == repoRoot ? nil : primary
     }
 
+    /// Approves one version for the repository `repoRoot` belongs to, whichever worktree it names.
+    /// Versions approved before stay approved.
     func trust(repoRoot: String, configSHA256: String) throws {
+        let repository = Self.commonPrimaryRepoRoot(for: repoRoot) ?? repoRoot
         try lock.withLock {
             var records = loadLocked()
-            records[repoRoot] = TieredGateTrustRecord(
-                repoPath: repoRoot,
-                configSHA256: configSHA256,
-                trustedAt: Date()
-            )
-            try saveLocked(records)
+            let now = Date()
+            var approved = records[repository].map {
+                $0.approved ?? [.init(sha256: $0.configSHA256, at: $0.trustedAt)]
+            } ?? []
+            approved.removeAll { $0.sha256 == configSHA256 }
+            approved.append(.init(sha256: configSHA256, at: now))
+            records[repository] = TieredGateTrustRecord(repoPath: repository, configSHA256: configSHA256,
+                                                        trustedAt: now, approved: approved)
+            try saveLocked(records.filter { !Self.isRemovedWorktree($0.value) })
         }
     }
 
+    /// A record from before approvals were kept per repository whose folder is gone. One on a
+    /// volume that isn't mounted (its parent folder is gone too) stays.
+    private static func isRemovedWorktree(_ record: TieredGateTrustRecord) -> Bool {
+        let files = FileManager.default
+        return record.approved == nil && !files.fileExists(atPath: record.repoPath)
+            && files.fileExists(atPath: (record.repoPath as NSString).deletingLastPathComponent)
+    }
+
+    /// Takes back every version approved for the repository, and `repoRoot`'s own older record.
     func revoke(repoRoot: String) throws {
+        let repository = Self.commonPrimaryRepoRoot(for: repoRoot) ?? repoRoot
         try lock.withLock {
             var records = loadLocked()
             records.removeValue(forKey: repoRoot)
+            records.removeValue(forKey: repository)
             try saveLocked(records)
         }
     }
@@ -658,7 +689,7 @@ final class TieredGatesEngine: @unchecked Sendable {
         if requireTrust, !trustStore.isTrusted(repoRoot: loaded.repoRoot, configSHA256: loaded.sha256) {
             throw CantripHomeError(
                 403,
-                "\(Self.configRelativePath) in \(loaded.repoRoot) is not trusted yet (sha256: \(loaded.sha256.prefix(12))). Inspect it and run `cantrip gates trust --dir \(loaded.repoRoot)` first."
+                "\(Self.configRelativePath) in \(loaded.repoRoot) is not trusted yet (sha256: \(loaded.sha256.prefix(12))). Only the owner can approve it, with `cantrip gates trust --dir \(loaded.repoRoot)` in a terminal."
             )
         }
         if let baseCommit = baseCommitForTamperCheck, !baseCommit.isEmpty {

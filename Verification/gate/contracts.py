@@ -614,6 +614,15 @@ CONTRACTS = [
          "sample=none "),
     ),
     Contract(
+        "contract-gates-approval-is-the-owners",
+        "a merge asks for approval only of the version committed on its target branch, only the host raises the card, and the CLI refuses tabs, agents and hooks before it approves",
+        [("Sources/Cantrip/GatesApproval.swift", ["!trustStore.isTrusted(repoRoot: loaded.repoRoot, configSHA256: loaded.sha256)", "committed(loaded.repoRoot, commit)?.sha256 == loaded.sha256 else { return nil }"]),
+         ("Sources/Cantrip/ActionBroker.swift", ["guard proposal.kind != .gatesTrust || fromHost else {"]),
+         ("Sources/Cantrip/TieredGatesCLI.swift", ["if let refusal = GatesApproval.consoleRefusal() { throw Failure(message: refusal, code: 2) }", "try engine.trustStore.trust("])],
+        ("Sources/Cantrip/GatesApproval.swift", "committed(loaded.repoRoot, commit)?.sha256 == loaded.sha256 else",
+         "true else"),
+    ),
+    Contract(
         "contract-storage-upkeep-xcrun-off-main",
         "making a storage-upkeep configuration runs no command: the cleanup asks for simctl itself, each time",
         [("Sources/Cantrip/StorageUpkeep.swift",

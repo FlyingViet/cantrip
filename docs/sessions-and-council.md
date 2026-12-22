@@ -387,6 +387,18 @@ match ([details](updating-and-troubleshooting.md#new-worktrees-reuse-installed-p
   with a `fleet` entry may run on another fleet Mac instead
   ([gates on other machines](headless.md#gates-on-other-fleet-machines)).
   `cantrip gates schedule` shows where each gate would run right now and why.
+  You approve what `.cantrip/gates.json` may run, version by version, for the
+  repository and all its worktrees. Approving a new version keeps the older ones
+  approved, so a child tab that started before the change still passes. When
+  the branch a merge lands on has a version you haven't approved, the child
+  reads *Waiting for your approval* and Cantrip Home shows one card with what
+  changed since the version you approved last; approve it there or run
+  `cantrip gates trust --ref origin/main` in a terminal (it touches no
+  checkout), and the waiting merges go on by themselves. Cancel means no: that
+  version isn't asked about again, and the command still works. A version only
+  the child tab has is refused and never asked about, and `cantrip gates trust`
+  refuses to run from a tab, an agent or a hook. `--revoke` takes every
+  approval of the repository back.
 - **Checks running:** while a child's merge or its pre-merge gates run, the
   child and the parent whose queue it holds list under **Active** with a
   checklist mark and **Checks running** (the row reads, for example,

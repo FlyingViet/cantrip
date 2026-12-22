@@ -13,7 +13,11 @@ extension CantripCLI {
           --fleet      let gates with a fleet policy run on another machine with headroom (implies --snapshot)
       cantrip gates schedule [--tier inner|ship] [--base REF] [--dir PATH] [--json]
           Where each gate would run right now, and why (lanes, build slots, CPU headroom, fleet machines).
-      cantrip gates trust [--dir PATH] [--revoke] [--json]
+      cantrip gates trust [--dir PATH] [--ref origin/main] [--revoke] [--json]
+          Approve .cantrip/gates.json for the repository and all its worktrees: the checked-out file, or
+          with --ref the one committed there (no checkout is touched). Shows what changed since the
+          version approved last. Versions approved before stay approved; --revoke takes all back.
+          Only the owner can approve, in a terminal.
       cantrip gates compact [--runner auto|swift|vitest|jest|pytest|cargo|go] [--exit-code N] [--command CMD] [--json]
     """
 
@@ -245,14 +249,15 @@ extension CantripCLI {
 
         case "trust":
             var dir = FileManager.default.currentDirectoryPath
+            var ref: String?
             var revoke = false
             var idx = 0
             while idx < rest.count {
                 switch rest[idx] {
-                case "--dir":
+                case "--dir", "--ref":
+                    guard idx + 1 < rest.count else { throw Failure(message: "\(rest[idx]) requires a value.", code: 2) }
+                    if rest[idx] == "--dir" { dir = rest[idx + 1] } else { ref = rest[idx + 1] }
                     idx += 1
-                    guard idx < rest.count else { throw Failure(message: "--dir requires a path.", code: 2) }
-                    dir = rest[idx]
                 case "--revoke":
                     revoke = true
                 case "--json":
@@ -263,21 +268,33 @@ extension CantripCLI {
                 idx += 1
             }
             let engine = TieredGatesEngine()
-            let loaded = try engine.loadConfig(in: dir)
+            let root = try engine.resolveRepoRoot(from: dir)
             if revoke {
-                try engine.trustStore.revoke(repoRoot: loaded.repoRoot)
+                try engine.trustStore.revoke(repoRoot: root)
                 if json {
-                    printJSON(["repoRoot": loaded.repoRoot, "trusted": false])
+                    printJSON(["repoRoot": root, "trusted": false])
                 } else {
-                    print("Revoked trust for \(loaded.repoRoot)/.cantrip/gates.json")
+                    print("Took back every approved .cantrip/gates.json of \(root)")
                 }
+                return 0
+            }
+            if let refusal = GatesApproval.consoleRefusal() { throw Failure(message: refusal, code: 2) }
+            let sha256: String
+            if let ref {
+                guard let commit = GatesApproval.commit(root, ref) else { throw Failure(message: "\(ref) isn't a commit in \(root).", code: 1) }
+                guard let version = GatesApproval.committed(root, commit) else {
+                    throw Failure(message: "\(ref) (\(commit.prefix(9))) has no readable .cantrip/gates.json.", code: 1)
+                }
+                sha256 = version.sha256
+                if !json { print(GatesApproval.change(repo: root, commit: commit, store: engine.trustStore).text) }
             } else {
-                try engine.trustStore.trust(repoRoot: loaded.repoRoot, configSHA256: loaded.sha256)
-                if json {
-                    printJSON(["repoRoot": loaded.repoRoot, "trusted": true, "sha256": loaded.sha256])
-                } else {
-                    print("Trusted \(loaded.repoRoot)/.cantrip/gates.json (sha256: \(loaded.sha256.prefix(16)))")
-                }
+                sha256 = try engine.loadConfig(in: root).sha256
+            }
+            try engine.trustStore.trust(repoRoot: root, configSHA256: sha256)
+            if json {
+                printJSON(["repoRoot": root, "trusted": true, "sha256": sha256])
+            } else {
+                print("Approved \(ref.map { "\($0)'s " } ?? "")\(root)/.cantrip/gates.json (sha256: \(sha256.prefix(16))). Waiting merges continue within 2 minutes.")
             }
             return 0
 
