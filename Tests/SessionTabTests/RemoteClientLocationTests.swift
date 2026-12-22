@@ -265,11 +265,14 @@ extension SessionTabTests {
             (FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? [])
                 .filter { $0.path.contains(chat.id.uuidString) }
         }
-        precondition(!stored.isEmpty, "the conversation was saved")
-        for file in stored {
-            let text = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+        // The conversation itself is saved in the state database.
+        let saved = try StateStore.shared.loadMessages(sessionID: chat.id)
+        precondition(!saved.isEmpty, "the conversation was saved")
+        var texts = [("the saved conversation", String(decoding: try JSONEncoder().encode(saved), as: UTF8.self))]
+        texts += stored.map { ($0.lastPathComponent, (try? String(contentsOf: $0, encoding: .utf8)) ?? "") }
+        for (name, text) in texts {
             precondition(!text.contains("Mountain View") && !text.contains("37.39") && !text.contains("paired device"),
-                         "\(file.lastPathComponent) must not keep the device's location")
+                         "\(name) must not keep the device's location")
         }
         print("Remote client location: parsing, coarse rounding, per-message notes, Mac fallback and no persistence passed")
     }
