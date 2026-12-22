@@ -12,6 +12,21 @@ final class SingleDeviceSettingsParityXCTests: XCTestCase {
 
     func fixture() throws -> Fixture { Fixture(views: try JSONDecoder().decode([String: [String]].self, from: Data(contentsOf: Self.fixtureURL))) }
 
+    /// The one thing a single device has since (owner decision, 2026-12-21; design 10.2): a way to add a device,
+    /// or to be added. Pinned line by line, so anything else in it still fails the gate.
+    static func added(_ view: String) -> [String] {
+        if view == "onboarding" { return ["\"onboarding.adopt\""] }
+        return [" section adoption “Add a device” fields,footer,id,title", "  cluster.find action “Find a Device to Adopt” [] -"]
+            + (view.hasSuffix("local") ? ["  cluster.adoptable.show action “Get This Device Adopted…” [] -", "  cluster.adoptable.off action “Don't Allow Adopting This Device” [] -"] : [])
+    }
+
+    /// `lines` without exactly those lines, once, together and in order.
+    static func before(_ lines: [String], _ view: String) -> [String] {
+        let added = added(view)
+        guard let i = lines.indices.first(where: { lines[$0...].starts(with: added) }) else { return lines }
+        return Array(lines[..<i] + lines[(i + added.count)...])
+    }
+
     /// The gate: the first line that differs, or nil.
     static func difference(_ now: [String], _ before: [String]) -> String? {
         for i in 0..<max(now.count, before.count) {
@@ -27,7 +42,8 @@ final class SingleDeviceSettingsParityXCTests: XCTestCase {
         XCTAssertEqual(Set(now.keys), Set(before.views.keys))
         for (view, lines) in before.views.sorted(by: { $0.key < $1.key }) {
             XCTAssertGreaterThan(lines.count, view == "onboarding" ? 3 : 50, view)
-            XCTAssertNil(Self.difference(now[view] ?? [], lines), view)
+            XCTAssertNotEqual(now[view], lines, "\(view): the pinned section is there")
+            XCTAssertNil(Self.difference(Self.before(now[view] ?? [], view), lines), view)
         }
         XCTAssertNil(ClusterSettings.stamp(), "the revision hash gets nothing new")
         XCTAssertNil(ClusterSettings.configRefusal(["allowActions", "backend"]), "`cantrip config` works as before")
@@ -72,7 +88,7 @@ final class SingleDeviceSettingsParityXCTests: XCTestCase {
                     sections[0]["fields"] = fields
                     pages[0]["sections"] = sections
                     copy["pages"] = pages
-                    return Self.difference(SettingsSnapshot.lines(copy), before[view]!)
+                    return Self.difference(Self.before(SettingsSnapshot.lines(copy), view), before[view]!)
                 }
                 XCTAssertNil(changed { _ in }, "the control starts from a passing manifest")
                 let caught = try XCTUnwrap(changed { $0.append(["key": "clusterName", "type": "text", "label": "Cluster name", "value": "", "help": "Optional"]) })
@@ -80,8 +96,12 @@ final class SingleDeviceSettingsParityXCTests: XCTestCase {
                 XCTAssertNotNil(changed { $0[0]["scope"] = "device" }, "a scope label")
                 XCTAssertNotNil(changed { $0[0]["requires"] = "cluster" }, "a new requirement")
                 XCTAssertNotNil(changed { $0.swapAt(0, 1) }, "another order")
+                // The pinned section is pinned: one more field in it, or a second copy, is caught.
+                let lines = SettingsSnapshot.lines(manifest), at = try XCTUnwrap(lines.firstIndex { $0.hasPrefix(" section adoption") })
+                XCTAssertNotNil(Self.difference(Self.before(Array(lines[...(at + 1)]) + ["  cluster.auto toggle “Adopt by itself” [] true"] + lines[(at + 2)...], view), before[view]!))
+                XCTAssertNotNil(Self.difference(Self.before(lines + Self.added(view), view), before[view]!))
                 manifest["cluster"] = ["name": "x"]
-                XCTAssertNotNil(Self.difference(SettingsSnapshot.lines(manifest), before[view]!), "a new top-level key")
+                XCTAssertNotNil(Self.difference(Self.before(SettingsSnapshot.lines(manifest), view), before[view]!), "a new top-level key")
             }
         }
         var wizard = before["onboarding"]!
@@ -94,7 +114,7 @@ final class SingleDeviceSettingsParityXCTests: XCTestCase {
     func testGateCatchesTheRealDevicesPage() async throws {
         let cluster = try await TestCluster.make()
         defer { cluster.tearDown() }
-        XCTAssertNotNil(Self.difference(SettingsSnapshot.lines(SettingsManifest.manifest(local: false)), try fixture().views["fresh-remote"]!))
+        XCTAssertNotNil(Self.difference(Self.before(SettingsSnapshot.lines(SettingsManifest.manifest(local: false)), "fresh-remote"), try fixture().views["fresh-remote"]!))
         XCTAssertNotNil(ClusterSettings.stamp())
     }
 }

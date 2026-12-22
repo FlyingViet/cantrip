@@ -129,14 +129,16 @@ export class MemberAgent {
   }
 
   /** Polls a pending join; on admission writes the membership. */
-  async pollJoin(): Promise<"pending" | "admitted" | "refused" | "expired"> {
+  async pollJoin(adopted = false): Promise<"pending" | "admitted" | "refused" | "expired"> {
     const pendingPath = join(this.stateDir, "pending-join.json");
     if (!existsSync(pendingPath)) return this.membership() ? "admitted" : "expired";
-    const pending = JSON.parse(readFileSync(pendingPath, "utf8")) as { address: string; requestId: string; deviceId: string };
+    const pending = JSON.parse(readFileSync(pendingPath, "utf8")) as { address: string; requestId: string; deviceId: string; coordinatorKey?: string };
     const res = await this.http(`${trimSlash(pending.address)}/cluster/v1/join/${pending.requestId}`, { method: "GET", headers: {} });
     const json = (await res.json()) as { state?: string; device?: { roles: Role[]; tier: DeviceTier } | null; clusterId?: string; epoch?: number; clusterName?: string; coordinator?: string; coordinatorName?: string; coordinatorKey?: string };
-    const state = (json.state ?? "expired") as "pending" | "admitted" | "refused" | "expired";
-    if (state === "admitted" && json.device && json.clusterId) {
+    // Right after an adoption the main device may not have written the request yet, and only the key that
+    // proved the code may admit this device (hostMember.ts).
+    const state = (json.state ?? (adopted ? "pending" : "expired")) as "pending" | "admitted" | "refused" | "expired";
+    if (state === "admitted" && json.device && json.clusterId && (!pending.coordinatorKey || pending.coordinatorKey === json.coordinatorKey)) {
       this.save({
         address: pending.address,
         clusterId: json.clusterId,

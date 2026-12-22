@@ -29,6 +29,8 @@ import { join } from "node:path";
 import { homedir, hostname } from "node:os";
 import { CLUSTER_PROTOCOL_VERSION, CLUSTER_ROUTE_PREFIX } from "./cluster/protocol";
 import type { HostCluster, HostClusterOptions } from "./cluster/hostCluster";
+import type { ScreenState } from "./cluster/adoptionHost";
+import { addAdoption, adoptionAllowed } from "./cluster/adoptionPage";
 import { singleDeviceStatus } from "./cluster/status";
 
 export const LOCAL_CLIENT_KEY_HEADER = "x-cantrip-local-key";
@@ -54,7 +56,9 @@ export interface WindowsHostOptions {
   /** Optional fetch override for Maintenance tests. */
   fetchImpl?: typeof fetch;
   /** Tests: where the cluster keeps its key and who confirms, instead of Credential Manager and Windows Hello. */
-  clusterOverrides?: Partial<Pick<HostClusterOptions, "keyStore" | "confirmOwner" | "workersFile" | "probe">>;
+  clusterOverrides?: Partial<Pick<HostClusterOptions, "keyStore" | "confirmOwner" | "workersFile" | "probe" | "adoption">>;
+  /** The window with this PC's adoption code, while it shows one. */
+  showAdoption?: (state: ScreenState) => void;
   /** Optional log sink (never logs secrets or message content). */
   log?: (line: string) => void;
 }
@@ -120,6 +124,7 @@ export class WindowsHostServer {
           workersFile: join(homedir(), ".cache", "Cantrip", "fleet", "workers.json"),
           log: this.log,
           ...this.options.clusterOverrides,
+          adoption: { showScreen: this.options.showAdoption, ...this.options.clusterOverrides?.adoption },
         });
         this.cluster = cluster;
         return cluster;
@@ -246,6 +251,11 @@ export class WindowsHostServer {
 
   async start(): Promise<void> {
     if (this.httpServer) return;
+    // One device: the way to add another one, without loading the cluster code.
+    this.configStore.setClusterView({
+      stamp: () => null,
+      decorate: (manifest, local) => addAdoption(manifest, { local, alone: true, allowed: adoptionAllowed(join(this.options.dataDir, "cluster")), clustered: false, host: this.configStore.current.hostName, also: [], found: [] }),
+    });
     if (this.clusterFilesExist()) await this.loadCluster();
     const server = http.createServer((req, res) => {
       void this.handleRequest(req, res);
@@ -278,6 +288,11 @@ export class WindowsHostServer {
     } catch (error) {
       this.log(`host: CLI pipe start skipped: ${error instanceof Error ? error.message : String(error)}`);
     }
+  }
+
+  /** The window with the adoption code was closed. */
+  closeAdoption(): void {
+    this.cluster?.settings.adoption.screen.close();
   }
 
   async syncLANListener(): Promise<void> {
@@ -1632,10 +1647,10 @@ export class WindowsHostServer {
     }
 
     if (typeof body.action === "string") {
-      const cluster = this.cluster;
-      if (cluster && body.action.startsWith("cluster.")) {
+      if (body.action.startsWith("cluster.") && (this.cluster || /^cluster\.(find$|look$|adopt\.|adoptable\.|enroll$)/.test(body.action))) {
+        const cluster = await this.loadCluster();
         await this.clusterReply(req, res, local, async () => {
-          const result = await cluster.settings.perform(body, local);
+          const result = await cluster.settings.perform(body, local, () => cluster.isDirect(req.socket));
           return this.configStore.buildManifest(local, this.listenerStatus(), result ?? {});
         });
         return;

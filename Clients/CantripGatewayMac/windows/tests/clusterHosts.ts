@@ -9,6 +9,8 @@ import { runClusterCli, clusterPaths, type ClusterCliIO } from "../src/main/host
 import type { HostCluster } from "../src/main/host/cluster/hostCluster";
 import type { ClusterKernel } from "../src/main/host/cluster/kernel";
 import { fileKeyStore } from "../src/main/host/cluster/keyStore";
+import type { ScreenState } from "../src/main/host/cluster/adoptionHost";
+import type { ClusterSettingsDeps } from "../src/main/host/cluster/settings";
 import type { Presence } from "../src/main/host/cluster/ownerPresence";
 import { approvalText, approverRevokeText, removalText, settingText, type DeviceTier, type Role } from "../src/main/host/cluster/protocol";
 import type { SecretBox } from "../src/main/store";
@@ -53,6 +55,9 @@ export class TestHost {
   readonly keyStore = fileKeyStore(join(this.dir, "cluster", "device-key.json"));
   readonly workersFile = join(this.dir, "workers.json");
   server!: WindowsHostServer;
+  /** What the window with the adoption code shows. */
+  screen: ScreenState = { kind: "off" };
+  adoption: NonNullable<ClusterSettingsDeps["adoption"]> = {};
 
   constructor(readonly name: string) {}
 
@@ -68,7 +73,9 @@ export class TestHost {
       dataDir: this.dir,
       secretBox: plainBox,
       loopbackPortOverride: 0,
+      showAdoption: (state) => { this.screen = state; },
       clusterOverrides: {
+        adoption: this.adoption,
         keyStore: this.keyStore,
         workersFile: this.workersFile,
         confirmOwner: async (reason) => {

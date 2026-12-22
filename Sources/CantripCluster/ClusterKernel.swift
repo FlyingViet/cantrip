@@ -334,7 +334,7 @@ public final class ClusterKernel {
     // MARK: join, approval, removal
 
     public func requestJoin(deviceId: String, name: String, publicKey: String, tier: DeviceTier, requestedRoles: [ClusterRole],
-                            nonce: String, tailnetNode: String?, proto: Int, now: Int64) throws -> JoinRequest {
+                            nonce: String, tailnetNode: String?, proto: Int, now: Int64, adopted: (id: String, code: String, expiresAt: Int64)? = nil) throws -> JoinRequest {
         guard clusterId != nil else { throw ClusterError(code: "no-cluster", message: "This device is not a coordinator.", status: 404) }
         if case .refused(let message) = ClusterText.checkProtocol(local: ClusterProtocol.version, remote: proto, remoteName: name.isEmpty ? deviceId : name) {
             throw ClusterError(code: "protocol", message: message, status: 426)
@@ -354,10 +354,10 @@ public final class ClusterKernel {
         if (recent.first?["n"]?.int ?? 0) >= 20 {
             throw ClusterError(code: "rate-limited", message: "Too many join requests. Try again in a few minutes.", status: 429)
         }
-        let code = String(format: "%06d", Int.random(in: 0..<1_000_000))
-        let request = JoinRequest(id: UUID().uuidString.lowercased(), deviceId: deviceId, name: Self.plainName(name), publicKey: publicKey,
+        let code = adopted?.code ?? String(format: "%06d", Int.random(in: 0..<1_000_000))
+        let request = JoinRequest(id: adopted?.id ?? UUID().uuidString.lowercased(), deviceId: deviceId, name: Self.plainName(name), publicKey: publicKey,
                                   tier: tier, requestedRoles: requestedRoles.filter { tier.allowedRoles.contains($0) }, nonce: nonce,
-                                  tailnetNode: tailnetNode ?? "", code: code, attempts: 0, expiresAt: now + Self.joinRequestTTL,
+                                  tailnetNode: tailnetNode ?? "", code: code, attempts: 0, expiresAt: adopted?.expiresAt ?? now + Self.joinRequestTTL,
                                   proto: proto, state: "pending")
         try db.run("""
         INSERT INTO join_requests (id, device_id, name, public_key, tier, requested_roles, nonce, tailnet_node, code, attempts, expires_at, protocol, state)
@@ -405,6 +405,18 @@ public final class ClusterKernel {
         !((try? db.rows("SELECT 1 FROM used_nonces WHERE nonce = ?", [.text(nonce)])) ?? []).isEmpty
     }
 
+    /// A current owner device signed exactly this, and it wasn't used before. An adoption checks this before
+    /// it contacts the new device, so nobody else can spend a guess at its code.
+    public func checkSigned(_ approval: JoinApproval) throws {
+        if nonceUsed(approval.nonce) { throw ClusterError(code: "replayed", message: "This approval was already used.", status: 403) }
+        guard let signerKey = approverKey(approval.signerId) else {
+            throw ClusterError(code: "bad-approver", message: "The approval is not from a current owner device.", status: 403)
+        }
+        guard ClusterCrypto.verify(try ClusterText.approval(approval), signature: approval.signature, publicKey: signerKey) else {
+            throw ClusterError(code: "bad-signature", message: "The approval signature does not verify.", status: 403)
+        }
+    }
+
     /// Admits a device only with a valid, unexpired, unreplayed approval signed by a current owner device.
     @discardableResult
     public func admit(_ approval: JoinApproval?, now: Int64) throws -> DeviceRecord {
@@ -417,13 +429,7 @@ public final class ClusterKernel {
             try db.run("UPDATE join_requests SET state = 'expired' WHERE id = ?", [.text(request.id)])
             throw ClusterError(code: "expired", message: "The join request expired. Start the join again.", status: 410)
         }
-        if nonceUsed(approval.nonce) { throw ClusterError(code: "replayed", message: "This approval was already used.", status: 403) }
-        guard let signerKey = approverKey(approval.signerId) else {
-            throw ClusterError(code: "bad-approver", message: "The approval is not from a current owner device.", status: 403)
-        }
-        guard ClusterCrypto.verify(try ClusterText.approval(approval), signature: approval.signature, publicKey: signerKey) else {
-            throw ClusterError(code: "bad-signature", message: "The approval signature does not verify.", status: 403)
-        }
+        try checkSigned(approval)
         guard approval.publicKey == request.publicKey, approval.tailnetNode == request.tailnetNode,
               approval.nonce == request.nonce, approval.tier == request.tier else {
             throw ClusterError(code: "mismatch", message: "The approval was signed for a different request.", status: 403)

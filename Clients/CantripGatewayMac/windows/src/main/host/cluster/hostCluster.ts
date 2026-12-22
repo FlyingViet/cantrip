@@ -4,6 +4,8 @@ import type { HostBackendMonitor } from "../cliDiscovery";
 import type { HostConfigStore, HostListenerStatus } from "../hostConfig";
 import type { HostMCPStore, HostSkillsStore } from "../hostExtras";
 import type { AgentPolicyStore } from "../policyAndHooks";
+import type { Socket } from "node:net";
+import { isDirect, localAddresses } from "./adoptionNetwork";
 import { HostBundles } from "./bundles";
 import { clusterPaths, hostKeyStore } from "./clusterCli";
 import { cryptoReady } from "./crypto";
@@ -14,7 +16,7 @@ import { sanitizeId } from "./member";
 import { type ConfirmOwner, windowsHello } from "./ownerPresence";
 import type { ProbeReport } from "./probe";
 import { ClusterService } from "./service";
-import { ClusterSettings } from "./settings";
+import { ClusterSettings, type ClusterSettingsDeps } from "./settings";
 import { clusterStatus, memberStatus, singleDeviceStatus } from "./status";
 
 export { SettingsRefusal } from "./settings";
@@ -33,6 +35,7 @@ export interface HostClusterOptions {
   /** Tests: a file key and a person who isn't there. */
   keyStore?: DeviceKeyStore;
   confirmOwner?: ConfirmOwner;
+  adoption?: ClusterSettingsDeps["adoption"];
   probe?: () => Promise<ProbeReport>;
   log?: (line: string) => void;
 }
@@ -43,6 +46,8 @@ export interface HostCluster {
   readonly member: HostMember;
   kernel(): ClusterKernel | null;
   status(now: number): unknown;
+  /** Whether a request came straight over this PC's local network. */
+  isDirect(socket: Socket): Promise<boolean>;
   /** `cantrip cluster` changed the files from its own process. */
   reload(): void;
   close(): void;
@@ -84,6 +89,10 @@ export async function createHostCluster(options: HostClusterOptions): Promise<Ho
     service,
     member,
     kernel: open,
+    found,
+    clusterDir: paths.dir,
+    hostName: options.hostName,
+    adoption: options.adoption,
     deviceKey: () => loadOrCreate(keys),
     confirmOwner: options.confirmOwner ?? windowsHello,
     listener: options.listener,
@@ -99,6 +108,7 @@ export async function createHostCluster(options: HostClusterOptions): Promise<Ho
     settings,
     member,
     kernel: open,
+    isDirect: (socket) => isDirect(socket, options.adoption?.interfaces ?? localAddresses),
     status: (now) => {
       const m = member.membership();
       if (m) return memberStatus(m, member.state.steps, options.hostName());

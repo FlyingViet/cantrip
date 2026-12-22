@@ -17,10 +17,10 @@ export function approvalCopy(signed: SettingsSigned): ApprovalCopy {
   switch (signed.kind) {
     case "join":
       return {
-        title: `Let ${name} join?`, detail: "It can then do the work listed here for your other devices. You can remove it at any time.", action: "Approve", destructive: false,
+        title: signed.adopt ? `Adopt ${name}?` : `Let ${name} join?`, detail: "It can then do the work listed here for your other devices. You can remove it at any time.", action: signed.adopt ? "Adopt" : "Approve", destructive: false,
         rows: [["Device", name], ["Type", signed.tier === "linux-member" ? "Linux member" : "Full member"],
           ["Does", (signed.roles ?? []).map((role) => ROLES[role] ?? role).join(", ")],
-          ["Identity", signed.tailnetNode ? "Verified by Tailscale" : "Not verified"],
+          ["Identity", signed.tailnetNode ? "Verified by Tailscale" : signed.adopt ? "Checked by the code" : "Not verified"],
           ...((signed.also ?? []).length ? [["Also shared", signed.also!.map((item) => item.label).join(", ")] as [string, string]] : [])],
       };
     case "remove":
@@ -37,6 +37,12 @@ export function approvalCopy(signed: SettingsSigned): ApprovalCopy {
         rows: (signed.also ?? []).map((item): [string, string] => [item.label, "Changed"]),
       };
   }
+}
+
+/** Why the sheet asks for a code. */
+export function codeHelp(signed: SettingsSigned): string {
+  return signed.adopt ? "The code is on that device's screen, under Ready to adopt. It proves each device to the other."
+    : "This request didn't come over Tailscale, so the code proves it's your device.";
 }
 
 /** The digits of a typed code, at most six. */

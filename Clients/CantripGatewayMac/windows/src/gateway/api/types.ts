@@ -3376,6 +3376,8 @@ export interface SettingsSigned {
   tailnetNode?: string;
   expiresAt?: number;
   needsCode?: boolean;
+  /** Found on the local network: the code is on its *Ready to adopt* screen. */
+  adopt?: boolean;
   lost?: boolean;
   also?: { key: string; label: string }[];
 }

@@ -29,6 +29,8 @@ struct ClusterSigned: Decodable, Equatable {
     var nonce: String?
     var expiresAt: Int64?
     var needsCode: Bool?
+    /// Found on the local network: the code is on its *Ready to adopt* screen.
+    var adopt: Bool?
     var epoch: Int?
     var lost: Bool?
     var key: String?
@@ -267,7 +269,8 @@ extension CantripSettingsManifest {
                     } else if waiting {
                         field.readOnlyReason = "Waiting for you to let this device approve, on the coordinator."
                     } else if available {
-                        field.readOnlyReason = "Set up this device under Who can approve, or use one that can."
+                        field.readOnlyReason = section.fields.contains { $0.key == Self.enrollKey }
+                            ? "Tap Use This Device to Approve below, or use one that can." : "Set up this device under Who can approve, or use one that can."
                     }
                     return field
                 }

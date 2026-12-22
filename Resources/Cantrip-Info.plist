@@ -43,6 +43,7 @@
     <key>NSBonjourServices</key>
     <array>
         <string>_cantrip-remote._tcp</string>
+        <string>_cantrip-adopt._tcp</string>
     </array>
     <key>NSCalendarsFullAccessUsageDescription</key>
     <string>Cantrip uses your calendar to show upcoming events in Daily Briefing.</string>

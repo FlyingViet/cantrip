@@ -24,6 +24,10 @@ export interface MacSettingsTransport {
   openLink(url: string): void;
 }
 
+const FIND_ACTION = "cluster.find";
+/** A found device stays listed for a minute. */
+const LOOK_EVERY_MS = 20_000;
+
 export type MacSettingsPhase = "idle" | "loading" | "ready" | "unsupported" | "error";
 
 export interface MacSettingsModel {
@@ -51,6 +55,8 @@ export interface MacSettingsModel {
   openLink(url: string): void;
   /** Opens another cluster member's own settings. */
   openDevice(field: SettingsField): void;
+  /** One quiet look for devices to adopt, while the Devices page shows. What it finds arrives with the next revision. */
+  look(): void;
 }
 
 /**
@@ -307,7 +313,11 @@ export function useMacSettings(
     });
   }
 
+  // The button says why when it can't.
+  const look = (): void => void transport.send(actionRequest("cluster.look")).catch(() => undefined);
+
   return {
+    look,
     phase: manifest ? "ready" : phase,
     manifest,
     receivedAt,
@@ -397,6 +407,14 @@ export function MacSettingsProjectedList(props: {
   highlightedFieldKey?: string | null;
 }): JSX.Element | null {
   const { model, sections, onOpen, highlightedFieldKey } = props;
+  // Only in this PC's own Settings, which can adopt, and only while the page with the section is open.
+  const looks = model.manifest?.local === true && sections.some((s) => s.section.fields.some((f) => f.key === FIND_ACTION));
+  useEffect(() => {
+    if (!looks) return;
+    model.look();
+    const timer = setInterval(() => { if (!document.hidden) model.look(); }, LOOK_EVERY_MS);
+    return () => clearInterval(timer);
+  }, [looks]);
   if (!model.manifest || !sections.length) return null;
   const groups: Array<{ kind: "inline"; item: (typeof sections)[number] } | { kind: "links"; items: Array<(typeof sections)[number]> }> = [];
   for (const item of sections) {

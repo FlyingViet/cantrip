@@ -35,7 +35,11 @@ final class ClusterMember: @unchecked Sendable {
         var lastHeartbeat: Int64 = 0
     }
 
-    private struct PendingJoin: Codable { var address: String; var requestId: String; var deviceId: String }
+    private struct PendingJoin: Codable {
+        var address: String; var requestId: String; var deviceId: String
+        /// Adoption: the key that proved the code. Nobody else can take this device.
+        var coordinatorKey: String?
+    }
 
     /// What the member reads and changes on this Mac. Tests replace it.
     struct Local {
@@ -156,14 +160,33 @@ final class ClusterMember: @unchecked Sendable {
         return reply.json["code"] as? String
     }
 
+    /// A request lives five minutes. One that Cantrip quit in the middle of leaves its file, which stops counting.
+    var hasPendingJoin: Bool {
+        guard let written = (try? FileManager.default.attributesOfItem(atPath: pendingFile.path))?[.modificationDate] as? Date else { return false }
+        return Date().timeIntervalSince(written) < 600
+    }
+
+    /// Adoption: checks that the main device's encrypted address answers here, then remembers where to finish.
+    func expectAdmission(_ invitation: AdoptionInvitation, deviceId: String) async throws {
+        guard membership == nil, !host.hasCluster else { throw ClusterAdoption.error("closed") }
+        let address = try Self.address(invitation.address)
+        guard let reply = try? await request(address, "GET", "/cluster/v1/discovery"), reply.status == 200, reply.json["protocol"] != nil else {
+            throw ClusterAdoption.error("unreachable")
+        }
+        try PrivateFile.write(PendingJoin(address: address, requestId: invitation.requestId, deviceId: deviceId, coordinatorKey: invitation.mainKey), to: pendingFile)
+    }
+
+    func forgetPendingJoin() { try? FileManager.default.removeItem(at: pendingFile) }
+
     /// "pending", "admitted", "refused" or "expired".
-    func pollJoin() async throws -> String {
+    /// Right after an adoption the main device may not have written the request yet.
+    func pollJoin(adopted: Bool = false) async throws -> String {
         guard let pending = try PrivateFile.read(PendingJoin.self, from: pendingFile) else { return membership == nil ? "expired" : "admitted" }
         let reply = try await request(pending.address, "GET", "/cluster/v1/join/\(pending.requestId)")
-        let state = reply.json["state"] as? String ?? (reply.status == 404 ? "expired" : "pending")
+        let state = reply.json["state"] as? String ?? (reply.status == 404 && !adopted ? "expired" : "pending")
         if state == "pending" { return state }
         if state == "admitted", let device = reply.json["device"] as? [String: Any], let cluster = reply.json["clusterId"] as? String,
-           let key = reply.json["coordinatorKey"] as? String, !key.isEmpty, let coordinator = reply.json["coordinator"] as? String {
+           let key = reply.json["coordinatorKey"] as? String, !key.isEmpty, pending.coordinatorKey == nil || pending.coordinatorKey == key, let coordinator = reply.json["coordinator"] as? String {
             try save(Membership(address: pending.address, clusterId: cluster, clusterName: reply.json["clusterName"] as? String ?? "Cantrip",
                                 deviceId: pending.deviceId, coordinatorId: coordinator, coordinatorName: reply.json["coordinatorName"] as? String ?? coordinator,
                                 coordinatorKey: key, roles: device["roles"] as? [String] ?? []))
@@ -175,6 +198,7 @@ final class ClusterMember: @unchecked Sendable {
     /// Erases the key and everything the cluster gave this device; its settings keep their last values.
     func erase() {
         stop()
+        ClusterAdoptable(folder: host.folder).left()
         for file in [membershipFile, pendingFile] { try? FileManager.default.removeItem(at: file) }
         try? host.forgetDeviceKey()
         lock.withLock { cached = nil; loaded = true; online = false }

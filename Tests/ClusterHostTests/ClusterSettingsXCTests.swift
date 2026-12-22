@@ -49,7 +49,8 @@ final class ClusterSettingsXCTests: XCTestCase {
         XCTAssertEqual(pages[0]["id"] as? String, "macs")
         XCTAssertEqual(pages[0]["title"] as? String, "Devices")
         let ids = (pages[0]["sections"] as! [[String: Any]]).map { $0["id"] as! String }
-        XCTAssertEqual(Array(ids.prefix(3)), ["cluster", "member.desk-a", "member.desk-b"])
+        XCTAssertEqual(Array(ids.prefix(4)), ["cluster", "adoption", "member.desk-a", "member.desk-b"])
+        XCTAssertEqual((pages[0]["sections"] as! [[String: Any]])[1]["scopeLabel"] as? String, "All devices", "adding a device isn't this Mac's own setting")
         let fields = c.fields()
         XCTAssertEqual(fields["backend"]?["scope"] as? String, "cluster")
         XCTAssertEqual(fields["buildQueueEnabled"]?["scope"] as? String, "device")

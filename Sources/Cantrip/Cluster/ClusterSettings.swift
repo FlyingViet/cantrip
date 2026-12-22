@@ -53,7 +53,7 @@ enum ClusterSettings {
     static var coordinates: Bool {
         guard host.hasCluster else { return false }
         return host.withKernel { k in
-            k.devices().count > 1 || !k.pendingRequests(now: now()).isEmpty || !k.approverRequests(now: now()).isEmpty
+            k.devices().count > 1 || !k.pendingRequests(now: now()).isEmpty || !k.approverRequests(now: now()).isEmpty || !k.approvers().isEmpty
         } ?? false
     }
 
@@ -202,11 +202,12 @@ enum ClusterSettings {
         if let m = membership {
             return ClusterBundles.text(["m": m.clusterId, "s": m.state, "r": m.settingsRevision, "o": member.online, "n": m.coordinatorName, "p": m.steps, "l": m.roles])
         }
-        guard coordinates else { return nil }
+        let found = ClusterAdoptionHost.shared.stamp()
+        guard coordinates else { return found }
         let at = now()
         let shared = share()
         return host.withKernel { k in
-            var lines = ["\(k.epoch)/\(k.settingsRevision)/\(k.hasRecoveryKey)"]
+            var lines = ["\(k.epoch)/\(k.settingsRevision)/\(k.hasRecoveryKey)", found ?? ""]
             for d in k.devices() {
                 lines.append("\(d.id)|\(d.state.rawValue)|\(d.roles.map(\.rawValue))|\(ClusterCrypto.hashHex(d.probeJSON))|\(d.signins.map { "\($0.key)=\($0.value.rawValue)" }.sorted())|\(d.id != k.coordinatorId && at - d.lastSeen > 60_000)")
             }
@@ -223,7 +224,8 @@ enum ClusterSettings {
     /// Adds scopes to every field and turns the Macs page into Devices. Unchanged on one device.
     static func decorate(_ object: [String: Any], _ s: AppSettings, local: Bool) -> [String: Any] {
         let own = membership
-        guard own != nil || coordinates, var pages = object["pages"] as? [[String: Any]] else { return object }
+        guard own != nil || coordinates else { return ClusterAdoptionHost.shared.addSection(object, local: local) }
+        guard var pages = object["pages"] as? [[String: Any]] else { return object }
         var object = object
         let device = object["mac"] as? String ?? ""
         let revision = host.withKernel { shares($0) ? $0.settingsRevision : nil } ?? nil
@@ -275,7 +277,11 @@ enum ClusterSettings {
     private static func coordinatorSections(local: Bool) -> [[String: Any]] {
         probeSelfIfStale()
         let shared = share()
-        return host.withKernel { ClusterDevicesPage.sections(DevicesView($0, local: local, now: now(), share: shared)) } ?? []
+        let sections = host.withKernel { ClusterDevicesPage.sections(DevicesView($0, local: local, now: now(), share: shared)) } ?? []
+        // With the requests, above the members: it's what someone adding a device came for.
+        let at = (sections.lastIndex { ["cluster", "joinRequests"].contains($0["id"] as? String) } ?? -1) + 1
+        let adoption = ClusterAdoptionHost.shared.section(local: local).merging(["scopeLabel": "All devices"]) { $1 }
+        return sections[..<at] + [adoption] + sections[at...]
     }
 
     private static func memberSections(_ m: ClusterMember.Membership) -> [[String: Any]] {
@@ -391,7 +397,7 @@ enum ClusterSettings {
     }
 
     /// Signs `texts` as this Mac after Touch ID, or takes the paired client's signatures.
-    private static func signatures(_ approval: inout Approval, local: Bool, reason: String, _ main: (String) throws -> String, also: [ClusterShareItem]) async throws {
+    static func signatures(_ approval: inout Approval, local: Bool, reason: String, _ main: (String) throws -> String, also: [ClusterShareItem]) async throws {
         guard local else {
             guard !approval.signerId.isEmpty, !approval.signature.isEmpty else { throw SettingsManifestError(status: 403, message: ClusterDevicesPage.signedReason) }
             return
@@ -403,7 +409,7 @@ enum ClusterSettings {
         for item in also { approval.also[item.key] = try host.sign(try ClusterText.setting(key: item.key, value: item.value, revision: item.revision, signerId: me)) }
     }
 
-    private static func kernel<T>(_ body: (ClusterKernel) throws -> T) throws -> T {
+    static func kernel<T>(_ body: (ClusterKernel) throws -> T) throws -> T {
         do {
             guard let value = try host.withKernel(body) else { throw SettingsManifestError(status: 404, message: "This Mac doesn't coordinate a cluster.") }
             return value
@@ -411,9 +417,12 @@ enum ClusterSettings {
     }
 
     /// `{"action": "cluster.…"}`. Nil when it isn't one of ours.
-    static func perform(_ json: [String: Any], _ s: AppSettings, local: Bool) async throws -> [String: Any]? {
+    /// `direct`: the paired device asked over a connection that never left the local network.
+    static func perform(_ json: [String: Any], _ s: AppSettings, local: Bool, direct: Bool = false) async throws -> [String: Any]? {
         guard let action = json["action"] as? String, action.hasPrefix("cluster.") else { return nil }
-        guard coordinates else { throw SettingsManifestError(status: 422, message: "There's no action \(action).") }
+        if let adoption = try await ClusterAdoptionHost.shared.perform(action, json, s, local: local, direct: direct) { return adoption }
+        // The first approver asks while this Mac is still alone in its cluster.
+        guard coordinates || (action == "cluster.enroll" && host.hasCluster) else { throw SettingsManifestError(status: 422, message: "There's no action \(action).") }
         defer { refresh(s) }
         let parts = action.split(separator: ".", maxSplits: 2).map(String.init)
         let verb = parts.count > 1 ? parts[1] : "", target = parts.count > 2 ? parts[2] : ""
@@ -435,12 +444,7 @@ enum ClusterSettings {
                 }, also: items)
                 join.signerId = approval.signerId
                 join.signature = approval.signature
-                let device = try kernel { try $0.admit(join, now: now()) }
-                if request.tier == .member { applyShare(items, signer: approval.signerId, signatures: approval.also) }
-                Log.write("cluster: \(approval.signerId) approved \(device.id) as \(device.tier.rawValue)")
-                admitted(device.id, s)
-                probeSelfIfStale(force: true)
-                return ["message": "\(device.name) joined."]
+                return try admit(join, items, approval, s)
             case "share":
                 let items = share()
                 guard let first = items.first else { return ["message": "Every device already has the latest version."] }
@@ -535,6 +539,16 @@ enum ClusterSettings {
             }
         } catch { throw failure(error) }
         throw SettingsManifestError(status: 422, message: "There's no action \(action).")
+    }
+
+    /// The one way in, for a join and an adoption alike.
+    static func admit(_ join: JoinApproval, _ items: [ClusterShareItem], _ approval: Approval, _ s: AppSettings) throws -> [String: Any] {
+        let device = try kernel { try $0.admit(join, now: now()) }
+        if join.tier == .member { applyShare(items, signer: approval.signerId, signatures: approval.also) }
+        Log.write("cluster: \(approval.signerId) approved \(device.id) as \(device.tier.rawValue)")
+        admitted(device.id, s)
+        probeSelfIfStale(force: true)
+        return ["message": "\(device.name) joined."]
     }
 
     /// After an approval, from the app or from `cantrip cluster approve`: seals the credentials in
@@ -756,7 +770,7 @@ enum ClusterSettings {
     static func start(_ s: AppSettings = .shared) {}
     static func stamp() -> String? { nil }
     static func decorate(_ object: [String: Any], _ s: AppSettings, local: Bool) -> [String: Any] { object }
-    static func perform(_ json: [String: Any], _ s: AppSettings, local: Bool) async throws -> [String: Any]? { nil }
+    static func perform(_ json: [String: Any], _ s: AppSettings, local: Bool, direct: Bool = false) async throws -> [String: Any]? { nil }
     static func prepare(_ changes: [String: Any], approvals: Any?, _ s: AppSettings, local: Bool) async throws -> (() throws -> Void)? { nil }
     static func configRefusal(_ keys: [String]) -> String? { nil }
     static func isThisDevice(_ id: String) -> Bool { false }

@@ -1,8 +1,13 @@
 import SwiftUI
 
-/// Join requests and what the last approval did, at the top of Settings › Devices in a cluster.
+/// Join requests, devices to adopt and what the last approval did, at the top of Settings › Devices.
 struct ClusterRequestSections: View {
-    static let sectionID = "joinRequests"
+    /// *Add a device* counts only while a found device waits in it.
+    static func isRequest(_ section: SettingsProjection.ProjectedSection) -> Bool {
+        section.wireSectionID == "joinRequests"
+            || section.wireSectionID == "adoption" && section.section.fields.contains { $0.key.hasPrefix("cluster.adopt.") }
+    }
+
     @ObservedObject var store: CantripSettingsStore
     let sections: [SettingsProjection.ProjectedSection]
 
@@ -85,7 +90,7 @@ struct ClusterApprovalSheet: View {
                         LabeledContent("Expires", value: Date(timeIntervalSince1970: Double(expires) / 1000).formatted(date: .omitted, time: .shortened))
                     }
                 } header: {
-                    Text(copy.title).font(.headline).foregroundStyle(.primary).textCase(nil)
+                    Text(copy.title).font(.headline).foregroundStyle(Color.primary).textCase(nil)
                 } footer: {
                     Text(copy.detail)
                 }
@@ -104,7 +109,7 @@ struct ClusterApprovalSheet: View {
                     } header: {
                         Text("Code shown on \(signed.name ?? "the device")")
                     } footer: {
-                        Text("This request didn't come over Tailscale, so the code proves it's your device.")
+                        Text(copy.codeHelp)
                     }
                 }
                 if let also = signed.also, !also.isEmpty, signed.kind == "join" {
@@ -134,6 +139,14 @@ struct ClusterApprovalSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(working) }
+                #if os(iOS)
+                // The number pad covers the button below and has no Return key.
+                if needsCode {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(copy.action, action: approve).disabled(!ready).accessibilityIdentifier("cluster.approval.confirm.top")
+                    }
+                }
+                #endif
             }
         }
         .interactiveDismissDisabled(working)
@@ -167,7 +180,8 @@ struct ClusterApprovalSheet: View {
         Task {
             error = await store.approve(pending, code: code.filter(\.isNumber))
             working = false
-            if error == nil { dismiss() }
+            // Out of the way, so the reason can be read.
+            if error == nil { dismiss() } else { typing = false }
         }
     }
 }
@@ -178,10 +192,12 @@ struct ClusterApprovalCopy: Equatable {
     var title = ""
     var detail = ""
     var action = "Approve"
+    /// Why the sheet asks for a code.
+    var codeHelp = "This request didn't come over Tailscale, so the code proves it's your device."
     var rows: [(String, String)] = []
 
     static func == (a: Self, b: Self) -> Bool {
-        a.heading == b.heading && a.title == b.title && a.detail == b.detail && a.action == b.action && a.rows.elementsEqual(b.rows, by: ==)
+        a.heading == b.heading && a.title == b.title && a.detail == b.detail && a.action == b.action && a.codeHelp == b.codeHelp && a.rows.elementsEqual(b.rows, by: ==)
     }
 
     private static let roles = ["coordinator": "Coordinator", "runner": "AI sessions", "executor": "Jobs", "service": "Services", "storage": "Storage"]
@@ -195,7 +211,13 @@ struct ClusterApprovalCopy: Equatable {
             detail = "It can then do the work listed here for your other devices. You can remove it at any time."
             rows = [("Device", name), ("Type", signed.tier == "linux-member" ? "Linux member" : "Full member"),
                     ("Does", (signed.roles ?? []).map { Self.roles[$0] ?? $0 }.joined(separator: ", ")),
-                    ("Identity", signed.tailnetNode?.isEmpty == false ? "Verified by Tailscale" : "Not verified")]
+                    ("Identity", signed.tailnetNode?.isEmpty == false ? "Verified by Tailscale" : signed.adopt == true ? "Checked by the code" : "Not verified")]
+            if signed.adopt == true {
+                heading = "Adopt Device"
+                title = "Adopt \(name)?"
+                action = "Adopt"
+                codeHelp = "The code is on that device's screen, under Ready to adopt. It proves each device to the other."
+            }
         case "remove":
             heading = signed.lost == true ? "Lost or Stolen" : "Remove Device"
             title = "Remove \(name)?"

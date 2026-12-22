@@ -2,7 +2,9 @@
 // heartbeats, cluster settings it verifies itself, its own settings for `?device=`, and the changes a
 // paired client addressed to it. Nothing here runs, and no file exists, until a join is approved.
 import { join } from "node:path";
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { adoptionError, type AdoptionInvitation } from "./adoption";
+import { adoptablePath } from "./adoptionPage";
 import { hashHex } from "./crypto";
 import { ClusterError } from "./errors";
 import type { DeviceKeyStore } from "./keyStore";
@@ -101,8 +103,36 @@ export class HostMember extends MemberAgent {
     return super.requestJoin(memberAddress(address), opts);
   }
 
+  private get pendingPath(): string {
+    return join(this.stateDir, "pending-join.json");
+  }
+
+  /** A request lives five minutes. One that Cantrip quit in the middle of leaves its file, which stops counting. */
+  get hasPendingJoin(): boolean {
+    const written = statSync(this.pendingPath, { throwIfNoEntry: false })?.mtimeMs;
+    return written !== undefined && Date.now() - written < 600_000;
+  }
+
+  forgetPendingJoin(): void {
+    this.removeFile(this.pendingPath);
+  }
+
+  /** Adoption: checks that the main device's encrypted address answers here, then remembers where to finish
+   *  and whose key proved the code. */
+  async expectAdmission(invitation: AdoptionInvitation, deviceId: string): Promise<void> {
+    if (this.membership()) throw adoptionError("closed");
+    const address = memberAddress(invitation.address);
+    const reply = await this.http(`${address}/cluster/v1/discovery`, { method: "GET", headers: {} }).then(async (r) => ({ status: r.status, json: (await r.json()) as { protocol?: unknown } }), () => null).catch(() => null);
+    if (reply?.status !== 200 || reply.json?.protocol === undefined) throw adoptionError("unreachable");
+    mkdirSync(this.stateDir, { recursive: true, mode: 0o700 });
+    writePrivate(this.pendingPath, JSON.stringify({ address, requestId: invitation.requestId, deviceId, coordinatorKey: invitation.mainKey }));
+  }
+
   override eraseClusterMaterial(): void {
     this.stop();
+    // Only its owner, at this PC, can offer it again (design section 10.2).
+    mkdirSync(this.stateDir, { recursive: true, mode: 0o700 });
+    writePrivate(adoptablePath(this.stateDir), JSON.stringify({ allowed: false }));
     super.eraseClusterMaterial();
     this.removeFile(this.statePath);
     this.cachedState = null;

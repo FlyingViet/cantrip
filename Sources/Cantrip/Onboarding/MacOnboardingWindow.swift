@@ -163,6 +163,23 @@ struct MacOnboardingWizardView: View {
                     .foregroundStyle(.secondary)
             }
 
+            #if canImport(CantripCluster)
+            HStack {
+                Text("Already use Cantrip on another device at home?")
+                    .font(.callout)
+                Spacer()
+                Button("Add This Mac to It…") {
+                    Task {
+                        do {
+                            try await AdoptionScreen.shared.open()
+                            AdoptionWindow.show()
+                        } catch { actionBanner = (error as? SettingsManifestError)?.message ?? error.localizedDescription }
+                    }
+                }
+                .accessibilityIdentifier("onboarding.adopt")
+            }
+            #endif
+
             if isScanning {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)

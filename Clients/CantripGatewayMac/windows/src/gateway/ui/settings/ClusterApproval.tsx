@@ -5,7 +5,7 @@ import type { JSX } from "preact";
 import { useState } from "preact/hooks";
 import type { SettingsSigned } from "../../api/types";
 import { Sheet } from "../kit";
-import { approvalCopy, codeDigits } from "./clusterApprovalLogic";
+import { approvalCopy, codeDigits, codeHelp } from "./clusterApprovalLogic";
 
 const pending = signal<{ signed: SettingsSigned; resolve(code: string | null): void } | null>(null);
 
@@ -44,7 +44,7 @@ function ApprovalSheet(props: { signed: SettingsSigned; finish(code: string | nu
           <input id="cluster-code" class="text-field mono" type="text" inputMode="numeric" autocomplete="one-time-code" placeholder="6-digit code" value={code} data-autofocus
             aria-describedby="cluster-code-help" onInput={(event) => setCode(codeDigits((event.currentTarget as HTMLInputElement).value))}
             onKeyDown={(event) => { if (event.key === "Enter" && ready) { event.preventDefault(); finish(code); } }} />
-          <p id="cluster-code-help" class="caption muted">This request didn't come over Tailscale, so the code proves it's your device.</p>
+          <p id="cluster-code-help" class="caption muted">{codeHelp(signed)}</p>
         </div>
       ) : null}
       <p class="caption muted">Windows then asks for your face, fingerprint or PIN.</p>

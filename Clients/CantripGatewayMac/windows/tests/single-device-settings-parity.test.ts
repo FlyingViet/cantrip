@@ -51,6 +51,27 @@ function snapshots(module: Pick<typeof current, "HostConfigStore">): Json {
   return out;
 }
 
+/** The one thing a single device has since (owner decision, 2026-12-21; design 10.2): a way to add a device, or to be
+ * added. Pinned whole, so anything else in it still fails the gate. */
+const added = (local: boolean): Json => ({
+  id: "adoption", title: "Add a device",
+  fields: [
+    { key: "cluster.find", type: "action", label: "Find a Device to Adopt", help: "Looks for devices on this network that show Ready to adopt." },
+    ...(local ? [
+      { key: "cluster.adoptable.show", type: "action", label: "Get This Device Adopted…", help: "Shows a code to type on the device it should join." },
+      { key: "cluster.adoptable.off", type: "action", label: "Don't Allow Adopting This Device" },
+    ] : []),
+  ],
+  footer: "On the new device, open Cantrip and choose Get This Device Adopted. Both have to be on the same network.",
+});
+/** `manifest` without exactly that section, once, at the end of the Devices page. */
+function before(manifest: Json, local: boolean): Json {
+  const last = manifest.pages[0].sections.at(-1);
+  if (JSON.stringify(last) !== JSON.stringify(added(local))) return manifest;
+  return { ...manifest, pages: [{ ...manifest.pages[0], sections: manifest.pages[0].sections.slice(0, -1) }, ...manifest.pages.slice(1)] };
+}
+const shapes = (m: Json) => m.pages.map((p: Json) => [p.id, p.title, p.sections.map((s: Json) => [s.id, s.title, s.fields.map((f: Json) => Object.keys(f).concat(f.key))])]);
+
 const recorded = (): Json => JSON.parse(readFileSync(FIXTURE, "utf8")).manifests;
 
 describe("single-device-settings-parity", () => {
@@ -70,14 +91,23 @@ describe("single-device-settings-parity", () => {
     for (const local of [true, false]) {
       const manifest = (await host.request(null, { local })).body;
       const here = neutral(manifest);
-      expect(here.pages.map((p: Json) => [p.id, p.title, p.sections.map((s: Json) => [s.id, s.title, s.fields.map((f: Json) => Object.keys(f).concat(f.key))])])).toEqual(
-        recorded()[local ? "fresh-local" : "fresh-remote"].pages.map((p: Json) => [p.id, p.title, p.sections.map((s: Json) => [s.id, s.title, s.fields.map((f: Json) => Object.keys(f).concat(f.key))])]),
-      );
+      const old = shapes(recorded()[local ? "fresh-local" : "fresh-remote"]);
+      expect(shapes(before(here, local))).toEqual(old);
+      // The pinned section is there, and only as pinned: one more field in it, or a second copy, is caught.
+      expect(shapes(here)).not.toEqual(old);
+      const extra = structuredClone(here);
+      extra.pages[0].sections.at(-1).fields.push({ key: "cluster.auto", type: "toggle", label: "Adopt by itself", value: true });
+      expect(shapes(before(extra, local))).not.toEqual(old);
+      const twice = structuredClone(here);
+      twice.pages[0].sections.push(added(local));
+      expect(shapes(before(twice, local))).not.toEqual(old);
       expect(manifest.cluster).toBeUndefined();
       expect(manifest.revision).toMatch(/^win-[0-9a-f]{16}$/);
       expect((await host.request(null, { local, device: "anything" })).body).toEqual((await host.request(null, { local })).body);
     }
     expect((await host.request({ action: "cluster.share" }, { local: true })).status).toBeGreaterThanOrEqual(400);
+    // Nothing of the cluster is loaded, and nothing listens, until someone uses the section.
+    expect(host.cluster).toBeNull();
     expect(existsSync(join(host.dir, "cluster"))).toBe(false);
   });
 

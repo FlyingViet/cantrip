@@ -450,6 +450,32 @@
       }
     },
     {
+      "id": "ios-cluster-adoption",
+      "platform": "ios",
+      "title": "Adopt a device: the approval sheet, and looking only while the Devices page is open",
+      "ownerPaths": [
+        "Clients/CantripIOS/Sources/Cluster/ClusterApproval.swift",
+        "Clients/CantripIOS/Sources/Cluster/ClusterApprovalViews.swift",
+        "Clients/CantripIOS/Sources/Settings/CantripSettingsManifest.swift",
+        "Clients/CantripIOS/Sources/Settings/SettingsPages.swift",
+        "Clients/CantripIOS/Tests/ClusterApprovalTests.swift"
+      ],
+      "navigation": "On the new device open Cantrip and choose Get This Device Adopted. On the iPhone: Settings -> Devices -> Adopt <name>, type its code, confirm.",
+      "driver": "xcuitest",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "Hermes",
+        "onlyTesting": ["HermesTests/ClusterApprovalTests", "HermesTests/CantripSettingsManifestTests", "HermesTests/SettingsMapTests"]
+      },
+      "proof": {
+        "assertions": [
+          "Adopting says where the code is and signs exactly what a join signs; a plain join keeps its own words."
+        ]
+      }
+    },
+    {
       "id": "macos-per-model-usage-limits",
       "platform": "macos",
       "title": "Usage limits per model, with the same backend's other models tried first",
@@ -1910,6 +1936,15 @@
         "Sources/CantripCluster/ClusterCrypto.swift",
         "Sources/CantripCluster/ClusterPlacement.swift",
         "Sources/Cantrip/Cluster/ClusterHost.swift",
+        "Sources/CantripCluster/ClusterPAKE.swift",
+        "Sources/CantripCluster/ClusterAdoption.swift",
+        "Sources/Cantrip/Cluster/ClusterAdoptionHost.swift",
+        "Sources/Cantrip/Cluster/AdoptionNetwork.swift",
+        "Sources/Cantrip/Cluster/AdoptionScreen.swift",
+        "Tests/ClusterKernelTests/ClusterPAKEXCTests.swift",
+        "Tests/ClusterKernelTests/ClusterAdoptionXCTests.swift",
+        "Tests/ClusterHostTests/ClusterAdoptionHostXCTests.swift",
+        "Tests/Fixtures/cluster/adoption.json",
         "Sources/Cantrip/Cluster/ClusterCLI.swift",
         "Tests/ClusterKernelTests/ClusterParityXCTests.swift",
         "Tests/ClusterKernelTests/ClusterKernelXCTests.swift",
@@ -1949,7 +1984,8 @@
           "Private, signing, simulator and AI-session work is never placed on a Linux member in 10,000 seeded scenarios",
           "One device answers Settings exactly as v1.1.39 did; an added Cluster name field fails the same comparison",
           "A paired phone approves with one signature and each refusal has an accepted twin",
-          "The browser draws the same Devices page with every approval locked"
+          "The browser draws the same Devices page with every approval locked",
+          "A device showing Ready to adopt is found on the local network, adopted with its six-digit code and listed; a wrong code, another network, a device already in a cluster and an agent are refused, each beside its accepted twin"
         ]
       }
     },
@@ -1978,6 +2014,16 @@
         "Clients/CantripGatewayMac/windows/src/gateway/ui/settings/ClusterApproval.tsx",
         "Clients/CantripGatewayMac/windows/src/gateway/ui/settings/clusterApprovalLogic.ts",
         "Clients/CantripGatewayMac/windows/tests/cluster-client.test.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/cluster/pake.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/cluster/adoption.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/cluster/adoptionHost.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/cluster/adoptionNetwork.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/cluster/adoptionPage.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/cluster/adoptionWindow.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/cluster/mdns.ts",
+        "Clients/CantripGatewayMac/windows/tests/cluster-pake.test.ts",
+        "Clients/CantripGatewayMac/windows/tests/cluster-adoption.test.ts",
+        "Clients/CantripGatewayMac/windows/tests/mdns.test.ts",
         "Clients/CantripGatewayMac/windows/tests/clusterDemoHost.ts",
         "Clients/CantripGatewayMac/windows/member/smoke.sh",
         ".github/workflows/cantrip-member.yml"
@@ -1999,7 +2045,10 @@
           "tests/cluster-devices-page.test.ts",
           "tests/cluster-settings.test.ts",
           "tests/single-device-settings-parity.test.ts",
-          "tests/cluster-client.test.ts"
+          "tests/cluster-client.test.ts",
+          "tests/cluster-pake.test.ts",
+          "tests/cluster-adoption.test.ts",
+          "tests/mdns.test.ts"
         ]
       },
       "proof": {
@@ -2010,7 +2059,9 @@
           "The committed parity fixture is regenerated identically",
           "One device answers Settings exactly as v1.1.39 did; an added Cluster name field and the real Devices page fail the same comparison",
           "A paired phone approves with one signature, and each refusal (wrong code, forged, replayed, widened, revoked) has an accepted twin",
-          "A member refuses unsigned, forged and replayed signed settings"
+          "A member refuses unsigned, forged and replayed signed settings",
+          "A device is found on the local network, adopted with the right code and listed; a wrong code, another network, a device already in a cluster and an agent are refused, each beside its accepted twin",
+          "What this host announces and finds matches the Mac's own Bonjour (mdns.test.ts, on a Mac)"
         ]
       }
     }

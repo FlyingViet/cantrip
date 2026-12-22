@@ -28,6 +28,8 @@ final class ClusterHost: @unchecked Sendable {
     }
 
     var hasCluster: Bool { ClusterKernel.exists(kernelPath) }
+    /// This Mac's name, as a cluster it founds or joins knows it.
+    var ownName: String { deviceName() }
 
     /// Opens the kernel only when a cluster exists.
     func openKernel() -> ClusterKernel? {

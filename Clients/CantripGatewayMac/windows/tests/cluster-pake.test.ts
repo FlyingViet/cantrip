@@ -57,4 +57,21 @@ describe("CPace for local adoption", () => {
     for (const bad of [new Uint8Array(32), Uint8Array.from([1, ...new Array(31).fill(0)]), high, hex("010203"), new Uint8Array()]) expect(() => a.finish(bad)).toThrow();
     expect(() => a.finish(new ClusterPake("device", "482913", new Uint8Array(), hex("01")).message)).not.toThrow();
   });
+
+  // The draft's vectors stop at the key; what we add after it has to match the Mac host too.
+  it("derives the same proofs and messages as the Mac host", () => {
+    const x = (JSON.parse(readFileSync(join(__dirname, "../../../../Tests/Fixtures/cluster/adoption.json"), "utf8")) as { exchange: Record<string, string> }).exchange;
+    const run = (code: string) => {
+      const context = pakeContext(["cantrip", x.context]);
+      const main = new ClusterPake("main", code, context, hex(x.sid), hex(x.scalarMain));
+      const device = new ClusterPake("device", code, context, hex(x.sid), hex(x.scalarDevice));
+      const [a, b] = [main.finish(device.message), device.finish(main.message)];
+      a.check(b.proof);
+      b.check(a.proof);
+      const out = { proofMain: a.proof, proofDevice: b.proof, fromMain: a.seal(text("one")), fromMainNext: a.seal(text("two")), fromDevice: b.seal(text("one")) };
+      return Object.fromEntries(Object.entries(out).map(([k, bytes]) => [k, Buffer.from(bytes).toString("hex")]));
+    };
+    expect(x).toMatchObject(run(x.code));
+    expect(run("482914").proofMain).not.toBe(x.proofMain);
+  });
 });

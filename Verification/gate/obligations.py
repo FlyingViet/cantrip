@@ -880,10 +880,23 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
               "an accepted control, members refuse unsigned, forged and replayed signed settings, a stale revision "
               "is a 409, gate offload stays off, credentials stay home, another device's settings change over its "
               "heartbeat"),
+        suite("suite-cluster-pake", ["ClusterPAKEXCTests"],
+              "the code exchange for adopting a device reproduces the CPace draft's vectors, and the same proofs and "
+              "sealed messages as the Windows host; a wrong code, another context, swapped labels, a reflected or "
+              "replayed message and points of small order all fail beside an accepted run"),
+        suite("suite-cluster-adoption", ["ClusterAdoptionXCTests"],
+              "adoption without a network: the third wrong code replaces the code and the tenth closes the screen, "
+              "hanging up counts, guesses never run side by side, an edited offer, invitation or key fails, only the "
+              "same subnet is local (the cases the Windows host runs), and the hello never holds the code"),
+        suite("suite-cluster-adoption-host", ["ClusterAdoptionHostXCTests"],
+              "two Mac hosts over this computer's network: a device is found, adopted with the right code and listed; "
+              "a wrong code, a request from outside the local network, a device already in a cluster, one that left "
+              "and an agent are refused, each beside its accepted twin; the new device's owner confirms before its code "
+              "shows, no screen capture shows that window, and silent peers and abandoned joins stop counting"),
         suite("single-device-settings-parity", ["SingleDeviceSettingsParityXCTests"],
               "a Mac with one device answers with exactly the Settings manifest recorded from the release before the "
-              "Devices page (fresh and upgraded, this Mac and remote); an added Cluster name field and the real "
-              "Devices page both fail the same comparison"),
+              "Devices page (fresh and upgraded, this Mac and remote) plus one pinned section, Add a device; an added "
+              "Cluster name field, another field in that section and the real Devices page all fail the same comparison"),
         suite("suite-deploy-holds", ["DeployHoldXCTests"],
               "a wait that says so, a held exclusive lease and a saved hold keep installs and restarts away: the "
               "update watcher counts no idle check, restart --now is refused and --when-idle waits, a staged build "

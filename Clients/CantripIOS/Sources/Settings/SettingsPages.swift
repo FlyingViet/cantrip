@@ -486,9 +486,9 @@ struct SettingsDevicesPage: View {
             ?? SettingsProjection.ProjectedDestination(destination: .devices, primary: [], advanced: [])
     }
 
-    /// Join requests expire in minutes, so they're the first thing on the page.
+    /// Join requests and found devices expire in minutes, so they're the first thing on the page.
     private var joinRequests: [SettingsProjection.ProjectedSection] {
-        projected.primary.filter { $0.wireSectionID == ClusterRequestSections.sectionID }
+        projected.primary.filter(ClusterRequestSections.isRequest)
     }
 
     var body: some View {
@@ -498,12 +498,12 @@ struct SettingsDevicesPage: View {
             canChangeGateway: canChangeGateway,
             navigationTitleText: SettingsDestination.devices.title,
             leading: macSettings.flatMap { store in
-                store.manifest?.cluster == nil ? nil : AnyView(ClusterRequestSections(store: store, sections: joinRequests))
+                store.manifest?.cluster == nil && joinRequests.isEmpty ? nil : AnyView(ClusterRequestSections(store: store, sections: joinRequests))
             }
         ) {
             SettingsProjectedManifestSections(
                 destination: .devices,
-                sections: projected.primary.filter { $0.wireSectionID != ClusterRequestSections.sectionID },
+                sections: projected.primary.filter { !ClusterRequestSections.isRequest($0) },
                 macName: remote.macName,
                 showScopeBadges: true,
                 highlightedFieldKey: focus?.fieldKey,
@@ -550,6 +550,13 @@ struct SettingsDevicesPage: View {
             focus: focus,
             pushAdvanced: $pushAdvanced
         )
+        // Looks only while this page is open; a found device stays listed for a minute.
+        .task(id: macSettings?.manifest?.field(CantripSettingsStore.findKey) != nil) {
+            guard let store = macSettings, store.manifest?.field(CantripSettingsStore.findKey) != nil else { return }
+            while !Task.isCancelled, await store.look() {
+                try? await Task.sleep(for: .seconds(20)) // check:allow-timer: repeats only while the Devices page is open
+            }
+        }
     }
 }
 

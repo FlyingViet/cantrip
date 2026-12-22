@@ -12,6 +12,8 @@ import { mcpBridgeRequest } from "./mcpBridge";
 import { hooksBridgeRequest } from "./hooksBridge";
 import { runCantripCli } from "./host/cantripCli";
 import { LOCAL_CLIENT_KEY_HEADER, WindowsHostServer } from "./host/server";
+import type { ScreenState } from "./host/cluster/adoptionHost";
+import { adoptionPage } from "./host/cluster/adoptionWindow";
 import { migrateLegacyGatewayUserData } from "./migration";
 import {
   AccessServiceToken, PairingError, ServerConfig, displayName, parsePairingLink, redeemPairingTicket, scopedAccessHeaders,
@@ -370,6 +372,36 @@ function createMainWindow(): void {
   updateStatus({});
   if (pairing) window.setTitle(`Cantrip Gateway · ${displayName(pairing.server)}`);
   void window.loadURL(HOST_ORIGIN);
+}
+
+let adoptionWindow: BrowserWindow | null = null;
+
+/** *Ready to adopt*: a window of this process with this PC's code. It runs no script and has no bridge, so
+ *  nothing but a person can read the code or open it; closing it stops the offer. */
+function showAdoption(state: ScreenState): void {
+  if (state.kind === "off") {
+    adoptionWindow?.destroy();
+    return;
+  }
+  const isNew = !adoptionWindow;
+  const window = adoptionWindow ?? new BrowserWindow({
+    width: 460, height: 400, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
+    title: "Ready to adopt", backgroundColor: WINDOW_BACKGROUND, show: false, autoHideMenuBar: true,
+    webPreferences: { partition: "adoption", javascript: false, contextIsolation: true, sandbox: true, nodeIntegration: false },
+  });
+  adoptionWindow = window;
+  if (isNew) {
+    // Not in screenshots or screen sharing.
+    window.setContentProtection(true);
+    window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    window.webContents.on("will-navigate", (event) => event.preventDefault());
+    window.on("closed", () => {
+      if (adoptionWindow === window) adoptionWindow = null;
+      void localHost?.closeAdoption();
+    });
+  }
+  void window.loadURL(adoptionPage(state)).catch(() => undefined);
+  window.show();
 }
 
 const SETTINGS_PAGE = `${HOST_ORIGIN}settings.html`;
@@ -1194,6 +1226,7 @@ if (process.argv.includes("--cli")) {
       appVersion: app.getVersion(),
       isPackaged: app.isPackaged,
       onSettingsChanged: () => syncHostLifecycle(),
+      showAdoption,
       onRestart: () => {
         quitting = true;
         globalShortcut.unregisterAll();

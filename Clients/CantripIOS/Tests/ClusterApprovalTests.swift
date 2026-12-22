@@ -100,14 +100,21 @@ final class ClusterApprovalTests: XCTestCase {
 
     // MARK: What the manifest lets this device do
 
-    private func manifest(cluster: Bool = true, extra: String = "") throws -> CantripSettingsManifest {
+    private func manifest(cluster: Bool = true, extra: String = "", adoption: Bool = false) throws -> CantripSettingsManifest {
         let info = #""cluster": {"name": "Home", "device": "desk-a", "coordinator": "desk-a", "coordinatorName": "Desk"},"#
+        let found = #"""
+            {"id": "adoption", "title": "Add a device", "fields": [
+              {"key": "cluster.adopt.r2", "type": "action", "label": "Adopt nas-2…", "readOnly": true, "readOnlyReason": "Approve on a paired device.",
+               "signed": {"kind": "join", "adopt": true, "name": "nas-2", "needsCode": true}},
+              {"key": "cluster.enroll", "type": "action", "label": "Use This Device to Approve…", "readOnly": true, "signed": {"kind": "enroll", "host": "Desk"}}]},
+            """#
         return try JSONDecoder().decode(CantripSettingsManifest.self, from: Data("""
         {"version": 1, "revision": "r", "mac": "Desk", \(cluster ? info : "") "pages": [
           {"id": "macs", "title": "Devices", "sections": [
             {"id": "joinRequests", "title": "Join requests", "scopeLabel": "All devices", "fields": [
               {"key": "cluster.approve.r1", "type": "action", "label": "Approve nas…", "readOnly": true, "readOnlyReason": "Approve on a paired device.",
                "signed": {"kind": "join", "name": "nas", "needsCode": true}}]},
+            \(adoption ? found : "")
             {"id": "member.nas", "title": "nas", "link": true, "summary": "Ready", "scopeLabel": "nas", "fields": [
               {"key": "cluster.settings.nas", "type": "action", "label": "Settings on nas", "device": "nas"}]},
             {"id": "approvers", "title": "Who can approve", "scopeLabel": "All devices", "fields": [
@@ -123,6 +130,9 @@ final class ClusterApprovalTests: XCTestCase {
     func testOnlyAnApprovedDeviceGetsLiveControls() throws {
         let stranger = try manifest().forApprover(nil, available: true)
         XCTAssertEqual(stranger.field("cluster.approve.r1")?.isReadOnly, true)
+        let found = try manifest(adoption: true).forApprover(nil, available: true)
+        XCTAssertTrue(found.field("cluster.adopt.r2")?.readOnlyReason?.contains("below") == true, "what unlocks it is right there")
+        XCTAssertTrue(found.field("cluster.approve.r1")?.readOnlyReason?.contains("Who can approve") == true, "control: it's in another section")
         let hosts = try JSONSerialization.data(withJSONObject: try fixture("devices-page.json"))
         XCTAssertTrue(String(decoding: hosts, as: UTF8.self).contains(#""cluster.enroll""#))
         XCTAssertEqual(try manifest().field("cluster.enroll")?.isReadOnly, true, "the hosts send it locked, for clients without a key")
@@ -149,6 +159,31 @@ final class ClusterApprovalTests: XCTestCase {
         XCTAssertEqual(devices[1].section.fields.first?.device, "nas")
         XCTAssertEqual(projected[.models]?.primary.first?.section.scopeLabel, "All devices")
         XCTAssertEqual(projected[.privacy]?.primary.first?.section.scopeLabel, "All devices")
+    }
+
+    func testAFoundDeviceIsAtTheTopOfThePage() throws {
+        func requests(_ key: String) throws -> [String] {
+            let json = """
+            {"version": 1, "revision": "r", "mac": "desk-a", "pages": [{"id": "macs", "title": "Macs", "sections": [
+              {"id": "adoption", "title": "Add a device", "fields": [{"key": "\(key)", "type": "action", "label": "x"}]}]}]}
+            """
+            let manifest = try JSONDecoder().decode(CantripSettingsManifest.self, from: Data(json.utf8))
+            return try XCTUnwrap(SettingsProjection.project(manifest)[.devices]).primary.filter(ClusterRequestSections.isRequest).map(\.wireSectionID)
+        }
+        XCTAssertEqual(try requests("cluster.adopt.r1"), ["adoption"])
+        XCTAssertEqual(try requests("cluster.find"), [], "control: nothing found, so it stays further down")
+    }
+
+    func testAdoptingSaysWhereTheCodeIs() throws {
+        var json = Self.join
+        let join = ClusterApprovalCopy(try signed(json), label: "", value: nil)
+        json["adopt"] = true
+        let adopt = ClusterApprovalCopy(try signed(json), label: "", value: nil)
+        XCTAssertEqual([adopt.title, adopt.action, adopt.rows.last?.1], ["Adopt nas?", "Adopt", "Checked by the code"])
+        XCTAssertTrue(adopt.codeHelp.contains("Ready to adopt"))
+        XCTAssertEqual([join.title, join.action, join.rows.last?.1], ["Let nas join?", "Approve", "Not verified"], "control")
+        XCTAssertTrue(join.codeHelp.contains("didn't come over Tailscale"))
+        XCTAssertEqual(try signed(json).text(signerId: "p", code: "123456"), try signed(Self.join).text(signerId: "p", code: "123456"), "signed exactly like a join")
     }
 
     func testRequestsCarryTheApprovalAndStayTheSameWithoutOne() throws {

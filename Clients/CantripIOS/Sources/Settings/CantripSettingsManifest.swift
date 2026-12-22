@@ -479,6 +479,16 @@ final class CantripSettingsStore: ObservableObject {
         }
     }
 
+    static let findKey = "cluster.find"
+
+    /// One quiet look for devices to adopt. The host answers at once and what it finds arrives with its next
+    /// revision. False when this device can't look from here (over Tailscale, say); the button says why.
+    func look() async -> Bool {
+        guard let remote, remote.isConfigured, device == nil else { return false }
+        if remote.isMutating { return true }
+        return await remote.updateSettings(.action("cluster.look")) != nil
+    }
+
     func keep() async {
         guard let remote, let pending = manifest?.pending else { return }
         if let reply = await remote.updateSettings(.keep(pending.id), device: device) {

@@ -1003,7 +1003,7 @@ enum SettingsManifest {
         }
         if let action = json["action"] as? String {
             let result: [String: Any]
-            if let cluster = try await ClusterSettings.perform(json, s, local: local) {
+            if let cluster = try await ClusterSettings.perform(json, s, local: local, direct: connection?.isDirect ?? false) {
                 result = cluster
             } else {
                 result = try await perform(action, settings: s, local: local, connection: connection)

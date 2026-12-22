@@ -17,6 +17,33 @@ and sign-ins, then pending join requests, secret names (never values), leases an
 
 ## Add a device
 
+### At home: adopt it
+
+1. On the new device open Cantrip and choose **Get This Device Adopted…** (first run, or
+   Settings › Devices) and confirm with Touch ID, your password or Windows Hello. It shows
+   *Ready to adopt* and a six-digit code.
+2. On your main device, or a paired iPhone, iPad or Mac on the same network, open
+   Settings › Devices. The new device appears under **Add a device** within about 20 seconds;
+   **Find a Device to Adopt** looks right away.
+3. Tap **Adopt**, type the code and confirm with Face ID, Touch ID, your password or Windows
+   Hello. The new device then says it joined.
+
+Both devices need Tailscale, because that is how they talk afterwards; the main one needs
+Tailscale Serve on.
+
+- The new device offers itself only while that window is open, and only on Wi-Fi and Ethernet.
+  A request over Tailscale, a relay or the browser is refused.
+- The code changes every five minutes and after three wrong tries; ten wrong tries close the
+  window. It is never sent, logged or shown in Settings.
+- A device already in a cluster can't be adopted. One that left can be again only after you
+  choose **Allow Adopting This Device** on that device. **Don't Allow Adopting This Device**
+  turns it off for good.
+- Agents can't open the window, read the code or adopt.
+- A phone that has never approved anything has to be set up once
+  ([below](#let-a-phone-approve)).
+
+### Away from home, or a Linux box: ask to join
+
 1. On the new device, ask to join. It shows a six-digit code and waits for the answer.
    - A Mac or PC running Cantrip: `cantrip cluster join https://<coordinator>`.
    - A Linux box or NAS: run `cantrip-member` (below).
@@ -28,7 +55,7 @@ and sign-ins, then pending join requests, secret names (never values), leases an
    - **A terminal you are sitting at on the coordinator:** `cantrip cluster approve REQUEST_ID`.
 
 Agents, hooks, `cantrip secret run`, remote sessions and the browser can't approve or remove a
-device or make a recovery key. The new device is refused if the approval is expired, replayed,
+device, adopt one or make a recovery key. The new device is refused if the approval is expired, replayed,
 signed by a removed or revoked key, widens the roles it asked for, or carries the wrong code
 (three tries).
 
@@ -123,20 +150,25 @@ mounted by design. When removed it erases its key and does not rejoin on its own
 ## One device stays the same
 
 `SingleDeviceSettingsParityXCTests` (Mac) and `tests/single-device-settings-parity.test.ts`
-(Windows) compare the Settings of a host without a cluster with a recording from v1.1.39. An added
-"Cluster name" field fails both. Record again only when a setting changes on purpose; for Windows,
+(Windows) compare the Settings of a host without a cluster with a recording from v1.1.39. The one
+addition they allow is the **Add a device** section, whose fields they pin. An added
+"Cluster name" field, or another field in that section, fails both. Record again only when a setting changes on purpose; for Windows,
 from a checkout of the release:
 `CANTRIP_PARITY_RELEASE=vX.Y.Z CANTRIP_PARITY_RECORD=<that checkout>/src/main/host/hostConfig.ts npx vitest run tests/single-device-settings-parity.test.ts`.
 
 ## Try it without touching a live host
 
 `Clients/CantripGatewayMac/windows/tests/clusterDemoHost.ts` starts a throwaway cluster on this computer: two
-devices and a third asking to join. `CantripClusterDevicesUITests` (iPhone, iPad and Duo simulators) and
+devices, a third asking to join and one showing *Ready to adopt*. `CantripClusterDevicesUITests` (iPhone, iPad and Duo simulators) and
 `ClusterDevicesMacRenderTests` enrol, get a wrong code refused, approve and take screenshots against it.
 
 ## Limits in phase 1
 
 - The Mac host doesn't check a joining device's Tailscale identity yet, so every join needs the code.
+- Adopting on a Windows PC works through physical network adapters only. If its network runs through a
+  Hyper-V virtual switch, or the PC has no Windows Hello, use `cantrip cluster join`.
+- A Tailscale subnet router or a VPN that rewrites addresses can make a distant device look local. The code
+  and your approval still protect the new device.
 - A Windows host lists a shared tool server that runs over a URL but doesn't install it.
 - The device key is in the Keychain on a Mac, in Windows Credential Manager on a PC and in a
   user-only file on a Linux member.

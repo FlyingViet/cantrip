@@ -3,6 +3,7 @@
 // macOS host's ClusterSettings.swift does the same. Loaded only with a cluster; on a single device the
 // manifest, its revision and what runs are what they were.
 import { existsSync, readFileSync } from "node:fs";
+import { ClusterAdoption, type AdoptionDeps, type MainAdoptionDeps } from "./adoptionHost";
 import type { HostBackendMonitor } from "../cliDiscovery";
 import { HOST_BACKENDS, type ClusterSettingsView, type HostBackendKind, type HostConfig, type HostConfigStore, type HostListenerStatus } from "../hostConfig";
 import { BUNDLE_LABELS, HostBundles, MCP_KEY, POLICY_KEY, SKILLS_KEY } from "./bundles";
@@ -14,12 +15,12 @@ import type { ClusterKernel } from "./kernel";
 import { migrateWorkers } from "./migration";
 import type { ConfirmOwner } from "./ownerPresence";
 import { probeLocal, type ProbeReport } from "./probe";
-import { approvalText, approverRevokeText, approverText, CLUSTER_PROTOCOL_VERSION, removalText, settingText } from "./protocol";
+import { approvalText, approverRevokeText, approverText, CLUSTER_PROTOCOL_VERSION, type JoinApproval, removalText, settingText } from "./protocol";
 import { isClusterScope, scopeOf, SCOPES, UNLISTED } from "./scopes";
 import type { ClusterService } from "./service";
 import { parseValue, sortedJSON, valueText } from "./valueText";
 
-const SIGNED_LABELS: Record<string, string> = { allowActions: "Act on my behalf" };
+export const SIGNED_LABELS: Record<string, string> = { allowActions: "Act on my behalf" };
 const RELOADED = "Settings changed on another device. They've been reloaded; try again.";
 /** What another device may never change here: this PC's connection, paths and keys. */
 const LOCAL_ONLY = new Set(["remoteAccessEnabled", "lanPort", "tailscaleURL", "configureTailscale", "showPairingLink", "rotatePairingToken", "keepRunningInBackground", "launchAtLogin", "globalHotkey"]);
@@ -37,6 +38,8 @@ export interface ClusterSettingsDeps {
   service: ClusterService;
   member: HostMember;
   kernel(): ClusterKernel | null;
+  /** Makes this PC the first device of a new cluster, once. */
+  found(): ClusterKernel;
   deviceKey(): DeviceKeyPair;
   /** Windows Hello, before this PC's key signs anything. */
   confirmOwner: ConfirmOwner;
@@ -45,13 +48,17 @@ export interface ClusterSettingsDeps {
   applyChanges(changes: Record<string, unknown>): Promise<void>;
   workersFile: string;
   diskPath: string;
+  clusterDir: string;
+  hostName(): string;
+  /** The window with the code, and what the tests replace. */
+  adoption?: Pick<AdoptionDeps, "showScreen" | "interfaces" | "announce"> & Pick<MainAdoptionDeps, "browse" | "browseMs"> & { address?(): string };
   probe?: () => Promise<ProbeReport>;
   now?: () => number;
   commandMs?: number;
   log?: (line: string) => void;
 }
 
-interface Approval {
+export interface Approval {
   signerId: string;
   code: string;
   signature: string;
@@ -71,6 +78,7 @@ export class ClusterSettings implements ClusterSettingsView {
   private probedAt = 0;
   private probing = false;
   private statusTimer: ReturnType<typeof setInterval> | null = null;
+  readonly adoption: ClusterAdoption;
 
   constructor(private readonly d: ClusterSettingsDeps) {
     d.member.local = {
@@ -81,6 +89,14 @@ export class ClusterSettings implements ClusterSettingsView {
       applyBundle: (key, body, managed) => d.bundles.apply(key, body, managed),
     };
     d.member.onChange = () => this.refresh();
+    this.adoption = new ClusterAdoption({
+      address: () => d.listener().tailscaleURL,
+      ...d.adoption,
+      dir: d.clusterDir, hostName: () => d.hostName(), member: d.member, kernel: () => d.kernel(), found: () => d.found(), deviceKey: () => d.deviceKey(),
+      now: () => this.now(), refresh: () => this.refresh(), log: d.log,
+      clustered: () => this.coordinates, share: () => this.share(), confirm: (reason) => this.confirm(reason),
+      signatures: (...args) => this.signatures(...args), admit: (...args) => this.admit(...args),
+    });
   }
 
   private now(): number {
@@ -96,11 +112,7 @@ export class ClusterSettings implements ClusterSettingsView {
   /** Another device is in the cluster, or something is waiting for the owner. */
   get coordinates(): boolean {
     const k = this.d.kernel();
-    return !!k?.clusterId && (k.devices().length > 1 || k.pendingRequests(this.now()).length > 0 || k.approverRequests(this.now()).length > 0);
-  }
-
-  get isClustered(): boolean {
-    return !!this.membership?.cluster || this.coordinates;
+    return !!k?.clusterId && (k.devices().length > 1 || k.pendingRequests(this.now()).length > 0 || k.approverRequests(this.now()).length > 0 || k.approvers().length > 0);
   }
 
   /** The kernel when settings are shared with another full member (a Linux member takes none). */
@@ -111,13 +123,14 @@ export class ClusterSettings implements ClusterSettingsView {
 
   /** Starts or stops what only a cluster needs, then syncs. */
   refresh(): void {
-    this.d.config.setClusterView(this.isClustered ? this : null);
+    this.d.config.setClusterView(this);
     if (this.membership) this.d.member.start();
     else this.d.member.stop();
     this.settle();
   }
 
   close(): void {
+    this.adoption.screen.close();
     this.d.member.stop();
     if (this.statusTimer) clearInterval(this.statusTimer);
     this.d.config.setClusterView(null);
@@ -190,21 +203,22 @@ export class ClusterSettings implements ClusterSettingsView {
     const m = this.membership;
     if (m?.cluster) return hashHex(sortedJSON([m.clusterId, m.state, m.roles, m.cluster.coordinatorName, this.d.member.state.settingsRevision, this.d.member.state.steps, this.d.member.online])).slice(0, 12);
     const k = this.d.kernel();
-    if (!k || !this.coordinates) return null;
+    const found = this.adoption.stamp();
+    if (!k || !this.coordinates) return found?.slice(0, 12) ?? null;
     const at = this.now();
     return hashHex(
       sortedJSON([
         k.epoch, k.settingsRevision, k.hasRecoveryKey(),
         k.devices().map((d) => [d.id, d.state, d.roles, d.probe, d.signins, d.id !== k.coordinatorId && at - d.lastSeen > 60_000]),
         k.pendingRequests(at).map((r) => r.id), k.approvers().map((a) => a.id), k.approverRequests(at).map((a) => a.id),
-        k.secretList(), k.auditEntries().length, k.leases(at).map((l) => [l.resource, l.generation]), k.holds(at).map((h) => h.id), this.share(),
+        k.secretList(), k.auditEntries().length, k.leases(at).map((l) => [l.resource, l.generation]), k.holds(at).map((h) => h.id), this.share(), ...(found ? [found] : []),
       ]),
     ).slice(0, 12);
   }
 
   decorate(manifest: Json, local: boolean): Json {
     const own = this.membership?.cluster ? this.membership : null;
-    if (!own && !this.coordinates) return manifest;
+    if (!own && !this.coordinates) return this.adoption.decorate(manifest, local);
     const device = String(manifest.mac ?? "");
     const shared = this.sharing();
     const pages = (manifest.pages as Json[]).map((page) => {
@@ -248,7 +262,10 @@ export class ClusterSettings implements ClusterSettingsView {
 
   private coordinatorSections(local: boolean): Json[] {
     if (this.now() - this.probedAt > 300_000) void this.probeSelf();
-    return devicesSections(devicesView(this.d.kernel()!, { local, now: this.now(), share: this.share(), selfSettings: false }));
+    const sections = devicesSections(devicesView(this.d.kernel()!, { local, now: this.now(), share: this.share(), selfSettings: false }));
+    // With the requests, above the members: it's what someone adding a device came for.
+    const at = sections.map((s) => s.id === "cluster" || s.id === "joinRequests").lastIndexOf(true) + 1;
+    return [...sections.slice(0, at), { ...this.adoption.section(local), scopeLabel: "All devices" }, ...sections.slice(at)];
   }
 
   private memberSections(): Json[] {
@@ -340,15 +357,29 @@ export class ClusterSettings implements ClusterSettingsView {
 
   // ---- requests ----
 
+  private async confirm(reason: string): Promise<void> {
+    const answer = await this.d.confirmOwner(reason);
+    if (answer === "unavailable") throw new SettingsRefusal(403, "Set up Windows Hello (a face, fingerprint or PIN) in Windows Settings, or approve on a paired device. Nothing changed.");
+    if (answer !== "verified") throw new SettingsRefusal(403, "Not confirmed, so nothing changed.");
+  }
+
+  /** The one way in, for a join and an adoption alike. */
+  private admit(k: ClusterKernel, join: JoinApproval, items: ShareItem[], approval: Approval): Json {
+    const device = k.admit(join, this.now());
+    if (join.tier === "member") this.applyShare(items, approval);
+    this.d.log?.(`cluster: ${approval.signerId} approved ${device.id} as ${device.tier}`);
+    this.admitted(device.id);
+    void this.probeSelf();
+    return { message: `${device.name} joined.` };
+  }
+
   /** Signs as this PC after Windows Hello, or takes the paired client's signatures. */
   private async signatures(approval: Approval, local: boolean, reason: string, main: (signer: string) => string, also: ShareItem[] = []): Promise<void> {
     if (!local) {
       if (!approval.signerId || !approval.signature) throw new SettingsRefusal(403, SIGNED_REASON);
       return;
     }
-    const answer = await this.d.confirmOwner(reason);
-    if (answer === "unavailable") throw new SettingsRefusal(403, "Set up Windows Hello (a face, fingerprint or PIN) in Windows Settings, or approve on a paired device. Nothing changed.");
-    if (answer !== "verified") throw new SettingsRefusal(403, "Not confirmed, so nothing changed.");
+    await this.confirm(reason);
     const me = this.d.kernel()!.coordinatorId!;
     const key = this.d.deviceKey();
     approval.signerId = me;
@@ -356,12 +387,22 @@ export class ClusterSettings implements ClusterSettingsView {
     for (const item of also) approval.also[item.key] = sign(settingText(item.key, item.value, item.revision, me), key.secretKey);
   }
 
-  /** `{"action": "cluster.…"}`: the result, or null when it isn't one of ours. */
-  async perform(json: Json, local: boolean): Promise<Json | null> {
+  /** `{"action": "cluster.…"}`: the result, or null when it isn't one of ours. `direct`: the paired device
+   *  asked over a connection that never left the local network. */
+  async perform(json: Json, local: boolean, direct: () => Promise<boolean> = async () => false): Promise<Json | null> {
     const action = typeof json.action === "string" ? json.action : "";
     if (!action.startsWith("cluster.")) return null;
+    try {
+      const adoption = await this.adoption.perform(action, readApproval(json.approval), local, direct);
+      if (adoption) return adoption;
+    } catch (e) {
+      throw refusal(e);
+    } finally {
+      this.refresh();
+    }
     const k = this.d.kernel();
-    if (!k || !this.coordinates) throw new SettingsRefusal(422, `There's no action ${action}.`);
+    // The first approver asks while this PC is still alone in its cluster.
+    if (!k || (!this.coordinates && action !== "cluster.enroll")) throw new SettingsRefusal(422, `There's no action ${action}.`);
     const [, verb, ...rest] = action.split(".");
     const target = rest.join(".");
     const approval = readApproval(json.approval);
@@ -375,12 +416,7 @@ export class ClusterSettings implements ClusterSettingsView {
           const items = r.tier === "member" ? this.share() : [];
           const unsigned = (signerId: string) => ({ requestId: r.id, publicKey: r.publicKey, tailnetNode: r.tailnetNode, tier: r.tier, roles: [...r.requestedRoles].sort(), nonce: r.nonce, expiresAt: r.expiresAt, code: approval.code, signerId });
           await this.signatures(approval, local, `Let ${r.name} join your cluster`, (me) => approvalText(unsigned(me)), items);
-          const device = k.admit({ ...unsigned(approval.signerId), signature: approval.signature }, this.now());
-          if (r.tier === "member") this.applyShare(items, approval);
-          this.d.log?.(`cluster: ${approval.signerId} approved ${device.id} as ${device.tier}`);
-          this.admitted(device.id);
-          void this.probeSelf();
-          return { message: `${device.name} joined.` };
+          return this.admit(k, { ...unsigned(approval.signerId), signature: approval.signature }, items, approval);
         }
         case "share": {
           const items = this.share();

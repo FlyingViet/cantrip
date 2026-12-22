@@ -148,7 +148,10 @@
   "suite-cluster-host": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterHostXCTests: single device creates no cluster file and keeps its health body; a Linux member joins over the real routes, gets only its own secret and is refused after removal; forged and old-protocol requests refused; console approval refuses agents; gate-offload migration exact"},
   "suite-cluster-devices-page": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterDevicesPageXCTests: the Devices page sections equal the fixture the Windows host writes; a paired phone's P-256 approval is accepted and each refusal (wrong code, forged, replayed, widened, revoked) is not"},
   "suite-cluster-settings": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterSettingsXCTests: scopes for every manifest key, phone approval with each refusal beside an accepted control, signed settings verified by members (unsigned, forged and replayed refused), 409 on a stale revision, migration with gate offload off and credentials kept home, ?device= over the heartbeat"},
-  "single-device-settings-parity": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SingleDeviceSettingsParityXCTests: the Settings manifest of a Mac with one device equals the one recorded from v1.1.39, fresh and upgraded, local and remote; negative controls: an added Cluster name field and the real Devices page fail it; the comparison brings its own agy stand-in, so a Mac without Antigravity (CI) compares the same fields (the Windows host has the same gate in tests/single-device-settings-parity.test.ts)"}
+  "suite-cluster-pake": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterPAKEXCTests: CPace reproduces the CFRG draft's vectors and, after the key, the Windows host's proofs and sealed messages; negative controls: a wrong code, another context, swapped labels, a reflected or replayed message, points of small order"},
+  "suite-cluster-adoption": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterAdoptionXCTests: the adoption protocol without a network: limits on wrong codes, one guess at a time, an edited offer, invitation or key refused, only the same subnet local, bounded frames, no code in the hello; each refusal beside an accepted run"},
+  "suite-cluster-adoption-host": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterAdoptionHostXCTests: a device is found locally, adopted with the right code and listed; refused, each beside its accepted twin: a wrong code, a request from outside the local network (at both ends), a device in a cluster, one that left before its owner allows it, an agent, an unreachable main device, and an admission by a key that did not prove the code; the new device's owner confirms before its code shows, no screen capture shows that window, and silent peers and abandoned joins stop counting"},
+  "single-device-settings-parity": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SingleDeviceSettingsParityXCTests: the Settings manifest of a Mac with one device equals the one recorded from v1.1.39, fresh and upgraded, local and remote, plus one pinned section (Add a device); negative controls: an added Cluster name field, another field in that section and the real Devices page fail it; the comparison brings its own agy stand-in, so a Mac without Antigravity (CI) compares the same fields (the Windows host has the same gate in tests/single-device-settings-parity.test.ts)"}
  },
  "entries": [
   {
@@ -608,6 +611,14 @@
    "obligations": ["suite-cluster-parity", "suite-cluster-kernel", "suite-cluster-host", "suite-cluster-devices-page", "suite-cluster-settings", "single-device-settings-parity"]
   },
   {
+   "id": "cluster-local-adoption",
+   "title": "Adopt a device on the local network: it shows a six-digit code, the main device finds it with Bonjour, and one owner approval with that code lets it join. The code keys a CPace exchange, both ends accept only the same Wi-Fi or Ethernet subnet, and agents, remote requests and devices already in a cluster are refused",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "unresolved",
+   "install": {"host": "pending install", "clients": "pending install", "evidence": "2026-12-21: swift test ClusterPAKEXCTests (6), ClusterAdoptionXCTests (12) and ClusterAdoptionHostXCTests (16, one of them with real Bonjour) pass; the full Windows suite passes (776), with cluster-pake, cluster-adoption and mdns. HermesTests ClusterApprovalTests pass on iOS, and CantripClusterDevicesUITests adopts a demo device from the iPhone simulator. Broken implementations, each caught on both hosts: every address local, every connection direct, no owner signature checked, wrong codes not counted, any proof accepted, leaving a cluster leaves no mark, the code shown or adoption allowed again without the new device's owner, silent peers kept, an abandoned join still counting. On the Mac also: the code window left in a capture. On Windows also: links not counted until closed, half-closed links kept, port 0 answered."},
+   "obligations": ["suite-cluster-pake", "suite-cluster-adoption", "suite-cluster-adoption-host", "single-device-settings-parity"]
+  },
+  {
    "id": "gate-cached-swift-result-after-cluster-change",
    "title": "The gate answered with its cached Swift result after a change to only cluster sources or cluster tests",
    "refs": {"handoffs": [], "commits": []},
@@ -966,6 +977,22 @@
    "summary": "The stamp runs the macOS cluster suites. The Windows vitest suites (npm test, Gateway Windows app workflow), the iOS ClusterApprovalTests (Hermes scheme, also in CantripGatewayMacTests) and the cantrip-member image workflow run outside it.",
    "evidence": "2026-12-21: run by hand on the slice's sources.",
    "closes_when": "The gate runs these suites, or their CI runs on the landed commit are recorded here."
+  },
+  {
+   "id": "cluster-local-adoption-unproven-on-devices",
+   "entry": "cluster-local-adoption",
+   "kind": "external wait",
+   "summary": "No real second device has been adopted. Not seen on real devices: macOS's and iOS's local-network prompts, Bonjour between two machines, and the code window on a Mac.",
+   "evidence": "2026-12-21: two fixture hosts on one Mac over its own network address, with real Bonjour. Pending install.",
+   "closes_when": "The owner adopts a second Mac with its code and cantrip cluster status on the main one lists both."
+  },
+  {
+   "id": "cluster-local-adoption-windows-unproven",
+   "entry": "cluster-local-adoption",
+   "kind": "missing proof",
+   "summary": "On a real Windows PC nothing has shown that the physical-adapter filter, multicast DNS through Windows Firewall and the code window work, and no Mac and PC have adopted each other live. The Windows suites run outside the stamp.",
+   "evidence": "2026-12-21: tests/cluster-adoption.test.ts and mdns.test.ts pass on macOS, where the Windows code finds and is found by the Mac's own Bonjour; the shared fixture gives both hosts the same proofs and messages.",
+   "closes_when": "A Windows PC and a Mac adopt each other in both directions."
   },
   {
    "id": "cluster-windows-key-and-hello-unproven",

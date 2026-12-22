@@ -12,29 +12,50 @@ final class CantripClusterDevicesUITests: XCTestCase {
     private var app: XCUIApplication!
 
     func testAPhoneIsEnrolledThenLetsADeviceJoin() async throws {
+        let (name, code) = try await open("again")
+        try await approve("Approve \(name)…", name: name, code: code, shots: "")
+        let member = app.buttons["settings.section.member.desk-b"].firstMatch
+        show(member)
+        member.tap()
+        XCTAssertTrue(app.staticTexts["Capabilities"].firstMatch.waitForExistence(timeout: 10))
+        save("member")
+    }
+
+    /// The page finds the device by itself: nothing here presses Find a Device to Adopt.
+    func testAPhoneAdoptsADeviceThatShowsReadyToAdopt() async throws {
+        let (name, code) = try await open("adoptable")
+        try await approve("Adopt \(name)…", name: name, code: code, shots: "adopt-")
+    }
+
+    /// Starts a device that wants in, then the app on its Devices page.
+    private func open(_ route: String) async throws -> (name: String, code: String) {
         guard let host = environment["CANTRIP_UITEST_HOME_URL"], let token = environment["CANTRIP_UITEST_HOME_TOKEN"],
               environment["CANTRIP_UITEST_CLUSTER_CONTROL"] != nil else {
             throw XCTSkip("Start tests/clusterDemoHost.ts and set CANTRIP_UITEST_HOME_URL, _HOME_TOKEN and _CLUSTER_CONTROL")
         }
         continueAfterFailure = false
-        let request = try await control("again") as! [String: String]
-        let name = request["name"]!, code = request["code"]!
+        let device = try await control(route) as! [String: String]
         app = XCUIApplication()
         app.launchArguments = ["-CantripUITestRemoteURL", host, "-CantripUITestRemoteToken", token,
                                "-CantripUITestLane", "home", "-CantripUITestSettings", "devices"]
         if environment["CANTRIP_UITEST_LANDSCAPE"] != nil { app.launchArguments.append("-CantripUITestLandscape") }
         app.launch()
+        return (device["name"]!, device["code"]!)
+    }
 
-        let approve = app.buttons["Approve \(name)…"].firstMatch
-        XCTAssertTrue(approve.waitForExistence(timeout: 40), "the request is on the page")
-        save("devices")
+    /// Enrols this phone when needed, has a wrong code refused, then lets the device in.
+    private func approve(_ label: String, name: String, code: String, shots: String) async throws {
+        let approve = app.buttons[label].firstMatch
+        func find() { XCTAssertTrue(approve.waitForExistence(timeout: 40), "\(label) is at the top of the page") }
+        find()
+        save(shots + "devices")
         if !approve.isEnabled {
             let enroll = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Use This Device to Approve'")).firstMatch
-            show(enroll)
+            if shots.isEmpty { show(enroll) } else { XCTAssertTrue(enroll.isHittable, "what unlocks it is on the same screen") }
             enroll.tap()
             let confirm = app.buttons["cluster.approval.confirm"].firstMatch
             XCTAssertTrue(confirm.waitForExistence(timeout: 10))
-            save("enroll")
+            save(shots + "enroll")
             confirm.tap()
             XCTAssertTrue(confirm.waitForNonExistence(timeout: 10), "the key went to the coordinator")
             XCTAssertFalse(approve.exists && approve.isEnabled, "still locked until the coordinator trusts it")
@@ -42,7 +63,7 @@ final class CantripClusterDevicesUITests: XCTestCase {
             XCTAssertEqual(trusted, [200])
             app.terminate()
             app.launch()
-            XCTAssertTrue(approve.waitForExistence(timeout: 40))
+            find()
         }
         XCTAssertTrue(approve.isEnabled, "this phone may approve now")
         show(approve)
@@ -50,26 +71,24 @@ final class CantripClusterDevicesUITests: XCTestCase {
         let field = app.textFields["cluster.approval.code"].firstMatch, confirm = app.buttons["cluster.approval.confirm"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         XCTAssertFalse(confirm.isEnabled, "no code yet")
-        save("approve")
+        save(shots + "approve")
         field.tap()
         field.typeText(code == "000000" ? "111111" : "000000")
-        confirm.tap()
+        let top = app.buttons["cluster.approval.confirm.top"].firstMatch
+        XCTAssertTrue(top.isHittable && top.isEnabled, "the keyboard doesn't cover it")
+        save(shots + "code")
+        top.tap()
         XCTAssertTrue(app.descendants(matching: .any)["cluster.approval.error"].firstMatch.waitForExistence(timeout: 10), "a wrong code is refused")
-        save("refused")
+        save(shots + "refused")
         var devices = (try await control("devices") as! [String: Any])["devices"] as! [String]
         XCTAssertFalse(devices.contains(name), "and nothing joined")
         field.tap()
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 6) + code)
-        confirm.tap()
+        top.tap()
         XCTAssertTrue(app.descendants(matching: .any)["cluster.done"].firstMatch.waitForExistence(timeout: 15), "the page says it joined")
-        save("joined")
+        save(shots + "joined")
         devices = (try await control("devices") as! [String: Any])["devices"] as! [String]
         XCTAssertTrue(devices.contains(name))
-        let member = app.buttons["settings.section.member.desk-b"].firstMatch
-        show(member)
-        member.tap()
-        XCTAssertTrue(app.staticTexts["Capabilities"].firstMatch.waitForExistence(timeout: 10))
-        save("member")
     }
 
     /// Scrolls until the control rests in the middle of the screen; a tap while the list still moves only stops it.

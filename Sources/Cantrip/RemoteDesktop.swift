@@ -269,7 +269,7 @@ final class RemoteDesktop: ObservableObject {
         configuration.height = max(1, Int(Double(screen.height) * scale))
         configuration.showsCursor = true
         let image = try await SCScreenshotManager.captureImage(
-            contentFilter: SCContentFilter(display: screen, excludingWindows: []), configuration: configuration)
+            contentFilter: SCContentFilter(display: screen, excludingWindows: ScreenCapture.neverCaptured(content.windows)), configuration: configuration)
         guard let jpeg = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.65]) else {
             throw SessionModelSettingsError(503, "Could not encode the screen frame.")
         }

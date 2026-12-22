@@ -72,7 +72,7 @@ connect to the same live sessions over LAN or Tailscale.
 
 [Mac fleet routing](docs/headless.md#fleet-ssh-routing) can select a trusted Thunderbolt, Ethernet or Tailscale path for SSH jobs and transfers.
 
-Optionally, several devices can form a [cluster](docs/cluster.md) (phase 1: device keys, one-tap join, a capability registry, sealed secrets, and a Linux member for a NAS that only runs non-private jobs). One device stays exactly as it was.
+Optionally, several devices can form a [cluster](docs/cluster.md) (phase 1: device keys, adopting a device on your network with a six-digit code, one-tap join, a capability registry, sealed secrets, and a Linux member for a NAS that only runs non-private jobs). One device stays exactly as it was.
 
 | App | Runs on | Source |
 |---|---|---|

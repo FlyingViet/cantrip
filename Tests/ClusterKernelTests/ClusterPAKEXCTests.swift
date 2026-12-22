@@ -53,6 +53,25 @@ final class ClusterPAKEXCTests: XCTestCase {
         }
     }
 
+    /// The draft's vectors stop at the key; what we add after it has to match the Windows host too.
+    func testBothHostsDeriveTheSameProofsAndMessages() throws {
+        struct Fixture: Codable { var exchange: [String: String] }
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let x = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: root.appendingPathComponent("Tests/Fixtures/cluster/adoption.json"))).exchange
+        func run(_ code: String) throws -> [String: [UInt8]] {
+            let context = ClusterPAKE.context(["cantrip", x["context"]!]), sid = hex(x["sid"]!), password = [UInt8](code.utf8)
+            let main = try ClusterPAKE(side: .main, password: password, context: context, sid: sid, scalar: hex(x["scalarMain"]!))
+            let device = try ClusterPAKE(side: .device, password: password, context: context, sid: sid, scalar: hex(x["scalarDevice"]!))
+            let a = try main.finish(device.message), b = try device.finish(main.message)
+            try a.check(b.proof)
+            try b.check(a.proof)
+            return ["proofMain": a.proof, "proofDevice": b.proof, "fromMain": try a.seal(Data("one".utf8)), "fromMainNext": try a.seal(Data("two".utf8)),
+                    "fromDevice": try b.seal(Data("one".utf8))]
+        }
+        for (name, bytes) in try run(x["code"]!) { XCTAssertEqual(bytes, hex(x[name]!), name) }
+        XCTAssertNotEqual(try run("482914")["proofMain"], hex(x["proofMain"]!), "control: another code")
+    }
+
     func testMalformedPointsAreRefused() throws {
         let a = try ClusterPAKE(side: .main, code: "482913", context: [], sid: [1])
         let one = [1] + [UInt8](repeating: 0, count: 31), zeroHighBit = [UInt8](repeating: 0, count: 31) + [128]

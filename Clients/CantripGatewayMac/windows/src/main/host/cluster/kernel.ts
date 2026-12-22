@@ -410,6 +410,8 @@ export class ClusterKernel {
   requestJoin(
     input: { deviceId: string; name: string; publicKey: string; tier: DeviceTier; requestedRoles: Role[]; nonce: string; tailnetNode?: string; protocol: number },
     now: number,
+    /** Adoption: the owner already signed this ID, code and expiry. */
+    adopted?: { id: string; code: string; expiresAt: number },
   ): { request: JoinRequest; code: string } {
     if (!this.clusterId) throw new ClusterError("no-cluster", "This device is not a coordinator.", 404);
     const compat = checkProtocol(CLUSTER_PROTOCOL_VERSION, input.protocol, input.name || input.deviceId);
@@ -423,9 +425,9 @@ export class ClusterKernel {
     this.db.prepare("UPDATE join_requests SET state = 'expired' WHERE device_id = ? AND state = 'pending'").run(input.deviceId);
     const recent = this.db.prepare("SELECT COUNT(*) AS n FROM join_requests WHERE expires_at > ?").get(now - JOIN_REQUEST_TTL_MS) as Row;
     if (Number(recent.n) >= 20) throw new ClusterError("rate-limited", "Too many join requests. Try again in a few minutes.", 429);
-    const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+    const code = adopted?.code ?? String(randomInt(0, 1_000_000)).padStart(6, "0");
     const request: JoinRequest = {
-      id: randomUUID(),
+      id: adopted?.id ?? randomUUID(),
       deviceId: input.deviceId,
       name: plainName(input.name),
       publicKey: input.publicKey,
@@ -435,7 +437,7 @@ export class ClusterKernel {
       tailnetNode: input.tailnetNode ?? "",
       code,
       attempts: 0,
-      expiresAt: now + JOIN_REQUEST_TTL_MS,
+      expiresAt: adopted?.expiresAt ?? now + JOIN_REQUEST_TTL_MS,
       protocol: input.protocol,
       state: "pending",
     };
@@ -509,6 +511,18 @@ export class ClusterKernel {
     this.db.prepare("UPDATE join_requests SET state = 'refused' WHERE id = ? AND state = 'pending'").run(id);
   }
 
+  /** A current owner device signed exactly this, and it wasn't used before. An adoption checks this before
+   *  it contacts the new device, so nobody else can spend a guess at its code. */
+  checkSigned(approval: JoinApproval): void {
+    if (this.db.prepare("SELECT 1 FROM used_nonces WHERE nonce = ?").get(approval.nonce)) {
+      throw new ClusterError("replayed", "This approval was already used.", 403);
+    }
+    const signerKey = this.approverKey(approval.signerId);
+    if (!signerKey) throw new ClusterError("bad-approver", "The approval is not from a current owner device.", 403);
+    const { signature, ...unsigned } = approval;
+    if (!verify(approvalText(unsigned), signature, signerKey)) throw new ClusterError("bad-signature", "The approval signature does not verify.", 403);
+  }
+
   /** Admits a device only with a valid, unexpired, unreplayed approval signed by a current owner device. */
   admit(approval: JoinApproval | null, now: number): DeviceRecord {
     if (!approval) throw new ClusterError("no-approval", "A join needs an approval from a paired owner device.", 403);
@@ -523,13 +537,7 @@ export class ClusterKernel {
       this.db.prepare("UPDATE join_requests SET state = 'expired' WHERE id = ?").run(request.id);
       throw new ClusterError("expired", "The join request expired. Start the join again.", 410);
     }
-    if (this.db.prepare("SELECT 1 FROM used_nonces WHERE nonce = ?").get(approval.nonce)) {
-      throw new ClusterError("replayed", "This approval was already used.", 403);
-    }
-    const signerKey = this.approverKey(approval.signerId);
-    if (!signerKey) throw new ClusterError("bad-approver", "The approval is not from a current owner device.", 403);
-    const { signature, ...unsigned } = approval;
-    if (!verify(approvalText(unsigned), signature, signerKey)) throw new ClusterError("bad-signature", "The approval signature does not verify.", 403);
+    this.checkSigned(approval);
     if (approval.publicKey !== request.publicKey || approval.tailnetNode !== request.tailnetNode || approval.nonce !== request.nonce || approval.tier !== request.tier) {
       throw new ClusterError("mismatch", "The approval was signed for a different request.", 403);
     }

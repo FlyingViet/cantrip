@@ -51,9 +51,11 @@ describe("scopes", () => {
   it("every manifest key has exactly one scope, and labels appear only in a cluster", async () => {
     const all = Object.values(SCOPES).flat();
     expect(new Set(all).size).toBe(all.length);
-    const missing = (fields: Record<string, Json>) => Object.keys(fields).filter((k) => !scopeOf(k));
+    // The buttons that add a device set nothing, so they have no scope (design 19.4). By name: a new one has to be added here.
+    const buttons = ["cluster.find", "cluster.adoptable.show", "cluster.adoptable.off"];
+    const missing = (fields: Record<string, Json>) => Object.keys(fields).filter((k) => !scopeOf(k) && !(buttons.includes(k) && fields[k].type === "action"));
     for (const local of [true, false]) expect(missing(await a.fields(local))).toEqual([]);
-    expect(missing({ ...(await a.fields()), brandNewSetting: {} })).toEqual(["brandNewSetting"]); // control
+    expect(missing({ ...(await a.fields()), brandNewSetting: {}, "cluster.brandNew": { type: "action" } })).toEqual(["brandNewSetting", "cluster.brandNew"]); // control
     for (const key of SCOPES.clusterSigned) expect(isSignedSetting(key)).toBe(true);
     expect(JSON.stringify((await a.request(null)).body)).not.toContain("scope");
     await join2(b, a);

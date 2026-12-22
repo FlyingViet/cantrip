@@ -1,0 +1,38 @@
+{
+  "interfaces": { "192.0.2.10": 24, "198.51.100.130": 25, "fe80::1c2:3ff:fe04:506": 64, "2001:db8:1:2::10": 64 },
+  "cases": [
+    { "own": "192.0.2.10", "peer": "192.0.2.77", "local": true, "why": "same Wi-Fi" },
+    { "own": "192.0.2.10", "peer": "::ffff:192.0.2.77", "local": true, "why": "the same, written as IPv6" },
+    { "own": "198.51.100.130", "peer": "198.51.100.200", "local": true, "why": "same /25" },
+    { "own": "fe80::1c2:3ff:fe04:506%en0", "peer": "fe80::99%en0", "local": true, "why": "link-local" },
+    { "own": "2001:db8:1:2::10", "peer": "2001:db8:1:2::77", "local": true, "why": "same IPv6 subnet" },
+    { "own": "192.0.2.10", "peer": "203.0.113.9", "local": false, "why": "another network" },
+    { "own": "198.51.100.130", "peer": "198.51.100.20", "local": false, "why": "the other half of the /24" },
+    { "own": "2001:db8:1:2::10", "peer": "2001:db8:1:3::77", "local": false, "why": "another IPv6 subnet" },
+    { "own": "192.0.2.10", "peer": "198.51.100.200", "local": false, "why": "local to a different interface" },
+    { "own": "192.0.2.11", "peer": "192.0.2.77", "local": false, "why": "not an address of a Wi-Fi or Ethernet interface" },
+    { "own": "::ffff:6440:5", "peer": "::ffff:6440:9", "local": false, "why": "Tailscale, in its IPv4 range" },
+    { "own": "192.0.2.10", "peer": "::ffff:6464:102", "local": false, "why": "a Tailscale peer" },
+    { "own": "fd7a:115c:a1e0::1", "peer": "fd7a:115c:a1e0::2", "local": false, "why": "Tailscale over IPv6" },
+    { "own": "127.0.0.1", "peer": "127.0.0.1", "local": false, "why": "loopback, as a relay or Serve arrives" },
+    { "own": "::1", "peer": "::1", "local": false, "why": "IPv6 loopback" },
+    { "own": "192.0.2.10", "peer": "desk-a.example", "local": false, "why": "not an address" },
+    { "own": "", "peer": "", "local": false, "why": "nothing known" }
+  ],
+  "offer": { "deviceId": "desk-b", "name": "Desk B", "system": "macOS 26.1", "publicKey": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=", "nonce": "n1", "tier": "member", "roles": ["storage", "runner"], "protocol": 1, "expiresAt": 1800000000000 },
+  "mainKey": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+  "context": "2d3e07b35d20b0a5252ffecd60c962602cd1326e1a049c1393bee39a52fe0e81",
+  "possession": "259d879a7ef1bad7b5c87b5cc84067388ad921c438e8d4e686ddef2e1f786f2f",
+  "exchange": {
+    "code": "482913",
+    "context": "one",
+    "sid": "07070707070707070707070707070707",
+    "scalarMain": "1111111111111111111111111111111111111111111111111111111111111111",
+    "scalarDevice": "2222222222222222222222222222222222222222222222222222222222222222",
+    "proofMain": "0e9bbe2a061ff7e578e92dbd492bbaf5f66d19ea48ff9323ee8faa720f0bb0eb",
+    "proofDevice": "b247887d25457302ba2d7dd6f0a339957f3dda13d0c3a23165ba3b87019b1974",
+    "fromMain": "13f2a2267a55676bb6ce4ae8e94671b42c26cf",
+    "fromMainNext": "12b59018989144c0b2f7d3e3103a2eaf28f135",
+    "fromDevice": "324065675daf459a81738f6b10efcf48a39dad"
+  }
+}

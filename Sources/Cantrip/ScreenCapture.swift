@@ -26,6 +26,18 @@ final class ScreenCapture {
         return url
     }()
 
+    /// Our own windows that no capture may show: the one with an adoption code. ScreenCaptureKit ignores
+    /// `sharingType`, so every capture leaves them out by name, also when another Cantrip process shows them.
+    static let neverCapturedTitles: Set<String> = ["Ready to Adopt"]
+
+    static func isNeverCaptured(title: String?, bundleID: String?) -> Bool {
+        title.map(neverCapturedTitles.contains) == true && bundleID == Bundle.main.bundleIdentifier
+    }
+
+    static func neverCaptured(_ windows: [SCWindow]) -> [SCWindow] {
+        windows.filter { isNeverCaptured(title: $0.title, bundleID: $0.owningApplication?.bundleIdentifier) }
+    }
+
     var hasAccess: Bool { CGPreflightScreenCaptureAccess() }
 
     /// Shows the system Screen Recording prompt if not yet granted.
@@ -72,7 +84,7 @@ final class ScreenCapture {
             let stamp = Int(Date().timeIntervalSince1970)
             var captures: [DisplayCapture] = []
             for (i, display) in ordered.enumerated() {
-                let filter = SCContentFilter(display: display, excludingWindows: [])
+                let filter = SCContentFilter(display: display, excludingWindows: Self.neverCaptured(content.windows))
                 let config = SCStreamConfiguration()
                 let scale = min(1.0, 1680.0 / Double(max(display.width, 1)))
                 config.width = max(1, Int(Double(display.width) * scale))
