@@ -28,6 +28,14 @@ const CHECKPOINT = [
   "```",
 ].join("\n");
 
+/**
+ * For the turns that start real CLIs or hosts. How long they take is up to the machine: half a
+ * second when it is quiet, ten times that beside a build. So the test has no clock of its own.
+ * Each step it waits for has one and says what didn't come: a request, `waitFor`, `noteMissing`.
+ */
+const ENDS_WITH_ITS_STEPS = { timeout: 0 };
+const REQUEST_MS = 30_000;
+
 /** The ceiling the turns run with. */
 const CEILING = 60_000;
 
@@ -237,15 +245,15 @@ async function startHost(runtime: HostBackendRuntime, backend: "Claude Code" | "
   const base = `http://127.0.0.1:${host.loopbackPort}`;
   const headers = { authorization: `Bearer ${host.token}`, "content-type": "application/json" };
   const workdir = makeTempDir("cantrip-checkpoint-work-");
-  const created = await (await fetch(`${base}/api/v1/sessions`, { method: "POST", headers, body: JSON.stringify({ workdir }) })).json() as {
+  const created = await (await fetch(`${base}/api/v1/sessions`, { method: "POST", headers, body: JSON.stringify({ workdir }), signal: AbortSignal.timeout(REQUEST_MS) })).json() as {
     session: { id: string };
   };
   const tab = created.session.id;
   const runTurn = async (text: string): Promise<Detail> => {
-    await fetch(`${base}/api/v1/sessions/${tab}/messages`, { method: "POST", headers, body: JSON.stringify({ text, mode: "auto" }) });
+    await fetch(`${base}/api/v1/sessions/${tab}/messages`, { method: "POST", headers, body: JSON.stringify({ text, mode: "auto" }), signal: AbortSignal.timeout(REQUEST_MS) });
     let detail!: Detail;
     await waitFor(async () => {
-      detail = await (await fetch(`${base}/api/v1/sessions/${tab}`, { headers })).json() as Detail;
+      detail = await (await fetch(`${base}/api/v1/sessions/${tab}`, { headers, signal: AbortSignal.timeout(REQUEST_MS) })).json() as Detail;
       return !detail.session.isStreaming && detail.session.messages.some((m) => m.role === "assistant" && m.text.length > 0);
     });
     return detail;
@@ -338,7 +346,7 @@ describe("context checkpoints on the Windows host", () => {
     expect(checkpointPolicyFromEnvironment({ CANTRIP_CONTEXT_CHECKPOINTS: "0" })).toEqual({ enabled: false });
   });
 
-  it("checkpoints a long Claude Code turn: the request goes in over stdin and each new segment is a new session", async () => {
+  it("checkpoints a long Claude Code turn: the request goes in over stdin and each new segment is a new session", ENDS_WITH_ITS_STEPS, async () => {
     const steps = 31;
     let script = "";
     const runtime: HostBackendRuntime = {
@@ -361,7 +369,7 @@ describe("context checkpoints on the Windows host", () => {
       + `context ${segments.map((s) => `${s.firstContextTokens}->${s.peakContextTokens}`).join(", ")}`);
   });
 
-  it("checkpoints a long Codex turn: the request goes in with turn/steer and each new segment is a new thread", async () => {
+  it("checkpoints a long Codex turn: the request goes in with turn/steer and each new segment is a new thread", ENDS_WITH_ITS_STEPS, async () => {
     const steps = 33;
     let script = "";
     const runtime: HostBackendRuntime = {
@@ -386,7 +394,7 @@ describe("context checkpoints on the Windows host", () => {
       + `context ${segments.map((s) => `${s.firstContextTokens}->${s.peakContextTokens}`).join(", ")}`);
   });
 
-  it("leaves a turn alone on a backend with no way to deliver the request, and when checkpoints are off", async () => {
+  it("leaves a turn alone on a backend with no way to deliver the request, and when checkpoints are off", ENDS_WITH_ITS_STEPS, async () => {
     expect(supportsCheckpoints(turnCapabilities("Copilot"))).toBe(false);
     expect(supportsCheckpoints(turnCapabilities("Antigravity"))).toBe(false);
     const steers: string[] = [];

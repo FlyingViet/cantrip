@@ -99,7 +99,9 @@ describe("AgentPolicyStore & CantripHookEngine", () => {
     expect((await hooks.evaluatePreToolUse(outsideWrite, ctx, policy)).kind).toBe("ask");
   });
 
-  it("enforces PreToolUse command hooks, fail-closed repo hash pinning, and hard policy precedence", async () => {
+  // Seven real hook processes, one after another: each has the engine's own limit, which stops it and
+  // names the hook, so the test needs no clock for their sum.
+  it("enforces PreToolUse command hooks, fail-closed repo hash pinning, and hard policy precedence", { timeout: 0 }, async () => {
     const dir = makeTempDir("cantrip-hooks-");
     const repo = join(dir, "repo");
     mkdirSync(join(repo, ".cantrip"), { recursive: true });
@@ -136,7 +138,7 @@ describe("AgentPolicyStore & CantripHookEngine", () => {
             arguments: [script],
             matcher: { tools: ["shell"] },
             onError: "failClosed",
-            timeoutSeconds: 5,
+            timeoutSeconds: 60,
           },
         ],
       }),
@@ -165,7 +167,7 @@ describe("AgentPolicyStore & CantripHookEngine", () => {
       version: 1,
       revision: 1,
       enabled: true,
-      hooks: [{ id: "repo-note", name: "Repo Note", enabled: true, events: ["PreToolUse"], action: "command", command: "./.cantrip/check.cjs" }],
+      hooks: [{ id: "repo-note", name: "Repo Note", enabled: true, events: ["PreToolUse"], action: "command", command: "./.cantrip/check.cjs", timeoutSeconds: 60 }],
     });
     const repoHooksFile = join(repo, ".cantrip", "hooks.json");
     writeFileSync(repoHooksFile, repoHooksContent, "utf8");
