@@ -152,6 +152,9 @@ extension ChatSession {
         }
     }
 
+    /// How many of a tab's newest messages load at launch; older ones load when scrolled to.
+    static let restoredMessageCount = 30
+
     func loadTranscript() {
         if isLocalPrivate {
             guard FileManager.default.fileExists(atPath: transcriptURL.path) else { return }
@@ -168,8 +171,12 @@ extension ChatSession {
         // Loading reads SQLite anyway: learn the row's updated time now, so `lastActivityDate`
         // never has to ask from a snapshot.
         _ = StateStore.shared.cachedSessionUpdatedAt(id)
-        if totalInSQLite > 0, let restored = try? StateStore.shared.loadMessages(sessionID: id, limit: 30),
-           !restored.isEmpty {
+        if totalInSQLite > 0, let loaded = try? StateStore.shared.loadMessages(
+            sessionID: id, limit: isCantripHome ? CantripHomeDoneWhen.restoredMessageLimit : Self.restoredMessageCount),
+           !loaded.isEmpty {
+            // Home keeps the cards of handoffs still to be re-checked, which only loaded cards are.
+            let restored = isCantripHome
+                ? CantripHomeDoneWhen.restoredHomeMessages(loaded, atLeast: Self.restoredMessageCount, now: Date()) : loaded
             hasOlderArchivedMessagesInSQLite = totalInSQLite > restored.count
             messages = restored
             if let first = messages.first(where: { $0.role == .user }) {

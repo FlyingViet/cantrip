@@ -126,6 +126,7 @@
   "suite-done-when-grading": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "DoneWhenGradingXCTests: on the real input builder, routers (scripted CLIs and a local HTTP server) and verdict rules, proof before the 3,000-character cut grades met when it is in the Outcome block, only a labelled block is read past the cut, an archived child's whole reply is read; an approval typed in the tab grades met and one only claimed in a reply grades not met; with every cloud router failing the local model grades, its invented proof is refused, its missing proof outweighs a reason to wait, and public servers and cloud models are refused; a restart keeps the cards still to be re-checked"},
   "contract-deploy-holds-keep-installs-away": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Headless's idle count restarts under a deploy hold, GracefulRestart refuses --now and returns before relaunch while one is active, and PendingUpdate keeps a staged build staged at launch under one"},
   "contract-done-when-reads-outcome-block": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the Done when input looks for the closing Outcome block in the whole reply, not only in its last characters"},
+  "contract-done-when-cards-survive-restart": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a restart restores Home's messages back to its cards still to be re-checked, not only the last few"},
   "contract-release-train-blames-and-holds": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "ReleaseTrainDeploy.step installs only when clear, the train halves to find the child that brought a failure in and tests the target alone before blaming the first child, ChildTabTrain needs the config trusted and skips a returned child's unchanged branch"},
   "contract-wait-holds-only-dependent-work": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "ChildTabWaitQueue gives a dependsOn handoff a queue plan and an independent Home handoff a child-tab plan on a wait-parked tab, and considerAutoFork plans that queue first"},
   "contract-done-when-approval-is-typed": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "every Done when verdict passes refusedApproval before it is used, and the user's messages the checker gets are only those marked typedByUser"},
@@ -415,6 +416,14 @@
    "status": "fixed",
    "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-21: in no installed host build yet. DoneWhenGradingXCTests pass. Negative controls seen: with the fallback off, testTheLocalModelGradesWhenEveryCloudRouterFails ends with every router failed; with the host check off, testTheLocalGraderIsNeverACloudService accepts a public server; with the answer's schema dropped and mixed answers read as before, testTheLocalModelIsHeldToTheAnswersShape and testTheLocalModelsMissingProofOutweighsAReasonToWait fail. Replayed on 28 real handoffs of 2026-12-21 against Claude Sonnet's verdicts: gemma-4-e4b (Q4) agreed on 13, called 3 finished ones not met, called no unfinished one met, and gave no usable verdict on 12 (its quotes weren't verbatim)."},
    "obligations": ["suite-done-when-grading", "contract-done-when-local-grader-is-local"]
+  },
+  {
+   "id": "done-when-recheck-lost-at-restart",
+   "title": "The re-check after a child tab's work lands never ran for most handoffs: a restart restored only Home's last 30 messages, and only loaded cards are looked at. A restart now keeps the cards still to be re-checked (fix)",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "fixed",
+   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-21: in no installed host build yet; on the installed host the landing re-check had run for exactly 3 handoffs. DoneWhenGradingXCTests pass. Negative control seen: with 30 messages restored as before, testARestartKeepsCardsStillToBeRechecked finds 30 messages instead of 76 and the card gone."},
+   "obligations": ["suite-done-when-grading", "contract-done-when-cards-survive-restart"]
   },
   {
    "id": "home-could-not-change-a-tabs-model",

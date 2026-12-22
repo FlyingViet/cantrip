@@ -18,6 +18,8 @@ enum CantripHomeLanding {
 
     /// How often a child that hasn't landed is looked at again.
     static var probeInterval: TimeInterval = 600
+    /// Children looked at at once (each look is a `git fetch`); the rest wait for the next refresh.
+    static let maximumProbes = 3
     /// Where a child with no repository of its own may have pushed (tests replace it).
     nonisolated(unsafe) static var repositories: @Sendable () -> [String] = { ChildTabRepositories.all() }
 
@@ -99,6 +101,7 @@ extension CantripHomeDelegations {
             guard let child = childStore.record(handoff.tabID), Self.startedChild(handoff, child),
                   CantripHomeLanding.mayHaveLanded(child),
                   !manager.sessions.contains(where: { $0.id == child.id && $0.isStreaming }) else { continue }
+            guard doneWhenRechecksRunning.count < CantripHomeLanding.maximumProbes else { return }
             let key = "\(handoff.id)|\(child.state.rawValue)"
             if let last = landingProbes[key], now.timeIntervalSince(last) < CantripHomeLanding.probeInterval { continue }
             landingProbes[key] = now

@@ -239,6 +239,17 @@ enum CantripHomeDoneWhen {
         return criteria(in: handoff.prompt) != nil
     }
 
+    /// How far back Home's chat is searched at launch for handoffs still to be re-checked.
+    static let restoredMessageLimit = 400
+
+    /// The newest `count` of Home's messages, and earlier ones back to the oldest card with a
+    /// handoff that still awaits a re-check. A restart restored 30 messages, so a handoff whose
+    /// commits landed after it was never looked at again once 30 messages followed its card.
+    static func restoredHomeMessages(_ messages: [ChatMessage], atLeast count: Int, now: Date) -> [ChatMessage] {
+        let first = messages.firstIndex { $0.delegations.contains { awaitsRecheck($0, now: now) } } ?? messages.endIndex
+        return Array(messages[min(first, max(0, messages.count - count))...])
+    }
+
     /// `history` with `entry` added, keeping the latest `historyLimit`.
     static func appending(_ entry: HistoryEntry, to history: [HistoryEntry]?) -> [HistoryEntry] {
         Array(((history ?? []) + [entry]).suffix(historyLimit))

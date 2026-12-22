@@ -125,11 +125,11 @@ final class DoneWhenGradingXCTests: XCTestCase {
         func reset() {}
     }
 
-    private func session(_ id: UUID = UUID()) -> ChatSession {
+    private func session(_ id: UUID = UUID(), keepingTranscript: Bool = false) -> ChatSession {
         let backend = TabBackend()
         let made = ChatSession(id: id, copilotBackend: backend,
                                backendOverrides: Dictionary(uniqueKeysWithValues: BackendKind.allCases.map { ($0, backend as Backend) }))
-        made.messages = []
+        if !keepingTranscript { made.messages = [] }
         return made
     }
 
@@ -423,5 +423,37 @@ final class DoneWhenGradingXCTests: XCTestCase {
         let grader = try CantripHomeDoneWhen.localGrader()
         XCTAssertEqual(grader.baseURL, "http://127.0.0.1:11434/v1")
         XCTAssertEqual(grader.model, "small")
+    }
+
+    // MARK: Re-checks after a restart
+
+    /// Home reloads its chat at launch, on the real saved transcript: a handoff still to be
+    /// re-checked keeps its card however many messages followed it, and nothing older loads.
+    func testARestartKeepsCardsStillToBeRechecked() throws {
+        func card(_ state: CantripHomeDoneWhen.State, finished: TimeInterval) -> ChatMessage {
+            var handoff = CantripHomeDelegation(tabID: UUID(), tabTitle: "T", summary: "S", prompt: "Goal: x\n\nDone when: \(doneWhen)",
+                                                createdAt: Date(timeIntervalSinceNow: finished), anchorMessageID: nil)
+            handoff.status = .completed
+            handoff.finishedAt = Date(timeIntervalSinceNow: finished)
+            handoff.doneWhenState = state
+            handoff.doneWhenHistory = [.init(at: Date(), state: state.rawValue, note: nil, recheck: false)]
+            var message = ChatMessage(role: .assistant, text: "Card")
+            message.delegations = [handoff]
+            return message
+        }
+        func chat(_ count: Int) -> [ChatMessage] { (0..<count).map { ChatMessage(role: .assistant, text: "Message \($0)") } }
+        let expired = card(.notMet, finished: -80 * 3_600), waiting = card(.notMet, finished: -3_600)
+        let done = card(.met, finished: -3_600)
+        let store = StateStore.shared, home = ChatSession.cantripHomeID
+        let before = try store.loadMessages(sessionID: home)
+        defer { try? store.saveMessages(sessionID: home, messages: before) }
+        for (messages, expected) in [([expired] + chat(20) + [waiting] + chat(75), 76), ([expired, done] + chat(75), 30)] {
+            try store.saveMessages(sessionID: home, messages: messages)
+            let restored = session(home, keepingTranscript: true)
+            XCTAssertEqual(restored.messages.count, expected)
+            XCTAssertEqual(restored.messages.last?.id, messages.last?.id)
+            XCTAssertTrue(restored.hasOlderArchivedMessagesInSQLite)
+            XCTAssertEqual(restored.messages.contains { $0.id == waiting.id }, expected == 76)
+        }
     }
 }

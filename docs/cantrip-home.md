@@ -226,7 +226,8 @@ same tab, and updates the same card in place on every client: "Checked against
 Done when: met after a later turn" when the proof arrived. Each handoff is
 checked again at most three times, and only after a new reply, so it costs one
 small model call per later turn. Handoffs checked by an older version of
-Cantrip are never re-checked. A child tab's handoff is checked when the child
+Cantrip are never re-checked. A restart keeps the cards of handoffs still to be
+re-checked, however many messages followed them in Home's chat. A child tab's handoff is checked when the child
 finishes its turn, before its commits are pushed; if it isn't met then,
 Cantrip looks for the landing itself with git (the child's merge commit on its
 remote branch, or for a child with no repository the commits its replies name

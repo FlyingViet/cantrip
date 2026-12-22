@@ -646,6 +646,14 @@ CONTRACTS = [
          "let block = outcomeBlock(in: String(reply[cut...]))"),
     ),
     Contract(
+        "contract-done-when-cards-survive-restart",
+        "a restart restores Home's messages back to its cards still to be re-checked, not only the last few",
+        [("Sources/Cantrip/Session/ChatSessionPersistence.swift", ["limit: isCantripHome ? CantripHomeDoneWhen.restoredMessageLimit : Self.restoredMessageCount"])],
+        ("Sources/Cantrip/Session/ChatSessionPersistence.swift",
+         "limit: isCantripHome ? CantripHomeDoneWhen.restoredMessageLimit : Self.restoredMessageCount",
+         "limit: Self.restoredMessageCount"),
+    ),
+    Contract(
         "contract-release-train-blames-and-holds",
         "the train installs only on a clear readiness, finds a failing child by halving and tests the target "
         "itself before blaming the first child, needs trust, and doesn't re-run a returned child's unchanged branch",
