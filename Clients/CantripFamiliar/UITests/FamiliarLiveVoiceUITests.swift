@@ -1,0 +1,169 @@
+import XCTest
+
+/// What a live call shows, on every posture. `Scripts/cantrip-verify run familiar-voice-display*` starts
+/// the paired test host (real gateway and weather, scripted speech and model) and passes its address.
+final class FamiliarLiveVoiceUITests: XCTestCase {
+    private static let recipe = "Give me a recipe for garlic butter pasta"
+    private var isUnfolded: Bool { ProcessInfo.processInfo.environment["CANTRIP_FIXTURE_POSE"] == "unfolded" }
+
+    private func call(_ lines: [String], appearance: String = "light", textSize: String? = nil) throws -> XCUIApplication {
+        let env = ProcessInfo.processInfo.environment
+        guard let endpoint = env["CANTRIP_FIXTURE_URL"], URL(string: endpoint)?.host == "127.0.0.1",
+              let key = env["CANTRIP_FIXTURE_TOKEN"], !key.isEmpty else {
+            throw XCTSkip("Run through Scripts/cantrip-verify, which starts the test host.")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-CantripUITestRemoteURL", endpoint, "-CantripUITestRemoteToken", key,
+                               "-familiar.appearance", appearance, "-familiar.timers", ""]
+        // Not an argument: XCUITest rewrites arguments with an apostrophe in them.
+        app.launchEnvironment["FAMILIAR_UITEST_VOICE_SAY"] = lines.joined(separator: "|")
+        if isUnfolded { app.launchArguments += ["-FamiliarUITestUnknownHinge", "YES"] }
+        if let textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", textSize] }
+        app.launch()
+        let voice = element(app, "familiar.voice")
+        XCTAssertTrue(voice.waitForExistence(timeout: 30))
+        voice.tap()
+        return app
+    }
+
+    private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        app.descendants(matching: .any)[id].firstMatch
+    }
+
+    private func shot(_ name: String) {
+        sleep(1) // check:allow-timer: the display's entrance settles
+        // Unfolded, the "main" screen is the closed outer one.
+        let picture = isUnfolded ? XCUIApplication().windows.firstMatch.screenshot() : XCUIScreen.main.screenshot()
+        // Upright pixels: unfolded, a window's come in the panel's own orientation with a note to turn them.
+        let attachment = picture.image.imageOrientation == .up ? XCTAttachment(screenshot: picture) : XCTAttachment(image: upright(picture.image))
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func upright(_ image: UIImage) -> UIImage {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = image.scale
+        return UIGraphicsImageRenderer(size: image.size, format: format).image { _ in image.draw(at: .zero) }
+    }
+
+    /// The step being followed reads these words.
+    private func current(_ app: XCUIApplication, says words: String) -> Bool {
+        element(app, "familiar.voice.step.current").staticTexts
+            .matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch.waitForExistence(timeout: 20)
+    }
+
+    private func allowNotifications(timeout: TimeInterval) {
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow"].firstMatch
+        if allow.waitForExistence(timeout: timeout) { allow.tap() }
+    }
+
+    private func checkPanes(_ app: XCUIApplication) {
+        guard isUnfolded else { return }
+        let (left, right) = (element(app, "familiar.voice.pane.display"), element(app, "familiar.voice.pane.voice"))
+        XCTAssertTrue(left.exists && right.exists, "the unfolded Duo uses both sides")
+        XCTAssertEqual(left.frame.width, right.frame.width, accuracy: 24, "the two sides are even")
+    }
+
+    func testRecipeMarksTheStepAndNextAndTapsMoveIt() throws {
+        let app = try call([Self.recipe])
+        XCTAssertTrue(element(app, "familiar.voice.display.steps").waitForExistence(timeout: 20))
+        XCTAssertTrue(current(app, says: "Bring a large pot"))
+        checkPanes(app)
+        shot("recipe")
+        let third = element(app, "familiar.voice.step.3")
+        for _ in 0..<4 where !third.isHittable { element(app, "familiar.voice.display.steps").swipeUp() }
+        third.staticTexts.element(boundBy: 0).tap()
+        XCTAssertTrue(current(app, says: "Melt the butter"))
+        shot("recipe-step-3")
+    }
+
+    func testNextByVoiceMovesTheStep() throws {
+        let app = try call([Self.recipe, "next"])
+        XCTAssertTrue(current(app, says: "Cook the spaghetti"))
+        XCTAssertTrue(element(app, "familiar.voice.step.timer.2").exists, "a step with a duration offers its timer")
+        shot("recipe-next")
+    }
+
+    func testWeather() throws {
+        let app = try call(["What's the weather in Portland, Oregon?"])
+        XCTAssertTrue(element(app, "familiar.weather.now").waitForExistence(timeout: 25))
+        checkPanes(app)
+        shot("weather")
+    }
+
+    func testTimerStartsPausesAndTakesTime() throws {
+        let app = try call(["Start a 10 minute pasta timer"])
+        let left = element(app, "familiar.timer.left")
+        XCTAssertTrue(left.waitForExistence(timeout: 20))
+        allowNotifications(timeout: 4)
+        checkPanes(app)
+        shot("timer")
+        element(app, "familiar.timer.pause").tap()
+        XCTAssertTrue(element(app, "familiar.timer.resume").waitForExistence(timeout: 5))
+        let paused = left.label
+        element(app, "familiar.timer.1 min").tap()
+        let changed = NSPredicate(format: "label != %@", paused)
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: changed, object: left)], timeout: 5), .completed)
+        shot("timer-paused")
+        element(app, "familiar.timer.cancel").tap()
+        XCTAssertTrue(app.staticTexts["No timers running"].waitForExistence(timeout: 5))
+    }
+
+    func testRecipeWithItsTimerAndRecentDisplays() throws {
+        let app = try call(["What's the weather in Portland, Oregon?", Self.recipe, "next", "Start a 10 minute pasta timer", "show the recipe"])
+        XCTAssertTrue(element(app, "familiar.timer.chip").waitForExistence(timeout: 40))
+        allowNotifications(timeout: 4)
+        XCTAssertTrue(current(app, says: "Cook the spaghetti"), "the recipe comes back at the step it was left at")
+        let row = element(app, "familiar.voice.step.current").frame
+        let floor = isUnfolded ? element(app, "familiar.voice.pane.display").frame.maxY : element(app, "familiar.voice.shelf").frame.minY
+        XCTAssertLessThan(row.maxY, floor + 1, "the whole step is in view")
+        shot("recipe-with-timer")
+    }
+
+    /// The menu with its photos and picks, a dish added by tap, the choice it needs, and the cart's own figures.
+    func testUberEatsMenuAndCart() throws {
+        let app = try call(["Find thai food on uber eats", "Show me the menu for Lotus Kitchen"])
+        let add = app.buttons["Add the Pad Thai"]
+        XCTAssertTrue(add.waitForExistence(timeout: 40))
+        XCTAssertTrue(app.staticTexts["Recommended"].exists)
+        checkPanes(app)
+        shot("menu")
+        add.tap()
+        let medium = app.buttons["Medium"]
+        XCTAssertTrue(medium.waitForExistence(timeout: 20), "a required choice is asked for")
+        shot("menu-choice")
+        medium.tap()
+        XCTAssertTrue(element(app, "familiar.voice.display.cart").waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "$2.39")).firstMatch.waitForExistence(timeout: 20))
+        shot("cart")
+    }
+
+    func testDark() throws {
+        let app = try call([Self.recipe], appearance: "dark")
+        XCTAssertTrue(current(app, says: "Bring a large pot"))
+        shot("recipe-dark")
+    }
+
+    func testDarkWeather() throws {
+        let app = try call(["What's the weather in Portland, Oregon?"], appearance: "dark")
+        XCTAssertTrue(element(app, "familiar.weather.now").waitForExistence(timeout: 25))
+        shot("weather-dark")
+    }
+
+    func testLargeText() throws {
+        let app = try call([Self.recipe], textSize: "UICTContentSizeCategoryAccessibilityL")
+        XCTAssertTrue(element(app, "familiar.voice.display.steps").waitForExistence(timeout: 20))
+        shot("recipe-large-text")
+    }
+
+    func testIdleOffersThingsToAsk() throws {
+        let app = try call(["-"])
+        XCTAssertTrue(app.buttons["Start a 10 minute timer"].waitForExistence(timeout: 20))
+        checkPanes(app)
+        shot("idle")
+        element(app, "familiar.voice.close").tap()
+        XCTAssertTrue(element(app, "familiar.voice").waitForExistence(timeout: 10))
+    }
+}

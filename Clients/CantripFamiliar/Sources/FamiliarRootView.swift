@@ -142,12 +142,25 @@ struct FamiliarRootView: View {
         .onChange(of: geo.size, initial: true) { _, size in containerSize = size }
     }
 
-    @ViewBuilder
+    /// The pages, and voice mode over them: outside the fold's branch, so folding never ends a call,
+    /// and the pages keep their place and drafts underneath.
     private var content: some View {
-        if isTwoPane {
-            FamiliarTwoPane(store: store, remote: remote)
-        } else {
-            FamiliarCompactPages(store: store, remote: remote)
+        ZStack {
+            VStack(spacing: 0) {
+                FamiliarTimerStrip(timers: .shared)
+                if isTwoPane {
+                    FamiliarTwoPane(store: store, remote: remote)
+                } else {
+                    FamiliarCompactPages(store: store, remote: remote)
+                }
+            }
+            .opacity(store.showingVoiceMode ? 0 : 1)
+            .allowsHitTesting(!store.showingVoiceMode)
+            .accessibilityHidden(store.showingVoiceMode)
+            if store.showingVoiceMode {
+                FamiliarVoiceView(store: store, remote: remote, isTwoPane: isTwoPane) { store.showingVoiceMode = false }
+                    .cantripSpaceSwipeBack { store.showingVoiceMode = false }
+            }
         }
     }
 
@@ -193,7 +206,7 @@ struct FamiliarRootView: View {
         .background(Color(uiColor: .systemBackground).ignoresSafeArea())
     }}
 
-/// Sheets and full-screen covers, off `FamiliarRootView.body`'s own frame.
+/// Sheets, off `FamiliarRootView.body`'s own frame.
 private struct FamiliarSheets: ViewModifier {
     @ObservedObject var env: HermesEnv
     @ObservedObject var remote: CantripRemoteModel
@@ -223,14 +236,6 @@ private struct FamiliarSheets: ViewModifier {
                             }
                         }
                 }
-            }
-            .fullScreenCover(isPresented: $store.showingVoiceMode) {
-                FamiliarVoiceView(store: store, remote: remote) {
-                    store.showingVoiceMode = false
-                }
-                .cantripPersonalMascot(remote.privateMascot)
-                .cantripHostMascot(remote.hostMascot)
-                .modifier(FamiliarMascotNameProvider(mascot: remote.hostMascot))
             }
     }
 }

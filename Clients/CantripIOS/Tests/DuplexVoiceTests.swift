@@ -757,4 +757,37 @@ final class DuplexVoiceTests: XCTestCase {
         XCTAssertTrue(gate.shouldReportPlaybackLevel(interval: 0.075, forceZero: false, now: 100.08))
         XCTAssertTrue(gate.shouldReportPlaybackLevel(interval: 0.075, forceZero: true, now: 100.09))
     }
+
+    /// Cantrip Agent draws no displays: it doesn't ask for them, and one that arrives changes nothing.
+    /// Familiar sets `onScreenEvent`, asks, and gets each event whole.
+    @MainActor
+    func testDisplaysAreAskedForAndDeliveredOnlyWhereTheyAreDrawn() async throws {
+        let show = #"{"type":"display.show","display":{"id":"a","kind":"steps","title":"Pasta"}}"#
+        for draws in [false, true] {
+            let controller = DuplexVoiceController()
+            controller.skipAudioEngineForTests = true
+            controller.statusFetcher = { _ in
+                .init(enabled: true, configured: true, reachable: true, fallbackToOnDevice: false,
+                      workerURL: "https://studio.example:8766", model: "Claude Code · haiku")
+            }
+            controller.webSocketRequestBuilder = { _ in URLRequest(url: URL(string: "wss://cantrip.example/api/v1/voice/duplex")!) }
+            var started: String?
+            controller.socketConnector = { _, json in started = json; return nil }
+            var shown: [String] = []
+            if draws { controller.onScreenEvent = { shown.append($0) } }
+            await controller.start(remote: CantripRemoteModel(liveStatus: .shared, savedCopy: .onDevice())) {}
+            let start = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(try XCTUnwrap(started).utf8)) as? [String: Any])
+            XCTAssertEqual(start["displays"] as? Int, draws ? 1 : nil)
+
+            let state = controller.assistantState
+            for json in [show, #"{"type":"timer.command","op":"start","id":"t","seconds":60}"#, #"{"type":"display.clear"}"#] {
+                controller.handleControlEvent(try XCTUnwrap(DuplexVoiceControlEvent.parse(json)))
+            }
+            XCTAssertEqual(shown.count, draws ? 3 : 0)
+            XCTAssertEqual(shown.first, draws ? show : nil)
+            XCTAssertEqual(controller.assistantState, state)
+            XCTAssertTrue(controller.mode.isLiveDuplex)
+            controller.stop()
+        }
+    }
 }

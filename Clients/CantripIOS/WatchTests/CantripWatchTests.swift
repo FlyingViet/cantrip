@@ -589,6 +589,12 @@ final class WatchDuplexVoiceTests: XCTestCase {
         XCTAssertNil(controller.activeDelegation)
         XCTAssertEqual(controller.assistantTranscript, "All bills paid.")
 
+        // Displays are for screens that draw them: one that arrives here changes nothing.
+        controller.handleControlEvent(.screen(json: #"{"type":"display.show","display":{"id":"a","kind":"steps"}}"#))
+        XCTAssertEqual(controller.assistantTranscript, "All bills paid.")
+        XCTAssertEqual(controller.assistantState, .listening)
+        XCTAssertEqual(controller.mode, .live(model: "minicpm-o-4.5-mlx"))
+
         controller.handleControlEvent(.sessionError(code: "worker_offline", message: "Worker stopped", recoverable: false, fallbackToOnDevice: true))
         XCTAssertEqual(controller.mode, .fallback(reason: "Worker stopped"))
     }

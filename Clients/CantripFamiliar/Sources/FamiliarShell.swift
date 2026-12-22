@@ -23,9 +23,26 @@ struct FamiliarHeader: View {
 
     private var openSection: FamiliarSection? { isTwoPane ? nil : store.section }
 
+    private var title: String {
+        if store.showingVoiceMode || openSection == .companion { return mascotName }
+        return openSection?.title ?? "Familiar"
+    }
+
     var body: some View {
         HStack(spacing: 6) {
-            if openSection != nil {
+            if store.showingVoiceMode {
+                Button {
+                    guard CantripSwipeTaps.allowsTap() else { return }
+                    store.showingVoiceMode = false
+                } label: {
+                    Image(systemName: "chevron.backward")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("End voice and go back")
+                .accessibilityIdentifier("familiar.voice.close")
+            } else if openSection != nil {
                 Button {
                     guard CantripSwipeTaps.allowsTap() else { return }
                     store.section = nil
@@ -44,13 +61,13 @@ struct FamiliarHeader: View {
             if showsInlineClockAndBattery {
                 FamiliarClockAndBattery().padding(.trailing, 6)
             }
-            Text(openSection == .companion ? mascotName : openSection?.title ?? "Familiar")
+            Text(title)
                 .font(FamiliarType.rounded(18, .semibold))
                 .lineLimit(1)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("familiar.header.title")
             Spacer(minLength: 0)
-            if isTwoPane || openSection == .companion || openSection == nil {
+            if !store.showingVoiceMode, isTwoPane || openSection == .companion || openSection == nil {
                 Button {
                     store.showingVoiceMode = true
                 } label: {
@@ -60,7 +77,7 @@ struct FamiliarHeader: View {
                 .accessibilityLabel("Talk to \(mascotName)")
                 .accessibilityIdentifier("familiar.voice")
             }
-            if openSection != .companion {
+            if !store.showingVoiceMode, openSection != .companion {
                 Button {
                     Task { await store.refreshAll(silent: false) }
                 } label: {

@@ -53,6 +53,31 @@ enum FamiliarType {
     }
 }
 
+/// The rounded face at a size that follows the reader's text size.
+private struct FamiliarScaledFont: ViewModifier {
+    @ScaledMetric private var size: CGFloat
+    let weight: Font.Weight
+    let digits: Bool
+
+    init(size: CGFloat, weight: Font.Weight, digits: Bool) {
+        // Display sizes grow more slowly than reading sizes, as the system's own styles do.
+        _size = ScaledMetric(wrappedValue: size, relativeTo: size >= 34 ? .largeTitle : .body)
+        self.weight = weight
+        self.digits = digits
+    }
+
+    func body(content: Content) -> some View {
+        let font = FamiliarType.rounded(size, weight)
+        content.font(digits ? font.monospacedDigit() : font)
+    }
+}
+
+extension View {
+    func familiarFont(_ size: CGFloat, _ weight: Font.Weight = .regular, digits: Bool = false) -> some View {
+        modifier(FamiliarScaledFont(size: size, weight: weight, digits: digits))
+    }
+}
+
 /// The sky behind every screen. Light mode follows the hour (morning, midday, evening, a pale
 /// night); dark mode is always the night sky, so the light palette never sits on a dark sky.
 struct FamiliarDaylightSky: View {

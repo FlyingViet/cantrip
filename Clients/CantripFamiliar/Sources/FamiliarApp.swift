@@ -92,6 +92,7 @@ struct FamiliarApp: App {
                     remoteModel.setAppActive(phase == .active)
                     if phase == .active {
                         openNotification()
+                        FamiliarTimers.shared.settle()
                         store.startPolling()
                         Task { await store.refreshAll(silent: true) }
                     } else {

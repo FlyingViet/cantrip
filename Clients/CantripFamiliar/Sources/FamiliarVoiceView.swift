@@ -1,14 +1,18 @@
 import SwiftUI
 
-/// Full-screen voice mode for Familiar using the shared DuplexVoiceController (.voiceChat hardware
-/// AEC + Studio MLX duplex worker) with automatic fallback to on-device VoiceController.
+/// Voice mode, in the app's own shell under the shared header: the live duplex call (hardware echo
+/// cancellation and the Studio's speech) with what it shows, or the on-device fallback.
 struct FamiliarVoiceView: View {
     @ObservedObject var store: FamiliarStore
     @ObservedObject var remote: CantripRemoteModel
+    let isTwoPane: Bool
     let onClose: () -> Void
 
     @StateObject private var duplex = DuplexVoiceController()
+    @StateObject private var displays = FamiliarVoiceDisplays(timers: .shared)
     @StateObject private var fallbackVoice = VoiceController()
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.familiarMascotName) private var mascotName
     @State private var lastSpokenMessageID: String?
 
     private var latestAssistantMessage: CantripRemoteMessage? {
@@ -21,86 +25,82 @@ struct FamiliarVoiceView: View {
     }
 
     var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: [Color(red: 0.05, green: 0.055, blue: 0.09), Color(red: 0.14, green: 0.10, blue: 0.22)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea()
-
+        Group {
             if duplex.mode.isLiveDuplex {
-                DuplexVoiceLiveSurface(duplex: duplex) {
-                    cleanupAndClose()
-                }
-                .padding()
+                FamiliarLiveVoice(duplex: duplex, displays: displays, timers: displays.timers, remote: remote, isTwoPane: isTwoPane,
+                                  onEnd: cleanupAndClose)
             } else {
-                fallbackSurface
-                    .padding()
+                fallbackSurface.padding(16)
             }
         }
-        .preferredColorScheme(.dark)
-        .task {
-            configureFallbackCallbacks()
-            if store.activeAgentID != nil {
-                activateOnDeviceFallback()
-                return
-            }
-            await duplex.start(remote: remote, systemHint: "Familiar personal voice assistant") {
-                activateOnDeviceFallback()
-            }
-        }
+        .background(FamiliarDaylightSky())
+        .task { await begin() }
         .onChange(of: remote.selectedSession?.isStreaming) { wasStreaming, isStreaming in
             guard duplex.mode.isFallback || store.activeAgentID != nil, wasStreaming == true, isStreaming == false else { return }
             speakLatestReplyIfNew()
         }
+        // Hands are busy while a recipe or a timer is up: the screen stays on for the call.
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
         .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+            FamiliarTimers.shared.onChange = {}
+            FamiliarTimers.shared.onFinish = { _ in }
             duplex.stop()
             fallbackVoice.handsFree = false
             fallbackVoice.stopListening(finalize: false)
             fallbackVoice.stopSpeaking()
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("familiar.voice.screen")
+    }
+
+    private func begin() async {
+        configureFallbackCallbacks()
+        if store.activeAgentID != nil {
+            activateOnDeviceFallback()
+            return
+        }
+        connectDisplays()
+        #if DEBUG
+        let script = FamiliarVoiceUITestScript.current
+        if script != nil { duplex.skipAudioEngineForTests = true }
+        #endif
+        await duplex.start(remote: remote, systemHint: "Familiar personal voice assistant") {
+            activateOnDeviceFallback()
+        }
+        #if DEBUG
+        await script?.run(on: duplex)
+        #endif
+    }
+
+    /// The call draws what the Mac shows, and keeps the Mac told about this device's timers.
+    private func connectDisplays() {
+        let (duplex, displays) = (duplex, displays)
+        duplex.onScreenEvent = { [weak displays] in displays?.handle($0) }
+        displays.send = { [weak duplex] in duplex?.sendScreenMessage($0) }
+        let timers = displays.timers
+        timers.onChange = { [weak duplex, weak timers] in
+            if let timers { duplex?.sendScreenMessage(timers.snapshot) }
+        }
+        timers.onFinish = { [weak duplex] timer in
+            var message: [String: Any] = ["type": "timer.finished", "id": timer.id, "duration": timer.duration]
+            message["name"] = timer.name
+            duplex?.sendScreenMessage(message)
+        }
     }
 
     private var fallbackSurface: some View {
-        VStack(spacing: 16) {
-            HStack(spacing: 10) {
-                if let id = store.activeAgentID, let agent = remote.agents.first(where: { $0.id == id }) {
-                    Label(agent.name, systemImage: "mic").font(.headline)
-                } else {
-                    DuplexVoiceModeBadge(mode: duplex.mode, aecActive: duplex.hardwareAECActive)
-                }
-                Spacer()
-                Button(action: cleanupAndClose) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                        .background(.ultraThinMaterial, in: Circle())
-                }
-                .accessibilityLabel("Close voice mode")
-                .accessibilityIdentifier("familiar.voice.close")
+        let p = FamiliarPalette.of(colorScheme)
+        return VStack(spacing: 16) {
+            HStack(spacing: 8) {
+                Image(systemName: duplex.mode == .checking ? "waveform" : "iphone").foregroundStyle(p.accent).accessibilityHidden(true)
+                Text(fallbackNote).familiarFont(14).foregroundStyle(p.secondary)
+                Spacer(minLength: 0)
             }
-
-            if case .fallbackOnDevice(let reason) = duplex.mode, !reason.isEmpty {
-                Text(reason)
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.65))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
             if !latestUserText.isEmpty {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "quote.opening")
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.45))
-                        .padding(.top, 3)
-                    Text(latestUserText)
-                        .font(.callout)
-                        .foregroundStyle(.white.opacity(fallbackVoice.isListening ? 0.92 : 0.65))
-                        .lineLimit(3)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
+                Text(latestUserText).familiarFont(17).foregroundStyle(p.secondary)
+                    .lineLimit(3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             VoiceConversationLayout {
@@ -114,48 +114,48 @@ struct FamiliarVoiceView: View {
                             .padding(18)
                     }
                     .defaultScrollAnchor(.bottom)
-                    .environment(\.colorScheme, .dark)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
                 } else {
-                    VStack(spacing: 12) {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 36))
-                            .foregroundStyle(Color(red: 0.96, green: 0.76, blue: 0.42))
-                        Text(fallbackStatusText)
-                            .font(.callout.weight(.medium))
-                            .foregroundStyle(.white.opacity(0.84))
+                    VStack(spacing: 18) {
+                        FamiliarPresenceOrb(size: 120, active: fallbackVoice.isListening || duplex.mode == .checking)
+                        Text(fallbackStatusText).familiarFont(18, .medium).foregroundStyle(p.ink).multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             } controls: {
-                HStack(spacing: 18) {
-                    Button {
-                        if fallbackVoice.isSpeaking {
-                            fallbackVoice.stopSpeaking()
-                            fallbackVoice.startListening()
-                        } else {
-                            fallbackVoice.toggleListening()
-                        }
-                    } label: {
-                        Image(systemName: fallbackVoice.isListening ? "mic.fill" : "mic")
-                            .font(.system(size: 28, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 76, height: 76)
-                            .background(fallbackVoice.isListening ? Color.red : Color.white.opacity(0.16), in: Circle())
+                Button {
+                    if fallbackVoice.isSpeaking {
+                        fallbackVoice.stopSpeaking()
+                        fallbackVoice.startListening()
+                    } else {
+                        fallbackVoice.toggleListening()
                     }
-                    .disabled(!fallbackVoice.canAttemptListening || fallbackVoice.isPreparingRecognition)
-                    .accessibilityLabel(fallbackVoice.isListening ? "Stop listening" : "Talk to Familiar")
-                    .accessibilityIdentifier("familiar.voice.mic")
+                } label: {
+                    Image(systemName: fallbackVoice.isListening ? "mic.fill" : "mic")
+                        .font(.system(size: 28, weight: .semibold))
+                        .foregroundStyle(fallbackVoice.isListening ? p.onAccent : p.ink)
+                        .frame(width: 76, height: 76)
+                        .background(fallbackVoice.isListening ? p.accent : p.rule, in: Circle())
                 }
+                .buttonStyle(.plain)
+                .disabled(!fallbackVoice.canAttemptListening || fallbackVoice.isPreparingRecognition)
+                .accessibilityLabel(fallbackVoice.isListening ? "Stop listening" : "Talk to \(mascotName)")
+                .accessibilityIdentifier("familiar.voice.mic")
             }
         }
     }
 
+    private var fallbackNote: String {
+        if let id = store.activeAgentID, let agent = remote.agents.first(where: { $0.id == id }) { return agent.name }
+        if case .fallbackOnDevice(let reason) = duplex.mode, !reason.isEmpty { return reason }
+        return duplex.mode == .checking ? "Connecting…" : "On-device voice"
+    }
+
     private var fallbackStatusText: String {
-        if duplex.mode == .checking { return "Checking Studio duplex worker…" }
+        if duplex.mode == .checking { return "Connecting…" }
         if fallbackVoice.isSpeaking { return "Speaking — tap mic to interrupt" }
         if fallbackVoice.isPreparingRecognition { return fallbackVoice.recognitionStatusText ?? "Preparing speech…" }
-        if remote.selectedSession?.isStreaming == true { return "Familiar is thinking…" }
+        if remote.selectedSession?.isStreaming == true { return "\(mascotName) is thinking…" }
         if fallbackVoice.isListening { return "Listening" }
         if let error = fallbackVoice.recognitionError, !error.isEmpty { return error }
         return "Tap the mic to talk"
