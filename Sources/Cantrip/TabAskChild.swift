@@ -847,7 +847,7 @@ enum TabAskChildCleanup {
             }
         }
         let defaults = UserDefaults.standard
-        for suffix in ["", ".seenTurns", ".folder", ".workdir", ".folderRules"] {
+        for suffix in ["", ".seenTurns", ".folder", ".workdir", ".folderRules", ClaudeCostLedger.keySuffix] {
             defaults.removeObject(forKey: footprint.persistKey + suffix)
         }
         return paths(footprint, roots: roots).filter { files.fileExists(atPath: $0.path) }.map(\.path)

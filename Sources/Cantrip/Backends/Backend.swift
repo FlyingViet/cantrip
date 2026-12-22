@@ -453,6 +453,8 @@ struct BackendUsage {
     var reportsInput = true
     var reportsOutput = true
     var reportsCached = false
+    /// False when this usage had a cost that couldn't be told (`costUSD` is then 0).
+    var reportsCost = true
     var subagent = false
     var firstTokenMS: Int?
 }
@@ -681,7 +683,9 @@ struct BackendRequest {
     var homeSnapshot: (session: String, prompt: String)? = nil
     var reduceToolResults = false
 
-    func forCopilotSession(_ liveSession: String?) -> Self {
+    /// The message for the session it is about to reach: Home's background goes in full unless that
+    /// is the session holding the earlier copy its notes refer to.
+    func forLiveSession(_ liveSession: String?) -> Self {
         guard let homeSnapshot, homeSnapshot.session != liveSession else { return self }
         return Self(prompt: homeSnapshot.prompt, userMessage: userMessage, previousTurns: previousTurns,
                     replay: replay, compactReplay: compactReplay)

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Attended Cantrip Home on Copilot, which keeps one conversation: a data section identical to the
+/// Attended Cantrip Home on Copilot or Claude Code, which keep one conversation: a data section identical to the
 /// copy already in that conversation goes as a one-line note instead of again, so the same few
 /// thousand tokens stop piling up in its history. Nothing is lost: the earlier copy is still in
 /// the model's context, and the note says where to read it fresh. Starts over whenever the
@@ -37,6 +37,9 @@ struct HomeRepeatedData {
     }
 
     static let refreshMessages = 20
+    /// Backends that report the session a message ran in and when its history was compacted. Another
+    /// one belongs here only once both are proven for it.
+    static let backends: Set<BackendKind> = [.copilot, .claudeCode]
     /// Where Home's per-message data starts; sections are only looked for after it.
     static let dataMarker = "(CANTRIP HOME — data for this message"
 

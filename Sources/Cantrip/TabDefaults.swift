@@ -47,6 +47,7 @@ enum TabDefaults {
                     lastRunOutcome(id), deletedMessages(id), devicePin(id), devicePinChecked(id)] {
             defaults.removeObject(forKey: key)
         }
+        defaults.removeObject(forKey: claudeSession(id) + ClaudeCostLedger.keySuffix)
         for base in [codexSession(id), acpSession(id)] {
             for suffix in [".folder", ".profile", ".seenTurns"] {
                 defaults.removeObject(forKey: base + suffix)

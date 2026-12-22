@@ -1089,6 +1089,17 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
               "a Mac with one device answers with exactly the Settings manifest recorded from the release before the "
               "Devices page (fresh and upgraded, this Mac and remote) plus one pinned section, Add a device; an added "
               "Cluster name field, another field in that section and the real Devices page all fail the same comparison"),
+        suite("suite-antigravity-cached-tokens", ["AntigravityCachedTokensXCTests"],
+              "Antigravity's cached tokens, which it reports beside its input, count as part of a turn's and a "
+              "one-shot answer's input, on the real backend and turn profile"),
+        suite("suite-claude-turn-cost", ["ClaudeTurnCostXCTests"],
+              "Claude's running session total becomes each turn's own cost in turn records and daily totals across "
+              "several results in a turn, a restart, a killed process, a resume and /clear, unknown when it can't be "
+              "told; the old running totals stay stored and are left out of every sum"),
+        suite("suite-claude-home-background", ["ClaudeHomeBackgroundXCTests"],
+              "attended Home on Claude, reading what a scripted CLI received: unchanged background goes once, a "
+              "changed task still goes, and everything goes again after a compaction (also in the compacted turn), a "
+              "lost, cleared or reset session and a model or private mode change; other backends get everything"),
         suite("suite-deploy-holds", ["DeployHoldXCTests"],
               "a wait that says so, a held exclusive lease and a saved hold keep installs and restarts away: the "
               "update watcher counts no idle check, restart --now is refused and --when-idle waits, a staged build "

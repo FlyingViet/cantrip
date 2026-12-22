@@ -351,8 +351,9 @@ do not contribute to an arm. These are observational cohorts, not matched trials
 
 In the turns JSON, `profile.prompt.dispatches[].homeOptions` records the three
 switches at dispatch on unrestricted Mac Home turns. `homeStyleChanged` and
-`homeRepeatedCharactersSaved` describe the assembled Copilot request; a fresh
-runtime may still require the expanded copy. `selectedHomeContext` records an
+`homeRepeatedCharactersSaved` describe the assembled Copilot or Claude Code request;
+a fresh runtime may still require the expanded copy. Claude Code also gets the whole
+message back when it compacts the conversation during the turn. `selectedHomeContext` records an
 actual slice, not just an enabled switch. `profile.prompt.statusPreviewBytesSaved`
 counts the size difference in transformed direct MCP response envelopes for
 the same Home run, before any recovery reads. It excludes native CLI tools,
@@ -374,6 +375,15 @@ zero usage. No tool arguments, results or run IDs are added to those fields.
   local window fitting uses the more conservative `HomeLocalProfile` budget.
   A repeated read needs the same input and observed output within the turn.
   Tool text, paths, prompts, and transient comparison hashes aren't exported.
+* **Input and cached:** input always includes the cached part. Claude Code and
+  Antigravity report the two side by side, so the host adds them. Until
+  2026-12-22 Antigravity's were not added: a turn recorded before that may show
+  more cached than input, also on another backend if Antigravity was tried first.
+* **Cost:** Claude Code reports a running total for its session; the host records
+  the difference each turn made, or no cost when the starting total isn't known.
+  Turn records carry `costBasis: "turn"`. Claude rows without it (and rows of runs
+  that fell back) hold the running total; they are kept as they were and left out
+  of cost totals, as is the old `cost` in the daily usage store (now `turnCost`).
 * **Coverage:** Copilot can report separate system, tool-schema and conversation
   counts and first streamed token time. Claude content-block events are
   deduplicated by message ID, with final output totals from the turn result.

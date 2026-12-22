@@ -421,7 +421,8 @@ struct OneShotCompletion: OneShotRunning {
         }
         let usage = object["usage"] as? [String: Any] ?? [:]
         return OneShotResult(text: text, model: target.model,
-                             inputTokens: usage["input_tokens"] as? Int ?? 0,
+                             // agy counts the prompt's cached part beside `input_tokens`, not in it.
+                             inputTokens: (usage["input_tokens"] as? Int ?? 0) + (usage["cache_read_tokens"] as? Int ?? 0),
                              outputTokens: usage["output_tokens"] as? Int ?? 0,
                              cachedInputTokens: usage["cache_read_tokens"] as? Int ?? 0)
     }

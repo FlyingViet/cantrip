@@ -41,6 +41,16 @@ extension ChatSession {
                      outputLimit: info?.maxOutputTokens, tools: tools, restricted: protected)
     }
 
+    /// Which conversation Home's messages reach on Claude, and when it may have lost what they said.
+    func followClaudeHomeSession() {
+        claudeCode.onHomeSession = { [weak self] session in
+            DispatchQueue.main.async { self?.homeRepeated.observe(session: session) }
+        }
+        claudeCode.onHomeContextLoss = { [weak self] in
+            DispatchQueue.main.async { self?.homeRepeated.reset(keepingConversation: true) }
+        }
+    }
+
     func preparedDispatch(_ input: BackendRequest, route: AdaptivePrompt.Route,
                           materials: AdaptivePrompt.Materials, repeatSections: [HomeRepeatedData.Section]? = nil) -> BackendRequest {
         let job = AdaptivePrompt.Job.classify(input, project: isCodingProjectTab, automated: isCantripHomeRun)
@@ -59,7 +69,7 @@ extension ChatSession {
             homeRepeated.reset()
         }
         homeRepeatRoute = route
-        if let repeatSections, route.backend == .copilot, !route.restricted, job != .command,
+        if let repeatSections, HomeRepeatedData.backends.contains(route.backend), !route.restricted, job != .command,
            !input.userMessage.contains(HomeRepeatedData.dataMarker) {
             // Compare the rendered sections, not the strategy that produced them.
             changedStyle = homePromptStyle.map { $0 != choice.style }

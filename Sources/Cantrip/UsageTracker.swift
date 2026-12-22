@@ -247,6 +247,10 @@ final class UsageTracker: ObservableObject {
     private let tierKey = "usageTierDaily"
     /// The tier key for runs on a model picked by name.
     static let exactModelKey = "model"
+    /// Each turn's own cost. Days from before 2026-12-22 hold Claude's running session totals added
+    /// up under `legacyCostField`: they stay as they are, and no total or chart reads them.
+    private static let costField = "turnCost"
+    private static let legacyCostField = "cost"
     private let rateLimitKey = "claudeRateLimit"
     private let d = UserDefaults.standard
 
@@ -361,7 +365,7 @@ final class UsageTracker: ObservableObject {
             for (backend, values) in dayStore {
                 var s = result[backend] ?? Summary()
                 s.queries += values["q"] as? Int ?? 0
-                s.costUSD += values["cost"] as? Double ?? 0
+                s.costUSD += values[Self.costField] as? Double ?? 0
                 s.inputTokens += values["in"] as? Int ?? 0
                 s.outputTokens += values["out"] as? Int ?? 0
                 result[backend] = s
@@ -387,12 +391,14 @@ final class UsageTracker: ObservableObject {
         var dayStore = store[day] ?? [:]
         let values = dayStore[key] ?? [:]
         var s = Summary(queries: values["q"] as? Int ?? 0,
-                        costUSD: values["cost"] as? Double ?? 0,
+                        costUSD: values[Self.costField] as? Double ?? 0,
                         inputTokens: values["in"] as? Int ?? 0,
                         outputTokens: values["out"] as? Int ?? 0)
         change(&s)
-        dayStore[key] = ["q": s.queries, "cost": s.costUSD,
-                         "in": s.inputTokens, "out": s.outputTokens]
+        var updated: [String: Any] = ["q": s.queries, Self.costField: s.costUSD,
+                                      "in": s.inputTokens, "out": s.outputTokens]
+        updated[Self.legacyCostField] = values[Self.legacyCostField]
+        dayStore[key] = updated
         store[day] = dayStore
         // Prune anything older than 90 days.
         if store.count > 95 {

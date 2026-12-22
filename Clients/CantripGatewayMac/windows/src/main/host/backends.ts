@@ -260,6 +260,18 @@ function reportAfterExit(
   void closed.then(deliver);
 }
 
+/**
+ * A turn's input from Claude Code's or Antigravity's `usage`. Both report the cached part beside
+ * `input_tokens`, not in it; Cantrip's records count it as part of the input.
+ */
+export function fullInput(usage: Record<string, unknown>): { inputTokens: number; cachedInputTokens: number } {
+  const cachedInputTokens = Number(usage.cache_read_input_tokens ?? usage.cache_read_tokens ?? 0);
+  return {
+    inputTokens: Number(usage.input_tokens ?? 0) + Number(usage.cache_creation_input_tokens ?? 0) + cachedInputTokens,
+    cachedInputTokens,
+  };
+}
+
 function withAttachmentNote(prompt: string, attachments: string[] | undefined): string {
   if (!attachments?.length) return prompt;
   return `${prompt}\n\nAttached files:\n${attachments.map((p) => `- ${p}`).join("\n")}`;
@@ -499,9 +511,8 @@ export function runClaudeStream(
       if (typeof usage.input_tokens === "number" || typeof usage.output_tokens === "number") {
         onEvent({
           type: "usage",
-          inputTokens: Number(usage.input_tokens ?? 0),
+          ...fullInput(usage),
           outputTokens: Number(usage.output_tokens ?? 0),
-          cachedInputTokens: Number(usage.cache_read_input_tokens ?? 0),
         });
       }
       if (!sawText && typeof obj.result === "string" && obj.result) {
@@ -711,9 +722,8 @@ function runAntigravityStream(
               if (typeof usage.input_tokens === "number" || typeof usage.output_tokens === "number") {
                 onEvent({
                   type: "usage",
-                  inputTokens: Number(usage.input_tokens ?? 0),
+                  ...fullInput(usage),
                   outputTokens: Number(usage.output_tokens ?? 0),
-                  cachedInputTokens: Number(usage.cache_read_tokens ?? 0),
                 });
               }
               if (!sawText && typeof res.response === "string" && res.response) {

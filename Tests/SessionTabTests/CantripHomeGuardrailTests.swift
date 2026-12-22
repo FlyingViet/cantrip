@@ -1229,7 +1229,7 @@ extension SessionTabTests {
         let turn1Usages = turn1Events.compactMap { if case .usage(let u) = $0 { return u } else { return nil } }
         let turn1Tools = turn1Events.compactMap { if case .activity(let a) = $0 { return a } else { return nil } }
         precondition(turn1Text == "First turn done.", "Incremental text deltas assemble into the reply: \(turn1Text)")
-        precondition(turn1Usages.last?.inputTokens == 100 && turn1Usages.last?.outputTokens == 40
+        precondition(turn1Usages.last?.inputTokens == 110 && turn1Usages.last?.outputTokens == 40
                      && turn1Usages.last?.cachedInputTokens == 10,
                      "Turn 1 reports initial token usage: \(turn1Usages)")
         precondition(turn1Tools.contains { $0.toolName == "Shell" && $0.terminalCommand == "echo hi" && $0.state == .succeeded }
@@ -1252,9 +1252,9 @@ extension SessionTabTests {
         let turn2Text = turn2Events.compactMap { if case .textDelta(let t) = $0 { return t } else { return nil } }.joined()
         let turn2Usages = turn2Events.compactMap { if case .usage(let u) = $0 { return u } else { return nil } }
         precondition(turn2Text == "Second turn done.", "Second turn streams on the same session: \(turn2Text)")
-        precondition(turn2Usages.last?.inputTokens == 150 && turn2Usages.last?.outputTokens == 50
+        precondition(turn2Usages.last?.inputTokens == 175 && turn2Usages.last?.outputTokens == 50
                      && turn2Usages.last?.cachedInputTokens == 25,
-                     "Cumulative usage is diffed per turn (250-100=150, 90-40=50, 35-10=25): \(turn2Usages)")
+                     "Cumulative usage is diffed per turn (input 285-110=175 with its cached part, 90-40=50, 35-10=25): \(turn2Usages)")
 
         let stateData = try Data(contentsOf: stateFile)
         let state = try JSONSerialization.jsonObject(with: stateData) as! [String: Any]

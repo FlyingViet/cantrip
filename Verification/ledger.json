@@ -173,7 +173,13 @@
   "contract-action-card-dialog-off-main": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the Mac's approval dialog has one caller, which runs it on a background queue, and the route opens it only for confirm: mac"},
   "single-device-settings-parity": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SingleDeviceSettingsParityXCTests: the Settings manifest of a Mac with one device equals the one recorded from v1.1.39, fresh and upgraded, local and remote, plus one pinned section (Add a device); negative controls: an added Cluster name field, another field in that section and the real Devices page fail it; the comparison brings its own agy stand-in, so a Mac without Antigravity (CI) compares the same fields (the Windows host has the same gate in tests/single-device-settings-parity.test.ts)"},
   "fixture-ci-rerun-unassigned": {"tier": "REPLAY FIXTURE", "exercises": "real-code", "summary": "Scripts/ci-rerun-unassigned.py on six recorded CI attempts selects only the jobs that never got a GitHub-hosted runner, and re-runs a run at most 4 times however long the shortage lasts; negative control: re-running every job that isn't green, which repeats a macOS job that ran and failed"},
-  "contract-premerge-test-pauses-retries": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the pre-merge check test stops the retry ticks, and waits for a running one, before it commits in a held child's checkout"}
+  "contract-premerge-test-pauses-retries": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the pre-merge check test stops the retry ticks, and waits for a running one, before it commits in a held child's checkout"},
+   "suite-antigravity-cached-tokens": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "AntigravityCachedTokensXCTests: a turn on the real Antigravity backend and turn profile, and a one-shot answer, record the cached tokens agy reports beside its input as part of that input; negative control: the input as agy gives it is below the cached count"},
+   "contract-antigravity-input-has-cached": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Antigravity's usage event adds the cached part to the input it reports"},
+   "suite-claude-turn-cost": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClaudeTurnCostXCTests: totals 238.93, 239.80, 240.61, a restart, 1.57 and 2.00 become unknown, 0.87, 0.81, 1.57 and 0.43; a scripted CLI through the real session gives each turn's own cost in turn records and daily totals, with two results in one turn, a killed process and a Cantrip restart; stored running totals stay and are left out of sums"},
+   "contract-claude-cost-is-the-turns": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Claude's result cost goes through the ledger that takes the running total apart"},
+   "suite-claude-home-background": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClaudeHomeBackgroundXCTests: what a scripted CLI received from the real Home session; unchanged background once, a changed task still sent, everything again after compaction (also inside the compacted turn), a lost, cleared or reset session, and a model or private mode change; a resumed session still holds it; backends other than Copilot and Claude get everything"},
+   "contract-claude-home-context-signals": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Claude reports the session of each turn and every compaction, stopped turns' too, and a message for another session goes in full"}
  },
  "entries": [
   {
@@ -792,6 +798,60 @@
     "suite-cluster-tab-rules",
     "suite-cluster-parity"
    ]
+  },
+  {
+   "id": "antigravity-cached-above-input",
+   "title": "Turn records had more cached tokens than input: Antigravity reports the cached part beside its input, and Cantrip recorded the input without it, also on runs another backend finished",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-22: 33 stored turn rows had cached above input, each on Antigravity or on a run it had tried before another backend. With the input as agy gives it, both tests fail (134174 instead of 748133; 798 instead of 6798). The Windows host had the same fault for Antigravity and Claude Code; its test (tests/host-usage.test.ts, 2/2, both failing on the old sum) runs in npm test, not in the stamp."
+   },
+   "obligations": [
+    "suite-antigravity-cached-tokens",
+    "contract-antigravity-input-has-cached"
+   ]
+  },
+  {
+   "id": "claude-running-total-as-turn-cost",
+   "title": "Claude Code's running session total was recorded as each turn's cost, so three turns in a row were logged at 238.93, 239.80 and 240.61 USD and a day at about 21,590",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-22: checked against CLI 2.1.354: total_cost_usd grows over a session, continues after --resume from the total saved at the last clean exit, and starts at 0 after /clear. With the total taken as the cost, the tests record 239.80 and 240.61 instead of 0.87 and 0.81 and add 1,679.27 instead of 2.43 to the day. The first turn of a session from before the ledger has an unknown cost. Old records keep their figure, which totals no longer read."
+   },
+   "obligations": [
+    "suite-claude-turn-cost",
+    "contract-claude-cost-is-the-turns"
+   ]
+  },
+  {
+   "id": "claude-home-resends-background",
+   "title": "Cantrip Home on Claude sent its whole background with every message, though the conversation already held it",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-22: in the test the second message, with one task changed, is about 1,600 characters instead of 7,808. Broken implementations, each caught: trimming off for Claude, the compaction report dropped, the hook that gives the background back in a compacted turn left out, a trimmed message sent to a new session, a new session not reported. On CLI 2.1.354 a compaction reports compact_boundary in the same session, and the hook's parts under 10,000 characters all reach the model."
+   },
+   "obligations": [
+    "suite-claude-home-background",
+    "contract-claude-home-context-signals"
+   ]
   }
  ],
  "unresolved_failures": [
@@ -1243,7 +1303,10 @@
    "summary": "Not installed on either Mac. No tab with a real backend has run on a second device; the tests' replies are scripted, and both hosts run on one computer. The tool servers' programs are not on the Studio yet, because a benchmark was running there.",
    "evidence": "2026-12-22: ClusterTwoDevicesXCTests with two processes and two homes.",
    "closes_when": "Both Macs run a build with this, Scripts/mcp-copy-servers has run, a test tab completes a turn on the Studio, and the owner moves a tab there and back from the iPhone."
-  }
+  },
+  {"id": "antigravity-cached-tokens-pending-install", "entry": "antigravity-cached-above-input", "kind": "external wait", "summary": "No installed host counts Antigravity's cached tokens as input yet.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "After an install, no new turn record has cached tokens above input."},
+  {"id": "claude-turn-cost-pending-install", "entry": "claude-running-total-as-turn-cost", "kind": "external wait", "summary": "No installed host records Claude's own turn costs yet.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "After an install, new turn records on Claude show costs of single turns and costBasis turn."},
+  {"id": "claude-home-background-pending-install", "entry": "claude-home-resends-background", "kind": "external wait", "summary": "No installed host trims Home's background on Claude yet.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "After an install, a normal follow-up Home message on Claude is much smaller than the 33,000 characters before."}
  ],
  "referenced_suites": ["ios-fuzz-and-transcript", "watch-fuzz", "make-test", "feature-map"],
  "assumptions": [
