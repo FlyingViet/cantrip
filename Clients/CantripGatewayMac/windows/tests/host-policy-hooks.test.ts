@@ -1,8 +1,11 @@
 import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { promisify } from "node:util";
+import { compileFunction } from "node:vm";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   AGY_HOOK_ENTRY_NAME,
@@ -27,6 +30,29 @@ function makeTempDir(prefix: string): string {
 afterEach(() => {
   while (tempDirs.length) rmSync(tempDirs.pop()!, { recursive: true, force: true });
 });
+
+/**
+ * Runs the installed hook helper as Node would (a CommonJS script reading stdin, answering on
+ * stdout and exiting), in this process: what it answers then never waits for a process to start.
+ * Resolves when the helper exits, with the answer it wrote.
+ */
+function runHelperHere(helperPath: string, env: Record<string, string>, payload: unknown): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    let output = "";
+    const helperProcess = {
+      env,
+      stdin: Readable.from([Buffer.from(JSON.stringify(payload), "utf8")]),
+      stdout: { write: (text: string) => { output += text; return true; } },
+      kill: (pid: number, signal: number) => process.kill(pid, signal),
+      exit: (code: number) => {
+        if (code !== 0) reject(new Error(`The helper exited with ${code}: ${output}`));
+        else resolve(JSON.parse(output.trim()) as Record<string, unknown>);
+      },
+    };
+    compileFunction(readFileSync(helperPath, "utf8"), ["require", "process"], { filename: helperPath })(
+      createRequire(helperPath), helperProcess);
+  });
+}
 
 describe("AgentPolicyStore & CantripHookEngine", () => {
   it("blocks Windows and POSIX elevation, destructive root deletes, pipe-to-shell, and host state writes", async () => {
@@ -205,22 +231,7 @@ describe("Antigravity effort flags & loopback PreToolUse hook", () => {
     expect(hooksDoc["user-hook"]).toBeTruthy();
     expect(hooksDoc[AGY_HOOK_ENTRY_NAME]).toBeTruthy();
 
-    const runHelper = async (env: Record<string, string | undefined>, payload: unknown) => {
-      const merged: NodeJS.ProcessEnv = { ...process.env };
-      delete merged[AGY_HOOK_PORT_VAR];
-      delete merged[AGY_HOOK_SECRET_VAR];
-      delete merged[AGY_HOOK_HOST_PID_VAR];
-      for (const [k, v] of Object.entries(env)) {
-        if (v !== undefined) merged[k] = v;
-      }
-      return await new Promise<Record<string, unknown>>((resolve, reject) => {
-        const child = execFile(process.execPath, [installed.helperPath], { env }, (err, stdout) => {
-          if (err) reject(err);
-          else resolve(JSON.parse(stdout.trim()));
-        });
-        child.stdin?.end(JSON.stringify(payload), "utf8");
-      });
-    };
+    const runHelper = (env: Record<string, string>, payload: unknown) => runHelperHere(installed.helperPath, env, payload);
 
     // Standalone agy (no env vars) passes straight through; partial Cantrip env fails closed.
     const standalone = await runHelper({}, { toolCall: { name: "run_command", args: { CommandLine: "echo ok" } } });
@@ -255,5 +266,26 @@ describe("Antigravity effort flags & loopback PreToolUse hook", () => {
     );
     expect(dead.decision).toBe("deny");
     expect(String(dead.reason)).toContain("exited");
+  });
+
+  // The one real process start: Node runs the installed helper, which asks the live server.
+  // It waits for that process to exit, not for a clock, so a busy machine can only make it slower.
+  it("answers as its own process", { timeout: 0 }, async () => {
+    const dir = makeTempDir("cantrip-agy-wrapper-");
+    const installed = installAgyHook({ helperDir: join(dir, "bin"), nodeBinary: process.execPath, homeDir: join(dir, "home") });
+    const server = new AgyHookServer(async () => ({ decision: "deny", reason: "Denied by test." }));
+    await server.start();
+    try {
+      const answer = await new Promise<Record<string, unknown>>((resolve, reject) => {
+        const child = execFile(process.execPath, [installed.helperPath], { env: { ...process.env, ...server.env() } }, (err, stdout) => {
+          if (err) reject(err);
+          else resolve(JSON.parse(stdout.trim()) as Record<string, unknown>);
+        });
+        child.stdin?.end(JSON.stringify({ toolCall: { name: "write_file", args: {} } }), "utf8");
+      });
+      expect(answer).toEqual({ decision: "deny", reason: "Denied by test." });
+    } finally {
+      server.stop();
+    }
   });
 });

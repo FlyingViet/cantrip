@@ -93,6 +93,7 @@
   "contract-main-stall-says-why-unsampled": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a stall that gets no sample logs why: the hourly limit, earlier samples still being written, or a sample that failed"},
   "suite-gates-approval": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "GatesApprovalXCTests: two worktrees on an older and a newer approved gates.json both pass the trust check, a version nobody approved is refused, a new version on the target branch raises one card with the diff and both waiting child merges land after the owner approves it, a child's own edit is refused without a card, a declined version isn't asked about again, and no agent path proposes, answers or approves one"},
   "contract-gates-approval-is-the-owners": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a merge asks for approval only of the version committed on its target branch, only the host raises the card, and the CLI refuses tabs, agents and hooks before it approves"},
+  "contract-windows-hook-test-no-clock": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the Windows client's agy hook test gets its six answers from the installed helper inside the test process, and its one real process start has no time limit"},
   "suite-smart-tier-routes-unpinned": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SmartTierRoutingXCTests on the real ChatSession and router: an automated child-tab first turn with an inherited pin is routed (deep kept), an owner pin is not, a model at its own usage limit yields to the next on the same backend, and the inherited flag survives a reload"},
   "contract-smart-tier-inherited-pin-not-owner-pin": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "inherited pins are not owner pins, child tabs copy pins as inherited, and smart routing runs before the backup chain and no longer skips automated turns"},
   "suite-tab-model-cli": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "TabModelCLIXCTests: cantrip tab model get and set through the real CLI socket and HostControl, revision-checked, refusals for stale revisions, unknown models and backends and unrelated tabs; inherited pins survive a same-selection re-save and stay off the wire"},
@@ -531,6 +532,14 @@
    "obligations": ["suite-gates-approval", "contract-gates-approval-is-the-owners"]
   },
   {
+   "id": "windows-hook-test-follows-machine-load",
+   "title": "The Windows client's agy hook test started six Node processes one after another inside one 5 s limit, so a busy Mac failed it and the child-tab merge it gated",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "unresolved",
+   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-21: with every Node start delayed 1.2 s the old test failed (Test timed out in 5000ms) and the new one passed; ten runs in a row passed 5 of 5."},
+   "obligations": ["contract-windows-hook-test-no-clock", "suite-make-check"]
+  },
+  {
    "id": "snapshot-publish-encodes-home-list-on-main-thread",
    "title": "Every publish of the remote snapshot encoded the whole Home task list twice on the main thread, changed or not, and every main-queue turn with a change published one: 13 stalls of 2.0 to 4.5 s in 50 minutes on a busy Mac, the publish in 5 of 6 samples",
    "refs": {"handoffs": [], "commits": []},
@@ -897,6 +906,14 @@
    "summary": "No installed host has asked for approval of a real change yet.",
    "evidence": "2026-12-21: on scratch repositories with the real gate engine, coordinator and card. Pending install.",
    "closes_when": "On an installed host the next change of gates.json on main raises one card, and no child tab ends at Waiting: pre-merge check (.cantrip/gates.json) failed."
+  },
+  {
+   "id": "windows-hook-test-suite-outside-stamp",
+   "entry": "windows-hook-test-follows-machine-load",
+   "kind": "missing proof",
+   "summary": "The proof that a slow machine doesn't fail it is a vitest run, which is outside the stamp. The hook engine test beside it still starts about eight Node processes within 5 s and took 4.6 s in the same failed run.",
+   "evidence": "2026-12-21: with every Node start delayed 1.2 s the old test failed (Test timed out in 5000ms) and the new one passed; ten runs in a row passed 5 of 5.",
+   "closes_when": "The gate runs the Windows vitest suite, and the hook engine test no longer races a time limit either."
   },
   {
    "id": "snapshot-publish-unproven-on-host",

@@ -2,7 +2,7 @@
 
 Covers every file git tracks or would track (so uncommitted and new files count), read from
 the working tree. Documentation, generated charts and the Windows clients are left out: they
-are neither built into the macOS app nor read by any obligation.
+are not built into the macOS app; the one file of them an obligation reads is covered.
 """
 
 from __future__ import annotations
@@ -17,9 +17,13 @@ EXCLUDED_PREFIXES = (
     "Specs/tla/charts/", ".github/", "Casks/", "windows/", "Clients/CantripGatewayMac/windows/",
 )
 EXCLUDED_SUFFIXES = (".md",)
+# Read by an obligation, so a stamp vouches for them although their folder is left out.
+READ_BY_OBLIGATIONS = ("Clients/CantripGatewayMac/windows/tests/host-policy-hooks.test.ts",)
 
 
 def included(path: str) -> bool:
+    if path in READ_BY_OBLIGATIONS:
+        return True
     return not path.startswith(EXCLUDED_PREFIXES) and not path.endswith(EXCLUDED_SUFFIXES)
 
 

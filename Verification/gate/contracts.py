@@ -623,6 +623,13 @@ CONTRACTS = [
          "true else"),
     ),
     Contract(
+        "contract-windows-hook-test-no-clock",
+        "the Windows client's agy hook test gets its six answers from the installed helper inside the test process, and its one real process start has no time limit",
+        [("Clients/CantripGatewayMac/windows/tests/host-policy-hooks.test.ts", ["compileFunction(readFileSync(helperPath, \"utf8\")", "const runHelper = (env: Record<string, string>, payload: unknown) => runHelperHere(installed.helperPath, env, payload);", "{ timeout: 0 }, async () => {"])],
+        ("Clients/CantripGatewayMac/windows/tests/host-policy-hooks.test.ts", "=> runHelperHere(installed.helperPath, env, payload);",
+         "=> startHelper(installed.helperPath, env, payload);"),
+    ),
+    Contract(
         "contract-storage-upkeep-xcrun-off-main",
         "making a storage-upkeep configuration runs no command: the cleanup asks for simctl itself, each time",
         [("Sources/Cantrip/StorageUpkeep.swift",
