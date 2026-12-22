@@ -607,6 +607,13 @@ CONTRACTS = [
          ""),
     ),
     Contract(
+        "contract-main-stall-says-why-unsampled",
+        "a stall that gets no sample logs why: the hourly limit, earlier samples still being written, or a sample that failed",
+        [("Sources/Cantrip/MainThreadWatch.swift", ["guard sampleTimes.count < limits.samplesPerHour else { return .stallStarted(.hourlyLimit) }", "main-stall: start sample=skipped reason=", "main-stall: sample=failed reason=", "sample=missed reason="])],
+        ("Sources/Cantrip/MainThreadWatch.swift", "sample=skipped reason=",
+         "sample=none "),
+    ),
+    Contract(
         "contract-storage-upkeep-xcrun-off-main",
         "making a storage-upkeep configuration runs no command: the cleanup asks for simctl itself, each time",
         [("Sources/Cantrip/StorageUpkeep.swift",

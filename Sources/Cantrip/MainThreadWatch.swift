@@ -8,7 +8,9 @@ import os
 ///   `ProcessRunner.run` made on the main thread, and
 /// - `main-stall: start sample=<path>` and `main-stall: end ms=<duration>` around every stretch
 ///   in which the main thread left a ping unanswered for `stallAfter` or longer, with one
-///   `/usr/bin/sample` of this process taken while it lasts.
+///   `/usr/bin/sample` of this process taken while it lasts. A stall without one says why, in
+///   its start line (`sample=skipped reason=…`), its end line (`sample=missed reason=…`) or a
+///   `main-stall: sample=failed reason=… file=<name>` line.
 ///
 /// It measures only: nothing here moves work off the main thread.
 enum MainThreadWatch {
@@ -46,24 +48,39 @@ struct MainThreadStallTracker {
         var pingInterval: TimeInterval = 1
         /// A ping unanswered for this long is a stall.
         var stallAfter: TimeInterval = 2
-        var samplesPerHour = 6
-        var keptSamples = 20
+        var samplesPerHour = 24
+        var keptSamples = 60
+        /// Writing a sample out takes many times the second it covers, so a second stall soon after
+        /// the first gets its own while the first is still being written.
+        var samplesAtOnce = 2
         /// `sample` gets this long to write its file.
         var sampleTimeout: TimeInterval = 20
     }
 
     enum Action: Equatable {
         case ping(id: UInt64)
-        /// `sample` is false when this hour's samples are used up or one is still being written.
-        case stallStarted(sample: Bool)
-        /// From the unanswered ping's posting to its answer.
-        case stallEnded(milliseconds: Double)
+        case stallStarted(Evidence)
+        /// A sample finished while this stall waited to be sampled: take its sample now.
+        case sampleNow
+        /// From the unanswered ping's posting to its answer. `missed`: it ended before its turn to
+        /// be sampled came.
+        case stallEnded(milliseconds: Double, missed: Bool)
+    }
+
+    enum Evidence: Equatable {
+        case sample
+        /// `samplesAtOnce` are still being written; this stall gets one when the first is done.
+        case later
+        /// This hour's samples are used up.
+        case hourlyLimit
     }
 
     let limits: Limits
     private var pending: (id: UInt64, sentAt: TimeInterval)?
     private var stalled = false
-    private var sampling = false
+    private var sampling = 0
+    /// The current stall waits for a running sample to finish.
+    private var waiting = false
     private var sampleTimes: [TimeInterval] = []
     private var lastID: UInt64 = 0
 
@@ -81,12 +98,14 @@ struct MainThreadStallTracker {
         guard !stalled, now - pending.sentAt >= limits.stallAfter else { return nil }
         stalled = true
         sampleTimes.removeAll { now - $0 >= 3600 }
-        let sample = !sampling && sampleTimes.count < limits.samplesPerHour
-        if sample {
-            sampling = true
-            sampleTimes.append(now)
+        guard sampleTimes.count < limits.samplesPerHour else { return .stallStarted(.hourlyLimit) }
+        guard sampling < limits.samplesAtOnce else {
+            waiting = true
+            return .stallStarted(.later)
         }
-        return .stallStarted(sample: sample)
+        sampling += 1
+        sampleTimes.append(now)
+        return .stallStarted(.sample)
     }
 
     /// The main thread ran ping `id`.
@@ -95,12 +114,18 @@ struct MainThreadStallTracker {
         self.pending = nil
         guard stalled else { return nil }
         stalled = false
-        return .stallEnded(milliseconds: (now - pending.sentAt) * 1000)
+        defer { waiting = false }
+        return .stallEnded(milliseconds: (now - pending.sentAt) * 1000, missed: waiting)
     }
 
-    /// The sample of the last sampled stall has been written (or given up on).
-    mutating func sampleFinished() {
-        sampling = false
+    /// A sample has been written (or given up on).
+    mutating func sampleFinished(now: TimeInterval) -> Action? {
+        sampling = max(0, sampling - 1)
+        guard waiting else { return nil }
+        waiting = false
+        sampling += 1
+        sampleTimes.append(now)
+        return .sampleNow
     }
 }
 
@@ -109,7 +134,8 @@ struct MainThreadStallTracker {
 final class MainThreadStallDetector: @unchecked Sendable {
     struct Environment: Sendable {
         var postToMain: @Sendable (@escaping @Sendable () -> Void) -> Void = { DispatchQueue.main.async(execute: $0) }
-        var sample: @Sendable (_ pid: Int32, _ file: URL, _ timeout: TimeInterval) -> Void = MainThreadStallDetector.runSample
+        /// Nil once the file is written, else why it wasn't.
+        var sample: @Sendable (_ pid: Int32, _ file: URL, _ timeout: TimeInterval) -> String? = MainThreadStallDetector.runSample
         var log: @Sendable (String) -> Void = { Log.write($0) }
     }
 
@@ -117,7 +143,7 @@ final class MainThreadStallDetector: @unchecked Sendable {
     private let environment: Environment
     private let tracker: OSAllocatedUnfairLock<MainThreadStallTracker>
     private let queue = DispatchQueue(label: "main-stall", qos: .userInitiated)
-    private let sampleQueue = DispatchQueue(label: "main-stall.sample", qos: .utility)
+    private let sampleQueue = DispatchQueue(label: "main-stall.sample", qos: .userInitiated, attributes: .concurrent)
     private var timer: DispatchSourceTimer?
 
     init(directory: URL, limits: MainThreadStallTracker.Limits = .init(), environment: Environment = .init()) {
@@ -156,28 +182,37 @@ final class MainThreadStallDetector: @unchecked Sendable {
             // The answer is recorded on the main thread itself, so a late background queue can't
             // make an answered ping look unanswered.
             environment.postToMain { [weak self] in self?.answered(id) }
-        case .stallStarted(let sample):
-            guard sample else {
-                environment.log("main-stall: start sample=none")
-                return
-            }
-            let file = Self.sampleFile(in: directory, at: Date())
-            environment.log("main-stall: start sample=\(file.path)")
-            let limits = tracker.withLock { $0.limits }
-            sampleQueue.async { [self] in
-                try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                environment.sample(getpid(), file, limits.sampleTimeout)
-                Self.prune(directory, keeping: limits.keptSamples)
-                tracker.withLock { $0.sampleFinished() }
-            }
-        case .stallEnded, .none:
+        case .stallStarted(.sample):
+            takeSample(logging: "main-stall: start sample=")
+        case .stallStarted(.later):
+            environment.log("main-stall: start sample=later reason=earlier-samples-still-being-written")
+        case .stallStarted(.hourlyLimit):
+            environment.log("main-stall: start sample=skipped reason=\(tracker.withLock { $0.limits.samplesPerHour })-taken-in-the-last-hour")
+        case .stallEnded, .sampleNow, .none:
             break
         }
     }
 
+    private func takeSample(logging prefix: String) {
+        let file = Self.sampleFile(in: directory, at: Date())
+        environment.log(prefix + file.path)
+        let limits = tracker.withLock { $0.limits }
+        sampleQueue.async { [self] in
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            if let reason = environment.sample(getpid(), file, limits.sampleTimeout) {
+                environment.log("main-stall: sample=failed reason=\(reason) file=\(file.lastPathComponent)")
+            }
+            Self.prune(directory, keeping: limits.keptSamples)
+            if case .sampleNow = tracker.withLock({ $0.sampleFinished(now: Self.now()) }) {
+                takeSample(logging: "main-stall: sample=")
+            }
+        }
+    }
+
     private func answered(_ id: UInt64) {
-        guard case .stallEnded(let milliseconds) = tracker.withLock({ $0.answered(id: id, now: Self.now()) }) else { return }
-        environment.log("main-stall: end ms=\(String(format: "%.0f", milliseconds))")
+        guard case .stallEnded(let milliseconds, let missed) = tracker.withLock({ $0.answered(id: id, now: Self.now()) }) else { return }
+        environment.log("main-stall: end ms=\(String(format: "%.0f", milliseconds))"
+            + (missed ? " sample=missed reason=ended-before-earlier-samples-were-written" : ""))
     }
 
     // MARK: Sample files
@@ -193,9 +228,13 @@ final class MainThreadStallDetector: @unchecked Sendable {
 
     /// `/usr/bin/sample <pid> 1 -file <path>`: one second of every thread's stack. Never called on
     /// the main thread, which is the one that isn't answering.
-    static func runSample(pid: Int32, file: URL, timeout: TimeInterval) {
-        _ = try? ProcessRunner.run("/usr/bin/sample", [String(pid), "1", "-file", file.path],
-                                   errorOutput: .discard, timeout: timeout, outputLimit: 64_000)
+    /// Nil once the file is there, else why it isn't.
+    static func runSample(pid: Int32, file: URL, timeout: TimeInterval) -> String? {
+        guard let result = try? ProcessRunner.run("/usr/bin/sample", [String(pid), "1", "-file", file.path],
+                                                  errorOutput: .discard, timeout: timeout, outputLimit: 64_000)
+        else { return "sample-could-not-start" }
+        if FileManager.default.fileExists(atPath: file.path) { return nil }
+        return result.timedOut ? "timed-out-after-\(Int(timeout))-s" : "sample-exited-\(result.status)-without-a-file"
     }
 
     /// Keeps the newest `count` samples (their names sort by time) and deletes the rest.

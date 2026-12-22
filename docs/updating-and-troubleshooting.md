@@ -633,8 +633,11 @@ busy. `main-block: kind=process caller=<file>:<line> exe=<name> ms=<duration>`
 is a command that was run on the main thread. `main-stall: start sample=<path>`
 and `main-stall: end ms=<duration>` mark a stretch of 2 seconds or more in which
 the main thread took no work; the sample is one second of every thread's stack,
-in `~/Library/Logs/Cantrip-main-stalls/` (at most 6 an hour, the newest 20 kept;
-`sample=none` when that limit is reached).
+in `~/Library/Logs/Cantrip-main-stalls/` (at most 24 an hour, the newest 60 kept).
+A stall without a sample says why: `start sample=skipped reason=…` when that
+limit is reached, `start sample=later` and then either `main-stall: sample=<path>`
+or `end … sample=missed reason=…` when two samples were still being written, and
+`main-stall: sample=failed reason=… file=<name>` when the file couldn't be written.
 
 When a log line can't be written (a full disk, a log folder Cantrip can't write
 to), Cantrip keeps running and drops the line. It says so at most once a minute

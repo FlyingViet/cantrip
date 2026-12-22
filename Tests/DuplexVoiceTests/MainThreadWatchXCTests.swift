@@ -113,11 +113,11 @@ final class MainThreadWatchXCTests: XCTestCase {
         var tracker = MainThreadStallTracker()
         XCTAssertEqual(tracker.tick(now: 10), .ping(id: 1))
         XCTAssertNil(tracker.tick(now: 11))
-        XCTAssertEqual(tracker.tick(now: 12), .stallStarted(sample: true))
+        XCTAssertEqual(tracker.tick(now: 12), .stallStarted(.sample))
         // No second ping and no second start while it lasts.
         XCTAssertNil(tracker.tick(now: 13))
         XCTAssertNil(tracker.tick(now: 40))
-        XCTAssertEqual(tracker.answered(id: 1, now: 80.5), .stallEnded(milliseconds: 70_500))
+        XCTAssertEqual(tracker.answered(id: 1, now: 80.5), .stallEnded(milliseconds: 70_500, missed: false))
         XCTAssertEqual(tracker.tick(now: 81), .ping(id: 2))
         XCTAssertNil(tracker.answered(id: 2, now: 81.1))
     }
@@ -127,7 +127,7 @@ final class MainThreadWatchXCTests: XCTestCase {
         XCTAssertEqual(tracker.tick(now: 0), .ping(id: 1))
         XCTAssertNil(tracker.answered(id: 7, now: 0.1))
         XCTAssertNil(tracker.tick(now: 1), "ping 1 is still out")
-        XCTAssertEqual(tracker.tick(now: 2), .stallStarted(sample: true))
+        XCTAssertEqual(tracker.tick(now: 2), .stallStarted(.sample))
     }
 
     /// One stall at `start`: ping, two silent seconds, the start (returned), then the answer.
@@ -135,28 +135,42 @@ final class MainThreadWatchXCTests: XCTestCase {
         guard case .ping(let id) = tracker.tick(now: start) else { return nil }
         let started = tracker.tick(now: start + 2)
         _ = tracker.answered(id: id, now: start + 3)
-        if sampleDone { tracker.sampleFinished() }
+        if sampleDone { XCTAssertNil(tracker.sampleFinished(now: start + 3)) }
         return started
     }
 
-    func testSixSamplesAnHourAndTheStallsAfterThemAreStillCounted() {
-        var tracker = MainThreadStallTracker()
+    func testTheHourlyLimitAndTheStallsAfterItAreStillCounted() {
+        var limits = MainThreadStallTracker.Limits()
+        limits.samplesPerHour = 6
+        var tracker = MainThreadStallTracker(limits: limits)
         for index in 0..<6 {
-            XCTAssertEqual(stall(&tracker, at: TimeInterval(index) * 60), .stallStarted(sample: true), "stall \(index)")
+            XCTAssertEqual(stall(&tracker, at: TimeInterval(index) * 60), .stallStarted(.sample), "stall \(index)")
         }
-        XCTAssertEqual(stall(&tracker, at: 600), .stallStarted(sample: false))
-        XCTAssertEqual(stall(&tracker, at: 3000), .stallStarted(sample: false))
+        XCTAssertEqual(stall(&tracker, at: 600), .stallStarted(.hourlyLimit))
+        XCTAssertEqual(stall(&tracker, at: 3000), .stallStarted(.hourlyLimit))
         // The first sample was taken at 2 s: an hour later there is room for one more.
-        XCTAssertEqual(stall(&tracker, at: 3601), .stallStarted(sample: true))
-        XCTAssertEqual(stall(&tracker, at: 3610), .stallStarted(sample: false))
+        XCTAssertEqual(stall(&tracker, at: 3601), .stallStarted(.sample))
+        XCTAssertEqual(stall(&tracker, at: 3610), .stallStarted(.hourlyLimit))
     }
 
-    func testNoSecondSampleWhileOneIsStillBeingWritten() {
+    /// Six of the ten unexplained stalls of 2026-12-21 came seconds after another, while its sample
+    /// was still being written.
+    func testAStallWhileSamplesAreBeingWrittenGetsItsOwnWhenOneIsDone() {
         var tracker = MainThreadStallTracker()
-        XCTAssertEqual(stall(&tracker, at: 0, sampleDone: false), .stallStarted(sample: true))
-        XCTAssertEqual(stall(&tracker, at: 10, sampleDone: false), .stallStarted(sample: false))
-        tracker.sampleFinished()
-        XCTAssertEqual(stall(&tracker, at: 20), .stallStarted(sample: true))
+        XCTAssertEqual(stall(&tracker, at: 0, sampleDone: false), .stallStarted(.sample))
+        XCTAssertEqual(stall(&tracker, at: 5, sampleDone: false), .stallStarted(.sample), "one still being written doesn't stop the next")
+
+        XCTAssertEqual(tracker.tick(now: 10), .ping(id: 3))
+        XCTAssertEqual(tracker.tick(now: 12), .stallStarted(.later), "no third at once")
+        XCTAssertEqual(tracker.sampleFinished(now: 13), .sampleNow, "still stalled: sampled now")
+        XCTAssertEqual(tracker.answered(id: 3, now: 14), .stallEnded(milliseconds: 4_000, missed: false))
+
+        XCTAssertEqual(tracker.tick(now: 20), .ping(id: 4))
+        XCTAssertEqual(tracker.tick(now: 22), .stallStarted(.later))
+        XCTAssertEqual(tracker.answered(id: 4, now: 22.5), .stallEnded(milliseconds: 2_500, missed: true), "it says it has none")
+        XCTAssertNil(tracker.sampleFinished(now: 23), "a stall that is over isn't sampled")
+        XCTAssertNil(tracker.sampleFinished(now: 24))
+        XCTAssertEqual(stall(&tracker, at: 30), .stallStarted(.sample))
     }
 
     // MARK: Against the real main queue
@@ -174,6 +188,7 @@ final class MainThreadWatchXCTests: XCTestCase {
         environment.sample = { pid, file, _ in
             sampled.add("\(pid) \(file.path)")
             try? Data("sample".utf8).write(to: file)
+            return nil
         }
         var limits = MainThreadStallTracker.Limits()
         limits.pingInterval = 0.1
@@ -211,10 +226,52 @@ final class MainThreadWatchXCTests: XCTestCase {
         XCTAssertEqual(sampled.all, ["\(getpid()) \(path)"])
     }
 
+    /// Every stall on the real main queue leaves a sample's path or the reason it has none.
+    func testEveryStallLogsASampleOrTheReasonItHasNone() throws {
+        let lines = Lines()
+        let failing = Lines()
+        var environment = MainThreadStallDetector.Environment()
+        environment.log = { lines.add($0) }
+        environment.sample = { _, file, _ in
+            failing.add(file.path)
+            return failing.all.count == 1 ? "timed-out-after-20-s" : nil
+        }
+        var limits = MainThreadStallTracker.Limits()
+        limits.pingInterval = 0.05
+        limits.stallAfter = 0.2
+        limits.samplesPerHour = 2
+        let detector = MainThreadStallDetector(directory: directory, limits: limits, environment: environment)
+        detector.start()
+        defer { detector.stop() }
+        for stall in 1...3 {
+            let answered = expectation(description: "answering before stall \(stall)")
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { answered.fulfill() }
+            wait(for: [answered], timeout: 10)
+            Thread.sleep(forTimeInterval: 0.6)
+        }
+        let settled = expectation(description: "last answer logged")
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) { settled.fulfill() }
+        wait(for: [settled], timeout: 10)
+
+        let starts = lines.all.filter { $0.hasPrefix("main-stall: start ") }
+        XCTAssertEqual(starts.count, 3, "\(lines.all)")
+        for start in starts.prefix(2) { XCTAssertTrue(start.hasPrefix("main-stall: start sample=\(directory.path)/main-stall-"), start) }
+        XCTAssertEqual(starts.last, "main-stall: start sample=skipped reason=2-taken-in-the-last-hour")
+        let failed = lines.all.filter { $0.hasPrefix("main-stall: sample=failed reason=timed-out-after-20-s file=main-stall-") }
+        XCTAssertEqual(failed.count, 1, "\(lines.all)")
+        XCTAssertFalse(lines.all.contains { $0.contains("sample=none") })
+        print("stall evidence: " + lines.all.map { $0.replacingOccurrences(of: directory.path, with: "…") }.joined(separator: " | "))
+    }
+
+    func testASampleThatCannotBeWrittenSaysWhy() {
+        let nowhere = URL(fileURLWithPath: "/nonexistent-\(UUID().uuidString)/x.txt")
+        XCTAssertNotNil(MainThreadStallDetector.runSample(pid: getpid(), file: nowhere, timeout: 30))
+    }
+
     func testSampleWritesEveryThreadsStackOfThisProcess() throws {
         let file = MainThreadStallDetector.sampleFile(in: directory, at: Date())
 
-        MainThreadStallDetector.runSample(pid: getpid(), file: file, timeout: 60)
+        XCTAssertNil(MainThreadStallDetector.runSample(pid: getpid(), file: file, timeout: 60))
 
         let text = try String(contentsOf: file, encoding: .utf8)
         XCTAssertTrue(text.contains("Call graph:"), String(text.prefix(300)))

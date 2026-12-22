@@ -90,11 +90,12 @@
   "contract-transcript-saves-off-main": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "persistTranscript hands its database work to the ordered background queue, message reads and the exit drain wait for it, and no thread queries the database while holding seqLock"},
   "suite-cli-saved-tabs-off-main": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SavedTabCommandsXCTests: the handoffs report and the tab and queue commands on a closed tab leave the main thread free while other threads hold both database connections, and the report and tab text are byte for byte those of the direct path"},
   "contract-cli-saved-tabs-off-main": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the CLI server prepares a request before answering it, and the preparation reads saved tabs on its own queue"},
+  "contract-main-stall-says-why-unsampled": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a stall that gets no sample logs why: the hourly limit, earlier samples still being written, or a sample that failed"},
   "suite-smart-tier-routes-unpinned": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SmartTierRoutingXCTests on the real ChatSession and router: an automated child-tab first turn with an inherited pin is routed (deep kept), an owner pin is not, a model at its own usage limit yields to the next on the same backend, and the inherited flag survives a reload"},
   "contract-smart-tier-inherited-pin-not-owner-pin": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "inherited pins are not owner pins, child tabs copy pins as inherited, and smart routing runs before the backup chain and no longer skips automated turns"},
   "suite-tab-model-cli": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "TabModelCLIXCTests: cantrip tab model get and set through the real CLI socket and HostControl, revision-checked, refusals for stale revisions, unknown models and backends and unrelated tabs; inherited pins survive a same-selection re-save and stay off the wire"},
   "contract-tab-model-revision-checked-and-guarded": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "cantrip tab model resolves the tab with the steer/pause authorization, saves through the revision-checked updateModelSettings, refuses unverified callers, keeps a re-saved inherited pin inherited and keeps inherited off the wire"},
-  "suite-main-thread-watch": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "MainThreadWatchXCTests: a real command run on the main thread is reported once with the caller's file and line, the command's name without its arguments and the time waited, and one run off the main thread is not; a ping left unanswered for 2 s is one stall until it is answered, with at most 6 samples an hour and none while one is being written; a really blocked main thread logs one start with a sample file and one end; /usr/bin/sample of the test process writes every thread's stack; only the newest 20 sample files are kept"},
+  "suite-main-thread-watch": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "MainThreadWatchXCTests: a real command run on the main thread is reported once with the caller's file and line, the command's name without its arguments and the time waited, and one run off the main thread is not; a ping left unanswered for 2 s is one stall until it is answered, with at most 24 samples an hour and two being written at once; every stall logs its sample's path or the reason it has none; the sample names every thread"},
   "contract-familiar-approve-route-passes-edit": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the suggestions route passes the request's edited prompt to HomeSuggestions.accept and starts the work from the suggestion it returns"},
   "contract-familiar-edit-needs-host-support": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Familiar approves an edit in place only when the Mac reports supportsEditedApproval; otherwise Edit hands the text to the companion"},
   "suite-state-read-connection": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "StateReadConnectionXCTests: a long read on the read connection blocks neither sessionUpdatedAt nor a write, cached row counts and cached session times follow every write and rollback, retrieval returns before the blob cleanup"},
@@ -268,7 +269,7 @@
    "title": "Engine requests waited over a second for the main thread (131 of 17,863 in 16 hours, worst 70 s), and nothing recorded what the main thread was doing",
    "refs": {"handoffs": [], "commits": []},
    "status": "unresolved",
-   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-20: measurement only, on a branch, in no installed build. Every ProcessRunner.run made on the main thread now logs main-block with its caller's file and line, the command's name and the time waited. A detector pings the main queue every second and, for a ping unanswered after 2 s, logs main-stall start with one /usr/bin/sample of the process (at most 6 an hour, newest 20 files kept) and main-stall end with the duration. No caller has been ranked and this change moves nothing off the main thread. Negative controls seen: with runs off the main thread reported too, testACommandRunOffTheMainThreadIsNotReported fails; with the two-second limit never reached, 5 tests fail, the really blocked main thread among them; with the hourly sample limit ignored, 2 tests fail."},
+   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-21: first ran on a host from a private build on 2026-12-20; on the main branch since, pending install. Every ProcessRunner.run made on the main thread now logs main-block with its caller's file and line, the command's name and the time waited. A detector pings the main queue every second and, for a ping unanswered after 2 s, logs main-stall start with one /usr/bin/sample of the process (at most 6 an hour, newest 20 files kept) and main-stall end with the duration. No caller has been ranked and this change moves nothing off the main thread. Negative controls seen: with runs off the main thread reported too, testACommandRunOffTheMainThreadIsNotReported fails; with the two-second limit never reached, 5 tests fail, the really blocked main thread among them; with the hourly sample limit ignored, 2 tests fail."},
    "obligations": ["suite-main-thread-watch"]
   },
   {
@@ -512,6 +513,14 @@
    "obligations": ["suite-cli-saved-tabs-off-main", "contract-cli-saved-tabs-off-main"]
   },
   {
+   "id": "main-stalls-without-a-sample",
+   "title": "10 of 18 main-thread stalls on 2026-12-21 logged sample=none, so their cause is unknown: 6 came while the sample of a stall seconds earlier was still being written, 4 after the limit of 6 samples an hour",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "fixed",
+   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-21: MainThreadWatchXCTests pass; with a skipped sample logged as sample=none again, the suite fails."},
+   "obligations": ["suite-main-thread-watch", "contract-main-stall-says-why-unsampled"]
+  },
+  {
    "id": "snapshot-publish-encodes-home-list-on-main-thread",
    "title": "Every publish of the remote snapshot encoded the whole Home task list twice on the main thread, changed or not, and every main-queue turn with a change published one: 13 stalls of 2.0 to 4.5 s in 50 minutes on a busy Mac, the publish in 5 of 6 samples",
    "refs": {"handoffs": [], "commits": []},
@@ -675,8 +684,8 @@
    "id": "engine-main-thread-callers-unranked",
    "entry": "engine-main-thread-waits-over-a-second",
    "kind": "external wait",
-   "summary": "No instrumented build has run on a host: the callers that block the engine's main thread are not ranked, and no fix has been chosen from data.",
-   "evidence": "2026-12-20: the suite proves the two log lines and a sample of the test process. The engine has not run with them.",
+   "summary": "The callers were ranked on 2026-12-21 from a day on a host and their fixes are pending install; a further day has not been measured.",
+   "evidence": "2026-12-21: 17 stalls (74 s) in a day; 16 were the unreferenced-blob scan after a Home run. Later that day, transcript saves, CLI reports and the snapshot publish. Each has its own entry.",
    "closes_when": "An instrumented build runs for a day on a host, the callers are ranked by blocked time from main-block, main-stall and the samples, each ranked fix lands, and a further day shows no remote-request with main_wait_ms over 1000 and no main-stall."
   },
   {
