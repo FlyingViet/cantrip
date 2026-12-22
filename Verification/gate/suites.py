@@ -143,6 +143,12 @@ def _shell_suite(command: str, timeout: int = 5400):
     return run
 
 
+def uncovered_targets(package: str, inputs) -> list:
+    """Folders of Package.swift's targets that a suite's cache key doesn't watch: a change there would
+    be answered with the result from before it."""
+    return sorted(p for p in re.findall(r'path: "([^"]+)"', package) if not (p + "/").startswith(tuple(inputs)))
+
+
 APPLE_CLIENT_INPUTS = ("Clients/CantripIOS/",)
 FEATURE_MAP_INPUTS = ("docs/feature-map.json", "Scripts/cantrip-verify")
 
@@ -150,8 +156,9 @@ SUITES = [
     Suite("tlc", "TLC model checking (make check-formal)",
           ("Specs/tla/", "Scripts/check-formal.sh", "Scripts/export_tla_statechart.py"), run_tlc),
     Suite("swift-host", "Swift recorders and host suites (swift test)",
-          ("Sources/Cantrip/", "Tests/DuplexVoiceTests/", "Package.swift", "Verification/fixtures/corpus/",
-           "Specs/turn-events/"),
+          ("Sources/Cantrip/", "Sources/CantripCluster/", "Tests/DuplexVoiceTests/", "Tests/ClusterHostTests/",
+           "Tests/ClusterKernelTests/", "Tests/Fixtures/cluster/", "Package.swift", "Package.resolved",
+           "Verification/fixtures/", "Specs/turn-events/", "Scripts/cantrip"),
           run_swift_host),
     Suite("make-check", "make check", None, run_make_check),
     # Referenced suites: simulators and full builds. `--full` runs them; the stamp doesn't need them.

@@ -45,6 +45,7 @@ def evaluate(root: Path, payloads: Dict[str, dict]) -> Tuple[List[Result], dict]
     results += contracts.run_all(root)
     results += obligations.existing_suites(swift, check)
     results.append(obligations.fixtures_current())
+    results.append(obligations.swift_inputs_complete())
     try:
         ledger = ledger_module.load(root)
     except (OSError, ValueError) as error:

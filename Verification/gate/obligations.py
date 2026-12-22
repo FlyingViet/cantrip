@@ -765,6 +765,21 @@ def fixtures_current() -> Result:
                 "reported as stale" if edited == [victim] else f"reported {edited}"))
 
 
+def swift_inputs_complete() -> Result:
+    from .suites import SUITES, uncovered_targets
+    package = (VERIFICATION.parent / "Package.swift").read_text()
+    inputs = next(s for s in SUITES if s.name == "swift-host").inputs
+    missing = uncovered_targets(package, inputs)
+    # The inputs until 2026-12-21: a changed cluster source or test got the cached result.
+    before = uncovered_targets(package, ("Sources/Cantrip/", "Tests/DuplexVoiceTests/", "Package.swift"))
+    caught = {"Sources/CantripCluster", "Tests/ClusterHostTests", "Tests/ClusterKernelTests"} <= set(before)
+    return Result(
+        "gate-swift-inputs-complete", "GOVERNANCE", not missing,
+        "every Swift target's folder is in the key of the cached Swift suite" if not missing
+        else "changes here would get a cached result: " + ", ".join(missing),
+        Control("the inputs without the cluster targets", caught, "reported: " + ", ".join(before)))
+
+
 # --- EXISTING SUITES --------------------------------------------------------------------------
 
 def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[Result]:
