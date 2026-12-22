@@ -1,18 +1,12 @@
 // Browser Remote slash-command suggestions: runs the web client's own matching, choosing and
 // caching functions, read from the webAppTemplate Swift string literal.
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const swift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp.swift`, "utf8");
 const connectorsSwift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp+Connectors.swift`, "utf8");
-const repliesSwift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp+Replies.swift`, "utf8");
-const queueSwift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp+Queue.swift`, "utf8");
-const activitySwift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp+Activity.swift`, "utf8");
-const checkpointsSwift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp+Checkpoints.swift`, "utf8");
-const replyCheckpointsSwift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp+ReplyCheckpoints.swift`, "utf8");
-const streamingSwift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp+Streaming.swift`, "utf8");
 let failures = 0, passes = 0;
 function expect(condition, message) {
     if (condition) passes++;
@@ -49,22 +43,17 @@ function extractSwiftMultilineLiteral(source, declaration) {
     if (bodyEnd < 0) throw new Error(`Unterminated multiline literal for ${declaration}`);
     return source.slice(bodyStart, bodyEnd);
 }
-const templateInterpolations = {
-    "RemoteControlServer.webAppStreamingScript": extractSwiftMultilineLiteral(streamingSwift, "static let webAppStreamingScript"),
-    "RemoteControlServer.webAppReplyStyles": extractSwiftMultilineLiteral(repliesSwift, "static let webAppReplyStyles"),
-    "RemoteControlServer.webAppReplyScript": extractSwiftMultilineLiteral(repliesSwift, "static let webAppReplyScript"),
-    "RemoteControlServer.webAppQueueStyles": extractSwiftMultilineLiteral(queueSwift, "static let webAppQueueStyles"),
-    "RemoteControlServer.webAppQueueScript": extractSwiftMultilineLiteral(queueSwift, "static let webAppQueueScript"),
-    "RemoteControlServer.webAppActivityStyles": extractSwiftMultilineLiteral(activitySwift, "static let webAppActivityStyles"),
-    "RemoteControlServer.webAppCheckpointStyles": extractSwiftMultilineLiteral(checkpointsSwift, "static let webAppCheckpointStyles"),
-    "RemoteControlServer.webAppCheckpointScript": extractSwiftMultilineLiteral(checkpointsSwift, "static let webAppCheckpointScript"),
-    "RemoteControlServer.webAppReplyCheckpointScript": extractSwiftMultilineLiteral(replyCheckpointsSwift, "static let webAppReplyCheckpointScript"),
-    "RemoteControlServer.webAppActivityScript": extractSwiftMultilineLiteral(activitySwift, "static let webAppActivityScript"),
-};
+// Every script and style the template pulls in, found by name, so a new one needs no entry here.
+const webAppSources = readdirSync(`${root}Sources/Cantrip/RemoteControl`).filter(name => /^RemoteWebApp.*\.swift$/.test(name))
+    .map(name => readFileSync(`${root}Sources/Cantrip/RemoteControl/${name}`, "utf8"));
+function webAppPart(name) {
+    const declaration = `static let ${name}`;
+    const source = webAppSources.find(text => text.includes(`${declaration} = #"""`) || text.includes(`${declaration} = """`));
+    if (!source) throw new Error(`The web template uses ${name}, which no RemoteWebApp file defines`);
+    return extractSwiftMultilineLiteral(source, declaration);
+}
 function expandTemplateInterpolations(text) {
-    return text.replace(/\\\(RemoteControlServer\.(webAppReplyStyles|webAppReplyScript|webAppQueueStyles|webAppQueueScript|webAppActivityStyles|webAppActivityScript|webAppCheckpointStyles|webAppCheckpointScript|webAppReplyCheckpointScript|webAppStreamingScript)\)/g, (_, name) =>
-        templateInterpolations[`RemoteControlServer.${name}`]
-    );
+    return text.replace(/\\\(RemoteControlServer\.(webApp\w+)\)/g, (_, name) => webAppPart(name));
 }
 function templateSlice(startMarker, endMarker) {
     const template = expandTemplateInterpolations(swift.slice(swift.indexOf('static let webAppTemplate = """')));
@@ -525,7 +514,7 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
     });
     vm.runInContext(templateSlice("    function isAssistantReply(", "    function browserSlot("), context);
     vm.runInContext(templateSlice("    function webLiveReplyID(", "    function applyWebStatus("), context);
-    vm.runInContext(swiftUnescape(templateInterpolations["RemoteControlServer.webAppReplyCheckpointScript"]), context);
+    vm.runInContext(swiftUnescape(webAppPart("webAppReplyCheckpointScript")), context);
     vm.runInContext(templateSlice("    function appendReplyText(", "    function renderPinnedSubagents("), context);
     const liveReply = {
         id: "r-live", role: "assistant", text: "Note one.\n\nNote two.",
@@ -607,7 +596,7 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
         queueAction() {},
         render() {},
     });
-    vm.runInContext(swiftUnescape(templateInterpolations["RemoteControlServer.webAppQueueScript"]), waitContext);
+    vm.runInContext(swiftUnescape(webAppPart("webAppQueueScript")), waitContext);
     const futureUntil = Math.floor(Date.now() / 1000) + 1800;
     const waitTab = {
         id: "tab-w", title: "Studio Bench", isStreaming: false, pendingInputCount: 0, queuedCount: 0,
@@ -744,7 +733,7 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
         openAgentOutputModal() {},
         api: async () => ({}),
     });
-    vm.runInContext(swiftUnescape(templateInterpolations["RemoteControlServer.webAppActivityScript"]), actContext);
+    vm.runInContext(swiftUnescape(webAppPart("webAppActivityScript")), actContext);
     const baseSec = 1765500000;
     const msgs = [
         { id: "u1", role: "user", text: "Run tests and consult", createdAt: baseSec },
@@ -799,7 +788,7 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
                 return { action: card(path.split("/").at(-1), 5, { state: "succeeded", actions: [], statusLine: "Approved" }) };
             },
         });
-        vm.runInContext(swiftUnescape(templateInterpolations["RemoteControlServer.webAppActivityScript"]), ctx);
+        vm.runInContext(swiftUnescape(webAppPart("webAppActivityScript")), ctx);
         vm.runInContext(templateSlice("    const actionCardNotes=", "    function openActionBrokerEditor("), ctx);
         vm.runInContext(templateSlice("    function childChip(", "    function childExcerpt("), ctx);
         const count = () => collectText(button), live = () => collectText(panel);
@@ -869,7 +858,7 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
             appendProse(parent, text) { parent.append(text); },
             api: async path => { fetched.push(path); return {}; },
         });
-        vm.runInContext(swiftUnescape(templateInterpolations["RemoteControlServer.webAppActivityScript"]), fContext);
+        vm.runInContext(swiftUnescape(webAppPart("webAppActivityScript")), fContext);
         const t0 = 1765500000;
         const shell = { id: "step:s1", kind: "step", title: "Launch 6 more sync-GPU reps", toolName: "Shell", state: "succeeded", startedAt: t0, finishedAt: t0 + 20, timelineAt: t0 + 20,
             detail: '{ "command": "ssh studio run-bench" }', logText: "[verify-gate] PASS (62/62)" };
@@ -972,7 +961,7 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
             };
         },
     });
-    vm.runInContext(swiftUnescape(templateInterpolations["RemoteControlServer.webAppActivityScript"]), rContext);
+    vm.runInContext(swiftUnescape(webAppPart("webAppActivityScript")), rContext);
     const rSession = {
         id: "tab-r1",
         title: "Cantrip",
@@ -1050,7 +1039,7 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
         webTextLength: s => s.length});
     Object.assign(rContext, {performance, matchMedia: () => ({addEventListener() {}}),
         renderProgress() {}, appendReplyText(node, msg) { node.textContent = msg.text; }});
-    vm.runInContext(swiftUnescape(templateInterpolations["RemoteControlServer.webAppStreamingScript"]), rContext);
+    vm.runInContext(swiftUnescape(webAppPart("webAppStreamingScript")), rContext);
     vm.runInContext(templateSlice("    function applyWebSSEEvent(", "    function syncWebSSE("), rContext);
     const push = (type, payload) => rContext.applyWebSSEEvent(progressID, type,
         {sessionID: progressID, messageID: "reply", ...payload});
@@ -1127,7 +1116,7 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
         setTimeout,
         expanded: autoExpanded,
     });
-    vm.runInContext(swiftUnescape(templateInterpolations["RemoteControlServer.webAppReplyScript"]), autoContext);
+    vm.runInContext(swiftUnescape(webAppPart("webAppReplyScript")), autoContext);
     const waitRaw = '(Automated: your wait \u201cWaits for nightly build to finish\u201d ended: process 77469 exited with status 0 after 23 min.)\n\nIts last output (/Users/example/.cache/Cantrip/home/waits/EXAMPLE-WAIT.log):\n```\n1390.83 real\n```\n\nDo the step it was waiting for now, or say why not.';
     const parsedWait = autoContext.parseAutomatedNotice(waitRaw);
     same(parsedWait.kind, "wait", "Web parses wait wake-up kind");
@@ -1160,7 +1149,7 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
         statusIcon: state => Object.assign(makeNode("icon"), { state }),
         appendProse: (parent, text) => parent.append(Object.assign(makeNode("p"), { textContent: text })),
     });
-    vm.runInContext(swiftUnescape(templateInterpolations["RemoteControlServer.webAppReplyCheckpointScript"]), replyContext);
+    vm.runInContext(swiftUnescape(webAppPart("webAppReplyCheckpointScript")), replyContext);
     const replyCases = JSON.parse(readFileSync(`${root}Specs/turn-events/reply-checkpoints.v1.json`, "utf8")).cases;
     expect(replyCases.length > 0, "the shared checkpoint cases load");
     for (const { name, reply, streaming, after, pieces } of replyCases) {
@@ -1184,7 +1173,7 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
         api: async () => ({}),
         setTimeout,
     });
-    vm.runInContext(swiftUnescape(templateInterpolations["RemoteControlServer.webAppCheckpointScript"]), ckptContext);
+    vm.runInContext(swiftUnescape(webAppPart("webAppCheckpointScript")), ckptContext);
     const pill = ckptContext.renderWebCheckpointPill(
         { id: "tab-1" },
         { checkpointID: "ckpt-1", fileCount: 3, additions: 42, deletions: 7, kind: "turn" }
@@ -1413,7 +1402,7 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
         followOutput: false, touchScrolling: false, suppressScroll: false, positionConversation() { scrolls++; },
         render(session) { redraws++; context.mounted = body(session.messages.at(-1).text); }
     });
-    vm.runInContext(swiftUnescape(templateInterpolations["RemoteControlServer.webAppStreamingScript"]), context);
+    vm.runInContext(swiftUnescape(webAppPart("webAppStreamingScript")), context);
     vm.runInContext(templateSlice("    let sseAbort=", "    function syncWebSSE("), context);
     const delta = (offset, value) => context.applyWebSSEEvent("s", "textDelta", { sessionID: "s", messageID: "a", offset, delta: value });
     const tick = t => {
