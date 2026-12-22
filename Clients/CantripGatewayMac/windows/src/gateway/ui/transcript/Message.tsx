@@ -39,6 +39,8 @@ import { MentionText } from "./TabMentions";
 import { MuseRequestCard } from "./MuseRequest";
 import { ActionBrokerCard } from "./ActionBrokerCard";
 import { Markdown, type InlineImages } from "./Markdown";
+import { ReplyMarkdown } from "./ReplyMarkdown";
+import { checkpointTitle, countCheckpoints, replyPieces } from "./replyCheckpoints";
 import { latestNote, replyBlockStarts, workFold, workSummary, type WorkFold } from "./workNotes";
 import { CardStack } from "./Cards";
 import { PrivacyBadgeLine } from "./PrivacyBadge";
@@ -333,15 +335,18 @@ function ReasoningStepRow(props: { step: RemoteReasoningStep; number: number; cu
 }
 
 /** Reply text with each finished subagent card after the block it ended on; `base` blocks came before `text`. */
-function ReplyParts(props: { text: string; message: RemoteMessage; session: RemoteSessionSummary; settled: RemoteSubagent[]; base: number }): JSX.Element {
+function ReplyParts(props: { text: string; message: RemoteMessage; session: RemoteSessionSummary; settled: RemoteSubagent[]; base: number; streaming: boolean; checkpointsBefore?: number }): JSX.Element {
   const { message, session, text } = props;
   const images = session.isLocalPrivate ? null : inlineImages(session.id, message.images);
+  let checkpoints = props.checkpointsBefore ?? 0;
   const part = (value: string, key: string) => {
     if (!value.trim()) return null;
+    const checkpointsBefore = checkpoints;
+    checkpoints += countCheckpoints(value);
     // Private Local renders Markdown like other tabs but never loads an image.
     return session.isLocalPrivate || message.isLocalPrivate
-      ? <Markdown key={key} text={value} remoteImages={false} />
-      : <Markdown key={key} text={value} images={images} />;
+      ? <ReplyMarkdown key={key} text={value} remoteImages={false} streaming={props.streaming} checkpointsBefore={checkpointsBefore} />
+      : <ReplyMarkdown key={key} text={value} images={images} streaming={props.streaming} checkpointsBefore={checkpointsBefore} />;
   };
   if (!props.settled.length) return <>{part(text, "t")}</>;
   const groups = new Map<number, RemoteSubagent[]>();
@@ -362,11 +367,30 @@ function ReplyParts(props: { text: string; message: RemoteMessage; session: Remo
   return <>{out}</>;
 }
 
+/** The newest note's text, or the name of the checkpoint it is: a row's label never quotes one. */
+function latestNoteLabel(notes: string): string {
+  const last = replyPieces(latestNote(notes), true, checkpointsBeforeLatestNote(notes)).at(-1);
+  return last && "part" in last ? checkpointTitle(last.part) : latestNote(notes);
+}
+
+function checkpointsBeforeLatestNote(notes: string): number {
+  return Math.max(0, countCheckpoints(notes) - countCheckpoints(latestNote(notes)));
+}
+
+/** The newest note while the reply runs; a checkpoint is its row. */
+function LatestNote(props: { notes: string }): JSX.Element {
+  const note = latestNote(props.notes);
+  const checkpointsBefore = checkpointsBeforeLatestNote(props.notes);
+  return countCheckpoints(note)
+    ? <ReplyMarkdown text={note} streaming checkpointsBefore={checkpointsBefore} />
+    : <div class="reasoning-now"><Markdown text={note} /></div>;
+}
+
 /** The folded notes above a reply's answer: Working and the latest note while it runs, "3 notes · 12 steps" when done. */
 function WorkNotes(props: { fold: WorkFold; children: ComponentChildren }): JSX.Element {
   const [expanded, setExpanded] = useState(false);
   const { fold } = props;
-  const latest = fold.working ? latestNote(fold.notes) : "";
+  const latest = fold.working ? latestNoteLabel(fold.notes) : "";
   return (
     <div class="reasoning work-notes">
       <button type="button" class="reasoning-toggle" aria-expanded={expanded ? "true" : "false"}
@@ -400,14 +424,15 @@ function ReplyText(props: { message: RemoteMessage; session: RemoteSessionSummar
       <span class="space-launch-cta">Open Space ›</span>
     </button>
   ) : null;
-  if (!fold) return <><ReplyParts text={text} message={message} session={session} settled={settled} base={0} />{spaceLaunch}</>;
+  if (!fold) return <><ReplyParts text={text} message={message} session={session} settled={settled} base={0} streaming={props.streaming} />{spaceLaunch}</>;
   return (
     <>
       <WorkNotes fold={fold}>
-        <ReplyParts text={fold.notes} message={message} session={session} base={0}
+        <ReplyParts text={fold.notes} message={message} session={session} base={0} streaming={false}
           settled={settled.filter((agent) => (agent.textBlock ?? 0) <= fold.noteBlocks)} />
       </WorkNotes>
-      <ReplyParts text={fold.answer} message={message} session={session} base={fold.noteBlocks}
+      <ReplyParts text={fold.answer} message={message} session={session} base={fold.noteBlocks} streaming={props.streaming}
+        checkpointsBefore={countCheckpoints(fold.notes)}
         settled={settled.filter((agent) => (agent.textBlock ?? 0) > fold.noteBlocks)} />
       {spaceLaunch}
     </>
@@ -920,9 +945,10 @@ export function MessageRow(props: {
           {!isError ? (
             foldForCleanAnswer ? (
               foldForCleanAnswer.answer.trim() ? (
-                <ReplyParts text={foldForCleanAnswer.answer} message={message} session={session} settled={[]} base={foldForCleanAnswer.noteBlocks} />
+                <ReplyParts text={foldForCleanAnswer.answer} message={message} session={session} settled={[]} base={foldForCleanAnswer.noteBlocks}
+                  streaming={props.streaming} checkpointsBefore={countCheckpoints(foldForCleanAnswer.notes)} />
               ) : props.streaming && latestNote(foldForCleanAnswer.notes) ? (
-                <div class="reasoning-now"><Markdown text={latestNote(foldForCleanAnswer.notes)} /></div>
+                <LatestNote notes={foldForCleanAnswer.notes} />
               ) : null
             ) : (
               <ReplyText message={message} session={session} settled={hasActivityStrip ? [] : settled} streaming={props.streaming} />

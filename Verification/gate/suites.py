@@ -32,7 +32,7 @@ SWIFT_FILTER = "|".join([
     "SmartTierRoutingXCTests", "HomeRunBlobCleanupXCTests", "StorageUpkeepMainThreadXCTests",
     "MainThreadWorkXCTests", "GatesApprovalXCTests", "SavedTabCommandsXCTests", "TranscriptSaveXCTests", "RemoteSnapshotPublishXCTests",
     "TabModelCLIXCTests", "TabChecksXCTests",
-    "TurnContractConformanceXCTests", "BackendCheckpointConformanceXCTests",
+    "TurnContractConformanceXCTests", "BackendCheckpointConformanceXCTests", "ReplyCheckpointsXCTests",
     "ClusterParityXCTests", "ClusterKernelXCTests", "ClusterHostXCTests",
     "MainThreadWatchXCTests",
     "ClusterDevicesPageXCTests", "ClusterSettingsXCTests", "SingleDeviceSettingsParityXCTests",
@@ -44,7 +44,7 @@ TRACE_FILES = ("limit_classification.json", "replay_window.json", "sse_traces.js
                "prompt_traces.json", "relay_decisions.json", "relay_traces.json", "log_write_failures.json",
                "engine_recovery.json", "familiar_roundups.json",
                "familiar_approvals.json", "handoff_proved_later.json", "context_checkpoints.json",
-               "turn_contract.json", "model_scoped_limits.json")
+               "turn_contract.json", "model_scoped_limits.json", "reply_checkpoints.json")
 
 
 @dataclass

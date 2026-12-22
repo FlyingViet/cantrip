@@ -156,6 +156,21 @@ export function parseCheckpoint(reply: string): ParsedCheckpoint {
   return { kind: "valid", text: trimSpacesAndNewlines(body.join("\n")), sections: found };
 }
 
+/**
+ * What to append when a reply goes on after a checkpoint whose closing fence was left out; without it,
+ * clients show everything written later as part of that checkpoint.
+ */
+export function missingCheckpointClose(reply: string): string {
+  let open = false;
+  for (const line of reply.split("\n")) {
+    const stripped = trimSpacesAndNewlines(line);
+    if (stripped.startsWith("```") && trimSpaces(stripped.slice(3)) === CHECKPOINT_FENCE) open = true;
+    else if (stripped === "```") open = false;
+  }
+  if (!open) return "";
+  return reply.endsWith("\n") ? "```" : "\n```";
+}
+
 export function checkpointRequestNote(reason: CheckpointReason): string {
   return [
     `(Cantrip checkpoint: a note from Cantrip, not the user. This turn is long and ${CHECKPOINT_REASON_PHRASES[reason]}; `

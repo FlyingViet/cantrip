@@ -60,6 +60,7 @@ targets:
           - Assets.xcassets
       - path: ../CantripIOS/Shared
       - path: ../../Sources/Cantrip/FamiliarBotWire.swift
+      - path: ../../Sources/Cantrip/ReplyCheckpoints.swift
     info:
       path: Sources/Info.plist
       properties:

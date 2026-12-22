@@ -180,6 +180,7 @@
 .reasoning-now .prose p { margin: 0; }
 .work-notes-body { margin: 4px 0 2px 6px; padding-left: 12px; border-left: 2px solid var(--separator); color: var(--secondary); font-size: 13px; }
 .work-notes-body .prose, .work-notes-body .prose p, .work-notes-body .prose li { color: var(--secondary); }
+.reply-checkpoint-body { margin: 4px 0 2px 6px; padding-left: 12px; border-left: 2px solid var(--separator); color: var(--text); font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
 .reasoning-steps { display: flex; flex-direction: column; gap: 4px; padding-top: 4px; }
 .reasoning-loading { display: flex; align-items: center; gap: 6px; padding-left: 4px; font-size: 12px; }
 .reasoning-step {

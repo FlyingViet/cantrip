@@ -23,7 +23,7 @@ import {
 } from "../../state/turnActivity";
 import { Icon } from "../icons";
 import { Spinner } from "../kit";
-import { Markdown } from "../transcript/Markdown";
+import { ReplyMarkdown } from "../transcript/ReplyMarkdown";
 import { ActivityEventCard, isToolEvent } from "./ActivityEventCard";
 import { useFollowBottom } from "./useFollowBottom";
 
@@ -375,7 +375,7 @@ export function ActivityInspectorSegment(): JSX.Element {
           {model.notesText.trim() ? (
             <details class="insp-act-resolved" open>
               <summary>Progress notes</summary>
-              <div class="insp-act-notes"><Markdown text={model.notesText} remoteImages={false} /></div>
+              <div class="insp-act-notes"><ReplyMarkdown text={model.notesText} remoteImages={false} /></div>
             </details>
           ) : null}
         </div>

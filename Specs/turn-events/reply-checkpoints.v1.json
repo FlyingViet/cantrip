@@ -1,0 +1,262 @@
+{
+  "version": 1,
+  "about": "How every client splits a reply into text and collapsed checkpoint rows. `after` is the number of checkpoints earlier in the same reply. Run by the Swift, browser and TypeScript splitters and by Verification/reference/reply_checkpoints.py.",
+  "cases": [
+    {
+      "name": "no-checkpoint",
+      "reply": "Done.\n\n```swift\nlet a = 1\n```",
+      "streaming": false,
+      "after": 0,
+      "pieces": [
+        {
+          "text": "Done.\n\n```swift\nlet a = 1\n```"
+        }
+      ]
+    },
+    {
+      "name": "finished-turn",
+      "reply": "Stopping here.\n\n```cantrip-checkpoint\nGoal: ship the sweep\nState: 3 of 5 steps done\nOpen waits: none\nNext steps: run step 4\n```\n\nAll five steps passed.",
+      "streaming": false,
+      "after": 0,
+      "pieces": [
+        {
+          "text": "Stopping here."
+        },
+        {
+          "part": 1,
+          "checkpoint": "Goal: ship the sweep\nState: 3 of 5 steps done\nOpen waits: none\nNext steps: run step 4",
+          "complete": true
+        },
+        {
+          "text": "All five steps passed."
+        }
+      ]
+    },
+    {
+      "name": "two-parts",
+      "reply": "A\n\n```cantrip-checkpoint\nGoal: ship the sweep\nState: 3 of 5 steps done\nOpen waits: none\nNext steps: run step 4\n```\n\nB\n\n```cantrip-checkpoint\nGoal: second\n```\n\nC",
+      "streaming": false,
+      "after": 0,
+      "pieces": [
+        {
+          "text": "A"
+        },
+        {
+          "part": 1,
+          "checkpoint": "Goal: ship the sweep\nState: 3 of 5 steps done\nOpen waits: none\nNext steps: run step 4",
+          "complete": true
+        },
+        {
+          "text": "B"
+        },
+        {
+          "part": 2,
+          "checkpoint": "Goal: second",
+          "complete": true
+        },
+        {
+          "text": "C"
+        }
+      ]
+    },
+    {
+      "name": "numbers-carry-on-after-the-notes",
+      "reply": "```cantrip-checkpoint\nGoal: ship the sweep\nState: 3 of 5 steps done\nOpen waits: none\nNext steps: run step 4\n```\n\nB",
+      "streaming": false,
+      "after": 6,
+      "pieces": [
+        {
+          "part": 7,
+          "checkpoint": "Goal: ship the sweep\nState: 3 of 5 steps done\nOpen waits: none\nNext steps: run step 4",
+          "complete": true
+        },
+        {
+          "text": "B"
+        }
+      ]
+    },
+    {
+      "name": "still-being-written",
+      "reply": "Stopping here.\n\n```cantrip-checkpoint\nGoal: ship the sw",
+      "streaming": true,
+      "after": 0,
+      "pieces": [
+        {
+          "text": "Stopping here."
+        },
+        {
+          "part": 1,
+          "checkpoint": "Goal: ship the sw",
+          "complete": false
+        }
+      ]
+    },
+    {
+      "name": "only-the-opening-line",
+      "reply": "Stopping here.\n\n```cantrip-checkpoint",
+      "streaming": true,
+      "after": 0,
+      "pieces": [
+        {
+          "text": "Stopping here."
+        },
+        {
+          "part": 1,
+          "checkpoint": "",
+          "complete": false
+        }
+      ]
+    },
+    {
+      "name": "half-an-opening-line-is-held-back",
+      "reply": "Stopping here.\n\n```cantrip-ch",
+      "streaming": true,
+      "after": 0,
+      "pieces": [
+        {
+          "text": "Stopping here."
+        }
+      ]
+    },
+    {
+      "name": "three-backticks-are-held-back",
+      "reply": "Stopping here.\n\n```",
+      "streaming": true,
+      "after": 0,
+      "pieces": [
+        {
+          "text": "Stopping here."
+        }
+      ]
+    },
+    {
+      "name": "another-fence-is-not-held-back",
+      "reply": "See:\n\n```cantrip-task",
+      "streaming": true,
+      "after": 0,
+      "pieces": [
+        {
+          "text": "See:\n\n```cantrip-task"
+        }
+      ]
+    },
+    {
+      "name": "a-finished-reply-holds-nothing-back",
+      "reply": "See:\n\n```cantrip-ch",
+      "streaming": false,
+      "after": 0,
+      "pieces": [
+        {
+          "text": "See:\n\n```cantrip-ch"
+        }
+      ]
+    },
+    {
+      "name": "blank-lines-and-other-fences-inside",
+      "reply": "```cantrip-checkpoint\nGoal: a\n\nState: b\n```bash\nmake check",
+      "streaming": true,
+      "after": 0,
+      "pieces": [
+        {
+          "part": 1,
+          "checkpoint": "Goal: a\n\nState: b\n```bash\nmake check",
+          "complete": false
+        }
+      ]
+    },
+    {
+      "name": "never-closed-before-the-next",
+      "reply": "```cantrip-checkpoint\nGoal: a\n\n```cantrip-checkpoint\nGoal: ship the sweep\nState: 3 of 5 steps done\nOpen waits: none\nNext steps: run step 4\n```",
+      "streaming": false,
+      "after": 0,
+      "pieces": [
+        {
+          "part": 1,
+          "checkpoint": "Goal: a",
+          "complete": false
+        },
+        {
+          "part": 2,
+          "checkpoint": "Goal: ship the sweep\nState: 3 of 5 steps done\nOpen waits: none\nNext steps: run step 4",
+          "complete": true
+        }
+      ]
+    },
+    {
+      "name": "cut-off-turn",
+      "reply": "A\n\n```cantrip-checkpoint\nGoal: a",
+      "streaming": false,
+      "after": 0,
+      "pieces": [
+        {
+          "text": "A"
+        },
+        {
+          "part": 1,
+          "checkpoint": "Goal: a",
+          "complete": false
+        }
+      ]
+    },
+    {
+      "name": "quoted-in-a-longer-fence",
+      "reply": "The format:\n\n````\n```cantrip-checkpoint\nGoal: x\n```\n````\n\nThat is all.",
+      "streaming": false,
+      "after": 0,
+      "pieces": [
+        {
+          "text": "The format:\n\n````\n```cantrip-checkpoint\nGoal: x\n```\n````\n\nThat is all."
+        }
+      ]
+    },
+    {
+      "name": "spaces-around-the-fence",
+      "reply": "A\n  ``` cantrip-checkpoint  \nGoal: a\n  ```  \nB",
+      "streaming": false,
+      "after": 0,
+      "pieces": [
+        {
+          "text": "A"
+        },
+        {
+          "part": 1,
+          "checkpoint": "Goal: a",
+          "complete": true
+        },
+        {
+          "text": "B"
+        }
+      ]
+    },
+    {
+      "name": "windows-line-ends",
+      "reply": "A\r\n\r\n```cantrip-checkpoint\r\nGoal: a\r\n```\r\n\r\nB",
+      "streaming": false,
+      "after": 0,
+      "pieces": [
+        {
+          "text": "A"
+        },
+        {
+          "part": 1,
+          "checkpoint": "Goal: a",
+          "complete": true
+        },
+        {
+          "text": "B"
+        }
+      ]
+    },
+    {
+      "name": "named-in-a-sentence",
+      "reply": "It writes a cantrip-checkpoint block.",
+      "streaming": false,
+      "after": 0,
+      "pieces": [
+        {
+          "text": "It writes a cantrip-checkpoint block."
+        }
+      ]
+    }
+  ]
+}

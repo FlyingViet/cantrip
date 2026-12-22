@@ -46,6 +46,7 @@ targets:
           - Hermes.entitlements
           - Assets.xcassets
       - path: ../CantripIOS/Shared
+      - path: ../../Sources/Cantrip/ReplyCheckpoints.swift
       - path: Resources
     info:
       path: Sources/Info.plist
@@ -111,6 +112,7 @@ targets:
           - Hermes.entitlements
           - Assets.xcassets
       - path: ../CantripIOS/Shared
+      - path: ../../Sources/Cantrip/ReplyCheckpoints.swift
     info:
       path: Embedded/Info.plist
       properties:

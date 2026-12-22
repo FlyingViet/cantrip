@@ -94,23 +94,27 @@ extension SessionTabTests {
     @MainActor
     private static func testReplyWorkSplitWeb() throws {
         let source = try String(contentsOfFile: "Sources/Cantrip/RemoteControl/RemoteWebApp.swift", encoding: .utf8)
-        func slice(_ from: String, _ to: String) -> String {
+        let activity = try String(contentsOfFile: "Sources/Cantrip/RemoteControl/RemoteWebApp+Activity.swift", encoding: .utf8)
+        func slice(_ from: String, _ to: String, in source: String) -> String {
             let start = source.range(of: from)!
             let end = source.range(of: to, range: start.upperBound..<source.endIndex)!
             return String(source[start.lowerBound..<end.lowerBound]).replacingOccurrences(of: "\\\\", with: "\\")
         }
-        let script = slice("    function replyBlockStarts(", "\n") + "\n"
-            + slice("    // Notes a reply wrote between tool calls", "    // Running subagents stay pinned")
+        let script = slice("    function replyBlockStarts(", "\n", in: source) + "\n"
+            + slice("    // Notes a reply wrote between tool calls", "    // Running subagents stay pinned", in: source)
+            + slice("    function isAssistantReply(", "\n", in: source) + "\n"
+            + slice("    function webLiveReplyID(", "    function ", in: activity)
         let context = JSContext()!
         context.exceptionHandler = { _, error in fatalError(error!.toString()) }
         context.evaluateScript("""
-        function node(tag){return {tag,children:[],dataset:{},className:"",textContent:"",append(...items){this.children.push(...items)}}}
+        function node(tag){return {tag,children:[],dataset:{},style:{},className:"",textContent:"",append(...items){this.children.push(...items)}}}
         const document={createElement:node};let placed=[];
         function remember(details){return details}
         function statusIcon(state){const icon=node("span");icon.textContent=state;return icon}
         function appendProse(parent,text){const prose=node("div");prose.className="prose";prose.textContent=text;parent.append(prose)}
         function appendSubagents(parent,agents,sessionID,messageID,block){placed.push({parent:parent.className,block,ids:agents.map(a=>a.id).join()})}
         """)
+        context.evaluateScript(RemoteControlServer.webAppReplyCheckpointScript)
         context.evaluateScript(script)
         context.evaluateScript("""
         const notes="Checking the log.\\n\\nFound the **failing** step.",answer="It passed.\\n\\n- one fix";
@@ -136,6 +140,20 @@ extension SessionTabTests {
         liveRow.children[0].children[0].children[1].textContent==="Working · 3 steps"
           && liveRow.children[0].children[0].children[2].textContent==="Found the failing step."
         """)!.toBool(), "\(context.evaluateScript("JSON.stringify(liveRow)")!)")
+        // A checkpoint in the notes is a row there, names the running turn's latest note, and the
+        // answer's rows are numbered after it.
+        context.evaluateScript("""
+        const block="```cantrip-checkpoint\\nGoal: a\\n```",cut="Halfway.\\n\\n"+block;
+        const long={id:"r3",role:"assistant",text:cut+"\\n\\nDone.\\n\\n"+block,work:{noteBlocks:2,notes:2,steps:3,hasAnswer:true}};
+        globalThis.longRow=node("article");appendReplyText(longRow,long,long.text,[],{id:"s",messages:[long]});
+        const saving={...long,text:cut,work:{...long.work,hasAnswer:false}};
+        globalThis.savingRow=node("article");appendReplyText(savingRow,saving,cut,[],{id:"s",isStreaming:true,messages:[saving]});
+        globalThis.rows=parent=>parent.children.filter(c=>c.className==="disclosure reply-checkpoint").map(c=>c.children[0].children[1].textContent).join();
+        """)
+        precondition(context.evaluateScript("""
+        rows(longRow.children[0].children[1])==="Checkpoint, part 1"&&rows(longRow)==="Checkpoint, part 2"
+          &&savingRow.children[0].children[0].children[2].textContent==="Checkpoint, part 1"
+        """)!.toBool(), "\(context.evaluateScript("JSON.stringify([longRow,savingRow])")!)")
         precondition(context.evaluateScript("ended.children.length===1 && ended.children[0].textContent===notes")!.toBool(),
                      "a finished run with no answer after its notes shows them in full")
         precondition(context.evaluateScript("older.children.length===1 && older.children[0].textContent===done.text")!.toBool(),

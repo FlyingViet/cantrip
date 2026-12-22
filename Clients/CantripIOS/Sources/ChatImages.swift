@@ -193,11 +193,21 @@ struct ChatAssistantText: View {
     /// False shows each image's description instead of loading it (Private Local loads nothing).
     var loadsImages = true
     var streaming = false
+    /// Checkpoints earlier in the same reply (`ReplyCheckpoints`).
+    var checkpointsBefore = 0
     @Environment(\.openURL) private var openURL
     @Environment(\.cantripMentionLinks) private var mentionLinks
     @Environment(\.cantripProseMaxWidth) private var proseMaxWidth
 
     var body: some View {
+        ReplyCheckpointStack(text: text, streaming: streaming, after: checkpointsBefore,
+                             spacing: size == .body ? 12 : 8) { part, isLast in
+            content(part, streaming: streaming && isLast)
+        }
+    }
+
+    @ViewBuilder
+    private func content(_ text: String, streaming: Bool) -> some View {
         // Hide fenced protocol/card JSON blocks mid-stream and on any unfinalized SSE buffer.
         let cleanText = CantripRichText.strippingHiddenProtocolFences(text, streaming: streaming)
         // Tab mentions read as a bold "@Label", linked when the tab can open from here.

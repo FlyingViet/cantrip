@@ -941,7 +941,7 @@ private struct FamiliarMessageRow: View {
                 CantripWorkNotes(fold: fold) {
                     replyParts(fold.notes, placed: split.notes, size: .small)
                 }
-                replyParts(fold.answer, placed: split.answer)
+                replyParts(fold.answer, placed: split.answer, checkpointsBefore: fold.noteCheckpoints)
             } else {
                 replyParts(liveText, placed: placed, inlineReply: placed.isEmpty)
             }
@@ -1017,7 +1017,8 @@ private struct FamiliarMessageRow: View {
         _ text: String,
         placed: [(block: Int, subagents: [CantripRemoteSubagent])],
         size: CantripRichText.Size = .body,
-        inlineReply: Bool = false
+        inlineReply: Bool = false,
+        checkpointsBefore: Int = 0
     ) -> some View {
         let parts = CantripReplyBlocks.split(text, before: placed.map(\.block))
         let local = message.isLocalPrivate == true
@@ -1040,7 +1041,8 @@ private struct FamiliarMessageRow: View {
                             size: size,
                             secondary: size == .small,
                             loadsImages: !local,
-                            streaming: isLive
+                            streaming: isLive,
+                            checkpointsBefore: checkpointsBefore + ReplyCheckpoints.count(in: parts[..<index])
                         )
                         .padding(.horizontal, size == .body ? 14 : 0)
                         .padding(.vertical, size == .body ? 11 : 0)

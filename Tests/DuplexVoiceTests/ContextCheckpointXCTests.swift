@@ -620,6 +620,25 @@ final class ContextCheckpointXCTests: XCTestCase {
                                         "sessionsAfterRepair": repaired.sessionPrompts.count] as [String: Any]
     }
 
+    /// A checkpoint the agent never closed: the real turn goes on, and the reply shows what came
+    /// after as text, not inside that checkpoint's row. The saved text keeps every block.
+    @MainActor
+    func testAnUnclosedCheckpointDoesNotSwallowTheRestOfTheReply() async throws {
+        let backend = LongTurnBackend(totalSteps: 24)
+        backend.checkpointReplies = ["```cantrip-checkpoint\nGoal: run the sweep\nState: half done"]
+        let tab = makeTab(backend)
+        defer { tab.cancel() }
+        try await run(tab, "Run all 24 steps.")
+        let text = try XCTUnwrap(tab.messages.last { $0.role == .assistant }).text
+        let shown = ReplyCheckpoints.extract(from: text)
+        XCTAssertGreaterThanOrEqual(shown.checkpoints.count, 2)
+        XCTAssertEqual(shown.checkpoints.first?.text, "Goal: run the sweep\nState: half done")
+        XCTAssertEqual(shown.checkpoints.map(\.part), Array(1...shown.checkpoints.count))
+        XCTAssertTrue(shown.visible.hasSuffix("Summary: sweep finished."), shown.visible)
+        XCTAssertFalse(shown.visible.contains("cantrip-checkpoint"))
+        XCTAssertTrue(text.contains("```cantrip-checkpoint\nGoal: run every step"), "search and tab read still have it")
+    }
+
     /// Turned off, on a backend that can't, or while background work runs: the turn is left alone.
     @MainActor
     func testATurnIsLeftAloneWhenOffUnsupportedOrBusyInTheBackground() async throws {

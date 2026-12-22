@@ -11,6 +11,7 @@ import {
   checkpointPolicyFromEnvironment,
   checkpointRepairPrompt,
   checkpointRequestNote,
+  missingCheckpointClose,
   type CheckpointSegmentRecord,
 } from "./checkpointEngine";
 import { ChildWorktreeCoordinator, type ChildWorktreeInfo } from "./childWorktrees";
@@ -810,8 +811,10 @@ export class HostSession {
     /** After a checkpoint request the turn's end is not the run's end: true when the run goes on. */
     const continueAfterCheckpoint = (decision: CheckpointDecision | undefined): boolean => {
       if (!decision || (decision.type !== "repair" && decision.type !== "carryOn" && decision.type !== "switch")) return false;
-      replyMsg.text += "\n\n";
-      this.journal.append({ runID, kind: "output", messageID: replyMsgID, role: "assistant", text: "\n\n" });
+      // Closes a checkpoint fence the agent left open, so what comes next is not shown inside it.
+      const ending = `${missingCheckpointClose(replyMsg.text)}\n\n`;
+      replyMsg.text += ending;
+      this.journal.append({ runID, kind: "output", messageID: replyMsgID, role: "assistant", text: ending });
       if (decision.type === "repair") {
         this.statusText = "Checking the checkpoint…";
         launch(checkpointRepairPrompt(decision.missing));

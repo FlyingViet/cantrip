@@ -2308,6 +2308,19 @@ Gateway Mac and the Mac panel each cell selects on its own and its menu adds
 browser and Windows clients a selection across the table copies the same way.
 VoiceOver reads each row as its cells in order, each after its column's heading.
 
+### Checkpoints in a reply
+
+A long turn's context checkpoint (the `cantrip-checkpoint` block the agent
+writes before continuing in a fresh context) shows as one collapsed
+**Checkpoint, part N** row where it was written, in the answer or among the
+progress notes. It folds as soon as its opening line arrives and opens to the
+whole text. This is display only: `message.text` keeps the raw block, so search,
+`cantrip tab read` and older clients are unchanged. The text is not cut in the
+host because live `textDelta` frames are merged by position in the raw reply, and
+`work.noteBlocks` counts its blocks. Each client splits it instead
+(`ReplyCheckpoints.swift`, `RemoteWebApp+ReplyCheckpoints.swift`,
+`replyCheckpoints.ts`), all tested on `Specs/turn-events/reply-checkpoints.v1.json`.
+
 ## Web link previews and inline place cards
 
 When an assistant reply contains public HTTP/HTTPS links outside code blocks,

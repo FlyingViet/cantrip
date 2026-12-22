@@ -272,13 +272,14 @@ struct TurnView: View, Equatable {
                         // Answer text stays clean; progress notes & steps live inside Inspector -> Activity.
                         let answerText = fold.answer.trimmingCharacters(in: .whitespacesAndNewlines)
                         if !answerText.isEmpty {
-                            replyParts(fold.answer, placed: [])
+                            replyParts(fold.answer, placed: [], checkpointsBefore: fold.noteCheckpoints)
                         } else if turn.streaming {
                             let latest = fold.latestNote
                             if !latest.isEmpty {
                                 ChatAssistantText(text: latest, images: [], remote: remote,
                                                   messageID: remoteMessage?.id ?? turn.id.uuidString,
-                                                  size: .small, secondary: true, loadsImages: false)
+                                                  size: .small, secondary: true, loadsImages: false,
+                                                  checkpointsBefore: fold.checkpointsBeforeLatestNote)
                             }
                         }
                     } else {
@@ -286,7 +287,7 @@ struct TurnView: View, Equatable {
                         CantripWorkNotes(fold: fold) {
                             replyParts(fold.notes, placed: split.notes, size: .small)
                         }
-                        replyParts(fold.answer, placed: split.answer)
+                        replyParts(fold.answer, placed: split.answer, checkpointsBefore: fold.noteCheckpoints)
                     }
                 } else {
                     replyParts(liveText, placed: activityModel != nil ? [] : placed)
@@ -453,7 +454,7 @@ struct TurnView: View, Equatable {
     /// Reply text with each finished subagent's card where the reply had got to when it ended.
     @ViewBuilder
     func replyParts(_ text: String, placed: [(block: Int, subagents: [CantripRemoteSubagent])],
-                            size: CantripRichText.Size = .body) -> some View {
+                            size: CantripRichText.Size = .body, checkpointsBefore: Int = 0) -> some View {
         let parts = CantripReplyBlocks.split(text, before: placed.map(\.block))
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
@@ -467,7 +468,8 @@ struct TurnView: View, Equatable {
                     ChatAssistantText(text: part, images: local ? [] : turn.images ?? [], remote: remote,
                                       messageID: local ? nil : (remoteMessage?.id ?? turn.id.uuidString),
                                       size: size, secondary: size == .small, loadsImages: !local,
-                                      streaming: turn.streaming)
+                                      streaming: turn.streaming,
+                                      checkpointsBefore: checkpointsBefore + ReplyCheckpoints.count(in: parts[..<index]))
                 }
             }
         }

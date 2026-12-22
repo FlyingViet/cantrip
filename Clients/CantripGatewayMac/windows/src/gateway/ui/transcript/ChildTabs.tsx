@@ -17,6 +17,8 @@ import { Icon } from "../icons";
 import { confirmDialog, Spinner, toast } from "../kit";
 import { CardStack } from "./Cards";
 import { inline, Markdown } from "./Markdown";
+import { ReplyMarkdown } from "./ReplyMarkdown";
+import { countCheckpoints } from "./replyCheckpoints";
 import { inlineImages, MacImage } from "./Message";
 import { AutomatedNoticeRow } from "./AutomatedNotice";
 import { parseAutomatedNotice } from "./automatedNoticeLogic";
@@ -192,12 +194,12 @@ function ChildConversationMessage(props: {
               <Icon name="checkmark.circle" size={14} class="muted" />
               <strong>{workSummary(fold.work)}</strong>
             </button>
-            {notesOpen ? <div class="work-notes-body"><Markdown text={fold.notes} images={images} remoteImages={!local} /></div> : null}
+            {notesOpen ? <div class="work-notes-body"><ReplyMarkdown text={fold.notes} images={images} remoteImages={!local} /></div> : null}
           </div>
-          {fold.answer.trim() ? <Markdown text={fold.answer} images={images} remoteImages={!local} /> : null}
+          {fold.answer.trim() ? <ReplyMarkdown text={fold.answer} images={images} remoteImages={!local} checkpointsBefore={countCheckpoints(fold.notes)} /> : null}
         </>
       ) : text.trim() ? (
-        <Markdown text={text} images={images} remoteImages={!local} />
+        <ReplyMarkdown text={text} images={images} remoteImages={!local} />
       ) : null}
       {!local ? (
         Array.isArray(message.cards) && message.cards.length ? <CardStack cards={message.cards} /> : (
@@ -275,7 +277,9 @@ export function ChildResultCard(props: {
               {(child.replies ?? []).map((reply, index) => (
                 <div key={index} class="child-reply">
                   <span class="child-who">{child.title}</span>
-                  <p class="selectable">{inline(reply, null, `r${index}`)}</p>
+                  {countCheckpoints(reply)
+                    ? <ReplyMarkdown text={reply} remoteImages={false} />
+                    : <p class="selectable">{inline(reply, null, `r${index}`)}</p>}
                 </div>
               ))}
             </>

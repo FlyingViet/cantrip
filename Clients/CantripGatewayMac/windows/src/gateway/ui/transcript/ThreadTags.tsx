@@ -13,7 +13,7 @@ import {
 import { Icon } from "../icons";
 import { mascotDisplayName } from "../pip/prefs";
 import { plainMentions } from "../../state/tabMentions";
-import { Markdown } from "./Markdown";
+import { ReplyMarkdown } from "./ReplyMarkdown";
 import { MentionText } from "./TabMentions";
 import { AutomatedNoticeRow } from "./AutomatedNotice";
 import { parseAutomatedNotice } from "./automatedNoticeLogic";
@@ -163,7 +163,7 @@ export function ThreadMessages(props: { thread: RemoteThread; assistantName: str
       ) : (
         <div key={message.id || index} class="thread-theirs" data-message-id={message.id}>
           <span class="child-who">{speaker(message, props.assistantName)}</span>
-          <div class="thread-bubble"><Markdown text={message.text} remoteImages={false} /></div>
+          <div class="thread-bubble"><ReplyMarkdown text={message.text} remoteImages={false} /></div>
         </div>
       ))}
     </>

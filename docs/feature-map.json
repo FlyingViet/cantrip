@@ -402,6 +402,142 @@
       }
     },
     {
+      "id": "ios-reply-checkpoints-collapsed",
+      "platform": "ios",
+      "title": "Context Checkpoints in a Reply as Rows (Collapsed)",
+      "ownerPaths": [
+        "Sources/Cantrip/ReplyCheckpoints.swift",
+        "Specs/turn-events/reply-checkpoints.v1.json",
+        "Clients/CantripIOS/Sources/ChatImages.swift",
+        "Clients/CantripIOS/Sources/CantripTurnActivityViews.swift",
+        "Clients/CantripIOS/Sources/CantripCheckpointRowFixture.swift",
+        "Sources/Cantrip/RemoteControl/RemoteWebApp+ReplyCheckpoints.swift",
+        "Clients/CantripGatewayMac/windows/src/gateway/ui/transcript/ReplyMarkdown.tsx"
+      ],
+      "navigation": "Open a tab whose long turn wrote a context checkpoint: each one is a 'Checkpoint, part N' row in the reply or its progress notes; tap it to read the whole checkpoint.",
+      "driver": "sim-launch",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "Hermes",
+        "sdk": "iphonesimulator",
+        "appProduct": "Hermes.app",
+        "launchArgs": [
+          "-CantripUITestCheckpointRows",
+          "collapsed"
+        ],
+        "settleSeconds": 3.0
+      },
+      "proof": {
+        "screenshot": true,
+        "minWidth": 300,
+        "minHeight": 600,
+        "assertions": [
+          "A finished checkpoint and one still being written each show as one collapsed row (part 1, part 2) with no raw fence or checkpoint text"
+        ]
+      }
+    },
+    {
+      "id": "ios-reply-checkpoints-expanded",
+      "platform": "ios",
+      "title": "Context Checkpoints in a Reply as Rows (Expanded)",
+      "ownerPaths": [
+        "Sources/Cantrip/ReplyCheckpoints.swift",
+        "Specs/turn-events/reply-checkpoints.v1.json",
+        "Clients/CantripIOS/Sources/ChatImages.swift",
+        "Clients/CantripIOS/Sources/CantripTurnActivityViews.swift",
+        "Clients/CantripIOS/Sources/CantripCheckpointRowFixture.swift",
+        "Sources/Cantrip/RemoteControl/RemoteWebApp+ReplyCheckpoints.swift",
+        "Clients/CantripGatewayMac/windows/src/gateway/ui/transcript/ReplyMarkdown.tsx"
+      ],
+      "navigation": "Open a tab whose long turn wrote a context checkpoint: each one is a 'Checkpoint, part N' row in the reply or its progress notes; tap it to read the whole checkpoint.",
+      "driver": "sim-launch",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "Hermes",
+        "sdk": "iphonesimulator",
+        "appProduct": "Hermes.app",
+        "launchArgs": [
+          "-CantripUITestCheckpointRows",
+          "expanded"
+        ],
+        "settleSeconds": 3.0
+      },
+      "proof": {
+        "screenshot": true,
+        "minWidth": 300,
+        "minHeight": 600,
+        "assertions": [
+          "The same rows opened show the whole checkpoint under their titles"
+        ]
+      }
+    },
+    {
+      "id": "ios-reply-checkpoints",
+      "platform": "ios",
+      "title": "Context Checkpoint Rows: Shared Cases, Numbering and Layout",
+      "ownerPaths": [
+        "Sources/Cantrip/ReplyCheckpoints.swift",
+        "Specs/turn-events/reply-checkpoints.v1.json",
+        "Clients/CantripIOS/Sources/ChatImages.swift",
+        "Clients/CantripIOS/Sources/CantripTurnActivityViews.swift",
+        "Clients/CantripIOS/Sources/CantripCheckpointRowFixture.swift",
+        "Sources/Cantrip/RemoteControl/RemoteWebApp+ReplyCheckpoints.swift",
+        "Clients/CantripGatewayMac/windows/src/gateway/ui/transcript/ReplyMarkdown.tsx"
+      ],
+      "navigation": "The same rows, tested in the iPhone build.",
+      "driver": "xcuitest",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "Hermes",
+        "onlyTesting": [
+          "HermesTests/CantripReplyCheckpointsTests",
+          "HermesTests/CantripWorkNotesTests"
+        ]
+      },
+      "proof": {
+        "assertions": [
+          "The app splits every shared case as the Mac, browser and Windows do; numbers carry on after the folded notes; a row is one line until opened"
+        ]
+      }
+    },
+    {
+      "id": "ios-reply-checkpoints-ui",
+      "platform": "ios",
+      "title": "Context Checkpoint Row: Tap and VoiceOver State",
+      "ownerPaths": [
+        "Sources/Cantrip/ReplyCheckpoints.swift",
+        "Specs/turn-events/reply-checkpoints.v1.json",
+        "Clients/CantripIOS/Sources/ChatImages.swift",
+        "Clients/CantripIOS/Sources/CantripTurnActivityViews.swift",
+        "Clients/CantripIOS/Sources/CantripCheckpointRowFixture.swift",
+        "Sources/Cantrip/RemoteControl/RemoteWebApp+ReplyCheckpoints.swift",
+        "Clients/CantripGatewayMac/windows/src/gateway/ui/transcript/ReplyMarkdown.tsx",
+        "Clients/CantripIOS/UITests/CantripReplyCheckpointsUITests.swift"
+      ],
+      "navigation": "The same rows, tested in the iPhone build.",
+      "driver": "xcuitest",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "HermesUITests",
+        "onlyTesting": [
+          "HermesUITests/CantripReplyCheckpointsUITests"
+        ]
+      },
+      "proof": {
+        "assertions": [
+          "A tap opens the row to the whole checkpoint and another closes it; its name and Collapsed or Expanded value change with it"
+        ]
+      }
+    },
+    {
       "id": "ios-duplex-voice",
       "platform": "ios",
       "title": "Cantrip Agent iOS Full-Duplex Audio & Interruption Recovery",

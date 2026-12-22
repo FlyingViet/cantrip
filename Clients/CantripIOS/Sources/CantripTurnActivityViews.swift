@@ -1152,10 +1152,12 @@ struct CantripActivityInspectorSegmentView: View {
 
         if let notes = model.notesText, !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             DisclosureGroup("Progress notes") {
-                Markdown(notes)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 6)
+                ReplyCheckpointStack(text: notes) { part, _ in
+                    Markdown(part)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.top, 6)
             }
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(.secondary)

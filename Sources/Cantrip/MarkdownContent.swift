@@ -14,9 +14,18 @@ struct MarkdownContent: View {
     /// files (Private Local loads nothing).
     var loadsImages = true
     var streaming = false
+    /// Checkpoints earlier in the same reply (`ReplyCheckpoints`).
+    var checkpointsBefore = 0
     @Environment(\.openURL) private var openURL
 
     var body: some View {
+        ReplyCheckpointStack(text: text, streaming: streaming, after: checkpointsBefore) { part, isLast in
+            content(part, streaming: streaming && isLast)
+        }
+    }
+
+    @ViewBuilder
+    private func content(_ text: String, streaming: Bool) -> some View {
         let cleanText = CantripRichText.strippingHiddenProtocolFences(text, streaming: true)
         let segments = CantripRichText.displaySegments(Self.separatingImages(cleanText))
         VStack(alignment: .leading, spacing: 8) {

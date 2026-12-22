@@ -154,7 +154,7 @@ struct MessageRow: View {
 
     /// Reply text with each finished subagent's strip where the reply had got to when it ended.
     func replyParts(_ text: String, placed: [(block: Int, agents: [ToolActivity])],
-                            size: CantripRichText.Size = .body) -> some View {
+                            size: CantripRichText.Size = .body, checkpointsBefore: Int = 0) -> some View {
         let parts = ReplyBlocks.split(text, before: placed.map(\.block))
         return VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
@@ -167,7 +167,8 @@ struct MessageRow: View {
                 if !part.isEmpty {
                     // Private Local renders Markdown like other tabs but never loads an image.
                     MarkdownContent(text: part, size: size, secondary: size == .small, loadsImages: !localOnly,
-                                    streaming: streaming && index == parts.count - 1)
+                                    streaming: streaming && index == parts.count - 1,
+                                    checkpointsBefore: checkpointsBefore + ReplyCheckpoints.count(in: parts[..<index]))
                 }
             }
         }
@@ -260,7 +261,8 @@ struct MessageRow: View {
                     if let fold {
                         // Answer text stays clean; notes live inside Inspector -> Activity.
                         replyParts(fold.answer, placed: placed.filter { $0.block > fold.noteBlocks }
-                            .map { (block: $0.block - fold.noteBlocks, agents: $0.agents) })
+                            .map { (block: $0.block - fold.noteBlocks, agents: $0.agents) },
+                            checkpointsBefore: ReplyCheckpoints.count(in: fold.notes))
                     } else {
                         replyParts(message.text, placed: placed)
                     }

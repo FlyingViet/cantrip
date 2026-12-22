@@ -42,10 +42,16 @@ struct CantripWorkFold: Equatable {
         return notes[lastStart...].trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Checkpoints among the notes: the answer's rows are numbered after them.
+    var noteCheckpoints: Int { ReplyCheckpoints.count(in: notes) }
+    var checkpointsBeforeLatestNote: Int { max(0, noteCheckpoints - ReplyCheckpoints.count(in: latestNote)) }
+
     /// Block-syntax stripped single-flow preview of `latestNote` so raw `# ` / `- ` / `> ` markers
     /// don't leak into the 2-line collapsed Working row.
     var latestNotePreview: String {
-        Self.previewLine(latestNote)
+        let latest = ReplyCheckpoints.pieces(in: latestNote, streaming: working, after: checkpointsBeforeLatestNote)
+        if case .checkpoint(let checkpoint) = latest.last { return checkpoint.title }
+        return Self.previewLine(latestNote)
     }
 
     static func previewLine(_ text: String) -> String {

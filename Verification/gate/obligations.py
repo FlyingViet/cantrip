@@ -23,7 +23,7 @@ if str(VERIFICATION) not in sys.path:
 
 from reference import (context_checkpoints, duo_sdk_settings, engine_recovery, familiar_approvals,  # noqa: E402
                        familiar_roundups, handoff_proved_later, limit_phrases, model_scoped_limits, replay_window,
-                       turn_contract)
+                       reply_checkpoints, turn_contract)
 from specs import engine  # noqa: E402
 from specs.backend_failover import BackendFailoverLifecycle  # noqa: E402
 from specs.prompt_delivery import InputPromptDelivery  # noqa: E402
@@ -434,6 +434,23 @@ def differential(swift: Optional[dict]) -> List[Result]:
         Control("the same turn as a host without checkpoints leaves it: one session for every step", bool(caught_turn),
                 f"{len(caught_turn)} violations, first: {caught_turn[0]}" if caught_turn else "accepted"),
         "; ".join(bad_turn + guards), "swift-host"))
+
+    split_rows = (artifacts.get("reply_checkpoints.json") or {}).get("pieces") or []
+    bad_split = reply_checkpoints.mismatches(split_rows) + [
+        {"fixture": name} for name in reply_checkpoints.fixture_mismatches()]
+    caught_raw = reply_checkpoints.mismatches(split_rows, reply_checkpoints.no_split)
+    caught_open = reply_checkpoints.mismatches(split_rows, reply_checkpoints.split_closed_only)
+    results.append(Result(
+        "diff-reply-checkpoint-rows", "DIFFERENTIAL", bool(split_rows) and not bad_split,
+        f"{len(split_rows)} splits of the shared replies (finished, still streaming, unclosed, quoted) by the real Swift "
+        f"and browser code give the reference's text and numbered checkpoints"
+        if split_rows and not bad_split
+        else (f"{len(bad_split)} disagree" if split_rows else "no recording"),
+        Control("clients that show the raw block, and ones that fold it only once it is closed",
+                bool(caught_raw) and bool(caught_open),
+                f"{len(caught_raw)} and {len(caught_open)} real splits disagree with them"
+                if caught_raw and caught_open else "no disagreement"),
+        json.dumps(bad_split[0], sort_keys=True) if bad_split else "", "swift-host"))
 
     contract_doc = turn_contract.load_contract()
     fixtures_by_name = {f["name"]: f for f in turn_contract.load_fixtures()}
@@ -932,6 +949,10 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
               "setting put it off; an incomplete checkpoint is asked for once more and never costs the context, and one "
               "the agent worked past is not used; Home, "
               "Familiar and agents are exempt; a resume right after a checkpoint carries it"),
+        suite("suite-reply-checkpoints", ["ReplyCheckpointsXCTests"],
+              "a reply's checkpoints are taken out of its text as numbered markers at every moment of being written, "
+              "the web row is collapsed until opened and holds the whole text, and an unclosed one ends where the turn "
+              "goes on"),
         suite("suite-turn-contract-conformance",
               ["TurnContractConformanceXCTests", "BackendCheckpointConformanceXCTests"],
               "the normalized turn-event contract, capability table, shared fixture replay and per-backend checkpoint "

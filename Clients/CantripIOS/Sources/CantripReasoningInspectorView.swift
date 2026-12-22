@@ -1383,7 +1383,9 @@ struct CantripInlineTurnReasoningDisclosure: View {
                         .font(.system(size: 10, weight: .semibold))
                         .tracking(0.4)
                         .foregroundStyle(.secondary)
-                    CantripMarkdownText(markdown: notes, size: .small, secondary: true)
+                    ReplyCheckpointStack(text: notes) { part, _ in
+                        CantripMarkdownText(markdown: part, size: .small, secondary: true)
+                    }
                 }
                 .padding(.top, 2)
             }

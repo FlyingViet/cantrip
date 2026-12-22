@@ -189,7 +189,7 @@ extension ChatSession {
         switch decisions.first {
         case .repair(let missing):
             Log.write("checkpoint: incomplete (missing \(missing.joined(separator: ", "))); asking once more")
-            messages[index].text += "\n\n"
+            endCheckpointText(at: index)
             sendInContextCheckpoint(ContextCheckpoint.repairPrompt(missing: missing), on: backend,
                                     status: "Checking the checkpoint…")
             return true
@@ -197,7 +197,7 @@ extension ChatSession {
             // Never drop a context without a usable checkpoint: this run keeps its session.
             Log.write(why == .incomplete ? "checkpoint: still unusable after one retry; this run keeps its context"
                                          : "checkpoint: written, but \(why.phrase); keeping the context")
-            messages[index].text += "\n\n"
+            endCheckpointText(at: index)
             sendInContextCheckpoint(ContextCheckpoint.carryOnPrompt(why), on: backend, status: "Thinking…")
             return true
         case .switchSession(let reason, _, let block):
@@ -207,7 +207,7 @@ extension ChatSession {
             contextCheckpointFacts { [weak self] facts in
                 guard let self, self.streamGeneration == generation, self.currentRunID != nil,
                       let index = self.messages.lastIndex(where: { $0.role == .assistant }) else { return }
-                self.messages[index].text += "\n\n"
+                self.endCheckpointText(at: index)
                 // A lease taken since the request: the session stays, and the request comes
                 // again later in the segment.
                 guard facts.leases.isEmpty else {
@@ -223,6 +223,12 @@ extension ChatSession {
             if asked { Log.write("checkpoint: asked, and the turn finished its task instead") }
             return false
         }
+    }
+
+    /// Ends the segment's text in the reply, closing a checkpoint fence the agent left open so what
+    /// comes next is not shown as part of the checkpoint.
+    private func endCheckpointText(at index: Int) {
+        messages[index].text += ReplyCheckpoints.missingClose(in: messages[index].text) + "\n\n"
     }
 
     private func switchContext(at index: Int, reason: ContextCheckpointPolicy.Reason, block: ContextCheckpoint.Block,

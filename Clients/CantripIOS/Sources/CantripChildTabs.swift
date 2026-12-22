@@ -568,7 +568,7 @@ private struct CantripChildConversationBody: View {
                 }
                 if !fold.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     ChatAssistantText(text: fold.answer, images: local ? [] : images, remote: remote,
-                                      loadsImages: !local)
+                                      loadsImages: !local, checkpointsBefore: fold.noteCheckpoints)
                 }
             } else if !trimmed.isEmpty {
                 ChatAssistantText(text: message.presentedText, images: local ? [] : images, remote: remote,

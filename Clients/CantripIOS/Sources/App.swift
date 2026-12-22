@@ -37,6 +37,8 @@ struct HermesApp: App {
                 CantripImageViewerFixtureView().preferredColorScheme(.dark)
             } else if let handoffCard = CantripHandoffCardFixture.current {
                 CantripHandoffCardFixtureScreen(fixture: handoffCard).preferredColorScheme(.dark)
+            } else if let checkpointRows = CantripCheckpointRowFixture.current {
+                CantripCheckpointRowFixtureScreen(fixture: checkpointRows, remote: remoteModel).preferredColorScheme(.dark)
             } else if let agentsMode = CantripAgentsFixtureMode.current {
                 CantripAgentsFixtureScreen(mode: agentsMode, remote: remoteModel)
             } else if let path = CantripUITestFixtures.viewFixturePath {
