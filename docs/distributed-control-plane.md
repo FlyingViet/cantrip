@@ -888,66 +888,97 @@ creates a cluster of one. The phone may approve in it at once when it proves
 itself as below; otherwise it waits, and the owner confirms it on the main
 device before it can adopt anything.
 
-**Approving from anywhere** (owner decision, 2026-12-22, replacing the rule of
-2026-12-21 that the phone had to be on the local network). An owner's paired
-phone approves from any network: cellular, Tailscale or a relay. The network it
-is on says nothing about who holds it, so these rules carry the weight instead:
+**Approving from anywhere** (owner decision, 2026-12-21, replacing the rule of
+earlier that day that the phone had to be on the local network). An owner's
+paired phone approves from any network: cellular, Tailscale or a relay. The
+network it is on says nothing about who holds it, so these rules carry the
+weight instead:
 
 | Who | May do | From where | Proof |
 |---|---|---|---|
 | A phone that can approve | Approve a join, Adopt, remove, change a signed setting | Anywhere | Its signature, from a key in its secure hardware that Face ID unlocks |
-| The **first** phone to be set up, an iPhone or iPad running Cantrip | Become an approver without a visit to the main device | Anywhere | An app attestation (below) and a signature by its new key |
-| Any later phone, or a client that can't attest | Ask to become an approver | Anywhere | The owner confirms it on the main device |
+| The **first** phone ever, an iPhone or iPad running Cantrip, while the main device is still alone | Become an approver without a visit to the main device | Anywhere | An app attestation (below) and a signature by its new key |
+| Any later phone, or a client that can't attest | Ask to become an approver | Anywhere | The owner confirms it on the main device, which shows the key's fingerprint and marks a client that didn't attest *Unverified* |
 | An iPhone or iPad paired with a **new** device | Get that device's adoption code | Anywhere | Face ID and an app attestation |
 | Any paired client | Look for devices; stop a device offering itself | Anywhere | The pairing token. Neither gives anything away |
 | An agent, a hook, the browser | None of the approvals, and never the code | | |
 
 *What proves the phone is the owner's.* The pairing token alone can't: an agent
 on the device may be able to read it, and a new device has no cluster and so
-knows no approver keys. Apple's **App Attest** can. An iPhone's secure hardware
-makes a key and Apple certifies that it belongs to the genuine Cantrip app on
-genuine hardware, for one statement the host chose. A program on a Mac or PC
-can't produce that, whatever files it can read. The app itself refuses to ask
-for the statement before Face ID, and because the app is certified to be the
-genuine one, that refusal can be relied on. Any host can check the result
-offline against Apple's published root certificate; nothing is configured and
-nobody is asked over the network.
+knows no approver keys. Apple's **App Attest** adds what an agent lacks. An
+iPhone's secure hardware makes a key and Apple certifies that it belongs to the
+genuine Cantrip app on genuine hardware, for one statement the host chose. A
+program on a Mac or PC can't produce that, whatever files it can read. The app
+itself refuses to ask for the statement before Face ID, and because the app is
+certified to be the genuine one, that refusal can be relied on. Any host can
+check the result offline against Apple's published root certificate; nothing is
+configured and nobody is asked over the network. It proves a person with a real
+iPhone and Cantrip, not which person: see *What this leaves open*.
 
 1. The phone asks for a challenge (`cluster.challenge`): a random nonce, used
    once, valid for five minutes, and the host's device public key.
-2. After Face ID it attests one canonical text. To set itself up:
-   `phone-enroll` with the host's key, the nonce, and its approver ID, name and
-   public key. To get a code: `phone-code` with the host's key, the nonce and a
-   public key made for this one answer.
-3. The host checks the certificate chain up to Apple's App Attest root and its
-   dates; that the attestation covers exactly that text; that the key, the
-   credential ID and a counter of zero agree; that the app is Cantrip by team
-   and bundle ID; and that it is the production service. Apple's *validation
-   category* has to say TestFlight or App Store. That last check matters: a Mac
-   can attest too, and a build signed with a developer certificate, which an
-   agent on a developer's Mac could make, is category 3 and is refused. So is a
-   certificate that names macOS, and an attestation without a category.
-4. Setting up: the host also checks the phone's signature over the same text,
-   and adds it as the coordinator only while nobody else can approve. It says so
-   in the log, and the phone is listed under *Who can approve*, where the main
-   device can stop it.
+2. After Face ID (biometrics only, no passcode, and never as an iPhone app on a
+   Mac) it attests one canonical text, whose first line names its purpose. To
+   set itself up: `phone-enroll` with the host's key, the nonce, and its
+   approver ID, name and public key. To get a code: `phone-code` with the host's
+   key, the nonce, its name and a public key made for this one answer.
+3. The host takes the nonce out of its own list first, so it counts once
+   whatever follows, and refuses one that isn't there or has expired. It checks
+   the certificate chain up to Apple's App Attest root and its dates; that the
+   attestation covers exactly that text; that the key, the credential ID and a
+   counter of zero agree; that the app is exactly Cantrip's team and bundle ID;
+   and that it is the production service. Apple's *validation category* has to
+   say TestFlight or App Store. That check matters: a Mac can attest too, and a
+   build signed with a developer certificate, which an agent on a developer's
+   Mac could make, is category 3 and is refused. The certificate also has to name
+   iOS (`iphoneos`). Apple shows that field but doesn't document it, so a
+   certificate without it is refused rather than guessed about.
+4. Setting up: the host also checks the phone's signature over the same text. It
+   adds the phone as the coordinator only while the cluster has one device and
+   **has never had an approver**. That is a permanent mark, checked and set in the
+   same database transaction as the phone, so stopping a phone doesn't reopen
+   the door and two phones can't both be first. Otherwise the phone waits for
+   the main device, as before. The host says what it did in its log, and the
+   phone is listed under *Who can approve*, where the main device can stop it.
 5. A code: the host starts offering the device if it wasn't, and answers with
    the code and its expiry **encrypted to the phone's one-time key** (P-256 key
-   agreement, HKDF-SHA-256 bound to the attested text, AES-256-GCM). Whoever
-   holds the pairing token and reads the answer sees only that. The phone shows
-   the code on its own Devices page, never in a chat, a notification or the
-   clipboard, and hides it while its screen is being recorded or mirrored. No
-   window opens on the new device, where nobody may be looking.
+   agreement, HKDF-SHA-256 bound to the attested text, AES-256-GCM), signed with
+   the device key the challenge named. Whoever holds the pairing token and reads
+   the answer sees only that. The phone checks the signature, shows the code on
+   its own Devices page, and offers it when the owner adopts **the device with
+   that same key**. It never goes to a chat, a notification or the clipboard, and
+   the page covers it while iOS reports that the screen is being recorded or
+   mirrored. No window opens on the new device, where nobody may be looking; its
+   Devices page and a notice say which phone the code went to, never the code.
 
-What this leaves open. Someone who has **both** the device's pairing token and
-an iPhone with the genuine app could set up that phone as the first approver, or
-get a code. The token already lets its holder run work on that device, the first
-approver is the only one added this way, and using a code still takes the new
-device's local network and an approver's signature. Removing the app, or setting
-up Face ID again, ends a phone's key; the next one is a later phone and is
-confirmed on the main device. A phone that can't attest (an old iOS, no
-connection to Apple) is told so and uses the device's own screen. Windows and
-browser clients can't attest, so they don't get a code.
+What this leaves open:
+
+- Someone who has **both** a device's pairing token and an iPhone with the
+  genuine app could set up that phone as the first approver of a main device
+  that never had one, or get a new device's code. That is more than the token
+  gives by itself: an approver decides which devices join and signs shared
+  permissions, and changing the token doesn't undo it. For a new device the
+  approver's signature is no obstacle either, because the thief's own main
+  device can sign, though it still has to be on the new device's local network.
+  The limits are that the door closes for good with the first approver, that
+  each use is announced on the device, and that a build with this code goes only
+  to internal testers. That last limit ends with an external TestFlight build or
+  an App Store release, when anyone can get the app. **Before either**, both
+  uses need a secret read at the device (a pairing QR made after Touch ID, or
+  Windows Hello). It isn't built, because it can't help an owner who is away.
+- An agent that can upload TestFlight builds could ship a changed app, which
+  Apple would certify as genuine. Whoever holds the upload credentials is
+  trusted with these approvals.
+- A screenshot, or iPhone Mirroring if iOS doesn't report it, can show the code
+  while the owner has it open.
+- The phone learns the host's key with the challenge, not when it pairs. A
+  paired device that was taken over could pass on another one's challenge.
+- Removing the app, or setting up Face ID again, ends a phone's key; the next
+  one is a later phone and is confirmed on the main device.
+
+A phone that can't attest (an old iOS, no connection to Apple) is told so and
+uses the device's own screen. Windows and browser clients can't attest, so they
+don't get a code.
 
 **Recovery key.** When the second device joins, the cluster creates an offline
 recovery key that the owner stores outside the cluster, for example in a
