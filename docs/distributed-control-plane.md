@@ -862,10 +862,11 @@ terminal command stays for a device somewhere else.
 | **The code proves both sides and keys the encryption** | A password-authenticated key exchange: CPace over X25519 with SHA-512, the main variant of the CFRG draft, on the X25519 and SHA-512 both hosts already have in libsodium plus the draft's small hash-to-curve step. Its result keys everything sent afterwards. The code is never sent and is not used as a TLS pre-shared key: six digits could be guessed offline from one captured handshake. With CPace an attacker who records or relays traffic learns nothing to test guesses against, and an active one gets one guess per attempt. |
 | **Bound to the device on screen** | Both device public keys, the nonce and the expiry go into the exchange. Swapping any of them on the way makes the proof fail. |
 | **Few guesses** | A wrong code ends the attempt on both sides. The third wrong one replaces the code; the tenth closes the screen. The code also changes every five minutes. |
-| **Local only** | The listener and the main device's connection use Wi-Fi and Ethernet interfaces only, and each side refuses a peer whose address is not in the subnet of the interface it came in on. Tailscale addresses (and any tunnel interface), relays and loopback are refused. A phone's Adopt counts only when it reaches the main device over the direct local connection; over Tailscale, a relay or the browser it is refused with "Be on the same network as both devices". |
+| **Local between the two devices** | The listener and the main device's connection use Wi-Fi and Ethernet interfaces only, and each side refuses a peer whose address is not in the subnet of the interface it came in on. Tailscale addresses (and any tunnel interface), relays and loopback are refused. The rule is about the two devices, not about the person: an owner's phone may look, set itself up and approve from anywhere (*Approving from anywhere*, below). |
 | **Never in a cluster before** | A device that is a member, coordinates a cluster or has a pending request does not show the screen, announce or answer. One that left or was removed keeps a mark, and is adoptable again only after the owner turns on **Allow adopting this device** at that device. The same switch turns adoption off on a device that was never in a cluster. It can't be changed from another device or by an agent. |
-| **Owners only** | Adopt is refused for agents, hooks, the sandbox and `cantrip secret run`, exactly like `cantrip cluster approve`. There is no command that opens the screen or prints the code. Opening the screen, and allowing adoption again, each need the new device's owner too (Touch ID or password, Windows Hello): whoever reads the code can take the device, and a program running as the owner could press the button. |
-| **The code stays on the screen** | It is kept in memory only, and is not in the log, the settings API, the hello or a crash report. View Mac and Cantrip's own screen captures leave the window out. |
+| **Owners only** | Adopt is refused for agents, hooks, the sandbox and `cantrip secret run`, exactly like `cantrip cluster approve`. There is no command that opens the screen or prints the code. Opening the screen, and allowing adoption again, each need the new device's owner too (Touch ID or password, Windows Hello, or Face ID on an iPhone as below): whoever reads the code can take the device, and a program running as the owner could press the button. |
+| **The code stays with the owner** | It is kept in memory only, and is not in the log, the settings API, the hello or a crash report. View Mac and Cantrip's own screen captures leave the window out. The one other place it can appear is the owner's iPhone, sealed for it on the way. |
+| **Never open unseen** | The Devices page says while a device is ready to adopt, and any paired device can stop it. It stops by itself after 15 minutes. |
 
 Two limits. A Tailscale subnet router or a VPN that rewrites addresses makes a
 distant peer look local, because it really does connect from a local address;
@@ -882,10 +883,71 @@ only when it has one, and the new device checks that it can reach it before
 accepting.
 
 *The first cluster.* On the main device its own owner confirms, and the cluster
-starts once both sides proved the code. A phone can't start one alone: *Use This
-Device to Approve* over the direct local connection creates a cluster of one
-with the phone waiting in it, and the owner confirms that phone on the main
+starts once both sides proved the code. *Use This Device to Approve* on a phone
+creates a cluster of one. The phone may approve in it at once when it proves
+itself as below; otherwise it waits, and the owner confirms it on the main
 device before it can adopt anything.
+
+**Approving from anywhere** (owner decision, 2026-12-22, replacing the rule of
+2026-12-21 that the phone had to be on the local network). An owner's paired
+phone approves from any network: cellular, Tailscale or a relay. The network it
+is on says nothing about who holds it, so these rules carry the weight instead:
+
+| Who | May do | From where | Proof |
+|---|---|---|---|
+| A phone that can approve | Approve a join, Adopt, remove, change a signed setting | Anywhere | Its signature, from a key in its secure hardware that Face ID unlocks |
+| The **first** phone to be set up, an iPhone or iPad running Cantrip | Become an approver without a visit to the main device | Anywhere | An app attestation (below) and a signature by its new key |
+| Any later phone, or a client that can't attest | Ask to become an approver | Anywhere | The owner confirms it on the main device |
+| An iPhone or iPad paired with a **new** device | Get that device's adoption code | Anywhere | Face ID and an app attestation |
+| Any paired client | Look for devices; stop a device offering itself | Anywhere | The pairing token. Neither gives anything away |
+| An agent, a hook, the browser | None of the approvals, and never the code | | |
+
+*What proves the phone is the owner's.* The pairing token alone can't: an agent
+on the device may be able to read it, and a new device has no cluster and so
+knows no approver keys. Apple's **App Attest** can. An iPhone's secure hardware
+makes a key and Apple certifies that it belongs to the genuine Cantrip app on
+genuine hardware, for one statement the host chose. A program on a Mac or PC
+can't produce that, whatever files it can read. The app itself refuses to ask
+for the statement before Face ID, and because the app is certified to be the
+genuine one, that refusal can be relied on. Any host can check the result
+offline against Apple's published root certificate; nothing is configured and
+nobody is asked over the network.
+
+1. The phone asks for a challenge (`cluster.challenge`): a random nonce, used
+   once, valid for five minutes, and the host's device public key.
+2. After Face ID it attests one canonical text. To set itself up:
+   `phone-enroll` with the host's key, the nonce, and its approver ID, name and
+   public key. To get a code: `phone-code` with the host's key, the nonce and a
+   public key made for this one answer.
+3. The host checks the certificate chain up to Apple's App Attest root and its
+   dates; that the attestation covers exactly that text; that the key, the
+   credential ID and a counter of zero agree; that the app is Cantrip by team
+   and bundle ID; and that it is the production service. Apple's *validation
+   category* has to say TestFlight or App Store. That last check matters: a Mac
+   can attest too, and a build signed with a developer certificate, which an
+   agent on a developer's Mac could make, is category 3 and is refused. So is a
+   certificate that names macOS, and an attestation without a category.
+4. Setting up: the host also checks the phone's signature over the same text,
+   and adds it as the coordinator only while nobody else can approve. It says so
+   in the log, and the phone is listed under *Who can approve*, where the main
+   device can stop it.
+5. A code: the host starts offering the device if it wasn't, and answers with
+   the code and its expiry **encrypted to the phone's one-time key** (P-256 key
+   agreement, HKDF-SHA-256 bound to the attested text, AES-256-GCM). Whoever
+   holds the pairing token and reads the answer sees only that. The phone shows
+   the code on its own Devices page, never in a chat, a notification or the
+   clipboard, and hides it while its screen is being recorded or mirrored. No
+   window opens on the new device, where nobody may be looking.
+
+What this leaves open. Someone who has **both** the device's pairing token and
+an iPhone with the genuine app could set up that phone as the first approver, or
+get a code. The token already lets its holder run work on that device, the first
+approver is the only one added this way, and using a code still takes the new
+device's local network and an approver's signature. Removing the app, or setting
+up Face ID again, ends a phone's key; the next one is a later phone and is
+confirmed on the main device. A phone that can't attest (an old iOS, no
+connection to Apple) is told so and uses the device's own screen. Windows and
+browser clients can't attest, so they don't get a code.
 
 **Recovery key.** When the second device joins, the cluster creates an offline
 recovery key that the owner stores outside the cluster, for example in a
@@ -1925,7 +1987,7 @@ phase 1.
 | **Cluster** | Topology in words ("One device", "Primary and standby", "3 voters, 1 witness-only"), coordinator and epoch, kernel health, the owner's recovery key status. |
 | **Members** | One linked row per device: name, roles, state ([section 10.6](#106-commands-and-the-status-view)), version, load. Opening a row shows its roles; voter status (voter, witness-only voter, not a voter; a laptop says "Laptops never vote"); capabilities; **backend sign-ins** with one line per backend: Verified, Not signed in, or Expired, plus "Takes sessions for this backend: yes / no, sign in on this device"; private-data grants; pending manual steps; and **Settings on this device**, which opens that device's Device and Pinned settings. |
 | **Actions on a member** | Check again (re-run the probe), Cordon or Uncordon, Drain (with a deadline), Make voter or Stop voting (disabled with the reason for laptops and when it would break the majority), Promote (only on the standby of a two-device pair), Remove (destructive), Remove as lost (destructive). |
-| **Add a device** | Devices on the local network that are showing *Ready to adopt*: name, system, and **Adopt** with the code field and the owner's approval ([section 10.2](#102-trust)). Browsing runs only while the page is open. A client that isn't on the same network is told so when it looks. |
+| **Add a device** | Devices on the local network that are showing *Ready to adopt*: name, system, and **Adopt** with the code field and the owner's approval ([section 10.2](#102-trust)). Browsing runs only while the page is open. The two devices have to share a network; the phone or browser showing the page doesn't. On a device without a cluster, *Get This Device Adopted* shows the code in its own window or, asked for on a paired iPhone, on that iPhone. While the device is ready to adopt the section says so, with *Stop Offering This Device*. |
 | **Join requests** | Each pending request as an approval card with the identity Tailscale verified and, when needed, the code field ([section 10.2](#102-trust)). |
 | **Secrets** | Name, scope ("All members", "Devices with signing", "Only desk-a"), version, last rotated, devices still waiting for a sealed copy. **Values are never shown or returned by the API**, as for `localAPIKey` today (`SettingsManifest.swift:476-480`). Actions: Change scope, Rotate, Show audit. |
 | **Leases and holds** | Cluster leases (resource, holder, generation, expiry) and deploy holds (scope, reason, who set it, until). Actions: Lift hold; Break lease (destructive, needs the reason). |
