@@ -113,7 +113,10 @@ struct HermesApp: App {
         notifications.consumeTarget()
         launchSplash.skip()
         Task {
-            if target.sessionID == CantripHomeIdentity.id {
+            if target.kind == CantripNotificationTarget.approvalKind {
+                if !env.executionLane.usesCantripRemote { env.select(.home) }
+                await remoteModel.openApprovalNotification(target)
+            } else if target.sessionID == CantripHomeIdentity.id {
                 env.select(.home)
                 await remoteModel.selectHome()
             } else if target.isHomeRun, env.selectableLanes.contains(.home) {

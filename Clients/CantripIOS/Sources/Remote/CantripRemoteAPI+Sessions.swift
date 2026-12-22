@@ -701,6 +701,19 @@ extension CantripRemoteAPI {
         try await request(path: "/api/v1/actions/\(try Self.pathComponent(id))")
     }
 
+    func actionCard(id: String) async throws -> CantripRemoteActionCard {
+        struct Reply: Decodable { let action: CantripRemoteActionCard }
+        let reply: Reply = try await actionBrokerCard(id: id)
+        return reply.action
+    }
+
+    struct OpenActionCards: Decodable { let actions: [CantripRemoteActionCard]; let revision: String }
+
+    /// Every action card still waiting for its owner, newest first.
+    func openActionCards() async throws -> OpenActionCards {
+        try await request(path: "/api/v1/actions/open")
+    }
+
     /// Action Broker card challenge / approve / edit / cancel (`POST /api/v1/actions/{id}/{action}`).
     func actionBrokerAction<T: Decodable>(id: String, action: String, body: Data) async throws -> T {
         try await request(

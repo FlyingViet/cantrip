@@ -275,7 +275,7 @@ extension RemoteControlServer {
     async function actionCardApprove(card,button,confirmOnMac){button.disabled=true;actionCardNotes.delete(card.id);
       try{await api(`/api/v1/actions/${card.id}/approve`,{method:"POST",body:JSON.stringify({revision:card.revision,payloadDigest:card.payloadDigest,approvalNonce:card.approvalNonce||"",executor:"Cantrip Web",...(confirmOnMac?{confirm:"mac"}:{})})})}
       catch(error){actionCardNotes.set(card.id,error.message)}
-      button.disabled=false;renderedPayload="";await refresh()}
+      button.disabled=false;renderedPayload="";if(typeof drawApprovals==="function")drawApprovals();await refresh()}
     function actionBrokerCard(card){const box=document.createElement("section");box.className=`muse-card ${card.state}`;box.setAttribute("role","group");box.setAttribute("aria-label",card.headline||card.title);
       const label=document.createElement("span"),title=document.createElement("strong"),status=document.createElement("p");
       label.className="muse-label";label.textContent=`${card.verbTitle||"Action"} · ${card.state}`;
@@ -286,6 +286,7 @@ extension RemoteControlServer {
       const refused=actionCardNotes.get(card.id),note=refused||card.confirmation;
       if((card.actions||[]).includes("approve")&&note){const p=document.createElement("p");p.className=`queue-card-meta${refused?" warn":""}`;p.setAttribute("role","status");p.textContent=note;box.append(p);
         if(refused){const ask=document.createElement("button");ask.type="button";ask.className="control";ask.textContent="Ask on the Mac Instead";ask.onclick=()=>actionCardApprove(card,ask,true);box.append(ask)}}
+      if((card.actions||[]).includes("approve")&&card.cancelNote){const p=document.createElement("p");p.className="queue-card-meta";p.textContent=card.cancelNote;box.append(p)}
       if((card.actions||[]).includes("approve")){const row=document.createElement("div");row.className="muse-actions";
         const app=document.createElement("button"),ed=document.createElement("button"),can=document.createElement("button");
         app.type=ed.type=can.type="button";app.className="control primary";app.textContent=card.state==="held"?"Approve anyway":"Approve";

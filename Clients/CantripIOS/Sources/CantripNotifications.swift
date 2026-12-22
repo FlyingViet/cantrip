@@ -51,6 +51,9 @@ enum CantripPushEnvironmentResolver {
 }
 
 struct CantripNotificationTarget: Equatable {
+    /// An action card waits for approval; `eventID` is the card's.
+    static let approvalKind = "approval"
+
     let eventID: UUID
     let serverID: UUID
     let sessionID: UUID

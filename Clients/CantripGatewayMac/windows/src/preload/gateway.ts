@@ -34,6 +34,11 @@ if (hello) {
       ipcRenderer.invoke("gateway:register-space-frame", html) as Promise<{ id: string; url: string }>,
     disposeSpaceFrame: (id: string) =>
       ipcRenderer.send("gateway:dispose-space-frame", id),
+    notifyApproval: (notice: { id: string; title: string; body: string }) =>
+      ipcRenderer.send("gateway:notify-approval", notice),
+    onApproval: (callback: (id: string) => void) => {
+      ipcRenderer.on("gateway:approval", (_event, id) => callback(String(id)));
+    },
     onStatus: (callback: (status: Hello["status"]) => void) => {
       ipcRenderer.on("gateway:status", (_event, status) => callback(status));
     },

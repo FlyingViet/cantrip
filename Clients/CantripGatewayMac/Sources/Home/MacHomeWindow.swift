@@ -123,6 +123,12 @@ struct MacHomeWindow: View {
                 sidebarColor: NSColor(CantripHomeTheme.sidebarSurface(for: colorScheme))
             )
         )
+        .modifier(CantripApprovalOpener(remote: remote) {
+            navigation.showingDirectLocal = false
+            navigation.showingFamiliar = false
+            navigation.agentInspectorSegment = .live
+            navigation.openInspector(.live)
+        })
         .background(MacHomeTopBarOverflowGuard(metrics: topBar, remote: remote, navigation: navigation))
         .toolbar(removing: .title)
         .toolbarBackground(canvasSurface, for: .windowToolbar)
@@ -548,7 +554,8 @@ struct MacHomeWindow: View {
         let attention = CantripInspectorState.attentionCount(
             sessions: remote.sessions,
             homeSummary: remote.currentHomeSummary,
-            background: remote.homeBackground
+            background: remote.homeBackground,
+            approvals: remote.openApprovals.count
         )
         let active = navigation.showingInspector
         return Button {
@@ -564,11 +571,7 @@ struct MacHomeWindow: View {
                             ? (colorScheme == .dark ? Color(red: 0.576, green: 0.773, blue: 0.992) : CantripHomeTheme.accentBlue)
                             : Color.primary.opacity(0.82)
                     )
-                if attention > 0, !active {
-                    Circle()
-                        .fill(CantripHomeTheme.workingAmber)
-                        .frame(width: 6, height: 6)
-                }
+                if !active { CantripInspectorCountBadge(count: attention, inline: true) }
             }
             .padding(.horizontal, 9)
             .frame(height: 27)
@@ -587,6 +590,7 @@ struct MacHomeWindow: View {
         .buttonStyle(.plain)
         .help(active ? "Hide Inspector (⌘])" : "Show Inspector — Live, Spaces & Terminal (⌘])")
         .accessibilityLabel(active ? "Hide Inspector" : "Show Inspector")
+        .accessibilityValue(CantripInspectorCountBadge.spoken(attention))
         .accessibilityIdentifier("home.inspector.toggle")
     }
 

@@ -216,12 +216,13 @@ enum CantripInspectorState {
     static func attentionCount(
         sessions: [CantripRemoteSession],
         homeSummary: CantripRemoteSession?,
-        background: CantripHomeBackgroundSnapshot?
+        background: CantripHomeBackgroundSnapshot?,
+        approvals: Int = 0
     ) -> Int {
         let tabInputs = sessions.reduce(0) { $0 + max(0, $1.pendingInputCount ?? 0) }
         let homeInputs = max(0, homeSummary?.pendingInputCount ?? 0)
         let bgInputs = max(0, homeSummary?.backgroundInputCount ?? (background?.runs.filter(\.needsInput).count ?? 0))
-        return tabInputs + homeInputs + bgInputs
+        return tabInputs + homeInputs + bgInputs + approvals
     }
 
     private static func nonEmpty(_ text: String?) -> String? {
@@ -462,8 +463,9 @@ struct CantripHomeInspectorView: View {
     // MARK: Live Segment
 
     private var liveBody: some View {
-        ScrollView {
+        CantripApprovalsScroll(remote: remote) {
             VStack(alignment: .leading, spacing: 18) {
+                CantripApprovalsSection(remote: remote)
                 runningSection
                 if !attentionItems.isEmpty {
                     attentionSection

@@ -518,7 +518,7 @@ final class RemoteSSEStreamingXCTests: XCTestCase {
         let client = URLSession(configuration: cfg)
         defer { client.invalidateAndCancel() }
 
-        // 1. GET /api/v1/sessions includes all 8 Home section revision keys and excludes privateChat.
+        // 1. GET /api/v1/sessions includes all 9 Home section revision keys and excludes privateChat.
         var listReq = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/api/v1/sessions")!)
         listReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let (listData, listResp) = try await client.data(for: listReq)
@@ -526,7 +526,7 @@ final class RemoteSSEStreamingXCTests: XCTestCase {
         let listJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: listData) as? [String: Any])
         for key in [
             "tasksRevision", "artifactsRevision", "viewsRevision", "spacesRevision",
-            "goalsRevision", "decisionsRevision", "leasesRevision", "liveCardsRevision",
+            "goalsRevision", "decisionsRevision", "leasesRevision", "liveCardsRevision", "approvalsRevision",
         ] {
             let val = listJSON[key] as? String
             XCTAssertNotNil(val, "GET /api/v1/sessions must include \(key)")

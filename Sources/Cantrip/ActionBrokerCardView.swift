@@ -66,6 +66,13 @@ struct LauncherActionBrokerCardView: View {
                 Text(errorText).font(.caption).foregroundStyle(.red)
             }
 
+            if let note = card.cancelNote {
+                Text(note)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             if card.isOpen {
                 HStack(spacing: 8) {
                     Button(card.state == .held ? "Approve anyway" : "Approve") {

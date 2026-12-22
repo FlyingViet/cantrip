@@ -568,13 +568,16 @@ struct CantripRemoteChildTab: Decodable, Equatable {
     var branch: String? = nil
     var baseBranch: String? = nil
     var repoName: String? = nil
+    /// Its merge waits for your approval, on an action card.
+    var waitsForApproval = false
 
     enum CodingKeys: String, CodingKey {
-        case state, title, parentTitle, statusLine, branch, baseBranch, repoName
+        case state, title, parentTitle, statusLine, branch, baseBranch, repoName, waitsForApproval
     }
 
     init(state: CantripChildTabState, title: String, parentTitle: String, statusLine: String,
-         branch: String? = nil, baseBranch: String? = nil, repoName: String? = nil) {
+         branch: String? = nil, baseBranch: String? = nil, repoName: String? = nil, waitsForApproval: Bool = false) {
+        self.waitsForApproval = waitsForApproval
         self.state = state
         self.title = title
         self.parentTitle = parentTitle
@@ -595,7 +598,8 @@ struct CantripRemoteChildTab: Decodable, Equatable {
             statusLine: container.decodeLenient(String.self, forKey: .statusLine, default: ""),
             branch: container.decodeLenient(String.self, forKey: .branch),
             baseBranch: container.decodeLenient(String.self, forKey: .baseBranch),
-            repoName: container.decodeLenient(String.self, forKey: .repoName)
+            repoName: container.decodeLenient(String.self, forKey: .repoName),
+            waitsForApproval: container.decodeLenient(Bool.self, forKey: .waitsForApproval, default: false)
         )
     }
 }
@@ -648,8 +652,11 @@ struct CantripRemoteChildResult: Decodable, Equatable, Identifiable {
     /// What the card offers now (`POST …/children/{id}/{action}`): open, requeue, discard,
     /// resolve, keepParent, keepChild, leave, retry, merge.
     var actions: [String] = []
+    /// Its merge waits for your approval, on an action card.
+    var waitsForApproval = false
 
     enum CodingKeys: String, CodingKey {
+        case waitsForApproval
         case id, title, prompt, state, statusLine, summary, replies, files, branch, baseBranch, repoName
         case mergeCommit, conflictFiles, conflictExcerpt, cleanFileCount, note, actions
     }
@@ -658,7 +665,8 @@ struct CantripRemoteChildResult: Decodable, Equatable, Identifiable {
          summary: String = "", replies: [String] = [], files: [FileChange] = [], branch: String? = nil,
          baseBranch: String? = nil, repoName: String? = nil, mergeCommit: String? = nil,
          conflictFiles: [String] = [], conflictExcerpt: String? = nil, cleanFileCount: Int = 0,
-         note: String? = nil, actions: [String] = []) {
+         note: String? = nil, actions: [String] = [], waitsForApproval: Bool = false) {
+        self.waitsForApproval = waitsForApproval
         self.id = id
         self.title = title
         self.prompt = prompt
@@ -699,7 +707,8 @@ struct CantripRemoteChildResult: Decodable, Equatable, Identifiable {
             conflictExcerpt: container.decodeLenient(String.self, forKey: .conflictExcerpt),
             cleanFileCount: container.decodeLenient(Int.self, forKey: .cleanFileCount, default: 0),
             note: container.decodeLenient(String.self, forKey: .note),
-            actions: container.decodeLenient([String].self, forKey: .actions, default: [])
+            actions: container.decodeLenient([String].self, forKey: .actions, default: []),
+            waitsForApproval: container.decodeLenient(Bool.self, forKey: .waitsForApproval, default: false)
         )
     }
 }
@@ -1746,10 +1755,12 @@ struct CantripHomeSectionRevisions: Equatable, Sendable {
     var decisions: String? = nil
     var leases: String? = nil
     var liveCards: String? = nil
+    /// Open action cards; nil from Macs that can't list them.
+    var approvals: String? = nil
 
     var isEmpty: Bool {
         tasks == nil && artifacts == nil && views == nil && spaces == nil
-            && goals == nil && decisions == nil && leases == nil && liveCards == nil
+            && goals == nil && decisions == nil && leases == nil && liveCards == nil && approvals == nil
     }
 }
 
@@ -1781,6 +1792,7 @@ struct CantripSessionsResponse: Decodable {
     var decisionsRevision: String?
     var leasesRevision: String?
     var liveCardsRevision: String?
+    var approvalsRevision: String?
 
     var homeRevisions: CantripHomeSectionRevisions? {
         let rev = CantripHomeSectionRevisions(
@@ -1791,7 +1803,8 @@ struct CantripSessionsResponse: Decodable {
             goals: goalsRevision,
             decisions: decisionsRevision,
             leases: leasesRevision,
-            liveCards: liveCardsRevision
+            liveCards: liveCardsRevision,
+            approvals: approvalsRevision
         )
         return rev.isEmpty ? nil : rev
     }

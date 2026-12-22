@@ -405,6 +405,18 @@ export interface RemoteActionCard {
   confirmation?: string;
   confirming?: boolean;
   payload?: Record<string, unknown>;
+  createdAt?: number;
+  /** What Cancel means for this card, when it is more than "not now". */
+  cancelNote?: string;
+  /** Where it was raised ("Cantrip Home" or a tab's title), in the open list. */
+  originSessionID?: string;
+  originTitle?: string;
+}
+
+/** GET /api/v1/actions/open: cards waiting for approval, newest first, without their one-time value. */
+export interface OpenActionsResponse {
+  actions: RemoteActionCard[];
+  revision: string;
 }
 
 /** A Muse request Home wrote (`MuseRequestCard.snapshot`), sent only when the user taps Send. */
@@ -480,6 +492,8 @@ export type ChildTabAction = 'open' | 'requeue' | 'discard' | 'resolve' | 'keepP
 
 /** A child tab's own listing (`parentID` + `child` on a running or merging child). */
 export interface RemoteChildTab {
+  /** Its merge waits for the owner to approve the repository's merge checks, on a card. */
+  waitsForApproval?: boolean;
   state: ChildTabState | string;
   title: string;
   parentTitle: string;
@@ -492,6 +506,8 @@ export interface RemoteChildTab {
 
 /** A child tab's card in its parent (`ChildTab.snapshot`), on a message with role `assistant`. */
 export interface RemoteChildResult {
+  /** Its merge waits for the owner to approve the repository's merge checks, on a card. */
+  waitsForApproval?: boolean;
   /** The child tab's session ID. */
   id: UUIDString;
   parentID: UUIDString;
@@ -1386,6 +1402,8 @@ export interface HostMascotCatalog {
 
 /** GET /api/v1/sessions. */
 export interface SessionsListResponse {
+  /** Moves when a card starts or stops waiting for approval. Absent on older Macs. */
+  approvalsRevision?: string;
   /** Optional private artwork is fetched separately and kept only in memory. */
   privateMascotRevision?: string | null;
   privateMascotError?: string;

@@ -420,6 +420,7 @@ final class ChatSession: ObservableObject {
             if isPrivate {
                 pendingTurnCheckpointTask?.task.cancel()
                 pendingTurnCheckpointTask = nil
+                ActionBroker.shared.tabBecamePrivate(id)
                 StateStore.shared.revokeSession(id)
                 RemoteMVCCSnapshotHub.revokeSessionAcrossAllHubs(id)
                 RemoteSSEBroker.shared.disconnectAndClear(sessionID: id)

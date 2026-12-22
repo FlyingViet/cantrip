@@ -4,6 +4,7 @@ import type { DeliveryMode, RemoteHandoffResult, RemoteSessionSummary } from "..
 import { toast } from "../ui/kit";
 import { closeBackgroundLog, openBackgroundLog, shownSessionID } from "./backgroundLog";
 import { agents, agentSessions, loadAgentDetail } from "./agentsAndSpaces";
+import { approvalFocus, setApprovalsShown } from "./approvals";
 import * as remote from "./remote";
 
 export type Section = "chat" | "tasks" | "spaces" | "artifacts";
@@ -16,7 +17,7 @@ export const SECTIONS: { id: Section; title: string; icon: "bubble.left.and.bubb
 ];
 
 export type InspectorSegment = "activity" | "live" | "terminal";
-export type AgentInspectorSegment = "activity" | "profile" | "spaces" | "comms";
+export type AgentInspectorSegment = "live" | "activity" | "profile" | "spaces" | "comms";
 
 export type SheetState =
   | { kind: "background"; focusSessionID?: string }
@@ -88,6 +89,18 @@ export function openActivityInspector(messageID?: string): void {
   });
 }
 
+/** Shows the approvals in the Inspector's Live pane, at `id`'s card when given. */
+export function openApproval(id: string | null): void {
+  closeAll();
+  batch(() => {
+    if (openAgentID.value) agentInspectorSegment.value = "live";
+    else inspectorSegment.value = "live";
+    inspectorOpen.value = true;
+    approvalFocus.value = id;
+  });
+  remote.refreshNow();
+}
+
 export function openReasoningInspector(messageID?: string): void {
   openActivityInspector(messageID);
 }
@@ -122,6 +135,7 @@ effect(() => {
   }
   remote.setHomeDataWanted((openTabID.value === null && openAgentID.value === null && logID.value === null) || inspectorOpen.value);
   remote.setInspectorWanted(inspectorOpen.value);
+  setApprovalsShown(inspectorOpen.value);
   remote.select(target);
 });
 

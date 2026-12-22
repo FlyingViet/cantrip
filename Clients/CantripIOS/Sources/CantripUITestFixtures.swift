@@ -209,7 +209,8 @@ enum CantripUITestFixtures {
     /// Remote and Home flows on the simulator. `-CantripUITestRemoteDirect <host:port>` also saves a
     /// direct address (pass an empty URL to reach the host only through its TLS-PSK listener). `-CantripUITestLane home` opens Cantrip Home, and
     /// `-CantripUITestNotifyHomeRun <session> -CantripUITestNotifyAfter <seconds>` taps a Home
-    /// background-run input push through the same handler as a real notification.
+    /// background-run input push through the same handler as a real notification;
+    /// `-CantripUITestNotifyApproval <card>` does so for an action card's push.
     @MainActor
     static func pairRemoteIfRequested(_ remote: CantripRemoteModel, env: HermesEnv) async {
         let defaults = UserDefaults.standard
@@ -248,6 +249,16 @@ enum CantripUITestFixtures {
                 "cantrip": [
                     "eventID": UUID().uuidString, "serverID": serverID.uuidString, "sessionID": sessionID,
                     "fingerprint": CantripRemoteModel.notificationFingerprintForUITest(token), "kind": "completion",
+                ],
+            ])
+        }
+        if let card = defaults.string(forKey: "CantripUITestNotifyApproval"), let serverID = remote.selectedServerID {
+            await settle(seconds: defaults.double(forKey: "CantripUITestNotifyAfter"))
+            CantripNotifications.shared.simulateTapForUITest([
+                "cantrip": [
+                    "eventID": card, "serverID": serverID.uuidString, "sessionID": CantripHomeIdentity.sessionID,
+                    "fingerprint": CantripRemoteModel.notificationFingerprintForUITest(token),
+                    "kind": CantripNotificationTarget.approvalKind,
                 ],
             ])
         }

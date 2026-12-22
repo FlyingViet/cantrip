@@ -8,6 +8,7 @@ import type {
 import {
   bannerText, chipGlyph, chipTone, conflictLead, conflictOptions, excerptLineKind, extraActions, firstLine, summaryText,
 } from "../../state/childTabs";
+import { approvalForRepository } from "../../state/approvals";
 import { makeReplyDraft, selectedQuoteInElement, type ReplyDraft } from "../../state/messageReply";
 import * as nav from "../../state/nav";
 import * as remote from "../../state/remote";
@@ -58,8 +59,23 @@ async function runAction(parentID: string, child: RemoteChildResult, action: Chi
   }
 }
 
-function ChildChip(props: { child: RemoteChildResult }): JSX.Element {
+/** Opens the merge-check card a child waits for, in the Inspector's Live pane. */
+function reviewApproval(child: { repoName?: string }): void {
+  nav.openApproval(approvalForRepository(child.repoName));
+}
+
+export function ChildChip(props: { child: RemoteChildResult }): JSX.Element {
   const { child } = props;
+  if (child.waitsForApproval) {
+    return (
+      <button type="button" class={`child-chip approval ${chipTone(child.state)}`} title="Show the approval in the Inspector"
+        onClick={() => reviewApproval(child)}>
+        <span aria-hidden="true">{chipGlyph(child.state)}</span>
+        {child.statusLine}
+        <Icon name="chevron.right" size={12} />
+      </button>
+    );
+  }
   const working = child.state === "working" || child.state === "merging";
   return (
     <span class={`child-chip ${chipTone(child.state)}`}>
@@ -322,6 +338,9 @@ export function ChildBanner(props: { parentID: string; child: RemoteChildTab }):
     <div class="child-banner" role="note">
       <Icon name="arrow.triangle.branch" size={14} class="child-glyph" />
       <span class="grow">{bannerText(props.child)}</span>
+      {props.child.waitsForApproval ? (
+        <button type="button" class="btn link child-link" onClick={() => reviewApproval(props.child)}>Review Approval</button>
+      ) : null}
       <button type="button" class="btn link child-link" aria-label={`Open the parent tab, ${props.child.parentTitle}`}
         onClick={() => nav.openTab(props.parentID)}>
         Open parent

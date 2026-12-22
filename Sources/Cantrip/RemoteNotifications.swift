@@ -20,7 +20,9 @@ struct RemoteCompletion: Codable, Equatable {
     /// Target APNs bundle ID topic; nil decodes legacy queued deliveries as Cantrip Agent.
     var topic: String? = nil
     var effectiveTopic: String { topic ?? RemotePushTopic.cantripAgent }
-    var isAttention: Bool { kind == "input" || kind == "macAttention" || kind == "mcpSignIn" }
+    var isAttention: Bool { kind == "input" || kind == "macAttention" || kind == "mcpSignIn" || kind == Self.approvalKind }
+    /// An action card waits for its owner; `id` is the card's, and the app opens that card.
+    static let approvalKind = "approval"
     /// Only updates the app icon's badge: no alert, sound or banner.
     var isBadgeUpdate: Bool { kind == "badge" }
 
@@ -314,7 +316,7 @@ actor RemoteNotifications {
             .compactMap { $0 as? String }
         guard !uniqueTopics.isEmpty else { return }
         pendingInputs.insert(id)
-        if kind == "input" { badgeInputs[id] = (sessionID, Date(), uniqueTopics.first!) }
+        if kind == "input" || kind == RemoteCompletion.approvalKind { badgeInputs[id] = (sessionID, Date(), uniqueTopics.first!) }
         enqueue(RemoteCompletion(id: id, sessionID: sessionID, title: "", summary: "",
                                  completedAt: Date(), kind: kind, expiresAt: expiresAt,
                                  homeRun: homeRun ? true : nil, topic: uniqueTopics.first),
@@ -586,7 +588,9 @@ actor RemoteNotifications {
                 alert = ["title": completion.title.isEmpty ? "Familiar" : completion.title,
                          "body": completion.summary.isEmpty ? "Open Familiar to take a look." : completion.summary]
             } else if input {
-                alert = ["title": "Familiar needs your input",
+                alert = completion.kind == RemoteCompletion.approvalKind
+                    ? ["title": "Approval needed", "body": "Open Familiar to review the card. Nothing runs until you approve it."]
+                    : ["title": "Familiar needs your input",
                          "body": "Open Familiar to review the request on your Mac."]
             } else {
                 alert = ["title": "Familiar", "body": completion.summary]
@@ -595,6 +599,8 @@ actor RemoteNotifications {
             alert = notice ? ["title": completion.title, "body": completion.summary]
                 : completion.kind == "mcpSignIn"
                 ? ["title": "An MCP sign-in needs your OK", "body": "Open Cantrip Agent to approve it in MCP Servers."]
+                : completion.kind == RemoteCompletion.approvalKind
+                ? ["title": "Approval needed", "body": "Open Cantrip Agent to review the card. Nothing runs until you approve it."]
                 : input ? ["title": completion.kind == "macAttention" ? "Cantrip Mac needs attention"
                                     : completion.homeRun == true ? "Cantrip Home needs your input" : "Cantrip needs your input",
                                  "body": completion.homeRun == true

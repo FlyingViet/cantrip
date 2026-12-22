@@ -328,6 +328,8 @@ struct ActionBrokerCard: Codable, Equatable, Identifiable, Sendable {
     var resultReference: String?
     var executor: String?
     var originSessionID: UUID?
+    /// Raised in a private tab, or its tab was made private while it waited. Kept on the card: the tab may close first.
+    var fromPrivateTab: Bool? = nil
     var messageID: UUID?
     var edited: Bool?
     /// Until when this Mac asks its owner to confirm; once past, nobody did.
@@ -362,6 +364,13 @@ struct ActionBrokerCard: Codable, Equatable, Identifiable, Sendable {
             return "Sends calendar invites to \((payload.attendees ?? []).joined(separator: ", "))."
         }
         return nil
+    }
+
+    /// What Cancel means where it does more than leave this card unrun.
+    var cancelNote: String? {
+        guard isOpen, kind == .gatesTrust else { return nil }
+        return "If you cancel, Cantrip won't ask again about this version, and merges that need it keep waiting. "
+            + "You can still approve it later with \"cantrip gates trust\" in a terminal."
     }
 
     /// What a phone signs as the content it showed.
@@ -408,6 +417,7 @@ struct ActionBrokerCard: Codable, Equatable, Identifiable, Sendable {
             "requiresConfirm": kind.requiresExplicitConfirm,
             "statusLine": statusLine,
             "expiresAt": expiresAt.timeIntervalSince1970,
+            "createdAt": createdAt.timeIntervalSince1970,
             "updatedAt": updatedAt.timeIntervalSince1970,
             "actions": isOpen ? (kind == .gatesTrust ? ["approve", "cancel"] : ["approve", "edit", "cancel"]) : [String](),
         ]
@@ -415,6 +425,7 @@ struct ActionBrokerCard: Codable, Equatable, Identifiable, Sendable {
             obj["approvalNonce"] = approvalNonce
         }
         if let privacyNotice { obj["privacyNotice"] = privacyNotice }
+        if let cancelNote { obj["cancelNote"] = cancelNote }
         if let findings, !findings.isEmpty { obj["findings"] = findings }
         if let detail { obj["detail"] = detail }
         if let resultReference { obj["resultReference"] = resultReference }
@@ -813,7 +824,19 @@ struct DefaultActionBrokerExecutor: ActionBrokerExecutor {
 final class ActionBroker {
     static let shared = ActionBroker()
 
-    private(set) var cards: [UUID: ActionBrokerCard] = [:]
+    private(set) var cards: [UUID: ActionBrokerCard] = [:] {
+        didSet {
+            guard cards != oldValue else { return }
+            revision = UUID()
+            NotificationCenter.default.post(name: .cantripHomeSectionsDidChange, object: nil)
+        }
+    }
+    /// Moves with every change to a card (`approvalsRevision` in the Home revisions).
+    private(set) var revision = UUID()
+    /// A new card waits for its owner; an open one was answered or ran out (`HostServices`).
+    var onRaised: (ActionBrokerCard) -> Void = { _ in }
+    var onResolved: (ActionBrokerCard) -> Void = { _ in }
+    private var expiry: Task<Void, Never>?
     var executor: any ActionBrokerExecutor = DefaultActionBrokerExecutor()
     var configProvider: () -> ActionBrokerConfig = { ActionBrokerConfig.load() }
     var storageURL: URL = CantripPaths.cache
@@ -833,6 +856,7 @@ final class ActionBroker {
 
     func attach(manager: SessionManager) {
         self.manager = manager
+        scheduleExpiry()
     }
 
     func resetForTesting(storageDir: URL, config: ActionBrokerConfig, executor: any ActionBrokerExecutor) {
@@ -847,6 +871,48 @@ final class ActionBroker {
     func allCards(limit: Int = 50) -> [ActionBrokerCard] {
         expireOverdue()
         return cards.values.sorted { $0.updatedAt > $1.updatedAt }.prefix(limit).map { $0 }
+    }
+
+    /// Every card still waiting for its owner, newest first, however old.
+    func openCards() -> [ActionBrokerCard] {
+        expireOverdue()
+        return cards.values.filter(\.isOpen).sorted { ($0.createdAt, $0.id.uuidString) > ($1.createdAt, $1.id.uuidString) }
+    }
+
+    /// The tab or Home chat a card was raised in; nil when it's gone or the card came from outside a tab.
+    func origin(of card: ActionBrokerCard) -> ChatSession? {
+        guard let manager, let id = card.originSessionID else { return nil }
+        return manager.managedSession(id: id)
+    }
+
+    /// A private tab's card is shown to no other device, also once that tab is closed.
+    func staysOnThisMac(_ card: ActionBrokerCard) -> Bool {
+        if card.fromPrivateTab == true { return true }
+        guard let origin = origin(of: card) else { return false }
+        return origin.isPrivate || origin.isLocalPrivate
+    }
+
+    /// The tab was made private: its cards stay private from then on.
+    func tabBecamePrivate(_ sessionID: UUID) {
+        let mine = cards.values.filter { $0.originSessionID == sessionID && $0.fromPrivateTab != true }
+        guard !mine.isEmpty else { return }
+        for card in mine { cards[card.id]?.fromPrivateTab = true }
+        persist()
+    }
+
+    /// `GET /api/v1/actions/open`. Never the one-time approval value, whoever asks: the client that
+    /// may use it reads it from the card itself. A private tab's cards stay on this Mac.
+    func openSnapshot(onThisMac: Bool) -> [[String: Any]] {
+        openCards().compactMap { card in
+            let origin = origin(of: card)
+            if !onThisMac, staysOnThisMac(card) { return nil }
+            var object = card.snapshot(includeApprovalNonce: false)
+            if let origin {
+                object["originSessionID"] = origin.id.uuidString
+                object["originTitle"] = origin.title
+            }
+            return object
+        }
     }
 
     func card(id: UUID) -> ActionBrokerCard? {
@@ -907,10 +973,12 @@ final class ActionBroker {
             card.messageID = message.id
             session.messages.append(message)
         }
+        if staysOnThisMac(card) { card.fromPrivateTab = true }
         cards[id] = card
         persist()
         appendAudit(event: "proposed", card: card, actor: originSessionID?.uuidString ?? "cli")
         WatchSurfaceStore.shared.publishActionBrokerCard(card)
+        onRaised(card)
         return card
     }
 
@@ -1052,7 +1120,7 @@ final class ActionBroker {
             cards[id] = card
             syncToSessionMessage(card)
             persist()
-            WatchSurfaceStore.shared.markActionBrokerResolved(card)
+            resolved(card)
             throw ActionBrokerError(409, "Action card expired before approval.")
         }
         guard card.revision == revision,
@@ -1089,7 +1157,7 @@ final class ActionBroker {
             syncToSessionMessage(current)
             persist()
             appendAudit(event: "succeeded", card: current, actor: gesture)
-            WatchSurfaceStore.shared.markActionBrokerResolved(current)
+            resolved(current)
             return current
         } catch {
             guard var current = cards[id] else { throw error }
@@ -1100,7 +1168,7 @@ final class ActionBroker {
             syncToSessionMessage(current)
             persist()
             appendAudit(event: "failed", card: current, actor: gesture)
-            WatchSurfaceStore.shared.markActionBrokerResolved(current)
+            resolved(current)
             return current
         }
     }
@@ -1117,7 +1185,7 @@ final class ActionBroker {
         syncToSessionMessage(card)
         persist()
         appendAudit(event: "cancelled", card: card, actor: actor)
-        WatchSurfaceStore.shared.markActionBrokerResolved(card)
+        resolved(card)
         return card
     }
 
@@ -1190,16 +1258,34 @@ final class ActionBroker {
             card.updatedAt = current
             cards[id] = card
             syncToSessionMessage(card)
-            WatchSurfaceStore.shared.markActionBrokerResolved(card)
+            resolved(card)
             changed = true
         }
         if changed { persist() }
     }
 
+    /// Takes a card off every open list when its time is up, without anybody asking for it.
+    private func scheduleExpiry() {
+        expiry?.cancel()
+        expiry = nil
+        guard let next = cards.values.filter(\.isOpen).map(\.expiresAt).min() else { return }
+        let wait = max(1, next.timeIntervalSince(now()) + 1)
+        expiry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait)) // check:allow-timer: one wake when the next open card's time is up
+            guard !Task.isCancelled, let self else { return }
+            self.expireOverdue()
+            self.scheduleExpiry()
+        }
+    }
+
+    /// An answered or overdue card leaves the Watch and takes its notification with it.
+    private func resolved(_ card: ActionBrokerCard) {
+        WatchSurfaceStore.shared.markActionBrokerResolved(card)
+        onResolved(card)
+    }
+
     private func syncToSessionMessage(_ card: ActionBrokerCard) {
-        guard let manager, let sid = card.originSessionID else { return }
-        let session = manager.sessions.first { $0.id == sid } ?? manager.agentSessions[sid]
-        guard let session else { return }
+        guard let session = origin(of: card) else { return }
         if let mid = card.messageID, let idx = session.messages.firstIndex(where: { $0.id == mid }) {
             session.messages[idx].actionCard = card
             session.messages[idx].text = card.fallbackText
@@ -1225,10 +1311,13 @@ final class ActionBroker {
     }
 
     private func persist() {
+        scheduleExpiry()
         let dir = storageURL.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         for (url, gates) in [(storageURL, false), (gatesCardsURL, true)] {
-            let recent = cards.values.filter { ($0.kind == .gatesTrust) == gates }.sorted { $0.updatedAt > $1.updatedAt }.prefix(200)
+            // Open cards are always kept: one may be older than 200 finished ones.
+            let mine = cards.values.filter { ($0.kind == .gatesTrust) == gates }.sorted { $0.updatedAt > $1.updatedAt }
+            let recent = mine.filter(\.isOpen) + mine.filter { !$0.isOpen }.prefix(200)
             if gates, recent.isEmpty, !FileManager.default.fileExists(atPath: url.path) { continue }
             guard let data = try? JSONEncoder().encode(Array(recent)) else { continue }
             try? data.write(to: url, options: .atomic)

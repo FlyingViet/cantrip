@@ -196,7 +196,8 @@ struct MacHomeChatView: View {
             CantripHistoryControls(model: remote)
             if isTab, let session = remote.selectedSession, session.id == remote.selectedSessionID,
                let child = session.child, let parentID = session.parentID {
-                CantripChildTabBanner(child: child, onOpenParent: { navigation.openTab(parentID) })
+                CantripChildTabBanner(child: child, onOpenParent: { navigation.openTab(parentID) },
+                                      onOpenApproval: { remote.openApproval(forRepository: child.repoName) })
             }
             let hasOutboxItems = remote.selectedSessionID.map { !remote.outboxItems(forSession: $0).isEmpty } == true
             if vm.turns.isEmpty && !hasOutboxItems { emptyState }

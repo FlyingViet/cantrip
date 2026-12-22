@@ -85,6 +85,8 @@ extension RemoteControlServer {
     .insp-resolved summary{cursor:pointer;font-weight:500}
     .insp-resolved-list{margin-top:8px;display:grid;gap:7px}
     .insp-agent-run{display:flex;align-items:center;gap:6px;padding-top:6px;border-top:1px solid var(--line);font-size:11.5px;color:var(--secondary);font-variant-numeric:tabular-nums}
+    .insp-approvals{display:grid;gap:8px}.insp-approvals h3{margin:0;font-size:12px;font-weight:600;color:var(--secondary)}.insp-approval{display:grid;gap:4px;outline-offset:2px}.insp-approval .muse-text{max-height:none}
+    .insp-count{display:inline-block;min-width:18px;margin-left:6px;padding:1px 5px;border-radius:999px;background:var(--orange);color:#000;font-size:11px;font-weight:700;text-align:center}
     .insp-term-bar{display:flex;align-items:center;gap:6px;padding:8px 14px;border-bottom:1px solid var(--line);font-size:12px;color:var(--secondary)}
     .insp-term-bar code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .insp-term-out{flex:1;min-height:140px;margin:0;padding:12px 14px;overflow:auto;background:color-mix(in srgb,var(--text) 5%,transparent);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -343,7 +345,7 @@ extension RemoteControlServer {
     function syncInspectorSelectionHighlights(){document.querySelectorAll(".activity-strip").forEach(el=>el.classList.toggle("selected",activityInspectorOpen&&el.dataset.messageId===activityInspectorMessageID));document.querySelectorAll(".reasoning-chip").forEach(el=>el.classList.toggle("selected",activityInspectorOpen&&el.dataset.messageId===activityInspectorMessageID))}
     function openActivityInspector(messageID){activityInspectorOpen=true;activityInspectorTab="activity";if(messageID)activityInspectorMessageID=messageID;document.body.classList.add("inspector-open");const btn=$("toggleInspector");if(btn)btn.setAttribute("aria-expanded","true");renderActivityInspector(lastRenderedSession);syncInspectorSelectionHighlights()}
     function openReasoningInspector(messageID){openActivityInspector(messageID)}
-    function closeActivityInspector(){activityInspectorOpen=false;document.body.classList.remove("inspector-open");const btn=$("toggleInspector");if(btn)btn.setAttribute("aria-expanded","false");$("activityInspector")?.classList.add("hidden");syncInspectorSelectionHighlights()}
+    function closeActivityInspector(){activityInspectorOpen=false;approvalReceipts=[];approvalFocus=null;document.body.classList.remove("inspector-open");const btn=$("toggleInspector");if(btn)btn.setAttribute("aria-expanded","false");$("activityInspector")?.classList.add("hidden");syncInspectorSelectionHighlights()}
     function openActivityEventModal(ev){if(ev.rawCard){openAgentOutputModal(ev.rawCard);return}
       openAgentOutputModal({delegationID:ev.delegationID||ev.id,tabID:ev.tabID||"",tabTitle:ev.agentName||ev.title,summary:ev.detail||"",state:ev.state||"completed",detail:ev.fullOutput||ev.detail||"",fullOutput:ev.fullOutput||ev.detail||"",startedAt:ev.startedAt,finishedAt:ev.finishedAt,updatedAt:ev.finishedAt||ev.startedAt,kind:ev.isAsk?"ask":undefined})}
     function renderInspectorEventCard(ev,model){const card=document.createElement("div");card.className="insp-card";card.dataset.eventId=ev.id;
@@ -453,9 +455,41 @@ extension RemoteControlServer {
               if((r.fullOutput||r.detail)&&!isEventActive(r)){const b=document.createElement("button");b.type="button";b.className="insp-link";b.textContent="Read ›";b.onclick=()=>openActivityEventModal(r);row.append(b)}card.append(row)});body.append(card)}}}
       else{if(!stepsEvents.length){const p=document.createElement("p");p.className="muted";p.textContent="No reasoning or tool steps recorded yet.";body.append(p)}else for(const ev of stepsEvents)body.append(renderInspectorEventCard(ev,model))}
       panel.append(body);attachWebFollow(body,webInspectorFollowKey())}
+    // Every action card waiting for approval on the Mac, from Home and every tab, first in Live. The Mac's list never
+    // carries a card's one-time value; the card's own buttons approve, as in the transcript.
+    let openApprovals=[],approvalReceipts=[],approvalsRevision=null,approvalsToken=null,approvalsLoading=false,approvalFocus=null,approvalsBox=null;
+    function shownApprovals(){const open=new Set(openApprovals.map(c=>c.id)),at=c=>c.createdAt??c.updatedAt??0;return [...openApprovals,...approvalReceipts.filter(c=>!open.has(c.id))].sort((a,b)=>at(b)-at(a))}
+    // Reads the list when the Mac's revision of it moved (an older Mac sends none), whether or not the pane is open: its button shows the count.
+    async function noteApprovals(revision){if(approvalsToken!==token){approvalsToken=token;openApprovals=[];approvalReceipts=[];approvalsRevision=null;approvalFocus=null}
+      if(!revision){if(openApprovals.length||approvalsRevision){openApprovals=[];approvalsRevision=null;drawApprovals()}return}
+      const missing=approvalFocus&&!shownApprovals().some(c=>c.id===approvalFocus);if(approvalsLoading||(revision===approvalsRevision&&!missing))return;
+      approvalsLoading=true;const requestToken=token;
+      try{const list=await api("/api/v1/actions/open");if(token!==requestToken)return;
+        const previous=openApprovals.map(c=>c.id),open=new Set((list.actions||[]).map(c=>c.id));openApprovals=list.actions||[];approvalsRevision=list.revision;approvalReceipts=approvalReceipts.filter(c=>!open.has(c.id));
+        // Answered while the pane shows it, or before its child tab's label was pressed: keep the receipt until the pane closes.
+        const answered=new Set(activityInspectorOpen?previous.filter(id=>!open.has(id)):[]);if(approvalFocus&&!open.has(approvalFocus))answered.add(approvalFocus);
+        for(const id of answered){if(approvalReceipts.some(c=>c.id===id))continue;try{const data=await api(`/api/v1/actions/${encodeURIComponent(id)}`);if(token!==requestToken)return;approvalReceipts.push(data.action)}catch{if(approvalFocus===id)approvalFocus=null}}
+        drawApprovals()}
+      catch{}finally{approvalsLoading=false}}
+    function drawInspectorCount(){const button=$("toggleInspector");if(!button)return;const count=openApprovals.length+(Array.isArray(sessionItems)?sessionItems:[]).reduce((sum,s)=>sum+(Number(s.pendingInputCount)||0),0);
+      if(button.dataset.count===String(count))return;button.dataset.count=String(count);button.replaceChildren("Inspector");
+      if(count){const badge=document.createElement("span");badge.className="insp-count";badge.setAttribute("aria-hidden","true");badge.textContent=count>99?"99+":String(count);button.append(badge);button.setAttribute("aria-label",`Inspector, ${count} waiting for you`)}else button.setAttribute("aria-label","Inspector")}
+    function drawApprovals(){drawInspectorCount();const box=approvalsBox;if(!box||!activityInspectorOpen||activityInspectorTab!=="live")return;const cards=shownApprovals();
+      // Keep the pressed button's place when the cards are drawn again.
+      const held=box.contains?.(document.activeElement)?document.activeElement.closest("[data-approval]")?.dataset.approval:null;
+      box.replaceChildren();box.className=`insp-approvals${cards.length?"":" hidden"}`;if(!cards.length)return;
+      const title=document.createElement("h3");title.textContent=openApprovals.length?`Waiting for your approval (${openApprovals.length})`:"Waiting for your approval";box.append(title);
+      let target=null;for(const card of cards){const item=document.createElement("div");item.className="insp-approval";item.dataset.approval=card.id;item.tabIndex=-1;
+        if(card.originTitle){const from=document.createElement("span");from.className="queue-card-meta";from.textContent=`From ${card.originTitle}`;item.append(from)}
+        item.append(actionBrokerCard(card));box.append(item);if(card.id===(approvalFocus||held))target=item}
+      if(target){if(approvalFocus)target.scrollIntoView?.({block:"nearest"});target.focus?.({preventScroll:true});approvalFocus=null}}
+    function openApproval(id){approvalFocus=id||null;openActivityInspector();activityInspectorTab="live";renderActivityInspector(lastRenderedSession);if(id)noteApprovals(approvalsRevision)}
+    // A child tab waiting for its repository's merge checks opens that card.
+    function openRepositoryApproval(name){const checks=openApprovals.filter(c=>c.kind==="gates_trust");openApproval((checks.find(c=>c.targetSummary===name)||checks[0])?.id)}
     const webInspectorTerminalState=new Map();
     function renderLiveInspectorBody(session,panel){
       const body=document.createElement("div");body.id="insp-panel-body";body.setAttribute("role","tabpanel");body.setAttribute("aria-labelledby","insp-tab-live");body.className="insp-body";
+      approvalsBox=document.createElement("section");approvalsBox.className="insp-approvals";approvalsBox.setAttribute("aria-label","Waiting for your approval");body.append(approvalsBox);
       const all=Array.isArray(sessionItems)?sessionItems:[],running=all.filter(s=>s.isStreaming),attn=all.filter(s=>(s.pendingInputCount||0)>0);
       const runCard=document.createElement("div");runCard.className="insp-card";
       const rHead=document.createElement("div");rHead.className="insp-card-head";const rt=document.createElement("span");rt.className="insp-card-title";rt.textContent="Running Now";rHead.append(rt);
@@ -467,7 +501,7 @@ extension RemoteControlServer {
       if(attn.length){const aCard=document.createElement("div");aCard.className="insp-card";const ah=document.createElement("div");ah.className="insp-card-head";const at=document.createElement("span");at.className="insp-card-title";at.textContent="Needs Attention";ah.append(at);aCard.append(ah);
         for(const item of attn){const row=document.createElement("div");row.className="insp-agent-run";const lbl=document.createElement("span");lbl.textContent=`${item.title} · ${item.pendingInputCount} waiting`;row.append(lbl);const sp=document.createElement("span");sp.className="insp-head-spacer";row.append(sp);const b=document.createElement("button");b.type="button";b.className="insp-link";b.textContent="Open ›";b.onclick=()=>{selectTab(item.id);renderSessions(sessionItems);refresh()};row.append(b);aCard.append(row)}
         body.append(aCard)}
-      panel.append(body)}
+      panel.append(body);drawApprovals()}
     async function loadWebInspectorTerminal(sessionID,action,command){
       const st=webInspectorTerminalState.get(sessionID)||{output:"",workdir:"",epoch:"",end:0,loading:false,error:"",isRunning:false};
       if(st.loading&&!action&&command===undefined)return;
@@ -531,6 +565,6 @@ extension RemoteControlServer {
         card.append(list);body.append(card)}
       panel.append(body);
       if(focusedEl&&typeof focusedEl.scrollIntoView==="function")requestAnimationFrame(()=>focusedEl.scrollIntoView({block:"nearest"}))}
-    const toggleInspBtn=$("toggleInspector");if(toggleInspBtn)toggleInspBtn.onclick=()=>{if(activityInspectorOpen)closeActivityInspector();else openActivityInspector(activityInspectorMessageID)};
+    const toggleInspBtn=$("toggleInspector");if(toggleInspBtn)toggleInspBtn.onclick=()=>{if(activityInspectorOpen)closeActivityInspector();else if(openApprovals.length)openApproval();else openActivityInspector(activityInspectorMessageID)};
     """
 }

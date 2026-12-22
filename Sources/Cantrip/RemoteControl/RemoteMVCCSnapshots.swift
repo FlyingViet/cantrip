@@ -585,7 +585,7 @@ extension RemoteControlServer {
             "agentsRevision": SpecialistAgentStore.shared.revision.uuidString,
             "rulesRevision": SharedRuleLibrary.shared.revision.uuidString,
         ]
-        let homeRevs = homeEnabled ? homeSectionRevisions() : [:]
+        let homeRevs = homeSectionRevisions()
         for (key, value) in homeRevs {
             listingMeta[key] = value
         }
@@ -609,7 +609,7 @@ extension RemoteControlServer {
             sessionsByID: sessionsByID
         )
         let sessionsStatusJSON = try? JSONSerialization.data(withJSONObject: sessionsStatusObj, options: [.sortedKeys])
-        let homeRevisionsJSON: Data? = homeEnabled && !homeRevs.isEmpty
+        let homeRevisionsJSON: Data? = !homeRevs.isEmpty
             ? (try? JSONSerialization.data(withJSONObject: homeRevs, options: [.sortedKeys]))
             : nil
 
@@ -664,7 +664,9 @@ extension RemoteControlServer {
     /// and multiplexed SSE `homeRevisions` events so clients skip unchanged/off-screen Home polls.
     @MainActor
     func homeSectionRevisions() -> [String: String] {
-        guard AppSettings.shared.cantripHomeEnabled else { return [:] }
+        let approvals = ["approvalsRevision": ActionBroker.shared.revision.uuidString]
+        // Action cards are raised in ordinary tabs too, so they're listed with Home turned off.
+        guard AppSettings.shared.cantripHomeEnabled else { return approvals }
         let store = CantripHomeStore.shared
         let warning = store.storageError ?? Consolidator.healthWarning
         let tasksRev = warning == nil ? store.revision.uuidString : "\(store.revision.uuidString).warn"
@@ -682,7 +684,7 @@ extension RemoteControlServer {
             "decisionsRevision": goalEngine.decisionsRevisionToken,
             "leasesRevision": resourceLeases.stateRevision.uuidString,
             "liveCardsRevision": store.revisionWithLiveCards,
-        ]
+        ].merging(approvals) { $1 }
     }
 
     /// Builds a compact, privacy-safe status summary for all non-private tabs + Home/Familiar.
@@ -1031,7 +1033,7 @@ extension RemoteControlServer {
             if let statusJSON = snap.sessionsStatusJSON {
                 initialBroadcasts.append((event: "sessionsStatus", payloadJSON: statusJSON))
             }
-            if snap.cantripHomeEnabled, let homeRevJSON = snap.homeRevisionsJSON {
+            if let homeRevJSON = snap.homeRevisionsJSON {
                 initialBroadcasts.append((event: "homeRevisions", payloadJSON: homeRevJSON))
             }
         }

@@ -53,6 +53,9 @@ interface Bridge {
   registerSpaceFrame?(html: string): Promise<{ id: string; url: string }>;
   /** Frees a previously registered Space frame document from Electron main-process memory. */
   disposeSpaceFrame?(id: string): void;
+  /** A Windows notification for a card that now waits for approval; clicking it opens that card. */
+  notifyApproval?(notice: { id: string; title: string; body: string }): void;
+  onApproval?(callback: (id: string) => void): void;
   onStatus(callback: (status: HostStatus) => void): void;
   onServers?(callback: (servers: HostSummary[]) => void): void;
   onCommand(callback: (command: GatewayCommand) => void): void;

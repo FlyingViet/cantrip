@@ -150,7 +150,8 @@ enum CantripSSEEvent: Equatable, Sendable {
                 goals: obj["goalsRevision"] as? String,
                 decisions: obj["decisionsRevision"] as? String,
                 leases: obj["leasesRevision"] as? String,
-                liveCards: obj["liveCardsRevision"] as? String
+                liveCards: obj["liveCardsRevision"] as? String,
+                approvals: obj["approvalsRevision"] as? String
             )
             return revs.isEmpty ? nil : .homeRevisions(revs)
         }

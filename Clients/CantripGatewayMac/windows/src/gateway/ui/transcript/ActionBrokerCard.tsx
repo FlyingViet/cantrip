@@ -96,6 +96,7 @@ export function ActionBrokerCard(props: { card: RemoteActionCard }): JSX.Element
         {open && refused ? (
           <button type="button" class="btn small" disabled={disabled} onClick={() => void approve(true)}>Ask on the Mac Instead</button>
         ) : null}
+        {open && card.cancelNote ? <p class="act-queue-note" role="note">{card.cancelNote}</p> : null}
         {open ? (
           <div class="row muse-actions">
             <button type="button" class="btn primary" disabled={disabled} onClick={() => void approve()}>

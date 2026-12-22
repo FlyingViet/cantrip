@@ -777,6 +777,61 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
     same(actContext.activityDuration(54), "0:54", "Web activityDuration formats sub-minute elapsed");
     same(actContext.activityDuration(113), "1m 53s", "Web activityDuration formats multi-minute elapsed");
 
+    // Open approvals first in Live (Web): counted on the Inspector button, newest first, read only when the
+    // Mac's revision moves, kept as a receipt once answered while the pane is open.
+    {
+        const node = tag => { const n = makeNode(tag); n.dataset ??= {}; n.scrollIntoView = () => { shown.push(n); }; return n; };
+        const shown = [], fetched = [], panel = node("aside"), button = node("button");
+        const card = (id, createdAt, more = {}) => ({ id, kind: "gates_trust", headline: `Card ${id}`, verbTitle: "Approve merge checks", state: "pending",
+            targetSummary: `repo-${id}`, revision: 1, payloadDigest: "d", actions: ["approve", "cancel"], createdAt, updatedAt: 99, originTitle: "Cantrip Home", ...more });
+        let list = { actions: [card("old", 1, { cancelNote: "Cancel means never asked again for this version." }), card("new", 5)], revision: "r1" };
+        const ctx = vm.createContext({
+            document: { createElement: node, body: node("body"), querySelectorAll: () => [], activeElement: null },
+            $: id => ({ activityInspector: panel, toggleInspector: button })[id] || null,
+            token: "t", sessionItems: [{ id: "s", title: "Tab", pendingInputCount: 1 }], confirm: () => true, renderedPayload: "", refresh: async () => {},
+            isAssistantReply: () => false, subagentActive: () => false, openAgentOutputModal() {},
+            api: async path => {
+                fetched.push(path);
+                if (path === "/api/v1/actions/open") return list;
+                return { action: card(path.split("/").at(-1), 5, { state: "succeeded", actions: [], statusLine: "Approved" }) };
+            },
+        });
+        vm.runInContext(swiftUnescape(templateInterpolations["RemoteControlServer.webAppActivityScript"]), ctx);
+        vm.runInContext(templateSlice("    const actionCardNotes=", "    function openActionBrokerEditor("), ctx);
+        vm.runInContext(templateSlice("    function childChip(", "    function childExcerpt("), ctx);
+        const count = () => collectText(button), live = () => collectText(panel);
+        ctx.drawInspectorCount();
+        same(button.attributes["aria-label"], "Inspector, 1 waiting for you", "Web Inspector button counts questions waiting");
+        ctx.sessionItems[0].pendingInputCount = 0;
+        ctx.drawInspectorCount();
+        expect(!/\d/.test(count()), "Web Inspector button shows no count at zero");
+        await ctx.noteApprovals(undefined);
+        same(fetched.length, 0, "Web asks an older Mac for no approvals");
+        await ctx.noteApprovals("r1");
+        await ctx.noteApprovals("r1");
+        same(fetched, ["/api/v1/actions/open"], "Web reads open approvals once per revision, with the pane closed");
+        expect(count().includes("2"), "Web Inspector button counts open approvals");
+        button.onclick?.();
+        ctx.openApproval("old");
+        const text = live();
+        expect(text.indexOf("Card new") >= 0 && text.indexOf("Card new") < text.indexOf("Card old") && text.indexOf("Card old") < text.indexOf("Running Now"),
+            "Web Live lists approvals first, newest first");
+        expect(text.includes("From Cantrip Home") && text.includes("Approve"), "Web Live shows the full card and where it came from");
+        expect(text.indexOf("never asked again") >= 0 && text.lastIndexOf("Cancel") > text.indexOf("never asked again"),
+            "Web says what Cancel means before the Cancel button");
+        same(shown.at(-1)?.dataset.approval, "old", "Web brings the asked-for card into view");
+        list = { actions: [list.actions[0]], revision: "r2" };
+        await ctx.noteApprovals("r2");
+        expect(live().includes("Card new") && live().includes("Approved"), "Web keeps an answered card's receipt while the pane is open");
+        expect(count().includes("1") && !count().includes("2"), "Web count drops when a card is answered");
+        ctx.closeActivityInspector();
+        const chip = ctx.childChip({ state: "finished", statusLine: "Waiting for your approval", waitsForApproval: true, repoName: "repo-old" });
+        same(chip.tagName, "button", "Web child label waiting for approval is a button");
+        chip.onclick();
+        expect(live().includes("Card old") && !live().includes("Card new"), "Web child label opens Live, without earlier receipts");
+        same(ctx.childChip({ state: "working", statusLine: "Working" }).tagName, "span", "Web child label is plain text otherwise");
+    }
+
     // Reasoning & Steps (Web): tool input/output collapsed per step; the view opens on the newest step,
     // follows new steps, stops when scrolled up, and Jump to latest re-pins (CantripScrollFollowState rules).
     {

@@ -71,6 +71,14 @@ final class HostServices {
                          sessionID: finished.id.uuidString, runFinished: true)
     }
 
+    /// An action card's notification, which opens that card. A private tab's card never leaves its tab.
+    static func approvalNotice(_ card: ActionBrokerCard, in session: ChatSession) -> MacNotice? {
+        guard !session.isPrivate, !session.isLocalPrivate else { return nil }
+        return MacNotice(id: card.id.uuidString, title: "Approval needed",
+                         body: "\(card.explicitHeadline). Nothing runs until you approve it.",
+                         sessionID: session.id.uuidString, actionID: card.id.uuidString, sound: true)
+    }
+
     func start(recoveryReport: CrashRecovery.Report?) {
         Self.running = self
         AntigravityProcessRegistry.reapOrphans()
@@ -129,6 +137,18 @@ final class HostServices {
             self.remoteControlServer?.resolveInputNotification(id)
             guard postsMacNotifications else { return }
             MacNotices.remove([id.uuidString])
+        }
+        ActionBroker.shared.onRaised = { [weak self, weak manager] card in
+            guard let self, let manager else { return }
+            let session = ActionBroker.shared.origin(of: card) ?? manager.homeSession
+            self.remoteControlServer?.notifyApproval(card, for: session)
+            guard postsMacNotifications, let notice = Self.approvalNotice(card, in: session) else { return }
+            MacNotices.post(notice)
+        }
+        ActionBroker.shared.onResolved = { [weak self] card in
+            guard let self else { return }
+            self.remoteControlServer?.resolveInputNotification(card.id)
+            if postsMacNotifications { MacNotices.remove([card.id.uuidString]) }
         }
         CantripHomeStore.shared.attach(manager: manager)
         GracefulRestartCoordinator.shared.attach(services: self)

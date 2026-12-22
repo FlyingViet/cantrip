@@ -1,7 +1,7 @@
 // Collapsible 3rd-column Right Inspector (matching CantripHomeInspector.swift & CantripAgentInspectorView.swift).
 // Switches automatically between Home/Tab Inspector (Activity | Live | Terminal) and Agent Inspector (Activity | Profile | Spaces | Comms).
 import type { JSX } from "preact";
-import { useEffect } from "preact/hooks";
+import { useEffect, useRef } from "preact/hooks";
 import type { ProactiveSuggestion, ResolvedAgentRule, SpecialistAgent } from "../../api/agentsAndSpaces";
 import { bridge } from "../../bridge";
 import {
@@ -21,12 +21,14 @@ import {
   suggestionsScoutRunning,
   suggestionsSupported,
 } from "../../state/agentsAndSpaces";
+import { approvalFocus, openApprovals, shownApprovals } from "../../state/approvals";
 import * as nav from "../../state/nav";
 import * as remote from "../../state/remote";
 import { DecisionsSection, GoalsSection, hasAutonomyContent, LeasesSection, TriggersSection } from "../home/AutonomyViews";
 import { Icon, symbolIcon } from "../icons";
 import { toast } from "../kit";
 import { isSafeSpaceLink, sanitizeAccentHex } from "../spaces/spaceKit";
+import { ActionBrokerCard } from "../transcript/ActionBrokerCard";
 import { TerminalPane } from "../transcript/TerminalPane";
 import { ActivityInspectorSegment } from "../activity/TurnActivity";
 
@@ -34,7 +36,7 @@ export function inspectorAttentionCount(): number {
   const tabInputs = remote.sessions.value.reduce((acc, s) => acc + Math.max(0, s.pendingInputCount ?? 0), 0);
   const homeInputs = Math.max(0, remote.homeSummary.value?.pendingInputCount ?? 0);
   const bgInputs = Math.max(0, remote.homeSummary.value?.backgroundInputCount ?? 0);
-  return tabInputs + homeInputs + bgInputs + remote.pendingDecisionsCount.value;
+  return tabInputs + homeInputs + bgInputs + remote.pendingDecisionsCount.value + openApprovals.value.length;
 }
 
 export function InspectorPane(): JSX.Element {
@@ -109,6 +111,34 @@ function HomeInspector(): JSX.Element {
   );
 }
 
+/** Every approval waiting on the Mac, first in Live: the same cards and buttons as in the transcript. */
+export function ApprovalsSection(props: { saysWhenEmpty?: boolean }): JSX.Element | null {
+  const cards = shownApprovals.value, focus = approvalFocus.value;
+  const section = useRef<HTMLElement>(null);
+  const ready = cards.some((card) => card.id === focus);
+  useEffect(() => {
+    if (!focus || !ready) return;
+    const card = section.current?.querySelector<HTMLElement>(`[data-approval="${CSS.escape(focus)}"]`);
+    card?.scrollIntoView({ block: "nearest" });
+    card?.focus({ preventScroll: true });
+  }, [focus, ready]);
+  if (cards.length === 0) return props.saysWhenEmpty ? <div class="insp-empty">Nothing is waiting for your approval.</div> : null;
+  return (
+    <section class="insp-section" ref={section} aria-label="Waiting for your approval" data-id="inspector.approvals">
+      <div class="insp-section-head">
+        <span>Waiting for your approval</span>
+        {openApprovals.value.length > 0 ? <span class="insp-pill working">{openApprovals.value.length}</span> : null}
+      </div>
+      {cards.map((card) => (
+        <div key={card.id} class="insp-approval" data-approval={card.id} tabIndex={-1}>
+          {card.originTitle ? <div class="insp-row-sub">From {card.originTitle}</div> : null}
+          <ActionBrokerCard card={card} />
+        </div>
+      ))}
+    </section>
+  );
+}
+
 function LiveSegment(): JSX.Element {
   const streamingTabs = remote.sessions.value.filter((s) => s.isStreaming);
   const homeStreaming = Boolean(remote.homeSummary.value?.isStreaming);
@@ -132,6 +162,7 @@ function LiveSegment(): JSX.Element {
 
   return (
     <div class="inspector-scroll">
+      <ApprovalsSection />
       <section class="insp-section">
         <div class="insp-section-head">
           <span>Running</span>
@@ -304,6 +335,8 @@ function InspectorTerminalSegment(): JSX.Element {
 
 function AgentInspector(props: { agent: SpecialistAgent }): JSX.Element {
   const { agent } = props;
+  // Approvals wait here too, from every tab; without any there is no Live pane to pick.
+  const hasLive = shownApprovals.value.length > 0 || nav.agentInspectorSegment.value === "live";
   const seg = nav.agentInspectorSegment.value;
   const detail = agentDetails.value.get(agent.id);
   const accent = sanitizeAccentHex(agent.accent);
@@ -334,7 +367,7 @@ function AgentInspector(props: { agent: SpecialistAgent }): JSX.Element {
 
   const streaming = Boolean(remote.selectedSession.value?.isStreaming);
 
-  const agentTabs = ["activity", "profile", "spaces", "comms"] as const;
+  const agentTabs: nav.AgentInspectorSegment[] = ["activity", "profile", "spaces", "comms", ...(hasLive ? ["live" as const] : [])];
 
   return (
     <aside class="inspector" aria-label={`${agent.name} Inspector`} data-id="agent.inspector.root">
@@ -342,7 +375,7 @@ function AgentInspector(props: { agent: SpecialistAgent }): JSX.Element {
         <div class="inspector-seg" role="tablist" aria-label="Agent inspector">
           {agentTabs.map((item, idx) => {
             const active = seg === item;
-            const label = item === "activity" ? "Activity" : item === "profile" ? "Profile" : item === "spaces" ? "Spaces" : "Comms";
+            const label = item === "live" ? "Live" : item === "activity" ? "Activity" : item === "profile" ? "Profile" : item === "spaces" ? "Spaces" : "Comms";
             return (
               <button
                 key={item}
@@ -384,7 +417,7 @@ function AgentInspector(props: { agent: SpecialistAgent }): JSX.Element {
         <div id="agent-inspector-panel" role="tabpanel" aria-labelledby="agent-inspector-tab-activity" class="inspector-body"><ActivityInspectorSegment /></div>
       ) : (
       <div id="agent-inspector-panel" role="tabpanel" aria-labelledby={`agent-inspector-tab-${seg}`} class="inspector-scroll">
-        {seg === "profile" ? (
+        {seg === "live" ? <ApprovalsSection saysWhenEmpty /> : seg === "profile" ? (
           <>
             <div class="insp-agent-card">
               <div class="insp-agent-head">

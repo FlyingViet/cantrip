@@ -438,6 +438,8 @@ button.mention:hover { text-decoration: underline; }
   display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; background: var(--control);
   color: var(--secondary); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums;
 }
+.child-chip.approval { border: 0; cursor: pointer; min-height: 24px; font-family: inherit; }
+.child-chip.approval:hover { filter: brightness(1.15); }
 .child-chip.ok { color: var(--green); background: rgba(48, 209, 88, 0.13); }
 .child-chip.work { color: var(--orange); background: rgba(255, 159, 10, 0.13); }
 .child-chip.bad { color: #ff6961; background: rgba(255, 69, 58, 0.12); }

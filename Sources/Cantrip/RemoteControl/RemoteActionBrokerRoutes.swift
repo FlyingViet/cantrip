@@ -4,6 +4,7 @@ import Foundation
 
 extension RemoteControlServer {
     /// `GET /api/v1/actions`: list recent and open Action Broker cards.
+    /// `GET /api/v1/actions/open`: every card still waiting, newest first, without the one-time approval value.
     /// `POST /api/v1/actions/{id}/approve`: explicitly approve & execute (bound to exact `revision` + `payloadDigest` + human gesture).
     /// Without a proof it answers 403 `needs-proof` at once; `confirm: "mac"` asks on this Mac's screen and answers 202.
     /// `POST /api/v1/actions/{id}/challenge`: what an iPhone signs into its proof, and whether it may approve here.
@@ -27,11 +28,16 @@ extension RemoteControlServer {
 
             switch (request.method, parts.count, first, second) {
             case ("GET", 0, _, _):
-                let list = ActionBroker.shared.allCards().map { $0.snapshot(includeApprovalNonce: includeNonce) }
+                let list = ActionBroker.shared.allCards().filter { includeNonce || !ActionBroker.shared.staysOnThisMac($0) }.map { $0.snapshot(includeApprovalNonce: includeNonce) }
                 self.sendJSON(["actions": list], on: connection)
 
+            case ("GET", 1, "open"?, _):
+                self.sendJSON(["actions": ActionBroker.shared.openSnapshot(onThisMac: isLocalPanel),
+                               "revision": ActionBroker.shared.revision.uuidString], on: connection)
+
             case ("GET", 1, let rawID?, _):
-                guard let id = UUID(uuidString: rawID), let card = ActionBroker.shared.card(id: id) else {
+                guard let id = UUID(uuidString: rawID), let card = ActionBroker.shared.card(id: id),
+                      includeNonce || !ActionBroker.shared.staysOnThisMac(card) else {
                     self.sendError(404, "Action card not found.", on: connection)
                     return
                 }

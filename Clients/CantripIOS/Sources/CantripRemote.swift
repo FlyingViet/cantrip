@@ -219,6 +219,15 @@ final class CantripRemoteModel: ObservableObject {
     @Published var homeBackground: CantripHomeBackgroundSnapshot?
     /// The hidden run (by session ID) the Background sheet should reveal, e.g. from a push.
     @Published var homeBackgroundFocus: String?
+    /// Action cards waiting for approval on this Mac, newest first (CantripRemoteModel+Approvals.swift).
+    @Published var openApprovals: [CantripRemoteActionCard] = []
+    /// Cards answered while the Inspector shows them: their receipts stay until it closes.
+    @Published var approvalReceipts: [CantripRemoteActionCard] = []
+    /// The card the Live pane brings into view.
+    @Published var approvalFocus: String?
+    /// Asks the window to open the Inspector on Live.
+    @Published var approvalRequest: UUID?
+    var approvalsRefreshInFlight = false
     /// Bumped to open Cantrip Home's tab drawer, e.g. from a widget's "all tabs" link.
     @Published var tabDrawerRequest = 0
 
@@ -1022,7 +1031,7 @@ final class CantripRemoteModel: ObservableObject {
                     await selectFamiliar()
                 }
                 await refreshNow()
-                if target.kind == "input" {
+                if target.kind == "input" || target.kind == CantripNotificationTarget.approvalKind {
                     showingMacAccess = false
                     inputRequestsSession = nil
                 }
@@ -1037,6 +1046,17 @@ final class CantripRemoteModel: ObservableObject {
         } catch {
             errorMessage = error.localizedDescription
             return false
+        }
+    }
+
+    /// An "Approval needed" alert: that card, in the Live pane over whatever is open.
+    func openApprovalNotification(_ target: CantripNotificationTarget) async {
+        do {
+            try await selectNotificationServer(target)
+            notificationNavigationID = UUID()
+            openApproval(target.eventID.uuidString)
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 

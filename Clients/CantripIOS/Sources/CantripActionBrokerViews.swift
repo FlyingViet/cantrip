@@ -31,6 +31,12 @@ struct CantripRemoteActionCard: Decodable, Equatable, Identifiable {
     /// What came of asking on the Mac, while the card is open.
     var confirmation: String? = nil
     var confirming: Bool? = nil
+    var createdAt: TimeInterval? = nil
+    /// What Cancel means where it does more than leave this card unrun.
+    var cancelNote: String? = nil
+    /// The tab that raised it (`GET /api/v1/actions/open`).
+    var originSessionID: String? = nil
+    var originTitle: String? = nil
 
     struct EditablePayload: Codable, Equatable {
         var to: [String]?
@@ -163,6 +169,13 @@ struct CantripActionBrokerCardView: View {
 
             // Actions (open) OR in-place Receipt (terminal)
             if card.isOpen {
+                if let note = card.cancelNote {
+                    Text(verbatim: note)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("action.broker.cancelnote.\(card.id)")
+                }
                 HStack(spacing: 8) {
                     Button {
                         if card.requiresConfirm || card.state == "held" {

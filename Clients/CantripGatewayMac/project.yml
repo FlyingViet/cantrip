@@ -142,6 +142,7 @@ targets:
       - path: ../CantripIOS/Tests/ChatTranscriptCachesTests.swift
       - path: ../CantripIOS/Tests/CantripTabRowContentTests.swift
       - path: ../CantripIOS/Tests/ClusterApprovalTests.swift
+      - path: ../CantripIOS/Tests/CantripApprovalsTests.swift
       - path: ../CantripIOS/Tests/CantripTabChecksStateTests.swift
       - path: ../CantripIOS/Tests/CantripHistoryTests.swift
       - path: ../CantripIOS/Tests/CantripTabLoadTests.swift

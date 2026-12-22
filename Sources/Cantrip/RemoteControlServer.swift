@@ -422,6 +422,23 @@ final class RemoteControlServer {
         }
     }
 
+    /// An action card was raised: its push opens that card. `session` is where it was raised, or Home.
+    @MainActor
+    func notifyApproval(_ card: ActionBrokerCard, for session: ChatSession) {
+        guard !token.isEmpty, !session.isPrivate, !session.isLocalPrivate else { return }
+        let topics = session.pushTopics, sessionID = session.id
+        notificationLifecycleLock.lock()
+        let activation = notificationLifecycleTask
+        notificationLifecycleLock.unlock()
+        Task {
+            await activation?.value
+            guard ActionBroker.shared.cards[card.id]?.isOpen == true else { return }
+            await notifications.enqueueInput(id: card.id, sessionID: sessionID, expiresAt: card.expiresAt,
+                                            kind: RemoteCompletion.approvalKind, topics: topics)
+            if ActionBroker.shared.cards[card.id]?.isOpen != true { await notifications.resolveInput(card.id) }
+        }
+    }
+
     func resolveInputNotification(_ id: UUID) {
         Task { await notifications.resolveInput(id) }
     }
@@ -1159,12 +1176,8 @@ final class RemoteControlServer {
             if let statusJSON = try? JSONSerialization.data(withJSONObject: statusObj, options: [.sortedKeys]) {
                 initialBroadcasts.append((event: "sessionsStatus", payloadJSON: statusJSON))
             }
-            if homeEnabled {
-                let revs = homeSectionRevisions()
-                if !revs.isEmpty,
-                   let revsJSON = try? JSONSerialization.data(withJSONObject: revs, options: [.sortedKeys]) {
-                    initialBroadcasts.append((event: "homeRevisions", payloadJSON: revsJSON))
-                }
+            if let revsJSON = try? JSONSerialization.data(withJSONObject: homeSectionRevisions(), options: [.sortedKeys]) {
+                initialBroadcasts.append((event: "homeRevisions", payloadJSON: revsJSON))
             }
         }
         let admitted = sseBroker.subscribe(

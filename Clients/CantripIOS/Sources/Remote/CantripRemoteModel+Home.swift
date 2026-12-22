@@ -74,6 +74,9 @@ extension CantripRemoteModel {
     func observeHostHomeRevisions(_ incoming: CantripHomeSectionRevisions?) {
         guard let incoming, !incoming.isEmpty else { return }
         hostHomeRevisions = incoming
+        if let approvals = incoming.approvals, approvals != syncedHomeRevisions.approvals {
+            Task { [weak self] in await self?.refreshOpenApprovals() }
+        }
         if savedCopyParts.contains(CantripSavedCopy.Part.tasks),
            let savedTasksRev = savedCopyHomeRevisions.tasks,
            savedTasksRev == incoming.tasks {
@@ -433,6 +436,8 @@ extension CantripRemoteModel {
         homeInspectorViewers = Swift.max(0, homeInspectorViewers + (shown ? 1 : -1))
         if shown, homeInspectorViewers == 1 {
             Task { await refreshInspectorData() }
+        } else if homeInspectorViewers == 0 {
+            closeApprovals()
         }
     }
 

@@ -999,6 +999,13 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
               "ways to approve and opens nothing; the Mac's dialog opens only when asked for, blocks no other request, "
               "approves only the revision it showed and isn't asked about a card too long to show in full; an attested approver phone approves, on a member too, and a "
               "token, a replay, another card, revision, Mac, wording, key, app or build, and a stopped phone are refused"),
+        suite("suite-open-approvals", ["OpenApprovalsXCTests"],
+              "the open approvals every client lists in Live, over HTTP: a pending card is listed newest first "
+              "however many finished ones are newer, also after a restart; answered and overdue cards leave and the "
+              "revision in the tab list moves, with Cantrip Home off too; no reply of the list carries the one-time "
+              "value, not even for the Mac's own window; a private tab's cards stay on that Mac, also after it closes; only a merge-check "
+              "card says Cancel means never asked again; a card raised notifies once, naming the card; a child tab "
+              "says when it waits for one"),
         suite("single-device-settings-parity", ["SingleDeviceSettingsParityXCTests"],
               "a Mac with one device answers with exactly the Settings manifest recorded from the release before the "
               "Devices page (fresh and upgraded, this Mac and remote) plus one pinned section, Add a device; an added "

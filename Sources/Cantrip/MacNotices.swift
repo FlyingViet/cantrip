@@ -9,6 +9,8 @@ struct MacNotice: Codable, Equatable {
     var body: String
     /// The tab it's about; clicking it opens that tab.
     var sessionID: String?
+    /// The action card it's about; clicking it opens that card.
+    var actionID: String?
     var sound = false
     /// A finished run: not shown while Cantrip's own window is in front.
     var runFinished = false
@@ -109,7 +111,7 @@ enum MacNotices {
             content.title = notice.title
             content.body = notice.body
             if notice.sound { content.sound = .default }
-            if let sessionID = notice.sessionID { content.userInfo = ["sessionID": sessionID] }
+            content.userInfo = ["sessionID": notice.sessionID, "actionID": notice.actionID].compactMapValues { $0 }
             center.add(UNNotificationRequest(identifier: notice.id, content: content, trigger: nil)) { error in
                 if error != nil { Log.write("notifications: couldn't post \(notice.id)") }
             }

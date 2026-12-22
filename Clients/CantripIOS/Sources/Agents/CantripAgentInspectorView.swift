@@ -7,6 +7,8 @@ enum CantripAgentInspectorSegment: String, CaseIterable, Identifiable {
     case profile
     case spaces
     case comms
+    /// Approvals waiting on this Mac, from any tab; listed only while there are some.
+    case live
 
     var id: String { rawValue }
     var title: String {
@@ -15,7 +17,12 @@ enum CantripAgentInspectorSegment: String, CaseIterable, Identifiable {
         case .profile: return "Profile"
         case .spaces: return "Spaces"
         case .comms: return "Comms"
+        case .live: return "Live"
         }
+    }
+
+    static func listed(hasApprovals: Bool, selected: Self) -> [Self] {
+        allCases.filter { $0 != .live || hasApprovals || selected == .live }
     }
 }
 
@@ -92,6 +99,10 @@ struct CantripAgentInspectorView: View {
         detail?.comms ?? []
     }
 
+    private var segments: [CantripAgentInspectorSegment] {
+        CantripAgentInspectorSegment.listed(hasApprovals: !remote.shownApprovals.isEmpty, selected: segment)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             segmentBar
@@ -103,7 +114,7 @@ struct CantripAgentInspectorView: View {
                     onOpenTab: onSelectAgent
                 )
             } else {
-                ScrollView {
+                CantripApprovalsScroll(remote: remote) {
                     VStack(alignment: .leading, spacing: 12) {
                         switch segment {
                         case .activity:
@@ -114,6 +125,8 @@ struct CantripAgentInspectorView: View {
                             spacesContent
                         case .comms:
                             commsContent
+                        case .live:
+                            CantripApprovalsSection(remote: remote, saysWhenEmpty: true)
                         }
                     }
                     .padding(14)
@@ -121,6 +134,8 @@ struct CantripAgentInspectorView: View {
             }
         }
         .background(CantripHomeTheme.inspectorBackground(for: colorScheme))
+        .onAppear { remote.setHomeInspectorShown(true) }
+        .onDisappear { remote.setHomeInspectorShown(false) }
         .task(id: agent.id) {
             _ = await remote.loadAgentDetail(id: agent.id)
         }
@@ -131,7 +146,7 @@ struct CantripAgentInspectorView: View {
         HStack(spacing: 6) {
             if dynamicTypeSize.isAccessibilitySize {
                 Menu {
-                    ForEach(CantripAgentInspectorSegment.allCases) { item in
+                    ForEach(segments) { item in
                         Button {
                             segment = item
                         } label: {
@@ -169,8 +184,8 @@ struct CantripAgentInspectorView: View {
                 ViewThatFits(in: .horizontal) {
                     agentSegmentPills(equalWidth: true)
                     ScrollViewReader { proxy in
-                        let hasLeadingOverflow = segment != CantripAgentInspectorSegment.allCases.first
-                        let hasTrailingOverflow = segment != CantripAgentInspectorSegment.allCases.last
+                        let hasLeadingOverflow = segment != segments.first
+                        let hasTrailingOverflow = segment != segments.last
                         ScrollView(.horizontal, showsIndicators: false) {
                             agentSegmentPills(equalWidth: false)
                                 .padding(.trailing, hasTrailingOverflow ? 16 : 0)
@@ -214,7 +229,7 @@ struct CantripAgentInspectorView: View {
     @ViewBuilder
     private func agentSegmentPills(equalWidth: Bool) -> some View {
         HStack(spacing: 3) {
-            ForEach(CantripAgentInspectorSegment.allCases) { item in
+            ForEach(segments) { item in
                 let selected = segment == item
                 Button {
                     segment = item

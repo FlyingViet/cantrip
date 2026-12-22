@@ -211,6 +211,12 @@ struct ChatView: View {
             duoSpaceOverlayContent
         }
         .sheet(item: $connectorPrompt) { reviewLinear($0) }
+        .modifier(CantripApprovalOpener(remote: remote) {
+            composerFocused = false
+            inspectorSegment = .live
+            agentInspectorSegment = .live
+            showInspector = true
+        })
         .modifier(ChatViewHomeSheetsModifier(
             env: env,
             remote: remote,
@@ -764,7 +770,8 @@ struct ChatView: View {
         let attention = CantripInspectorState.attentionCount(
             sessions: remote.sessions,
             homeSummary: remote.currentHomeSummary,
-            background: remote.homeBackground
+            background: remote.homeBackground,
+            approvals: remote.openApprovals.count
         )
         return AnyView(
             Button {
@@ -775,18 +782,14 @@ struct ChatView: View {
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(showInspector ? CantripHomeTheme.accentSky : Color.primary)
                     .overlay(alignment: .topTrailing) {
-                        if attention > 0, !showInspector {
-                            Circle()
-                                .fill(CantripHomeTheme.workingAmber)
-                                .frame(width: 7, height: 7)
-                                .offset(x: 3, y: -2)
-                        }
+                        if !showInspector { CantripInspectorCountBadge(count: attention) }
                     }
                     .chatBarItemFrame()
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(showInspector ? "Hide Inspector" : "Show Inspector")
+            .accessibilityValue(CantripInspectorCountBadge.spoken(attention))
             .accessibilityIdentifier("home.inspector.toggle")
         )
     }
@@ -1504,6 +1507,8 @@ struct ChatView: View {
                    session.id == remote.selectedSessionID, let child = session.child, let parentID = session.parentID {
                     CantripChildTabBanner(child: child, onOpenParent: {
                         if CantripSwipeTaps.allowsTap() { openTab(parentID) }
+                    }, onOpenApproval: {
+                        if CantripSwipeTaps.allowsTap() { remote.openApproval(forRepository: child.repoName) }
                     })
                 }
             }
@@ -1662,6 +1667,8 @@ struct ChatView: View {
                 ) {
                     CantripChildTabBanner(child: child, onOpenParent: {
                         if CantripSwipeTaps.allowsTap() { openTab(parentID) }
+                    }, onOpenApproval: {
+                        if CantripSwipeTaps.allowsTap() { remote.openApproval(forRepository: child.repoName) }
                     })
                 })
             }

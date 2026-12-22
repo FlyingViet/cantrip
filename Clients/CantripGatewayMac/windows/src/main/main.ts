@@ -19,6 +19,7 @@ import {
   AccessServiceToken, PairingError, ServerConfig, displayName, parsePairingLink, redeemPairingTicket, scopedAccessHeaders,
   validateAccessToken, validateServer, validateToken,
 } from "./pairing";
+import { approvalNotice } from "./approvalNotice";
 import { HostRouter, Route, describeRoute, routesFor } from "./router";
 import { probeAllServers } from "./reachability";
 import { keepNewToken, settingsBridgeRequest, settingsRevisionInfo, takePairingToken } from "./settingsBridge";
@@ -290,6 +291,18 @@ function sendCommand(command: GatewayCommand): void {
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.webContents.send("gateway:command", command);
+}
+
+/** Kept until they're clicked or dismissed: a collected Notification loses its click. */
+const approvalNotices = new Set<Notification>();
+
+/** A clicked notification shows its card in the page's Inspector. */
+function openApproval(id: string): void {
+  if (!mainWindow) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+  mainWindow.webContents.send("gateway:approval", id);
 }
 
 function createMainWindow(): void {
@@ -644,6 +657,18 @@ function registerIPC(): void {
   ipcMain.on("gateway:dispose-space-frame", (event: IpcMainEvent, id: unknown) => {
     if (!isMainTopFrame(event)) return;
     spaceFrames.dispose(id);
+  });
+  ipcMain.on("gateway:notify-approval", (event: IpcMainEvent, input: unknown) => {
+    if (!isMainTopFrame(event)) return;
+    const notice = approvalNotice(input);
+    if (!notice || !Notification.isSupported()) return;
+    const shown = new Notification({ title: notice.title, body: notice.body });
+    approvalNotices.add(shown);
+    const done = (): void => { approvalNotices.delete(shown); };
+    shown.on("click", () => { done(); openApproval(notice.id); });
+    shown.on("close", done);
+    shown.on("failed", done);
+    shown.show();
   });
   ipcMain.handle("gateway:switch-server", (event, id: unknown) => {
     const frame = event.senderFrame;

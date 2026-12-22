@@ -98,7 +98,7 @@ extension RemoteControlServer {
     .child-files{margin:0;color:var(--secondary);font-size:12px;line-height:1.7;font-variant-numeric:tabular-nums}.child-files code{padding:0 4px;border-radius:4px;background:var(--surface-2);font-size:11.5px}
     .child-summary{margin:0;line-height:1.5}.child-note{margin:0;color:var(--secondary);font-size:12.5px}
     .child-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
-    .child-chip{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;background:var(--surface-2);color:var(--secondary);font-size:12px;font-weight:600;font-variant-numeric:tabular-nums}
+    .child-chip.approval{min-height:32px;border:0;cursor:pointer}.child-chip{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;background:var(--surface-2);color:var(--secondary);font-size:12px;font-weight:600;font-variant-numeric:tabular-nums}
     .child-chip.ok{color:var(--child-ok);background:color-mix(in srgb,var(--child-ok) 13%,transparent)}.child-chip.work{color:var(--child-work);background:color-mix(in srgb,var(--child-work) 13%,transparent)}.child-chip.bad{color:var(--child-bad);background:color-mix(in srgb,var(--child-bad) 12%,transparent)}
     .child-pulse{animation:pulse 1.1s ease-in-out infinite}@media(prefers-reduced-motion:reduce){.child-pulse{animation:none}}
     .child-link{min-height:32px;color:var(--accent);font-weight:600}.child-action{min-height:32px}
@@ -723,7 +723,7 @@ extension RemoteControlServer {
           changed=true;return {...s,isStreaming:nextStreaming,queuedCount:nextQueued,pendingInputCount:nextPending,isWaiting:nextWaiting,activeWaitCount:nextWaits,checksRunning:nextChecks||undefined,checksDetail:nextChecksDetail||undefined,historyRevision:nextRev,status:nextStatus}});
         // A prompt opening/closing on the open tab arrives only as its pendingInputCount: fetch the tab now, not at the 45 s heartbeat.
         if(changed)renderSessions(nextSessions);const openTab=byID.get(selected),openCached=historyCache.get(selected);if(openTab&&openCached&&(Number(openTab.pendingInputCount)||0)!==(openCached.pendingInputs||[]).length)refresh();return}
-      if(eventName==="homeRevisions"){webHomeRevisions=payload;
+      if(eventName==="homeRevisions"){webHomeRevisions=payload;if(payload.approvalsRevision&&typeof noteApprovals==="function")noteApprovals(payload.approvalsRevision);
         if(tasksState&&((payload.tasksRevision&&payload.tasksRevision!==tasksState.revision)||(payload.viewsRevision&&payload.viewsRevision!==tasksState.viewsRevision)||(payload.goalsRevision&&payload.goalsRevision!==tasksState.goalsRevision)||(payload.decisionsRevision&&payload.decisionsRevision!==tasksState.decisionsRevision)||(payload.leasesRevision&&payload.leasesRevision!==tasksState.leasesRevision)||(payload.liveCardsRevision&&payload.liveCardsRevision!==tasksState.liveCards?.revision))){loadTasks()}
         return}
       if(payload.sessionID!==sessionID)return;if(eventName==="resync")return beginWebResync(sessionID,payload.streamingMessageID);
@@ -758,7 +758,7 @@ extension RemoteControlServer {
     function refresh(){refreshRequested=true;if(refreshTask)return refreshTask;
       refreshTask=(async()=>{while(refreshRequested&&token){refreshRequested=false;const requestedID=selected,requestToken=token,orderRevision=tabOrderRevision,mascotEpoch=personalConnectionEpoch;
         let listedSuccessfully=false,requestSelection=requestedID;
-        try{const listed=await api("/api/v1/sessions");if(token!==requestToken||orderRevision!==tabOrderRevision||mascotEpoch!==personalConnectionEpoch)continue;connection(true);listedSuccessfully=true;observePersonalMascot(listed);observeUIRevision(listed.uiRevision);if(typeof noteMacSettings==="function")noteMacSettings(listed);tabSections=listed.sections||[];sectionsSupported=listed.supportsTabSections===true;$("newSection").classList.toggle("hidden",!sectionsSupported);renderHomeInputs(listed.homeInputs||[]);
+        try{const listed=await api("/api/v1/sessions");if(token!==requestToken||orderRevision!==tabOrderRevision||mascotEpoch!==personalConnectionEpoch)continue;connection(true);listedSuccessfully=true;observePersonalMascot(listed);observeUIRevision(listed.uiRevision);if(typeof noteMacSettings==="function")noteMacSettings(listed);if(typeof noteApprovals==="function")noteApprovals(listed.approvalsRevision);tabSections=listed.sections||[];sectionsSupported=listed.supportsTabSections===true;$("newSection").classList.toggle("hidden",!sectionsSupported);renderHomeInputs(listed.homeInputs||[]);
           agentSessionMap=new Map(Object.values(listed.agentSessions||{}).map(s=>[s.id,s]));
           // Cantrip Home is pinned first when the Mac has it on; it is never closed or moved.
           const sessions=listed.home?[listed.home,...listed.sessions]:listed.sessions;$("homeTasks").classList.toggle("hidden",!listed.home);$("homeArtifacts").classList.toggle("hidden",!listed.home);$("homeBackground").classList.toggle("hidden",!listed.home);
@@ -842,7 +842,7 @@ extension RemoteControlServer {
     $("olderHistoryReader").onclick=()=>loadOlderMessages();$("olderHistoryReader").onfocus=()=>loadOlderMessages(true);
     document.addEventListener("visibilitychange",()=>{if(document.hidden){webHiddenAt=Date.now();finishWebReply();if(timer)clearTimeout(timer);timer=null}else if(token){if(selected&&webHiddenAt&&Date.now()-webHiddenAt>=60000)beginWebResync(selected,null);else refresh();webHiddenAt=0}});
     function renderSessions(items){const nav=$("sessions"),previousLeft=nav.scrollLeft,previousTop=nav.scrollTop,selectionChanged=nav.dataset.selected!==(selected||"");
-      if(draggedTabID||draggedSectionID||movingTab)return;sessionItems=items;
+      if(draggedTabID||draggedSectionID||movingTab)return;sessionItems=items;if(typeof drawInspectorCount==="function")drawInspectorCount();
       // Keep existing controls mounted so polling does not interrupt scrolling or keyboard focus.
       const existing=new Map(),headers=new Map(),idleHeaders=new Map();for(const n of nav.children){if(n.dataset.sessionId)existing.set(n.dataset.sessionId,n);else if(n.dataset.idleGroupId)idleHeaders.set(n.dataset.idleGroupId,n);else if(n.dataset.sectionId)headers.set(n.dataset.sectionId,n)}
       const order=sectionedOrder(items),wanted=new Set(order.map(e=>e.item?e.item.id:e.idleGroup?"idle:"+e.idleGroup.id:"section:"+e.group.id));
@@ -2154,9 +2154,9 @@ extension RemoteControlServer {
       $("actionError").textContent="";if(button)button.disabled=true;
       try{await api(`/api/v1/sessions/${sessionID}/children/${child.id}/${name}`,{method:"POST"});if(name==="open")selectTab(child.id);renderedPayload="";await refresh()}
       catch(error){$("actionError").textContent=`Couldn't ${childVerbs[name]||"do that"}: ${error.message}`;if(button)button.disabled=false;if(error.status===409){renderedPayload="";void refresh()}}}
-    function childChip(child){const chip=document.createElement("span"),icon=document.createElement("span");chip.className=`child-chip ${{working:"work",needsInput:"work",conflict:"work",merged:"ok",noChanges:"ok",failed:"bad"}[child.state]||""}`;
+    function childChip(child){const chip=document.createElement(child.waitsForApproval?"button":"span"),icon=document.createElement("span");chip.className=`child-chip ${{working:"work",needsInput:"work",conflict:"work",merged:"ok",noChanges:"ok",failed:"bad"}[child.state]||""}`;
       icon.setAttribute("aria-hidden","true");icon.textContent={needsInput:"?",finished:"◷",merged:"✓",noChanges:"✓",conflict:"⚠",unmerged:"–",failed:"!",stopped:"–",discarded:"–",requeued:"↩"}[child.state]||"•";
-      if(child.state==="working"||child.state==="merging")icon.className="child-pulse";chip.append(icon,child.statusLine);return chip}
+      if(child.state==="working"||child.state==="merging")icon.className="child-pulse";chip.append(icon,child.statusLine);if(child.waitsForApproval){chip.type="button";chip.classList.add("approval");chip.title="Show the approval in the Inspector";chip.append(" ›");chip.onclick=()=>openRepositoryApproval(child.repoName)}return chip}
     function childExcerpt(text){const pre=document.createElement("pre");pre.className="child-excerpt";pre.tabIndex=0;pre.setAttribute("aria-label","Conflicting lines");
       for(const [index,line] of text.split("\\n").entries()){if(index)pre.append("\\n");const span=document.createElement("span");span.className=line.startsWith(" ")||line==="…"?"ctx":line.startsWith("child ")?"theirs":"ours";span.textContent=line;pre.append(span)}return pre}
     function childFiles(files){const line=document.createElement("p");line.className="child-files";
@@ -2219,7 +2219,7 @@ extension RemoteControlServer {
     $("threadView").addEventListener("click",event=>{if(event.target===$("threadView"))$("threadView").close()});
     $("threadView").addEventListener("close",()=>{const opener=threadOpen?.opener;threadOpen=null;$("threadBody").replaceChildren();if(opener?.isConnected)opener.focus()});
     function childBanner(session){const child=session.child,banner=document.createElement("div"),text=document.createElement("span");banner.className="child-banner";banner.setAttribute("role","note");
-      text.textContent=`Child tab of ${child.parentTitle}${child.branch?` · ${child.branch} → ${child.baseBranch||"the parent's branch"}`:""} · ${child.statusLine}`;banner.append(branchGlyph(),text);
+      text.textContent=`Child tab of ${child.parentTitle}${child.branch?` · ${child.branch} → ${child.baseBranch||"the parent's branch"}`:""} · ${child.statusLine}`;banner.append(branchGlyph(),text);if(child.waitsForApproval){const review=document.createElement("button");review.type="button";review.className="control quiet child-link";review.textContent="Review Approval";review.onclick=()=>openRepositoryApproval(child.repoName);banner.append(review)}
       if(session.parentID){const back=document.createElement("button");back.type="button";back.className="control quiet child-link";back.textContent="Open parent";back.setAttribute("aria-label",`Open the parent tab, ${child.parentTitle}`);back.onclick=()=>openHandoffTab(session.parentID);banner.append(back)}return banner}
     async function queueAction(sessionID,item,name,button){$("actionError").textContent="";button.disabled=true;
       try{await api(`/api/v1/sessions/${sessionID}/queue/${item.id}/${name}`,{method:"POST"});renderedPayload="";await refresh()}

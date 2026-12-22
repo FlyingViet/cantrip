@@ -336,6 +336,7 @@ extension RemoteControlServer {
             child["branch"] = record.branch
             child["baseBranch"] = record.targetBranch
             child["repoName"] = record.repoName
+            if record.waitsForApproval { child["waitsForApproval"] = true }
             result["child"] = child
         }
         if session.supportsChildTabs, let reason = manager?.childTabs.forkUnavailableReason(session) {

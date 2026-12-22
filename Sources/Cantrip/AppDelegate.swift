@@ -364,8 +364,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
+        let actionID = response.notification.request.content.userInfo["actionID"] as? String
         Task { @MainActor [weak self] in
             guard let self else { return }
+            // An approval opens on its card, in the Home window where there is one.
+            if let card = actionID, HomeWindow.isAvailable {
+                openHomeWindow()
+                HomeWindow.openApproval(card)
+                return
+            }
             if let raw = response.notification.request.content.userInfo["sessionID"] as? String,
                let id = UUID(uuidString: raw), manager.sessions.contains(where: { $0.id == id }) {
                 manager.select(id)

@@ -482,6 +482,33 @@
       }
     },
     {
+      "id": "macos-open-approvals",
+      "platform": "macos",
+      "title": "Find every open approval in the Inspector's Live pane",
+      "ownerPaths": [
+        "Sources/Cantrip/ActionBroker.swift",
+        "Sources/Cantrip/RemoteControl/RemoteActionBrokerRoutes.swift",
+        "Sources/Cantrip/RemoteControl/RemoteWebApp+Activity.swift",
+        "Clients/CantripIOS/Sources/CantripApprovalsSection.swift",
+        "Clients/CantripIOS/Sources/Remote/CantripRemoteModel+Approvals.swift",
+        "Clients/CantripIOS/UITests/CantripActionCardUITests.swift",
+        "Clients/CantripGatewayMac/windows/src/gateway/state/approvals.ts",
+        "Tests/ClusterHostTests/OpenApprovalsXCTests.swift"
+      ],
+      "navigation": "Open the Inspector from Home or any tab, then Live: open approvals come first. The Inspector button shows the count. A card's notification and a child tab's Waiting for your approval open it too.",
+      "driver": "shell-test",
+      "spec": {
+        "command": ["swift", "test", "-j", "3", "--filter", "OpenApprovalsXCTests"]
+      },
+      "proof": {
+        "assertions": [
+          "A pending card stays listed, newest first, however many newer cards were answered.",
+          "Answered and overdue cards leave the list and its revision moves.",
+          "The list never carries a card's one-time approval value."
+        ]
+      }
+    },
+    {
       "id": "macos-action-card-approval",
       "platform": "macos",
       "title": "Approve an action card from a paired device",

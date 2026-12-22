@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Loopback host with one open action card at the end of Home, for CantripActionCardUITests.
 
+`/api/v1/actions/open` lists it with an older card from a tab, as the Mac does: newest first and without the one-time
+value. Neither is in the tab's own chat, whose last message is a child tab waiting for the first card.
+
 It answers `/api/v1/actions/...` the way RemoteActionBrokerRoutes.swift does. A proof counts only when the
 `-CantripUITestPhoneProof` stand-in attested exactly the text the real host would check (`ClusterText.phoneCard`);
 the signature and Apple's certificate are the host tests' business (ActionCardFromAnywhereXCTests).
@@ -22,6 +25,8 @@ base = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(base)
 
 CARD_ID = "7E3C1D52-0A4B-4C9E-8F61-2B7D90A1C3E4"
+OLDER_ID = "1B0F6A77-93D2-4E15-A6C8-5D2E7F4B8091"
+CHILD_ID = "5C9D2E10-7B36-4F8A-9E41-6A0B3D7C2F58"
 HOST_KEY = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
 WAYS = ("Not approved yet. Approve with the latest Cantrip on your iPhone or iPad, which asks for Face ID or Touch ID, "
         "on your Apple Watch, or in Cantrip on Desk Mac.")
@@ -40,8 +45,28 @@ def main() -> None:
         "previewLines": ["Repository: sample-app", "Adds: make test"], "revision": 1, "payloadDigest": "ab" * 32, "state": "pending",
         "isHighRisk": True, "riskLabel": "These commands run on this Mac before child tabs merge", "requiresConfirm": True,
         "statusLine": "Waiting for your approval. Nothing runs until you tap Approve.", "actions": ["approve", "cancel"],
-        "expiresAt": time.time() + 86400, "updatedAt": time.time(),
+        "expiresAt": time.time() + 86400, "updatedAt": time.time(), "createdAt": time.time() - 3600,
+        "cancelNote": "If you cancel, Cantrip won't ask again about this version, and merges that need it keep waiting. "
+                      "You can still approve it later with \"cantrip gates trust\" in a terminal.",
     }
+    older = {
+        "id": OLDER_ID, "kind": "reminder_create", "symbol": "bell", "verbTitle": "Create reminder", "title": "Reminder",
+        "headline": "Water the plants", "targetSummary": "Reminders", "previewLines": ["Reminder: Water the plants"], "revision": 1,
+        "payloadDigest": "cd" * 32, "state": "pending", "isHighRisk": False, "riskLabel": "Adds a reminder", "requiresConfirm": False,
+        "statusLine": "Waiting for your approval.", "actions": ["approve", "cancel"], "expiresAt": time.time() + 86400,
+        "updatedAt": time.time(), "createdAt": time.time() - 3 * 86400,
+    }
+    origins = {CARD_ID: (base.HOME_ID, "Cantrip Home"), OLDER_ID: (base.TAB_ID, "Cantrip")}
+
+    def open_cards() -> list[dict]:
+        return [c | {"originSessionID": origins[c["id"]][0], "originTitle": origins[c["id"]][1]}
+                for c in (card, older) if "approve" in c["actions"]]
+
+    state.tab_messages.append({
+        "id": base._msg_id(9, 2), "role": "assistant", "text": "", "thinking": "", "activities": [], "createdAt": time.time(),
+        "childResult": {"id": CHILD_ID, "parentID": base.TAB_ID, "title": "Add a check", "prompt": "Add a check", "parentTitle": "Cantrip",
+                        "state": "finished", "statusLine": "Waiting for your approval", "summary": "Added the check.", "replies": [],
+                        "files": [], "repoName": "sample-app", "actions": [], "waitsForApproval": True}})
     state.all_messages.append({"id": base._msg_id(9, 1), "role": "handoff", "text": card["headline"], "thinking": "", "activities": [],
                                "createdAt": time.time(), "actionCard": card})
     challenges: list[str] = []
@@ -55,6 +80,22 @@ def main() -> None:
         return base64.b64decode(proof["object"]) == hashlib.sha256("\n".join(lines).encode()).digest()
 
     class Handler(base.make_handler(state)):
+        def _send_json(self, payload: dict, status: int = 200) -> None:
+            if "liveCardsRevision" in payload:
+                payload["approvalsRevision"] = state.history_revision
+            super()._send_json(payload, status=status)
+
+        def do_GET(self) -> None:
+            path = self.path.split("?")[0]
+            if not path.startswith("/api/v1/actions/"):
+                return super().do_GET()
+            if not self._authorized():
+                return self._send_json({"error": "unauthorized"}, status=401)
+            if path == "/api/v1/actions/open":
+                return self._send_json({"actions": open_cards(), "revision": state.history_revision})
+            found = next((c for c in (card, older) if path.endswith(c["id"])), None)
+            self._send_json({"action": found} if found else {"error": "No such action"}, status=200 if found else 404)
+
         def do_POST(self) -> None:
             if not self.path.startswith(("/api/v1/actions/", "/api/v1/settings", "/api/v1/qa/reset")):
                 return super().do_POST()

@@ -399,7 +399,20 @@ private struct CantripChildCardActionFooter: View {
         }
     }
 
-    private var statusChip: some View {
+    @ViewBuilder private var statusChip: some View {
+        if child.waitsForApproval {
+            Button { remote.openApproval(forRepository: child.repoName) } label: { statusLabel }
+                .buttonStyle(.plain)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+                .accessibilityHint("Shows the approval in the Live pane")
+                .accessibilityIdentifier("cantrip-child-approval-\(child.id)")
+        } else {
+            statusLabel
+        }
+    }
+
+    private var statusLabel: some View {
         let icon = CantripChildTabText.statusIcon(child.state)
         return Label(child.statusLine, systemImage: icon.symbol)
             .font(.caption.weight(.semibold))
@@ -582,6 +595,7 @@ private struct CantripChildConversationBody: View {
 struct CantripChildTabBanner: View {
     let child: CantripRemoteChildTab
     var onOpenParent: (() -> Void)?
+    var onOpenApproval: (() -> Void)?
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -592,6 +606,14 @@ struct CantripChildTabBanner: View {
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
+            if child.waitsForApproval, let onOpenApproval {
+                Button("Review Approval", action: onOpenApproval)
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(CantripChildTabStyle.work)
+                    .frame(minHeight: 32)
+                    .accessibilityIdentifier("cantrip-child-banner-approval")
+            }
             if let onOpenParent {
                 Button("Open Parent", action: onOpenParent)
                     .font(.caption.weight(.semibold))

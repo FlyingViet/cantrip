@@ -41,6 +41,8 @@ final class ClientAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, 
     private var settingsOpen = false
     /// A window asked for before the engine answered, and when.
     private var pendingOpen: (window: Window, at: Date)?
+    /// The action card a clicked notification opens, once the Home window is up.
+    private var pendingApproval: String?
 
     private enum Window { case home, settings, panel }
 
@@ -251,7 +253,10 @@ final class ClientAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, 
             context["newOpening"] = !panelContextDelivered
             HomeWindow.openPanel(port: connection.port, token: connection.token, context: context) {}
             panelContextDelivered = true
-        case .home: HomeWindow.open(port: connection.port, token: connection.token) {}
+        case .home:
+            HomeWindow.open(port: connection.port, token: connection.token) {}
+            if let card = pendingApproval { HomeWindow.openApproval(card) }
+            pendingApproval = nil
         case .settings:
             settingsOpen = true
             HomeWindow.openSettings(port: connection.port, token: connection.token) { [weak self] in self?.settingsOpen = false }
@@ -446,7 +451,12 @@ final class ClientAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        Task { @MainActor [weak self] in self?.openHomeWindow() }
+        let actionID = response.notification.request.content.userInfo["actionID"] as? String
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            pendingApproval = actionID
+            openHomeWindow()
+        }
         completionHandler()
     }
 }

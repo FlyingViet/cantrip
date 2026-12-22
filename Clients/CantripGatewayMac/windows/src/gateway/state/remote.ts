@@ -26,6 +26,7 @@ import {
   refreshSuggestions,
   resetAgentsAndSpaces,
 } from "./agentsAndSpaces";
+import { refreshApprovals, resetApprovals } from "./approvals";
 import { deletedSet, isDeleted, withoutDeleted } from "./deleteMessage";
 import { settleBackgroundAgents } from "./backgroundAgents";
 import { movedSections } from "./sections";
@@ -245,6 +246,7 @@ async function refreshOnce(): Promise<void> {
     dropDeleted(list.home ? [...list.sessions, list.home] : list.sessions);
   });
   reportSettings(list);
+  void refreshApprovals(list.approvalsRevision);
   const id = selectedID.value;
   if (id) {
     const summary = id === list.home?.id ? list.home : list.sessions.find((item) => item.id === id);
@@ -1223,6 +1225,7 @@ export function reset(): void {
   privateMascotLoader.reset();
   resetHostMascot();
   resetAgentsAndSpaces();
+  resetApprovals();
   clearRevalidatedReads();
   batch(() => {
     sessions.value = [];

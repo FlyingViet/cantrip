@@ -509,7 +509,8 @@ final class CantripTurnActivityRenderTests: XCTestCase {
         XCTAssertTrue(CantripReasoningTurnModel.plainCopyText(steps: merged).contains("1. Inspect Duo split container"))
 
         XCTAssertEqual(CantripInspectorSegment.allCases, [.activity, .live, .terminal])
-        XCTAssertEqual(CantripAgentInspectorSegment.allCases, [.activity, .profile, .spaces, .comms])
+        XCTAssertEqual(CantripAgentInspectorSegment.listed(hasApprovals: false, selected: .activity), [.activity, .profile, .spaces, .comms])
+        XCTAssertEqual(CantripAgentInspectorSegment.listed(hasApprovals: true, selected: .activity), [.activity, .profile, .spaces, .comms, .live])
 
         let env = ProcessInfo.processInfo.environment
         let outPath = env["REASONING_QA_DIR"] ?? env["SIMCTL_CHILD_REASONING_QA_DIR"] ?? env["TEST_RUNNER_REASONING_QA_DIR"]

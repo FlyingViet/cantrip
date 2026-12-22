@@ -125,6 +125,9 @@ struct ChildTab: Codable, Equatable, Identifiable {
         }
     }
 
+    /// Its merge waits for the owner to approve the repository's merge checks, on a card.
+    var waitsForApproval: Bool { state == .finished && note != nil && checksRunning == nil && lastGateLabel == GatesApproval.label }
+
     var statusLine: String {
         let base = target
         let pushes = remote != nil
@@ -282,6 +285,7 @@ struct ChildTab: Codable, Equatable, Identifiable {
         // While gates run, the failure a retry replaces isn't shown.
         result["note"] = checksRunning == nil ? note : nil
         if let checksRunning { result["checksDetail"] = checksRunning }
+        if waitsForApproval { result["waitsForApproval"] = true }
         if let train {
             var object: [String: Any] = ["id": train.id, "phase": train.phase]
             object["size"] = train.size

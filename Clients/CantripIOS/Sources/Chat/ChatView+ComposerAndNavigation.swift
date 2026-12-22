@@ -378,7 +378,8 @@ extension ChatView {
                 let attention = CantripInspectorState.attentionCount(
                     sessions: remote.sessions,
                     homeSummary: remote.currentHomeSummary,
-                    background: remote.homeBackground
+                    background: remote.homeBackground,
+                    approvals: remote.openApprovals.count
                 )
                 Button {
                     guard CantripSwipeTaps.allowsTap() else { return }
@@ -389,12 +390,7 @@ extension ChatView {
                         .font(.system(size: iconSize, weight: .semibold))
                         .foregroundStyle(showInspector ? CantripHomeTheme.accentSky : .white)
                         .overlay(alignment: .topTrailing) {
-                            if attention > 0, !showInspector {
-                                Circle()
-                                    .fill(CantripHomeTheme.workingAmber)
-                                    .frame(width: 6, height: 6)
-                                    .offset(x: 2, y: -2)
-                            }
+                            if !showInspector { CantripInspectorCountBadge(count: attention) }
                         }
                         .frame(width: buttonSize, height: buttonSize)
                         .background(
@@ -406,6 +402,7 @@ extension ChatView {
                 .buttonStyle(.plain)
                 .disabled(busy)
                 .accessibilityLabel(showInspector ? "Hide Inspector" : "Show Inspector")
+                .accessibilityValue(CantripInspectorCountBadge.spoken(attention))
                 .accessibilityIdentifier("home.inspector.toggle")
 
                 Button {

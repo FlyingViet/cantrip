@@ -52,6 +52,11 @@ public final class CantripHomeWindowPlugin: NSObject {
         controller.refresh(url: url, token: token)
     }
 
+    /// A clicked "Approval needed" notification: shows that card in the Live pane of this Mac's window.
+    @MainActor @objc(openApproval:) public static func openApproval(_ id: String) {
+        shared.openApproval(id)
+    }
+
     @MainActor @objc public static func setLocalKey(_ key: String) {
         localKey = key
     }
@@ -159,6 +164,16 @@ final class EmbeddedHomeWindowController: NSObject, NSWindowDelegate {
         NSApp.activate()
         remote.setAppActive(true)
         refresh(url: url, token: token)
+    }
+
+    func openApproval(_ id: String) {
+        Task {
+            // The window may show another Mac; the card is this one's.
+            if let local = remote.servers.servers.first(where: { $0.id == remote.localServerID }), remote.selectedServerID != local.id {
+                try? await remote.selectServer(local)
+            }
+            remote.openApproval(id)
+        }
     }
 
     /// Settings without the Home window: the panel's gear and ⌘, open it on its own.
@@ -313,6 +328,10 @@ final class EmbeddedHomeWindowController: NSObject, NSWindowDelegate {
         let root = MacLauncherPanelView(env: env, remote: remote, voice: voice, navigation: panelNavigation,
                                         launcher: launcher, chrome: chrome, directLocal: directLocal)
             .environment(\.macOpenSettings, { [weak self] in self?.showSettings() })
+            // The panel has no Inspector: a child tab's approval opens in the Home window.
+            .onChange(of: remote.approvalRequest) { [weak self] _, request in
+                if request != nil, self?.surfaces.panelInFront == true { self?.chrome.openHomeWindow() }
+            }
             .preferredColorScheme(.dark)
         let panel = EmbeddedLauncherPanel(defaults: defaults)
         let hosting = NSHostingController(rootView: EmbeddedSheetGate(surfaces: surfaces, isPanel: true, content: root))

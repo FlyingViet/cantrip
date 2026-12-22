@@ -6,6 +6,9 @@ import XCTest
 @MainActor
 final class CantripActionCardUITests: XCTestCase {
     private let card = "7E3C1D52-0A4B-4C9E-8F61-2B7D90A1C3E4"
+    private let older = "1B0F6A77-93D2-4E15-A6C8-5D2E7F4B8091"
+    private let child = "5C9D2E10-7B36-4F8A-9E41-6A0B3D7C2F58"
+    private let tab = "00000000-0000-4000-8000-000000000002"
     private var app: XCUIApplication!
 
     func testApproveWithoutProofSaysHowToApproveOnTheCard() async throws {
@@ -39,6 +42,55 @@ final class CantripActionCardUITests: XCTestCase {
         save("approved")
     }
 
+    /// The card is in Home's chat, far from the open tab: the Inspector's Live pane has it first.
+    func testLiveShowsThePendingCardFromAnotherTabWithoutScrollingTheChat() async throws {
+        try await open(proves: false, lane: "tab")
+        let toggle = app.buttons["Show Inspector"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 30))
+        XCTAssertFalse(app.buttons["action.broker.approve.\(card)"].exists, "the open tab's own chat doesn't have the card")
+        XCTAssertTrue(waits { toggle.value as? String == "2 waiting for you" }, "the count: \(String(describing: toggle.value))")
+        save("live-count")
+        toggle.tap()
+        let approve = app.buttons["action.broker.approve.\(card)"].firstMatch, older = app.buttons["action.broker.approve.\(older)"].firstMatch
+        XCTAssertTrue(approve.waitForExistence(timeout: 10))
+        XCTAssertTrue(waits { approve.isHittable }, "reached without scrolling anything")
+        XCTAssertTrue(app.staticTexts["From Cantrip Home"].firstMatch.exists)
+        XCTAssertTrue(older.exists)
+        XCTAssertLessThan(approve.frame.minY, older.frame.minY, "newest first")
+        let note = app.staticTexts["action.broker.cancelnote.\(card)"].firstMatch
+        XCTAssertTrue(note.label.contains("won't ask again"), note.label)
+        XCTAssertLessThan(note.frame.minY, app.buttons["action.broker.cancel.\(card)"].firstMatch.frame.minY)
+        save("live")
+    }
+
+    func testAChildTabsWaitingLabelOpensItsCard() async throws {
+        try await open(proves: false, lane: "tab")
+        let label = app.buttons["cantrip-child-approval-\(child)"].firstMatch
+        XCTAssertTrue(label.waitForExistence(timeout: 30))
+        label.tap()
+        let approve = app.buttons["action.broker.approve.\(card)"].firstMatch
+        XCTAssertTrue(approve.waitForExistence(timeout: 10))
+        XCTAssertTrue(waits { approve.isHittable })
+        save("live-child")
+    }
+
+    func testANotificationOpensItsCardInLive() async throws {
+        try await open(proves: false, lane: "tab", more: ["-CantripUITestNotifyApproval", older])
+        let approve = app.buttons["action.broker.approve.\(older)"].firstMatch
+        XCTAssertTrue(approve.waitForExistence(timeout: 30))
+        XCTAssertTrue(waits { approve.isHittable }, "scrolled to the card it names, not the first")
+        save("live-notification")
+    }
+
+    private func waits(_ condition: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(15)
+        while Date() < end {
+            if condition() { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        return condition()
+    }
+
     private func approve() {
         app.buttons["action.broker.approve.\(card)"].firstMatch.tap()
         let confirm = app.buttons["Approve merge checks"].firstMatch
@@ -46,7 +98,7 @@ final class CantripActionCardUITests: XCTestCase {
         confirm.tap()
     }
 
-    private func open(proves: Bool) async throws {
+    private func open(proves: Bool, lane: String = "home", more: [String] = []) async throws {
         guard let url = ProcessInfo.processInfo.environment["CANTRIP_UITEST_CARD_URL"] else {
             throw XCTSkip("Start Scripts/action-card-fixture-host.py and set CANTRIP_UITEST_CARD_URL")
         }
@@ -55,7 +107,9 @@ final class CantripActionCardUITests: XCTestCase {
         reset.httpMethod = "POST"
         _ = try await URLSession.shared.data(for: reset)
         app = XCUIApplication()
-        app.launchArguments = ["-CantripUITestRemoteURL", url, "-CantripUITestRemoteToken", "card-qa-token", "-CantripUITestLane", "home"]
+        app.launchArguments = ["-CantripUITestRemoteURL", url, "-CantripUITestRemoteToken", "card-qa-token", "-CantripUITestLane", "home"] + more
+        // A tab's own notification opens it, wherever the app was left.
+        if lane == "tab" { app.launchArguments += ["-CantripUITestNotifyTab", tab, "-CantripUITestNotifyAfter", "1"] }
         if proves { app.launchArguments.append("-CantripUITestPhoneProof") }
         app.launch()
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
@@ -63,6 +117,10 @@ final class CantripActionCardUITests: XCTestCase {
             let deny = springboard.buttons["Don’t Allow"]
             guard deny.waitForExistence(timeout: 3) else { break }
             deny.tap()
+        }
+        guard lane == "home" else {
+            XCTAssertTrue(app.buttons["Tab menu"].firstMatch.waitForExistence(timeout: 30), "a tab is open, not Home")
+            return
         }
         XCTAssertTrue(app.buttons["action.broker.approve.\(card)"].firstMatch.waitForExistence(timeout: 30), "the card is at the end of Home")
     }

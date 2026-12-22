@@ -79,6 +79,13 @@ enum HomeWindow {
 
     private static func url(_ port: Int) -> String { "http://127.0.0.1:\(port)" }
 
+    /// Shows an action card in the open window's Live pane. An older plug-in only has the window.
+    static func openApproval(_ id: String) {
+        let selector = NSSelectorFromString("openApproval:")
+        guard let plugin = pluginClass, class_getClassMethod(plugin, selector) != nil else { return }
+        _ = (plugin as AnyObject).perform(selector, with: id as NSString)
+    }
+
     static func close() {
         guard let plugin = pluginClass else { return }
         _ = (plugin as AnyObject).perform(NSSelectorFromString("close"))

@@ -160,6 +160,7 @@
   "suite-cluster-adoption-host": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterAdoptionHostXCTests: a device is found locally, adopted with the right code and listed; refused, each beside its accepted twin: a wrong code, two devices that don't share a network (at both ends), a device in a cluster, one that left before its owner allows it, an agent, an unreachable main device, and an admission by a key that did not prove the code; the new device's owner confirms before its code shows, no screen capture shows that window, and silent peers and abandoned joins stop counting; a paired iPhone on another network is set up first, adopts, approves a join and gets a new device's code sealed for it, an unproven or later phone waits for the Mac, the code is in no log, settings answer, notice or capture, and an offer stops from anywhere and after 15 minutes"},
   "suite-cluster-phone-proof": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "AppAttestXCTests: Apple's sample attestation passes under Apple's root and fails as Cantrip; one wrong part at a time (root, app, environment, system, build category, key, counter, statement, date) is refused beside an accepted twin; a challenge counts once; texts and sealing equal the fixture the Windows host uses"},
   "suite-action-card-approval": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ActionCardFromAnywhereXCTests, over HTTP with only the pairing token: an approve without a proof answers at once with the ways to approve and opens nothing on the Mac; the Mac's dialog, asked for, leaves other requests answered while it blocks, approves only the revision it showed, and isn't asked about a card too long to show in full; an attested approver phone approves a card, on a member too; a token, a replay, a proof for another card, revision, Mac or wording, another key, app or build and a stopped phone are refused beside an accepted twin"},
+  "suite-open-approvals": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "OpenApprovalsXCTests: the open approvals every client lists in Live, over HTTP: a pending card is listed newest first however many finished ones are newer, also after a restart; answered and overdue cards leave and the revision in the tab list moves, with Cantrip Home off too; no reply of the list carries the one-time value, not even for the Mac's own window; a private tab's cards stay on that Mac, also after the tab closes; only a merge-check card says Cancel means never asked again; a card raised notifies once, naming the card; a child tab says when it waits for one"},
   "contract-action-card-dialog-off-main": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the Mac's approval dialog has one caller, which runs it on a background queue, and the route opens it only for confirm: mac"},
   "single-device-settings-parity": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SingleDeviceSettingsParityXCTests: the Settings manifest of a Mac with one device equals the one recorded from v1.1.39, fresh and upgraded, local and remote, plus one pinned section (Add a device); negative controls: an added Cluster name field, another field in that section and the real Devices page fail it; the comparison brings its own agy stand-in, so a Mac without Antigravity (CI) compares the same fields (the Windows host has the same gate in tests/single-device-settings-parity.test.ts)"}
  },
@@ -555,6 +556,14 @@
    "status": "unresolved",
    "install": {"host": "pending install", "clients": "pending install", "evidence": "2026-12-22: ActionCardFromAnywhereXCTests pass (8 tests). Negative controls seen failing in one build, each beside a passing run of the same build: the dialog on the main thread, the dialog opened without being asked for, and skipping the signature, the approver list, the challenge, Apple's statement or the wording the phone showed."},
    "obligations": ["suite-action-card-approval", "suite-cluster-phone-proof", "contract-action-card-dialog-off-main"]
+  },
+  {
+   "id": "approval-only-in-the-transcript",
+   "title": "A card waiting for approval was drawn only in the chat that raised it, 65 messages up in one case, so its owner could not find it. Every open approval is now first in the Inspector's Live pane from Home and every tab, counted on the pane's button, and opened by its notification and by the child tab that waits for it (behaviour change)",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "unresolved",
+   "install": {"host": "pending install", "clients": "pending install", "evidence": "2026-12-22: OpenApprovalsXCTests pass (7 tests). Negative controls seen failing in one build, each beside a passing run of the same build: open cards taken from the 50 most recent, answered cards kept, the one-time value included, a private tab's cards listed, or listed again once that tab is gone, open cards cut from the file by 200 newer ones, the Cancel note on every card, and a revision that never moves. The web, Windows and shared client tests cover the count, the order and the child tab's label."},
+   "obligations": ["suite-open-approvals", "suite-action-card-approval", "suite-gates-approval"]
   },
   {
    "id": "windows-hook-test-follows-machine-load",
@@ -1116,6 +1125,14 @@
    "summary": "Not installed: the Mac needs this host and a restarted Uber server. For typed messages the place is chosen by the model from its instructions, so the test proves what it is told, not what every model answers. Ride estimates still take Uber's first pickup suggestion and report which one.",
    "evidence": "2026-12-22: host tests and saved pages; live look-ups only, with the previous delivery address put back.",
    "closes_when": "With both installed, the owner asks for Uber Eats near them away from the Mac, by text and by voice, and gets local restaurants or is asked where they are."
+  },
+  {
+    "id": "open-approvals-pending-install",
+    "entry": "approval-only-in-the-transcript",
+    "kind": "external wait",
+    "summary": "Not installed: no Mac runs this host and no device has the matching client. Opening a card from Live is proven in the iPhone, iPad and Duo simulators against fixture cards, never with a real card. The Windows notification has not been tried on a real PC, and the web, Windows and Mac Home window panes were tested in code but not looked at on screen.",
+    "evidence": "2026-12-22: host, web, Windows and shared client tests, and the simulator UI test that opens Live from another tab.",
+    "closes_when": "With the host and clients installed, Live lists the real open cards and the owner opens one from Live or its notification on the iPhone."
   }
  ],
  "referenced_suites": ["ios-fuzz-and-transcript", "watch-fuzz", "make-test", "feature-map"],

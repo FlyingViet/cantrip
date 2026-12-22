@@ -89,6 +89,7 @@ function shortcutCommand(event: KeyboardEvent): GatewayCommand | null {
 export function App(): JSX.Element {
   useEffect(() => {
     bridge.onCommand(runCommand);
+    bridge.onApproval?.(nav.openApproval);
     // Like macOS, an inactive window shows its selection in gray.
     document.body.classList.toggle("inactive", !bridge.focused);
     bridge.onActive((active) => {
