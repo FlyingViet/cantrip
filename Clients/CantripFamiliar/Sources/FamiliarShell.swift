@@ -117,7 +117,8 @@ struct FamiliarCompactPages: View {
     var body: some View {
         ZStack {
             FamiliarChatView(store: store, remote: remote)
-                .cantripSpaceSwipeBack(isEnabled: store.section == .companion) { store.section = nil }
+                // During a call the edge swipe is the call's own.
+                .cantripSpaceSwipeBack(isEnabled: store.section == .companion && !store.showingVoiceMode) { store.section = nil }
                 .opacity(store.section == .companion ? 1 : 0)
                 .allowsHitTesting(store.section == .companion)
                 .accessibilityHidden(store.section != .companion)

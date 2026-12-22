@@ -59,7 +59,8 @@ enum CantripSpaceSwipeLogic {
 extension View {
     /// Adds a leading-edge interactive swipe-back gesture over an open Space (including its WKWebView)
     /// that cancels underlying WebView/SwiftUI taps, leaves interior horizontal scrolling untouched,
-    /// and glides smoothly back to the previous screen.
+    /// and glides smoothly back to the previous screen. A page that isn't removed when dismissed must
+    /// turn `isEnabled` off while closed, which also puts it back in place for the next time.
     func cantripSpaceSwipeBack(
         isEnabled: Bool = true,
         onDismissBySwipe: @escaping () -> Void
@@ -124,9 +125,11 @@ private struct CantripSpaceSwipeBackModifier: ViewModifier {
             if width > 0 { containerWidth = width }
         }
         .onChange(of: isEnabled) { _, enabled in
-            if !enabled && !isFinishing && dragOffset != 0 {
-                dragOffset = 0
-            }
+            // A page that stays mounted while closed (Familiar's chat) must come back on screen: a
+            // finished swipe left it past the trailing edge with its drag still marked as finishing.
+            guard !enabled else { return }
+            isFinishing = false
+            dragOffset = 0
         }
     }
 
@@ -146,6 +149,8 @@ private struct CantripSpaceSwipeBackModifier: ViewModifier {
                 withAnimation(.easeOut(duration: duration), completionCriteria: .removed) {
                     dragOffset = width + 24
                 } completion: {
+                    // Closed another way (Back) while it slid out: nothing left to dismiss.
+                    guard isFinishing else { return }
                     onDismissBySwipe()
                 }
             }
@@ -160,7 +165,8 @@ private struct CantripSpaceSwipeBackModifier: ViewModifier {
 /// UIKit pan recognizer constrained to the Space container's leading-edge band.
 /// Immediately fails in `touchesBegan` for touches outside `edgeWidth` so interior horizontal
 /// scrolls, sliders, maps, and taps inside WKWebView experience zero delay.
-final class CantripSpaceEdgePanRecognizer: UIPanGestureRecognizer {
+/// Not final: tests subclass it to report a scripted finger.
+class CantripSpaceEdgePanRecognizer: UIPanGestureRecognizer {
     weak var anchorView: UIView?
     var edgeWidth: CGFloat = CantripSpaceSwipeLogic.edgeWidth
     var canStart: () -> Bool = { true }

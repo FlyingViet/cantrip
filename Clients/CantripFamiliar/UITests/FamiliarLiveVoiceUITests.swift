@@ -7,6 +7,12 @@ final class FamiliarLiveVoiceUITests: XCTestCase {
     private var isUnfolded: Bool { ProcessInfo.processInfo.environment["CANTRIP_FIXTURE_POSE"] == "unfolded" }
 
     private func call(_ lines: [String], appearance: String = "light", textSize: String? = nil) throws -> XCUIApplication {
+        let app = try open(lines, appearance: appearance, textSize: textSize)
+        element(app, "familiar.voice").tap()
+        return app
+    }
+
+    private func open(_ lines: [String] = [], appearance: String = "light", textSize: String? = nil) throws -> XCUIApplication {
         let env = ProcessInfo.processInfo.environment
         guard let endpoint = env["CANTRIP_FIXTURE_URL"], URL(string: endpoint)?.host == "127.0.0.1",
               let key = env["CANTRIP_FIXTURE_TOKEN"], !key.isEmpty else {
@@ -21,9 +27,7 @@ final class FamiliarLiveVoiceUITests: XCTestCase {
         if isUnfolded { app.launchArguments += ["-FamiliarUITestUnknownHinge", "YES"] }
         if let textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", textSize] }
         app.launch()
-        let voice = element(app, "familiar.voice")
-        XCTAssertTrue(voice.waitForExistence(timeout: 30))
-        voice.tap()
+        XCTAssertTrue(element(app, "familiar.voice").waitForExistence(timeout: 30))
         return app
     }
 
@@ -64,6 +68,24 @@ final class FamiliarLiveVoiceUITests: XCTestCase {
         let (left, right) = (element(app, "familiar.voice.pane.display"), element(app, "familiar.voice.pane.voice"))
         XCTAssertTrue(left.exists && right.exists, "the unfolded Duo uses both sides")
         XCTAssertEqual(left.frame.width, right.frame.width, accuracy: 24, "the two sides are even")
+    }
+
+    /// A swipe away from the chat, then back into it: the conversation and the composer are there again.
+    func testChatIsThereAgainAfterSwipingAway() throws {
+        try XCTSkipIf(isUnfolded, "unfolded, the chat is always beside the other pages")
+        let app = try open()
+        let tile = element(app, "familiar.home.companion"), composer = element(app, "familiar.chat.composer")
+        for round in 1...2 {
+            tile.tap()
+            XCTAssertTrue(element(app, "familiar.back").waitForExistence(timeout: 10))
+            XCTAssertTrue(composer.waitForExistence(timeout: 10))
+            XCTAssertTrue(composer.isHittable, "the composer is off-screen when the chat opens, time \(round)")
+            XCTAssertTrue(app.windows.firstMatch.frame.contains(composer.frame), "\(composer.frame)")
+            shot("chat-open-\(round)")
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.52)))
+            XCTAssertTrue(tile.waitForExistence(timeout: 10), "an edge swipe didn't leave the chat")
+        }
     }
 
     func testRecipeMarksTheStepAndNextAndTapsMoveIt() throws {

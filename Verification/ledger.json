@@ -55,6 +55,7 @@
   "suite-relay-identity-regressions": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "MCPRelayBackendIdentityXCTests"},
   "suite-engine-recovery": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "EngineRecoveryXCTests: confirm, register again, start directly, give up, daemon, test-home refusal"},
   "suite-familiar-team-message-total": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "FamiliarTeamMessageTotalXCTests: the real FamiliarTeamStore keeps counting past the 120-message trim and the count survives a reload"},
+  "contract-familiar-chat-returns-after-swipe": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a finished swipe back puts its page back once closed (Familiar's chat stays mounted), and an empty chat always has a stand-in"},
   "contract-familiar-root-observers-off-body": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "FamiliarRootView.body keeps its change observers in FamiliarRootObservers, off the body's own arm64 frame"},
   "contract-familiar-coming-up-one-off-home-tasks": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Familiar's Coming up keeps only one-off Home tasks and changes them through Home's own confirmed cancel and resume"},
   "suite-familiar-hands-off-to-cantrip": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SpecialistAgentsXCTests: a Familiar cantrip-delegate to Cantrip runs as a Cantrip Home turn and its answer comes back only to Familiar as a card; Familiar to a project tab or coding agent stays 403"},
@@ -169,6 +170,23 @@
   "single-device-settings-parity": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SingleDeviceSettingsParityXCTests: the Settings manifest of a Mac with one device equals the one recorded from v1.1.39, fresh and upgraded, local and remote, plus one pinned section (Add a device); negative controls: an added Cluster name field, another field in that section and the real Devices page fail it; the comparison brings its own agy stand-in, so a Mac without Antigravity (CI) compares the same fields (the Windows host has the same gate in tests/single-device-settings-parity.test.ts)"}
  },
  "entries": [
+  {
+   "id": "familiar-chat-opened-blank",
+   "title": "Familiar's Chat page opened as a bare background with no composer: a finished swipe back left the page past the screen's edge, and the chat stays mounted; it was also bare while its conversation was loading or couldn't load",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "unresolved",
+   "install": {
+    "host": "n/a",
+    "clients": "pending install",
+    "evidence": "2026-12-22: FamiliarChatOpensTests on the pool iPhone simulator. Without the fix the transcript reopens at x = 417 on a 393 pt screen with the composer beside it, the loading and failed chats draw one flat shade, and the chat keeps its own swipe under a call (4 of 4 fail); with it 5 of 5 pass. FamiliarLiveVoiceUITests swipes away with real touches twice and finds the composer each time."
+   },
+   "obligations": [
+    "contract-familiar-chat-returns-after-swipe"
+   ]
+  },
   {
    "id": "prompt-hidden-until-reopen",
    "title": "A question or approval from an agent did not appear until the tab was reopened",
@@ -732,6 +750,14 @@
   }
  ],
  "unresolved_failures": [
+  {
+   "id": "familiar-chat-opened-blank-outside-stamp",
+   "entry": "familiar-chat-opened-blank",
+   "kind": "missing proof",
+   "summary": "Nothing the stamp requires runs the Familiar client: the swipe and the chat's stand-ins run only in FamiliarChatOpensTests and FamiliarLiveVoiceUITests on a simulator. In no installed build yet.",
+   "evidence": "The gate compiles no iOS code. Negative control seen on the simulator: all four tests that existed then failed before the fix.",
+   "closes_when": "A real-code obligation runs the Familiar tests in the gate, and the owner's installed build no longer opens Chat blank."
+  },
   {"id": "gate-package-clones-pending-install", "entry": "cleanup-removed-packages-gate-snapshots-use", "kind": "external wait", "summary": "The running host still has the old cleanup and gate code.", "evidence": "2026-12-22: proven in tests and with xcodebuild on copies of the real folder only.", "closes_when": "After an install, a nightly cleanup leaves Clients/CantripGatewayMac/.spm in place while a gate snapshot uses it, and gateway-mac-ship passes on a child merge."},
   {"id": "reply-checkpoint-rows-pending-install", "entry": "raw-context-checkpoint-in-reply", "kind": "external wait", "summary": "No installed client shows the rows yet.", "evidence": "2026-12-21: proven in tests and on the iPhone simulator only.", "closes_when": "On an installed iPhone build, a long turn that passed a checkpoint shows one collapsed Checkpoint row."},
   {"id": "reply-checkpoint-client-suites-outside-stamp", "entry": "raw-context-checkpoint-in-reply", "kind": "missing proof", "summary": "The stamp runs the Swift and browser splitters; the iPhone row (cantrip-verify ios-reply-checkpoints*) and the Windows one (vitest) are tested outside it.", "evidence": "2026-12-21: the gate leaves out the Windows clients and needs no simulator.", "closes_when": "The gate runs the client suites, or their results are recorded for the stamp."},

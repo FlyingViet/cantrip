@@ -1094,7 +1094,9 @@
         "Clients/CantripFamiliar/Sources/FamiliarLiveVoice.swift",
         "Clients/CantripFamiliar/Sources/FamiliarVoiceView.swift",
         "Clients/CantripFamiliar/Sources/FamiliarTimers.swift",
-        "Clients/CantripFamiliar/Tests/FamiliarVoiceDisplayTests.swift"
+        "Clients/CantripFamiliar/Tests/FamiliarVoiceDisplayTests.swift",
+        "Clients/CantripFamiliar/Tests/FamiliarChatOpensTests.swift",
+        "Clients/CantripIOS/Sources/CantripSpaceSwipeBack.swift"
       ],
       "navigation": "Open Familiar -> Home lists Suggestions, Dashboard and Companion; tap one to open it, back (top-left) returns. On an unfolded iPhone Duo, Suggestions and Dashboard sit on the left screen and the Companion on the right.",
       "driver": "xcuitest",
@@ -1204,7 +1206,7 @@
       },
       "proof": {
         "assertions": [
-          "FamiliarLiveVoiceUITests passes against the real gateway with live weather (speech and model scripted): the recipe's current step moves by voice and tap, the weather and the timer draw, the timer pauses and takes a minute, and a menu's dish goes into the cart (scripted Uber Eats tools)",
+          "FamiliarLiveVoiceUITests passes against the real gateway with live weather (speech and model scripted): the recipe's current step moves by voice and tap, the weather and the timer draw, the timer pauses and takes a minute, a menu's dish goes into the cart (scripted Uber Eats tools), and the chat is there again after swiping away from it",
           "Its screenshots of recipe, weather, timer, menu and cart are saved as familiar-voice-display-*.png"
         ]
       }
@@ -1247,7 +1249,7 @@
       },
       "proof": {
         "assertions": [
-          "FamiliarLiveVoiceUITests passes against the real gateway with live weather (speech and model scripted): the recipe's current step moves by voice and tap, the weather and the timer draw, the timer pauses and takes a minute, and a menu's dish goes into the cart (scripted Uber Eats tools)",
+          "FamiliarLiveVoiceUITests passes against the real gateway with live weather (speech and model scripted): the recipe's current step moves by voice and tap, the weather and the timer draw, the timer pauses and takes a minute, a menu's dish goes into the cart (scripted Uber Eats tools), and the chat is there again after swiping away from it",
           "Its screenshots of recipe, weather, timer, menu and cart are saved as familiar-voice-display-folded-*.png"
         ]
       }
@@ -1285,7 +1287,7 @@
       },
       "proof": {
         "assertions": [
-          "FamiliarLiveVoiceUITests passes against the real gateway with live weather (speech and model scripted): the recipe's current step moves by voice and tap, the weather and the timer draw, the timer pauses and takes a minute, and a menu's dish goes into the cart (scripted Uber Eats tools)",
+          "FamiliarLiveVoiceUITests passes against the real gateway with live weather (speech and model scripted): the recipe's current step moves by voice and tap, the weather and the timer draw, the timer pauses and takes a minute, a menu's dish goes into the cart (scripted Uber Eats tools), and the chat is there again after swiping away from it",
           "Its screenshots of recipe, weather, timer, menu and cart are saved as familiar-voice-display-unfolded-*.png"
         ]
       }

@@ -89,6 +89,29 @@ enum FamiliarChatPresentation {
     }
 }
 
+/// What stands in for the transcript while it has nothing to show, so the chat is never a bare background.
+enum FamiliarChatStandIn: Equatable {
+    /// An empty conversation, ready for the first message.
+    case welcome
+    /// Something is running, but none of it has reached this device.
+    case working(String)
+    /// The conversation hasn't arrived yet.
+    case loading(String)
+    /// It couldn't be loaded; Retry asks again.
+    case unavailable(String)
+
+    /// `session` is nil until the open conversation has loaded.
+    static func resolve(session: CantripRemoteSession?, hasContent: Bool, error: String?, isConnected: Bool,
+                        status: @autoclosure () -> String) -> Self? {
+        if hasContent { return nil }
+        if let session {
+            return session.isStreaming || session.queuedCount > 0 ? .working(status()) : .welcome
+        }
+        if let error, !error.isEmpty { return .unavailable(error) }
+        return .loading(isConnected ? "Loading your conversation…" : "Connecting to your Mac…")
+    }
+}
+
 /// Calm 1:1 personal agent conversation connected to Familiar on your Mac—free of dev tabs,
 /// terminals, or worktrees—with live browser/reasoning/work/image previews, queued messages,
 /// rich cards, and one-tap Space launch cards.
@@ -168,7 +191,7 @@ struct FamiliarChatView: View {
 
     private var hasNoticeBanner: Bool {
         remote.showsSavedCopy
-            || !(remote.detailError ?? remote.errorMessage ?? "").isEmpty
+            || bannerError != nil
             || !(remote.selectedSession?.deliveryStatus ?? "").isEmpty
             || idleStatusText != nil
     }
@@ -178,11 +201,30 @@ struct FamiliarChatView: View {
         return remote.agents.first { $0.id == id }
     }
 
-    private var showsWelcome: Bool {
-        guard let session = remote.selectedSession else { return false }
-        return messages.isEmpty && !session.isStreaming && session.queuedCount == 0
-            && session.hasOlderMessages != true && remote.olderHistoryError == nil
-            && remote.pendingInputRequests.isEmpty && remote.outboxItems(forSession: session.id).isEmpty
+    private var loadError: String? {
+        let error = remote.detailError ?? remote.errorMessage ?? ""
+        return error.isEmpty ? nil : error
+    }
+
+    private var standIn: FamiliarChatStandIn? {
+        let session = conversationMatches ? remote.selectedSession : nil
+        let sessionID = remote.selectedSessionID ?? CantripFamiliarIdentity.sessionID
+        return .resolve(
+            session: session,
+            hasContent: !messages.isEmpty || session?.hasOlderMessages == true
+                || (session != nil && (remote.olderHistoryError != nil || !remote.pendingInputRequests.isEmpty))
+                || (conversationMatches && !remote.outboxItems(forSession: sessionID).isEmpty),
+            error: loadError,
+            isConnected: remote.isConnected,
+            status: FamiliarChatPresentation.headerStatusSubtitle(
+                session: session, isConnected: remote.isConnected, serverName: remote.servers.selected?.name)
+        )
+    }
+
+    /// The error shows once: in place of the transcript when there is none, else in the banner.
+    private var bannerError: String? {
+        if case .unavailable = standIn { return nil }
+        return loadError
     }
 
     var body: some View {
@@ -202,9 +244,8 @@ struct FamiliarChatView: View {
             }
             transcript
                 .overlay {
-                    if showsWelcome {
-                        welcome
-                            .allowsHitTesting(false)
+                    if let standIn {
+                        standInView(standIn)
                     }
                 }
             CantripPinnedSubagents(
@@ -233,7 +274,7 @@ struct FamiliarChatView: View {
         .onAppear {
             consumePendingPrompt()
             if isChatVisible {
-                settleIfFollowingRequest += 1
+                chatOpened()
             }
         }
         .onChange(of: store.pendingChatPrompt) { _, _ in
@@ -244,7 +285,7 @@ struct FamiliarChatView: View {
         }
         .onChange(of: isChatVisible) { _, visible in
             if visible {
-                settleIfFollowingRequest += 1
+                chatOpened()
             }
         }
         .onChange(of: remote.selectedSessionID) { _, _ in
@@ -254,6 +295,60 @@ struct FamiliarChatView: View {
         }
         .onChange(of: messages.count) { _, _ in
             Task { await store.refreshAll(silent: true) }
+        }
+    }
+
+    private func chatOpened() {
+        settleIfFollowingRequest += 1
+        // Nothing loaded (an earlier read was dropped or failed): ask for the conversation now.
+        if remote.isConfigured, !conversationMatches || remote.selectedSession == nil {
+            store.selectAgent(store.activeAgentID)
+        }
+    }
+
+    private func retryLoading() {
+        store.selectAgent(store.activeAgentID)
+        Task { await remote.refreshNow() }
+    }
+
+    @ViewBuilder
+    private func standInView(_ standIn: FamiliarChatStandIn) -> some View {
+        let p = FamiliarPalette.of(colorScheme)
+        switch standIn {
+        case .welcome:
+            welcome.allowsHitTesting(false)
+        case .working(let status), .loading(let status):
+            VStack(spacing: 14) {
+                ProgressView().tint(p.accent)
+                Text(status).familiarFont(16, .medium).foregroundStyle(p.secondary).multilineTextAlignment(.center)
+            }
+            .padding(24)
+            .allowsHitTesting(false)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("familiar.chat.loading")
+        case .unavailable(let error):
+            ScrollView {
+                VStack(spacing: 14) {
+                    FamiliarGlyph(symbol: "exclamationmark.triangle", tint: p.attention, size: 52)
+                    Text("Can’t load this conversation").familiarFont(20, .semibold).foregroundStyle(p.ink)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(error).familiarFont(15).foregroundStyle(p.secondary)
+                    Button("Retry", action: retryLoading)
+                        .familiarFont(16, .semibold)
+                        .foregroundStyle(p.onAccent)
+                        .padding(.horizontal, 22)
+                        .frame(minHeight: 44)
+                        .background(p.accent, in: Capsule())
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("familiar.chat.retry")
+                }
+                .multilineTextAlignment(.center)
+                .padding(24)
+                .frame(maxWidth: .infinity)
+            }
+            .defaultScrollAnchor(.center, for: .alignment)
+            .scrollBounceBehavior(.basedOnSize)
+            .accessibilityIdentifier("familiar.chat.unavailable")
         }
     }
 
@@ -291,7 +386,7 @@ struct FamiliarChatView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("familiar.chat.deliveryStatus")
             }
-            if let err = remote.detailError ?? remote.errorMessage, !err.isEmpty {
+            if let err = bannerError {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.caption)
@@ -300,10 +395,7 @@ struct FamiliarChatView: View {
                         .font(.caption)
                         .foregroundStyle(.primary)
                     Spacer(minLength: 4)
-                    Button("Retry") {
-                        store.selectAgent(store.activeAgentID)
-                        Task { await remote.refreshNow() }
-                    }
+                    Button("Retry", action: retryLoading)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.primary)
                     .frame(minHeight: 44)
@@ -313,7 +405,7 @@ struct FamiliarChatView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .background(
-            (remote.detailError ?? remote.errorMessage)?.isEmpty == false
+            bannerError != nil
                 ? Color.orange.opacity(0.14)
                 : Color.primary.opacity(0.04)
         )
