@@ -159,7 +159,9 @@
   "suite-cluster-phone-proof": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "AppAttestXCTests: Apple's sample attestation passes under Apple's root and fails as Cantrip; one wrong part at a time (root, app, environment, system, build category, key, counter, statement, date) is refused beside an accepted twin; a challenge counts once; texts and sealing equal the fixture the Windows host uses"},
   "suite-action-card-approval": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ActionCardFromAnywhereXCTests, over HTTP with only the pairing token: an approve without a proof answers at once with the ways to approve and opens nothing on the Mac; the Mac's dialog, asked for, leaves other requests answered while it blocks, approves only the revision it showed, and isn't asked about a card too long to show in full; an attested approver phone approves a card, on a member too; a token, a replay, a proof for another card, revision, Mac or wording, another key, app or build and a stopped phone are refused beside an accepted twin"},
   "contract-action-card-dialog-off-main": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the Mac's approval dialog has one caller, which runs it on a background queue, and the route opens it only for confirm: mac"},
-  "single-device-settings-parity": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SingleDeviceSettingsParityXCTests: the Settings manifest of a Mac with one device equals the one recorded from v1.1.39, fresh and upgraded, local and remote, plus one pinned section (Add a device); negative controls: an added Cluster name field, another field in that section and the real Devices page fail it; the comparison brings its own agy stand-in, so a Mac without Antigravity (CI) compares the same fields (the Windows host has the same gate in tests/single-device-settings-parity.test.ts)"}
+  "single-device-settings-parity": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SingleDeviceSettingsParityXCTests: the Settings manifest of a Mac with one device equals the one recorded from v1.1.39, fresh and upgraded, local and remote, plus one pinned section (Add a device); negative controls: an added Cluster name field, another field in that section and the real Devices page fail it; the comparison brings its own agy stand-in, so a Mac without Antigravity (CI) compares the same fields (the Windows host has the same gate in tests/single-device-settings-parity.test.ts)"},
+  "suite-antigravity-cached-tokens": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "AntigravityCachedTokensXCTests: a turn on the real Antigravity backend and turn profile, and a one-shot answer, record the cached tokens agy reports beside its input as part of that input; negative control: the input as agy gives it is below the cached count"},
+  "contract-antigravity-input-has-cached": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Antigravity's usage event adds the cached part to the input it reports"}
  },
  "entries": [
   {
@@ -678,6 +680,24 @@
     "contract-voice-food-cannot-order",
     "contract-voice-displays-asked-for"
    ]
+  },
+  {
+   "id": "antigravity-cached-above-input",
+   "title": "Turn records had more cached tokens than input: Antigravity reports the cached part beside its input, and Cantrip recorded the input without it, also on runs another backend finished",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-22: 33 stored turn rows had cached above input, each on Antigravity or on a run it had tried before another backend. With the input as agy gives it, both tests fail (134174 instead of 748133; 798 instead of 6798). The Windows host had the same fault for Antigravity and Claude Code; its test (tests/host-usage.test.ts, 2/2, both failing on the old sum) runs in npm test, not in the stamp."
+   },
+   "obligations": [
+    "suite-antigravity-cached-tokens",
+    "contract-antigravity-input-has-cached"
+   ]
   }
  ],
  "unresolved_failures": [
@@ -1086,7 +1106,8 @@
    "summary": "Not seen on real devices: a display in a live call, the unfolded Duo's real hinge (the simulator reports none, so its test sets it by launch argument), and a timer's sound while a call holds the audio session or the phone is locked. No dish has been added to a real cart by voice.",
    "evidence": "2026-12-22: simulators only. The live Uber Eats search, menu and (empty) cart were read; nothing was added or ordered.",
    "closes_when": "With the host installed, the owner asks for a recipe and the weather in a call on the iPhone and the unfolded Duo, and hears a timer finish with the phone locked."
-  }
+  },
+  {"id": "antigravity-cached-tokens-pending-install", "entry": "antigravity-cached-above-input", "kind": "external wait", "summary": "No installed host counts Antigravity's cached tokens as input yet.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "After an install, no new turn record has cached tokens above input."}
  ],
  "referenced_suites": ["ios-fuzz-and-transcript", "watch-fuzz", "make-test", "feature-map"],
  "assumptions": [

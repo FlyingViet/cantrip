@@ -54,6 +54,7 @@ WAIT_QUEUE = "Sources/Cantrip/ChildTabWaitQueue.swift"
 LANDING = "Sources/Cantrip/CantripHomeDoneWhenLanding.swift"
 VOICE_FOOD = "Sources/Cantrip/VoiceDisplay/VoiceFood.swift"
 VOICE_GATEWAY = "Sources/Cantrip/DuplexVoiceGateway.swift"
+ANTIGRAVITY = "Sources/Cantrip/Backends/AntigravityBackend.swift"
 
 CONTRACTS = [
     Contract(
@@ -778,6 +779,12 @@ CONTRACTS = [
         [(VOICE_GATEWAY, ['if delegationKind != "watch", (obj["displays"] as? Int ?? 0) > 0 {',
                           "displays = VoiceDisplaySession()"])],
         (VOICE_GATEWAY, 'if delegationKind != "watch", (obj["displays"] as? Int ?? 0) > 0 {', "if true {"),
+    ),
+    Contract(
+        "contract-antigravity-input-has-cached",
+        "Antigravity's usage event adds the cached part to the input it reports",
+        [(ANTIGRAVITY, ["inputTokens: deltaInput + deltaCached,", "cachedInputTokens: deltaCached,"])],
+        (ANTIGRAVITY, "inputTokens: deltaInput + deltaCached,", "inputTokens: deltaInput,"),
     ),
 ]
 

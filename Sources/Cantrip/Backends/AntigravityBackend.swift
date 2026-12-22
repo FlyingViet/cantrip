@@ -1402,11 +1402,12 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
             cumulativeCachedInputTokens = max(cumulativeCachedInputTokens, totalCached)
             stateLock.unlock()
 
-            if let callback, deltaInput > 0 || deltaOutput > 0 {
+            if let callback, deltaInput > 0 || deltaOutput > 0 || deltaCached > 0 {
                 callback(.usage(BackendUsage(
                     backend: "antigravity",
                     costUSD: 0,
-                    inputTokens: deltaInput,
+                    // agy counts the prompt's cached part beside `input_tokens`, not in it.
+                    inputTokens: deltaInput + deltaCached,
                     outputTokens: deltaOutput,
                     cachedInputTokens: deltaCached,
                     reportsInput: usage["input_tokens"] is Int,

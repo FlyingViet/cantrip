@@ -374,6 +374,10 @@ zero usage. No tool arguments, results or run IDs are added to those fields.
   local window fitting uses the more conservative `HomeLocalProfile` budget.
   A repeated read needs the same input and observed output within the turn.
   Tool text, paths, prompts, and transient comparison hashes aren't exported.
+* **Input and cached:** input always includes the cached part. Claude Code and
+  Antigravity report the two side by side, so the host adds them. Until
+  2026-12-22 Antigravity's were not added: a turn recorded before that may show
+  more cached than input, also on another backend if Antigravity was tried first.
 * **Coverage:** Copilot can report separate system, tool-schema and conversation
   counts and first streamed token time. Claude content-block events are
   deduplicated by message ID, with final output totals from the turn result.
