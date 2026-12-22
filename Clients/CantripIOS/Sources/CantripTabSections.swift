@@ -295,7 +295,7 @@ struct CantripTabSectionTitle: View {
 
 extension View {
     /// Asks for a section's name when `model.sectionPrompt` is set (New Section, Rename Section),
-    /// and shows Edit Sections when `model.editingSections` is set. Attach once per app.
+    /// and shows Edit Sections (`model.editingSections`) and Runs On (`model.devicePrompt`). Attach once per app.
     /// `isEnabled` false leaves them to another window showing the same model (Cantrip's ⌥Space
     /// panel and its Home window), without changing this view's identity.
     func cantripSectionPrompt(model: CantripRemoteModel, isEnabled: Bool = true) -> some View {
@@ -330,6 +330,7 @@ private struct CantripSectionPromptModifier: ViewModifier {
                 .sheet(isPresented: isEnabled ? $model.editingSections : .constant(false)) {
                     CantripTabSectionsEditor(model: model)
                 }
+                .sheet(item: isEnabled ? $model.devicePrompt : .constant(nil)) { CantripTabDeviceSheet(model: model, sessionID: $0.id) }
                 .confirmationDialog(model.sectionDeletion.map { "Delete \u{201C}\($0.name)\u{201D}?" } ?? "Delete Section?",
                                     isPresented: Binding(get: { isEnabled && model.sectionDeletion != nil },
                                                          set: { if !$0 { model.sectionDeletion = nil } }),

@@ -643,28 +643,31 @@ def _run_sim_launch(
                 bundle_id = _resolve_bundle_id(spec, app_path)
                 terminate_cmd = ["xcrun", "simctl", "terminate", udid, bundle_id]
                 launch_cmd = ["xcrun", "simctl", "launch", udid, bundle_id, *spec.get("launchArgs", [])]
-                for step_name, sc in (("boot", boot_cmd), ("install", install_cmd)):
-                    p = runner(sc, capture_output=True, text=True)
-                    if p.returncode != 0:
-                        err = f"{step_name} failed: {(p.stdout + p.stderr).strip()}"
-                        break
-                if err is None:
-                    runner(terminate_cmd, capture_output=True, text=True)
-                    launch_env = dict(os.environ)
-                    for k, v in (spec.get("launchEnv") or {}).items():
-                        launch_env[f"SIMCTL_CHILD_{k}"] = str(v)
-                    if "watchQA" in spec:
-                        launch_env["SIMCTL_CHILD_CANTRIP_WATCH_QA"] = encode_watch_qa_payload(spec["watchQA"])
-                    p_launch = runner(launch_cmd, env=launch_env, capture_output=True, text=True)
-                    if p_launch.returncode != 0:
-                        err = f"launch failed: {(p_launch.stdout + p_launch.stderr).strip()}"
-                if err is None:
-                    settle = float(spec.get("settleSeconds", 2.0))
-                    if settle > 0:
-                        time.sleep(settle)
-                    p_shot = runner(shot_cmd, capture_output=True, text=True)
-                    if p_shot.returncode != 0 or not screenshot_path.exists():
-                        err = f"screenshot failed: {(p_shot.stdout + p_shot.stderr).strip()}"
+                with contextlib.ExitStack() as stack:
+                    if spec.get("pose"):
+                        stack.enter_context(DuoPose(udid, spec["pose"], runner))
+                    for step_name, sc in (("boot", boot_cmd), ("install", install_cmd)):
+                        p = runner(sc, capture_output=True, text=True)
+                        if p.returncode != 0:
+                            err = f"{step_name} failed: {(p.stdout + p.stderr).strip()}"
+                            break
+                    if err is None:
+                        runner(terminate_cmd, capture_output=True, text=True)
+                        launch_env = dict(os.environ)
+                        for k, v in (spec.get("launchEnv") or {}).items():
+                            launch_env[f"SIMCTL_CHILD_{k}"] = str(v)
+                        if "watchQA" in spec:
+                            launch_env["SIMCTL_CHILD_CANTRIP_WATCH_QA"] = encode_watch_qa_payload(spec["watchQA"])
+                        p_launch = runner(launch_cmd, env=launch_env, capture_output=True, text=True)
+                        if p_launch.returncode != 0:
+                            err = f"launch failed: {(p_launch.stdout + p_launch.stderr).strip()}"
+                    if err is None:
+                        settle = float(spec.get("settleSeconds", 2.0))
+                        if settle > 0:
+                            time.sleep(settle)
+                        p_shot = runner(shot_cmd, capture_output=True, text=True)
+                        if p_shot.returncode != 0 or not screenshot_path.exists():
+                            err = f"screenshot failed: {(p_shot.stdout + p_shot.stderr).strip()}"
                 if err is None:
                     width, height, nbytes = inspect_png(screenshot_path)
                     min_w = int(proof.get("minWidth", 100))

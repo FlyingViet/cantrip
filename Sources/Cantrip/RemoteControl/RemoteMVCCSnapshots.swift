@@ -601,8 +601,10 @@ extension RemoteControlServer {
         listingMeta["mascotCatalogRevision"] = mascotCatalog.catalogRevision
         let homeInputs = Self.homeInputs()
         if !homeInputs.isEmpty { listingMeta["homeInputs"] = homeInputs }
+        listingMeta.merge(TabPlacements.listing) { $1 }
         let listingMetadataJSON = (try? JSONSerialization.data(withJSONObject: listingMeta, options: [.sortedKeys])) ?? Data()
 
+        ClusterRunner.published(sessionsByID.mapValues(\.summaryJSON))
         let sessionsStatusObj = buildSessionsStatusPayload(
             manager: manager,
             homeEnabled: homeEnabled,
@@ -734,7 +736,7 @@ extension RemoteControlServer {
         let publicTabs = manager.sessions
             .filter { !$0.isPrivate && !$0.isLocalPrivate && $0.id != ChatSession.privateLocalID }
             .map(entry(for:))
-        var payload: [String: Any] = ["sessions": publicTabs]
+        var payload: [String: Any] = ["sessions": TabPlacements.mergeStatus(into: publicTabs)]
         if homeEnabled {
             if !manager.homeSession.isPrivate {
                 payload["home"] = entry(for: manager.homeSession)
@@ -817,7 +819,7 @@ extension RemoteControlServer {
                         summaries.append(obj)
                     }
                 }
-                listing["sessions"] = summaries
+                listing["sessions"] = TabPlacements.merge(into: summaries)
                 if !snap.agentSessionIDs.isEmpty {
                     var agentSnapshots: [String: Any] = [:]
                     for pair in snap.agentSessionIDs {

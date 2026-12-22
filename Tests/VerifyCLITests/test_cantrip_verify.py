@@ -7,6 +7,7 @@ import struct
 import tempfile
 import types
 import unittest
+from unittest import mock
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -200,6 +201,37 @@ class CantripVerifyCLITests(unittest.TestCase):
             self.assertEqual(self._pose_map(Path(tmp)), [])
             self.assertTrue(self._pose_map(Path(tmp), simDevice="iPhone"))
             self.assertTrue(self._pose_map(Path(tmp), pose="tented"))
+
+    def test_a_launch_run_holds_the_duos_pose_from_install_to_screenshot(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "App/App.xcodeproj").mkdir(parents=True)
+            app = root / ".cache/Cantrip/verify-dd/App-iphonesimulator/Build/Products/Debug-iphonesimulator/App.app"
+            app.mkdir(parents=True)
+            steps: list[str] = []
+
+            class Pose:
+                def __init__(self, udid, pose, runner):
+                    self.pose = pose
+
+                def __enter__(self):
+                    steps.append(self.pose)
+
+                def __exit__(self, *_):
+                    steps.append("released")
+
+            def fake_runner(cmd, **_):
+                if "screenshot" in cmd:
+                    Path(cmd[-1]).write_bytes(_make_png())
+                steps.extend(s for s in ("install", "launch", "screenshot") if s in cmd)
+                return types.SimpleNamespace(returncode=0, stdout="AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE\n", stderr="")
+
+            feat = {"id": "duo", "simDevice": "iPhone Duo", "spec": {
+                "projectDir": "App", "project": "App.xcodeproj", "scheme": "App", "sdk": "iphonesimulator",
+                "appProduct": "App.app", "bundleID": "com.example.app", "pose": "unfolded", "settleSeconds": 0}}
+            with mock.patch.object(cv, "DuoPose", Pose), mock.patch.object(cv.Path, "home", return_value=root):
+                cv._run_sim_launch(root, feat, "cantrip", root / "out", False, fake_runner)
+            self.assertEqual(steps, ["unfolded", "install", "launch", "screenshot", "released"])
 
     def test_ui_test_screenshots_are_exported_by_name_and_failures_left_out(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

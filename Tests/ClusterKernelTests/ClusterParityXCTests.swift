@@ -1,4 +1,4 @@
-import CantripCluster
+@testable import CantripCluster
 import Foundation
 import XCTest
 
@@ -12,6 +12,8 @@ final class ClusterParityXCTests: XCTestCase {
         struct Proto: Decodable { let local, remote: Int; let ok: Bool }
         struct PlacementCase: Decodable { let devices: [PlacementDevice]; let work: WorkUnit; let expected: String? }
         struct Sealed: Decodable { let envelope: SecretEnvelope; let plaintext: String; let audit: [AuditEntry] }
+        struct SessionStep: Decodable { let op, id: String; let from, to, device: String?; let epoch: Int?; let result, after: String; let placed: [String] }
+        struct Remote: Decodable { let text: String; let expected: RepositoryRemote? }
         struct Migration: Decodable { let input: String }
         let keys: Keys
         let approval: JoinApproval
@@ -23,6 +25,8 @@ final class ClusterParityXCTests: XCTestCase {
         let prng: [Double]
         let placements: [PlacementCase]
         let sealed: Sealed
+        let sessions: [SessionStep]
+        let remotes: [Remote]
     }
 
     static func fixture() throws -> Fixture {
@@ -79,6 +83,44 @@ final class ClusterParityXCTests: XCTestCase {
         for c in f.placements where ClusterPlacement.place(c.devices, c.work) != c.expected { mismatches += 1 }
         XCTAssertEqual(mismatches, 0)
         XCTAssertGreaterThan(f.placements.filter { $0.expected != nil }.count, 30)
+    }
+
+    func testSessionMovesAgree() throws {
+        let k = try ClusterKernel(path: ":memory:")
+        func key(_ n: UInt8) -> String { ClusterCrypto.generateDeviceKey(seed: [UInt8](repeating: n, count: 32)).publicKey }
+        try k.found(clusterName: "f", id: "desk-a", name: "desk-a", publicKey: key(1), capabilities: [], now: 0)
+        for (id, n, state) in [("desk-b", UInt8(2), DeviceState.ready), ("desk-c", 3, .cordoned)] {
+            try k.insert(DeviceRecord(id: id, name: id, publicKey: key(n), tier: .member, roles: [.runner], state: state, owner: false, capabilities: [],
+                                      probeJSON: "{}", signins: [:], proto: 1, joinedAt: Int64(n), lastSeen: 0))
+        }
+        let steps = try Self.fixture().sessions
+        XCTAssertEqual(steps.count, 15)
+        for (i, s) in steps.enumerated() {
+            var result = "ok"
+            do {
+                switch s.op {
+                case "move": try k.moveSession(s.id, from: s.from!, to: s.to!, epoch: s.epoch!)
+                case "check": try k.checkSession(s.id, deviceId: s.device!, epoch: s.epoch!)
+                default: try k.setSessionClosed(s.id, true)
+                }
+            } catch let e as ClusterError { result = e.code }
+            let after = k.session(s.id)
+            XCTAssertEqual(result, s.result, "step \(i)")
+            XCTAssertEqual("\(after.deviceId)@\(after.epoch)\(after.closed ? " closed" : "")", s.after, "step \(i)")
+            XCTAssertEqual(k.placedSessions().map(\.id), s.placed, "step \(i)")
+        }
+        // A removed device's tabs come back under a newer epoch, so an old copy there never counts again.
+        try k.returnSessions(of: "desk-b")
+        XCTAssertEqual(k.session("tab-1"), SessionPlacement(id: "tab-1", deviceId: "desk-a", epoch: 4, closed: false))
+        XCTAssertEqual(k.placedSessions(), [])
+    }
+
+    func testRepositoryRemotesAgree() throws {
+        for r in try Self.fixture().remotes { XCTAssertEqual(RepositoryRemote(r.text), r.expected, r.text) }
+        let k = try ClusterKernel(path: ":memory:")
+        try k.recordRepository("k", remote: "https://user:canary-token\u{40}github.com/example/repo", deviceId: "desk-b", path: "/work/repo")
+        XCTAssertEqual(k.repository("k").remote, "https://github.com/example/repo")
+        XCTAssertEqual(k.repository("k").paths, ["desk-b": "/work/repo"])
     }
 
     func testOpensTheWindowsSealedEnvelopeAndVerifiesItsAuditChain() throws {

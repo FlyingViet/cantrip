@@ -365,4 +365,50 @@ struct CantripImageViewerFixtureView: View {
     }
 }
 #endif
+
+/// `-CantripUITestRunsOn pick|benchmark|pinned|moving` shows Runs On over a list of tabs, with made-up devices.
+struct CantripRunsOnFixtureScreen: View {
+    let screen: String
+    @ObservedObject var remote: CantripRemoteModel
+    @State private var shows = false
+
+    private var tabs: [CantripRemoteSession] {
+        func tab(_ id: String, _ title: String, _ device: CantripTabDevice?) -> CantripRemoteSession {
+            var tab = CantripRemoteSession(id: id, title: title, workdir: "/tmp", isStreaming: false, canResume: false, councilMode: false,
+                                           queuedCount: 0, status: nil, messages: nil, supportsImageAttachments: true, queued: nil)
+            tab.device = device
+            return tab
+        }
+        return [tab("a", "Tidy the release notes", screen == "moving" ? .init(state: .moving, to: "Desk B", message: "Sending the project") : nil),
+                tab("b", "Compare two layouts", .init(id: "b", name: "Desk B", online: true)),
+                tab("c", "Read the crash log", .init(id: "b", name: "Desk B", online: false)),
+                tab("d", "Update the guide", .init(state: .failed, to: "Desk B", message: "Desk B went offline. The tab still runs here."))]
+    }
+
+    private var placement: CantripTabPlacement {
+        let busy = screen == "benchmark" ? "A benchmark is running on Desk B." : nil
+        return CantripTabPlacement(
+            devices: [.init(id: "a", name: "Desk A", current: true, eligible: false),
+                      .init(id: "b", name: "Desk B", eligible: busy == nil && screen != "pinned", reason: busy),
+                      .init(id: "c", name: "Laptop", eligible: false, reason: "Laptop is offline.")],
+            moving: screen == "moving",
+            reason: screen == "pinned" ? "This tab read Mail, so it stays on this Mac." : nil)
+    }
+
+    var body: some View {
+        NavigationStack {
+            List(tabs) { tab in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(tab.title)
+                    if let detail = CantripTabRowText.detail(for: tab) {
+                        Text(detail.text).font(.subheadline).foregroundStyle(detail.isActive ? Color.accentColor : .secondary)
+                    }
+                }
+            }
+            .navigationTitle("Tabs")
+        }
+        .onAppear { remote.sessions = tabs; shows = true }
+        .sheet(isPresented: $shows) { CantripTabDeviceSheet(model: remote, sessionID: "a", read: { placement }) }
+    }
+}
 #endif

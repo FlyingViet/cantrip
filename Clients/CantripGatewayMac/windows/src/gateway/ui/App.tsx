@@ -27,6 +27,7 @@ import { MemorySheet } from "./sheets/MemorySheet";
 import { ModelSettingsSheet } from "./sheets/ModelSettingsSheet";
 import { EfficiencySheet } from "./sheets/EfficiencySheet";
 import { RenameSheet } from "./sheets/RenameSheet";
+import { TabDeviceSheet } from "./sheets/TabDeviceSheet";
 import { SectionNameSheet } from "./sheets/SectionNameSheet";
 import { UsageSheet } from "./sheets/UsageSheet";
 import { Sidebar } from "./Sidebar";
@@ -168,6 +169,7 @@ function SheetHost(): JSX.Element | null {
     case "background": return <BackgroundSheet focusSessionID={sheet.focusSessionID} onClose={close} />;
     case "rename": return <RenameSheet sessionID={sheet.sessionID} onClose={close} />;
     case "sectionName": return <SectionNameSheet sectionID={sheet.sectionID} fileTabID={sheet.fileTabID} onClose={close} />;
+    case "tabDevice": return <TabDeviceSheet key={sheet.sessionID} sessionID={sheet.sessionID} onClose={close} />;
     case "modelSettings": return <ModelSettingsSheet sessionID={sheet.sessionID} onClose={close} />;
     case "inputRequests": return <InputRequestsSheet sessionID={sheet.sessionID} onClose={close} />;
     case "macAccess": return <MacAccessSheet onClose={close} />;

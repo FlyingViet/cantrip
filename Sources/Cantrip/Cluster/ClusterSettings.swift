@@ -26,7 +26,13 @@ enum ClusterSettings {
     /// What this Mac can do; tests replace it.
     static var probe: () async -> ClusterProbe = {
         let signins = ClusterProbe.signins(BackendStatusMonitor.shared.statuses)
-        return await Task.detached(priority: .utility) { ClusterProbe.run(signins: signins) }.value
+        let serves = RemoteControlServer.activeServer?.activePort != nil
+        return await Task.detached(priority: .utility) {
+            var probe = ClusterProbe.run(signins: signins)
+            // Clients reach a tab here through this device's own server.
+            if serves { probe.capabilities.append(TabMoves.capability) }
+            return probe
+        }.value
     }
     static var checkBackend: (String) -> Void = { id in MonitoredBackend(rawValue: id).map { BackendStatusMonitor.shared.check([$0]) } }
     static var workersFile = FleetConfigFile.defaultURL
@@ -108,6 +114,7 @@ enum ClusterSettings {
             statusWatch = nil
         }
         settle(s)
+        TabMoves.shared.refresh()
         HostServices.running?.remoteControlServer?.publishMVCCSnapshot()
     }
 

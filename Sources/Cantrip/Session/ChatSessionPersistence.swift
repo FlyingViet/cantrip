@@ -897,6 +897,7 @@ extension ChatSession {
         )
         event.messageID = messageID
         event.activity = journalRecord(for: activity)
+        if activity.state != .running { TabPin.note(activity, tab: id) }
         if activity.state != .running, let started = activityStartedAt.removeValue(
             forKey: activity.id
         ) {

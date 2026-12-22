@@ -24,6 +24,7 @@ export type SheetState =
   | { kind: "rename"; sessionID: string }
   /** A section's name: a new one (filing `fileTabID` in it) or a rename of `sectionID`. */
   | { kind: "sectionName"; sectionID?: string; fileTabID?: string }
+  | { kind: "tabDevice"; sessionID: string }
   | { kind: "modelSettings"; sessionID: string }
   | { kind: "inputRequests"; sessionID: string }
   | { kind: "macAccess" }

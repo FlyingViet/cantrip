@@ -136,6 +136,12 @@ final class CantripTabSectionsTests: XCTestCase {
             }
             switch (method, path) {
             case ("GET", "/api/v1/sessions"): return (200, listing)
+            case ("GET", "/api/v1/sessions/a/placement"):
+                return (200, ["current": "mini", "moving": false, "devices": [["id": "mini", "name": "Desk A", "current": true],
+                              ["id": "studio", "name": "Desk B", "current": false, "eligible": false, "reason": "A benchmark is running on Desk B."]]])
+            case ("POST", "/api/v1/sessions/a/placement"):
+                tabs[0]["device"] = ["state": "moving", "to": "Desk B"]
+                return (202, ["moving": true])
             case ("GET", "/api/v1/sessions/a"): return (200, ["session": tabs[0]])
             case ("POST", "/api/v1/sections"):
                 let section: [String: Any] = ["id": "s2", "name": json?["name"] ?? ""]
@@ -174,6 +180,39 @@ final class CantripTabSectionsTests: XCTestCase {
         model.setAppActive(true)
         await model.refreshNow()
         return (model, { log })
+    }
+
+    func testATabsDeviceIsOfferedShownAndMovedOnlyWhenAskedTo() async throws {
+        let (model, log) = try await configuredModel(supportsSections: true)
+        let before = try XCTUnwrap(model.sessions.first)
+        XCTAssertNil(CantripTabActionState(session: before, model: model).runsOn, "One Mac: nothing to choose")
+        model.clusterDevices = [.init(id: "mini", name: "Desk A", current: true), .init(id: "studio", name: "Desk B")]
+        XCTAssertEqual(CantripTabActionState(session: before, model: model).runsOn, "Desk A")
+
+        let choices = try await model.performHistoryRead { try await $0.placement(sessionID: "a") }
+        XCTAssertEqual(choices.devices.last?.reason, "A benchmark is running on Desk B.")
+        XCTAssertFalse(log().contains { $0.0 == "POST" }, "Looking moves nothing")
+        let moved = await model.moveTab("a", toDevice: "studio")
+        XCTAssertTrue(moved, model.errorMessage ?? "")
+        XCTAssertEqual(log().last { $0.1 == "/api/v1/sessions/a/placement" }?.2?["deviceID"] as? String, "studio")
+        XCTAssertEqual(CantripTabRowText.detail(for: try XCTUnwrap(model.sessions.first)), .init(text: "Moving to Desk B…", isActive: true))
+
+        // This fixture's list names no devices, so the refresh after the move took them away again.
+        XCTAssertNil(CantripTabActionState(session: before, model: model).runsOn, "The other Mac left the cluster")
+        model.clusterDevices = [.init(id: "mini", name: "Desk A", current: true), .init(id: "studio", name: "Desk B")]
+        var away = tab("b")
+        away.preview = "Done."
+        away.device = .init(id: "studio", name: "Desk B", online: true)
+        XCTAssertEqual(CantripTabRowText.detail(for: away)?.text, "Desk B · Done.")
+        XCTAssertEqual(CantripTabActionState(session: away, model: model).runsOn, "Desk B")
+        away.device?.online = false
+        XCTAssertEqual(CantripTabRowText.detail(for: away)?.text, "Desk B is offline")
+        away.device = .init(state: .failed, to: "Desk B")
+        XCTAssertEqual(CantripTabRowText.detail(for: away)?.text, "Couldn\u{2019}t move to Desk B")
+        away.device = nil
+        away.isLocalPrivate = true
+        XCTAssertNil(CantripTabActionState(session: away, model: model).runsOn, "A private tab stays")
+        XCTAssertEqual(try JSONDecoder().decode(CantripTabDevice.self, from: Data(#"{"state":"someday"}"#.utf8)).state, .unknown)
     }
 
     func testSectionChangesReachTheMacAndRefreshTheList() async throws {

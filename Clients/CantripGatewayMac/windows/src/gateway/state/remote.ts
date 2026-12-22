@@ -9,6 +9,7 @@ import {
   resolveDecision as apiResolveDecision,
 } from "../api/client";
 import type {
+  ClusterDevice, TabPlacementResponse,
   CantripGoal, ChildTabAction, DeleteMessageRequest, ForkQueuedResponse, GoalDecision, HomeArtifactsResponse,
   HomeArtifactsSnapshot, HomeBackgroundSnapshot, HomeInputGroup, HomeTasksResponse, HomeUpcomingItem, HomeViewSummary,
   HomeTasksSnapshot, InputAnswerRequest, MoveTabResponse, PagedRemoteSessionDetail, RemoteMessage, RemoteReasoningStep,
@@ -54,6 +55,8 @@ export const sessions = signal<RemoteSessionSummary[]>([]);
 /** Sections the Mac groups its tabs into, in order (empty: one flat list). */
 export const tabSections = signal<TabSection[]>([]);
 export const supportsTabSections = signal(false);
+/** The cluster's Macs a tab can run on; empty with a single one. */
+export const clusterDevices = signal<ClusterDevice[]>([]);
 export const homeSummary = signal<RemoteSessionSummary | null>(null);
 export const homeInputs = signal<HomeInputGroup[]>([]);
 export const listed = signal(false);
@@ -234,6 +237,7 @@ async function refreshOnce(): Promise<void> {
     sessions.value = list.sessions;
     tabSections.value = list.sections ?? [];
     supportsTabSections.value = list.supportsTabSections === true;
+    clusterDevices.value = list.devices ?? [];
     homeSummary.value = list.home ?? null;
     homeInputs.value = list.homeInputs ?? [];
     listed.value = true;
@@ -1079,6 +1083,17 @@ export async function fileTab(id: string, sectionID: string | null): Promise<voi
   await refresh();
 }
 
+/** Where a tab can run, and why another device can't take it. */
+export function tabPlacement(id: string): Promise<TabPlacementResponse> {
+  return api<TabPlacementResponse>(sessionPath(id, "placement"));
+}
+
+/** Asks the Mac to move an idle tab. It answers at once; the tab's row shows how the move goes. */
+export async function moveToDevice(id: string, deviceID: string): Promise<void> {
+  await mutate(() => api(sessionPath(id, "placement"), { method: "POST", body: { deviceID } }));
+  await refresh();
+}
+
 /** A new tab filed under a section. */
 export async function createTabInSection(sectionID: string): Promise<Detail> {
   requireSections();
@@ -1231,6 +1246,7 @@ export function reset(): void {
     sessions.value = [];
     tabSections.value = [];
     supportsTabSections.value = false;
+    clusterDevices.value = [];
     homeSummary.value = null;
     homeInputs.value = [];
     details.value = new Map();

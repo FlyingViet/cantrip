@@ -368,6 +368,7 @@ final class RemoteControlServer {
         guard !token.isEmpty, !session.isPrivate, !session.isLocalPrivate, !session.isStreaming, session.queued.isEmpty,
               !(session.isCantripHomeBackground && !AppSettings.shared.cantripHomeBackgroundNotifications),
               let baseCompletion = session.remoteCompletion else { return }
+        guard !ClusterRunner.passesOn(completion: baseCompletion) else { return }
         let topics = session.pushTopics
         let isPersonalOnly = session.isFamiliar || topics == [RemotePushTopic.familiar]
         let seen = isPersonalOnly ? false : (isOnScreen?(session.id) ?? false)
@@ -405,6 +406,7 @@ final class RemoteControlServer {
     @MainActor
     func notifyInput(for session: ChatSession, request: InputRequestSnapshot) {
         guard !token.isEmpty, !session.isPrivate, !session.isLocalPrivate else { return }
+        guard !ClusterRunner.passesOn(input: request.id, session: session.id, expiresAt: request.expiresAt) else { return }
         let topics = session.pushTopics
         notificationLifecycleLock.lock()
         let activation = notificationLifecycleTask
@@ -440,6 +442,7 @@ final class RemoteControlServer {
     }
 
     func resolveInputNotification(_ id: UUID) {
+        ClusterRunner.passesOnResolved(id)
         Task { await notifications.resolveInput(id) }
     }
 
@@ -951,14 +954,7 @@ final class RemoteControlServer {
                               body: ClusterHost.shared.healthBody(), on: connection)
                     return
                 }
-                // Cluster member routes: signed by device keys, not the pairing token, and off the main actor.
-                if !voiceOnly, !pairExchangeOnly, request.path.hasPrefix(ClusterHost.routePrefix) {
-                    let reply = ClusterHost.shared.handle(method: request.method, path: request.path,
-                                                          headers: request.headers, body: request.body)
-                    self.send(status: reply.status, contentType: "application/json; charset=utf-8",
-                              body: reply.data, on: connection)
-                    return
-                }
+                if !voiceOnly, !pairExchangeOnly, self.clusterTakes(request, on: connection) { return }
                 if !voiceOnly, !pairExchangeOnly, request.method == "GET",
                    self.tryHandleMVCCRead(request, on: connection) {
                     return

@@ -87,6 +87,14 @@ export function tabActions(session: RemoteSessionSummary): MenuEntry[] {
       },
     );
   }
+  const runsOn = remote.clusterDevices.value.length > 1 && !session.isMuse && !session.isLocalPrivate
+    ? session.device?.name ?? remote.clusterDevices.value.find((device) => device.current)?.name : undefined;
+  if (runsOn) {
+    entries.push({
+      label: `Runs On ${runsOn}…`, icon: "desktopcomputer", disabled: mutating,
+      onSelect: () => { nav.sheet.value = { kind: "tabDevice", sessionID: session.id }; },
+    });
+  }
   if (session.isLocalPrivate) entries.push({ kind: "header", label: "Permanent tab. History saved; self-hosted models only." });
   if (session.isMuse) entries.push({ kind: "header", label: "Your Muse chat. What you send here goes to your Muse; the tab stays while Muse is on." });
   if (!session.supportsTabMetadata) entries.push({ kind: "header", label: "Update Cantrip on the Mac to rename or lock tabs." });
@@ -104,6 +112,8 @@ export function tabActions(session: RemoteSessionSummary): MenuEntry[] {
     );
   } else if (parentID) {
     entries.push({ kind: "header", label: `Child tab of ${session.child?.parentTitle || "another tab"}. It stays under it until its work merges.` });
+  } else if (session.device?.id) {
+    entries.push({ kind: "header", label: `It keeps its place in the list while it runs on ${session.device.name || "another device"}.` });
   } else {
     entries.push({ kind: "header", label: "Update Cantrip on the Mac to reorder tabs." });
   }

@@ -781,13 +781,14 @@ extension RemoteControlServer {
                 let sessions = manager.sessions
                     .filter { !$0.isPrivate }
                     .map { snapshot($0, includeMessages: false, on: connection) }
-                var listing: [String: Any] = ["sessions": sessions, "uiRevision": Self.webAppRevision,
+                var listing: [String: Any] = ["sessions": TabPlacements.merge(into: sessions), "uiRevision": Self.webAppRevision,
                                               "sections": manager.tabSections.map(\.json), "supportsTabSections": true,
                                               "supportsUsageFallback": true, "supportsModelTiers": true,
                                               "supportsSettings": true, "settingsRevision": SettingsManifest.revision(),
                                               "supportsSpecialistAgents": true,
                                               "agentsRevision": SpecialistAgentStore.shared.revision.uuidString,
                                               "rulesRevision": SharedRuleLibrary.shared.revision.uuidString]
+                listing.merge(TabPlacements.listing) { $1 }
                 if !manager.agentSessions.isEmpty {
                     var agentSnapshots: [String: Any] = [:]
                     for (agentID, agentSession) in manager.agentSessions {

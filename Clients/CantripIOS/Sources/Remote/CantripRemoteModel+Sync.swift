@@ -86,6 +86,7 @@ extension CantripRemoteModel {
             if supportsTabSections != (listing.supportsTabSections == true) {
                 supportsTabSections = listing.supportsTabSections == true
             }
+            if clusterDevices != listing.devices ?? [] { clusterDevices = listing.devices ?? [] }
             if settingsRevision != listing.settingsRevision { settingsRevision = listing.settingsRevision }
             privateMascot.update(revision: listing.privateMascotRevision, hostError: listing.privateMascotError) { [weak self] revision in
                 guard let self else { throw CancellationError() }

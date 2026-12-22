@@ -702,10 +702,12 @@ extension ChatSession {
         }
         if includesAmbientContext, allowsPersonalAmbient, settings.fileRAGEnabled,
            let files = FileRAG.shared.injection() {
+            TabPin.pin(id, "It was given excerpts of your files, which stay on this device.")
             backendPrompt += "\n\n(FILES — content excerpts from documents on my disk that match this query, found via the Spotlight index:\n\(files)\nUse them if relevant — you may open the full file at its path for more context. If they're unrelated to my request, ignore them and don't mention them.)"
         }
         if includesAmbientContext, allowsPersonalAmbient, settings.shareCalendar,
            let agenda = CalendarProvider.shared.contextLine {
+            TabPin.pin(id, "It was given your calendar, which stays on this device.")
             backendPrompt += "\n\n(Context — my calendar for the next 48 hours:\n\(agenda.prefix(1500))\nUse this if relevant to my request; otherwise ignore it and don't mention it.)"
         }
         if includesAmbientContext, consumesStagedContext {
@@ -717,6 +719,7 @@ extension ChatSession {
         }
         if includesAmbientContext, allowsPersonalAmbient, settings.attachScreen, backendKind != .localModel,
            !ScreenCapture.shared.lastCaptures.isEmpty {
+            TabPin.pin(id, "It was given a picture of your screen, which stays on this device.")
             let captures = ScreenCapture.shared.lastCaptures
             let list = captures.map { capture in
                 "display \(capture.index)\(capture.isMain ? " (main)" : "") — \(capture.path)"
@@ -741,6 +744,7 @@ extension ChatSession {
     func consumeStagedContext(onto prompt: String, backendKind: BackendKind?, consume: Bool = true) -> String {
         var result = prompt
         if let selection = selectionContext {
+            if ["Mail", "Messages", "Calendar", "Contacts", "Reminders", "Notes"].contains(selection.appName) { TabPin.pin(id, "It was given text from \(selection.appName), which stays on this device.") }
             result += "\n\n(Selected text from \(selection.appName), which my request refers to:\n\"\"\"\n\(selection.text.prefix(4000))\n\"\"\")"
             if consume { selectionContext = nil }
         }

@@ -1,0 +1,471 @@
+import CantripCluster
+import XCTest
+@testable import Cantrip
+
+/// Two devices, each a process with its own home, server and tabs, joined into a throwaway cluster
+/// over the real routes. A client only ever talks to the coordinator.
+@MainActor
+final class ClusterTwoDevicesXCTests: XCTestCase {
+    /// One cluster for all of these tests: each uses tabs of its own.
+    @MainActor
+    private final class Cluster {
+        let dir = URL(fileURLWithPath: String(cString: realpath(NSTemporaryDirectory(), nil))).appendingPathComponent("two-devices-\(UUID().uuidString)")
+        let device: TestDevice
+        let second = Process()
+        let defaults = "cantrip-two-devices-\(UUID().uuidString)"
+        private let restore: () -> Void
+
+        init() throws {
+            try FileManager.default.createDirectory(at: dir.appendingPathComponent("b"), withIntermediateDirectories: true)
+            let s = AppSettings.shared
+            let before = (s.copilotPath, s.claudePath, s.codexPath, s.backend, s.memoryEnabled, s.voiceMode, s.attachScreen, s.childTabsAutoFork, s.claudeWorkdir)
+            let hooks = (ClusterSettings.probe, ClusterSettings.confirmOwner, ClusterSettings.checkBackend, TabMoves.shared.fleet, TabMoves.shared.leases)
+            restore = {
+                (s.copilotPath, s.claudePath, s.codexPath, s.backend, s.memoryEnabled, s.voiceMode, s.attachScreen, s.childTabsAutoFork, s.claudeWorkdir) = before
+                (ClusterSettings.probe, ClusterSettings.confirmOwner, ClusterSettings.checkBackend, TabMoves.shared.fleet, TabMoves.shared.leases) = hooks
+            }
+            ClusterHost.shared.eraseForTests()
+            ClusterSettings.confirmOwner = { _ in true }
+            ClusterSettings.checkBackend = { _ in }
+            ClusterRelay.shared.waitSeconds = 1.5
+            TabMoves.shared.leases = { [] }
+            TabMoves.shared.fleet = { FleetConfigFile(workers: [ClusterTwoDevicesXCTests.worker]) }
+            let port = Int.random(in: 22_000...43_000)
+            device = try TestDevice(folder: dir.appendingPathComponent("a"), name: "desk-a", port: port, token: UUID().uuidString) { nil }
+            ClusterSettings.start()
+            try start(port: port + 1, coordinator: "http://127.0.0.1:\(port)")
+        }
+
+        private func start(port: Int, coordinator: String) throws {
+            let there = dir.appendingPathComponent("b").path
+            second.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+            second.arguments = ["xctest", "-XCTest", "ClusterHostTests.ClusterSecondDevice", Bundle(for: ClusterTwoDevicesXCTests.self).bundlePath]
+            second.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("XCTest") }
+                .merging(["HOME": there, "CFFIXED_USER_HOME": there, "CANTRIP_TWO_DEVICES_FOLDER": there,
+                          "CANTRIP_TWO_DEVICES_PORT": "\(port)", "CANTRIP_TWO_DEVICES_DEFAULTS": defaults, "CANTRIP_TWO_DEVICES_COORDINATOR": coordinator]) { $1 }
+            let log = dir.appendingPathComponent("b.log")
+            FileManager.default.createFile(atPath: log.path, contents: nil)
+            let out = try FileHandle(forWritingTo: log)
+            (second.standardOutput, second.standardError) = (out, out)
+            try second.run()
+        }
+
+        func end() {
+            try? Data().write(to: dir.appendingPathComponent("b/finish"))
+            let end = Date().addingTimeInterval(8)
+            while second.isRunning, Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+            if second.isRunning { second.terminate() }
+            UserDefaults.standard.removePersistentDomain(forName: defaults)
+            device.server.stop()
+            ClusterRelay.shared.waitSeconds = 20
+            ClusterHost.shared.eraseForTests()
+            restore()
+            ClusterSettings.refresh()
+            try? FileManager.default.removeItem(at: dir)
+        }
+    }
+
+    private static var shared: Cluster?
+    private var dir: URL { Self.shared!.dir }
+    private var device: TestDevice { Self.shared!.device }
+    private var there: URL { dir.appendingPathComponent("b") }
+    private var me: String { ClusterHost.shared.withKernel { $0.coordinatorId ?? "" } ?? "" }
+    private let other = "desk-b"
+
+    override func setUp() async throws {
+        if Self.shared == nil {
+            Self.shared = try Cluster()
+            try await wait("the second device's code") { FileManager.default.fileExists(atPath: self.there.appendingPathComponent("code").path) }
+            let code = try String(contentsOf: there.appendingPathComponent("code"), encoding: .utf8)
+            let action = try XCTUnwrap(TestCluster.fields(SettingsManifest.manifest(local: true)).keys.first { $0.hasPrefix("cluster.approve.") })
+            _ = try await SettingsManifest.handle(["action": action, "approval": ["code": code]], local: true)
+        }
+        try await wait("the second device") {
+            ClusterRelay.shared.isOnline(self.other) && ClusterHost.shared.withKernel { $0.placementView().contains { $0.id == self.other && $0.capabilities.contains(TabMoves.capability) } } == true
+        }
+    }
+
+    override func tearDown() async throws {
+        if let run = testRun, run.totalFailureCount > 0 { print("SECOND DEVICE:", (try? String(contentsOf: dir.appendingPathComponent("b.log"), encoding: .utf8))?.suffix(6_000) ?? "") }
+    }
+
+    override class func tearDown() {
+        MainActor.assumeIsolated { shared?.end(); shared = nil }
+        super.tearDown()
+    }
+
+    fileprivate static let worker = try! JSONDecoder().decode(FleetWorkerConfig.self, from: Data(#"{"id":"desk-b","transport":"ssh","os":"macos","sshTarget":"desk-b","arch":"arm64","maxSlots":1,"capabilities":["swift"],"neverInterruptProcesses":["example-bench"]}"#.utf8))
+
+    private struct TimedOut: Error { var what: String }
+    private func wait(_ what: String, seconds: Double = 40, _ done: () async throws -> Bool) async throws {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            if try await done() { return }
+            try await Task.sleep(for: .milliseconds(50)) // check:allow-timer: polls the state under test
+        }
+        XCTFail("timed out waiting for \(what): online \(ClusterRelay.shared.isOnline(other)), devices \(ClusterHost.shared.withKernel { $0.placementView().map { "\($0.id) \($0.capabilities)" } } ?? [])")
+        throw TimedOut(what: what)
+    }
+
+    // MARK: A client
+
+    private func request(_ method: String, _ path: String, _ body: [String: Any]? = nil) async throws -> (status: Int, json: [String: Any]) {
+        var r = URLRequest(url: URL(string: "http://127.0.0.1:\(device.port)/api/v1/\(path)")!, timeoutInterval: 60)
+        r.httpMethod = method
+        r.setValue("Bearer \(device.token)", forHTTPHeaderField: "authorization")
+        if let body { r.httpBody = try JSONSerialization.data(withJSONObject: body); r.setValue("application/json", forHTTPHeaderField: "content-type") }
+        let (data, response) = try await URLSession.shared.data(for: r)
+        return ((response as! HTTPURLResponse).statusCode, (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:])
+    }
+
+    private func row(_ id: UUID) async throws -> [String: Any]? {
+        (try await request("GET", "sessions").json["sessions"] as? [[String: Any]])?.first { $0["id"] as? String == id.uuidString }
+    }
+
+    /// Moves as a client does, and returns how long until the tab's row says it is there.
+    @discardableResult
+    private func move(_ id: UUID, to target: String) async throws -> Double {
+        var began = Date()
+        var answer = try await request("POST", "sessions/\(id.uuidString)/placement", ["deviceID": target])
+        // The tab is back, and its other device still hears that it left.
+        while answer.status == 409, answer.json["error"] as? String == "This tab is already moving.", Date().timeIntervalSince(began) < 12 {
+            try await Task.sleep(for: .milliseconds(50)) // check:allow-timer: asks again, as a person would
+            answer = try await request("POST", "sessions/\(id.uuidString)/placement", ["deviceID": target])
+        }
+        began = Date()
+        XCTAssertEqual(answer.status, 202, "\(answer.json)")
+        try await wait("the move to \(target)") {
+            let row = try await self.row(id), note = row?["device"] as? [String: Any]
+            if note?["state"] as? String == "failed" { XCTFail("move failed: \(note?["message"] ?? "")"); throw TimedOut(what: "move") }
+            return note?["state"] == nil && (target == self.me ? row != nil && note == nil : note?["id"] as? String == target)
+        }
+        return Date().timeIntervalSince(began)
+    }
+
+    /// Sends a message and returns every frame a client's stream got until the turn was complete.
+    private func turn(_ id: UUID, _ text: String) async throws -> [(name: String, json: [String: Any])] {
+        var r = URLRequest(url: URL(string: "http://127.0.0.1:\(device.port)/api/v1/sessions/\(id.uuidString)/events")!, timeoutInterval: 60)
+        r.setValue("Bearer \(device.token)", forHTTPHeaderField: "authorization")
+        let (bytes, response) = try await URLSession.shared.bytes(for: r)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw TimedOut(what: "the stream: \(response)") }
+        let end = Date().addingTimeInterval(20)
+        var frames: [(String, [String: Any])] = [], name = "", sent = false
+        for try await line in bytes.lines {
+            guard Date() < end else { throw TimedOut(what: "the end of the turn") }
+            if line.hasPrefix("event: ") { name = String(line.dropFirst(7)) }
+            guard line.hasPrefix("data: ") else { continue }
+            frames.append((name, (try? JSONSerialization.jsonObject(with: Data(line.dropFirst(6).utf8))) as? [String: Any] ?? [:]))
+            if name == "status", !sent { // The first frame: this client is subscribed.
+                sent = true
+                let answer = try await request("POST", "sessions/\(id.uuidString)/messages", ["text": text, "clientMessageID": UUID().uuidString])
+                guard (200..<300).contains(answer.status) else { throw TimedOut(what: "the message: \(answer)") }
+            }
+            if name == "turnComplete" { break }
+        }
+        return frames
+    }
+
+    /// The same stream without what differs between any two runs: IDs, times, sequence numbers, the
+    /// folder's place, and where a burst of text was cut.
+    private func normalised(_ frames: [(name: String, json: [String: Any])], folders: [String]) throws -> [String] {
+        var names: [String: String] = [:]
+        func clean(_ value: Any, _ key: String) -> Any {
+            switch value {
+            case let d as [String: Any]: return Dictionary(uniqueKeysWithValues: d.map { ($0.key, clean($0.value, $0.key)) })
+            case let a as [Any]: return a.map { clean($0, key) }
+            case var s as String:
+                for f in folders { s = s.replacingOccurrences(of: f, with: "FOLDER") }
+                if UUID(uuidString: s) != nil { names[s] = names[s] ?? "ID\(names.count)"; return names[s]! }
+                if ISO8601DateFormatter().date(from: s) != nil || key.hasSuffix("At") || key.lowercased().hasSuffix("revision") { return "T" }
+                return s
+            case is NSNumber where ["seq", "latestSeq", "elapsed", "timestamp"].contains(key) || key.hasSuffix("At") || key.lowercased().contains("ms") || key.lowercased().contains("duration") || key.lowercased().contains("seconds") || key.lowercased().hasSuffix("revision"): return "N"
+            default: return value
+            }
+        }
+        var out: [String] = []
+        var text = ""
+        for (name, json) in frames where name != "sessionsStatus" && name != "homeRevisions" {
+            if name == "textDelta" { text += json["delta"] as? String ?? json["text"] as? String ?? ""; continue }
+            if !text.isEmpty { out.append("textDelta \(text)"); text = "" }
+            let line = "\(name) " + String(decoding: try JSONSerialization.data(withJSONObject: clean(json, ""), options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self)
+            if out.last != line { out.append(line) }
+        }
+        return out
+    }
+
+    private func repository(_ name: String) throws -> URL {
+        let url = dir.appendingPathComponent("a/projects/\(name)")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        try "remember \(name)\n".write(to: url.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        for arguments in [["init", "-q", "-b", "main"], ["add", "."], ["commit", "-qm", "first"]] { _ = try ClusterWorkspace.git(url.path, arguments) }
+        return url
+    }
+
+    // MARK: Done when
+
+    /// Design section 16, phase 2: a complete turn on a second device, and the client's stream equals a local run's.
+    func testATurnOnASecondDeviceStreamsWhatALocalRunStreams() async throws {
+        let here = try device.tab(in: try repository("app")), away = try device.tab(in: try repository("app2"))
+        try "remember app\n".write(to: dir.appendingPathComponent("a/projects/app2/notes.txt"), atomically: true, encoding: .utf8)
+        try await move(away.id, to: other)
+        XCTAssertFalse(device.manager.sessions.contains { $0.id == away.id }, "the coordinator no longer runs it")
+
+        let question = "What do the notes say?"
+        let local = try await turn(here.id, question), remote = try await turn(away.id, question)
+        func asked(_ side: String) -> [[String: Any]] { ScriptedBackend.prompts(dir.appendingPathComponent("\(side)/prompts.jsonl")).filter { $0["user"] as? String == question } }
+        let ran = asked("b"), ranHere = asked("a")
+        XCTAssertEqual(ran.count, 1, "the turn ran on the second device")
+        XCTAssertEqual(ranHere.count, 1, "and only the local one here")
+        let folder = try XCTUnwrap(ran.first?["workdir"] as? String)
+        XCTAssertTrue(folder.hasPrefix(there.path), folder)
+        let (a, b) = (try normalised(local, folders: [here.workdir]), try normalised(remote, folders: [folder]))
+        XCTAssertEqual(a, b)
+        // Control: the comparison sees one lost frame of any kind.
+        for index in remote.indices where ["thinkingSummary", "stepDelta", "textDelta", "turnComplete"].contains(remote[index].name) {
+            var damaged = remote
+            damaged.remove(at: index)
+            XCTAssertNotEqual(a, try normalised(damaged, folders: [folder]), "lost \(remote[index].name)")
+        }
+        XCTAssertTrue(a.contains { $0.hasPrefix("textDelta ") && $0.contains("remember app") }, "\(a)")
+        XCTAssertTrue(a.last?.hasPrefix("turnComplete ") == true)
+        XCTAssertGreaterThan(a.count, 5)
+        print("TWO-DEVICES turn: \(local.count) local and \(remote.count) remote frames, \(a.count) normalised, equal=\(a == b)")
+        if ProcessInfo.processInfo.environment["CANTRIP_TWO_DEVICES_PRINT"] != nil { print(a.joined(separator: "\n")) }
+    }
+
+    /// Design section 16, phase 2: an idle tab moves in under 30 seconds and its next turn runs there, both ways.
+    func testAnIdleTabMovesBothWaysInUnderThirtySecondsAndRunsItsNextTurn() async throws {
+        let folder = try repository("moving")
+        let tab = try device.tab(in: folder), id = tab.id
+        try tab.updateTab(name: "Moving tab")
+        _ = try await turn(id, "First question")
+        try "not committed\n".write(to: folder.appendingPathComponent("draft.txt"), atomically: true, encoding: .utf8)
+        try "ignored\n".write(to: folder.appendingPathComponent(".env"), atomically: true, encoding: .utf8)
+        try await move(id, to: other) // The other device gets its copy of the repository here.
+        try await move(id, to: me)
+
+        let out = try await move(id, to: other)
+        let there = try await XCTUnwrapAsync(try await self.row(id))
+        XCTAssertEqual(there["customTitle"] as? String, "Moving tab")
+        let shared = "two-devices-\(id.uuidString)"
+        UserDefaults.standard.set(true, forKey: shared)
+        defer { UserDefaults.standard.removeObject(forKey: shared) }
+        XCTAssertNil(UserDefaults(suiteName: Self.shared!.defaults)?.object(forKey: shared), "control: the two devices share no settings")
+        XCTAssertNotNil(UserDefaults(suiteName: Self.shared!.defaults)?.object(forKey: "workdir-\(id.uuidString)"), "the other device keeps its own")
+        _ = try await turn(id, "Second question")
+        let ran = try XCTUnwrap(ScriptedBackend.prompts(self.there.appendingPathComponent("prompts.jsonl")).last)
+        XCTAssertEqual(ran["user"] as? String, "Second question")
+        XCTAssertGreaterThan(ran["previousTurns"] as? Int ?? 0, 0, "the other device's backend gets the conversation again")
+        XCTAssertTrue((ran["prompt"] as? String)?.contains("This tab moved from") == true)
+        let workdir = try XCTUnwrap(ran["workdir"] as? String)
+        XCTAssertEqual(try String(contentsOfFile: workdir + "/draft.txt", encoding: .utf8), "not committed\n")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: workdir + "/.env"))
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("log.txt"), encoding: .utf8), "done\n", "nothing ran here")
+
+        let back = try await move(id, to: me)
+        let again = try XCTUnwrap(device.manager.sessions.first { $0.id == id })
+        XCTAssertEqual(again.workdir, folder.path)
+        XCTAssertEqual(again.messages.filter { $0.role == .user }.map(\.text), ["First question", "Second question"])
+        _ = try await turn(id, "Third question")
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("log.txt"), encoding: .utf8), "done\ndone\ndone\n", "work done there came back")
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent(".env"), encoding: .utf8), "ignored\n")
+        XCTAssertLessThan(out, 30)
+        XCTAssertLessThan(back, 30)
+        print(String(format: "TWO-DEVICES move: there in %.2f s, back in %.2f s", out, back))
+    }
+
+    /// Design section 7.4: a tab that read private data stays, whoever asks, and its bundle is never made.
+    func testAPinnedTabRefusesToMoveAndItsExportFailsClosed() async throws {
+        let tab = try device.tab(in: try repository("private")), free = try device.tab(in: try repository("free"))
+        _ = try await turn(tab.id, "Read my mail"); _ = try await turn(free.id, "Read the notes")
+        // What a turn that used Mail saved: the tool call in the tab's saved steps.
+        let activity = ToolActivity(id: "tool-9", title: "Search mail", toolName: "mcp__personal__mail_search", state: .succeeded, input: "{}", output: "[]", fileChanges: [], terminalCommand: nil)
+        XCTAssertNil(TabPin.scan(tab.id), "control: free before")
+        TabPin.note(activity, tab: tab.id)
+
+        let view = try await request("GET", "sessions/\(tab.id.uuidString)/placement").json
+        let choice = (view["devices"] as? [[String: Any]])?.first { $0["id"] as? String == other }
+        XCTAssertEqual(choice?["eligible"] as? Bool, false)
+        XCTAssertTrue((view["reason"] as? String)?.contains("Mail") == true, "\(view)")
+        do { try await TabMoves.shared.move(tab.id, to: other); XCTFail("it moved") } catch { XCTAssertEqual((error as? ClusterError)?.code, "pinned", "\(error)") }
+
+        // Straight to the export, past every earlier check.
+        let move = UUID().uuidString
+        do { _ = try await ClusterRunner.shared.perform("export", ["id": tab.id.uuidString, "move": move]); XCTFail("it was exported") } catch { XCTAssertEqual((error as? ClusterError)?.code, "pinned", "\(error)") }
+        XCTAssertThrowsError(try TabBundle.make(TabBundle.Head(tab), device: "desk-a", work: nil, stayed: [])) { XCTAssertEqual(($0 as? ClusterError)?.code, "pinned") }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ClusterRunner.file(move, "tab").path))
+        XCTAssertFalse(tab.childMergeHold, "it goes on working here")
+        XCTAssertEqual(ClusterHost.shared.withKernel { $0.session(tab.id.uuidString).deviceId }, me)
+        XCTAssertTrue(ScriptedBackend.prompts(there.appendingPathComponent("prompts.jsonl")).allSatisfy { $0["user"] as? String != "Read my mail" })
+        try await self.move(free.id, to: other) // Control: the same steps move a tab that read nothing private.
+        print("TWO-DEVICES pin: refused by placement, move, export and bundle; the free tab moved")
+    }
+
+    /// A device running a benchmark takes no tab: refused by the coordinator, and by the device itself.
+    func testADeviceRunningABenchmarkTakesNoTab() async throws {
+        let tab = try device.tab(in: try repository("bench")), flag = there.appendingPathComponent("benchmark")
+        func reason() async throws -> String? {
+            ((try await request("GET", "sessions/\(tab.id.uuidString)/placement").json["devices"] as? [[String: Any]])?.first { $0["id"] as? String == other })?["reason"] as? String
+        }
+        let before = try await reason()
+        XCTAssertNil(before, "control: free before")
+        // Started a moment ago: the coordinator hasn't heard yet, so the device itself says no.
+        try Data().write(to: flag)
+        defer { try? FileManager.default.removeItem(at: flag) }
+        do { _ = try await ClusterRelay.shared.step(other, "prepare", ["id": tab.id.uuidString], seconds: 20); XCTFail("it took the tab") } catch { XCTAssertEqual((error as? ClusterError)?.code, "benchmark", "\(error)") }
+        do { try await TabMoves.shared.move(tab.id, to: other); XCTFail("it moved") } catch { XCTAssertTrue(["benchmark", "not-placeable"].contains((error as? ClusterError)?.code ?? ""), "\(error)") }
+        try await wait("the coordinator to hear of it") { ClusterRelay.shared.busy(self.other) != nil }
+        let told = try await reason()
+        XCTAssertEqual(told, "A benchmark is running on desk-b.")
+        do { try await TabMoves.shared.move(tab.id, to: other); XCTFail("it moved") } catch { XCTAssertEqual((error as? ClusterError)?.code, "not-placeable", "\(error)") }
+        XCTAssertTrue(device.manager.sessions.contains { $0.id == tab.id })
+        XCTAssertFalse(tab.childMergeHold)
+
+        // One that only holds a lease counts too.
+        try FileManager.default.removeItem(at: flag)
+        try await wait("the end of it") { ClusterRelay.shared.busy(self.other) == nil }
+        TabMoves.shared.leases = { [ResourceLease(id: UUID(), resource: "fleet-exclusive:desk-b", ownerLabel: "bench", ownerTabID: nil, ownerGoalID: nil, ownerMilestoneID: nil, ownerPID: nil, acquiredAt: Date(), expiresAt: Date().addingTimeInterval(60), ttlSeconds: 60)] }
+        let leased = try await reason()
+        XCTAssertEqual(leased, "A benchmark is running on desk-b.")
+        TabMoves.shared.leases = { [] }
+        try await move(tab.id, to: other) // Control: it takes the tab once nothing runs.
+        print("TWO-DEVICES benchmark: refused by process, by the device and by lease; taken afterwards")
+    }
+
+    /// A move that fails half-way leaves the tab working where it was.
+    func testAFailedMoveLeavesTheTabWhereItWas() async throws {
+        let folder = try repository("failing"), tab = try device.tab(in: folder)
+        try ("token = \"" + "ghp_" + String(repeating: "aB3dE5", count: 6) + "\"\n").write(to: folder.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        do { try await TabMoves.shared.move(tab.id, to: other); XCTFail("it moved") } catch { XCTAssertEqual((error as? ClusterError)?.code, "secret", "\(error)") }
+        XCTAssertFalse(tab.childMergeHold)
+        try "fine again\n".write(to: folder.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        _ = try await turn(tab.id, "Still here")
+        XCTAssertEqual(ScriptedBackend.prompts(dir.appendingPathComponent("a/prompts.jsonl")).last?["user"] as? String, "Still here")
+    }
+
+    private func lose(_ step: String?) throws {
+        let file = there.appendingPathComponent("lose")
+        if let step { try step.write(to: file, atomically: true, encoding: .utf8) } else { try? FileManager.default.removeItem(at: file) }
+    }
+
+    private func onlyThere(_ id: UUID, _ text: String) async throws {
+        try await wait("its row") { try await self.row(id)?["device"] != nil && ClusterRunner.shared.state.left[id.uuidString] != nil }
+        XCTAssertFalse(device.manager.sessions.contains { $0.id == id })
+        try await wait("it to open there") {
+            let status = try await self.request("GET", "sessions/\(id.uuidString)").status
+            XCTAssertTrue([200, 503].contains(status), "a tab that is still opening is never \"not found\": \(status)")
+            return status == 200
+        }
+        _ = try await turn(id, text)
+        XCTAssertEqual(ScriptedBackend.prompts(there.appendingPathComponent("prompts.jsonl")).filter { $0["user"] as? String == text }.count, 1)
+        XCTAssertTrue(ScriptedBackend.prompts(dir.appendingPathComponent("a/prompts.jsonl")).allSatisfy { $0["user"] as? String != text })
+    }
+
+    /// The hand-over happened and the answer didn't come: the tab runs on exactly one device, the new one.
+    func testALostAnswerLeavesTheTabOnExactlyOneDevice() async throws {
+        TabMoves.shared.activateSeconds = 1
+        TabMoves.shared.settleSeconds = 0.3
+        defer { (TabMoves.shared.activateSeconds, TabMoves.shared.settleSeconds) = (300, 60); try? lose(nil) }
+        let answered = try device.tab(in: try repository("lost-answer"))
+        try lose("activate!")
+        try await TabMoves.shared.move(answered.id, to: other)
+        try lose(nil)
+        try await onlyThere(answered.id, "After a lost answer")
+
+        let unheard = try device.tab(in: try repository("lost-step"))
+        try lose("activate")
+        try await TabMoves.shared.move(unheard.id, to: other)
+        XCTAssertFalse(device.manager.sessions.contains { $0.id == unheard.id })
+        try lose(nil) // The device reports the tab it still holds ready, and is told to open it.
+        try await onlyThere(unheard.id, "After a lost step")
+
+        // Home again, and the other device never hears that it left: it is told when it next reports.
+        try lose("retire")
+        Task { try? await TabMoves.shared.move(answered.id, to: me) }
+        try await wait("it to be back") { self.device.manager.sessions.contains { $0.id == answered.id } }
+        _ = try await turn(answered.id, "Back home")
+        XCTAssertEqual(ScriptedBackend.prompts(dir.appendingPathComponent("a/prompts.jsonl")).last?["user"] as? String, "Back home")
+
+        // It returns while its old copy is still open there: what runs is the tab as it is now.
+        try await wait("the way there") {
+            do { try await TabMoves.shared.move(answered.id, to: self.other); return true } catch let e as ClusterError where e.code == "moving" { return false }
+        }
+        try lose(nil)
+        try await onlyThere(answered.id, "There again")
+        let last = try XCTUnwrap(ScriptedBackend.prompts(there.appendingPathComponent("prompts.jsonl")).last)
+        XCTAssertEqual(last["previousTurns"] as? Int, 2, "both earlier turns, one of them made at home")
+    }
+
+    private func change(_ id: UUID, _ what: [String: Any]) async throws {
+        let file = there.appendingPathComponent("change")
+        try JSONSerialization.data(withJSONObject: what.merging(["id": id.uuidString]) { $1 }).write(to: file, options: .atomic)
+        try await wait("the change there") { !FileManager.default.fileExists(atPath: file.path) }
+    }
+
+    /// A tab that comes from a member can't loosen this device's rules, start work here, or open another project.
+    func testATabFromAMemberBringsNoNewRightsHome() async throws {
+        let folder = try repository("rights"), tab = try device.tab(in: folder), id = tab.id
+        var metadata = tab.tabMetadata
+        (metadata.sandboxMode, metadata.postTurnGateEnabled) = (.workspaceWrite, false)
+        tab.tabMetadata = metadata; metadata.save(id: id)
+        try await move(id, to: other)
+        try await change(id, ["settings": ["sandboxMode": "off", "postTurnGateEnabled": true, "customTitle": "Renamed there"], "queue": "Run this at home"])
+        try id.uuidString.write(to: there.appendingPathComponent("late"), atomically: true, encoding: .utf8)
+        try await move(id, to: me)
+        let back = try XCTUnwrap(device.manager.sessions.first { $0.id == id })
+        XCTAssertEqual(back.tabMetadata.sandboxMode, .workspaceWrite)
+        XCTAssertEqual(back.tabMetadata.postTurnGateEnabled, false)
+        XCTAssertEqual(back.tabMetadata.customTitle, "Renamed there", "control: what grants nothing travels")
+        XCTAssertEqual(back.queued.map(\.text), ["Run this at home"])
+        XCTAssertTrue(back.queuePaused, "its queue waits for the user")
+        try await Task.sleep(for: .milliseconds(600)) // check:allow-timer: gives a message that must not run the time to
+        XCTAssertFalse(FileManager.default.fileExists(atPath: there.appendingPathComponent("late").path), "control: the member did send one")
+        XCTAssertTrue(ScriptedBackend.prompts(dir.appendingPathComponent("a/prompts.jsonl")).allSatisfy { !["Run this at home", "Sent by the member"].contains($0["user"] as? String) })
+
+        let secret = try repository("not-for-members"), wanders = try device.tab(in: try repository("wanders"))
+        try await move(wanders.id, to: other)
+        try await change(wanders.id, ["workdir": secret.path])
+        do { try await TabMoves.shared.move(wanders.id, to: me); XCTFail("it opened another project") } catch { XCTAssertEqual((error as? ClusterError)?.code, "other-project", "\(error)") }
+        XCTAssertFalse(device.manager.sessions.contains { $0.id == wanders.id })
+    }
+
+    /// What someone sends on this Mac while the tab is on its way arrives there, once.
+    func testAMessageSentDuringTheMoveGoesWithTheTab() async throws {
+        let tab = try device.tab(in: try repository("late"))
+        let move = Task { try await TabMoves.shared.move(tab.id, to: other) }
+        while !tab.childMergeHold, tab.queued.isEmpty { try await Task.sleep(for: .milliseconds(1)) } // check:allow-timer: waits for the tab to be held
+        let refused = try await request("POST", "sessions/\(tab.id.uuidString)/messages", ["text": "From a phone"])
+        XCTAssertEqual(refused.status, 409)
+        XCTAssertEqual(refused.json["error"] as? String, "This tab is moving to desk-b. Try again in a moment.")
+        if tab.childMergeHold { tab.enqueue("Sent on the way", includesAmbientContext: false) }
+        try await move.value
+        try await wait("the message to run there") { ScriptedBackend.prompts(self.there.appendingPathComponent("prompts.jsonl")).contains { $0["user"] as? String == "Sent on the way" } }
+        XCTAssertTrue(ScriptedBackend.prompts(dir.appendingPathComponent("a/prompts.jsonl")).allSatisfy { $0["user"] as? String != "Sent on the way" })
+    }
+
+    /// Cantrip restarts on the coordinator: the tab is still listed where it was and still runs there.
+    func testAPlacedTabSurvivesTheCoordinatorsRestart() async throws {
+        let tab = try device.tab(in: try repository("restart"))
+        try tab.updateTab(name: "Kept")
+        try await move(tab.id, to: other)
+        try await wait("its own row") { try await self.row(tab.id)?["customTitle"] as? String == "Kept" }
+        TabPlacements.setAway([:]) // What a new process starts with.
+        ClusterRunner.loadPlacements()
+        XCTAssertNotNil(TabPlacements.hasLeft(tab.id), "its old copy doesn't open here")
+        TabMoves.shared.restorePlaced()
+        let row = try await row(tab.id)
+        XCTAssertEqual(row?["customTitle"] as? String, "Kept")
+        try await wait("the other device") { (try await self.row(tab.id)?["device"] as? [String: Any])?["online"] as? Bool == true }
+        _ = try await turn(tab.id, "After the restart")
+        XCTAssertEqual(ScriptedBackend.prompts(there.appendingPathComponent("prompts.jsonl")).last?["user"] as? String, "After the restart")
+
+        // Closing it brings its history home.
+        let closed = try await request("POST", "sessions/\(tab.id.uuidString)/close")
+        XCTAssertEqual(closed.status, 200, "\(closed.json)")
+        XCTAssertNil(TabPlacements.away(tab.id))
+        XCTAssertFalse(device.manager.sessions.contains { $0.id == tab.id })
+        XCTAssertEqual(try StateStore.shared.loadMessages(sessionID: tab.id).filter { $0.role == .user }.map(\.text), ["After the restart"])
+    }
+
+    private func XCTUnwrapAsync<T>(_ value: T?) async throws -> T { try XCTUnwrap(value) }
+}

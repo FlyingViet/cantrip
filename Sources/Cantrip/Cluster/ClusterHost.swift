@@ -20,7 +20,7 @@ final class ClusterHost: @unchecked Sendable {
     private let deviceName: () -> String
 
     init(kernelPath: String = CantripPaths.appSupport("cluster/kernel.sqlite").path,
-         keyStore: ClusterKeyStore = .keychain,
+         keyStore: ClusterKeyStore = .standard,
          deviceName: @escaping () -> String = { Host.current().localizedName ?? ProcessInfo.processInfo.hostName }) {
         self.kernelPath = kernelPath
         self.keyStore = keyStore
@@ -39,6 +39,13 @@ final class ClusterHost: @unchecked Sendable {
             kernel = try? ClusterKernel(path: kernelPath)
             return kernel
         }
+    }
+
+    /// Tests: closes the kernel and deletes the cluster's files.
+    func eraseForTests() {
+        lock.withLock { kernel = nil }
+        precondition(CantripPaths.isXCTestHost)
+        try? FileManager.default.removeItem(at: folder)
     }
 
     func deviceKey() throws -> DeviceKeyPair {
@@ -245,7 +252,7 @@ final class ClusterHost: @unchecked Sendable {
         }
     }
 
-    private func authenticate(_ k: ClusterKernel, method: String, path: String, headers: [String: String], body: Data, now: Int64) throws -> DeviceRecord {
+    func authenticate(_ k: ClusterKernel, method: String, path: String, headers: [String: String], body: Data, now: Int64) throws -> DeviceRecord {
         guard let id = headers["x-cantrip-device"], let sig = headers["x-cantrip-signature"], let nonce = headers["x-cantrip-nonce"],
               let ts = headers["x-cantrip-ts"].flatMap(Int64.init) else {
             throw ClusterError(code: "unsigned", message: "Signed request required.", status: 401)
@@ -280,6 +287,15 @@ struct ClusterKeyStore {
 
     static let keychainService = "Cantrip Cluster"
     static let keychainAccount = "device-key"
+
+    /// The Keychain belongs to the Mac, so a Cantrip with its own home folder (a test's second
+    /// device) keeps its key there and never sees the real one.
+    static var standard: ClusterKeyStore {
+        let home = ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"] ?? ""
+        let real = getpwuid(getuid()).map { String(cString: $0.pointee.pw_dir) } ?? ""
+        let relocated = CantripPaths.isXCTestHost || (!home.isEmpty && URL(fileURLWithPath: home).standardizedFileURL.path != real)
+        return relocated ? .file(CantripPaths.appSupport("cluster/device-key.json")) : .keychain
+    }
 
     static let keychain = ClusterKeyStore(load: {
         var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: keychainService,

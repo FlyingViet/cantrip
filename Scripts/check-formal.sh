@@ -42,11 +42,12 @@ SPECS=(
     "SSEResyncReplay"
     "InputPromptDelivery"
     "MCPRelayIdentity"
+    "SessionMove"
 )
 
 # Specs checked without a state-graph dump or chart: the relay identity model has ~185k states
-# and ~60M transitions, and dumping that graph takes TLC from under 3 minutes to over 10.
-NO_CHART_SPECS=" MCPRelayIdentity "
+# and ~60M transitions, and dumping that graph takes TLC from under 3 minutes to over 10. A tab's move reads better in the spec itself.
+NO_CHART_SPECS=" MCPRelayIdentity SessionMove "
 
 # Negative-control broken specs: "<SpecName>:<ExpectedViolatedInvariant>"
 BROKEN_SPECS=(
@@ -54,6 +55,7 @@ BROKEN_SPECS=(
     "SSEResyncReplayBroken:NoLostOrDuplicatedEvents"
     "InputPromptDeliveryBroken:PendingPromptVisibleOrRefreshArmed"
     "MCPRelayIdentityBroken:EveryLegitimateSpawnAccepted"
+    "SessionMoveBroken:OnlyTheOwnerWorks"
 )
 
 SUMMARY_JSON="$CHARTS_DIR/tlc-summary.json"

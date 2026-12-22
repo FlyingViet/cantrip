@@ -129,6 +129,17 @@ export function activeWaitSummary(
 
 /** A tab row's second line (CantripTabRowText.detail). */
 export function tabRowDetail(session: RemoteSessionSummary): { text: string; active: boolean; waiting?: boolean } | null {
+  const own = ownRowDetail(session);
+  const device = session.device;
+  if (!device) return own;
+  if (device.state === "moving") return { text: `Moving to ${device.to ?? "another device"}…`, active: true };
+  if (device.state === "failed") return { text: `Couldn\u2019t move to ${device.to ?? "the other device"}`, active: false };
+  if (!device.name) return own;
+  if (device.online === false) return { text: `${device.name} is offline`, active: false };
+  return own ? { ...own, text: `${device.name} · ${own.text}` } : { text: `On ${device.name}`, active: false };
+}
+
+function ownRowDetail(session: RemoteSessionSummary): { text: string; active: boolean; waiting?: boolean } | null {
   if ((session.pendingInputCount ?? 0) > 0) return { text: "Needs your input", active: true };
   if (session.isStreaming) return { text: nonEmpty(session.status) ?? "Working…", active: true };
   if (isRunningChecks(session)) {

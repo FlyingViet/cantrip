@@ -324,7 +324,7 @@ extension ChatSession {
             // A child tab's branch is merging into this checkout; it goes first once that's done.
             guard !childMergeHold else {
                 moveQueuedToFront(item)
-                return refuseSendNow("A child tab's work is merging into this tab's checkout. This message is next in the queue.")
+                return refuseSendNow("\(TabPlacements.holdReason(id)) This message is next in the queue.")
             }
             invalidateGrouping()
             Log.write("queue: sending a queued message now")

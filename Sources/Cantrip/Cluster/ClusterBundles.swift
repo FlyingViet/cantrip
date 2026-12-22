@@ -31,6 +31,9 @@ struct ClusterBundles {
         return Thread.isMainThread ? ready() : DispatchQueue.main.sync { ready() }
     }
     var skills = SkillsLibrary()
+    /// This device's own copy of the tool server launcher, and its home folder.
+    var launcher: () -> String = { CantripInstall.script("mcp-on-demand") }
+    var home = FileManager.default.homeDirectoryForCurrentUser.path
     /// Whether a server's command runs on this Mac.
     var hasCommand: (String) -> Bool = { command in
         if command.hasPrefix("/") { return FileManager.default.isExecutableFile(atPath: command) }
@@ -234,6 +237,7 @@ struct ClusterBundles {
                 steps.append("Tool server \(name) needs its credential (\(needs.joined(separator: ", "))), which stays on the first device")
                 continue
             }
+            let definition = Self.localized(definition, launcher: launcher(), home: home)
             var server = MCPServer(name: name, source: Self.source)
             server.args = definition["args"] as? [String] ?? []
             if let command = definition["command"] as? String, !command.isEmpty {
@@ -241,8 +245,9 @@ struct ClusterBundles {
                     steps.append("Tool server \(name) isn't installed here (\(command))")
                     continue
                 }
-                if let missing = server.args.first(where: { $0.hasPrefix("/") && !FileManager.default.fileExists(atPath: $0) }) {
-                    steps.append("Tool server \(name) needs a file this device doesn't have (\(missing))")
+                let missing = server.args.filter { $0.hasPrefix("/") && !FileManager.default.fileExists(atPath: $0) }
+                if !missing.isEmpty {
+                    steps.append("Tool server \(name) needs \(missing.count == 1 ? "a file" : "files") this device doesn't have (\(missing.joined(separator: ", ")))")
                     continue
                 }
                 server.command = command
@@ -264,6 +269,32 @@ struct ClusterBundles {
         if current.filter({ replaced.contains($0.name) }).sorted(by: { $0.name < $1.name }) != install { try saveRegistry(replaced, install) }
         managed.servers = install.map(\.name)
         return steps
+    }
+
+    /// A definition with the first device's paths turned into this one's: its home folder, and the
+    /// launcher Cantrip ships, which sits wherever Cantrip is installed here.
+    static func localized(_ definition: [String: Any], launcher: String, home: String, exists: (String) -> Bool = FileManager.default.fileExists) -> [String: Any] {
+        func path(_ text: String) -> String {
+            guard let r = text.range(of: "^/Users/[^/]+(?=/|$)", options: .regularExpression), text[r] != home[...] else { return text }
+            return home + text[r.upperBound...]
+        }
+        var out = definition
+        var args = (definition["args"] as? [String] ?? []).map(path)
+        let starter = args.firstIndex { $0.hasPrefix("/") && $0.hasSuffix("/mcp-on-demand") }
+        if let starter { args[starter] = launcher }
+        // Node wherever it is installed here, when the first device's place for it is empty.
+        for (index, arg) in args.enumerated() where arg.hasPrefix("/") && arg.hasSuffix("/bin/node") && !exists(arg) {
+            args[index] = ["/opt/homebrew/bin/node", "/usr/local/bin/node"].first(where: exists) ?? arg
+        }
+        if definition["args"] != nil { out["args"] = args }
+        if let command = definition["command"] as? String {
+            out["command"] = path(command)
+            // The launcher needs only the system's Python, whichever one the first device named.
+            if starter == 0, command.hasPrefix("/"), !exists(path(command)) { out["command"] = "/usr/bin/python3" }
+        }
+        if let cwd = definition["cwd"] as? String { out["cwd"] = path(cwd) }
+        if let env = definition["env"] as? [String: String] { out["env"] = env.mapValues(path) }
+        return out
     }
 
     /// `MCPServer.source` of a server the cluster installed.

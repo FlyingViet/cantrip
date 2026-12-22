@@ -1213,6 +1213,8 @@ export interface RemoteSessionSummary {
   supportsTabSections?: boolean;
   /** The section the tab is filed under; absent shows it under Tabs. */
   sectionID?: string;
+  /** Where the tab runs when that isn't the paired Mac, and how a move goes. Absent otherwise. */
+  device?: TabDevice;
   /** False for Private Local and Home background sessions. */
   supportsModelSettings: boolean;
   /** True when the backend is Claude, Copilot or Codex. */
@@ -1421,6 +1423,8 @@ export interface SessionsListResponse {
   /** Named groups for the tab list, in order. Absent on hosts without sections. */
   sections?: TabSection[];
   supportsTabSections?: boolean;
+  /** The cluster's Macs a tab can run on. Absent with a single one. */
+  devices?: ClusterDevice[];
   /** The Mac serves its settings manifest (`GET/POST /api/v1/settings`); absent on older Macs. */
   supportsSettings?: boolean;
   /** Moves whenever a Mac setting changes: an open Settings screen reloads the manifest when it differs. */
@@ -1584,6 +1588,34 @@ export interface ClientLocation {
  */
 export interface DeleteMessageRequest {
   messageID: UUIDString;
+}
+
+export interface TabDevice {
+  /** Absent while a tab of the paired Mac is moving or couldn't move. */
+  id?: string;
+  name?: string;
+  online?: boolean;
+  state?: "moving" | "failed";
+  /** The device it is moving to, or couldn't move to. */
+  to?: string;
+  message?: string;
+}
+
+export interface ClusterDevice {
+  id: string;
+  name: string;
+  /** In the tab list: the paired Mac. In a tab's choices: where the tab runs. */
+  current?: boolean;
+  eligible?: boolean;
+  reason?: string;
+}
+
+/** GET /api/v1/sessions/<id>/placement. */
+export interface TabPlacementResponse {
+  devices: ClusterDevice[];
+  moving?: boolean;
+  /** Why the tab stays where it is, whichever device is picked. */
+  reason?: string;
 }
 
 /** POST /api/v1/sessions/<id>/metadata. At least one key; no other keys. */

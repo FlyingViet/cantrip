@@ -31,6 +31,8 @@ final class HomeRunBlobCleanupXCTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
 
         // Hold the maintenance queue: if the retire scanned inline, the blob would be gone on return.
+        // Cleanups that earlier tests left queued go first, or one of them would remove it.
+        store.waitForBackgroundMaintenance()
         let gate = DispatchSemaphore(value: 0)
         store.maintenanceQueue.async { gate.wait() }
         let run = ChatSession(id: runID, cantripHomeRun: true)

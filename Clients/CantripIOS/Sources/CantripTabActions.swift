@@ -22,6 +22,10 @@ struct CantripTabActionState: Equatable {
     /// A child tab's parent (it stays under it until its work merges).
     let parentID: String?
     let parentTitle: String?
+    /// The Mac it runs on, when the paired Mac is in a cluster with another one; nil hides Runs On.
+    let runsOn: String?
+    /// It runs on another Mac than the paired one.
+    let isAway: Bool
 
     @MainActor
     init(session: CantripRemoteSession, model: CantripRemoteModel) {
@@ -42,6 +46,9 @@ struct CantripTabActionState: Equatable {
         sectionID = CantripTabGrouping.sectionID(of: session, sections: model.tabSections)
         parentID = session.parentID
         parentTitle = session.child?.parentTitle
+        isAway = session.device?.id != nil
+        runsOn = model.clusterDevices.count > 1 && !isMuse && !isLocalPrivate
+            ? session.device?.name ?? model.clusterDevices.first { $0.current == true }?.name : nil
     }
 }
 
@@ -161,6 +168,14 @@ struct CantripTabActions: View {
                 }
                 .disabled(state.isMutating)
             }
+            if let runsOn = state.runsOn {
+                Button {
+                    model.devicePrompt = CantripDevicePrompt(id: state.id)
+                } label: {
+                    Label("Runs On \(runsOn)…", systemImage: "desktopcomputer")
+                }
+                .disabled(state.isMutating)
+            }
             if state.supportsTabReordering {
                 Button {
                     Task { await model.moveTab(state.id, offset: -1) }
@@ -176,6 +191,8 @@ struct CantripTabActions: View {
                 .disabled(state.isMutating || state.isLast)
             } else if state.parentID != nil {
                 Text("Child tab of \(state.parentTitle ?? "another tab"). It stays under it until its work merges.")
+            } else if state.isAway {
+                Text("It keeps its place in the list while it runs on \(state.runsOn ?? "another device").")
             } else {
                 Text("Update and reopen Cantrip to reorder tabs.")
             }

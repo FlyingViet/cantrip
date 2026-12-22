@@ -12,6 +12,7 @@ import type {
   AntigravityLimitBucket, AntigravityUsageState, ClaudeLimitWindow, ClaudeUsageState, CodexLimitWindow, CodexUsageState,
 } from "../../api/types";
 import { MAINTENANCE_ACTIONS } from "../../api/types";
+import type { TabDevice, TabPlacementResponse } from "../../api/types";
 
 // MARK: Errors
 
@@ -1527,4 +1528,12 @@ export function backendCheckLine(backend: Pick<BackendHealth, "checking" | "chec
   if (backend.checking) return "Checking…";
   const checked = backendTime(backend.checkedAt, now, locale);
   return checked ? `Checked ${checked}` : "Not checked yet";
+}
+
+/** What Runs On says under its devices. */
+export function placementFooter(placement: TabPlacementResponse, device: TabDevice | undefined, busy: boolean): string {
+  if (device?.state === "moving") return `Moving to ${device.to ?? "the other device"}.${device.message ? ` ${device.message}…` : ""}`;
+  if (placement.reason) return placement.reason;
+  if (busy) return "This tab is working. Wait until it is done, or stop it, then move it.";
+  return "The tab moves with its conversation and its project, including changes you haven\u2019t committed. Ignored files stay where they are.";
 }
