@@ -799,7 +799,7 @@ final class StateDatabase: @unchecked Sendable {
 
     /// Whether the calling thread is inside its own `inTransaction`. The lock is recursive, so
     /// getting it while a transaction is open means the transaction is this thread's.
-    private func ownsOpenTransaction() -> Bool {
+    func ownsOpenTransaction() -> Bool {
         guard lock.try() else { return false }
         defer { lock.unlock() }
         return transactionDepth > 0

@@ -301,13 +301,16 @@ enum RemoteHistory {
                     return obj
                 }
                 var deltaStart = end
+                // Asked for a caught-up cursor too: `messages` can hold new messages whose save, and
+                // so their sequence numbers, came after `currentSeq` was read. They are sent now and
+                // the cursor stays, so the next fetch covers whatever that save recorded.
+                var touched = fetchMessageIDsAfterSeq(afterSeq)
                 if afterSeq < currentSeq {
-                    var touched = Set(stored.compactMap(\.messageID))
-                    touched.formUnion(fetchMessageIDsAfterSeq(afterSeq))
+                    touched.formUnion(stored.compactMap(\.messageID))
                     if let liveReplyID { touched.insert(liveReplyID) }
-                    if let earliest = messages[..<end].firstIndex(where: { touched.contains($0.id) }) {
-                        deltaStart = min(deltaStart, earliest)
-                    }
+                }
+                if let earliest = messages[..<end].firstIndex(where: { touched.contains($0.id) }) {
+                    deltaStart = min(deltaStart, earliest)
                 }
                 if let anchorIndex {
                     // If the client is missing messages after `anchorIndex` (unflushed WAL, user/handoff

@@ -889,6 +889,8 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
               "retiring a real Home background run leaves the unreferenced-blob scan to the maintenance queue "
               "and the cleanup still removes the run's blob; a cleanup started between a session event's blob "
               "being indexed and its row being written deletes nothing"),
+        suite("suite-transcript-saves-off-main", ["TranscriptSaveXCTests"],
+              "saving a real tab returns at once while another thread holds the database; saves keep their order, a read, search, tab read or client delta right after one sees it, quitting and closing the store finish them, deleted and private tabs aren't written back, and saves, transactions, seq reads and streams don't deadlock"),
         suite("suite-storage-upkeep-xcrun-off-main", ["StorageUpkeepMainThreadXCTests"],
               "the host's real 5-minute free-space check looks for simctl zero times on the main thread, and each "
               "cleanup looks once, off it: Xcode missing skips the simulator step, installed since sweeps, removed "

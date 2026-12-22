@@ -129,6 +129,8 @@ final class StateStore: @unchecked Sendable {
     var activityCache: [UUID: Double?] = [:]
     var activityRollbackGeneration: UInt64 = 0
     /// Blob cleanup that retrieval hands to the background (`pruneBlobsInBackground`).
+    /// Transcript saves running behind the main thread (`StateStore+TranscriptSaves.swift`).
+    let transcriptSaves = TranscriptSaveQueue()
     let maintenanceQueue = DispatchQueue(label: "cantrip.state.maintenance", qos: .utility)
     var blobPruneQueued = false
 
@@ -143,6 +145,7 @@ final class StateStore: @unchecked Sendable {
         revokedSessions.insert(sessionID)
         seqCounters.removeValue(forKey: sessionID)
         seqLock.unlock()
+        transcriptSaves.cancel(sessionID)
         discardPendingStream(for: sessionID)
     }
 
@@ -201,14 +204,19 @@ final class StateStore: @unchecked Sendable {
     /// any live in-flight SSE frames not yet checkpointed), surviving host restarts.
     func latestSeq(for sessionID: UUID) -> UInt64 {
         guard !Self.isExcludedSession(sessionID) else { return 0 }
-        seqLock.lock()
-        defer { seqLock.unlock() }
-        if let cached = seqCounters[sessionID] {
-            return cached
+        loadSeqCounter(for: sessionID)
+        return seqLock.withLock { seqCounters[sessionID] ?? 0 }
+    }
+
+    /// Reads a session's counter from SQLite the first time it's needed. Never with `seqLock` held:
+    /// a write transaction holds the connection while it allocates a `seq`, so a thread holding
+    /// `seqLock` and waiting for the connection would deadlock with it.
+    private func loadSeqCounter(for sessionID: UUID) {
+        guard seqLock.withLock({ seqCounters[sessionID] == nil }) else { return }
+        let persisted = Self.isExcludedSession(sessionID) ? 0 : persistedMaxSeq(for: sessionID)
+        seqLock.withLock {
+            if seqCounters[sessionID] == nil { seqCounters[sessionID] = persisted }
         }
-        let persisted = persistedMaxSeq(for: sessionID)
-        seqCounters[sessionID] = persisted
-        return persisted
     }
 
     /// Returns the highest durably committed `seq` in SQLite for `sessionID`.
@@ -220,17 +228,12 @@ final class StateStore: @unchecked Sendable {
     /// Atomically allocates the next strictly monotonic `seq` for `sessionID`.
     @discardableResult
     func allocateSeq(for sessionID: UUID) -> UInt64 {
+        guard !isWriteBlocked(sessionID) else { return 0 }
+        loadSeqCounter(for: sessionID)
         seqLock.lock()
         defer { seqLock.unlock() }
-        guard !Self.isExcludedSession(sessionID), !revokedSessions.contains(sessionID) else {
-            return 0
-        }
-        let current: UInt64
-        if let cached = seqCounters[sessionID] {
-            current = cached
-        } else {
-            current = persistedMaxSeq(for: sessionID)
-        }
+        guard !revokedSessions.contains(sessionID) else { return 0 }
+        let current = seqCounters[sessionID] ?? 0
         let next = current &+ 1
         let clamped = next == 0 ? 1 : next
         seqCounters[sessionID] = clamped
@@ -240,9 +243,10 @@ final class StateStore: @unchecked Sendable {
     /// Ensures the in-memory sequence counter for `sessionID` is at least `seq` (used during
     /// migration/import so subsequent live mutations never reuse imported sequence numbers).
     func advanceSeqFloor(for sessionID: UUID, to seq: UInt64) {
+        loadSeqCounter(for: sessionID)
         seqLock.lock()
         defer { seqLock.unlock() }
-        let current = seqCounters[sessionID] ?? (Self.isExcludedSession(sessionID) ? 0 : persistedMaxSeq(for: sessionID))
+        let current = seqCounters[sessionID] ?? 0
         if seq > current {
             seqCounters[sessionID] = seq
         }
@@ -301,6 +305,7 @@ final class StateStore: @unchecked Sendable {
 
     func upsertSession(_ row: SessionRow) throws {
         guard !isWriteBlocked(row.id) else { return }
+        waitForTranscriptSaves(of: row.id)
         try database.inTransaction {
             try database.run(
                 """
@@ -344,8 +349,11 @@ final class StateStore: @unchecked Sendable {
 
     func sessionExists(_ id: UUID) -> Bool {
         guard !Self.isExcludedSession(id) else { return false }
+        // A tab whose first save is still running is about to have its row.
+        if transcriptSaves.pendingSessions.contains(id) { return true }
         var found = false
-        try? database.query("SELECT 1 FROM sessions WHERE id = ? LIMIT 1", [.text(id.uuidString)]) { _ in
+        // The read connection: another thread's long write transaction must not hold this up.
+        try? database.readQuery("SELECT 1 FROM sessions WHERE id = ? LIMIT 1", [.text(id.uuidString)]) { _ in
             found = true
         }
         return found
@@ -361,6 +369,7 @@ final class StateStore: @unchecked Sendable {
     }
 
     func listSessionIDs(includeHomeRuns: Bool = false) -> [UUID] {
+        waitForTranscriptSaves()
         var ids: [UUID] = []
         let sql = includeHomeRuns
             ? "SELECT id FROM sessions ORDER BY updated_at ASC"
@@ -375,6 +384,7 @@ final class StateStore: @unchecked Sendable {
     }
 
     func listArchivedSessions(excluding excludedIDs: Set<UUID>) -> [ArchivedSessionSummary] {
+        waitForTranscriptSaves()
         var rows: [ArchivedSessionSummary] = []
         try? database.query(
             """
@@ -406,6 +416,8 @@ final class StateStore: @unchecked Sendable {
     /// Completely removes a session, its messages, FTS entries, events, and idempotency keys
     /// (used when entering Private mode, closing a private tab, or discarding a background run).
     func deleteSession(_ sessionID: UUID) throws {
+        // A save still waiting would write the rows back.
+        transcriptSaves.cancel(sessionID)
         discardPendingStream(for: sessionID)
         seqLock.lock()
         seqCounters.removeValue(forKey: sessionID)
@@ -540,6 +552,7 @@ final class StateStore: @unchecked Sendable {
         limit: Int? = nil
     ) throws -> [StoredSessionEvent] {
         guard !Self.isExcludedSession(sessionID) else { return [] }
+        waitForTranscriptSaves(of: sessionID)
         flushStreamedText(for: sessionID)
         var events: [StoredSessionEvent] = []
         let sql: String
@@ -678,7 +691,9 @@ final class StateStore: @unchecked Sendable {
     }
 
     /// Synchronously flushes all buffered streamed text across all sessions (shutdown / export).
+    /// Transcript saves still running finish first: each one flushes its tab's text itself.
     func flushAllStreamedText() {
+        waitForTranscriptSaves()
         streamQueue.sync {
             for sessionID in Array(pendingStreams.keys) {
                 flushStreamLocked(sessionID: sessionID)
@@ -754,6 +769,7 @@ final class StateStore: @unchecked Sendable {
     /// ensuring `?afterSeq=` delta sync never skips newly saved prompts/handoffs that had no `sse_*` event.
     func messageIDsModifiedAfterSeq(sessionID: UUID, afterSeq: UInt64) -> Set<UUID> {
         guard !Self.isExcludedSession(sessionID) else { return [] }
+        waitForTranscriptSaves(of: sessionID)
         var ids: Set<UUID> = []
         try? database.query(
             "SELECT id FROM messages WHERE session_id = ? AND seq > ?",
@@ -768,6 +784,7 @@ final class StateStore: @unchecked Sendable {
 
     func loadMessageRows(sessionID: UUID, limit: Int? = nil) throws -> [MessageRow] {
         guard !Self.isExcludedSession(sessionID) else { return [] }
+        waitForTranscriptSaves(of: sessionID)
         var rows: [MessageRow] = []
         let sql: String
         var bindings: [StateDatabase.BindValue] = [.text(sessionID.uuidString)]
@@ -844,6 +861,7 @@ final class StateStore: @unchecked Sendable {
         now: Date = Date()
     ) throws -> Int {
         guard !isWriteBlocked(sessionID) else { return 0 }
+        waitForTranscriptSaves(of: sessionID)
         flushStreamedText(for: sessionID)
         let sid = sessionID.uuidString
         var writtenCount = 0
@@ -932,10 +950,13 @@ final class StateStore: @unchecked Sendable {
                         .optionalText(encoded.blobHash),
                     ]
                 )
-                try database.run(
-                    "DELETE FROM messages_fts WHERE message_id = ? AND session_id = ?",
-                    [.text(idStr), .text(sid)]
-                )
+                // Deleting by message ID walks the whole search index; a new message isn't in it.
+                if existing[idStr] != nil {
+                    try database.run(
+                        "DELETE FROM messages_fts WHERE message_id = ? AND session_id = ?",
+                        [.text(idStr), .text(sid)]
+                    )
+                }
                 if !redactedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                    item.role != "freshStart" {
                     try database.run(
@@ -975,6 +996,7 @@ final class StateStore: @unchecked Sendable {
 
     func deleteMessages(sessionID: UUID, ids: [UUID]) throws {
         guard !Self.isExcludedSession(sessionID), !ids.isEmpty else { return }
+        waitForTranscriptSaves(of: sessionID)
         flushStreamedText(for: sessionID)
         let sid = sessionID.uuidString
         try database.inTransaction {

@@ -329,11 +329,13 @@ final class StateStoreXCTests: XCTestCase {
         let m4 = ChatMessage(role: .assistant, text: "New reply")
         syncChat.messages = [m1, m2]
         syncChat.persistTranscript()
+        StateStore.shared.waitForTranscriptSaves()
         let cursorSeq = syncChat.latestSeq
         XCTAssertGreaterThan(cursorSeq, 0)
 
         syncChat.messages.append(contentsOf: [m3, m4])
         syncChat.persistTranscript()
+        StateStore.shared.waitForTranscriptSaves()
         let afterNewSeq = syncChat.latestSeq
         XCTAssertGreaterThan(afterNewSeq, cursorSeq)
         manager.sessions.append(syncChat)
@@ -344,6 +346,12 @@ final class StateStoreXCTests: XCTestCase {
             let (data, r) = try await client.data(for: req)
             XCTAssertEqual((r as? HTTPURLResponse)?.statusCode, 200)
             return try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        }
+
+        // The save runs behind the main thread; the state clients read takes its sequence number after it.
+        let published = Date().addingTimeInterval(10)
+        while server.mvccHub.currentSnapshot()?.sessionsByID[syncChat.id]?.latestSeq != afterNewSeq, Date() < published {
+            try await Task.sleep(for: .milliseconds(10))
         }
 
         // 4a. ?afterSeq=cursorSeq returns incremental delta with new messages and events.

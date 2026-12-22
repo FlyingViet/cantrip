@@ -588,6 +588,16 @@ CONTRACTS = [
          "        _ = try? database.pruneUnreferencedBlobs()\n    }\n"),
     ),
     Contract(
+        "contract-transcript-saves-off-main",
+        "persistTranscript hands its database work to the ordered background queue, message reads and the exit drain wait for it, and no thread queries the database while holding seqLock",
+        [("Sources/Cantrip/Session/ChatSessionPersistence.swift", ["StateStore.shared.saveTranscriptInBackground(id) { [weak self] store in"]),
+         ("Sources/Cantrip/State/StateStore+TranscriptSaves.swift", ["guard !isCurrent else { return }", "guard !database.ownsOpenTransaction() else { return }"]),
+         ("Sources/Cantrip/State/StateStore.swift", ["loadSeqCounter(for: sessionID) return seqLock.withLock { seqCounters[sessionID] ?? 0 }", "func flushAllStreamedText() { waitForTranscriptSaves()"]),
+         ("Sources/Cantrip/HostServices.swift", ["StateStore.shared.waitForTranscriptSaves() CrashRecovery.markCleanExit()"])],
+        ("Sources/Cantrip/HostServices.swift", "        StateStore.shared.waitForTranscriptSaves()\n",
+         ""),
+    ),
+    Contract(
         "contract-storage-upkeep-xcrun-off-main",
         "making a storage-upkeep configuration runs no command: the cleanup asks for simctl itself, each time",
         [("Sources/Cantrip/StorageUpkeep.swift",

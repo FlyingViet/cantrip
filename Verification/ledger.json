@@ -86,6 +86,8 @@
   "suite-main-thread-work-named": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "MainThreadWorkXCTests: steps of 0.25 s or longer on the main thread are reported by name, quick ones and ones off it aren't, and a real Home run retired while another writer holds the database names the delete step that waited"},
   "suite-remote-snapshot-publish": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "RemoteSnapshotPublishXCTests: 50 publishes of an unchanged Home list encode it zero times; both variants are byte for byte the main-actor route's, reused or new; no homeRevisions tick leaves before the list it names is in the snapshot, with the encoding held back and overtaken; about 2,000 schedule calls in a second stay within the cap and the last state is published; streamed text is readable when its turn ends while a publish waits"},
   "contract-remote-snapshot-home-list-off-main": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "publishMVCCSnapshot hands the Home lists to RemoteHomeTasksPublisher, which reuses or encodes them on its queue and sends homeRevisions only with a snapshot that has the list"},
+  "suite-transcript-saves-off-main": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "TranscriptSaveXCTests: saving a real tab returns at once while another thread holds the database; saves keep their order, a read, search, tab read or client delta right after one sees it, quitting and closing the store finish them, deleted and private tabs aren't written back, and saves, transactions, seq reads and streams don't deadlock"},
+  "contract-transcript-saves-off-main": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "persistTranscript hands its database work to the ordered background queue, message reads and the exit drain wait for it, and no thread queries the database while holding seqLock"},
   "suite-smart-tier-routes-unpinned": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SmartTierRoutingXCTests on the real ChatSession and router: an automated child-tab first turn with an inherited pin is routed (deep kept), an owner pin is not, a model at its own usage limit yields to the next on the same backend, and the inherited flag survives a reload"},
   "contract-smart-tier-inherited-pin-not-owner-pin": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "inherited pins are not owner pins, child tabs copy pins as inherited, and smart routing runs before the backup chain and no longer skips automated turns"},
   "suite-tab-model-cli": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "TabModelCLIXCTests: cantrip tab model get and set through the real CLI socket and HostControl, revision-checked, refusals for stale revisions, unknown models and backends and unrelated tabs; inherited pins survive a same-selection re-save and stay off the wire"},
@@ -483,6 +485,14 @@
    "obligations": ["suite-main-thread-work-named"]
   },
   {
+   "id": "transcript-save-on-main-thread",
+   "title": "Saving a tab's transcript read all its rows and rewrote the changed ones, search index included, on the main thread: 3 stalls of 3.4 to 5.3 s on 2026-12-21",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "fixed",
+   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-21, another thread holding the database for 1,000 ms: saving a tab held the main thread under 0.1 ms after, 1,011 ms with the save inline as before. TranscriptSaveXCTests pass (8 tests). A client fetch that lands while a save is pending gets the new messages and keeps its cursor. Negative controls seen in one build: saves inline, readers not waiting for saves, and the caught-up fetch skipping the lookup each fail the suite. With one DispatchWorkItem per save, the second thread to wait for it crashes the process."},
+   "obligations": ["suite-transcript-saves-off-main", "contract-transcript-saves-off-main"]
+  },
+  {
    "id": "snapshot-publish-encodes-home-list-on-main-thread",
    "title": "Every publish of the remote snapshot encoded the whole Home task list twice on the main thread, changed or not, and every main-queue turn with a change published one: 13 stalls of 2.0 to 4.5 s in 50 minutes on a busy Mac, the publish in 5 of 6 samples",
    "refs": {"handoffs": [], "commits": []},
@@ -817,6 +827,22 @@
    "summary": "What blocked the main thread for 2.16 s at 3:34 AM on 2026-12-21 is likely, not proven, to be the blob scan that no longer runs there.",
    "evidence": "2026-12-21: the stall's timing matches the blob-scan stalls; its stack sample does not show the scan.",
    "closes_when": "Over 24 h on a host with this logging, no stall follows a finished Home run, or a main-work line names the step that caused one and it is fixed."
+  },
+  {
+   "id": "transcript-save-unproven-on-host",
+   "entry": "transcript-save-on-main-thread",
+   "kind": "external wait",
+   "summary": "Proven on scratch stores, not yet on the installed host over a day.",
+   "evidence": "2026-12-21: before the fix, three stall samples showed persistTranscript and saveMessageRows on the main thread.",
+   "closes_when": "Over 24 h on a host with the fix, no main-stall sample is dominated by persistTranscript, saveMessageRows or CLIServer.handleRequest."
+  },
+  {
+   "id": "blob-cleanup-holds-write-connection",
+   "entry": "home-run-retire-scans-blobs-on-main-thread",
+   "kind": "open gap",
+   "summary": "When a blob is unreferenced, the background cleanup repeats its scan inside a write transaction, which holds the write connection for seconds on a large database. Anything that still uses that connection on the main thread waits for it.",
+   "evidence": "2026-12-21: in the 4.97 s stall during a handoffs report, the background cleanup held the connection in all 525 samples while the main thread waited in sessionExists.",
+   "closes_when": "The cleanup decides what to delete without a scan inside its write transaction, with a test that a blob referenced meanwhile survives."
   },
   {
    "id": "snapshot-publish-unproven-on-host",

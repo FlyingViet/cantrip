@@ -613,6 +613,7 @@ enum HomeFTS5Retrieval {
         budget: Budget,
         nowTs: Double
     ) -> [Snippet] {
+        store.waitForTranscriptSaves()
         let corpus = rowCount(store: store, table: "messages_fts")
         guard corpus > 0 else { return [] }
         var hits: [Snippet] = []

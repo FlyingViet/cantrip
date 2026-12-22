@@ -146,6 +146,7 @@ struct ContextKnowledge {
             var result = [String]()
             for ref in references.reversed() where !blocked.contains(ref.tab) && !store.isWriteBlocked(ref.tab) {
                 var body = ""
+                store.waitForTranscriptSaves(of: ref.tab)
                 try store.database.query("""
                     SELECT substr(text, -1500) FROM messages
                     WHERE session_id = ? AND run_id = ? AND role = 'assistant' ORDER BY ordinal DESC LIMIT 1

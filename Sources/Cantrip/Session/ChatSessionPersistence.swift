@@ -100,55 +100,65 @@ extension ChatSession {
             }
             return
         }
-        do {
-            let now = Date()
-            let written = try StateStore.shared.saveMessages(
-                sessionID: id,
-                messages: persistable,
-                sessionTitle: title,
-                isHomeRun: isCantripHomeRun,
-                specialistAgentID: specialistAgentID,
-                preserveEarlierMessages: hasOlderArchivedMessagesInSQLite && !persistable.isEmpty,
-                now: now
-            )
-            try StateStore.shared.upsertSession(StateStore.SessionRow(
-                id: id,
-                title: title,
-                customTitle: tabMetadata.customTitle,
-                workdir: workdir,
-                backend: tabMetadata.backend?.rawValue,
-                sectionID: tabMetadata.sectionID,
-                isLocked: tabMetadata.isLocked,
-                isHomeRun: isCantripHomeRun,
-                specialistAgentID: specialistAgentID,
-                metadataJSON: nil,
-                lastSeq: StateStore.shared.latestSeq(for: id),
-                createdAt: now,
-                updatedAt: now
-            ))
-            // Always record durable events & refresh MVCC for explicit post-turn/card updates
-            // even if a queued message has already flipped `isStreaming = true`!
-            let targetMessage: ChatMessage? = modifiedMessageID.flatMap { mid in
-                persistable.last(where: { $0.id == mid })
-            } ?? (!isStreaming ? persistable.last : nil)
-            if written > 0, let targetMsg = targetMessage {
+        // Everything the save needs is read here; the database work runs behind the main thread, in
+        // the order of these calls. Readers wait for it (`StateStore+TranscriptSaves.swift`).
+        let id = id, title = title, isHomeRun = isCantripHomeRun, agentID = specialistAgentID
+        let preserveEarlier = hasOlderArchivedMessagesInSQLite && !persistable.isEmpty
+        let customTitle = tabMetadata.customTitle, workdir = workdir, backend = tabMetadata.backend?.rawValue
+        let sectionID = tabMetadata.sectionID, isLocked = tabMetadata.isLocked
+        // Always record durable events & refresh MVCC for explicit post-turn/card updates
+        // even if a queued message has already flipped `isStreaming = true`!
+        let targetMessage: ChatMessage? = modifiedMessageID.flatMap { mid in
+            persistable.last(where: { $0.id == mid })
+        } ?? (!isStreaming ? persistable.last : nil)
+        let eventRunID = targetMessage?.runID ?? lastJournalRunID ?? id
+        StateStore.shared.saveTranscriptInBackground(id) { [weak self] store in
+            do {
+                let now = Date()
+                let written = try store.saveMessages(
+                    sessionID: id,
+                    messages: persistable,
+                    sessionTitle: title,
+                    isHomeRun: isHomeRun,
+                    specialistAgentID: agentID,
+                    preserveEarlierMessages: preserveEarlier,
+                    now: now
+                )
+                try store.upsertSession(StateStore.SessionRow(
+                    id: id,
+                    title: title,
+                    customTitle: customTitle,
+                    workdir: workdir,
+                    backend: backend,
+                    sectionID: sectionID,
+                    isLocked: isLocked,
+                    isHomeRun: isHomeRun,
+                    specialistAgentID: agentID,
+                    metadataJSON: nil,
+                    lastSeq: store.latestSeq(for: id),
+                    createdAt: now,
+                    updatedAt: now
+                ))
+                guard written > 0, let targetMessage else { return }
                 let payload = try JSONSerialization.data(
-                    withJSONObject: ["messageID": targetMsg.id.uuidString, "count": persistable.count],
+                    withJSONObject: ["messageID": targetMessage.id.uuidString, "count": persistable.count],
                     options: [.sortedKeys]
                 )
-                _ = try StateStore.shared.appendSessionEvent(
+                _ = try store.appendSessionEvent(
                     sessionID: id,
-                    runID: targetMsg.runID ?? lastJournalRunID ?? id,
+                    runID: eventRunID,
                     kind: "sse_messages_saved",
                     timestamp: now,
-                    messageID: targetMsg.id,
+                    messageID: targetMessage.id,
                     payloadData: payload,
                     flushPendingStream: false
                 )
-                RemoteControlServer.notifySessionMutated(self)
+                DispatchQueue.main.async { [weak self] in
+                    if let self { RemoteControlServer.notifySessionMutated(self) }
+                }
+            } catch {
+                DispatchQueue.main.async { [weak self] in self?.reportJournalFailure(error) }
             }
-        } catch {
-            reportJournalFailure(error)
         }
     }
 

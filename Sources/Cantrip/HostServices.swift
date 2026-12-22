@@ -372,6 +372,8 @@ final class HostServices {
                 Log.write("run-journal: exit flush failed code=\((error as NSError).code)")
             }
         }
+        // Also when the caller checkpointed already: a tab may have saved its transcript since.
+        StateStore.shared.waitForTranscriptSaves()
         CrashRecovery.markCleanExit()
     }
 }

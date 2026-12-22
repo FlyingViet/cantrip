@@ -153,6 +153,7 @@ extension StateStore {
         let perScopeLimit = max(limit, 30)
 
         if scopes.contains(.messages) {
+            waitForTranscriptSaves(of: sessionID)
             var sql = """
                 SELECT session_id, message_id, role, author, created_at,
                        snippet(messages_fts, 0, '[', ']', '…', 24) AS snip,

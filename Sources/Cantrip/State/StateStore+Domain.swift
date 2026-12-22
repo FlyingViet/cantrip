@@ -66,6 +66,7 @@ extension StateStore {
 
     func countMessages(sessionID: UUID) -> Int {
         guard !Self.isExcludedSession(sessionID) else { return 0 }
+        waitForTranscriptSaves(of: sessionID)
         var count = 0
         try? database.query(
             "SELECT COUNT(*) FROM messages WHERE session_id = ?",
