@@ -404,7 +404,7 @@ extension RemoteControlServer {
         result["supportsSeqSync"] = !session.isPrivate && !session.isLocalPrivate
         result["latestSeq"] = session.latestSeq
         // POST …/messages takes {"location": {latitude, longitude, label?, accuracy?, precise?,
-        // timeZone?, age?, device?}}; without it, the model is told to use the Mac's location.
+        // timeZone?, age?, device?}}; without it, the model is told the place isn't known.
         result["supportsClientLocation"] = !session.isLocalPrivate && !session.isMuseTab
         if !session.deletedMessageIDs.isEmpty {
             result["deletedMessageIDs"] = session.deletedMessageIDs.map(\.uuidString)

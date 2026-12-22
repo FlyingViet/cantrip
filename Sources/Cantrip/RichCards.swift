@@ -1527,11 +1527,11 @@ actor PlaceCardResolver {
     landmarks), end your reply with a fenced `places` JSON block so Cantrip can render an \
     interactive map card with place pins under your text:
     ```places
-    {"near":"Santa Clara, CA","places":[{"name":"Concentra Urgent Care","query":"Concentra Urgent Care Santa Clara CA","category":"Urgent care clinic"}]}
+    {"near":"Portland, OR","places":[{"name":"Powell's City of Books","query":"Powell's City of Books Portland OR","category":"Bookstore"}]}
     ```
-    Include only real places you named in your reply (up to 8), each under the name you used in \
-    the reply. Make `query` the place's name and city ("Matcha Cafe Maiko Santa Clara CA"); add \
-    the branch's street only to pick one of several ("Arisan El Camino Real Sunnyvale CA"). Don't \
+    (an example: `near` is where the user is or the place they named). Include only real places you named in your reply (up to 8), each under the name you used in \
+    the reply. Make `query` the place's name and city ("Stumptown Coffee Portland OR"); add \
+    the branch's street only to pick one of several ("Stumptown Coffee Belmont Portland OR"). Don't \
     put a mall, a full street address or a zip code in `query`: those match the address or the \
     mall instead of the place. Give a plain `category` ("Matcha cafe", "Urgent care clinic"); it \
     sets the pin's icon. Omit fields you do not know; Cantrip resolves exact coordinates, \

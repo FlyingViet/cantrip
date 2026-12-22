@@ -89,7 +89,7 @@ In full-duplex voice, Familiar's screen shows what you asked for while the voice
 | A recipe or how-to | Ingredients and steps, with the current step marked. "Next", "go back", "repeat", "what is step 4" or a tap moves it. |
 | The weather | The forecast, with the same numbers as `cantrip weather`. |
 | "Start a 10 minute pasta timer" | A live countdown. Pause, resume, add or remove time, restart and cancel by voice or tap. It keeps counting and alerts with the app in the background. |
-| Uber Eats | Restaurants, a menu with photos, and the cart with every fee, the tip and the total as Uber Eats returns them. Placing an order always asks you first. |
+| Uber Eats | Restaurants, a menu with photos, and the cart with every fee, the tip and the total as Uber Eats returns them. Results are for the city or address you say, or else where your phone is with Share location on, and name it; with neither, it asks. Placing an order always asks you first. |
 | "Open my workout Space" | The saved Space. |
 | Anything with several items or figures | A list, checklist, comparison, facts or schedule. |
 

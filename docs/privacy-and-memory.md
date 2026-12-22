@@ -337,9 +337,11 @@ Open Settings and review these switches before asking about sensitive work:
 
 Paired devices have their own **Share location** setting, off by default: while
 it's on, each message from that device carries its approximate location (about
-1 km unless Precise) for that one prompt, and while it's off the model is told to
-use the Mac's location and say so. A device's location is never saved to memory,
-the conversation, the run journal or Cantrip's log. See
+1 km unless Precise) for that one prompt. While it's off, only weather and local
+time use the Mac's location (and the reply says so); for anything near you the model
+asks where you are. A device's location is never saved to memory,
+the conversation, the run journal or Cantrip's log; a reply made with it may name the
+city, and Uber Eats keeps the last delivery location in the agent browser's cookie. See
 [Use the device's location](remote-control.md#use-the-devices-location).
 
 Weather cards come from Open-Meteo, which receives only the forecast's

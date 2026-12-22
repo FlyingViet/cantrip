@@ -877,6 +877,8 @@ enum UberEatsCards {
 
     static func searchCard(from output: String, replyText: String = "", now: Date = Date()) -> CardDocument? {
         let head = JSONPrefix.firstObject(in: output)
+        // An address that couldn't be set has no results to show.
+        guard head?["ok"] as? Bool != false, head?["address_not_set"] == nil else { return nil }
         let rawStores = (head?["restaurants"] as? [[String: Any]]) ?? JSONPrefix.objects(inArray: "restaurants", of: output)
         let stores = rawStores.filter { !trimmed($0["name"] as? String).isEmpty }
         guard !stores.isEmpty else { return nil }
@@ -891,6 +893,11 @@ enum UberEatsCards {
         if !mode.isEmpty { subParts.append(mode.capitalized) }
         subParts.append("\(stores.count) \(stores.count == 1 ? "restaurant" : "restaurants")")
         header.subtitle = subParts.joined(separator: " · ")
+        if let address = nonEmpty(head?["address"] as? String) {
+            let city = trimmed(head?["delivery_city"] as? String)
+            let isNear = head?["address_approximate"] as? Bool == true && !city.isEmpty
+            header.lines = [CardValidation.clip(isNear ? "Near \(city)" : "Delivering to \(address)", 120)]
+        }
 
         let matched = matchedItemIndices(in: stores, replyText: replyText, nameKey: "name")
         let ordered = matched + stores.indices.filter { !matched.contains($0) }

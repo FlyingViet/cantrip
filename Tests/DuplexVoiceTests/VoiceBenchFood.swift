@@ -25,7 +25,7 @@ final class VoiceFoodLiveXCTests: XCTestCase {
         VoiceBenchFood.install()
         defer { VoiceFoodTools.current = .live }
         let food = VoiceFood()
-        let search = try XCTUnwrap(food.handle("Find thai food on uber eats", onScreen: nil)?.call)
+        let search = try XCTUnwrap(food.handle("Find thai food in San Jose, California on uber eats", onScreen: nil)?.call)
         let started = Date()
         let found = food.apply(search, output: await VoiceFoodTools.current.run(search))
         print("food-live: search \(Int(Date().timeIntervalSince(started) * 1_000)) ms, \(found.display?.blocks.first?.items.count ?? 0) places; \(found.spoken ?? "")")

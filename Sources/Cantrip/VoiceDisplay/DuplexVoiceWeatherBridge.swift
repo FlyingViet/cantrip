@@ -134,3 +134,24 @@ enum DuplexVoiceWeatherBridge {
         return candidate
     }
 }
+
+extension DuplexVoiceRelaySession {
+    @MainActor
+    static func weatherContext(_ location: RemoteClientLocation?) async -> WeatherCardResolver.Context {
+        let named = await location?.named()
+        let device = named.map { loc in
+            WeatherCardResolver.KnownPlace(label: loc.label,
+                                           coordinate: .init(latitude: loc.latitude, longitude: loc.longitude),
+                                           note: WeatherCardResolver.deviceNote(loc.device))
+        }
+        return .init(device: device, mac: WeatherCardResolver.macPlace(), unit: WeatherCardResolver.preferredUnit)
+    }
+
+    /// Fills the 10-minute forecast cache for where the user is, so "what's the weather" is instant.
+    @MainActor
+    static func prefetchForecast(at location: RemoteClientLocation?) {
+        Task { @MainActor in
+            _ = await WeatherCardResolver.shared.resolve(.init(place: nil), context: await weatherContext(location))
+        }
+    }
+}

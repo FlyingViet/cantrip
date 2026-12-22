@@ -20,7 +20,7 @@ private final class LocationBackendFixture: Backend {
 
 extension SessionTabTests {
     /// A paired device's location: parsed and coarsened, attached as a hidden note to that
-    /// message's backend prompt only, with the Mac's location as the stated fallback.
+    /// message's backend prompt only, with the Mac's location as the stated fallback for weather only.
     @MainActor
     static func testRemoteClientLocation() async throws {
         // Parsing: coarse by default, precise on request, stale or malformed fixes rejected.
@@ -83,10 +83,13 @@ extension SessionTabTests {
         precondition(note.contains("my iPhone, which is in Mountain View, CA (37.39, -122.08), rounded to about 1 km")
                      && note.contains("time zone America/Los_Angeles") && note.contains("not the Mac's")
                      && note.contains("name the place you used") && note.contains(#"set "near" to "Mountain View, CA""#)
-                     && note.contains("Don't save this location") && !note.contains("Home City"), note)
+                     && note.contains("Don't save this location") && !note.contains("Home City")
+                     && note.contains("A city or address I state in this conversation replaces every other location")
+                     && note.contains("Pass the place as `address` to uber_eats_search"), note)
         let fallback = RemoteClientContextNote.note(for: nil, macLocation: "Home City, CA (1.00, 2.00)")
         precondition(fallback.contains("isn't sharing its location") && fallback.contains("the Mac's location, Home City, CA")
-                     && fallback.contains("say in your reply that you used the Mac's location"), fallback)
+                     && fallback.contains("say in your reply that you used the Mac's location")
+                     && fallback.contains("Only for weather and local time") && fallback.contains("don't search; ask me for the city or address"), fallback)
 
         // Through the paired API.
         let settings = AppSettings.shared
@@ -136,9 +139,11 @@ extension SessionTabTests {
         precondition(status2 == 202)
         try await waitForJournalTest { backend.requests.count == 2 }
         precondition(backend.requests[1].prompt.contains("isn't sharing its location")
-                     && backend.requests[1].prompt.contains("used the Mac's location")
+                     && backend.requests[1].prompt.contains("never use the Mac's city")
+                     && backend.requests[1].prompt.contains("offer that I turn on Share location")
+                     && !backend.requests[1].prompt.contains("used the Mac's location")
                      && !backend.requests[1].prompt.contains("Mountain View"),
-                     "a device that shares nothing gets the Mac fallback, not the last location")
+                     "near me without a location asks or offers sharing, never the Mac's or the last location")
 
         // Queued while busy: the note travels with that message when it runs.
         let status3 = try await post(#"{"text":"Is it raining there?","mode":"queue",\#(located)}"#)

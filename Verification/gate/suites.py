@@ -36,7 +36,7 @@ SWIFT_FILTER = "|".join([
     "ClusterParityXCTests", "ClusterKernelXCTests", "ClusterHostXCTests",
     "MainThreadWatchXCTests",
     "ClusterDevicesPageXCTests", "ClusterSettingsXCTests", "SingleDeviceSettingsParityXCTests",
-    "VoiceDisplayXCTests", "VoiceDisplayRelayXCTests", "VoiceFoodXCTests",
+    "VoiceDisplayXCTests", "VoiceDisplayRelayXCTests", "VoiceFoodXCTests", "NearMeTextXCTests", "UberEatsCardAddressXCTests",
     "ClusterPAKEXCTests", "ClusterAdoptionXCTests", "ClusterAdoptionHostXCTests", "AppAttestXCTests", "ActionCardFromAnywhereXCTests",
 ])
 TRACE_FILES = ("limit_classification.json", "replay_window.json", "sse_traces.json", "failover_traces.json",

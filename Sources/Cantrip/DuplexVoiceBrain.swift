@@ -508,6 +508,7 @@ enum DuplexVoiceConversationContext {
         var promptByThread: [UUID: String] = [:]
         var pendingUser: String?
         var pendingThreadID: UUID?
+        var pendingDate: Date?
         var previous: ChatMessage?
 
         for message in messages[startIndex...] {
@@ -522,6 +523,7 @@ enum DuplexVoiceConversationContext {
                     pendingUser = pending + "\n" + cleaned
                 } else {
                     pendingUser = cleaned
+                    pendingDate = message.createdAt
                     pendingThreadID = message.threadID ?? message.id
                 }
                 if let tid = pendingThreadID, let text = pendingUser {
@@ -559,7 +561,8 @@ enum DuplexVoiceConversationContext {
                     turn: DuplexVoiceTurn(
                         user: clip(user, to: 220),
                         assistant: clip(VoiceSpeech.spokenText(cleaned, limit: 360), to: 360),
-                        source: .chat
+                        source: .chat,
+                        timestamp: pendingDate ?? .distantPast
                     )
                 ))
                 pendingUser = nil
@@ -646,6 +649,12 @@ enum DuplexVoiceConversationContext {
         """
     }
 
+    private static let contextLead = "[Context from active voice conversation"
+    static let requestLead = "Voice request: "
+
+    /// A saved message the voice brain wrote when it handed work over, not the user.
+    static func isDelegated(_ text: String) -> Bool { text.hasPrefix(contextLead) || text.hasPrefix(requestLead) }
+
     /// Prepends bounded live voice conversation context to a delegated prompt so Cantrip Home or
     /// Familiar has full visibility into recent voice-only turns that are not in the chat
     /// transcript yet. Returns `prompt` unchanged when there are no prior voice turns.
@@ -658,8 +667,8 @@ enum DuplexVoiceConversationContext {
         guard !trimmed.isEmpty, !recentVoiceTurns.isEmpty else { return trimmed }
 
         let window = Array(recentVoiceTurns.suffix(maxDelegationContextTurns))
-        let footer = "\n\nVoice request: \(trimmed)"
-        let header = "[Context from active voice conversation — use this to resolve follow-ups, locations, or references:\n"
+        let footer = "\n\n\(requestLead)\(trimmed)"
+        let header = "\(contextLead) — use this to resolve follow-ups, locations, or references:\n"
         let closing = "]"
         let budget = min(maxDelegationContextChars, max(0, maxLength - header.count - closing.count - footer.count))
         guard budget >= 120 else { return String(trimmed.prefix(maxLength)) }
@@ -1642,7 +1651,7 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
               - Personal data (`personal`): calendar events, trips, flight status, email search/read, travel mail, iMessage chats/read, and contacts.
               - Smart home, finances & docs (`homelab`, read-only): Home Assistant sensor/device states & history, personal finance accounts/spending/transactions, Paperless documents, and homelab status.
               - Spotify (`spotify`, read + safe controls): check now playing, playlists, top artists/tracks, history, and catalog search; AND directly control playback (play, pause, skip, previous, queue, shuffle via `spotify_playback`), save/like tracks or albums (`spotify_save`), add tracks to playlists (`spotify_add_tracks`), or create playlists (`spotify_create_playlist`).
-              - Travel & Uber (`seats_aero`, `kiwi`, `uber`, read-only): search award flights, deals, upgrade space, and hotel points (`seats_aero`), cash flights (`kiwi`), Uber Eats restaurants, menus, cart preview, and live order tracking, and Uber Rides status & live price/ETA estimates (`uber`). IMPORTANT LATENCY RULE: `uber` tools drive a live browser (often 15–45 seconds). Whenever a user asks for a live drive-time/ETA estimate, Uber price quote, or Uber Eats search/menu—especially on Apple Watch—DO NOT stall the live voice call waiting on `uber` tools in-turn; instead IMMEDIATELY say you'll take a look (e.g. "Let me check the ETA and Uber estimate for you—I'll let you know in a second.") and emit [[DELEGATE: ...]] so the lookup runs asynchronously and you announce the result aloud as soon as it finishes!
+              - Travel & Uber (`seats_aero`, `kiwi`, `uber`, read-only): search award flights, deals, upgrade space, and hotel points (`seats_aero`), cash flights (`kiwi`), Uber Eats restaurants, menus, cart preview, and live order tracking, and Uber Rides status & live price/ETA estimates (`uber`). IMPORTANT LATENCY RULE: `uber` tools drive a live browser (often 15–45 seconds). Whenever a user asks for a live drive-time/ETA estimate, Uber price quote, or Uber Eats search/menu—especially on Apple Watch—DO NOT stall the live voice call waiting on `uber` tools in-turn; instead IMMEDIATELY say you'll take a look (e.g. "Let me check the ETA and Uber estimate for you—I'll let you know in a second.") and emit [[DELEGATE: ...]] so the lookup runs asynchronously and you announce the result aloud as soon as it finishes! Name the city, or the address the user said, in the [[DELEGATE: ...]]; when neither the user nor their device has said where they are, ask first and don't delegate.
               - Notion (`notion`, read-only): search and read Notion pages, markdown, blocks, comments, and databases.
               - Live weather & Cantrip status (`bash` with read-only `cantrip` commands only): `cantrip weather "<place>"`, `cantrip tab list`, `cantrip tab read <ID>`, `cantrip schedule list`, `cantrip handoffs`, `cantrip build-queue`, `cantrip sim list`, `cantrip mascot list`, `cantrip muse status|feeds|requests|log`, and `cantrip status`.\(memoryDirectBullet)
               - Web (`web_search`, `web_fetch`): quick facts, hours, directions/place info, and current news.
@@ -1684,16 +1693,9 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
             """)
         }
 
-        if let clientLocation = seed.clientLocation {
-            sections.append(
-                RemoteClientContextNote.note(
-                    for: clientLocation,
-                    macLocation: seed.locationLabel
-                )
-            )
-        } else if let location = seed.locationLabel?.trimmingCharacters(in: .whitespacesAndNewlines), !location.isEmpty {
-            sections.append("Approximate current local area (only when the user asks about local weather/places without naming another city): \(location)")
-        }
+        // The Mac's area stands in for weather and local time only: its owner may be in another city.
+        let macArea = seed.locationLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
+        sections.append(RemoteClientContextNote.note(for: seed.clientLocation, macLocation: macArea?.isEmpty == false ? macArea : nil))
 
         if let priorContext = DuplexVoiceConversationContext.formatPriorContextSection(turns: seed.priorTurns) {
             sections.append("""

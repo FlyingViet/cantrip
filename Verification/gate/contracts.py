@@ -773,6 +773,13 @@ CONTRACTS = [
         (VOICE_FOOD, 'case .cart: "uber_eats_cart"', 'case .cart: "uber_eats_place_order"'),
     ),
     Contract(
+        "contract-said-place-reaches-delegated-work",
+        "the place said in a voice call goes with the brain's turn and with work handed to Cantrip",
+        [(VOICE_GATEWAY, ["whereabouts.hear(utterance)", "if let note = whereabouts.note { contextualized +=",
+                          "let place = whereabouts.note.map", "+ place, kind: kind)"])],
+        (VOICE_GATEWAY, "+ place, kind: kind)", ", kind: kind)"),
+    ),
+    Contract(
         "contract-voice-displays-asked-for",
         "displays go only to a client that says it draws them, and never to the Watch",
         [(VOICE_GATEWAY, ['if delegationKind != "watch", (obj["displays"] as? Int ?? 0) > 0 {',

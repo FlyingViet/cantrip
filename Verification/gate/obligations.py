@@ -918,7 +918,12 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
               "displays gets none"),
         suite("suite-voice-food", ["VoiceFoodXCTests"],
               "Uber Eats by voice shows the tools' dishes, fees and total as returned, adds only what was asked for, "
-              "and has no way to place an order"),
+              "and has no way to place an order; it searches only at the place said in the call or the phone's, asks "
+              "when it knows neither, and shows no restaurants when the address didn't take"),
+        suite("suite-near-me-place", ["NearMeTextXCTests", "UberEatsCardAddressXCTests"],
+              "a typed near-me ask from a phone that shares no location tells the model to ask or offer sharing and "
+              "doesn't contain the Mac's city, a stated place is told to win over the phone's, and an Uber Eats card "
+              "names its delivery address or isn't shown"),
         suite("suite-familiar-approvals", ["FamiliarApprovalXCTests"],
               "Familiar's Approve with an edit, refused edits, Dismiss suppression and the Scout's open scope"),
         suite("suite-context-checkpoints", ["ContextCheckpointXCTests"],

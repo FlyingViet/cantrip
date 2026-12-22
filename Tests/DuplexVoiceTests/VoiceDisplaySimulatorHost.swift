@@ -70,7 +70,11 @@ final class VoiceDisplaySimulatorHost: XCTestCase {
             try? await Task.sleep(for: .milliseconds(1_200)) // check:allow-timer: stands in for the site's own time
             return VoiceFoodSample.output(call)
         }, image: { await VoiceFoodSample.photo($0) })
-        let server = RemoteControlServer(manager: SessionManager())
+        // The script asks through buttons, whose words never say where the user is: the chat before the call did.
+        let manager = SessionManager()
+        AppSettings.shared.cantripHomeEnabled = true
+        manager.familiarSession.messages = [ChatMessage(role: .user, text: "I'm in San Jose"), ChatMessage(role: .assistant, text: "Noted.")]
+        let server = RemoteControlServer(manager: manager)
         server.advertisesLANService = false
         server.start(port: port, token: key, servesLAN: false)
         defer {

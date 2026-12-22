@@ -609,7 +609,7 @@ function LocationSettings(): JSX.Element {
     writeFlag(SHARE_KEY, value);
     forgetFix();
     setShare(value);
-    if (value) check(precise); else setStatus("Off. Cantrip uses the Mac's location and says so.");
+    if (value) check(precise); else setStatus("Off. Weather uses the Mac's location; Cantrip asks where you are for anything near you.");
   };
   const setPrecision = (value: boolean) => {
     writeFlag(PRECISE_KEY, value);
@@ -618,7 +618,7 @@ function LocationSettings(): JSX.Element {
     if (share) check(value);
   };
   return (
-    <FormSection footer={`Off by default. While on, each message you send includes this PC's location, rounded to about 1 km unless Precise location is on, and its time zone, so weather and "near me" answers are for where you are. It comes from the Windows Location service only while Cantrip Gateway is open, goes only to your Mac over the paired connection, and isn't saved in Cantrip's memory. While off, Cantrip uses the Mac's location and says so.`}>
+    <FormSection footer={`Off by default. While on, each message you send includes this PC's location, rounded to about 1 km unless Precise location is on, and its time zone, so weather and "near me" answers are for where you are. It comes from the Windows Location service only while Cantrip Gateway is open, goes only to your Mac over the paired connection, and isn't saved in Cantrip's memory. While off, weather uses the Mac's location, and Cantrip asks where you are before it looks for food, rides or places near you.`}>
       <FormRow label="Share location with messages">
         <input type="checkbox" class="switch" checked={share} aria-label="Share location with messages"
           onChange={(event) => setSharing((event.target as HTMLInputElement).checked)} />

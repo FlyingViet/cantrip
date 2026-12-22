@@ -3,7 +3,8 @@ import Foundation
 /// The Uber Eats tools a voice call runs by itself. Placing an order, changing the address and clearing
 /// the cart are not here on purpose: those go to Cantrip, which asks for a yes every time.
 enum VoiceFoodCall: Equatable, Sendable {
-    case search(String)
+    /// `address` is where to deliver; nil only when the user chose the address saved in their account.
+    case search(String, address: String?)
     case menu(store: String, name: String)
     case add(store: String, item: String, quantity: Int, options: [String])
     case cart
@@ -19,7 +20,10 @@ enum VoiceFoodCall: Equatable, Sendable {
 
     var arguments: [String: Any] {
         switch self {
-        case .search(let query): return ["query": query]
+        case .search(let query, let address):
+            var arguments: [String: Any] = ["query": query]
+            if let address { arguments["address"] = address }
+            return arguments
         case .menu(let store, _): return ["store": store]
         case .add(let store, let item, let quantity, let options):
             var arguments: [String: Any] = ["store": store, "item_name": item, "quantity": quantity]
@@ -58,6 +62,8 @@ final class VoiceFood {
     /// The longest text a tap may send.
     static let maximumSaid = 200
 
+    /// Where the user is; the relay shares its own, which every client's call has.
+    var whereabouts = VoiceWhereabouts()
     private(set) var stores: [Store] = []
     private(set) var store: Store?
     private(set) var dishes: [Dish] = []
@@ -68,6 +74,12 @@ final class VoiceFood {
     /// Several dishes matched, or one needs a choice before it can go in the cart.
     private var which: (dishes: [String], quantity: Int)?
     private var pending: (addition: Addition, missing: [Choice])?
+    /// "Where should it be delivered?" was asked, so the next words are the place for this search.
+    private var awaitsPlace: String?
+    /// The user said to use the address saved in their account.
+    private var usesSavedAddress = false
+    /// What was looked for last, searched again when the user corrects where they are.
+    private var lastQuery: String?
     /// A restaurant asked for by name before any search: its menu opens when the search returns.
     private var wantedStore: String?
     /// What each button drawn in this call does, by the words it sends back.
@@ -82,6 +94,7 @@ final class VoiceFood {
         guard let tap = taps[words] else { return nil }
         let choice = pending
         awaitsQuery = false
+        awaitsPlace = nil
         which = nil
         pending = nil
         switch tap {
@@ -109,25 +122,30 @@ final class VoiceFood {
     /// nil when the words aren't about ordering food. `onScreen` is the display being looked at.
     func handle(_ raw: String, onScreen: String?) -> Step? {
         let text = VoiceCommands.normalized(raw).replacingOccurrences(of: #"\buber ?eat(?:s|'s)?\b"#, with: "uber eats", options: .regularExpression)
-        let asked = awaitsQuery, choosing = which, choice = pending
+        let asked = awaitsQuery, choosing = which, choice = pending, waiting = awaitsPlace
         awaitsQuery = false
         which = nil
         pending = nil
+        awaitsPlace = nil
         if VoiceCommands.matches(#"(?:no|nope|never ?mind|cancel|stop|forget it|not now)(?: .*)?"#, text) {
-            return asked || choosing != nil || choice != nil ? Step(spoken: "Okay.") : nil
+            // "No, Toronto" corrects the place instead.
+            if let step = placed(raw, text, waiting: waiting, onScreen: onScreen) { return step }
+            return asked || choosing != nil || choice != nil || waiting != nil ? Step(spoken: "Okay.") : nil
         }
         if let choice, let step = answer(choice.addition, choice.missing, text) { return step }
         if let choosing {
             if let dish = Self.pick(text, from: choosing.dishes) { return add(dish, quantity: choosing.quantity, options: []) }
         }
 
-        // Money, addresses and orders on their way are Cantrip's.
+        if let step = placed(raw, text, waiting: waiting, onScreen: onScreen) { return step }
+
+        // Money, saved addresses and orders on their way are Cantrip's.
         if VoiceCommands.matches(#".*\b(?:place|check ?out|pay|submit|clear|empty|remove|delete|track|tracking|arriv\w*|where|reorder|address|tip|past|last)\b.*"#, text) { return nil }
 
         if text.contains("uber eats") {
             if text.contains("cart") { return openCart() }
             if let name = VoiceCommands.groups(#".*\bmenu (?:for|from|at|of) (?:the )?(.+?)(?: (?:on|from|in) uber eats)?"#, text)?.first ?? nil { return openMenu(name) }
-            let query = Self.query(text)
+            let query = Self.query(withoutPlace(raw, text))
             guard !query.isEmpty else {
                 awaitsQuery = true
                 return Step(spoken: "What are you in the mood for?")
@@ -135,7 +153,7 @@ final class VoiceFood {
             return search(query)
         }
         if asked {
-            let query = Self.query(text)
+            let query = Self.query(withoutPlace(raw, text))
             if !query.isEmpty, query.split(separator: " ").count <= 5 { return search(query) }
         }
         guard let onScreen, onScreen.hasPrefix("food-") else { return nil }
@@ -151,6 +169,61 @@ final class VoiceFood {
         return nil
     }
 
+    // MARK: Where to deliver
+
+    /// The place was said, corrected or asked for. nil when these words are about something else, or when the
+    /// place comes with a request of its own ("Thai food in Toronto on Uber Eats").
+    private func placed(_ raw: String, _ text: String, waiting: String?, onScreen: String?) -> Step? {
+        let isShopping = waiting != nil || onScreen?.hasPrefix("food-") == true
+        if isShopping, waiting != nil || text.contains("use "),
+           text.range(of: #"\bsaved (?:delivery )?address\b"#, options: .regularExpression) != nil, let query = waiting ?? lastQuery {
+            usesSavedAddress = true
+            whereabouts.stated = nil
+            return search(query)
+        }
+        let wantsPhone = VoiceStatedPlace.wantsPhoneLocation(raw)
+        if isShopping, wantsPhone, let query = waiting ?? lastQuery {
+            usesSavedAddress = false
+            whereabouts.stated = nil
+            guard whereabouts.phone != nil else {
+                awaitsPlace = query
+                return Step(spoken: "I still can't see your phone's location. Say the city or address, or turn on Share location in Settings.")
+            }
+            return search(query)
+        }
+        guard whereabouts.isSpeech else { return nil }
+        var place = VoiceStatedPlace.find(in: raw)
+        if place == nil, waiting != nil { place = VoiceStatedPlace.answer(raw) }
+        if place == nil, onScreen == Self.searchID, let corrected = VoiceStatedPlace.correction(raw),
+           Self.pick(corrected, from: stores.map(\.name)) == nil { place = corrected }
+        guard let place else {
+            if waiting != nil, VoiceCommands.matches(#"(?:yes|yeah|yep|sure|okay|ok|home|at home|work|near me|here|right here)"#, text) {
+                awaitsPlace = waiting
+                return Step(spoken: "Which city or address?")
+            }
+            return nil
+        }
+        whereabouts.stated = place
+        usesSavedAddress = false
+        let own = Self.query(withoutPlace(raw, text))
+        if text.contains("uber eats"), !own.isEmpty { return nil }
+        guard isShopping, let query = waiting ?? lastQuery else { return nil }
+        // "Actually I'm in Toronto, find pizza": what was asked now, else the same search there.
+        let asksMore = VoiceCommands.matches(#".*\b(?:find|search|look for|show me|get me|i want)\b.*"#, text)
+        return search(asksMore && !own.isEmpty && own.split(separator: " ").count <= 5 ? own : query)
+    }
+
+    private func withoutPlace(_ raw: String, _ text: String) -> String {
+        guard let place = VoiceStatedPlace.find(in: raw) ?? whereabouts.stated else { return text }
+        return VoiceCommands.normalized(VoiceStatedPlace.removing(place, from: raw))
+            .replacingOccurrences(of: #"\buber ?eat(?:s|'s)?\b"#, with: "uber eats", options: .regularExpression)
+    }
+
+    private func askWhere(_ query: String) -> Step {
+        awaitsPlace = query
+        return Step(spoken: "Where should it be delivered? Say the city or address, or turn on Share location in Settings.")
+    }
+
     /// `[[FOOD: search | thai]]`: the brain understood a request the words above didn't. It can only add a
     /// dish that shares a word with what the user just said, and more than one only when they said a number.
     func handleTag(_ raw: String, said: String) -> Step? {
@@ -158,7 +231,9 @@ final class VoiceFood {
         guard let op = fields.first?.lowercased() else { return nil }
         let value = fields.count > 1 ? fields[1] : ""
         switch op {
-        case "search" where !value.isEmpty: return search(value)
+        case "search" where !value.isEmpty:
+            if fields.count > 2 { hear(place: fields[2], said: said) }
+            return search(value)
         case "menu" where !value.isEmpty: return openMenu(value)
         case "cart": return openCart()
         case "add" where store != nil:
@@ -170,16 +245,37 @@ final class VoiceFood {
         }
     }
 
+    /// A place the brain passes on counts only when the user just said all of it. A region's code it added
+    /// ("ON", "CA") is left off, so it can't move the city.
+    private func hear(place: String, said: String) {
+        guard whereabouts.isSpeech else { return }
+        let heard = Self.words(said), written = Set(said.split { !$0.isLetter && !$0.isNumber }.map(String.init))
+        var parts = place.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        // "LA" was said only as "LA": "on" and "or" are words, not Ontario and Oregon.
+        func isSaid(_ part: String) -> Bool {
+            part.count <= 3 ? written.contains(part) : !Self.words(part).isEmpty && Self.words(part).isSubset(of: heard)
+        }
+        while parts.count > 1, let last = parts.last, last.count <= 3, !isSaid(last) { parts.removeLast() }
+        guard !parts.isEmpty, parts.allSatisfy(isSaid) else { return }
+        whereabouts.stated = parts.joined(separator: ", ")
+        usesSavedAddress = false
+    }
+
     private func search(_ query: String) -> Step {
+        let address = usesSavedAddress ? nil : whereabouts.place
+        lastQuery = query
+        guard address != nil || usesSavedAddress else { return askWhere(query) }
         wantedStore = nil
-        return Step(call: .search(query), display: VoiceDisplay(id: Self.searchID, kind: "list", title: query.prefix(1).uppercased() + query.dropFirst(), subtitle: nil),
-                    spoken: "Looking for \(query) on Uber Eats.")
+        let near = whereabouts.stated.map { " near \($0)" } ?? ""
+        return Step(call: .search(query, address: address), display: VoiceDisplay(id: Self.searchID, kind: "list", title: query.prefix(1).uppercased() + query.dropFirst(), subtitle: nil),
+                    spoken: "Looking for \(query)\(near) on Uber Eats.")
     }
 
     private func openMenu(_ name: String) -> Step {
         guard let match = Self.pick(name, from: stores.map(\.name)), let found = stores.first(where: { $0.name == match }) else {
             var step = search(name)
             wantedStore = name
+            guard step.call != nil else { return step }
             step.spoken = "Let me find \(name) on Uber Eats."
             return step
         }
@@ -263,16 +359,33 @@ final class VoiceFood {
             return Step(spoken: "I couldn't reach Uber Eats just now. Try again in a moment.")
         }
         switch call {
-        case .search(let query): return applySearch(query, root)
+        case .search(let query, let address): return applySearch(query, address, root)
         case .menu(let url, let name): return applyMenu(url, name, root)
         case .add(_, let item, let quantity, let options): return applyAdd(.init(item: item, quantity: quantity, options: options), root)
         case .cart: return applyCart(root)
         }
     }
 
-    private func applySearch(_ query: String, _ root: [String: Any]) -> Step {
+    private func applySearch(_ query: String, _ address: String?, _ root: [String: Any]) -> Step {
+        let city = Self.text(root["delivery_city"])?.split(separator: ",").prefix(2).joined(separator: ",")
+        let used = Self.text(root["address"]) ?? city
+        // Restaurants for another place are worse than none, and so are ones that don't say where they are for.
+        guard root["ok"] as? Bool != false, let used else {
+            stores = []
+            guard root["address_not_set"] != nil || root["needs_address"] != nil || root["ok"] as? Bool != false else {
+                return Step(spoken: "I couldn't search Uber Eats just now. Try again in a moment.")
+            }
+            usesSavedAddress = false
+            guard address != nil else { return askWhere(query) }
+            awaitsPlace = query
+            let place = whereabouts.stated ?? "where your phone is"
+            return Step(spoken: "I couldn't set the delivery address to \(place), so I'm not showing any restaurants. What's the full address, with the city?")
+        }
+        let isNear = root["address_approximate"] as? Bool == true
+        let delivery = isNear ? "Near \(city ?? used)" : "Delivering to \(used)"
+        let near = city?.split(separator: ",").first.map { " near \($0)" } ?? ""
         let found = (root["restaurants"] as? [[String: Any]] ?? []).filter { Self.text($0["name"]) != nil && Self.text($0["url"]) != nil }
-        guard !found.isEmpty else { return Step(spoken: "I didn't find anything for \(query) on Uber Eats.") }
+        guard !found.isEmpty else { return Step(spoken: "I didn't find anything for \(query)\(near) on Uber Eats.") }
         stores = found.prefix(12).map { .init(name: Self.storeName($0["name"])!, url: Self.text($0["url"])!) }
         // "Benefits apply" on every row says nothing about any of them.
         let promos = found.map { ($0["promos"] as? [String])?.first.flatMap(Self.text) }
@@ -295,10 +408,10 @@ final class VoiceFood {
         }
         let count = list.items.count
         var display = VoiceDisplay(id: Self.searchID, kind: "list", title: query.prefix(1).uppercased() + query.dropFirst(),
-                                   subtitle: "\(count) \(count == 1 ? "place" : "places") on Uber Eats", complete: true)
+                                   subtitle: "\(count) \(count == 1 ? "place" : "places") · \(delivery)", complete: true)
         display.blocks = [list]
         let names = stores.prefix(2).map(\.name).joined(separator: " and ")
-        return Step(display: display, spoken: count == 1 ? "I found \(names). Want the menu?" : "I found \(count) places, like \(names). Which menu do you want?")
+        return Step(display: display, spoken: count == 1 ? "I found \(names)\(near). Want the menu?" : "I found \(count) places\(near), like \(names). Which menu do you want?")
     }
 
     private func applyMenu(_ url: String, _ name: String, _ root: [String: Any]) -> Step {
@@ -433,7 +546,8 @@ final class VoiceFood {
     private static let filler: Set<String> = ["uber", "eats", "find", "search", "look", "up", "for", "on", "in", "from", "show", "me", "some", "any", "food",
                                               "restaurant", "restaurants", "place", "places", "near", "nearby", "here", "order", "ordering", "i", "want", "to", "get", "can", "you",
                                               "we", "us", "please", "what", "what's", "are", "is", "there", "the", "a", "an", "open", "delivery", "delivered", "options", "of", "something",
-                                              "i'd", "like", "let's", "let", "have", "using", "with", "pull", "bring", "good", "that", "do", "they", "my", "see", "eat", "i'm", "i'll", "craving"]
+                                              "i'd", "like", "let's", "let", "have", "using", "with", "pull", "bring", "good", "that", "do", "they", "my", "see", "eat", "i'm", "i'll", "craving",
+                                              "around", "deliver", "address", "location", "actually", "currently", "now", "instead", "no", "current", "use", "where", "ones", "again", "same", "results"]
 
     static func query(_ text: String) -> String {
         text.split(separator: " ").map(String.init).filter { !filler.contains($0) }.joined(separator: " ")

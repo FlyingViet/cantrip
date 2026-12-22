@@ -8,6 +8,7 @@ final class VoiceDisplayRelayXCTests: XCTestCase {
     private final class ScriptedBrain: DuplexVoiceBrain, @unchecked Sendable {
         private let lock = NSLock()
         private var heard: [String] = []
+        nonisolated(unsafe) var systemPrompt = ""
         var utterances: [String] { lock.withLock { heard } }
         var modelLabel: String { "scripted" }
         func warmUp() {}
@@ -18,6 +19,8 @@ final class VoiceDisplayRelayXCTests: XCTestCase {
                     for piece in VoiceDisplayXCTests.recipe.split(separator: "\n", omittingEmptySubsequences: false) {
                         onEvent(.delta(String(piece) + "\n"))
                     }
+                } else if utterance.contains("User says: Track") || utterance.hasPrefix("Track") {
+                    onEvent(.delta("Let me check. [[DELEGATE: Track the order]]"))
                 } else {
                     onEvent(.delta("Sixteen ounces."))
                 }
@@ -39,6 +42,22 @@ final class VoiceDisplayRelayXCTests: XCTestCase {
         fetchedAt: Date(timeIntervalSince1970: 1_797_976_800))
 
     private var restore: [() -> Void] = []
+    private static let phone: [String: Any] = ["latitude": 37.34, "longitude": -121.89, "label": "San Jose, CA, United States", "device": "iPhone"]
+
+    /// Every food call made, in order.
+    private final class FoodLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var made: [VoiceFoodCall] = []
+        var calls: [VoiceFoodCall] { lock.withLock { made } }
+        func add(_ call: VoiceFoodCall) { lock.withLock { made.append(call) } }
+    }
+
+    private func recordFood() -> FoodLog {
+        let live = VoiceFoodTools.current, log = FoodLog()
+        VoiceFoodTools.current = .init(run: { log.add($0); return VoiceFoodSample.output($0) }, image: { _ in nil })
+        restore.append { VoiceFoodTools.current = live }
+        return log
+    }
 
     override func tearDown() async throws {
         restore.reversed().forEach { $0() }
@@ -47,18 +66,24 @@ final class VoiceDisplayRelayXCTests: XCTestCase {
     }
 
     @MainActor
-    private func connect(displays: Bool, brain: ScriptedBrain) async throws -> (ws: URLSessionWebSocketTask, worker: XCTLocalMockSpeechIOWorker) {
+    private func connect(displays: Bool, brain: ScriptedBrain, location: [String: Any]? = VoiceDisplayRelayXCTests.phone,
+                         delegate: DuplexHomeDelegationBridge.Executor? = nil) async throws -> (ws: URLSessionWebSocketTask, worker: XCTLocalMockSpeechIOWorker) {
         let gateway = DuplexVoiceGateway.shared
-        let (read, write, location, memory, factory) = (gateway.readConfig, gateway.writeConfig, gateway.locationLabelProvider,
+        let (read, write, label, memory, factory) = (gateway.readConfig, gateway.writeConfig, gateway.locationLabelProvider,
                                                         gateway.readMemoryConfig, gateway.brainFactory)
         gateway.resetForTests()
         let worker = XCTLocalMockSpeechIOWorker()
         let workerPort = try await worker.start()
         gateway.readConfig = { (true, "http://127.0.0.1:\(workerPort)") }
         gateway.writeConfig = { _, _ in }
-        gateway.locationLabelProvider = { nil }
+        // The Mac's own city: nothing near the user may use it.
+        gateway.locationLabelProvider = { "Portland, OR" }
+        gateway.delegationExecutor = delegate
         gateway.readMemoryConfig = { (false, "") }
-        gateway.brainFactory = { _ in brain }
+        gateway.brainFactory = { seed in
+            brain.systemPrompt = CantripDuplexVoiceBrain.buildSystemPrompt(seed: seed)
+            return brain
+        }
         let server = RemoteControlServer(manager: SessionManager())
         server.advertisesLANService = false
         let port = try DuplexVoiceHostXCTests.freePort()
@@ -76,13 +101,14 @@ final class VoiceDisplayRelayXCTests: XCTestCase {
             gateway.resetForTests()
             gateway.readConfig = read
             gateway.writeConfig = write
-            gateway.locationLabelProvider = location
+            gateway.locationLabelProvider = label
             gateway.readMemoryConfig = memory
             gateway.brainFactory = factory
         }
         var start: [String: Any] = ["type": "session.start", "sessionId": "display-relay", "codec": "pcm16", "sampleRate": 24_000,
                                     "channels": 1, "frameMs": 20, "systemHint": "Familiar personal voice assistant"]
         if displays { start["displays"] = 1 }
+        start["location"] = location
         try await send(ws, start)
         _ = try await events(ws) { $0.last?["type"] as? String == "session.ready" }
         return (ws, worker)
@@ -246,4 +272,97 @@ final class VoiceDisplayRelayXCTests: XCTestCase {
         XCTAssertTrue(brain.utterances.isEmpty, "A page's words are never the user's")
         XCTAssertTrue(spoken(worker).contains("Looking for thai on \(VoiceFood.service)."))
     }
+
+    /// Voice, no phone location: the call asks where, and nothing is searched for the Mac's city.
+    @MainActor
+    func testNearMeByVoiceWithoutALocationAsksAndNeverUsesTheMacsCity() async throws {
+        let log = recordFood(), brain = ScriptedBrain()
+        let (ws, worker) = try await connect(displays: true, brain: brain, location: nil)
+        try await say(ws, "Find thai food near me on uber eats")
+        _ = try await events(ws) { ($0.last?["text"] as? String)?.hasPrefix("Where should it be delivered?") == true }
+        XCTAssertEqual(log.calls, [])
+        XCTAssertTrue(spoken(worker).contains("Where should it be delivered? Say the city or address, or turn on Share location in Settings."))
+        // What the voice model is told for everything the Mac doesn't answer itself (rides, places).
+        XCTAssertTrue(brain.systemPrompt.contains("never use the Mac's city") && brain.systemPrompt.contains("offer that I turn on Share location"))
+        XCTAssertTrue(brain.systemPrompt.contains("Only for weather and local time, when I named no place, use the Mac's location, Portland, OR"))
+        XCTAssertFalse(brain.systemPrompt.contains("Approximate current local area"))
+
+        try await say(ws, "Toronto")
+        _ = try await events(ws) { self.display($0.last)?["complete"] as? Bool == true }
+        XCTAssertEqual(log.calls, [.search("thai", address: "Toronto")])
+    }
+
+    /// A city said mid-call is the next search's address, whatever the phone says, and goes with delegated work.
+    @MainActor
+    func testACitySaidMidCallIsTheNextSearchsAddressAndReachesDelegatedWork() async throws {
+        let log = recordFood(), brain = ScriptedBrain()
+        let delegated = Delegated()
+        let (ws, _) = try await connect(displays: true, brain: brain) { request, _ in
+            delegated.prompts.append(request.prompt)
+            return .init(callID: request.callID, ok: true, spoken: "Done.", summary: "Done.", error: nil)
+        }
+        try await say(ws, "Find thai food near me on uber eats")
+        _ = try await events(ws) { self.display($0.last)?["complete"] as? Bool == true }
+        XCTAssertEqual(log.calls, [.search("thai", address: VoiceFoodSample.phoneAddress)])
+
+        try await say(ws, "No, I'm in Toronto")
+        _ = try await events(ws) { self.display($0.last)?["complete"] as? Bool == true }
+        XCTAssertEqual(log.calls.last, .search("thai", address: "Toronto"))
+        try await say(ws, "Find sushi on uber eats")
+        _ = try await events(ws) { self.display($0.last)?["complete"] as? Bool == true }
+        XCTAssertEqual(log.calls.last, .search("sushi", address: "Toronto"))
+
+        // Enough turns that the correction is no longer among the recent ones sent along.
+        for _ in 0..<5 {
+            try await say(ws, "How many ounces in a pound")
+            _ = try await events(ws) { ($0.last?["text"] as? String) == "Sixteen ounces." && $0.last?["final"] as? Bool == true }
+        }
+        try await say(ws, "Track my order")
+        _ = try await events(ws) { $0.last?["type"] as? String == "delegate.result" }
+        XCTAssertTrue(try XCTUnwrap(brain.utterances.last).contains(#"want delivery to: "Toronto""#))
+        XCTAssertEqual(delegated.prompts.count, 1)
+        XCTAssertTrue(try XCTUnwrap(delegated.prompts.first).contains(#"want delivery to: "Toronto""#), delegated.prompts.first ?? "")
+        XCTAssertFalse(try XCTUnwrap(delegated.prompts.first).contains("I'm in Toronto"), "The turn that said it is too old to be sent along")
+    }
+
+    /// A button's words are the model's, so a city in them is neither the user's place nor a search word.
+    @MainActor
+    func testACityOnAButtonIsNeverTakenAsSaid() async throws {
+        let log = recordFood(), brain = ScriptedBrain()
+        let (ws, _) = try await connect(displays: true, brain: brain)
+        try await send(ws, ["type": "display.say", "text": "Find thai food in Vancouver on uber eats"])
+        _ = try await events(ws) { self.display($0.last)?["complete"] as? Bool == true }
+        XCTAssertEqual(log.calls, [.search("thai", address: VoiceFoodSample.phoneAddress)])
+
+        // One the brain answers: kept as a tap, so the next call doesn't hear it either.
+        try await send(ws, ["type": "display.say", "text": "I'm in Vancouver, tell me a fact"])
+        _ = try await events(ws) { ($0.last?["text"] as? String) == "Sixteen ounces." && $0.last?["final"] as? Bool == true }
+        XCTAssertFalse(try XCTUnwrap(brain.utterances.last).contains("want delivery to"), brain.utterances.last ?? "")
+        try await say(ws, "How many ounces in a pound", epoch: 2)
+        _ = try await events(ws) { ($0.last?["text"] as? String) == "Sixteen ounces." && $0.last?["final"] as? Bool == true }
+        XCTAssertTrue(try XCTUnwrap(brain.utterances.last).contains("(Tapped: I'm in Vancouver, tell me a fact)"), brain.utterances.last ?? "")
+
+        // Said aloud, it counts.
+        try await say(ws, "Find thai food in Vancouver on uber eats", epoch: 2)
+        _ = try await events(ws) { self.display($0.last)?["complete"] as? Bool == true }
+        XCTAssertEqual(log.calls.last, .search("thai", address: "Vancouver"))
+    }
+
+    /// Clients without displays (the Watch, Cantrip Agent) keep the place too, and sharing turned off mid-call is told.
+    @MainActor
+    func testAClientWithoutDisplaysKeepsTheSaidPlaceAndLearnsWhenSharingStops() async throws {
+        let brain = ScriptedBrain()
+        let (ws, _) = try await connect(displays: false, brain: brain)
+        try await say(ws, "I'm in Toronto")
+        _ = try await events(ws) { $0.last?["final"] as? Bool == true && $0.last?["role"] as? String == "assistant" }
+        try await send(ws, ["type": "client.location"])
+        try await say(ws, "Find thai food near me on uber eats")
+        _ = try await events(ws) { $0.last?["final"] as? Bool == true && $0.last?["role"] as? String == "assistant" }
+        XCTAssertTrue(brain.utterances[0].contains(#"want delivery to: "Toronto""#))
+        XCTAssertFalse(brain.utterances[0].contains("isn't sharing its location"))
+        XCTAssertTrue(brain.utterances[1].contains(#"want delivery to: "Toronto""#) && brain.utterances[1].contains("isn't sharing its location"))
+    }
 }
+
+@MainActor
+private final class Delegated { var prompts: [String] = [] }

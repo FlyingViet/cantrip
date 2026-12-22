@@ -66,7 +66,9 @@
   "diff-familiar-reapproval-refused": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real HomeSuggestions refuses (409) to approve a card again after it was approved or dismissed, as the reference does, so a suggestion's work can't start twice"},
   "diff-familiar-approval-decisions": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real HomeSuggestions, through 20 recorded approvals (edited, refused, plain), 2 repeat approvals, a dismiss and the Scout prompt, decides as the reference does: an edited prompt is what runs, only for ask/createSpace; a dismissed topic stays out for a week; the Scout may suggest anything and works only after approval"},
   "suite-voice-displays": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "VoiceDisplayXCTests and VoiceDisplayRelayXCTests: recipe steps move by next/go back, weather shows and says only the tool's numbers, timers start/pause/add/finish, a client that didn't ask gets no displays"},
-  "suite-voice-food": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "VoiceFoodXCTests: dishes, fees and total as the Uber Eats tools returned them, only what was asked for is added, a tap on a restaurant's wording is that dish and never something the user said, and nothing can place an order"},
+  "suite-voice-food": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "VoiceFoodXCTests: dishes, fees and total as the Uber Eats tools returned them, only what was asked for is added, a tap on a restaurant's wording is that dish and never something the user said, and nothing can place an order; it searches only at the place said in the call or the phone's, asks when it knows neither, and shows no restaurants when the address didn't take"},
+  "suite-near-me-place": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "NearMeTextXCTests and UberEatsCardAddressXCTests: a typed near-me ask from a phone that shares no location tells the model to ask or offer sharing and doesn't contain the Mac's city, a stated place is told to win over the phone's, and an Uber Eats card names its delivery address or isn't shown"},
+  "contract-said-place-reaches-delegated-work": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the place said in a voice call goes with the brain's turn and with work handed to Cantrip"},
   "contract-voice-food-cannot-order": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a voice call itself runs only the Uber Eats search, menu, add-to-cart and cart tools"},
   "contract-voice-displays-asked-for": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "displays go only to a client that says it draws them, never to the Watch"},
   "suite-familiar-approvals": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "FamiliarApprovalXCTests: the approved suggestion carries the edited prompt; an edit to a link is refused and the card stays active"},
@@ -678,6 +680,26 @@
     "contract-voice-food-cannot-order",
     "contract-voice-displays-asked-for"
    ]
+  },
+  {
+   "id": "near-me-used-the-macs-city",
+   "title": "Uber Eats near me showed restaurants for another city: with no phone location the model was told to use the Mac's, no search carried a delivery address, and a corrected city went in as search words",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "pending install",
+    "clients": "pending install",
+    "evidence": "2026-12-22: in the action log every search of the failing conversation had no address, and the corrected city was in the query. The Uber server now returns an error and no restaurants when the address doesn't take (its own repository's tests, with saved pages). Here, broken implementations, each caught: a search with no place known goes ahead without asking; the phone's place wins over the one said; an answer for another address, or from a server that doesn't say, is shown; the Mac's city back in a near-me message; handed-over work without the said place; a card for an address that wasn't set; a place taken when only part of it was said; a city on a model-written button, or in saved handed-over work, taken as the user's. A small model given the old note searched the Mac's city, and given the new one asked for the address (one try each)."
+   },
+   "obligations": [
+    "suite-near-me-place",
+    "suite-voice-food",
+    "suite-voice-displays",
+    "contract-said-place-reaches-delegated-work"
+   ]
   }
  ],
  "unresolved_failures": [
@@ -1086,6 +1108,14 @@
    "summary": "Not seen on real devices: a display in a live call, the unfolded Duo's real hinge (the simulator reports none, so its test sets it by launch argument), and a timer's sound while a call holds the audio session or the phone is locked. No dish has been added to a real cart by voice.",
    "evidence": "2026-12-22: simulators only. The live Uber Eats search, menu and (empty) cart were read; nothing was added or ordered.",
    "closes_when": "With the host installed, the owner asks for a recipe and the weather in a call on the iPhone and the unfolded Duo, and hears a timer finish with the phone locked."
+  },
+  {
+   "id": "near-me-place-pending-install",
+   "entry": "near-me-used-the-macs-city",
+   "kind": "external wait",
+   "summary": "Not installed: the Mac needs this host and a restarted Uber server. For typed messages the place is chosen by the model from its instructions, so the test proves what it is told, not what every model answers. Ride estimates still take Uber's first pickup suggestion and report which one.",
+   "evidence": "2026-12-22: host tests and saved pages; live look-ups only, with the previous delivery address put back.",
+   "closes_when": "With both installed, the owner asks for Uber Eats near them away from the Mac, by text and by voice, and gets local restaurants or is asked where they are."
   }
  ],
  "referenced_suites": ["ios-fuzz-and-transcript", "watch-fuzz", "make-test", "feature-map"],

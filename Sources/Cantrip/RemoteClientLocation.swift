@@ -5,7 +5,7 @@ import Foundation
 /// Coarse (about 1 km) unless the client chose precise. Kept in memory only and attached to
 /// that message's backend prompt: never shown in the chat, journaled, logged or written to memory.
 struct RemoteClientLocation: Equatable, Sendable {
-    /// A fix older than this isn't used; the reply falls back to the Mac's location.
+    /// A fix older than this isn't used; the message counts as one without a location.
     static let maximumAge: TimeInterval = 15 * 60
     /// HTTP header carrying base64-encoded JSON location on binary uploads (e.g. Watch audio turns).
     static let headerName = "x-cantrip-location"
@@ -168,22 +168,45 @@ final class RemoteClientPlaceNames {
 }
 
 /// A message from a paired client: the location it carried, or nil when the device shares none
-/// (the model then uses the Mac's location and says so).
+/// (see `RemoteClientContextNote`).
 struct RemoteClientMessage: Equatable, Sendable {
     let location: RemoteClientLocation?
 }
 
-/// The hidden note a paired client's message carries to the model: where the device is, or that
-/// it shares no location and the Mac's is the fallback. Built when the message runs.
+/// The hidden note a paired client's message carries to the model: where the device is, or that it
+/// shares no location. The Mac may be in another city than its owner, so without a location the Mac
+/// stands in only for weather and local time; for anything near the user the model uses the place
+/// they stated or asks. Built when the message runs.
 enum RemoteClientContextNote {
-    static func note(for location: RemoteClientLocation?, macLocation: String?, now: Date = Date()) -> String {
+    /// The last word on where the user is, for text and voice alike.
+    static let statedPlaceRule = "A city or address I state in this conversation replaces every other location, a saved "
+        + "delivery address included, until I state another one. "
+    static let deliveryRule = "Pass the place as `address` to uber_eats_search (never in the search words), and name the place "
+        + "in your reply and in any request you hand on. "
+    static let unknownPlaceRule = "For anything near me (food delivery, rides, restaurants, shops, other places), never use the "
+        + "Mac's city, my home city or an address saved in Uber: use the city or address I stated in this conversation. "
+        + "If I stated none, don't search; ask me for the city or address, or offer that I turn on Share location in "
+        + "this app's Settings, under Location. "
+
+    /// Where the Mac is. Tests supply their own.
+    @MainActor static var macLocation: () -> String? = { LocationProvider.shared.contextLine }
+
+    /// Whether the message asks for something near the user, so the Mac's city has no use in its note.
+    static func asksNearby(_ text: String) -> Bool {
+        let has = { (pattern: String) in text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil }
+        return has(#"\b(near(by| me| here| us|est)|around (me|here)|close(st| by| to me)|uber|ubereats|lyft|doordash|deliver\w*|take-?out|rides?|taxi|cab|restaurants?|caf[eé]s?|coffee|food|pick ?-?up)\b"#)
+            && !has(#"\b(weather|forecast|temperature|rain\w*|snow\w*|umbrella|time is it)\b"#)
+    }
+
+    static func note(for location: RemoteClientLocation?, macLocation: String?, asksNearby: Bool = false, now: Date = Date()) -> String {
         guard let location else {
             let mac = macLocation.map { "the Mac's location, \($0)" }
                 ?? "the Mac's location (not known here; use the Mac's own network location if a tool needs one)"
-            return "(Context: this message comes from a paired device that isn't sharing its location. "
-                + "For anything that depends on where I am (weather, \"near me\", local time, places), use "
-                + "\(mac), and say in your reply that you used the Mac's location. If my request doesn't "
-                + "depend on location, ignore this and don't mention it.)"
+            return "(Context: this message comes from a paired device that isn't sharing its location, so where I am isn't known. "
+                + unknownPlaceRule + statedPlaceRule + deliveryRule
+                + (asksNearby ? "" : "Only for weather and local time, when I named no place, use \(mac), and say in your reply that "
+                    + "you used the Mac's location. ")
+                + "If my request doesn't depend on location, ignore this and don't mention it.)"
         }
         let zone = location.timeZone ?? .current
         let formatter = DateFormatter()
@@ -198,7 +221,8 @@ enum RemoteClientContextNote {
         return "(Context: this message comes from my \(location.device ?? "paired device"), which is "
             + "\(place)\(accuracy); time zone \(zone.identifier), local time \(formatter.string(from: now)). "
             + "For anything that depends on where I am (weather, \"near me\", local time, places), use this "
-            + "location, not the Mac's, and name the place you used in your reply. In a places block, set "
+            + "location, not the Mac's, and name the place you used in your reply. " + statedPlaceRule + deliveryRule
+            + "In a places block, set "
             + "\"near\" to \"\(near)\". Don't save this location in memory, notes, tasks or files. If my "
             + "request doesn't depend on location, ignore this and don't mention it.)"
     }

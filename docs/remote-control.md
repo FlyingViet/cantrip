@@ -2405,11 +2405,22 @@ place name such as "Mountain View, CA" (the Mac names the place with Apple's
 geocoder when a browser or Windows PC sends only coordinates). A fix is reused
 for up to 15 minutes. The Mac adds a short note to that message's prompt for the
 model, on every backend: use this location for anything that depends on where
-you are, name the place in the reply, and set a places card's "near" to it.
+you are, name the place in the reply, and set a places card's "near" to it. A city
+or address you state in the conversation wins over it, until you state another.
 
 While it's off, or with a device or Mac version that doesn't send one, the note
-says the device shares no location: the model uses the Mac's own location (from
-**Share my location as context** in the Mac's settings) and says that it did.
+says where you are isn't known. For food delivery, rides and places near you, the
+model uses the city or address you stated in the conversation; if you stated none
+it asks, or offers that you turn on **Share location**. It never assumes the Mac's
+city. Only weather and local time fall back to the Mac's own location (from
+**Share my location as context** in the Mac's settings), and the reply says so.
+
+Uber Eats results are for the delivery address they name. If that address can't be
+set, or Uber Eats answers with another city, you get an error and no restaurants.
+From a shared location or a city, results name only the city; that name stays in the
+chat with the results, as a forecast's place does. The Uber Eats page in the Mac's agent
+browser also keeps the last delivery location in its own cookie until another is set.
+In a voice call only what you say aloud counts as a place, not the words on a button.
 
 The location travels only over the paired connection, with that one message. It
 isn't shown in the chat, saved with the conversation or its run journal, written

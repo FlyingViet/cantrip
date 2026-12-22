@@ -401,7 +401,7 @@ struct CantripLocationSettingsSection: View {
     }
 
     private var footerText: String {
-        "Off by default. While on, each message and voice session includes this device's current location, rounded to about 1 km unless Precise location is on, and its time zone, so weather, rides, and \"near me\" answers are for where you are. It goes only to \(remote.macName) over your paired connection and isn't saved in memory. While off, \(appName) uses the Mac's location and says so."
+        "Off by default. While on, each message and voice session includes this device's current location, rounded to about 1 km unless Precise location is on, and its time zone, so weather, rides, and \"near me\" answers are for where you are. It goes only to \(remote.macName) over your paired connection and isn't saved in memory. While off, weather uses the Mac's location, and \(appName) asks where you are before it looks for food, rides or places near you."
     }
 
     private var unsupportedMacFooter: String? {

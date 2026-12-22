@@ -8,10 +8,16 @@ import XCTest
 /// What the food tools return, in their own shape, for a restaurant that doesn't exist.
 enum VoiceFoodSample {
     static let search = """
-    {"query":"thai","dining_mode":"delivery","restaurants":[
+    {"ok":true,"query":"thai","dining_mode":"delivery","address":"200 E Santa Clara St, San Jose, CA","delivery_city":"San Jose, CA, US","address_approximate":true,"restaurants":[
      {"name":"Lotus Kitchen (Downtown)","url":"https://www.ubereats.com/store/lotus-kitchen/a1","rating":4.7,"reviews":"500+","eta":"25 min","delivery_fee":"$0.99 Delivery Fee","promos":["Spend $30, save $6"],"image_url":"https://tb-static.uber.com/lotus.jpg"},
      {"name":"Basil & Lime","url":"https://www.ubereats.com/store/basil-lime/b2","rating":4.4,"eta":"35 min","delivery_fee":"$2.49 Delivery Fee","image_url":"https://tb-static.uber.com/basil.jpg"}]}
     """
+    /// What a search returns when the address asked for didn't take.
+    static let addressNotSet = #"{"ok":false,"error_code":"address_mismatch","address_not_set":true,"address":"200 E Santa Clara St, San Jose, CA","delivery_city":"San Jose, CA, US","count":0,"restaurants":[]}"#
+    /// A phone sharing its location in an example city.
+    static let phone = RemoteClientLocation(label: "San Jose, CA, United States", latitude: 37.34, longitude: -121.89, accuracyMeters: 1_000,
+                                            precise: false, timeZone: nil, device: "iPhone")
+    static let phoneAddress = "San Jose, CA, United States (37.34, -121.89)"
     static let menu = """
     {"store":{"name":"Lotus Kitchen","url":"https://www.ubereats.com/store/lotus-kitchen/a1","rating":4.7,"eta":"25 min"},"item_count":5,"items":[
      {"name":"Pad Thai","price":"$15.95","price_value":15.95,"category":"Noodles","badge":"#1 most liked","likes":"94% (212)","description":"Rice noodles, egg, tofu, peanuts and lime.","image_url":"https://tb-static.uber.com/padthai.jpg"},
@@ -59,22 +65,29 @@ enum VoiceFoodSample {
 
 /// Ordering food by voice: everything shown is what the food tools returned, and nothing here can place an order.
 final class VoiceFoodXCTests: XCTestCase {
-    private func menuOpen() -> VoiceFood {
+    /// A call from a phone that shares its location.
+    private func located() -> VoiceFood {
         let food = VoiceFood()
-        _ = food.apply(.search("thai"), output: VoiceFoodSample.search)
+        food.whereabouts.usePhone(VoiceFoodSample.phone)
+        return food
+    }
+
+    private func menuOpen() -> VoiceFood {
+        let food = located()
+        _ = food.apply(.search("thai", address: VoiceFoodSample.phoneAddress), output: VoiceFoodSample.search)
         _ = food.apply(.menu(store: food.stores[0].url, name: "Lotus Kitchen"), output: VoiceFoodSample.menu)
         return food
     }
 
     func testAskingForFoodSearchesAndOpensAMenu() throws {
-        let food = VoiceFood()
+        let food = located()
         for words in ["Find thai food on uber eats", "Show me some Thai restaurants on ubereats please", "I want to order Thai from uber eats"] {
             let step = try XCTUnwrap(food.handle(words, onScreen: nil), words)
-            XCTAssertEqual(step.call, .search("thai"), words)
+            XCTAssertEqual(step.call, .search("thai", address: VoiceFoodSample.phoneAddress), words)
             XCTAssertEqual(step.display?.complete, false, "The frame comes before the answer")
             XCTAssertEqual(step.spoken, "Looking for thai on \(VoiceFood.service).")
         }
-        let shown = food.apply(.search("thai"), output: VoiceFoodSample.search)
+        let shown = food.apply(.search("thai", address: VoiceFoodSample.phoneAddress), output: VoiceFoodSample.search)
         XCTAssertEqual(shown.display?.blocks[0].items.map(\.title), ["Lotus Kitchen", "Basil & Lime"])
         XCTAssertEqual(shown.display?.blocks[0].items[0].detail, "25 min · $0.99 Delivery Fee")
         for words in ["Show me the menu for Lotus Kitchen", "Lotus Kitchen", "let's do the first one", "open lotus"] {
@@ -85,9 +98,9 @@ final class VoiceFoodXCTests: XCTestCase {
     }
 
     func testAnEmptyAskIsAnsweredWithAQuestion() {
-        let food = VoiceFood()
+        let food = located()
         XCTAssertEqual(food.handle("Order uber eats", onScreen: nil)?.spoken, "What are you in the mood for?")
-        XCTAssertEqual(food.handle("Ramen", onScreen: nil)?.call, .search("ramen"))
+        XCTAssertEqual(food.handle("Ramen", onScreen: nil)?.call, .search("ramen", address: VoiceFoodSample.phoneAddress))
     }
 
     func testTheMenuShowsPhotosPricesAndMarksTheRestaurantsPicks() throws {
@@ -145,7 +158,7 @@ final class VoiceFoodXCTests: XCTestCase {
             XCTAssertNil(food.handle(words, onScreen: VoiceFood.cartID), words)
         }
         for tag in ["place", "place_order | 30", "order | Pad Thai", "checkout", "clear"] { XCTAssertNil(food.handleTag(tag, said: "place the order")) }
-        let tools: [VoiceFoodCall] = [.search("a"), .menu(store: "b", name: "c"), .add(store: "b", item: "c", quantity: 1, options: []), .cart]
+        let tools: [VoiceFoodCall] = [.search("a", address: nil), .menu(store: "b", name: "c"), .add(store: "b", item: "c", quantity: 1, options: []), .cart]
         XCTAssertEqual(tools.map(\.tool), ["uber_eats_search", "uber_eats_menu", "uber_eats_add_to_cart", "uber_eats_cart"])
         XCTAssertTrue(DuplexVoiceToolPolicy.blockedUberTools.isSuperset(of: ["uber_eats_place_order", "uber_eats_add_to_cart", "uber_eats_clear_cart"]),
                       "The voice model itself still can't change the cart")
@@ -155,7 +168,7 @@ final class VoiceFoodXCTests: XCTestCase {
         let food = menuOpen()
         XCTAssertNil(food.handleTag("add | Mango Sticky Rice", said: "what's good here"), "A menu's own words can't fill the cart")
         XCTAssertNotNil(food.handleTag("add | Green Curry | 1", said: "I think I'd go for a curry tonight"))
-        XCTAssertEqual(food.handleTag("search | sushi", said: "actually sushi")?.call, .search("sushi"))
+        XCTAssertEqual(food.handleTag("search | sushi", said: "actually sushi")?.call, .search("sushi", address: VoiceFoodSample.phoneAddress))
     }
 
     func testMoreThanOneOfADishNeedsANumberSaid() {
@@ -187,8 +200,128 @@ final class VoiceFoodXCTests: XCTestCase {
     }
 
     func testAFailedLookupSaysSo() {
-        XCTAssertEqual(VoiceFood().apply(.search("thai"), output: nil).spoken, "I couldn't reach \(VoiceFood.service) just now. Try again in a moment.")
+        XCTAssertEqual(VoiceFood().apply(.search("thai", address: VoiceFoodSample.phoneAddress), output: nil).spoken, "I couldn't reach \(VoiceFood.service) just now. Try again in a moment.")
         XCTAssertEqual(VoiceFood().apply(.cart, output: "Error: Not signed in to \(VoiceFood.service) in Agent Chrome.").spoken,
                        "You're signed out of \(VoiceFood.service). Ask Cantrip to open the sign-in page.")
+    }
+
+    // MARK: Where to deliver
+
+    func testNearMeWithoutALocationAsksInsteadOfSearching() {
+        for words in ["Find thai food near me on uber eats", "Order thai from uber eats", "Show me thai restaurants nearby on uber eats"] {
+            let food = VoiceFood()
+            let step = food.handle(words, onScreen: nil)
+            XCTAssertNil(step?.call, words)
+            XCTAssertEqual(step?.spoken, "Where should it be delivered? Say the city or address, or turn on Share location in Settings.")
+            XCTAssertEqual(food.handle("Toronto.", onScreen: nil)?.call, .search("thai", address: "Toronto"), "The answer is the place, not a search word")
+        }
+        // The brain's own tag is held to the same rule.
+        let food = VoiceFood()
+        XCTAssertNil(food.handleTag("search | thai", said: "I'm hungry")?.call)
+        XCTAssertEqual(food.handle("yes", onScreen: nil)?.spoken, "Which city or address?")
+        XCTAssertEqual(food.handle("I turned on location", onScreen: nil)?.call, nil)
+        food.whereabouts.usePhone(VoiceFoodSample.phone)
+        XCTAssertEqual(food.handle("okay I turned it on", onScreen: nil)?.call, .search("thai", address: VoiceFoodSample.phoneAddress))
+    }
+
+    func testASavedAddressIsUsedOnlyWhenAskedFor() {
+        let food = VoiceFood()
+        _ = food.handle("Find thai food on uber eats", onScreen: nil)
+        let call = food.handle("Use my saved address", onScreen: nil)?.call
+        XCTAssertEqual(call, .search("thai", address: nil))
+        XCTAssertNil(call?.arguments["address"])
+    }
+
+    func testAPlaceSaidInTheCallReplacesThePhonesUntilAnother() {
+        let food = located()
+        XCTAssertEqual(food.handle("Find thai food on uber eats", onScreen: nil)?.call, .search("thai", address: VoiceFoodSample.phoneAddress))
+        _ = food.apply(.search("thai", address: VoiceFoodSample.phoneAddress), output: VoiceFoodSample.search)
+        // The correction searches again there, and its city is never a search word.
+        let corrected = food.handle("No, I'm in Toronto", onScreen: VoiceFood.searchID)
+        XCTAssertEqual(corrected?.call, .search("thai", address: "Toronto"))
+        XCTAssertEqual(corrected?.spoken, "Looking for thai near Toronto on \(VoiceFood.service).")
+        XCTAssertEqual(food.handle("Find sushi on uber eats", onScreen: VoiceFood.searchID)?.call, .search("sushi", address: "Toronto"))
+        XCTAssertEqual(food.handleTag("search | ramen", said: "maybe ramen")?.call, .search("ramen", address: "Toronto"))
+        XCTAssertEqual(food.handle("Find pizza in San Jose, California on uber eats", onScreen: VoiceFood.searchID)?.call, .search("pizza", address: "San Jose, California"))
+        XCTAssertEqual(food.handle("What about in Vancouver?", onScreen: VoiceFood.searchID)?.call, .search("pizza", address: "Vancouver"))
+        XCTAssertEqual(food.handleTag("search | pizza | Montreal, QC", said: "maybe the Montreal one")?.call, .search("pizza", address: "Montreal"),
+                       "The region's code wasn't said, so it is left off")
+        for (tag, said) in [("Portland, OR", "some more pizza"), ("pizza, Portland, OR", "some more pizza"), ("Montreal, Portland, OR", "more in Montreal"), ("OR", "this or that")] {
+            XCTAssertEqual(food.handleTag("search | pizza | \(tag)", said: said)?.call, .search("pizza", address: "Montreal"), "A place nobody said is ignored: \(tag)")
+        }
+        XCTAssertEqual(food.handle("Use my location", onScreen: VoiceFood.searchID)?.call, .search("pizza", address: VoiceFoodSample.phoneAddress))
+    }
+
+    func testAnAddressThatDidntTakeShowsNoRestaurants() {
+        let food = located()
+        food.whereabouts.stated = "Toronto"
+        let call = VoiceFoodCall.search("thai", address: "Toronto")
+        // The server refused; it answered for elsewhere without saying where; or an older server that never checks.
+        for output in [VoiceFoodSample.addressNotSet, VoiceFoodSample.search.replacingOccurrences(of: #""ok":true"#, with: #""ok":false"#),
+                       #"{"query":"thai","restaurants":[{"name":"Basil & Lime","url":"https://www.ubereats.com/store/basil-lime/b2"}]}"#] {
+            let step = food.apply(call, output: output)
+            XCTAssertNil(step.display)
+            XCTAssertNil(step.call)
+            XCTAssertTrue(food.stores.isEmpty)
+            XCTAssertNotNil(step.spoken)
+        }
+        XCTAssertEqual(food.apply(call, output: VoiceFoodSample.addressNotSet).spoken,
+                       "I couldn't set the delivery address to Toronto, so I'm not showing any restaurants. What's the full address, with the city?")
+        XCTAssertEqual(food.handle("100 Queen Street West, Toronto", onScreen: nil)?.call, .search("thai", address: "100 Queen Street West, Toronto"))
+    }
+
+    func testResultsNameTheDeliveryAddressUsed() {
+        let food = located()
+        let call = VoiceFoodCall.search("thai", address: VoiceFoodSample.phoneAddress)
+        let near = food.apply(call, output: VoiceFoodSample.search)
+        XCTAssertEqual(near.display?.subtitle, "2 places · Near San Jose, CA")
+        XCTAssertEqual(near.spoken, "I found 2 places near San Jose, like Lotus Kitchen and Basil & Lime. Which menu do you want?")
+        let exact = food.apply(call, output: VoiceFoodSample.search.replacingOccurrences(of: #""address_approximate":true,"#, with: ""))
+        XCTAssertEqual(exact.display?.subtitle, "2 places · Delivering to 200 E Santa Clara St, San Jose, CA")
+    }
+
+    func testPlacesAreFoundInWhatWasSaid() {
+        for (words, place) in [
+            ("I'm in Toronto", "Toronto"), ("No, I'm not in San Jose, I'm in Toronto.", "Toronto"), ("I'm in Toronto, not in San Jose", "Toronto"),
+            ("Actually we're in Toronto right now", "Toronto"), ("I'm currently in Toronto, Ontario and I'm hungry", "Toronto, Ontario"),
+            ("i'm in san jose california", "san jose california"), ("Deliver to 100 Queen Street West in Toronto please", "100 Queen Street West, Toronto"),
+            ("My address is 200 East Santa Clara Street, San Jose, CA", "200 East Santa Clara Street, San Jose, CA"),
+            ("I'm staying near St. Louis. Find me lunch", "St. Louis"), ("Any good Thai restaurants in San Jose?", "San Jose"),
+            ("Find thai food in Toronto on uber eats", "Toronto"), ("I'm in Toronto, ON on vacation", "Toronto, ON"),
+            ("Change the delivery address to 95112", "95112"),
+        ] { XCTAssertEqual(VoiceStatedPlace.find(in: words), place, words) }
+        for words in ["I'm in the mood for thai", "I'm in a meeting", "I'm at home", "I'm in bed", "I'm not in San Jose", "What's the weather in Toronto?",
+                      "I'm in", "When I'm in Paris I want pastries", "I'm in 10 minutes from there", "I'm at 5 PM free", "Find thai food near me",
+                      "What's in my cart", "My address is wrong", "I'm in March", "Remind me when I'm at Costco", "Order food in 20 minutes"] {
+            XCTAssertNil(VoiceStatedPlace.find(in: words), words)
+        }
+        for words in ["No", "no thanks", "What's the weather?", "I don't know", "never mind that", "Thai"] { XCTAssertNil(VoiceStatedPlace.answer(words), words) }
+        XCTAssertEqual(VoiceStatedPlace.answer("It's 100 Queen Street West, Toronto"), "100 Queen Street West, Toronto")
+    }
+
+    /// A place from earlier in the conversation counts; one from another day doesn't.
+    func testEarlierTurnsSetThePlaceOnlyWhenRecent() {
+        let now = Date()
+        let old = DuplexVoiceTurn(user: "I'm in Vancouver", assistant: "Nice.", source: .chat, timestamp: now.addingTimeInterval(-86_400))
+        let recent = DuplexVoiceTurn(user: "I'm in Toronto", assistant: "Got it.", source: .chat, timestamp: now.addingTimeInterval(-600))
+        let whereabouts = VoiceWhereabouts()
+        whereabouts.hear(earlier: [old], now: now)
+        XCTAssertNil(whereabouts.stated)
+        whereabouts.hear(earlier: [recent, .init(user: "What's for lunch?", assistant: "Up to you.", timestamp: now)], now: now)
+        XCTAssertEqual(whereabouts.stated, "Toronto")
+    }
+
+    /// Work the voice brain handed over and buttons it wrote are saved as the user's messages, but weren't said.
+    func testPlacesInHandedOverWorkAndTapsArentTheUsers() {
+        let said = DuplexVoiceTurn(user: "Any vegetarian options?", assistant: "Yes.")
+        let whereabouts = VoiceWhereabouts()
+        whereabouts.hear(earlier: [
+            .init(user: DuplexVoiceConversationContext.composeDelegationPrompt(prompt: "Deliver to Vancouver", recentVoiceTurns: [said]), assistant: "Done.", source: .chat),
+            .init(user: DuplexVoiceConversationContext.requestLead + "Deliver to Vancouver", assistant: "Done.", source: .chat),
+            .init(user: "(Tapped: Deliver to Vancouver)", assistant: "Okay."),
+        ])
+        XCTAssertNil(whereabouts.stated)
+        whereabouts.hear(earlier: [.init(user: "Deliver to Vancouver", assistant: "Okay.")])
+        XCTAssertEqual(whereabouts.stated, "Vancouver")
     }
 }

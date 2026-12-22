@@ -388,6 +388,8 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
     private var clientLocation: RemoteClientLocation?
     private var lastSeededClientLocation: RemoteClientLocation?
     private var targetFreshStartCount = 0
+    /// The city or address the user said, else the phone's location: every client's call has it.
+    private let whereabouts = VoiceWhereabouts()
     private var seededPriorTurns: [DuplexVoiceTurn] = []
     private var sessionTurns: [DuplexVoiceTurn] = []
     private var brain: (any DuplexVoiceBrain)?
@@ -576,6 +578,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
                     }
                     if delegationKind != "watch", (obj["displays"] as? Int ?? 0) > 0 {
                         displays = VoiceDisplaySession()
+                        displays?.food.whereabouts = whereabouts
                         loadSpacesLocked()
                     }
                     activeTurnParser = DuplexVoiceStreamParser(defaultDelegationTarget: defaultDelegationTarget)
@@ -699,6 +702,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
                     self.lastSeededClientLocation = namedLocation
                     self.targetFreshStartCount = freshStarts
                     self.seededPriorTurns = seed.priorTurns
+                    self.whereabouts.hear(earlier: seed.priorTurns)
                     self.brain = created
                     self.sendClientJSON(readyPayload)
                     self.pushInitialWatchSurfacesLocked()
@@ -805,7 +809,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
         let assistant = turn.assistant.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !user.isEmpty || !assistant.isEmpty else { return }
         let clipped = DuplexVoiceTurn(
-            user: DuplexVoiceConversationContext.clip(user, to: 260),
+            user: DuplexVoiceConversationContext.clip(turn.source == .voice ? whereabouts.remembered(user) : user, to: 260),
             assistant: DuplexVoiceConversationContext.clip(assistant, to: 420),
             source: turn.source,
             timestamp: turn.timestamp
@@ -899,8 +903,11 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
     }
 
     /// Answers what the host can by itself (a step, a timer, a plain forecast) at once; the rest goes to the brain.
-    private func startUtteranceTurnLocked(_ utterance: String, epoch: Int) {
+    private func startUtteranceTurnLocked(_ utterance: String, epoch: Int, isSpeech: Bool = true) {
         abortBrainTurnLocked()
+        whereabouts.isSpeech = isSpeech
+        whereabouts.usePhone(clientLocation)
+        whereabouts.hear(utterance)
         guard let displays else { return startBrainUtteranceTurnLocked(utterance, epoch: epoch) }
         switch displays.handle(utterance) {
         case .pass:
@@ -938,10 +945,11 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
             utterance: rawUtterance,
             recentTurns: recentContextTurnsLocked()
         )
-        if let updatedLocation = clientLocation, updatedLocation != lastSeededClientLocation {
-            lastSeededClientLocation = updatedLocation
-            contextualized += "\n\n" + RemoteClientContextNote.note(for: updatedLocation, macLocation: nil)
+        if clientLocation != lastSeededClientLocation {
+            lastSeededClientLocation = clientLocation
+            contextualized += "\n\n" + RemoteClientContextNote.note(for: clientLocation, macLocation: nil)
         }
+        if let note = whereabouts.note { contextualized += "\n\n" + note }
         if let note = displays?.contextNote() { contextualized += "\n\n" + note }
         let token = UUID()
         activeTurnToken = token
@@ -1191,10 +1199,10 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
                 recordTurnLocked(completedTurn)
                 let cleanedAssistant = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
                 if completedTurn.source == .voice, !didDelegate, !cleanedAssistant.isEmpty {
-                    let targetKind = delegationKind
+                    let targetKind = delegationKind, user = whereabouts.remembered(rawUser)
                     Task { @MainActor in
                         DuplexVoiceGateway.shared.logDirectVoiceTurn(
-                            user: rawUser,
+                            user: user,
                             assistant: cleanedAssistant,
                             targetKind: targetKind
                         )
@@ -1266,10 +1274,11 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
             targetDisplay = "Cantrip Home"
         }
         delegationPrompts[callID] = trimmed
-        let enrichedPrompt = DuplexVoiceConversationContext.composeDelegationPrompt(
+        var enrichedPrompt = DuplexVoiceConversationContext.composeDelegationPrompt(
             prompt: trimmed,
             recentVoiceTurns: recentVoiceOnlyTurnsLocked()
         )
+        if !DuplexVoiceConversationContext.isDelegated(enrichedPrompt) { enrichedPrompt = DuplexVoiceConversationContext.requestLead + enrichedPrompt }
         sendClientJSON([
             "type": "delegate.request",
             "callId": callID,
@@ -1277,7 +1286,8 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
             "kind": kind,
             "ackSpoken": "Working in \(targetDisplay): \(String(trimmed.prefix(80)))",
         ])
-        launchDelegationLocked(callID: callID, prompt: enrichedPrompt, kind: kind)
+        let place = whereabouts.note.map { "\n\n" + $0 } ?? ""
+        launchDelegationLocked(callID: callID, prompt: enrichedPrompt.prefix(DuplexHomeDelegationBridge.maximumPromptLength - place.count) + place, kind: kind)
     }
 
     private func updateClientLocationLocked(raw: Any?) {
@@ -1412,7 +1422,8 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
     }
 
     private func dispatchWatchWeatherLocked(place: String, source: String = "tag") {
-        let cleaned = place.trimmingCharacters(in: .whitespacesAndNewlines)
+        let named = place.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleaned = named.isEmpty ? whereabouts.stated ?? "" : named
         activeTurnDispatchedWatchWeather = true
         lastWatchWeatherPlace = cleaned
         let proposal = WeatherBlockProposal(place: cleaned.isEmpty ? nil : cleaned)
@@ -1437,25 +1448,6 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
         Task { @MainActor [weak self] in
             let spaces = HomeSpaces.shared.all.map { VoiceDisplaySession.Space(id: $0.id.uuidString, name: $0.name, subtitle: $0.subtitle) }
             self?.queue.async { [weak self] in self?.displays?.spaces = spaces }
-        }
-    }
-
-    @MainActor
-    private static func weatherContext(_ location: RemoteClientLocation?) async -> WeatherCardResolver.Context {
-        let named = await location?.named()
-        let device = named.map { loc in
-            WeatherCardResolver.KnownPlace(label: loc.label,
-                                           coordinate: .init(latitude: loc.latitude, longitude: loc.longitude),
-                                           note: WeatherCardResolver.deviceNote(loc.device))
-        }
-        return .init(device: device, mac: WeatherCardResolver.macPlace(), unit: WeatherCardResolver.preferredUnit)
-    }
-
-    /// Fills the 10-minute forecast cache for where the user is, so "what's the weather" is instant.
-    @MainActor
-    private static func prefetchForecast(at location: RemoteClientLocation?) {
-        Task { @MainActor in
-            _ = await WeatherCardResolver.shared.resolve(.init(place: nil), context: await weatherContext(location))
         }
     }
 
@@ -1509,6 +1501,8 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
     /// The forecast straight from the weather command's own resolver: shown and said without a model call.
     private func answerWeatherLocked(_ question: VoiceWeatherQuestion, utterance: String, epoch: Int) {
         guard let displays else { return }
+        var question = question
+        question.place = question.place ?? whereabouts.stated
         let token = UUID()
         activeTurnToken = token
         activeTurnUserUtterance = utterance
@@ -1632,7 +1626,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
             logTimingLocked()
             timing = VoiceTurnTiming()
             guard let tap = displays.food.tap(text) else {
-                startUtteranceTurnLocked(text, epoch: currentEpoch)
+                startUtteranceTurnLocked(text, epoch: currentEpoch, isSpeech: false)
                 return true
             }
             abortBrainTurnLocked()

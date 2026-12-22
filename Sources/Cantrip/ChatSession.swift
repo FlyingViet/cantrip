@@ -825,7 +825,8 @@ final class ChatSession: ObservableObject {
         if found.location != nil { turnClientLocation = found.location }
         if found.location == nil, settings.shareLocation { LocationProvider.shared.refresh() }
         return RemoteClientContextNote.note(
-            for: found.location, macLocation: settings.shareLocation ? LocationProvider.shared.contextLine : nil
+            for: found.location, macLocation: settings.shareLocation ? RemoteClientContextNote.macLocation() : nil,
+            asksNearby: RemoteClientContextNote.asksNearby(texts.joined(separator: "\n"))
         )
     }
 
@@ -1610,7 +1611,7 @@ final class ChatSession: ObservableObject {
            SlashInvocation(prompt) == nil, let notes = Self.tabContextProvider?(self, prompt) {
             preamble = notes + (preamble.map { "\n\n" + $0 } ?? "")
         }
-        // A paired device's message says where the device is (or that the Mac's location stands in).
+        // A paired device's message says where the device is (or that it isn't known).
         if !isResume { turnClientLocation = nil }
         if !isLocalPrivate, !isResume, automatedRun == nil, SlashInvocation(prompt) == nil,
            let note = takeClientContextNote(for: queuedItem.map { [$0.text] + combinedItems.map(\.text) } ?? [prompt]) {

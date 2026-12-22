@@ -353,7 +353,7 @@ extension RemoteControlServer {
     <strong id="locationTitle">Location</strong>
     <label class="location-row"><input id="locationShare" type="checkbox"><span>Share this device's location with my messages</span></label>
     <label class="location-row"><input id="locationPrecise" type="checkbox"><span>Precise location</span></label>
-    <p class="muted">Off by default. While on, each message you send carries this device's location (rounded to about 1 km, or exact with Precise) and time zone, so weather and "near me" answers are for where you are. It goes only to your Mac over this paired connection and isn't saved to Cantrip's memory. While off, Cantrip uses the Mac's location and says so.</p>
+    <p class="muted">Off by default. While on, each message you send carries this device's location (rounded to about 1 km, or exact with Precise) and time zone, so weather and "near me" answers are for where you are. It goes only to your Mac over this paired connection and isn't saved to Cantrip's memory. While off, weather uses the Mac's location, and Cantrip asks where you are before it looks for food, rides or places near you.</p>
     <p id="locationStatus" class="muted" role="status" aria-live="polite"></p>
     <div class="tab-actions"><button id="locationDone" type="submit" class="control primary">Done</button></div>
     </form></dialog>
@@ -2288,7 +2288,7 @@ extension RemoteControlServer {
     $("locationButton").onclick=()=>{$("locationShare").checked=locationPref("cantripShareLocation");$("locationPrecise").checked=locationPref("cantripPreciseLocation");$("locationPrecise").disabled=!$("locationShare").checked;
       setText($("locationStatus"),locationAvailable()?"":"Location needs this page's secure (https) address, such as your Mac's Tailscale address.");$("locationEditor").showModal()};
     $("locationShare").onchange=()=>{localStorage.setItem("cantripShareLocation",$("locationShare").checked?"1":"0");$("locationPrecise").disabled=!$("locationShare").checked;locationFix=null;renderLocationButton();
-      if($("locationShare").checked)checkLocation();else setText($("locationStatus"),"Off. Cantrip uses the Mac's location and says so.")};
+      if($("locationShare").checked)checkLocation();else setText($("locationStatus"),"Off. Weather uses the Mac's location; Cantrip asks where you are for anything near you.")};
     $("locationPrecise").onchange=()=>{localStorage.setItem("cantripPreciseLocation",$("locationPrecise").checked?"1":"0");locationFix=null;if($("locationShare").checked)checkLocation()};
     renderLocationButton();
     $("replyCancel").onclick=()=>setReplyTarget(selected,null);
