@@ -151,6 +151,7 @@ def uncovered_targets(package: str, inputs) -> list:
     return sorted(p for p in re.findall(r'path: "([^"]+)"', package) if not (p + "/").startswith(tuple(inputs)))
 
 
+RUNNER = "Verification/gate/suites.py"
 APPLE_CLIENT_INPUTS = ("Clients/CantripIOS/",)
 FEATURE_MAP_INPUTS = ("docs/feature-map.json", "Scripts/cantrip-verify")
 
@@ -160,7 +161,8 @@ SUITES = [
     Suite("swift-host", "Swift recorders and host suites (swift test)",
           ("Sources/Cantrip/", "Sources/CantripCluster/", "Tests/DuplexVoiceTests/", "Tests/ClusterHostTests/",
            "Tests/ClusterKernelTests/", "Tests/Fixtures/cluster/", "Package.swift", "Package.resolved",
-           "Verification/fixtures/", "Specs/turn-events/", "Scripts/cantrip"),
+           "Verification/fixtures/", "Specs/turn-events/", "Scripts/cantrip",
+           RUNNER),  # which suites run: a pass from before one was added doesn't cover it
           run_swift_host),
     Suite("make-check", "make check", None, run_make_check),
     # Referenced suites: simulators and full builds. `--full` runs them; the stamp doesn't need them.

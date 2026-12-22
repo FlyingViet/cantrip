@@ -766,18 +766,26 @@ def fixtures_current() -> Result:
 
 
 def swift_inputs_complete() -> Result:
-    from .suites import SUITES, uncovered_targets
+    from .suites import RUNNER, SUITES, inputs_sha, uncovered_targets
+    from dataclasses import replace
     package = (VERIFICATION.parent / "Package.swift").read_text()
-    inputs = next(s for s in SUITES if s.name == "swift-host").inputs
-    missing = uncovered_targets(package, inputs)
-    # The inputs until 2026-12-21: a changed cluster source or test got the cached result.
+    swift = next(s for s in SUITES if s.name == "swift-host")
+
+    def follows_list(suite) -> bool:
+        return inputs_sha(suite, {RUNNER: "before"}) != inputs_sha(suite, {RUNNER: "after"})
+
+    missing = uncovered_targets(package, swift.inputs) + ([] if follows_list(swift) else [RUNNER])
+    # The inputs until 2026-12-21: a changed cluster source or test got the cached result. Until
+    # 2026-12-22 so did a suite added to the list of what runs.
     before = uncovered_targets(package, ("Sources/Cantrip/", "Tests/DuplexVoiceTests/", "Package.swift"))
     caught = {"Sources/CantripCluster", "Tests/ClusterHostTests", "Tests/ClusterKernelTests"} <= set(before)
+    unlisted = follows_list(replace(swift, inputs=tuple(i for i in swift.inputs if i != RUNNER)))
     return Result(
         "gate-swift-inputs-complete", "GOVERNANCE", not missing,
-        "every Swift target's folder is in the key of the cached Swift suite" if not missing
-        else "changes here would get a cached result: " + ", ".join(missing),
-        Control("the inputs without the cluster targets", caught, "reported: " + ", ".join(before)))
+        "every Swift target's folder and the list of suites to run are in the key of the cached Swift suite"
+        if not missing else "changes here would get a cached result: " + ", ".join(missing),
+        Control("the inputs without the cluster targets, and without the list of suites", caught and not unlisted,
+                "reported: " + ", ".join(before + ([] if unlisted else [RUNNER]))))
 
 
 # --- EXISTING SUITES --------------------------------------------------------------------------
