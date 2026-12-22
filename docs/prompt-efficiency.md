@@ -213,17 +213,17 @@ Context:
 - Patch src/Queue.swift
 - Revision R-147
 - Patch src/Queue.swift
-For each item write Evidence: check, revision if relevant, observed result. Separate failed checks, missing proof and external waits. End with a 1–2 sentence outcome for Home.
+For each item write Evidence: check, revision if relevant, observed result. Separate failed checks, missing proof and external waits. End your final reply with an "Outcome:" block: a 1–2 sentence outcome for Home, then one line per Done when item with its proof (check and observed result).
 
 Concise:
 (Handed off by Cantrip Home. Standalone; no inherited chat.)
 Context:
 - Patch src/Queue.swift
 - Revision R-147
-Evidence: check + observed result per item. Separate failures, missing proof and waits. End with a 1–2 sentence outcome for Home.
+Evidence: check + observed result per item. Separate failures, missing proof and waits. End your final reply with an "Outcome:" block: a 1–2 sentence outcome for Home, then one line per Done when item with its proof (check and observed result).
 
 Guided ending instead:
-Evidence: check (including a boundary) + observed result per item. Separate failures, missing proof and waits. End with a 1–2 sentence outcome for Home.
+Evidence: check (including a boundary) + observed result per item. Separate failures, missing proof and waits. End your final reply with an "Outcome:" block: a 1–2 sentence outcome for Home, then one line per Done when item with its proof (check and observed result).
 ```
 
 Both keep `Goal: Fix the Juniper queue for empty keys`, the constraints

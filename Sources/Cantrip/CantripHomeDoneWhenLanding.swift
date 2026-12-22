@@ -107,11 +107,14 @@ extension CantripHomeDelegations {
             doneWhenRechecksRunning.insert(id)
             let provider = manager.homeSession.routerProvider
             Task { @MainActor [weak self] in
-                let landed = await Task.detached(priority: .utility) { CantripHomeLanding.probe(child, replies: replies) }.value
+                let (landed, own) = await Task.detached(priority: .utility) { () -> (CantripHomeLanding.Landed?, [String]) in
+                    guard let landed = CantripHomeLanding.probe(child, replies: replies) else { return (nil, []) }
+                    return (landed, Self.savedReplies(handoff, child: child, waitsForAnswer: true))
+                }.value
                 guard let self else { return }
                 guard let landed,
                       let input = CantripHomeDoneWhen.input(prompt: prompt, replies: CantripHomeDoneWhen.recheckReplies(
-                          own: replies, later: [CantripHomeLanding.fact(landed, child: child.title, at: Date())]))
+                          own: own, later: [CantripHomeLanding.fact(landed, child: child.title, at: Date())]))
                 else {
                     self.doneWhenRechecksRunning.remove(id)
                     return

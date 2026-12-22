@@ -799,7 +799,7 @@ final class CantripHomeDelegations {
     }
 
     /// Whether `handoff`'s request is the one `child` started with (true without a record).
-    static func startedChild(_ handoff: CantripHomeDelegation, _ child: ChildTab?) -> Bool {
+    nonisolated static func startedChild(_ handoff: CantripHomeDelegation, _ child: ChildTab?) -> Bool {
         guard let child else { return true }
         return child.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
             == handoff.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1015,9 +1015,21 @@ final class CantripHomeDelegations {
 
     /// Archived cards store the summary separately from the supporting paragraphs.
     /// An archive with multiple requests has no per-request attribution.
-    static func archivedReplies(_ handoff: CantripHomeDelegation, child: ChildTab) -> [String] {
+    nonisolated static func archivedReplies(_ handoff: CantripHomeDelegation, child: ChildTab) -> [String] {
         guard child.id == handoff.tabID, startedChild(handoff, child), child.followUps?.isEmpty != false else { return [] }
         return [(child.replies + [child.summary]).joined(separator: "\n\n")]
+    }
+
+    /// An archived child tab's replies in this handoff, whole, from its saved chat: the record keeps
+    /// only a few shortened paragraphs. Without that chat, the record's.
+    nonisolated static func savedReplies(_ handoff: CantripHomeDelegation, child: ChildTab, waitsForAnswer: Bool) -> [String] {
+        if child.id == handoff.tabID, handoff.tabMessageID != nil,
+           let messages = try? StateStore.shared.loadMessages(sessionID: child.id, limit: 200) {
+            let replies = handoffReplies(handoff, in: messages, waitsForAnswer: waitsForAnswer)
+                .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            if !replies.isEmpty { return [replies.joined(separator: "\n\n")] }
+        }
+        return archivedReplies(handoff, child: child)
     }
 
     /// A handoff that just completed in a prompt with "Done when:" stays running while one
@@ -1028,7 +1040,7 @@ final class CantripHomeDelegations {
         guard next.status == .completed, next.doneWhenState == nil,
               CantripHomeDoneWhen.criteria(in: next.prompt) != nil else { return next }
         let replies = target.map { Self.handoffReplies(next, in: $0.messages, waitsForAnswer: waitsForAnswer) }
-            ?? child.map { Self.archivedReplies(next, child: $0) } ?? []
+            ?? child.map { Self.savedReplies(next, child: $0, waitsForAnswer: waitsForAnswer) } ?? []
         guard var input = CantripHomeDoneWhen.input(prompt: next.prompt, replies: replies) else {
             var unchecked = next
             unchecked.doneWhenState = .unchecked
@@ -1153,7 +1165,7 @@ final class CantripHomeDelegations {
 
     /// A late reply from a different thread can arrive between two messages of this handoff.
     /// Keep the positional fallback for older transcripts without run or thread tags.
-    static func scopedReplies(in messages: [ChatMessage], indices: IndexSet) -> [ChatMessage] {
+    nonisolated static func scopedReplies(in messages: [ChatMessage], indices: IndexSet) -> [ChatMessage] {
         let prompts = indices.lazy.map { messages[$0] }.filter { $0.role == .user }
         let runs = Set(prompts.compactMap(\.runID))
         let threads = Set(prompts.map { $0.threadID ?? $0.id })
@@ -1168,7 +1180,7 @@ final class CantripHomeDelegations {
 
     /// The assistant replies of a handoff's run(s) in its tab, oldest first: its own span only, so
     /// a queued request the tab took up right after it isn't read as this one's result.
-    static func handoffReplies(_ handoff: CantripHomeDelegation, in messages: [ChatMessage],
+    nonisolated static func handoffReplies(_ handoff: CantripHomeDelegation, in messages: [ChatMessage],
                                waitsForAnswer: Bool = true) -> [String] {
         guard handoff.tabMessageID != nil, let span = span(of: handoff, in: messages, waitsForAnswer: waitsForAnswer)
         else { return [] }
@@ -1409,7 +1421,7 @@ final class CantripHomeDelegations {
     /// lasts until a user message from another run: answers to the tab's input requests join the
     /// same run, and an automatic resume, a Done when send-back or the user's reply to a question
     /// the tab ended on carries it into the next. Nil before the prompt reaches the tab.
-    static func span(of handoff: CantripHomeDelegation, in messages: [ChatMessage],
+    nonisolated static func span(of handoff: CantripHomeDelegation, in messages: [ChatMessage],
                      waitsForAnswer: Bool = true) -> (start: Int, segment: Int, end: Int)? {
         var found: Int?
         if let id = handoff.tabMessageID {
@@ -1459,7 +1471,7 @@ final class CantripHomeDelegations {
         }
     }
 
-    private static func lastReply(in messages: ArraySlice<ChatMessage>) -> String? {
+    private nonisolated static func lastReply(in messages: ArraySlice<ChatMessage>) -> String? {
         messages.last {
             $0.role == .assistant
                 && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -1467,7 +1479,7 @@ final class CantripHomeDelegations {
     }
 
     /// Whether the user message `next` continues the same handoff instead of starting new work.
-    private static func continuesHandoff(
+    private nonisolated static func continuesHandoff(
         after replies: ArraySlice<ChatMessage>, next: ChatMessage, waitsForAnswer: Bool
     ) -> Bool {
         let text = next.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1925,6 +1937,20 @@ final class CantripHomeDelegations {
     /// The outcome a tab's reply ends with, as a sentence or two of plain text. Handoff briefs
     /// ask tabs to end with the outcome, often labelled "Outcome:".
     nonisolated static func briefOutcome(_ reply: String, limit: Int = briefLimit) -> String {
+        // The closing "Outcome:" block: its sentence, not the proof lines listed under it.
+        if let block = CantripHomeDoneWhen.outcomeBlock(in: reply) {
+            var lead: [String] = []
+            for raw in reply[block].components(separatedBy: .newlines) {
+                let isItem = raw.range(of: #"^\s*(?:[-*+•]|\d+[.)])\s"#, options: .regularExpression) != nil
+                let line = plainText(raw).replacingOccurrences(
+                    of: #"^outcome(?: for home)?\s*:?\s*"#, with: "", options: [.regularExpression, .caseInsensitive]
+                )
+                if isItem || (line.isEmpty && !lead.isEmpty) { break }
+                if !line.isEmpty { lead.append(line) }
+            }
+            let text = lead.joined(separator: " ")
+            if !text.isEmpty { return shortened(text.prefix(1).uppercased() + text.dropFirst(), limit: limit) }
+        }
         var paragraphs = proseParagraphs(reply)
         let label = #"^(outcome|result|summary)\s*:\s*"#
         if let labelled = paragraphs.suffix(3).last(where: {

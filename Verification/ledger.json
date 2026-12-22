@@ -123,7 +123,9 @@
   "suite-release-train-child-tabs": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ChildTabTrainXCTests: on the real ChildTabCoordinator and store, three finished children that push to origin/main board one train (one combined check, one build); the two good ones' records end merged and the third returned with the failing test in its status line and the failing output kept for its tab; while a deploy hold is active the install is not called and the merged cards say what it waits for, and it is called once when the hold ends, a build that waits being saved for a relaunch; a retry of the returned child with its branch unchanged runs no train; after a fix on its branch it ships with the next train; with no trusted config on the target nothing is checked, built or pushed by a train; this Mac's own config with neither build nor install merges without building; a target that fails by itself is not checked again until it moves; the repository's own .cantrip/release-train.json decodes and its commands resolve"},
   "suite-wait-parked-queue": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ChildTabWaitQueueXCTests: on the real SessionManager, HomeUpcoming, ChildTabCoordinator and CantripHomeDelegations, a project tab parked on a running wait auto-forks independent Home handoffs into child tabs in their own git worktrees up to ChildTabCapacity (and starts a queued independent handoff when a child slot frees while the parent still waits, or when the queue planner rated it after-current-task), while a handoff marked dependsOn that wait stays queued with the wait named on its row, and explicit user Queue messages, exclusive deploy waits and dirty-file overlaps stay queued"},
   "suite-done-when-landing": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "DoneWhenLandingXCTests: on the real CantripHomeDelegations and a real repository with an origin, a completed child-tab handoff graded not met because its commit wasn't on origin/main is not re-checked while the child hasn't landed, nor when its record says merged but the commit isn't on origin/main; once the commit is pushed, one re-check runs whose last reply is Cantrip's git-verified fact, the handoff ends met with a re-check history entry and doneWhenLanded set, no send-back and no tab opened, and later refreshes check nothing again; a child with no repository is found by the commit hashes its replies name (a year is not a hash) on a repository's origin default branch only once pushed"},
+  "suite-done-when-grading": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "DoneWhenGradingXCTests: on the real input builder, routers (scripted CLIs and a local HTTP server) and verdict rules, proof before the 3,000-character cut grades met when it is in the Outcome block, only a labelled block is read past the cut, an archived child's whole reply is read; an approval typed in the tab grades met and one only claimed in a reply grades not met; with every cloud router failing the local model grades, its invented proof is refused, its missing proof outweighs a reason to wait, and public servers and cloud models are refused; a restart keeps the cards still to be re-checked"},
   "contract-deploy-holds-keep-installs-away": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Headless's idle count restarts under a deploy hold, GracefulRestart refuses --now and returns before relaunch while one is active, and PendingUpdate keeps a staged build staged at launch under one"},
+  "contract-done-when-reads-outcome-block": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the Done when input looks for the closing Outcome block in the whole reply, not only in its last characters"},
   "contract-release-train-blames-and-holds": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "ReleaseTrainDeploy.step installs only when clear, the train halves to find the child that brought a failure in and tests the target alone before blaming the first child, ChildTabTrain needs the config trusted and skips a returned child's unchanged branch"},
   "contract-wait-holds-only-dependent-work": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "ChildTabWaitQueue gives a dependsOn handoff a queue plan and an independent Home handoff a child-tab plan on a wait-parked tab, and considerAutoFork plans that queue first"},
   "contract-landing-recheck-verified-by-git": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "CantripHomeLanding requires the merge commit on the remote tracking branch, the landing re-check goes through applyRecheck (never a send-back), and refresh looks for landings"},
@@ -387,6 +389,14 @@
    "status": "fixed",
    "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-20: in no installed host build yet. DoneWhenLandingXCTests 2/2 pass. Negative controls seen: with the git check that the merge commit is on origin/main removed, the test re-checks a handoff whose record says merged but whose commit was never pushed (fails at 'Cantrip doesn't take the record's word'); with the landing pass left out of refresh, the handoff stays not met after the push (times out waiting for met, 0 checks)."},
    "obligations": ["suite-done-when-landing", "contract-landing-recheck-verified-by-git"]
+  },
+  {
+   "id": "done-when-proof-before-the-reading-window",
+   "title": "Finished handoffs were graded 'Missing evidence' because the checker read only the last 3,000 or so characters of a long final reply, and an archived child tab's reply from a shortened record; proof given earlier was never seen. Handoffs now ask for a closing Outcome block, which the checker reads in full (fix)",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "fixed",
+   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-21: in no installed host build yet. DoneWhenGradingXCTests pass. Negative controls seen: on the sources before the fix, and with the block search turned off, testProofBeforeTheCutInTheOutcomeBlockGradesMet is rejected ('quoted evidence isn't in the replies'); with the archived child's saved chat not read, testAnArchivedChildsWholeReplyIsRead gets 'Fixed…'."},
+   "obligations": ["suite-done-when-grading", "contract-done-when-reads-outcome-block"]
   },
   {
    "id": "home-could-not-change-a-tabs-model",
@@ -707,6 +717,14 @@
    "summary": "No installed host has auto-forked an independent Home handoff from a wait-parked project tab yet, and the test stubs the router CLI rather than asking a live model planner.",
    "evidence": "2026-12-20: ChildTabWaitQueueXCTests exercises both the router-failed fallback and a pre-existing after-current-task planner verdict on the real coordinator. Pending install.",
    "closes_when": "On an installed host, an independent Home handoff queued to a tab parked on a schedule wait starts in a child tab on its own without cantrip handoffs fork."
+  },
+  {
+   "id": "done-when-grading-unproven-live",
+   "entry": "done-when-proof-before-the-reading-window",
+   "kind": "external wait",
+   "summary": "Not yet seen on real handoffs: only handoffs written after the install ask for an Outcome block, and only messages typed after it are marked as typed. A choice picked in a tab's question card doesn't count as a typed approval.",
+   "evidence": "2026-12-21: replayed on 28 real handoffs outside the repository; pending install.",
+   "closes_when": "For 48 hours after install, cantrip handoffs --days 2 shows no handoff left unchecked because every router failed, and no 'Missing evidence' on a reply that ends with an Outcome block."
   },
   {
    "id": "done-when-landing-unproven-live",

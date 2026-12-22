@@ -197,11 +197,7 @@ enum CantripHomeDoneWhen {
             let section = sections[i]
             return section.hasPrefix(CantripHomeHandoffBrief.dependsOnLabel)
                 || section.hasPrefix("The user's message in ") || section.hasPrefix("When you finish, end your final reply")
-                || section == CantripHomeHandoffBrief.homeClosing || section == CantripHomeHandoffBrief.conciseClosing
-                || section == CantripHomeHandoffBrief.guidedClosing
-                || section == "Show the check and result or blocker per item. End with a 1–2 sentence outcome. Cantrip Home reads it to report back."
-                || section == "Show each check and result or blocker. End with a 1–2 sentence outcome for Home."
-                || section == "Show each check (including a boundary) and result or blocker. End with a 1–2 sentence outcome for Home."
+                || CantripHomeHandoffBrief.closings.contains(section)
                 || section.hasPrefix("Context:\n") || section.hasPrefix("Constraints:\n")
         } ?? sections.endIndex
         let value = sections[start..<end].joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -259,17 +255,51 @@ enum CantripHomeDoneWhen {
             var lead = ""
             let marker = "[Earlier content omitted; do not infer results.]\n"
             var cut = reply.index(reply.endIndex, offsetBy: -(limit - marker.count))
+            // The closing "Outcome:" block has one proof line per item: always read in full, on
+            // top of the allowance, wherever the cut falls.
+            let block = outcomeBlock(in: reply)
             for line in reply.split(whereSeparator: \.isNewline) {
-                if line.startIndex >= cut { break }
+                if line.startIndex >= min(cut, block?.lowerBound ?? cut) { break }
                 guard line.prefix(32).localizedCaseInsensitiveContains("Evidence:"),
                       lead.count + line.count + 1 <= limit / 3 else { continue }
                 lead += String(line) + "\n"
                 cut = reply.index(cut, offsetBy: line.count + 1)
             }
-            kept.append(lead + marker + String(reply[cut...]))
+            guard let block, block.lowerBound < cut else {
+                kept.append(lead + marker + String(reply[cut...]))
+                continue
+            }
+            let after = max(cut, block.upperBound)
+            kept.append(lead + marker + reply[block]
+                        + (after > block.upperBound ? "\n" + marker : "") + reply[after...])
         }
         guard !kept.isEmpty else { return nil }
         return Input(doneWhen: doneWhen, goal: goal, replies: kept.reversed())
+    }
+
+    /// The longest "Outcome:" block kept whole; a longer one keeps its start.
+    static let outcomeBlockLimit = 12_000
+
+    /// The last block labelled "Outcome:" (also "Outcome for Home:", bold or a heading) outside a
+    /// code fence, to the next Markdown heading or the end of the reply.
+    static func outcomeBlock(in reply: String) -> Range<String.Index>? {
+        let label = #"^(?:#{1,6}\s*)?(?:[*_]{1,2})?Outcome(?: for Home)?(?:[*_]{1,2})?\s*:|^#{1,6}\s+(?:[*_]{1,2})?Outcome(?: for Home)?(?:[*_]{1,2})?$"#
+        var start: String.Index?
+        var end = reply.endIndex
+        var inFence = false
+        for raw in reply.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("```") || line.hasPrefix("~~~") { inFence.toggle(); continue }
+            if inFence { continue }
+            if line.range(of: label, options: [.regularExpression, .caseInsensitive]) != nil {
+                (start, end) = (raw.startIndex, reply.endIndex)
+            } else if start != nil, end == reply.endIndex,
+                      line.range(of: #"^#{1,6}\s"#, options: .regularExpression) != nil {
+                end = raw.startIndex
+            }
+        }
+        guard let start else { return nil }
+        return start..<(reply.index(start, offsetBy: outcomeBlockLimit, limitedBy: end) ?? end)
     }
 
     static let instructions = """
@@ -282,7 +312,10 @@ enum CantripHomeDoneWhen {
     claim or build success. A bug needs reproduction and a passing regression; a feature needs
     behavior and boundary checks; UI needs a rendered check; speed claims need matched before
     and after measurements; deployment needs the running version, not just an upload. Require only
-    applicable checks. Match each item to evidence for this task and revision. Honor explicit
+    applicable checks. Match each item to evidence for this task and revision. A closing
+    "Outcome:" block lists the proof per item: a line there counts only when it states what was
+    checked and the result observed, never when it only says the item is done. A reply without the
+    block is judged on the rest of its text; the block itself is never a criterion. Honor explicit
     alternatives and authorization limits: a blocker satisfies only a criterion that expressly
     accepts it instead of the result. Do not add unrelated CI, approvals or deployment to scope.
     Informational answers need no build or tests. Missing evidence means not met.

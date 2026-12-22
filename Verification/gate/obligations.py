@@ -880,6 +880,11 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
               "a child tab's handoff graded not met only because its commit wasn't on origin/main is re-checked once, "
               "with git's word that it is there now, and ends met with nothing sent to any tab; nothing is re-checked "
               "while the commit isn't on the remote branch, whatever the record says"),
+        suite("suite-done-when-grading", ["DoneWhenGradingXCTests"],
+              "the Done when check on real replies and real router processes: proof in a closing Outcome block grades "
+              "met wherever the block is, an approval counts only when the user typed it in the tab, a local model "
+              "grades under the same rules when every cloud router fails and is never a cloud service, and handoffs "
+              "awaiting a re-check survive a restart"),
         suite("suite-home-run-blob-cleanup-off-main", ["HomeRunBlobCleanupXCTests"],
               "retiring a real Home background run leaves the unreferenced-blob scan to the maintenance queue "
               "and the cleanup still removes the run's blob; a cleanup started between a session event's blob "

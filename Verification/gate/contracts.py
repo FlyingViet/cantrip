@@ -638,6 +638,14 @@ CONTRACTS = [
         (HEADLESS, "busyWork > 0 || deploy != .clear ? 0 : checks + 1", "busyWork > 0 ? 0 : checks + 1"),
     ),
     Contract(
+        "contract-done-when-reads-outcome-block",
+        "the Done when input looks for the closing Outcome block in the whole reply, not only in its last characters",
+        [("Sources/Cantrip/CantripHomeDoneWhen.swift", ["let block = outcomeBlock(in: reply)"])],
+        ("Sources/Cantrip/CantripHomeDoneWhen.swift",
+         "let block = outcomeBlock(in: reply)",
+         "let block = outcomeBlock(in: String(reply[cut...]))"),
+    ),
+    Contract(
         "contract-release-train-blames-and-holds",
         "the train installs only on a clear readiness, finds a failing child by halving and tests the target "
         "itself before blaming the first child, needs trust, and doesn't re-run a returned child's unchanged branch",

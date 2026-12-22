@@ -223,7 +223,11 @@ on a repository's `origin` default branch) and, once it finds the work there,
 checks the handoff once more with that fact beside the child's replies. It is
 never sent back. The first check reads only the handoff's own
 turn, so a request the tab took up right after it doesn't count as its result.
-The checker keeps the last three nonempty replies, sharing 9,000 characters
+Each handoff asks the tab to end its final reply with an `Outcome:` block: a
+sentence or two, then one proof line per Done when item. The checker reads that
+block in full (up to 12,000 characters) wherever it is in the reply, and an
+archived child tab's replies from its saved chat rather than its shortened record.
+Of the rest it keeps the last three nonempty replies, sharing 9,000 characters
 between them with priority for each ending. In long replies it can use up to a
 third of each allowance to retain earlier `Evidence:` lines. It excludes replies tagged to
 unrelated runs or threads. An archived single-request child's summary counts
