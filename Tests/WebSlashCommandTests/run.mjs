@@ -11,6 +11,7 @@ const repliesSwift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWe
 const queueSwift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp+Queue.swift`, "utf8");
 const activitySwift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp+Activity.swift`, "utf8");
 const checkpointsSwift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp+Checkpoints.swift`, "utf8");
+const replyCheckpointsSwift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp+ReplyCheckpoints.swift`, "utf8");
 const streamingSwift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp+Streaming.swift`, "utf8");
 let failures = 0, passes = 0;
 function expect(condition, message) {
@@ -57,10 +58,11 @@ const templateInterpolations = {
     "RemoteControlServer.webAppActivityStyles": extractSwiftMultilineLiteral(activitySwift, "static let webAppActivityStyles"),
     "RemoteControlServer.webAppCheckpointStyles": extractSwiftMultilineLiteral(checkpointsSwift, "static let webAppCheckpointStyles"),
     "RemoteControlServer.webAppCheckpointScript": extractSwiftMultilineLiteral(checkpointsSwift, "static let webAppCheckpointScript"),
+    "RemoteControlServer.webAppReplyCheckpointScript": extractSwiftMultilineLiteral(replyCheckpointsSwift, "static let webAppReplyCheckpointScript"),
     "RemoteControlServer.webAppActivityScript": extractSwiftMultilineLiteral(activitySwift, "static let webAppActivityScript"),
 };
 function expandTemplateInterpolations(text) {
-    return text.replace(/\\\(RemoteControlServer\.(webAppReplyStyles|webAppReplyScript|webAppQueueStyles|webAppQueueScript|webAppActivityStyles|webAppActivityScript|webAppCheckpointStyles|webAppCheckpointScript|webAppStreamingScript)\)/g, (_, name) =>
+    return text.replace(/\\\(RemoteControlServer\.(webAppReplyStyles|webAppReplyScript|webAppQueueStyles|webAppQueueScript|webAppActivityStyles|webAppActivityScript|webAppCheckpointStyles|webAppCheckpointScript|webAppReplyCheckpointScript|webAppStreamingScript)\)/g, (_, name) =>
         templateInterpolations[`RemoteControlServer.${name}`]
     );
 }
@@ -523,6 +525,7 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
     });
     vm.runInContext(templateSlice("    function isAssistantReply(", "    function browserSlot("), context);
     vm.runInContext(templateSlice("    function webLiveReplyID(", "    function applyWebStatus("), context);
+    vm.runInContext(swiftUnescape(templateInterpolations["RemoteControlServer.webAppReplyCheckpointScript"]), context);
     vm.runInContext(templateSlice("    function appendReplyText(", "    function renderPinnedSubagents("), context);
     const liveReply = {
         id: "r-live", role: "assistant", text: "Note one.\n\nNote two.",
@@ -1149,6 +1152,25 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
         "Web does not hijack normal user messages mentioning Automated mid-sentence");
     same(autoContext.parseAutomatedNotice("(Automated: unclosed"), null,
         "Web ignores unclosed automated prefix");
+
+    // Context checkpoints in a reply: the page's own splitter on the cases every client runs, and its row.
+    const replyContext = vm.createContext({
+        document: { createElement: tag => Object.assign(makeNode(tag), { style: {} }) },
+        remember: (details, key) => Object.assign(details, { key, open: false }),
+        statusIcon: state => Object.assign(makeNode("icon"), { state }),
+        appendProse: (parent, text) => parent.append(Object.assign(makeNode("p"), { textContent: text })),
+    });
+    vm.runInContext(swiftUnescape(templateInterpolations["RemoteControlServer.webAppReplyCheckpointScript"]), replyContext);
+    const replyCases = JSON.parse(readFileSync(`${root}Specs/turn-events/reply-checkpoints.v1.json`, "utf8")).cases;
+    expect(replyCases.length > 0, "the shared checkpoint cases load");
+    for (const { name, reply, streaming, after, pieces } of replyCases) {
+        same(replyContext.replyCheckpointPieces(reply, streaming, after), pieces, `Web splits the shared checkpoint case ${name}`);
+    }
+    const replyHost = makeNode("div");
+    replyContext.appendReplyProse(replyHost, "Before.\n\n```cantrip-checkpoint\nGoal: ship\n```\n\nAfter.", "m1");
+    same(replyHost.children.map(child => child.className === "disclosure reply-checkpoint" ? [child.key, child.open, collectText(child).replace(/\s+/g, " ").trim()] : child.textContent),
+        ["Before.", ["checkpoint:m1:1", false, "Checkpoint, part 1 Goal: ship"], "After."],
+        "Web shows a checkpoint as one collapsed row between the reply's text");
 
     // Turn checkpoints diff pill, syntax highlighting, and inline review prompt batching (Web RemoteWebApp+Checkpoints).
     const ckptContext = vm.createContext({
