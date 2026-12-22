@@ -112,6 +112,7 @@ final class ChildTabCoordinator {
         if parent.isLocalPrivate || parent.isPrivate { return "Private tabs can't start child tabs." }
         if parent.isMuseTab { return "The Muse tab sends to Muse; it doesn't start child tabs." }
         if store.isActiveChild(parent.id) { return "A child tab can't start its own child tabs." }
+        if TabPlacements.isGuest(parent.id) { return "A tab moved here from another device can't start child tabs." }
         return nil
     }
 

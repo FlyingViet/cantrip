@@ -27,6 +27,9 @@ struct LauncherQueueSection: View {
             return ("exclamationmark.triangle.fill", .red, "Queue held after an error (\(count))",
                     session.deliveryStatus, nil, false)
         }
+        if session.childMergeHold, let device = TabPlacements.movingTo(session.id) {
+            return ("arrow.left.arrow.right", ChildTabColors.lane, "Moving to \(device) (\(count))", nil, "Pause", false)
+        }
         if session.childMergeHold {
             return ("arrow.triangle.branch", ChildTabColors.lane, "Waiting for child tab to merge (\(count))",
                     nil, "Pause", false)

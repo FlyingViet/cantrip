@@ -14,6 +14,9 @@ enum TabDefaults {
     static func queuePaused(_ id: UUID) -> String { "queuePaused-\(id.uuidString)" }
     /// Messages deleted from the tab, so paired clients drop their cached copies.
     static func deletedMessages(_ id: UUID) -> String { "deletedMessages-\(id.uuidString)" }
+    /// Why the tab stays on this Mac in a cluster, and until when another device checked it (`TabPin`).
+    static func devicePin(_ id: UUID) -> String { "devicePin-\(id.uuidString)" }
+    static func devicePinChecked(_ id: UUID) -> String { "devicePinChecked-\(id.uuidString)" }
 
     /// A council seat's native session, by seat and model so replacing a seat never resumes a
     /// different model's session.
@@ -41,7 +44,7 @@ enum TabDefaults {
     /// Every key above for `id`. Council seats are found by prefix, whatever their count or models.
     static func removeAll(for id: UUID, in defaults: UserDefaults = .standard) {
         for key in [workdir(id), claudeSession(id), codexSession(id), antigravitySession(id), acpSession(id), copilotSession(id),
-                    lastRunOutcome(id), deletedMessages(id)] {
+                    lastRunOutcome(id), deletedMessages(id), devicePin(id), devicePinChecked(id)] {
             defaults.removeObject(forKey: key)
         }
         for base in [codexSession(id), acpSession(id)] {

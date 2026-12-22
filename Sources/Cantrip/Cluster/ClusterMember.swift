@@ -125,9 +125,9 @@ final class ClusterMember: @unchecked Sendable {
         return full
     }
 
-    private func request(_ address: String, _ method: String, _ path: String, body: Data = Data(), signedAs device: String? = nil) async throws -> (json: [String: Any], status: Int) {
+    func request(_ address: String, _ method: String, _ path: String, body: Data = Data(), signedAs device: String? = nil, timeout: TimeInterval = 10) async throws -> (json: [String: Any], status: Int) {
         guard let url = URL(string: address + path) else { throw ClusterError(code: "bad-address", message: "Malformed address.") }
-        var r = URLRequest(url: url, timeoutInterval: 10)
+        var r = URLRequest(url: url, timeoutInterval: timeout)
         r.httpMethod = method
         if !body.isEmpty { r.httpBody = body }
         r.setValue("application/json", forHTTPHeaderField: "content-type")

@@ -16,6 +16,8 @@
 .sh-intro { margin: 2px 0 14px; }
 .form-row .select, .form-row .sh-control { min-width: 220px; max-width: 60%; }
 .form-row .text-field.sh-wide, .form-row textarea.sh-wide { width: 100%; }
+.device-row { width: 100%; justify-content: space-between; text-align: left; min-height: 44px; }
+.device-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; white-space: normal; }
 .sh-field-label { font-size: 11px; color: var(--secondary); }
 .sh-value { color: var(--secondary); text-align: right; overflow-wrap: anywhere; }
 .sh-headline { font-weight: 600; }

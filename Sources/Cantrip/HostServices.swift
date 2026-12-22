@@ -196,6 +196,7 @@ final class HostServices {
         GitHubAutoHealCoordinator.shared.attach(manager: manager)
         MCPHost.shared.start(remote: remoteControlServer, postsMacNotifications: postsMacNotifications)
         BackendStatusMonitor.shared.remote = remoteControlServer
+        TabPin.begin()
         ClusterSettings.start()
         StorageUpkeepStatus.shared.remote = remoteControlServer
         WatchInternetRoute.shared.start(server: remoteControlServer)

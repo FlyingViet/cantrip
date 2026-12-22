@@ -353,6 +353,32 @@ final class RemoteSSEBroker: @unchecked Sendable {
         }
     }
 
+    /// A client's stream for a tab another device runs. Its frames come from there; keepalives and
+    /// host-wide ticks are this host's own. Nil when there are too many streams.
+    func subscribeRelayed(sessionID: UUID, connection: NWConnection, requestID: String, initialBroadcasts: [(event: String, payloadJSON: Data)],
+                          onClose: @escaping () -> Void) -> (send: (Data) -> Void, close: () -> Void)? {
+        let head = ["HTTP/1.1 200 OK", "Content-Type: text/event-stream; charset=utf-8", "Cache-Control: no-cache, no-store", "X-Accel-Buffering: no",
+                    "Transfer-Encoding: chunked", "X-Cantrip-Request-ID: \(requestID)", "X-Content-Type-Options: nosniff",
+                    "Referrer-Policy: no-referrer", "Connection: keep-alive"].joined(separator: "\r\n") + "\r\n\r\n"
+        return queue.sync {
+            guard totalSubscribers < maxSubscribers else { return nil }
+            let subscriber = Subscriber(sessionID: sessionID, socket: connection, queue: queue,
+                                        maxBufferedFrames: maxBufferedFramesPerSubscriber, maxBufferedBytes: maxBufferedBytesPerSubscriber)
+            subscriber.onClose = { [weak self] id, session in
+                self?.removeSubscriberLocked(id: id, sessionID: session)
+                onClose()
+            }
+            subscribersBySession[sessionID, default: [:]][subscriber.id] = subscriber
+            totalSubscribers += 1
+            ensureKeepaliveTimerLocked()
+            subscriber.start(headers: Data(head.utf8), initialChunks: initialBroadcasts.compactMap { b in
+                Self.broadcastChunk(event: b.event, payloadJSON: b.payloadJSON).map { .init(data: $0, broadcastKey: b.event) }
+            })
+            return ({ [queue] data in queue.async { subscriber.enqueueChunk(Self.httpChunk(data)) } },
+                    { [queue] in queue.async { subscriber.close(sendTerminator: true) } })
+        }
+    }
+
     /// Tests: sees each host-wide tick as it is sent, before deduplication. Set before use.
     var broadcastObserver: ((_ event: String, _ payloadJSON: Data) -> Void)?
 

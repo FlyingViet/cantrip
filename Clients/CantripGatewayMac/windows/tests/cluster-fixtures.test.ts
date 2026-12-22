@@ -9,6 +9,7 @@ import { cryptoReady, generateDeviceKey, hashHex, sign } from "../src/main/host/
 import { ClusterKernel, type SecretEnvelope } from "../src/main/host/cluster/kernel";
 import { approvalText, auditText, checkProtocol, removalText, requestAuthText, sanitizeCapabilities, settingText } from "../src/main/host/cluster/protocol";
 import { mulberry32, place, randomScenario } from "../src/main/host/cluster/placement";
+import { checkSession, moveSession, placedSessions, repositoryRemote, setSessionClosed, session } from "../src/main/host/cluster/sessions";
 import { migrateWorkers } from "../src/main/host/cluster/migration";
 
 const FIXTURE = join(__dirname, "..", "..", "..", "..", "Tests", "Fixtures", "cluster", "parity.json");
@@ -65,9 +66,74 @@ function deterministic() {
     sanitize,
     prng,
     placements,
+    sessions: sessionScript(),
+    remotes: REMOTES.map((text) => ({ text, expected: repositoryRemote(text) })),
     migration: { input: workersFixture, output: migrateWorkers(workersFixture).entries },
   };
 }
+
+/** One script of moves with what each step gives; the macOS kernel replays it. */
+function sessionScript() {
+  const k = ClusterKernel.open(":memory:");
+  const add = (id: string, key: number, state: string) =>
+    k.db
+      .prepare("INSERT INTO devices (id, name, public_key, tier, roles, state, owner, capabilities, probe, signins, protocol, joined_at, last_seen) VALUES (?,?,?,'member','[\"runner\"]',?,0,'[]','{}','{}',1,?,0)")
+      .run(id, id, generateDeviceKey(Buffer.from(seedHex(key), "hex")).publicKey, state, key);
+  k.found({ clusterName: "f", device: { id: "desk-a", name: "desk-a", publicKey: generateDeviceKey(Buffer.from(seedHex(1), "hex")).publicKey, tier: "member", capabilities: [], probe: {}, signins: {} } }, T0);
+  add("desk-b", 2, "ready");
+  add("desk-c", 3, "cordoned");
+  const steps: Array<{ op: string; id: string; from?: string; to?: string; device?: string; epoch?: number }> = [
+    { op: "move", id: "tab-1", from: "desk-a", to: "desk-b", epoch: 0 },
+    { op: "move", id: "tab-1", from: "desk-a", to: "desk-b", epoch: 0 },
+    { op: "check", id: "tab-1", device: "desk-b", epoch: 1 },
+    { op: "check", id: "tab-1", device: "desk-a", epoch: 0 },
+    { op: "check", id: "tab-1", device: "desk-b", epoch: 0 },
+    { op: "move", id: "tab-1", from: "desk-b", to: "desk-b", epoch: 1 },
+    { op: "move", id: "tab-1", from: "desk-b", to: "desk-c", epoch: 1 },
+    { op: "move", id: "tab-1", from: "desk-b", to: "desk-z", epoch: 1 },
+    { op: "move", id: "../x", from: "desk-a", to: "desk-b", epoch: 0 },
+    { op: "move", id: "tab-2", from: "desk-a", to: "desk-b", epoch: 0 },
+    { op: "close", id: "tab-2" },
+    { op: "move", id: "tab-2", from: "desk-b", to: "desk-a", epoch: 1 },
+    { op: "move", id: "tab-1", from: "desk-b", to: "desk-a", epoch: 1 },
+    { op: "check", id: "tab-1", device: "desk-b", epoch: 1 },
+    { op: "move", id: "tab-1", from: "desk-a", to: "desk-b", epoch: 2 },
+  ];
+  return steps.map((s) => {
+    let result = "ok";
+    try {
+      if (s.op === "move") moveSession(k, s.id, s.from!, s.to!, s.epoch!);
+      else if (s.op === "check") checkSession(k, s.id, s.device!, s.epoch!);
+      else setSessionClosed(k, s.id, true);
+    } catch (e) {
+      result = (e as { code: string }).code;
+    }
+    const after = session(k, s.id);
+    return { ...s, result, after: `${after.deviceId}@${after.epoch}${after.closed ? " closed" : ""}`, placed: placedSessions(k).map((p) => p.id) };
+  });
+}
+
+// Written apart, so made-up addresses here and in the fixture don't read as someone's email.
+const AT = "@";
+
+const REMOTES = [
+  "https://github.com/Example/Repo.git",
+  `https://user:token${AT}github.com/example/repo`,
+  `git${AT}github.com:Example/repo.git`,
+  `ssh://git${AT}git.example.org:2222/Team/App.git`,
+  `git${AT}git.example.org:Team/App`,
+  "https://git.example.org/Team/App/",
+  "/Users/someone/repo",
+  "file:///srv/repo",
+  "../repo",
+  "ext::sh -c id",
+  "ext::id",
+  "https://-oProxyCommand=id/x",
+  "C:\\work\\repo",
+  "--upload-pack=x:y",
+  "https://git.example.org/a?token=x",
+  "",
+];
 
 /** Random parts: a sealed envelope and an audit chain the macOS host must open and verify. */
 function sealedParts() {
@@ -92,7 +158,7 @@ describe("cross-host parity fixture", () => {
     const det = deterministic();
     if (process.env.CANTRIP_WRITE_CLUSTER_FIXTURES === "1" || !existsSync(FIXTURE)) {
       mkdirSync(dirname(FIXTURE), { recursive: true });
-      writeFileSync(FIXTURE, `${JSON.stringify({ generatedBy: "Clients/CantripGatewayMac/windows/tests/cluster-fixtures.test.ts", ...det, sealed: sealedParts() })}\n`);
+      writeFileSync(FIXTURE, `${JSON.stringify({ generatedBy: "Clients/CantripGatewayMac/windows/tests/cluster-fixtures.test.ts", ...det, sealed: sealedParts() }).replaceAll(AT, "\\u0040")}\n`);
     }
     const onDisk = JSON.parse(readFileSync(FIXTURE, "utf8"));
     const { generatedBy: _g, sealed, ...rest } = onDisk;

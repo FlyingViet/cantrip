@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Put this Mac's own stdio tool servers on another Mac of the cluster.
+
+Usage: mcp-copy-servers [--dry-run] SSH_HOST SERVER...
+
+A cluster shares tool server definitions, not the programs behind them. For each server named
+(as in Settings > Tools) this copies its folder and builds its runtime there: a Python virtual
+environment with the versions this Mac has, or `npm ci` from the lockfile.
+
+Copied: files Git tracks or would track, or everything but dependencies outside a repository.
+Never copied: ignored files, sign-ins, and any file that looks like it holds a credential. A
+server that signs in still needs its sign-in on the other Mac. Nothing there is deleted, and it
+stops when one of the fleet's protected processes (a benchmark) runs there.
+"""
+
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+
+HOME = os.path.expanduser("~")
+CACHE = os.path.join(HOME, ".cache/Cantrip")
+SKIP = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", ".DS_Store"}
+SECRET_NAME = re.compile(r"(^\.env|token|secret|credential|cookie|\.pem$|\.key$|\.p8$|\.p12$|\.sqlite|\.db$)", re.I)
+SECRET_TEXT = re.compile(rb"(gh[pousr]_\w{30,}|sk-[\w-]{30,}|xox[abp]-[\w-]{20,}|ntn_\w{30,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY)")
+NODES = ["/opt/homebrew/opt/node@22/bin/node", "/opt/homebrew/bin/node", "/usr/local/bin/node"]
+
+
+def folder_of(server):
+    """The folder a server's program is in: what precedes its dependencies, else its script's."""
+    args = [server.get("command") or ""] + (server.get("args") or [])
+    paths = [a for a in args if a.startswith(HOME + "/") and not a.endswith("/mcp-on-demand")]
+    for path in paths:
+        for part in ("/.venv/", "/venv/", "/node_modules/"):
+            if part in path:
+                return path.split(part)[0]
+    return os.path.dirname(paths[0]) if paths else None
+
+
+def files_of(folder):
+    listed = subprocess.run(["git", "-C", folder, "ls-files", "-co", "--exclude-standard", "-z"], capture_output=True)
+    if listed.returncode == 0:
+        names = [os.fsdecode(n) for n in listed.stdout.split(b"\0") if n]
+    else:
+        names = []
+        for root, dirs, found in os.walk(folder):
+            dirs[:] = [d for d in dirs if d not in SKIP]
+            names += [os.path.relpath(os.path.join(root, f), folder) for f in found]
+    keep, held = [], []
+    for name in sorted(names):
+        path = os.path.join(folder, name)
+        if set(name.split("/")) & SKIP or os.path.islink(path) or not os.path.isfile(path):
+            continue
+        with open(path, "rb") as f:
+            secret = SECRET_NAME.search(os.path.basename(name)) or SECRET_TEXT.search(f.read())
+        (held if secret else keep).append(name)
+    return keep, held
+
+
+def protected_names():
+    try:
+        workers = json.load(open(os.path.join(CACHE, "fleet/workers.json")))["workers"]
+    except (OSError, ValueError, KeyError):
+        return []
+    names = [n for w in workers for n in (w.get("neverInterruptProcesses") or []) + ((w.get("gateOffload") or {}).get("protectedProcesses") or [])]
+    return sorted({n.lower() for n in names})
+
+
+def main():
+    args = sys.argv[1:]
+    dry = "--dry-run" in args
+    args = [a for a in args if a != "--dry-run"]
+    if len(args) < 2 or args[0].startswith("-"):
+        sys.exit(__doc__.split("\n\n")[1])
+    host, wanted = args[0], args[1:]
+
+    def there(script, data=None):
+        return subprocess.run(["ssh", "-oBatchMode=yes", "-oConnectTimeout=10", host, "/bin/bash -c " + shlex.quote(script)],
+                              input=data, capture_output=True, timeout=900)
+
+    def refuse_during_benchmark():
+        listed = there("ps -axo command=")
+        if listed.returncode:
+            sys.exit(f"Couldn't reach {host}: {listed.stderr.decode(errors='replace').strip()[:200]}")
+        text = listed.stdout.decode(errors="replace").lower()
+        running = [n for n in protected_names() if n in text]
+        if running:
+            sys.exit(f"{running[0]} is running on {host}. Nothing more was copied; run this again when it is done.")
+
+    servers = {s["name"]: s for s in json.load(open(os.path.join(CACHE, "mcp/servers.json")))["servers"]}
+    failed = False
+    for name in wanted:
+        folder = folder_of(servers[name]) if name in servers else None
+        if not folder:
+            print(f"{name}: no such server with a folder of its own in {HOME}")
+            failed = True
+            continue
+        keep, held = files_of(folder)
+        relative = os.path.relpath(folder, HOME)
+        print(f"{name}: ~/{relative}, {len(keep)} files" + (f"; stays here, may hold a credential: {', '.join(held)}" if held else ""))
+        if dry:
+            continue
+        refuse_during_benchmark()
+        tar = subprocess.run(["tar", "-C", folder, "--no-mac-metadata", "-cf", "-", "-T", "-"], input="\n".join(keep).encode(), capture_output=True)
+        target = '"$HOME"/' + shlex.quote(relative)
+        steps = ["set -e", f"mkdir -p {target}", f"cd {target}", "tar -xf -"]
+        if any(f.endswith(".sh") for f in keep):
+            # A wrapper naming this Mac's Node gets the one that is there.
+            steps.append(f"node=; for n in {' '.join(NODES)}; do [ -x $n ] && node=$n && break; done")
+            steps.append(f"[ -z \"$node\" ] || for f in *.sh; do sed -i '' \"s#{NODES[0]}#$node#g\" \"$f\"; done")
+        python = os.path.join(folder, ".venv/bin/python")
+        if os.path.exists(python):
+            frozen = subprocess.run([python, "-m", "pip", "freeze"], capture_output=True, text=True)
+            packages = [p for p in frozen.stdout.split("\n") if re.fullmatch(r"[\w.\-\[\]]+==[\w.+!]+", p)]
+            if frozen.returncode or not packages:
+                print(f"{name}: couldn't list its Python packages")
+                failed = True
+                continue
+            steps += ["export PATH=/opt/homebrew/bin:/usr/local/bin:$PATH", "[ -x .venv/bin/python ] || python3 -m venv .venv",
+                      ".venv/bin/python -m pip install -q --disable-pip-version-check " + " ".join(map(shlex.quote, packages))]
+        elif "package-lock.json" in keep:
+            steps += ["export PATH=/opt/homebrew/opt/node@22/bin:/opt/homebrew/bin:/usr/local/bin:$PATH", "npm ci --silent --no-audit --no-fund"]
+        done = there("\n".join(steps), tar.stdout)
+        print(f"{name}: " + ("ready" if done.returncode == 0 else "failed: " + done.stderr.decode(errors="replace").strip()[-300:]))
+        failed = failed or done.returncode != 0
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

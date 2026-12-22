@@ -86,6 +86,9 @@ final class CantripRemoteModel: ObservableObject {
     /// Sections the Mac groups its tabs into, in order (empty: one flat list).
     @Published var tabSections: [CantripTabSection] = []
     @Published var supportsTabSections = false
+    /// The cluster's Macs a tab can run on (empty with a single one), and the tab one is being picked for.
+    @Published var clusterDevices: [CantripClusterDevice] = []
+    @Published var devicePrompt: CantripDevicePrompt?
     /// The Mac's settings revision from the last tab list, so open Settings screens refresh.
     @Published var settingsRevision: String?
     /// Why the last settings change didn't save, in the Mac's words.
@@ -1189,6 +1192,7 @@ final class CantripRemoteModel: ObservableObject {
             homeSummary = nil
             tabSections = []
             supportsTabSections = false
+            clusterDevices = []
             selectedSessionID = nil
             selectedSession = nil
             isHomeSelected = false
@@ -1338,6 +1342,7 @@ final class CantripRemoteModel: ObservableObject {
             homeSummary = nil
             tabSections = []
             supportsTabSections = false
+            clusterDevices = []
             selectedSessionID = nil
             selectedSession = nil
             isHomeSelected = false
@@ -1726,6 +1731,7 @@ final class CantripRemoteModel: ObservableObject {
             familiarSummary = listing.familiar
             tabSections = listing.sections ?? []
             supportsTabSections = listing.supportsTabSections == true
+            clusterDevices = listing.devices ?? []
             parts.insert(Part.sessions)
         }
         // Home and Familiar are what a launch shows. The tabs' transcripts are decoded off the main

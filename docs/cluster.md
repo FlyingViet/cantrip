@@ -1,9 +1,9 @@
-# Cluster (phase 1)
+# Cluster
 
 Cantrip runs on one device by default, and nothing on this page changes that. A single device
 has no cluster file, no extra process and no extra port; `/health` only gains `"protocol": 1`.
 The design is [distributed-control-plane.md](distributed-control-plane.md); this page is what
-phase 1 ships.
+phase 1 and part 1 of phase 2 (tabs on another device) ship.
 
 ## See where you are
 
@@ -147,6 +147,69 @@ policies, because their rules can't express each other; each says so in a "Needs
 | `cantrip cluster join ADDRESS` / `leave` | Ask another device's cluster to take this one / erase this device's membership and key |
 | `cantrip cluster migrate --dry-run` | What approving a second device would bring over from `workers.json` (gate offload copied exactly; `workers.json` stays) |
 
+## Run a tab on another device
+
+Once a second Mac is a full member, a tab's menu has **Runs On <device>…** on iPhone, iPad, Duo, the
+Home window, Windows and the web page. It lists the devices, and says why one can't take the tab.
+Pick one and the tab moves there: usually in a second or two when that device has the project, longer
+the first time, because the project is copied. The tab keeps its place in the list, its row says where
+it runs, and its next message runs there. Nothing moves by itself.
+
+What travels: the conversation, the tab's own settings (name, lock, model, permissions, paused queue) and
+the Git project as it is now, including changes you haven't committed. The other device uses
+the copy of the project it already has, or makes a small clone from the project's remote, and gets commits and changes
+that were never pushed straight from this device, never through the remote. Coming home, the changes
+land in the folder the tab left if nobody touched it, else in a folder of their own.
+
+What stays:
+
+- Ignored files, and untracked files over 20 MB or that may hold a credential (the tab is told which).
+  A changed file that holds a credential, or is named like one (`.env`, a key file), stops the move.
+- **A tab that read private data**: Mail, Messages, Calendar, Contacts, a private tool server or a Cantrip
+  command that reads them. So do private tabs, Home, its agents, child tabs and Muse. If Cantrip can't
+  tell what a tab read, it stays. A calendar event, a file excerpt, a screenshot or text selected in one of
+  those apps counts, and so does reading a tab that is private itself. This is checked again while the tab is packed, so no path makes a bundle.
+- A tab in a folder that isn't a Git project, unless that is Cantrip's default folder.
+- A tab that is working, has questions open or a queue that isn't paused.
+
+**A device running a benchmark takes no tab.** Cantrip looks for the processes and leases the fleet's
+`workers.json` protects (`neverInterruptProcesses`, `gateOffload.protectedProcesses`,
+`gateOffload.exclusiveLeases`) and for exclusive cluster leases. The device checks once more itself, so
+one that started a moment ago counts. A benchmark on the main device also keeps tabs from coming home.
+
+If the connection drops during a move, the tab runs on exactly one device: before the hand-over the old
+one, after it the new one, which settles when it reconnects. While a tab's device is offline its row says
+so and the tab waits; it isn't started elsewhere. Closing a tab that runs elsewhere brings its history home first.
+
+A tab that comes home brings no new rights: it keeps this device's sandbox and check settings, its waiting
+messages stay paused until you resume them, and what the other device says about its files is checked
+first. One that switched to another project there can't come home, but can be closed.
+
+The devices talk over one waiting request from the member to the main device, so the member opens no new
+port. Each request is signed by the member and each piece of work by the main device.
+
+### Tool servers there
+
+Paths in a shared server's definition become the other device's: its home folder, and Cantrip's own
+`mcp-on-demand`. The servers' programs aren't shared; copy your own ones with
+
+```
+Scripts/mcp-copy-servers --dry-run studio spotify rea    # what would be copied
+Scripts/mcp-copy-servers studio spotify rea
+```
+
+It builds their Python or Node packages there, leaves out ignored files and anything that looks like a
+credential, and stops while a benchmark runs. Sign-ins stay yours to do on each device.
+
+### Not yet
+
+Moving a tab in the middle of a reply, picking a run up after its device died or a lid closed, and
+choosing a device automatically come later. A project folder made for a moved tab stays on that device
+for a quick return; delete it from `~/.cache/Cantrip/worktrees` when you no longer need it. A Windows host takes no tabs.
+
+The quick panel, `cantrip tab` commands, mentions, the Inspector's list of open approvals, `/api/v1/ready` and live status on the main device
+don't know about tabs that run elsewhere yet.
+
 ## Linux member (NAS)
 
 `cantrip-member` is a small Node program in a container for a Linux box or a NAS running
@@ -199,6 +262,9 @@ from a checkout of the release:
 devices, a third asking to join and one showing *Ready to adopt*; and, for a simulator that stands in for a
 phone Apple vouches for, a main device with no cluster yet and a new device whose code nobody can see. `CantripClusterDevicesUITests` (iPhone, iPad and Duo simulators) and
 `ClusterDevicesMacRenderTests` enrol, get a wrong code refused, approve and take screenshots against it.
+
+`ClusterTwoDevicesXCTests` starts two Mac hosts as two processes, each with its own home, and moves test
+tabs between them with scripted replies.
 
 ## Limits in phase 1
 

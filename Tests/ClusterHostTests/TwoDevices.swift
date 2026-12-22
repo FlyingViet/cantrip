@@ -1,0 +1,155 @@
+import CantripCluster
+import XCTest
+@testable import Cantrip
+
+/// A backend that plays the same turn everywhere: it thinks, runs a command in the tab's folder, and answers.
+final class ScriptedBackend: Backend, @unchecked Sendable {
+    let log: URL
+    private let queue = DispatchQueue(label: "scripted-backend")
+    init(log: URL) { self.log = log }
+
+    func send(_ request: BackendRequest, workdir: String, onEvent: @escaping (BackendEvent) -> Void) {
+        queue.async { [self] in
+            let turns = request.previousTurns.count
+            let line = (try? JSONSerialization.data(withJSONObject: ["prompt": request.prompt, "user": request.userMessage, "workdir": workdir, "previousTurns": turns])) ?? Data()
+            let old = (try? Data(contentsOf: log)) ?? Data()
+            try? (old + line + Data("\n".utf8)).write(to: log)
+            let step = { Thread.sleep(forTimeInterval: 0.12) } // A real turn takes time, so its frames aren't one burst.
+            onEvent(.status("Thinking")); step()
+            onEvent(.thinkingDelta("Looking at the folder.")); step()
+            let command = "cat notes.txt && echo done >> log.txt"
+            var tool = ToolActivity(id: "tool-1", title: "Read the notes", toolName: "Bash", state: .running, input: command, output: nil, fileChanges: [], terminalCommand: command)
+            onEvent(.activity(tool)); step()
+            let result = try? ProcessRunner.run("/bin/sh", ["-c", "cd '\(workdir)' && \(command)"], errorOutput: .merge, timeout: 10)
+            tool.state = result?.succeeded == true ? .succeeded : .failed
+            tool.output = result?.text
+            tool.finishedAt = Date()
+            onEvent(.activity(tool)); step()
+            for piece in ["The notes say: ", result?.text ?? "nothing", ". All done."] { onEvent(.textDelta(piece)); step() }
+            onEvent(.usage(BackendUsage(backend: "claude", costUSD: 0, inputTokens: 120, outputTokens: 12)))
+            onEvent(.done)
+        }
+    }
+    func cancel() {}
+    func reset() {}
+
+    static func prompts(_ log: URL) -> [[String: Any]] {
+        ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+    }
+}
+
+/// One device of the test cluster in this process: its own server, tabs and scripted backends.
+/// Everything it saves is in the scratch home `CantripPaths` gives a test process.
+@MainActor
+final class TestDevice {
+    let manager: SessionManager, server: RemoteControlServer, port: Int, token: String
+    var signins: [String: SigninState] = ["claude": .verified]
+
+    init(folder: URL, name: String, port: Int, token: String, protectedProcess: @escaping () -> String?) throws {
+        (self.port, self.token) = (port, token)
+        SecretRedaction.update([])
+        let s = AppSettings.shared, stub = folder.appendingPathComponent("no-cli.sh"), projects = folder.appendingPathComponent("projects")
+        try FileManager.default.createDirectory(at: projects, withIntermediateDirectories: true)
+        try "#!/bin/sh\nexit 9\n".write(to: stub, atomically: true, encoding: .utf8)
+        chmod(stub.path, 0o700)
+        (s.copilotPath, s.claudePath, s.codexPath) = (stub.path, stub.path, stub.path)
+        (s.backend, s.memoryEnabled, s.voiceMode, s.attachScreen, s.childTabsAutoFork, s.claudeWorkdir) = (.claudeCode, false, false, false, false, projects.path)
+        let log = folder.appendingPathComponent("prompts.jsonl")
+        let make: @MainActor (UUID) -> ChatSession = { id in
+            let backend = ScriptedBackend(log: log)
+            return ChatSession(id: id, backendOverrides: Dictionary(uniqueKeysWithValues: BackendKind.allCases.map { ($0, backend as Backend) }))
+        }
+        manager = SessionManager(homeSession: make(ChatSession.cantripHomeID), familiarSession: make(ChatSession.familiarID), homeBackgroundSession: make(ChatSession.cantripHomeBackgroundID))
+        let manager = manager
+        ClusterRunner.shared.makeSession = make
+        ClusterRunner.shared.manager = { manager }
+        ClusterRunner.shared.runningProcess = { names in names.isEmpty ? nil : protectedProcess() }
+        server = RemoteControlServer(manager: manager)
+        server.advertisesLANService = false
+        server.start(port: port, token: token, servesLAN: false)
+        ClusterSettings.probe = { [weak self] in
+            ClusterProbe(capabilities: ["macos", "backend:claude", TabMoves.capability], signins: self?.signins ?? [:], details: ["os": "macOS", "arch": "arm64", "totalRamGB": 16, "freeRamGB": 8])
+        }
+    }
+
+    /// A new tab whose folder is a repository only this device has.
+    func tab(in folder: URL) throws -> ChatSession {
+        let session = ClusterRunner.shared.makeSession(UUID())
+        session.messages = []
+        session.workdir = folder.path
+        manager.attach(session, at: nil)
+        return session
+    }
+}
+
+private extension UserDefaults {
+    @objc class func cantripSecondDevice() -> UserDefaults { ClusterSecondDevice.ownDefaults! }
+}
+
+/// The second device: started by `ClusterTwoDevicesXCTests` in a process and home of its own.
+@MainActor
+final class ClusterSecondDevice: XCTestCase {
+    nonisolated(unsafe) fileprivate static var ownDefaults: UserDefaults?
+
+    func testServe() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let folder = env["CANTRIP_TWO_DEVICES_FOLDER"].map({ URL(fileURLWithPath: $0) }), let port = env["CANTRIP_TWO_DEVICES_PORT"].flatMap(Int.init),
+              let address = env["CANTRIP_TWO_DEVICES_COORDINATOR"], env["CFFIXED_USER_HOME"] == folder.path else {
+            throw XCTSkip("ClusterTwoDevicesXCTests starts this in a process of its own.")
+        }
+        // Preferences follow the user, not HOME, so this process would share its tabs' settings with the first one.
+        let suite = try XCTUnwrap(env["CANTRIP_TWO_DEVICES_DEFAULTS"])
+        Self.ownDefaults = UserDefaults(suiteName: suite)
+        defer { Self.ownDefaults?.removePersistentDomain(forName: suite) }
+        let standard = try XCTUnwrap(class_getClassMethod(UserDefaults.self, #selector(getter: UserDefaults.standard)))
+        method_exchangeImplementations(standard, try XCTUnwrap(class_getClassMethod(UserDefaults.self, #selector(UserDefaults.cantripSecondDevice))))
+        XCTAssertTrue(UserDefaults.standard === Self.ownDefaults)
+        func exists(_ name: String) -> Bool { FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path) }
+        let device = try TestDevice(folder: folder, name: "desk-b", port: port, token: UUID().uuidString) {
+            FileManager.default.fileExists(atPath: folder.appendingPathComponent("benchmark").path) ? "example-bench" : nil
+        }
+        defer { device.server.stop() }
+        // The driver names a step in a file: "activate" never arrives, "activate!" happens and its answer is lost.
+        // "late" has this device queue a message of its own while the tab is on its way.
+        ClusterLink.shared.loses = { op, done in
+            let late = folder.appendingPathComponent("late")
+            if op == "retire", !done, let id = (try? String(contentsOf: late, encoding: .utf8)).flatMap(UUID.init(uuidString:)) {
+                try? FileManager.default.removeItem(at: late)
+                _ = DispatchQueue.main.sync { MainActor.assumeIsolated { device.manager.sessions.first { $0.id == id }?.enqueue("Sent by the member", includesAmbientContext: false) } }
+            }
+            return (try? String(contentsOf: folder.appendingPathComponent("lose"), encoding: .utf8)) == op + (done ? "!" : "")
+        }
+        ClusterSettings.start()
+        let code = try await ClusterSettings.member.requestJoin(address, name: "desk-b")
+        try (code ?? "").write(to: folder.appendingPathComponent("code"), atomically: true, encoding: .utf8)
+        let deadline = Date().addingTimeInterval(600)
+        var state = "pending"
+        while state == "pending", Date() < deadline {
+            try await Task.sleep(for: .milliseconds(100)) // check:allow-timer: asks the coordinator until the test approves
+            state = try await ClusterSettings.member.pollJoin()
+        }
+        XCTAssertEqual(state, "admitted")
+        ClusterSettings.refresh()
+        while !exists("finish"), Date() < deadline {
+            try change(folder.appendingPathComponent("change"), device)
+            try await Task.sleep(for: .milliseconds(100)) // check:allow-timer: waits for the driver's stop file
+        }
+        ClusterLink.shared.stop()
+        ClusterSettings.member.stop()
+    }
+
+    /// The driver has this device do to a tab what only a tampered member would: `{"id":…,"workdir":…,"settings":{…},"queue":…}`.
+    private func change(_ file: URL, _ device: TestDevice) throws {
+        guard let data = try? Data(contentsOf: file), let what = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        let session = try XCTUnwrap(device.manager.sessions.first { $0.id.uuidString == what["id"] as? String }), key = "sessionTab-\(session.id.uuidString)"
+        if let folder = what["workdir"] as? String { session.workdir = folder }
+        if let settings = what["settings"] as? [String: Any] { UserDefaults.standard.set((UserDefaults.standard.dictionary(forKey: key) ?? [:]).merging(settings) { $1 }, forKey: key) }
+        if let text = what["queue"] as? String {
+            session.childMergeHold = true
+            session.enqueue(text, includesAmbientContext: false)
+            session.queuePaused = true
+            session.childMergeHold = false
+        }
+        try FileManager.default.removeItem(at: file)
+    }
+}

@@ -1004,6 +1004,8 @@ struct CantripRemoteSession: Decodable, Equatable, Identifiable {
     var supportsTabSections: Bool? = nil
     /// The section this tab is filed under; nil shows it under Tabs.
     var sectionID: String? = nil
+    /// Where the tab runs when that isn't the paired Mac, and how a move goes; nil otherwise.
+    var device: CantripTabDevice? = nil
     var supportsPagedHistory: Bool? = nil
     /// Mac host deduplicates `POST /messages` by `clientMessageID` and supports `?ack=compact`.
     var supportsIdempotentSend: Bool? = nil
@@ -1773,6 +1775,8 @@ struct CantripSessionsResponse: Decodable {
     /// Named groups for the tab lists, in order; nil from Macs without sections.
     var sections: [CantripTabSection]?
     var supportsTabSections: Bool?
+    /// The cluster's Macs a tab can run on; nil with a single one.
+    var devices: [CantripClusterDevice]?
     /// Moves whenever one of the Mac's settings changes (`/api/v1/settings`); nil from older Macs.
     var settingsRevision: String?
     var privateMascotRevision: String?

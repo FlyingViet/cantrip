@@ -1,0 +1,437 @@
+import Foundation
+#if canImport(CantripCluster)
+import CantripCluster
+
+/// The coordinator's side of running a tab on another device (design sections 7.2-7.5): which
+/// devices can take it and why not, the move itself, and the list entry of a tab that runs
+/// elsewhere. A tab moves only when the user chooses. The kernel's compare-and-set decides who runs
+/// it: before that step a failed move is undone, after it the new device has it.
+@MainActor
+final class TabMoves {
+    static let shared = TabMoves()
+
+    nonisolated static let capability = "session-moves"
+
+    private var relay: ClusterRelay { .shared }
+    private var runner: ClusterRunner { .shared }
+    private var host: ClusterHost { ClusterSettings.host }
+    private var moving: Set<UUID> = []
+    private var settling: Set<UUID> = []
+    /// The cluster the relay and the runner work for.
+    private var started: ClusterHost?
+    private var placed: [String: [String: Any]] = [:]
+    /// The fleet's own worker list, which names the processes and leases that protect a device.
+    var fleet: () -> FleetConfigFile = { FleetCoordinator.shared.loadConfig() }
+    var leases: () -> [ResourceLease] = { GateFleetDispatcher.persistedLeases() }
+
+    /// How long the new device may take to open the tab before the move goes on without its answer.
+    var activateSeconds = 300.0
+    var settleSeconds = 60.0
+
+    private var server: RemoteControlServer? { RemoteControlServer.activeServer }
+    private var placedFile: URL { host.folder.appendingPathComponent("placed.json") }
+
+    // MARK: Start
+
+    /// With every change of the cluster: starts what a second full member needs, and nothing before.
+    func refresh() {
+        if ClusterSettings.membership != nil {
+            ClusterLink.shared.member = ClusterSettings.member
+            ClusterLink.shared.start()
+            runner.folder = { [host = ClusterSettings.host] in host.folder }
+            reopenHosted()
+            return
+        }
+        ClusterLink.shared.stop()
+        guard ClusterSettings.isCoordinatorSharing() else {
+            if started != nil { showDevices() }
+            return
+        }
+        if started !== host {
+            started = host
+            relay.host = host
+            runner.folder = { [host = ClusterSettings.host] in host.folder }
+            runner.onDetach = { [weak self] id, index, section in self?.detached(id, index, section) }
+            runner.onAttach = { [weak self] id in self?.attached(id) }
+            relay.onReport = { device, hosted, staged in Task { @MainActor in TabMoves.shared.reconcile(device, hosted, staged) } }
+            relay.onRows = { device, rows in Task { @MainActor in TabMoves.shared.rows(device, rows) } }
+            relay.onNotice = { device, notice in Task { @MainActor in TabMoves.shared.notice(device, notice) } }
+            relay.onOnline = { Task { @MainActor in TabMoves.shared.onlineChanged() } }
+            restorePlaced()
+        }
+        let config = fleet()
+        let names = Array(Set(config.workers.flatMap(GateFleetDispatcher.protectedProcesses(for:)))).sorted()
+        relay.protected = { names }
+        runner.protected = { names }
+        showDevices()
+        returnRemoved()
+    }
+
+    private func showDevices() {
+        let me = host.withKernel { $0.coordinatorId } ?? nil
+        let all = host.withKernel { k in k.devices().filter { $0.tier == .member }.map { ["id": $0.id, "name": $0.name, "current": $0.id == me] as [String: Any] } } ?? []
+        TabPlacements.setDevices(all)
+    }
+
+    /// Entries of tabs that ran elsewhere when Cantrip quit; their devices send newer ones when they connect.
+    func restorePlaced() {
+        placed = (try? Data(contentsOf: placedFile)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: [String: Any]] ?? [:]
+        guard let (sessions, names) = host.withKernel({ k in (k.placedSessions(), Dictionary(uniqueKeysWithValues: k.devices().map { ($0.id, $0.name) })) }) else { return }
+        let left = runner.state.left
+        var away: [UUID: TabPlacements.Away] = [:]
+        for s in sessions {
+            guard let id = UUID(uuidString: s.id) else { continue }
+            let entry = placed[s.id] ?? [:]
+            away[id] = .init(deviceID: s.deviceId, deviceName: names[s.deviceId] ?? s.deviceId, index: entry["index"] as? Int ?? left[s.id]?.index ?? .max,
+                             sectionID: entry["sectionID"] as? String ?? left[s.id]?.sectionID?.uuidString, online: false,
+                             row: entry["row"] as? [String: Any] ?? ["title": "Tab on \(names[s.deviceId] ?? s.deviceId)", "customTitle": "", "isStreaming": false])
+            // Cantrip quit after the hand-over and before the tab closed here.
+            if runner.manager()?.sessions.contains(where: { $0.id == id }) == true { settle(id) { try await self.finishRetire(id, s, names[s.deviceId] ?? s.deviceId) } }
+        }
+        TabPlacements.setAway(away)
+    }
+
+    private func finishRetire(_ id: UUID, _ s: SessionPlacement, _ name: String) async throws {
+        _ = try await runner.perform("retire", ["id": id.uuidString, "epoch": s.epoch, "device": name])
+    }
+
+    /// A removed device's tabs are the coordinator's again (`returnSessions`): what they were when they left reopens.
+    private func returnRemoved() {
+        guard let manager = runner.manager() else { return }
+        for (key, left) in runner.state.left {
+            guard let id = UUID(uuidString: key), !moving.contains(id), !settling.contains(id),
+                  let s = host.withKernel({ $0.session(key) }), s.deviceId == host.withKernel({ $0.coordinatorId }) ?? nil,
+                  runner.state.staged[key] == nil, !manager.sessions.contains(where: { $0.id == id }) else { continue }
+            Log.write("cluster-move: \(key.prefix(8)) is back; its device left the cluster")
+            try? runner.forget(id)
+            attached(id)
+            if !s.closed { manager.attach(runner.makeSession(id), at: left.index) }
+        }
+    }
+
+    /// On a member: tabs it runs that weren't open when it quit.
+    private func reopenHosted() {
+        guard let manager = runner.manager() else { return }
+        for key in runner.state.hosted.keys.sorted() {
+            guard let id = UUID(uuidString: key), !manager.sessions.contains(where: { $0.id == id }) else { continue }
+            manager.attach(runner.makeSession(id), at: nil)
+        }
+    }
+
+    // MARK: Which device
+
+    private static func text(_ code: String, _ device: String, _ backend: String?) -> String {
+        if code.hasPrefix("state offline") { return "\(device) is offline." }
+        if code.hasPrefix("state ") { return "\(device) takes no new work right now." }
+        if code == "exclusive lease held" { return "A benchmark is running on \(device)." }
+        if code.hasPrefix("missing ") { return "Update Cantrip on \(device) to run tabs there." }
+        if code.hasSuffix("sign-in not verified on this device") {
+            return "\(backend.flatMap(MonitoredBackend.init(rawValue:))?.name ?? "This tab's backend") isn't signed in on \(device)."
+        }
+        if code == "not enough free memory" || code == "no free slot" { return "\(device) is busy." }
+        return "\(device) can't run tabs."
+    }
+
+    /// Devices an exclusive job holds: by a cluster lease, by one of the fleet's leases, or by a protected process.
+    private func exclusive(_ k: ClusterKernel, running: String?) -> Set<String> {
+        var out = k.exclusiveDevices(now: ClusterSettings.now())
+        let held = Set(leases().map(\.resource)), workers = fleet().workers
+        for d in k.devices() {
+            if d.id == k.coordinatorId ? running != nil : relay.busy(d.id) != nil { out.insert(d.id) }
+            for w in workers where [w.id, w.label ?? ""].contains(where: { !$0.isEmpty && ClusterHost.deviceID($0) == d.id }) {
+                if !held.isDisjoint(with: GateFleetDispatcher.exclusiveLeaseNames(for: w)) { out.insert(d.id) }
+            }
+        }
+        return out
+    }
+
+    private func refusal(_ target: String, backend: String?) async -> String? {
+        let names = relay.protected(), check = runner.runningProcess
+        let running = await Task.detached { check(names) }.value
+        return host.withKernel { k -> String? in
+            guard let d = k.placementView().first(where: { $0.id == target }), let name = k.device(target)?.name else { return "That device isn't in the cluster." }
+            let held = exclusive(k, running: running)
+            // A tab may always come home, except into a benchmark: there it says itself when its backend needs a sign-in.
+            if target == k.coordinatorId { return held.contains(target) ? Self.text("exclusive lease held", name, backend) : nil }
+            let unit = WorkUnit(kind: .session, requires: [Self.capability], backend: backend)
+            if let code = ClusterPlacement.ineligibility(d, unit, exclusive: held) { return Self.text(code, name, backend) }
+            return relay.isOnline(target) ? nil : "\(name) isn't connected right now."
+        } ?? "This device has no cluster."
+    }
+
+    /// Where a tab runs and where it could: `GET …/placement`.
+    func placement(_ id: UUID) async -> [String: Any] {
+        if let m = ClusterSettings.membership { return ["devices": [Any](), "reason": "Choose this on \(m.coordinatorName)."] }
+        guard ClusterSettings.isCoordinatorSharing(), let at = host.withKernel({ $0.session(id.uuidString) }) else { return ["devices": [Any]()] }
+        var backend: String?, pinned: String?
+        if let away = TabPlacements.away(id) {
+            backend = (away.row["backend"] as? String).flatMap(BackendKind.init(rawValue:)).flatMap { MonitoredBackend(kind: $0)?.rawValue }
+            pinned = away.row["devicePin"] as? String
+        } else if let s = runner.manager()?.managedSession(id: id) {
+            backend = MonitoredBackend(kind: s.effectiveBackendKind)?.rawValue
+            pinned = TabPin.quick(s)
+            if pinned == nil { pinned = await Task.detached { TabPin.scan(id) }.value }
+        }
+        var devices: [[String: Any]] = []
+        for d in host.withKernel({ k in k.devices().filter { $0.tier == .member } }) ?? [] {
+            var item: [String: Any] = ["id": d.id, "name": d.name, "current": d.id == at.deviceId]
+            if d.id != at.deviceId {
+                let reason = if let pinned { pinned } else { await refusal(d.id, backend: backend) }
+                item["eligible"] = reason == nil
+                item["reason"] = reason
+            }
+            devices.append(item)
+        }
+        var out: [String: Any] = ["current": at.deviceId, "devices": devices, "moving": moving.contains(id)]
+        out["reason"] = pinned
+        return out
+    }
+
+    // MARK: Moving
+
+    private func note(_ id: UUID, _ state: String, _ device: String, _ message: String? = nil) {
+        var note: [String: Any] = ["state": state, "to": device]
+        note["message"] = message
+        TabPlacements.setNote(id, note)
+        publish(id)
+    }
+
+    private func publish(_ id: UUID? = nil) {
+        if let s = id.flatMap({ id in runner.manager()?.sessions.first { $0.id == id } }) { RemoteControlServer.notifySessionMutated(s) } else { server?.scheduleMVCCPublish() }
+    }
+
+    /// Starts a move and returns; the tab's entry shows how it goes.
+    func start(_ id: UUID, to target: String) throws {
+        if let m = ClusterSettings.membership { throw ClusterError(code: "member", message: "Choose this on \(m.coordinatorName).", status: 409) }
+        guard !moving.contains(id) else { throw ClusterError(code: "moving", message: "This tab is already moving.", status: 409) }
+        guard let name = host.withKernel({ $0.device(target)?.name }) ?? nil else { throw ClusterError(code: "no-device", message: "That device isn't in the cluster.", status: 404) }
+        note(id, "moving", name)
+        Task {
+            do { try await move(id, to: target) } catch {
+                note(id, "failed", name, (error as? ClusterError)?.message ?? error.localizedDescription)
+                try? await Task.sleep(for: .seconds(300)) // check:allow-timer: the row says so for a while, then what it always says
+                if !moving.contains(id), TabPlacements.device(id)?["state"] as? String == "failed" { TabPlacements.setNote(id, nil); publish(id) }
+            }
+        }
+    }
+
+    private func perform(_ device: String, _ me: String, _ op: String, _ arguments: [String: Any], seconds: Double = 60) async throws -> [String: Any] {
+        guard device != me else {
+            let runner = runner
+            return try await Task.detached { try await runner.perform(op, arguments) }.value
+        }
+        return try await relay.step(device, op, arguments, seconds: seconds)
+    }
+
+    func move(_ id: UUID, to target: String) async throws {
+        guard ClusterSettings.isCoordinatorSharing(), !settling.contains(id), moving.insert(id).inserted else {
+            throw ClusterError(code: "moving", message: "This tab is already moving.", status: 409)
+        }
+        let key = id.uuidString, began = Date()
+        guard let (at, me, names) = host.withKernel({ k in (k.session(key), k.coordinatorId ?? "", Dictionary(uniqueKeysWithValues: k.devices().map { ($0.id, $0.name) })) }) else {
+            moving.remove(id)
+            throw ClusterError(code: "no-cluster", message: "This device has no cluster.", status: 404)
+        }
+        let source = at.deviceId, name = names[target] ?? target, move = UUID().uuidString
+        TabPlacements.setMoving(id, to: name)
+        relay.beginTransfer(move, writer: source, reader: target)
+        defer {
+            moving.remove(id)
+            TabPlacements.setMoving(id, to: nil)
+            relay.endTransfer(move)
+            publish(id)
+        }
+        guard source != target else { throw ClusterError(code: "same-device", message: "This tab already runs on \(name).", status: 409) }
+        note(id, "moving", name, "Checking")
+        let facts = try await perform(source, me, "describe", ["id": key])
+        if let reason = await refusal(target, backend: facts["backend"] as? String) { throw ClusterError(code: "not-placeable", message: reason, status: 409) }
+
+        var arguments: [String: Any] = ["id": key]
+        // What a member says about its tab is checked: only this device's own word opens another project.
+        if source != me {
+            let left = runner.state.left[key]?.files?.work.key
+            let project = await Task.detached { left ?? UserDefaults.standard.string(forKey: TabDefaults.workdir(id)).flatMap(ClusterWorkspace.root).flatMap(ClusterWorkspace.identity)?.key }.value
+            guard facts["key"] as? String == project else {
+                throw ClusterError(code: "other-project", message: "This tab works in another project than when it left, so it stays on \(names[source] ?? source). Give it its old folder, or close it.", status: 409)
+            }
+        }
+        let remote = (facts["remote"] as? String).flatMap(RepositoryRemote.init).flatMap { $0.key == facts["key"] as? String ? $0.remote : nil }
+        if let repository = facts["key"] as? String {
+            let known = host.withKernel { $0.repository(repository) }
+            arguments["key"] = repository
+            arguments["remote"] = remote ?? known?.remote
+            arguments["hints"] = [known?.paths[target]].compactMap { $0 }
+        }
+        note(id, "moving", name, "Getting the project ready")
+        let place = try await perform(target, me, "prepare", arguments, seconds: 700)
+        note(id, "moving", name, "Copying the tab")
+        var staged = try await perform(source, me, "export", ["id": key, "move": move, "have": place["have"] ?? [String](), "device": names[source] ?? source], seconds: 400)
+        let epoch: Int
+        do {
+            staged.merge(["id": key, "move": move, "epoch": at.epoch + 1]) { $1 }
+            staged["root"] = place["root"]
+            staged["key"] = facts["key"]
+            staged["trusted"] = source == me
+            _ = try await perform(target, me, "stage", staged, seconds: 700)
+            // From here on the new device has the tab, whatever happens to a reply.
+            epoch = try host.withKernel { try $0.moveSession(key, from: source, to: target, epoch: at.epoch) } ?? at.epoch + 1
+        } catch {
+            _ = try? await perform(source, me, "release", ["id": key])
+            _ = try? await perform(target, me, "discard", ["id": key])
+            throw error
+        }
+        if source == me { rememberRow(id) }
+        do {
+            _ = try await perform(target, me, "activate", ["id": key, "epoch": epoch, "home": target == me], seconds: activateSeconds)
+        } catch let e as ClusterError where e.code != "unknown" && e.code != "offline" {
+            // It said no, so it doesn't run there: the tab goes back to where it still is.
+            _ = try host.withKernel { try $0.moveSession(key, from: target, to: source, epoch: epoch) }
+            _ = try? await perform(source, me, "release", ["id": key])
+            _ = try? await perform(target, me, "discard", ["id": key])
+            throw e
+        } catch {
+            Log.write("cluster-move: \(key.prefix(8)) no answer to activate; settling when \(target) connects")
+        }
+        TabPlacements.setNote(id, nil)
+        if source != me {
+            // It works on the new device already; the old one only has to hear that it left.
+            if target != me { TabPlacements.updateAway(id) { ($0.deviceID, $0.deviceName, $0.online) = (target, name, true) }; savePlaced(id) }
+            TabPlacements.setMoving(id, to: nil)
+            publish(id)
+        }
+        // A lost answer here is made good when the source next connects (`reconcile`).
+        let late = (try? await perform(source, me, "retire", ["id": key, "epoch": epoch, "device": name], seconds: 10))?["late"] as? [Any] ?? []
+        // Only what was sent on the coordinator itself goes on by itself: a member can't start work elsewhere.
+        if source == me, !late.isEmpty { _ = try? await perform(target, me, "enqueue", ["id": key, "items": late]) }
+        if let repository = facts["key"] as? String {
+            _ = host.withKernel { k in
+                for (device, root) in [(source, facts["root"]), (target, place["root"])] {
+                    if let root = root as? String { try? k.recordRepository(repository, remote: remote, deviceId: device, path: root) }
+                }
+            }
+        }
+        Log.write("cluster-move: \(key.prefix(8)) \(source) to \(target) in \(Int(Date().timeIntervalSince(began) * 1000)) ms, project \(facts["key"] == nil ? "none" : place["cloned"] as? Bool == true ? "copied" : "present")")
+    }
+
+    // MARK: The list
+
+    private var pendingRows: [UUID: [String: Any]] = [:]
+
+    private func rememberRow(_ id: UUID) {
+        guard let s = runner.manager()?.sessions.first(where: { $0.id == id }) else { return }
+        pendingRows[id] = server?.snapshotFields(s, includeMessages: false, stepSummaries: true, reasoningSummaries: true)
+    }
+
+    /// A tab left this device, in the same main-thread turn as it leaves the list.
+    private func detached(_ id: UUID, _ index: Int, _ section: UUID?) {
+        guard let (s, name) = host.withKernel({ k in (k.session(id.uuidString), k.device(k.session(id.uuidString).deviceId)?.name ?? "") }), s.deviceId != host.withKernel({ $0.coordinatorId }) ?? nil else { return }
+        var all = TabPlacements.allAway
+        let row = pendingRows.removeValue(forKey: id) ?? all[id]?.row ?? ["title": "Tab on \(name)", "customTitle": "", "isStreaming": false]
+        all[id] = .init(deviceID: s.deviceId, deviceName: name, index: index, sectionID: section?.uuidString, online: relay.isOnline(s.deviceId), row: row)
+        TabPlacements.setAway(all)
+        savePlaced(id)
+    }
+
+    /// It is back, or closed.
+    private func attached(_ id: UUID) {
+        var all = TabPlacements.allAway
+        guard all.removeValue(forKey: id) != nil else { return }
+        TabPlacements.setAway(all)
+        TabPlacements.setNote(id, nil)
+        RemoteSSEBroker.shared.disconnectAndClear(sessionID: id)
+        savePlaced(id)
+    }
+
+    private func savePlaced(_ id: UUID) {
+        if let away = TabPlacements.away(id) {
+            var entry: [String: Any] = ["index": away.index, "row": away.row]
+            entry["sectionID"] = away.sectionID
+            placed[id.uuidString] = entry
+        } else { placed[id.uuidString] = nil }
+        guard let data = try? JSONSerialization.data(withJSONObject: placed) else { return }
+        do { try PrivateFile.write(data, to: placedFile) } catch { Log.write("cluster-move: couldn't save the list of placed tabs: \(error.localizedDescription)") }
+    }
+
+    private func rows(_ device: String, _ rows: [(id: UUID, epoch: Int, row: [String: Any])]) {
+        for r in rows {
+            guard host.withKernel({ (try? $0.checkSession(r.id.uuidString, deviceId: device, epoch: r.epoch)) != nil }) == true, let old = TabPlacements.away(r.id) else { continue }
+            TabPlacements.updateAway(r.id) { $0.row = r.row; $0.online = true }
+            // While a reply streams only its counters change; those needn't be on disk.
+            if r.row["isStreaming"] as? Bool != true || old.row["title"] as? String != r.row["title"] as? String { savePlaced(r.id) }
+        }
+        publish()
+    }
+
+    private func onlineChanged() {
+        for (id, away) in TabPlacements.allAway {
+            let online = relay.isOnline(away.deviceID)
+            guard online != away.online else { continue }
+            TabPlacements.updateAway(id) { $0.online = online }
+            if !online { RemoteSSEBroker.shared.disconnectAndClear(sessionID: id) }
+        }
+        publish()
+    }
+
+    private func notice(_ device: String, _ n: [String: Any]) {
+        guard let id = (n["id"] as? String).flatMap(UUID.init(uuidString:)), host.withKernel({ $0.session(id.uuidString).deviceId }) == device else { return }
+        let request = (n["request"] as? String).flatMap(UUID.init(uuidString:))
+        switch n["kind"] as? String {
+        case "closed": forgetPlaced(id)
+        case "completion":
+            guard let title = n["title"] as? String, let summary = n["summary"] as? String, let run = request else { return }
+            server?.notify(RemoteCompletion(id: run, sessionID: id, title: title, summary: summary, completedAt: Date()), topics: [RemotePushTopic.cantripAgent])
+        case "input":
+            guard let request, let expires = n["expiresAt"] as? Double else { return }
+            server?.notifyRelayedInput(request, session: id, expiresAt: Date(timeIntervalSince1970: expires))
+        case "inputResolved": if let request { server?.resolveInputNotification(request) }
+        default: break
+        }
+    }
+
+    private func forgetPlaced(_ id: UUID) {
+        _ = host.withKernel { try? $0.setSessionClosed(id.uuidString, true) }
+        try? runner.forget(id)
+        attached(id)
+        publish()
+    }
+
+    /// Closing a tab that runs elsewhere brings it home first, so its history is here. One that
+    /// can't come (it read private data there) closes on its device and stays in that one's history.
+    func close(_ id: UUID) async throws {
+        guard let away = TabPlacements.away(id), let me = host.withKernel({ $0.coordinatorId }) ?? nil else { return }
+        if away.row["isLocked"] as? Bool == true { throw ClusterError(code: "locked", message: "This tab is locked. Unlock it to close it.", status: 409) }
+        do {
+            try await move(id, to: me)
+            runner.manager()?.close(id)
+        } catch let e as ClusterError where e.code == "pinned" || e.code == "not-repository" || e.code == "secret" || e.code == "other-project" {
+            _ = try await relay.step(away.deviceID, "close", ["id": id.uuidString], seconds: 30)
+            forgetPlaced(id)
+        }
+    }
+
+    // MARK: After a lost connection
+
+    /// What a member runs against what the kernel says: finishes what a lost answer left half done.
+    private func reconcile(_ device: String, _ hosted: [String: Int], _ staged: [String: Int]) {
+        for (key, epoch) in staged {
+            guard let id = UUID(uuidString: key), let s = host.withKernel({ $0.session(key) }) else { continue }
+            let mine = s.deviceId == device && s.epoch == epoch && !s.closed
+            settle(id) { _ = try await ClusterRelay.shared.step(device, mine ? "activate" : "discard", ["id": key, "epoch": epoch], seconds: 300) }
+        }
+        for (key, epoch) in hosted {
+            guard let id = UUID(uuidString: key), let s = host.withKernel({ $0.session(key) }) else { continue }
+            guard s.deviceId != device || s.epoch != epoch || s.closed else { continue }
+            let name = host.withKernel { $0.device(s.deviceId)?.name } ?? nil
+            settle(id) { _ = try await ClusterRelay.shared.step(device, "retire", ["id": key, "epoch": s.epoch, "device": name ?? s.deviceId], seconds: self.settleSeconds) }
+        }
+    }
+
+    private func settle(_ id: UUID, _ body: @escaping @MainActor () async throws -> Void) {
+        guard !moving.contains(id), settling.insert(id).inserted else { return }
+        Task {
+            defer { settling.remove(id) }
+            do { try await body() } catch { Log.write("cluster-move: \(id.uuidString.prefix(8)) not settled yet: \(error)") }
+        }
+    }
+}
+#endif

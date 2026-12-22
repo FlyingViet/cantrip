@@ -46,7 +46,19 @@ enum CantripTabRowText {
         var isWaiting: Bool = false
     }
 
+    /// With where the tab runs, when that is another Mac than the paired one.
     static func detail(for session: CantripRemoteSession, now: Date = Date()) -> Detail? {
+        let own = ownDetail(for: session, now: now)
+        guard let device = session.device else { return own }
+        if device.isMoving { return Detail(text: "Moving to \(device.to ?? "another device")…", isActive: true) }
+        if device.state == .failed { return Detail(text: "Couldn\u{2019}t move to \(device.to ?? "the other device")", isActive: false) }
+        guard let name = device.name else { return own }
+        if device.online == false { return Detail(text: "\(name) is offline", isActive: false) }
+        guard let own else { return Detail(text: "On \(name)", isActive: false) }
+        return Detail(text: "\(name) · \(own.text)", isActive: own.isActive, isWaiting: own.isWaiting)
+    }
+
+    private static func ownDetail(for session: CantripRemoteSession, now: Date) -> Detail? {
         if (session.pendingInputCount ?? 0) > 0 {
             return Detail(text: "Needs your input", isActive: true)
         }

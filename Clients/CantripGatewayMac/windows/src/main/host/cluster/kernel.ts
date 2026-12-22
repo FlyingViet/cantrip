@@ -39,6 +39,7 @@ import {
 } from "./crypto";
 import type { DeviceState, PlacementDevice } from "./placement";
 import { envelopeText, openEnvelope, type SecretEnvelope } from "./secrets";
+import { returnSessions, SESSION_TABLES } from "./sessions";
 export { envelopeText, openEnvelope, type SecretEnvelope } from "./secrets";
 
 export const JOIN_REQUEST_TTL_MS = 5 * 60_000;
@@ -203,6 +204,7 @@ export class ClusterKernel {
       CREATE TABLE IF NOT EXISTS device_commands (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, body TEXT NOT NULL, result TEXT, expires_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS attached_workers (id TEXT PRIMARY KEY, entry TEXT NOT NULL, source TEXT NOT NULL);
     `);
+    this.db.exec(SESSION_TABLES);
     // A kernel from before phones could prove themselves.
     if (!(this.db.prepare("PRAGMA table_info(approver_requests)").all() as Row[]).some((c) => c.name === "attested")) this.db.exec("ALTER TABLE approver_requests ADD COLUMN attested INTEGER NOT NULL DEFAULT 0");
   }
@@ -600,6 +602,7 @@ export class ClusterKernel {
     this.db.prepare("INSERT OR REPLACE INTO revoked_keys (public_key, device_id, epoch, at) VALUES (?, ?, ?, ?)").run(d.publicKey, id, epoch, now);
     this.db.prepare("UPDATE jobs SET state = 'cancelled' WHERE device_id = ? AND state = 'running'").run(id);
     this.db.prepare("DELETE FROM leases WHERE device_id = ?").run(id);
+    returnSessions(this, id);
     this.setState(id, "removed");
     this.db.prepare("DELETE FROM device_settings WHERE device_id = ?").run(id);
     this.db.prepare("DELETE FROM device_commands WHERE device_id = ?").run(id);

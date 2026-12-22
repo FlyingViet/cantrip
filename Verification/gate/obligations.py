@@ -28,6 +28,7 @@ from specs import engine  # noqa: E402
 from specs.backend_failover import BackendFailoverLifecycle  # noqa: E402
 from specs.prompt_delivery import InputPromptDelivery  # noqa: E402
 from specs.relay_identity import MCPRelayIdentity  # noqa: E402
+from specs.session_move import SessionMove  # noqa: E402
 from specs.sse_resync import SSEResyncReplay  # noqa: E402
 
 from .model import Control, Result  # noqa: E402
@@ -41,12 +42,14 @@ SPECS: Dict[str, Callable] = {
     "InputPromptDelivery": lambda c, **v: InputPromptDelivery(c.get("MaxEvents", 3), **v),
     "MCPRelayIdentity": lambda c, **v: MCPRelayIdentity(c.get("Tabs", ("home", "project")),
                                                         c.get("Backends", ("ClaudeCode", "Codex", "Copilot")), **v),
+    "SessionMove": lambda c, **v: SessionMove(c.get("MaxEpoch", 7), **v),
 }
 BROKEN_INVARIANT = {
     "BackendFailoverLifecycle": "NoSilentEmptySuccess",
     "SSEResyncReplay": "NoLostOrDuplicatedEvents",
     "InputPromptDelivery": "PendingPromptVisibleOrRefreshArmed",
     "MCPRelayIdentity": "EveryLegitimateSpawnAccepted",
+    "SessionMove": "OnlyTheOwnerWorks",
 }
 FOLDED_SPECS = ("DuplexVoiceLifecycle", "ChildTabMergeRollout")
 
@@ -995,6 +998,19 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
               "an accepted control, members refuse unsigned, forged and replayed signed settings, a stale revision "
               "is a 409, gate offload stays off, credentials stay home, another device's settings change over its "
               "heartbeat"),
+        suite("suite-cluster-two-devices", ["ClusterTwoDevicesXCTests"],
+              "two hosts as two processes in a throwaway cluster: a turn on the second device streams what a local "
+              "run streams (each lost frame would show), an idle tab moves both ways in under 30 seconds with its "
+              "uncommitted work, a tab that read Mail is refused by the menu, the move, the export and the bundle, a "
+              "device running a benchmark takes no tab by process, lease or its own check, and after a lost answer, a "
+              "failed move, a message sent on the way or a restart the tab runs on exactly one device"),
+        suite("suite-cluster-workspace", ["ClusterWorkspaceXCTests"],
+              "a project between real repositories: uncommitted work arrives, ignored files, large files and "
+              "credentials don't, nothing is pushed, a changed folder isn't overwritten and unsafe remotes are refused"),
+        suite("suite-cluster-tab-rules", ["ClusterTabRulesXCTests"],
+              "private tools pin a tab and ordinary ones don't, a benchmark's script counts under another program's "
+              "name and an unreadable process list counts as one, a tool server's paths become this Mac's, and the "
+              "relay takes each result once, only from the device it asked"),
         suite("suite-cluster-pake", ["ClusterPAKEXCTests"],
               "the code exchange for adopting a device reproduces the CPace draft's vectors, and the same proofs and "
               "sealed messages as the Windows host; a wrong code, another context, swapped labels, a reflected or "

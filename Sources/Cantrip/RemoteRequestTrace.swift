@@ -17,6 +17,7 @@ final class RemoteRequestTrace {
     private var route = "unparsed"
     private var method = "unknown"
     private var finished = false
+    private var quiet = false
     private var status = 0
     private var bytes = 0
     private var wireBytes = 0
@@ -100,8 +101,12 @@ final class RemoteRequestTrace {
         self.wireBytes = wireBytes ?? bytes
     }
 
+    /// A request that waits for something to happen is neither slow nor worth a line each time.
+    func waitsOnPurpose() { lock.withLock { quiet = true } }
+
     func report(outcome: String, terminal: Bool) {
         lock.lock()
+        guard !quiet else { finished = finished || terminal; lock.unlock(); return }
         guard !finished else { lock.unlock(); return }
         accrue()
         finished = terminal

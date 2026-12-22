@@ -1050,7 +1050,7 @@ final class ChatSession: ObservableObject {
                     } else if hasRestoredInterruptedRun {
                         deliveryStatus = Self.pausedQueueStatus
                     } else if childMergeHold {
-                        deliveryStatus = "Queued: a child tab's work is merging into this tab's checkout."
+                        deliveryStatus = "Queued: \(TabPlacements.holdReason(id))"
                     }
                     drainQueue()
                     return
@@ -1079,7 +1079,7 @@ final class ChatSession: ObservableObject {
                 } else if hasRestoredInterruptedRun {
                     deliveryStatus = Self.pausedQueueStatus
                 } else if childMergeHold {
-                    deliveryStatus = "Queued: a child tab's work is merging into this tab's checkout."
+                    deliveryStatus = "Queued: \(TabPlacements.holdReason(id))"
                 } else if holdsForActiveWait {
                     deliveryStatus = Self.activeWaitQueueStatus(for: activeWaits)
                 }

@@ -166,6 +166,7 @@ public final class ClusterKernel {
         CREATE TABLE IF NOT EXISTS device_commands (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, body TEXT NOT NULL, result TEXT, expires_at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS attached_workers (id TEXT PRIMARY KEY, entry TEXT NOT NULL, source TEXT NOT NULL);
         """)
+        try db.exec(Self.sessionTables)
         // A kernel from before phones could prove themselves.
         if try !db.rows("PRAGMA table_info(approver_requests)").contains(where: { $0["name"]?.string == "attested" }) {
             try db.run("ALTER TABLE approver_requests ADD COLUMN attested INTEGER NOT NULL DEFAULT 0")
@@ -480,6 +481,7 @@ public final class ClusterKernel {
                    [.text(d.publicKey), .text(id), .int(Int64(newEpoch)), .int(now)])
         try db.run("UPDATE jobs SET state = 'cancelled' WHERE device_id = ? AND state = 'running'", [.text(id)])
         try db.run("DELETE FROM leases WHERE device_id = ?", [.text(id)])
+        try returnSessions(of: id)
         try setState(id, .removed)
         try db.run("DELETE FROM device_settings WHERE device_id = ?", [.text(id)])
         try db.run("DELETE FROM device_commands WHERE device_id = ?", [.text(id)])

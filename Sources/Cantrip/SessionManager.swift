@@ -190,6 +190,7 @@ final class SessionManager: ObservableObject {
             for agent in persistedAgents { set.insert(agent.id) }
         }
         SpecialistAgentStore.shared.refreshRuntimeRegistry()
+        ClusterRunner.loadPlacements()
         let files = ((try? FileManager.default.contentsOfDirectory(
             at: Self.chatsDir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
             .filter { $0.pathExtension == "json" }
@@ -210,7 +211,7 @@ final class SessionManager: ObservableObject {
             for id in sqliteSessionIDs { known.insert(id.uuidString.uppercased()) }
             for idString in saved {
                 guard let id = UUID(uuidString: idString),
-                      !Self.isCantripHomeReserved(id),
+                      !Self.isCantripHomeReserved(id), TabPlacements.hasLeft(id) == nil,
                       known.contains(id.uuidString.uppercased()) else { continue }
                 adopt(ChatSession(id: id))
             }
@@ -224,7 +225,7 @@ final class SessionManager: ObservableObject {
                     orderedIDs.append(id)
                 }
             }
-            for id in orderedIDs.suffix(6) {
+            for id in orderedIDs.filter({ TabPlacements.hasLeft($0) == nil }).suffix(6) {
                 adopt(ChatSession(id: id))
             }
         }
@@ -310,6 +311,7 @@ final class SessionManager: ObservableObject {
             watchNote,
             (session.isCantripHome || session.isFamiliar || session.isSpecialistAgent) ? nil : childTabs.contextNotes(for: session),
             tabAsks.notes(for: session.id),
+            ClusterRunner.contextNote(for: session.id),
             session.isCantripHome ? MuseRequests.shared.notes() : nil,
             TabMentions.notes(for: session, prompt: prompt, manager: self),
         ].compactMap { $0 }
@@ -374,7 +376,7 @@ final class SessionManager: ObservableObject {
 
     /// Called after every tab mutation/selection, so a crash or force-quit
     /// still restores the right tabs.
-    private func persistOpenSessions() {
+    func persistOpenSessions() {
         CantripPaths.defaults.set(sessions.map(\.id.uuidString),
                                   forKey: Self.openIDsKey)
         let clamped = min(max(activeIndex, 0), sessions.count - 1)
@@ -415,7 +417,7 @@ final class SessionManager: ObservableObject {
         return subscriptions
     }
 
-    private func adopt(_ session: ChatSession) {
+    func adopt(_ session: ChatSession) {
         configure(session)
         sessions.append(session)
     }
@@ -611,6 +613,7 @@ final class SessionManager: ObservableObject {
         WorkspaceSandboxRuntimeRegistry.shared.removeTab(id: session.id)
         LSPManager.shared.workspaceClosed(closedWorkdir, remainingOpenWorkdirs: sessions.map(\.workdir))
         childTabs?.sessionClosed(session.id)
+        ClusterRunner.closed(session.id)
         if sessions.isEmpty { adopt(ChatSession()) }
         activeIndex = sessions.firstIndex(where: { $0.id == selectedID }) ?? min(index, sessions.count - 1)
         anyStreaming = managedSessions.contains { $0.isStreaming }
@@ -643,7 +646,7 @@ final class SessionManager: ObservableObject {
 
         // Primary source: SQLite sessions table.
         for item in StateStore.shared.listArchivedSessions(excluding: openIDs) {
-            guard !Self.isCantripHomeReserved(item.id) else { continue }
+            guard !Self.isCantripHomeReserved(item.id), TabPlacements.hasLeft(item.id) == nil else { continue }
             let metadata = SessionTabMetadata.load(id: item.id)
             guard item.messageCount > 0 || metadata.customTitle != nil || metadata.isLocked else { continue }
             let title = metadata.customTitle ?? item.customTitle ?? item.firstUserText ?? (item.title.isEmpty ? "Untitled" : item.title)
@@ -663,7 +666,7 @@ final class SessionManager: ObservableObject {
         var present = Set<UUID>()
         for file in files {
             guard let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent),
-                  !Self.isCantripHomeReserved(id) else { continue }
+                  !Self.isCantripHomeReserved(id), TabPlacements.hasLeft(id) == nil else { continue }
             present.insert(id)
             guard !openIDs.contains(id), byID[id] == nil else { continue }
             let values = try? file.resourceValues(forKeys: keys)
@@ -696,6 +699,10 @@ final class SessionManager: ObservableObject {
             tabActionError = "Cantrip Home is available only through its focused Remote mode."
             return
         }
+        if let device = TabPlacements.hasLeft(id) {
+            tabActionError = "This tab runs on \(device). Move it back to open it here."
+            return
+        }
         if let existing = sessions.firstIndex(where: { $0.id == id }) {
             activeIndex = existing
             persistOpenSessions()
@@ -709,7 +716,7 @@ final class SessionManager: ObservableObject {
     }
 
     func deleteArchived(_ id: UUID) {
-        guard id != ChatSession.privateLocalID, !Self.isCantripHomeReserved(id),
+        guard id != ChatSession.privateLocalID, !Self.isCantripHomeReserved(id), TabPlacements.hasLeft(id) == nil,
               !sessions.contains(where: { $0.id == id }),
               !SessionTabMetadata.load(id: id).isLocked else {
             tabActionError = "Open tabs and locked tabs cannot be deleted from history."

@@ -6,12 +6,14 @@
   "tlc-SSEResyncReplay": {"tier": "MODEL CHECKED", "exercises": "model", "summary": "TLC: no lost or duplicated SSE events at any client lag, ring size or reconnect order in the model"},
   "tlc-InputPromptDelivery": {"tier": "MODEL CHECKED", "exercises": "model", "summary": "TLC: a pending prompt is shown on an attached open tab, or a refresh that will show it is armed"},
   "tlc-MCPRelayIdentity": {"tier": "MODEL CHECKED", "exercises": "model", "summary": "TLC: every legitimate backend hello is accepted; terminals, other tabs and impersonated siblings are rejected"},
+  "tlc-SessionMove": {"tier": "MODEL CHECKED", "exercises": "model", "summary": "TLC: whichever answers of a tab's move are lost or refused, only the device the kernel names can start its turns, the tab is never lost and never left held"},
   "tlc-DuplexVoiceLifecycle": {"tier": "MODEL CHECKED", "exercises": "model", "folded": true, "summary": "TLC over the existing duplex voice lifecycle spec (make check-formal)"},
   "tlc-ChildTabMergeRollout": {"tier": "MODEL CHECKED", "exercises": "model", "folded": true, "summary": "TLC over the existing child-tab merge rollout spec (make check-formal)"},
   "exec-spec-BackendFailoverLifecycle": {"tier": "MODEL CHECKED", "exercises": "model", "summary": "the executable form used for trace checks explores exactly the state space TLC does"},
   "exec-spec-SSEResyncReplay": {"tier": "MODEL CHECKED", "exercises": "model", "summary": "the executable form used for trace checks explores exactly the state space TLC does"},
   "exec-spec-InputPromptDelivery": {"tier": "MODEL CHECKED", "exercises": "model", "summary": "the executable form used for trace checks explores exactly the state space TLC does"},
   "exec-spec-MCPRelayIdentity": {"tier": "MODEL CHECKED", "exercises": "model", "summary": "the executable form used for trace checks explores exactly the state space TLC does"},
+  "exec-spec-SessionMove": {"tier": "MODEL CHECKED", "exercises": "model", "summary": "the executable form explores exactly the state space TLC does"},
 
   "trace-failover-kernel": {"tier": "TRACE CONFORMANCE", "exercises": "real-code", "summary": "seeded runs of the real classifier, limit tracker, fallback picker and empty-turn check stay inside BackendFailoverLifecycle"},
   "trace-sse-broker": {"tier": "TRACE CONFORMANCE", "exercises": "real-code", "summary": "seeded publish/disconnect/reconnect runs of the real RemoteSSEBroker stay inside SSEResyncReplay"},
@@ -159,6 +161,9 @@
   "suite-cluster-host": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterHostXCTests: single device creates no cluster file and keeps its health body; a Linux member joins over the real routes, gets only its own secret and is refused after removal; forged and old-protocol requests refused; console approval refuses agents; gate-offload migration exact"},
   "suite-cluster-devices-page": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterDevicesPageXCTests: the Devices page sections equal the fixture the Windows host writes; a paired phone's P-256 approval is accepted and each refusal (wrong code, forged, replayed, widened, revoked) is not"},
   "suite-cluster-settings": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterSettingsXCTests: scopes for every manifest key, phone approval with each refusal beside an accepted control, signed settings verified by members (unsigned, forged and replayed refused), 409 on a stale revision, migration with gate offload off and credentials kept home, ?device= over the heartbeat"},
+  "suite-cluster-two-devices": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterTwoDevicesXCTests: two hosts as two processes: a remote turn's stream equals a local one, an idle tab moves both ways in under 30 seconds, a private tab and a device running a benchmark refuse, and after a lost answer, a failed move or a restart the tab runs on exactly one device"},
+  "suite-cluster-workspace": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterWorkspaceXCTests: uncommitted work travels between real repositories; ignored files, credentials and unsafe remotes don't, and nothing is pushed or overwritten"},
+  "suite-cluster-tab-rules": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterTabRulesXCTests: what pins a tab, what counts as a running benchmark, a tool server's paths on another Mac, and what the relay believes"},
   "suite-cluster-pake": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterPAKEXCTests: CPace reproduces the CFRG draft's vectors and, after the key, the Windows host's proofs and sealed messages; negative controls: a wrong code, another context, swapped labels, a reflected or replayed message, points of small order"},
   "suite-cluster-adoption": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterAdoptionXCTests: the adoption protocol without a network: limits on wrong codes, one guess at a time, an edited offer, invitation or key refused, only the same subnet local, bounded frames, no code in the hello; each refusal beside an accepted run"},
   "suite-cluster-adoption-host": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterAdoptionHostXCTests: a device is found locally, adopted with the right code and listed; refused, each beside its accepted twin: a wrong code, two devices that don't share a network (at both ends), a device in a cluster, one that left before its owner allows it, an agent, an unreachable main device, and an admission by a key that did not prove the code; the new device's owner confirms before its code shows, no screen capture shows that window, and silent peers and abandoned joins stop counting; a paired iPhone on another network is set up first, adopts, approves a join and gets a new device's code sealed for it, an unproven or later phone waits for the Mac, the code is in no log, settings answer, notice or capture, and an offer stops from anywhere and after 15 minutes"},
@@ -729,6 +734,28 @@
     "suite-voice-displays",
     "contract-said-place-reaches-delegated-work"
    ]
+  },
+  {
+   "id": "cluster-tab-placement",
+   "title": "Run a tab on another device: a move whose answer is lost must leave the tab on exactly one device, private tabs never leave, and a benchmark's device takes none",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "unresolved",
+   "install": {
+    "host": "pending install",
+    "clients": "pending install",
+    "evidence": "2026-12-22, one computer, two processes with their own homes and settings: a turn there streams the 7 normalised events of a local run, a tab moved there in 0.71 s and back in 0.73 s, and a pinned tab and a device with a benchmark refused. Negative controls, each one change to the shipped code and seen failing: no private-data check in the bundle (the export went through), no last benchmark check on the device (it took the tab), the old copy not closed when its tab returns (the tab never ran there), every bundle trusted (the member's sandbox and check settings came home), no project check, no check of secret file names, merges not scanned, all headers relayed, reading a private tab not pinned, given context not pinned."
+   },
+   "obligations": [
+    "tlc-SessionMove",
+    "exec-spec-SessionMove",
+    "suite-cluster-two-devices",
+    "suite-cluster-workspace",
+    "suite-cluster-tab-rules",
+    "suite-cluster-parity"
+   ]
   }
  ],
  "unresolved_failures": [
@@ -1156,6 +1183,14 @@
     "summary": "Not installed: no Mac runs this host and no device has the matching client. Opening a card from Live is proven in the iPhone, iPad and Duo simulators against fixture cards, never with a real card. The Windows notification has not been tried on a real PC, and the web, Windows and Mac Home window panes were tested in code but not looked at on screen.",
     "evidence": "2026-12-22: host, web, Windows and shared client tests, and the simulator UI test that opens Live from another tab.",
     "closes_when": "With the host and clients installed, Live lists the real open cards and the owner opens one from Live or its notification on the iPhone."
+   },
+   {
+   "id": "cluster-tab-placement-pending-install",
+   "entry": "cluster-tab-placement",
+   "kind": "external wait",
+   "summary": "Not installed on either Mac. No tab with a real backend has run on a second device; the tests' replies are scripted, and both hosts run on one computer. The tool servers' programs are not on the Studio yet, because a benchmark was running there.",
+   "evidence": "2026-12-22: ClusterTwoDevicesXCTests with two processes and two homes.",
+   "closes_when": "Both Macs run a build with this, Scripts/mcp-copy-servers has run, a test tab completes a turn on the Studio, and the owner moves a tab there and back from the iPhone."
   }
  ],
  "referenced_suites": ["ios-fuzz-and-transcript", "watch-fuzz", "make-test", "feature-map"],

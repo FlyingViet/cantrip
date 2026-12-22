@@ -325,6 +325,9 @@ extension RemoteControlServer {
             result["mainTabGate"] = session.mainTabGateSnapshot.json
         }
         if let status = session.statusText { result["status"] = status }
+        // How its last move to another device goes or ended (`TabMoves`), and why it stays here.
+        if let device = TabPlacements.device(session.id) { result["device"] = device }
+        if TabPlacements.isGuest(session.id), let pin = TabPin.reason(session.id) { result["devicePin"] = pin }
         if let agentID = session.specialistAgentID { result["specialistAgentID"] = agentID.uuidString }
         // The project's environment profile (Xcode, Node, PATH): names and versions, never values.
         if let environment = EnvironmentProfiles.resolved(for: session.workdir) { result["environment"] = environment.payload }
@@ -374,7 +377,7 @@ extension RemoteControlServer {
                 result["isWaiting"] = true
             }
         }
-        if session.childMergeHold { result["childMergeHold"] = true }
+        if session.childMergeHold, TabPlacements.movingTo(session.id) == nil { result["childMergeHold"] = true }
         // Additive: Cantrip's own work for this tab (a child's merge gates, the post-turn gate).
         if let checks = manager?.childTabs?.checksState(for: session.id, postTurnGate: session.postTurnGateActivity) {
             result.merge(checks.snapshot) { $1 }
