@@ -16,7 +16,7 @@ extension ChatSession {
 
     func respondInChat(id: UUID, text: String) throws {
         try validateChatInput(id: id)
-        try respondToInput(id: id, answer: .init(decision: .submit, text: text))
+        try respondToInput(id: id, answer: .init(decision: .submit, text: text), typed: true)
     }
 
     func receiveInput(_ request: BackendInputRequest) {
@@ -58,7 +58,8 @@ extension ChatSession {
         }
     }
 
-    func respondToInput(id: UUID, answer: InputRequestAnswer) throws {
+    /// `typed`: the answer is a chat message the user wrote, not a control in the question's card.
+    func respondToInput(id: UUID, answer: InputRequestAnswer, typed: Bool = false) throws {
         guard isStreaming, !isLocalPrivate, let request = inputRequests[id] else { throw InputRequestError.unavailable }
         try request.respond(answer)
         let resolvedStatus: String = switch answer.decision {
@@ -74,7 +75,7 @@ extension ChatSession {
             detail: answer.text
         )
         if request.snapshot.kind == .question, answer.decision == .submit, let text = answer.text {
-            recordInputConversation(request.snapshot, answer: text)
+            recordInputConversation(request.snapshot, answer: text, typed: typed)
         }
         removeInput(id)
     }

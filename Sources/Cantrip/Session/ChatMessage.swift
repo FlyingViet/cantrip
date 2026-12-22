@@ -60,6 +60,9 @@ struct ChatMessage: Identifiable, Equatable, Codable {
     var threadID: UUID?
     /// An explicit quote-reply to a specific earlier response (or a message inside a child tab).
     var replyTo: MessageReplyReference?
+    /// True only for a message the user typed (`ChatSession.receive`'s `fromUser`), never one a tab,
+    /// Home, a waiter or a model wrote. Stays on this Mac. Nil when unknown (older messages).
+    var typedByUser: Bool?
     /// A Continue prompt: the earlier failed run it picks up (Continue on that run's message).
     var continuesRunID: UUID?
     /// Rich web link preview cards resolved for URLs in this assistant reply.
@@ -103,7 +106,7 @@ struct ChatMessage: Identifiable, Equatable, Codable {
         case id, role, text, createdAt, completedAt, author, runID, apps, promptUsage, delegations, handoffResult, freshStart, childResult
         case agentConsolidationCompletedAt, consolidatedFromMessageID, consolidatedLocalOnly
         case threadID, replyTo, continuesRunID, linkPreviews, placeCard, weatherCard, cards, inlineCanvases, watchSurface, builds, privacy, muse, museRequest, actionCard
-        case toolMarks, toolCalls, reasoningTimes, activityTimeline, nextTimelineSequence, activityOwnerMessageID, automatedNotice, checkpoint
+        case toolMarks, toolCalls, reasoningTimes, activityTimeline, nextTimelineSequence, activityOwnerMessageID, automatedNotice, checkpoint, typedByUser
     }
 }
 
@@ -244,6 +247,7 @@ extension ChatMessage {
         childResult = try? container.decodeIfPresent(ChildTab.self, forKey: .childResult)
         threadID = try? container.decodeIfPresent(UUID.self, forKey: .threadID)
         replyTo = try? container.decodeIfPresent(MessageReplyReference.self, forKey: .replyTo)
+        typedByUser = try? container.decodeIfPresent(Bool.self, forKey: .typedByUser)
         continuesRunID = try? container.decodeIfPresent(UUID.self, forKey: .continuesRunID)
         linkPreviews = (try? container.decodeIfPresent([LinkPreviewCard].self, forKey: .linkPreviews)) ?? []
         placeCard = try? container.decodeIfPresent(PlaceCard.self, forKey: .placeCard)
@@ -306,6 +310,7 @@ extension ChatMessage {
         try container.encodeIfPresent(childResult, forKey: .childResult)
         try container.encodeIfPresent(threadID, forKey: .threadID)
         try container.encodeIfPresent(replyTo, forKey: .replyTo)
+        try container.encodeIfPresent(typedByUser, forKey: .typedByUser)
         try container.encodeIfPresent(continuesRunID, forKey: .continuesRunID)
         if !linkPreviews.isEmpty { try container.encode(linkPreviews, forKey: .linkPreviews) }
         try container.encodeIfPresent(placeCard, forKey: .placeCard)
@@ -338,15 +343,18 @@ struct QueuedPrompt: Identifiable, Equatable {
     /// An explicit quote-reply attached to this queued prompt.
     var replyTo: MessageReplyReference?
     let queuedAt: Date?
+    /// `ChatMessage.typedByUser`. An edited or merged item loses it.
+    var typedByUser: Bool?
 
     init(id: UUID = UUID(), text: String, includesAmbientContext: Bool, waitNotice: WaitNotice? = nil,
-         replyTo: MessageReplyReference? = nil, queuedAt: Date? = Date()) {
+         replyTo: MessageReplyReference? = nil, queuedAt: Date? = Date(), typedByUser: Bool? = nil) {
         self.id = id
         self.text = text
         self.includesAmbientContext = includesAmbientContext
         self.waitNotice = waitNotice
         self.replyTo = replyTo
         self.queuedAt = queuedAt
+        self.typedByUser = typedByUser
     }
 }
 

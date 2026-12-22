@@ -610,6 +610,8 @@ final class ChatSession: ObservableObject {
     var journalFailedAt: Date?
     var journalErrorMessageID: UUID?
     var incomingWaitNotice: WaitNotice?
+    /// The message `receive` is handling now, when the user typed it (`claimUserText`).
+    var incomingUserText: String?
     var homeDataSections: [HomeRepeatedData.Section] = []
     var homeRepeated = HomeRepeatedData()
     var promptMaterials = AdaptivePrompt.Materials()
@@ -752,7 +754,7 @@ final class ChatSession: ObservableObject {
         selectionContext = nil
     }
 
-    func recordInputConversation(_ request: InputRequestSnapshot, answer: String) {
+    func recordInputConversation(_ request: InputRequestSnapshot, answer: String, typed: Bool = false) {
         let question = request.detail.isEmpty ? request.title : "\(request.title)\n\n\(request.detail)"
         var echo = ChatMessage(role: .assistant, text: question)
         // Same ID as the request, so its image previews keep their IDs and cached copies.
@@ -763,6 +765,8 @@ final class ChatSession: ObservableObject {
         appendRunMessage(echo)
         var reply = ChatMessage(role: .user, text: answer)
         reply.threadID = thread
+        // Picking a listed choice sends the tab's own words, so only a written answer counts.
+        reply.typedByUser = typed && !request.choices.contains(answer) ? true : nil
         appendRunMessage(reply)
         appendRunMessage(ChatMessage(role: .assistant, text: ""))
         persistTranscript()
@@ -856,6 +860,10 @@ final class ChatSession: ObservableObject {
         }
         var prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty else { return }
+        // Restored after: handling one message can start another (an ended wait's notice).
+        let outerUserText = incomingUserText
+        incomingUserText = fromUser ? prompt : nil
+        defer { incomingUserText = outerUserText }
         // The Muse tab has no model: what the user types there goes to Muse, nothing else does.
         if isMuseTab {
             if fromUser {
@@ -895,6 +903,7 @@ final class ChatSession: ObservableObject {
         // A queued/remote send must never consume somebody else's next draft.
         if !isLocalPrivate, includesAmbientContext, wasBusy, !prompt.hasPrefix("!"), !prompt.hasPrefix("/") {
             prompt = consumeStagedContext(onto: prompt, backendKind: runningBackendKind ?? effectiveBackendKind)
+            if fromUser { incomingUserText = prompt }
         }
         if mode == .auto, isStreaming, isWaitingOnBackgroundWatchers,
            currentRunMode == .single, !councilRunning,
@@ -1007,6 +1016,7 @@ final class ChatSession: ObservableObject {
             case .cancel:
                 var cancelledMsg = ChatMessage(role: .user, text: item.text)
                 cancelledMsg.replyTo = item.replyTo
+                cancelledMsg.typedByUser = item.typedByUser
                 self.appendRunMessage(cancelledMsg, queueItemID: item.id)
                 self.removeQueued(item)
                 self.cancel(keepQueue: true)
@@ -1248,6 +1258,7 @@ final class ChatSession: ObservableObject {
                 claimed = true
                 var userMsg = ChatMessage(role: .user, text: item.text)
                 userMsg.replyTo = item.replyTo
+                userMsg.typedByUser = item.typedByUser
                 userMsg.automatedNotice = AutomatedNotice.metadata(from: item.text, waitNotice: item.waitNotice)
                 claimedMessages = [self.appendRunMessage(userMsg, queueItemID: item.id),
                                    self.appendRunMessage(ChatMessage(role: .assistant, text: ""))]
@@ -1391,13 +1402,15 @@ final class ChatSession: ObservableObject {
         let item = QueuedPrompt(
             text: prompt,
             includesAmbientContext: includesAmbientContext,
-            replyTo: replyTo
+            replyTo: replyTo,
+            typedByUser: claimUserText(prompt)
         )
         let generation = streamGeneration
         let privacy = isPrivate
         let predecessor = injectionTask
         var userMsg = ChatMessage(role: .user, text: prompt)
         userMsg.replyTo = replyTo
+        userMsg.typedByUser = item.typedByUser
         appendRunMessage(userMsg)
         let assistantID = appendRunMessage(ChatMessage(role: .assistant, text: ""))
         pendingInjections.insert(item.id)
@@ -1714,11 +1727,12 @@ final class ChatSession: ObservableObject {
             : []
         if automaticTitle == "New chat" { automaticTitle = AutomatedNotice.tabTitle(for: prompt) }
         // A combined turn shows each queued message as the user wrote it, in one run.
-        var shownEntries: [(text: String, replyTo: MessageReplyReference?, waitNotice: WaitNotice?)] = [
-            (displayText ?? prompt, replyTo ?? queuedItem?.replyTo, queuedItem?.waitNotice),
+        var shownEntries: [(text: String, replyTo: MessageReplyReference?, waitNotice: WaitNotice?, typed: Bool?)] = [
+            (displayText ?? prompt, replyTo ?? queuedItem?.replyTo, queuedItem?.waitNotice,
+             queuedItem.map(\.typedByUser) ?? claimUserText(displayText ?? prompt)),
         ]
         if let queuedItem, !combinedItems.isEmpty {
-            shownEntries = ([queuedItem] + combinedItems).map { ($0.text, $0.replyTo, $0.waitNotice) }
+            shownEntries = ([queuedItem] + combinedItems).map { ($0.text, $0.replyTo, $0.waitNotice, $0.typedByUser) }
         }
         let replyNotes = shownEntries.compactMap(\.replyTo).map { replyContextNote(for: $0) }
         if !replyNotes.isEmpty {
@@ -1729,6 +1743,7 @@ final class ChatSession: ObservableObject {
             var message = ChatMessage(role: .user, text: entry.text)
             message.continuesRunID = continuing?.runID
             message.replyTo = entry.replyTo
+            message.typedByUser = entry.typed
             message.automatedNotice = AutomatedNotice.metadata(from: entry.text, waitNotice: entry.waitNotice)
             promptUsageMessageID = appendRunMessage(message)
         }

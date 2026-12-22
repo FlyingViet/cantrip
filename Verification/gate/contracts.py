@@ -668,6 +668,16 @@ CONTRACTS = [
          "plan.explained(Self.independentOfWaitReason, kind: .queue)"),
     ),
     Contract(
+        "contract-done-when-approval-is-typed",
+        "a Done when verdict that relies on an approval is refused unless the user typed it, and only messages marked "
+        "as typed count",
+        [("Sources/Cantrip/CantripHomeDoneWhen.swift",
+          ["if let refused = CantripHomeDoneWhen.refusedApproval(verdict, input: input) { return refused }"]),
+         ("Sources/Cantrip/CantripHomeDoneWhenOwner.swift",
+          ["message.typedByUser == true, ", "guard relies, !typed else { return nil }"])],
+        ("Sources/Cantrip/CantripHomeDoneWhenOwner.swift", "message.typedByUser == true, ", ""),
+    ),
+    Contract(
         "contract-landing-recheck-verified-by-git",
         "a child tab's landing is taken from git (its merge commit on the remote branch), not from its record, and "
         "Home's refresh looks for it",

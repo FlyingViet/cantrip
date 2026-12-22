@@ -228,7 +228,11 @@ sentence or two, then one proof line per Done when item. The checker reads that
 block in full (up to 12,000 characters) wherever it is in the reply, and an
 archived child tab's replies from its saved chat rather than its shortened record.
 Of the rest it keeps the last three nonempty replies, sharing 9,000 characters
-between them with priority for each ending. In long replies it can use up to a
+between them with priority for each ending. It also gets what the user typed in
+the tab since the handoff arrived (only messages marked as typed where they came
+in, without attachments, selections or picked choices). An approval or a change of
+plan counts only when it's there: a reply that says the user approved grades not
+met, and so does a verdict that relies on an approval the user didn't type. In long replies it can use up to a
 third of each allowance to retain earlier `Evidence:` lines. It excludes replies tagged to
 unrelated runs or threads. An archived single-request child's summary counts
 as source material alongside its replies; a shared archive with no attributable

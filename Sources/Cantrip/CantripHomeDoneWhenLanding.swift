@@ -107,18 +107,20 @@ extension CantripHomeDelegations {
             doneWhenRechecksRunning.insert(id)
             let provider = manager.homeSession.routerProvider
             Task { @MainActor [weak self] in
-                let (landed, own) = await Task.detached(priority: .utility) { () -> (CantripHomeLanding.Landed?, [String]) in
-                    guard let landed = CantripHomeLanding.probe(child, replies: replies) else { return (nil, []) }
-                    return (landed, Self.savedReplies(handoff, child: child, waitsForAnswer: true))
+                let (landed, own, typed) = await Task.detached(priority: .utility) { () -> (CantripHomeLanding.Landed?, [String], [String]?) in
+                    guard let landed = CantripHomeLanding.probe(child, replies: replies) else { return (nil, [], nil) }
+                    return (landed, Self.savedReplies(handoff, child: child, waitsForAnswer: true),
+                            Self.ownerMessages(handoff, in: Self.savedMessages(child), waitsForAnswer: true))
                 }.value
                 guard let self else { return }
                 guard let landed,
-                      let input = CantripHomeDoneWhen.input(prompt: prompt, replies: CantripHomeDoneWhen.recheckReplies(
+                      var input = CantripHomeDoneWhen.input(prompt: prompt, replies: CantripHomeDoneWhen.recheckReplies(
                           own: own, later: [CantripHomeLanding.fact(landed, child: child.title, at: Date())]))
                 else {
                     self.doneWhenRechecksRunning.remove(id)
                     return
                 }
+                input.ownerMessages = typed
                 self.update(id) { $0.doneWhenLanded = landed.tip }
                 Log.write("home: handoff \(id)'s child tab landed on \(landed.target) at \(landed.tip.prefix(9)); re-checking Done when")
                 let verdict: Result<CantripHomeDoneWhen.Verdict, Error>

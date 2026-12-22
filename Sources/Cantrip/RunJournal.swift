@@ -44,6 +44,7 @@ final class RunJournal {
         var waitNotice: WaitNotice? = nil
         var replyTo: MessageReplyReference? = nil
         var queuedAt: Date?
+        var typedByUser: Bool? = nil
     }
 
     struct FileChange: Codable, Hashable {

@@ -1023,13 +1023,16 @@ final class CantripHomeDelegations {
     /// An archived child tab's replies in this handoff, whole, from its saved chat: the record keeps
     /// only a few shortened paragraphs. Without that chat, the record's.
     nonisolated static func savedReplies(_ handoff: CantripHomeDelegation, child: ChildTab, waitsForAnswer: Bool) -> [String] {
-        if child.id == handoff.tabID, handoff.tabMessageID != nil,
-           let messages = try? StateStore.shared.loadMessages(sessionID: child.id, limit: 200) {
-            let replies = handoffReplies(handoff, in: messages, waitsForAnswer: waitsForAnswer)
+        if child.id == handoff.tabID, handoff.tabMessageID != nil {
+            let replies = handoffReplies(handoff, in: savedMessages(child), waitsForAnswer: waitsForAnswer)
                 .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             if !replies.isEmpty { return [replies.joined(separator: "\n\n")] }
         }
         return archivedReplies(handoff, child: child)
+    }
+
+    nonisolated static func savedMessages(_ child: ChildTab) -> [ChatMessage] {
+        (try? StateStore.shared.loadMessages(sessionID: child.id, limit: 200)) ?? []
     }
 
     /// A handoff that just completed in a prompt with "Done when:" stays running while one
@@ -1051,6 +1054,8 @@ final class CantripHomeDelegations {
             return unchecked
         }
         input.provedLater = next.provedLater?.map(\.text)
+        input.ownerMessages = Self.ownerMessages(next, in: target?.messages ?? child.map(Self.savedMessages) ?? [],
+                                                 waitsForAnswer: waitsForAnswer)
         var checking = next
         checking.status = .running
         checking.finishedAt = nil
@@ -1086,10 +1091,11 @@ final class CantripHomeDelegations {
               !target.isStreaming, target.pendingInputs.isEmpty,
               let later = Self.laterReplies(handoff, others: handoffs, in: target.messages, waitsForAnswer: waitsForAnswer),
               later.lastID != handoff.doneWhenCheckedThrough,
-              let input = CantripHomeDoneWhen.input(prompt: handoff.prompt, replies: CantripHomeDoneWhen.recheckReplies(
+              var input = CantripHomeDoneWhen.input(prompt: handoff.prompt, replies: CantripHomeDoneWhen.recheckReplies(
                   own: Self.handoffReplies(handoff, in: target.messages, waitsForAnswer: waitsForAnswer),
                   later: later.replies))
         else { return }
+        input.ownerMessages = Self.ownerMessages(handoff, laterThanOthers: handoffs, in: target.messages, waitsForAnswer: waitsForAnswer)
         doneWhenRechecksRunning.insert(handoff.id)
         let provider = manager.homeSession.routerProvider
         let id = handoff.id, through = later.lastID

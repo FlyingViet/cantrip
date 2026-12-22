@@ -91,13 +91,16 @@ extension CantripHomeDelegations {
         }
         // Nothing to read yet, or a tab is mid-turn: the item keeps waiting and the next reply grades it.
         guard !busy, let lastID = said.lastID,
-              let input = CantripHomeDoneWhen.input(doneWhen: item.text, goal: CantripHomeDoneWhen.goal(in: handoff.prompt),
+              var input = CantripHomeDoneWhen.input(doneWhen: item.text, goal: CantripHomeDoneWhen.goal(in: handoff.prompt),
                                                     replies: said.replies) else {
             let why = busy ? "Its tab was busy at the scheduled check; Cantrip checks again when it finishes."
                 : "No reply since the handoff finished shows this yet."
             applyProvedLater(handoffID: handoffID, itemID: itemID, through: nil, decision: .init(state: .waiting, note: why),
                              counted: false, now: now)
             return
+        }
+        input.ownerMessages = manager.sessions.first { $0.id == handoff.tabID }.flatMap {
+            Self.ownerMessages(handoff, laterThanOthers: handoffs, in: $0.messages, waitsForAnswer: fromHome)
         }
         provedLaterChecksRunning.insert(itemID)
         let provider = manager.homeSession.routerProvider
@@ -229,7 +232,7 @@ extension CantripHomeDelegations {
     }
 
     /// Message indices from `start` on, without the runs of other handoffs in that tab.
-    private static func laterIndices(after start: Int, in messages: [ChatMessage], of handoff: CantripHomeDelegation,
+    nonisolated static func laterIndices(after start: Int, in messages: [ChatMessage], of handoff: CantripHomeDelegation,
                                      others: [CantripHomeDelegation], tabID: UUID? = nil, waitsForAnswer: Bool) -> IndexSet {
         guard start < messages.endIndex else { return IndexSet() }
         var included = IndexSet(integersIn: start..<messages.endIndex)

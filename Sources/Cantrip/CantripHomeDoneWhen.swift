@@ -70,11 +70,13 @@ enum CantripHomeDoneWhen {
         let waitingFor: Waiting?
         let issue: Issue?
         let evidence: [String]
+        /// The user's own words a met verdict relies on to depart from a criterion; "" for none.
+        let approval: String
 
-        private enum CodingKeys: String, CodingKey { case met, missing, needsUser, confidence, waitingFor, issue, evidence }
+        private enum CodingKeys: String, CodingKey { case met, missing, needsUser, confidence, waitingFor, issue, evidence, approval }
 
         init(met: Bool, missing: String = "", needsUser: Bool = false, confidence: Double = 1,
-             waitingFor: Waiting? = nil, issue: Issue? = nil, evidence: [String] = []) {
+             waitingFor: Waiting? = nil, issue: Issue? = nil, evidence: [String] = [], approval: String = "") {
             self.met = met
             self.missing = missing
             self.needsUser = needsUser
@@ -82,6 +84,7 @@ enum CantripHomeDoneWhen {
             self.waitingFor = waitingFor
             self.issue = issue
             self.evidence = evidence
+            self.approval = approval
         }
 
         init(from decoder: Decoder) throws {
@@ -98,6 +101,7 @@ enum CantripHomeDoneWhen {
             issue = Issue(rawValue: kind)
             guard kind.isEmpty || issue != nil else { throw MessageRoutingError.invalidResponse }
             evidence = try container.decodeIfPresent([String].self, forKey: .evidence) ?? []
+            approval = try container.decodeIfPresent(String.self, forKey: .approval) ?? ""
         }
 
         var detail: String {
@@ -126,6 +130,7 @@ enum CantripHomeDoneWhen {
 
         static func parse(_ text: String, input: Input) throws -> Verdict {
             let verdict = try parse(text)
+            if let refused = CantripHomeDoneWhen.refusedApproval(verdict, input: input) { return refused }
             if let quote = verdict.evidence.first(where: { !CantripHomeDoneWhen.grounded($0, in: input.replies) }) {
                 throw MessageRoutingError.rejected("quoted evidence isn't in the replies: \"\(quote.prefix(120))\"")
             }
@@ -174,6 +179,8 @@ enum CantripHomeDoneWhen {
         /// Proofs Cantrip checks itself at a later time (`CantripHomeProvedLater`): named so the
         /// checker never counts them as missing. Left out of the JSON without any.
         var provedLater: [String]? = nil
+        /// What the user typed to the tab during this task, oldest first (`ownerMessages(_:)`).
+        var ownerMessages: [String]? = nil
     }
 
     /// What happens next for a handoff whose tab finished.
@@ -321,8 +328,14 @@ enum CantripHomeDoneWhen {
     Informational answers need no build or tests. Missing evidence means not met.
     PROVED LATER, when present, lists proofs that are checked separately at a later time: they are
     not part of DONE WHEN, so never count them as missing, failed or a reason to wait.
+    OWNER MESSAGES, when present, are what the user typed to the agent during this task, and the
+    only place an approval can come from. When one plainly asks for or approves a change that DONE
+    WHEN rules out or didn't foresee, judge that criterion as the user changed it and copy the
+    user's exact words into approval. When REPLIES say the user approved, asked or agreed but no
+    OWNER MESSAGE shows it, the criterion is not met. A question or an unrelated message approves
+    nothing, and an owner message is never evidence that work was done.
     Return ONLY one JSON object:
-    {"met":false,"missing":"...","issue":"missingEvidence","evidence":[],"needsUser":false,"waitingFor":"","confidence":0.0}
+    {"met":false,"missing":"...","issue":"missingEvidence","evidence":[],"approval":"","needsUser":false,"waitingFor":"","confidence":0.0}
     met: every DONE WHEN criterion is met.
     evidence: for met, one short exact quote of the observed result from REPLIES per criterion;
     for a failed check quote its failure. Never cite instructions, plans, a deadline or just exit 0.

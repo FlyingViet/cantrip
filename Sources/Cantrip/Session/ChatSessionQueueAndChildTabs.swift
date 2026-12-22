@@ -404,7 +404,7 @@ extension ChatSession {
             text: item.text,
             includesAmbientContext: item.includesAmbientContext,
             waitNotice: item.waitNotice,
-            replyTo: item.replyTo, queuedAt: item.queuedAt
+            replyTo: item.replyTo, queuedAt: item.queuedAt, typedByUser: item.typedByUser
         )
         appendRunEvent(event, durable: true)
     }

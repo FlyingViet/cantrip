@@ -138,6 +138,7 @@ extension ChatSession {
         if automaticTitle == "New chat" { automaticTitle = AutomatedNotice.tabTitle(for: prompt) }
         var userMessage = ChatMessage(role: .user, text: prompt)
         userMessage.replyTo = effectiveReply
+        userMessage.typedByUser = queuedItem.map(\.typedByUser) ?? claimUserText(prompt)
         userMessage.automatedNotice = AutomatedNotice.metadata(from: prompt, waitNotice: queuedItem?.waitNotice)
         appendRunMessage(userMessage)
         isStreaming = true

@@ -634,7 +634,8 @@ extension ChatSession {
                 added.queueItem = RunJournal.QueueItem(id: item.id, text: item.text,
                                                        includesAmbientContext: item.includesAmbientContext,
                                                        waitNotice: item.waitNotice,
-                                                       replyTo: item.replyTo, queuedAt: item.queuedAt)
+                                                       replyTo: item.replyTo, queuedAt: item.queuedAt,
+                                                       typedByUser: item.typedByUser)
                 return added
             }
         return { state in
@@ -1213,7 +1214,8 @@ extension ChatSession {
             text: text,
             includesAmbientContext: includesAmbientContext,
             waitNotice: incomingWaitNotice,
-            replyTo: replyTo
+            replyTo: replyTo,
+            typedByUser: claimUserText(text)
         )
         incomingWaitNotice = nil
         if item.waitNotice != nil { item = replacingEarlierWaitNotices(with: item) }
@@ -1236,7 +1238,7 @@ extension ChatSession {
                 text: $0.text,
                 includesAmbientContext: $0.includesAmbientContext,
                 waitNotice: $0.waitNotice,
-                replyTo: $0.replyTo, queuedAt: $0.queuedAt
+                replyTo: $0.replyTo, queuedAt: $0.queuedAt, typedByUser: $0.typedByUser
             )
         }
         lastJournalRunID = state.lastRunID
