@@ -351,8 +351,9 @@ do not contribute to an arm. These are observational cohorts, not matched trials
 
 In the turns JSON, `profile.prompt.dispatches[].homeOptions` records the three
 switches at dispatch on unrestricted Mac Home turns. `homeStyleChanged` and
-`homeRepeatedCharactersSaved` describe the assembled Copilot request; a fresh
-runtime may still require the expanded copy. `selectedHomeContext` records an
+`homeRepeatedCharactersSaved` describe the assembled Copilot or Claude Code request;
+a fresh runtime may still require the expanded copy. Claude Code also gets the whole
+message back when it compacts the conversation during the turn. `selectedHomeContext` records an
 actual slice, not just an enabled switch. `profile.prompt.statusPreviewBytesSaved`
 counts the size difference in transformed direct MCP response envelopes for
 the same Home run, before any recovery reads. It excludes native CLI tools,

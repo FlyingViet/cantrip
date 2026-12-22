@@ -590,6 +590,7 @@ final class ChatSession: ObservableObject {
                 }
             }
         }
+        if isAttendedHomeOrFamiliar { followClaudeHomeSession() }
     }
 
 
@@ -1961,7 +1962,7 @@ final class ChatSession: ObservableObject {
         postToolHookFiredIDs.removeAll()
         (backend as? CantripHomeGuardedBackend)?.guardrailLabel = notificationTitle
         let route = resolvedPromptRoute(backend)
-        let repeatSections = isAttendedHomeOrFamiliar && backend is CopilotBackend ? homeDataSections : nil
+        let repeatSections = isAttendedHomeOrFamiliar && (backend is CopilotBackend || backend is ClaudeCodeBackend) ? homeDataSections : nil
         homeDataSections = []
         let materials = promptMaterials
         promptMaterials = AdaptivePrompt.Materials()

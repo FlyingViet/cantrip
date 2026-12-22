@@ -91,6 +91,10 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
     private var idleRelease: DispatchWorkItem?
     /// What the running process was launched with; a change starts a new one (resuming the session).
     private var processSignature = ""
+    /// Attended Home: the session a message runs in, and that its history was compacted (or may have
+    /// been), so Home's unchanged background goes in full again.
+    var onHomeSession: ((String) -> Void)?
+    var onHomeContextLoss: (() -> Void)?
     /// Per-tab effort (tab model settings); nil = the configured effort.
     var effortOverride: String?
     /// Attended Home's static protocol, kept in the system prompt instead of every message.
@@ -156,7 +160,9 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
             }
             self.askpass?.beginTurn()
             self.countedRootMessages.removeAll()
-            let prompt = self.promptWithMissedTurns(request)
+            let outgoing = request.forLiveSession(self.sessionID)
+            self.turnRequest = outgoing
+            let prompt = self.promptWithMissedTurns(outgoing)
             self.writeUserMessage(prompt)
             onEvent(.context(BackendContextUsage(limit: self.contextLimit, messageCharacters: prompt.count,
                                                   replayCharacters: max(0, prompt.count - request.prompt.count))))
@@ -585,6 +591,35 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
 
     static let policyHookID = "cantrip_home_policy"
     static let postEditHookID = "cantrip_lsp_post_edit"
+    /// Claude can compact the conversation in the turn that just said "unchanged since an earlier
+    /// message", taking that earlier copy with it. These hooks run right after a compaction and give
+    /// the whole message back. One part each: the CLI moves a hook's text over 10,000 characters to
+    /// a file and shows only its start (checked on 2.1.354).
+    static let homeBackgroundHookIDs = (0..<12).map { "cantrip_home_background_\($0)" }
+    static let homeBackgroundPartLimit = 9_000
+
+    /// `message` in parts for those hooks, split at line ends where there are any. What doesn't fit
+    /// is named in the last part rather than dropped in silence.
+    static func homeBackgroundParts(_ message: String) -> [String] {
+        var parts: [String] = []
+        var rest = message[...]
+        while !rest.isEmpty {
+            // UTF-16 units: how the CLI counts, and never fewer than the characters.
+            var end = rest.utf16.index(rest.startIndex, offsetBy: homeBackgroundPartLimit - 400, limitedBy: rest.endIndex) ?? rest.endIndex
+            if end < rest.endIndex {
+                end = rest[..<end].lastIndex(of: "\n").map { rest.index(after: $0) } ?? rest.rangeOfComposedCharacterSequence(at: end).lowerBound
+            }
+            parts.append(String(rest[..<end]))
+            rest = rest[end...]
+        }
+        let fits = homeBackgroundHookIDs.count
+        let cut = parts.count > fits
+        return parts.prefix(fits).enumerated().map { index, part in
+            "[Cantrip] The conversation was compacted. The user's current message with its full background, part \(index + 1) of "
+                + "\(min(parts.count, fits)); it replaces every \"unchanged\" note in that message.\n" + part
+                + (cut && index == fits - 1 ? "\n[The rest didn't fit; look it up with Cantrip's commands if you need it.]" : "")
+        }
+    }
 
     /// A root `assistant` message Claude sent instead of an answer because the plan is used up
     /// (its `error` field is `rate_limit` or `billing_error`): the message to show, and the code.
@@ -672,6 +707,16 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
     private func answerPolicyHook(id: String, request: [String: Any]) {
         let undecided: [String: Any] = ["continue": true]
         let callbackID = request["callback_id"] as? String
+        if let part = Self.homeBackgroundHookIDs.firstIndex(where: { $0 == callbackID }) {
+            let parts = turnRequest?.homeSnapshot.map { Self.homeBackgroundParts($0.prompt) } ?? []
+            if part == 0 {
+                onHomeContextLoss?()
+                if !parts.isEmpty { Log.write("claude: compacted during a turn; giving Home's background back in \(parts.count) part(s)") }
+            }
+            sendControlResponse(id: id, response: parts.indices.contains(part)
+                ? ["hookSpecificOutput": ["hookEventName": "SessionStart", "additionalContext": parts[part]]] : undecided)
+            return
+        }
         if callbackID == Self.postEditHookID, enablesPostEditLSPDiagnostics,
            let input = request["input"] as? [String: Any],
            let tool = input["tool_name"] as? String {
@@ -1141,6 +1186,9 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
             if enablesPostEditLSPDiagnostics {
                 hooks["PostToolUse"] = [["matcher": "Edit|Write|MultiEdit|NotebookEdit", "hookCallbackIds": [Self.postEditHookID]]]
             }
+            if onHomeContextLoss != nil {
+                hooks["SessionStart"] = [["matcher": "compact", "hookCallbackIds": Self.homeBackgroundHookIDs]]
+            }
             if !hooks.isEmpty {
                 writeControlRequest([
                     "subtype": "initialize",
@@ -1216,7 +1264,7 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
                 guard process != nil else { return } // startProcess reported why it couldn't
                 askpass?.beginTurn()
                 countedRootMessages.removeAll()
-                writeUserMessage(promptWithMissedTurns(request))
+                writeUserMessage(promptWithMissedTurns(request.forLiveSession(nil)))
                 return
             }
             Log.write("claude: saved session \(gone) no longer exists; dropped it")
@@ -1267,6 +1315,12 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
         // A startup failure names the session it couldn't open; that one isn't kept.
         let startupFailure = StartupFailure.parse(obj)
         if let sid = obj["session_id"] as? String, startupFailure?.reason == nil { sessionID = sid }
+
+        if type == "system", let subtype = obj["subtype"] as? String {
+            if subtype == "init", let sessionID { onHomeSession?(sessionID) }
+            // `compact_boundary`, and any other compaction the CLI reports, a stopped turn's too.
+            if subtype.contains("compact") { onHomeContextLoss?() }
+        }
 
         // Aborted-turn suppression (see interruptTurn): drop everything
         // from the interrupted turn, up to and including its terminal

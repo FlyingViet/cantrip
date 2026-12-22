@@ -138,9 +138,9 @@ final class AdaptivePromptXCTests: XCTestCase {
         XCTAssertLessThan(after.utf8.count, 500)
         let warm = home.preparedDispatch(input, route: copilot, materials: .init(),
                                          repeatSections: [HomeRepeatedData.tabs(data)])
-        XCTAssertEqual(warm.forCopilotSession("two").prompt, after)
-        XCTAssertEqual(warm.forCopilotSession(nil).prompt, input.prompt)
-        XCTAssertEqual(warm.forCopilotSession("new").prompt, input.prompt)
+        XCTAssertEqual(warm.forLiveSession("two").prompt, after)
+        XCTAssertEqual(warm.forLiveSession(nil).prompt, input.prompt)
+        XCTAssertEqual(warm.forLiveSession("new").prompt, input.prompt)
         XCTAssertTrue(send(warm: false).contains("unchanged since"))
         home.homeRepeated.observe(contextTokens: 50_000)
         home.homeRepeated.observe(contextTokens: 5_000)

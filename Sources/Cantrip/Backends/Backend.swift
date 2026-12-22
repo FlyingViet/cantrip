@@ -683,7 +683,9 @@ struct BackendRequest {
     var homeSnapshot: (session: String, prompt: String)? = nil
     var reduceToolResults = false
 
-    func forCopilotSession(_ liveSession: String?) -> Self {
+    /// The message for the session it is about to reach: Home's background goes in full unless that
+    /// is the session holding the earlier copy its notes refer to.
+    func forLiveSession(_ liveSession: String?) -> Self {
         guard let homeSnapshot, homeSnapshot.session != liveSession else { return self }
         return Self(prompt: homeSnapshot.prompt, userMessage: userMessage, previousTurns: previousTurns,
                     replay: replay, compactReplay: compactReplay)

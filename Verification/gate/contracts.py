@@ -56,6 +56,7 @@ VOICE_FOOD = "Sources/Cantrip/VoiceDisplay/VoiceFood.swift"
 VOICE_GATEWAY = "Sources/Cantrip/DuplexVoiceGateway.swift"
 ANTIGRAVITY = "Sources/Cantrip/Backends/AntigravityBackend.swift"
 CLAUDE = "Sources/Cantrip/Backends/ClaudeCodeBackend.swift"
+HOME_REPEATED = "Sources/Cantrip/HomeRepeatedData.swift"
 
 CONTRACTS = [
     Contract(
@@ -792,6 +793,17 @@ CONTRACTS = [
         "Claude's result cost goes through the ledger that takes the running total apart",
         [(CLAUDE, ['if obj["total_cost_usd"] is NSNumber { let cost = turnCost(of: obj)', "reportsCost: cost != nil"])],
         (CLAUDE, "                let cost = turnCost(of: obj)\n", '                let cost = obj["total_cost_usd"] as? Double\n'),
+    ),
+    Contract(
+        "contract-claude-home-context-signals",
+        "Claude reports the session of each turn and every compaction, stopped turns' too, and a message for "
+        "another session goes in full",
+        [(CLAUDE, ["let outgoing = request.forLiveSession(self.sessionID)",
+                   'if subtype == "init", let sessionID { onHomeSession?(sessionID) }',
+                   'if subtype.contains("compact") { onHomeContextLoss?() }',
+                   "if suppressUntilResult {"]),
+         (HOME_REPEATED, ["static let backends: Set<BackendKind> = [.copilot, .claudeCode]"])],
+        (CLAUDE, 'if subtype.contains("compact") { onHomeContextLoss?() }', ""),
     ),
 ]
 

@@ -433,7 +433,7 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
         parser = CopilotJSONStreamParser(canCancelSubagents: true)
         if let carried { parser.adopt(carried) }
         do {
-            let request = request.forCopilotSession(process == nil ? nil : agentSessionID)
+            let request = request.forLiveSession(process == nil ? nil : agentSessionID)
             var command: [String: Any] = [
                 "kind": "start", "runID": id, "config": config.json, "prompt": request.prompt,
                 "userMessage": request.userMessage
