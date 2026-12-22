@@ -188,6 +188,17 @@ waits for an install" (the change is built or staged and its proofs need it
 installed), "waits for a scheduled run" or "waits for you"; nothing is sent
 back for those.
 
+When every cloud router in the fallback order fails (all at their quotas), a model
+on your own server grades instead, under the same evidence and approval rules, and
+the card and history say so ("Graded by the local model … because every cloud
+router failed"). Its "not met" is shown but never sent back to the tab, since a small
+model misses finished work more often. It uses the server and model in the `doneWhenLocalURL` (an
+OpenAI-compatible base URL ending in `/v1`) and `doneWhenLocalModel` defaults, or
+Private Local's when those aren't set. The server must be on this Mac, the local
+network or the tailnet, over HTTPS unless it's on this Mac; Cantrip's own API port
+and cloud models are refused. If no local model answers either, the card says the
+check didn't run and why.
+
 A handoff can also name proofs that can only exist later, in the delegate
 block's optional `provedLater` list: each has its text, a kind (`install`,
 `schedule`, `user` or `time`) and an optional `checkAfter` ("+24h", or a date;

@@ -164,12 +164,14 @@ enum MessageRouter {
         return line.count > 200 ? String(line.prefix(199)) + "…" : line
     }
 
-    private static func localCompletion(
+    /// `direct`: the most likely answer, without a reasoning model thinking first. `schema`: the
+    /// JSON schema the server must hold the answer to, as text: models write the fields in its order.
+    static func localCompletion(
         _ input: String, instructions: String, baseURL: String, model: String, key: String,
-        timeout: TimeInterval, maxTokens: Int
+        timeout: TimeInterval, maxTokens: Int, direct: Bool = false, schema: String? = nil
     ) async throws -> String {
-        let request = try localRequest(input, instructions: instructions,
-                                       baseURL: baseURL, model: model, key: key, maxTokens: maxTokens)
+        let request = try localRequest(input, instructions: instructions, baseURL: baseURL, model: model, key: key,
+                                       maxTokens: maxTokens, direct: direct, schema: schema)
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = timeout
         config.timeoutIntervalForResource = timeout
@@ -187,7 +189,8 @@ enum MessageRouter {
 
     static func localRequest(
         _ input: String, instructions: String = MessageRoutingPolicy.instructions,
-        baseURL: String, model: String, key: String, maxTokens: Int = 200
+        baseURL: String, model: String, key: String, maxTokens: Int = 200, direct: Bool = false,
+        schema: String? = nil
     ) throws -> URLRequest {
         let base = baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
         guard let url = URL(string: base + "/chat/completions"),
@@ -198,13 +201,27 @@ enum MessageRouter {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if !key.isEmpty { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
-        request.httpBody = try JSONSerialization.data(withJSONObject: [
+        var body: [String: Any] = [
             "model": model, "stream": false, "max_tokens": maxTokens,
             "messages": [
                 ["role": "system", "content": instructions],
                 ["role": "user", "content": input],
             ],
-        ])
+        ]
+        if direct {
+            body["temperature"] = 0
+            // llama-server, mlx-serve and vLLM turn thinking off here; servers without it ignore the field.
+            body["chat_template_kwargs"] = ["enable_thinking": false]
+        }
+        // `JSONSerialization` keeps no key order, so the schema replaces this mark in the encoded body.
+        let schemaMark = UUID().uuidString
+        if schema != nil {
+            body["response_format"] = ["type": "json_schema", "json_schema": ["name": "answer", "strict": true, "schema": schemaMark]]
+        }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        if let schema, let data = request.httpBody, let mark = data.range(of: Data("\"\(schemaMark)\"".utf8), options: .backwards) {
+            request.httpBody?.replaceSubrange(mark, with: Data(schema.utf8))
+        }
         return request
     }
 

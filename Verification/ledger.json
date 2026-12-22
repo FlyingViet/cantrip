@@ -129,6 +129,7 @@
   "contract-release-train-blames-and-holds": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "ReleaseTrainDeploy.step installs only when clear, the train halves to find the child that brought a failure in and tests the target alone before blaming the first child, ChildTabTrain needs the config trusted and skips a returned child's unchanged branch"},
   "contract-wait-holds-only-dependent-work": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "ChildTabWaitQueue gives a dependsOn handoff a queue plan and an independent Home handoff a child-tab plan on a wait-parked tab, and considerAutoFork plans that queue first"},
   "contract-done-when-approval-is-typed": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "every Done when verdict passes refusedApproval before it is used, and the user's messages the checker gets are only those marked typedByUser"},
+  "contract-done-when-local-grader-is-local": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the local Done when grader refuses servers that aren't on this Mac, the local network or the tailnet, and cloud models, before any request"},
   "contract-landing-recheck-verified-by-git": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "CantripHomeLanding requires the merge commit on the remote tracking branch, the landing re-check goes through applyRecheck (never a send-back), and refresh looks for landings"},
   "suite-cluster-parity": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterParityXCTests: the Swift cluster kernel reproduces the Windows host's committed parity fixture (keys, canonical texts, signatures, digests, placements, a sealed envelope, an audit chain with an edited copy rejected)"},
   "suite-cluster-kernel": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterKernelXCTests: join refusals each with an accepted control, 10,000 seeded placements with no violation, Linux-member restrictions, drain/remove, lease generations, hold scopes, secret scope/rollback, signed settings, no plaintext in the kernel file"},
@@ -406,6 +407,14 @@
    "status": "fixed",
    "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-21: in no installed host build yet. DoneWhenGradingXCTests pass. Negative controls seen: with the user's messages withheld, testAnApprovalTheUserTypedInTheTabGradesMet ends not met; with the refusal off, testAnApprovalOnlyClaimedInAReplyGradesNotMet fails; with the typed mark ignored, testOnlyTypedWordsCount counts automated messages."},
    "obligations": ["suite-done-when-grading", "contract-done-when-approval-is-typed"]
+  },
+  {
+   "id": "done-when-unchecked-when-routers-out-of-quota",
+   "title": "With every cloud router at its quota, finished handoffs were left unchecked. A model on the user's own server now grades last, under the same evidence and approval rules, and the card says so (fix)",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "fixed",
+   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-21: in no installed host build yet. DoneWhenGradingXCTests pass. Negative controls seen: with the fallback off, testTheLocalModelGradesWhenEveryCloudRouterFails ends with every router failed; with the host check off, testTheLocalGraderIsNeverACloudService accepts a public server; with the answer's schema dropped and mixed answers read as before, testTheLocalModelIsHeldToTheAnswersShape and testTheLocalModelsMissingProofOutweighsAReasonToWait fail. Replayed on 28 real handoffs of 2026-12-21 against Claude Sonnet's verdicts: gemma-4-e4b (Q4) agreed on 13, called 3 finished ones not met, called no unfinished one met, and gave no usable verdict on 12 (its quotes weren't verbatim)."},
+   "obligations": ["suite-done-when-grading", "contract-done-when-local-grader-is-local"]
   },
   {
    "id": "home-could-not-change-a-tabs-model",
@@ -734,6 +743,14 @@
    "summary": "Not yet seen on real handoffs: only handoffs written after the install ask for an Outcome block, and only messages typed after it are marked as typed. A choice picked in a tab's question card doesn't count as a typed approval.",
    "evidence": "2026-12-21: replayed on 28 real handoffs outside the repository; pending install.",
    "closes_when": "For 48 hours after install, cantrip handoffs --days 2 shows no handoff left unchecked because every router failed, and no 'Missing evidence' on a reply that ends with an Outcome block."
+  },
+  {
+   "id": "done-when-local-grader-has-no-server",
+   "entry": "done-when-unchecked-when-routers-out-of-quota",
+   "kind": "open gap",
+   "summary": "The fallback grades only when a local model server is reachable; none was on 2026-12-21, so a check still ends unchecked, saying why, when every cloud router fails. A small model also misses finished work often.",
+   "evidence": "2026-12-21: Replayed on 28 real handoffs of 2026-12-21 against Claude Sonnet's verdicts: gemma-4-e4b (Q4) agreed on 13, called 3 finished ones not met, called no unfinished one met, and gave no usable verdict on 12 (its quotes weren't verbatim).",
+   "closes_when": "doneWhenLocalURL and doneWhenLocalModel name a running server on the host, and a check graded by it appears in a handoff's history."
   },
   {
    "id": "done-when-landing-unproven-live",

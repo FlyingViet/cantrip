@@ -1134,11 +1134,12 @@ final class CantripHomeDelegations {
             case .unchecked(let missing): (state, note, waiting) = (.unchecked, missing, nil)
             case .waiting(let reason, let missing): (state, note, waiting) = (.notMet, missing, reason)
             }
+            let shown = CantripHomeDoneWhen.note(note, gradedBy: verdict.gradedBy)
             next.doneWhenState = state
-            next.doneWhenNote = note
+            next.doneWhenNote = shown
             next.doneWhenWaiting = waiting
             let label = CantripHomeDoneWhen.label(state, waiting: waiting, issue: verdict.issue) ?? state.rawValue
-            next.doneWhenHistory = CantripHomeDoneWhen.appending(.init(at: now, state: label, note: note, recheck: true),
+            next.doneWhenHistory = CantripHomeDoneWhen.appending(.init(at: now, state: label, note: shown, recheck: true),
                                                                  to: handoff.doneWhenHistory)
             Log.write("home: handoff \(id) Done when re-checked: \(before) -> \(label) (\(count) of \(CantripHomeDoneWhen.maximumRechecks))")
             return next
@@ -1230,14 +1231,17 @@ final class CantripHomeDelegations {
             let sendBacks = next.doneWhenSendBacks ?? 0
             let outcome: CantripHomeDoneWhen.Outcome
             var issue: CantripHomeDoneWhen.Verdict.Issue?
+            var gradedBy: String?
             switch verdict {
             case .success(let verdict):
                 issue = verdict.issue
+                gradedBy = verdict.gradedBy
                 let repeated = sendBacks > 0 && next.doneWhenNote == verdict.detail
                 outcome = CantripHomeDoneWhen.outcome(of: verdict, sendBacks: sendBacks, canSendBack: !repeated)
             case .failure(let error): outcome = .unchecked("The check didn't run (\(error.localizedDescription)).")
             }
-            func complete(_ state: CantripHomeDoneWhen.State, _ note: String?, waiting: CantripHomeDoneWhen.Waiting? = nil) {
+            func complete(_ state: CantripHomeDoneWhen.State, _ reason: String?, waiting: CantripHomeDoneWhen.Waiting? = nil) {
+                let note = CantripHomeDoneWhen.note(reason, gradedBy: gradedBy)
                 next.status = .completed
                 next.finishedAt = now
                 next.latestStatus = nil
@@ -1265,7 +1269,8 @@ final class CantripHomeDelegations {
                 next.doneWhenState = nil
                 next.doneWhenNote = missing
                 next.doneWhenHistory = CantripHomeDoneWhen.appending(
-                    .init(at: now, state: issue?.rawValue ?? CantripHomeDoneWhen.State.notMet.rawValue, note: missing, recheck: false),
+                    .init(at: now, state: issue?.rawValue ?? CantripHomeDoneWhen.State.notMet.rawValue,
+                          note: CantripHomeDoneWhen.note(missing, gradedBy: gradedBy), recheck: false),
                     to: next.doneWhenHistory)
                 next.latestStatus = "Sent back: \(missing)"
                 target.submitRemote(CantripHomeDoneWhen.sendBack(missing: missing, doneWhen: input.doneWhen,

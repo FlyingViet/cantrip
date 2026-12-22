@@ -72,6 +72,8 @@ enum CantripHomeDoneWhen {
         let evidence: [String]
         /// The user's own words a met verdict relies on to depart from a criterion; "" for none.
         let approval: String
+        /// The local model that graded because every cloud router failed; nil for a cloud router.
+        var gradedBy: String?
 
         private enum CodingKeys: String, CodingKey { case met, missing, needsUser, confidence, waitingFor, issue, evidence, approval }
 
@@ -374,7 +376,8 @@ enum CantripHomeDoneWhen {
             return .unchecked("No evidence for the reported failure.")
         }
         guard verdict.confidence >= sendBackConfidence else { return .unchecked("Not sure it's met: \(missing)") }
-        return canSendBack && sendBacks < maximumSendBacks ? .sendBack(missing) : .notMet(missing)
+        // A small local model misses finished work too often to start a turn over it.
+        return canSendBack && verdict.gradedBy == nil && sendBacks < maximumSendBacks ? .sendBack(missing) : .notMet(missing)
     }
 
     /// The message that sends a handoff back to its tab.
@@ -392,7 +395,7 @@ enum CantripHomeDoneWhen {
     static func cardLine(state: State?, note: String?, waiting: Waiting? = nil, rechecked: Bool = false) -> String? {
         func line(_ lead: String) -> String { "\(lead) \(note ?? "")".trimmingCharacters(in: .whitespaces) }
         switch state {
-        case .met?: return rechecked ? "Checked against Done when: met after a later turn." : "Checked against Done when: met."
+        case .met?: return line(rechecked ? "Checked against Done when: met after a later turn." : "Checked against Done when: met.")
         case .notMet?:
             switch waiting {
             case .install?: return line("Done when waits for an install.")
@@ -438,13 +441,16 @@ enum CantripHomeDoneWhen {
     }
 
     /// The real check: one tool-free inference with Home's router, through its fallback order (a
-    /// backend at its quota, or one whose answer isn't a verdict, hands the check to the next).
+    /// backend at its quota, or one whose answer isn't a verdict, hands the check to the next), then
+    /// the user's own local model (`gradedLocallyIfNeeded`).
     /// Tests replace it.
     @MainActor static var check: (Input, MessageRouter.Provider) async throws -> Verdict = { input, provider in
         let data = try JSONEncoder().encode(input)
-        return try await MessageRouter.decide(
-            input: String(decoding: data, as: UTF8.self), instructions: instructions,
-            provider: provider, timeout: 45, maxTokens: 600
-        ) { try Verdict.parse($0, input: input) }
+        let text = String(decoding: data, as: UTF8.self)
+        let parse = { try Verdict.parse($0, input: input) }
+        return try await gradedLocallyIfNeeded(text, provider: provider, parse: parse) {
+            try await MessageRouter.decide(input: text, instructions: instructions, provider: provider,
+                                           timeout: 45, maxTokens: 600, parse: parse)
+        }
     }
 }

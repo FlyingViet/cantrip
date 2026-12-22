@@ -209,11 +209,14 @@ enum CantripHomeProvedLater {
     /// unusable answer) keeps it waiting with the reason.
     static func decision(for verdict: Result<CantripHomeDoneWhen.Verdict, Error>) -> Decision {
         guard case .success(let verdict) = verdict else { return .init(state: .waiting, note: "The check didn't run.") }
+        func decision(_ state: State, _ note: String?) -> Decision {
+            .init(state: state, note: CantripHomeDoneWhen.note(note, gradedBy: verdict.gradedBy))
+        }
         switch CantripHomeDoneWhen.outcome(of: verdict, sendBacks: 0, canSendBack: false) {
-        case .met: return .init(state: .met, note: nil)
+        case .met: return decision(.met, nil)
         case .notMet(let missing), .sendBack(let missing):
-            return .init(state: verdict.issue == .failedCheck ? .failed : .waiting, note: missing)
-        case .unchecked(let missing), .waiting(_, let missing): return .init(state: .waiting, note: missing)
+            return decision(verdict.issue == .failedCheck ? .failed : .waiting, missing)
+        case .unchecked(let missing), .waiting(_, let missing): return decision(.waiting, missing)
         }
     }
 

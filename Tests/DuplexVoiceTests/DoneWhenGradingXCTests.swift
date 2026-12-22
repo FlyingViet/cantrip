@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import XCTest
 @preconcurrency @testable import Cantrip
 
@@ -248,5 +249,179 @@ final class DoneWhenGradingXCTests: XCTestCase {
         XCTAssertNil(tab.messages.last { $0.role == .user }?.typedByUser, "a picked choice is the tab's wording")
         tab.recordInputConversation(question, answer: "yes, the venue only", typed: true)
         XCTAssertEqual(tab.messages.last { $0.role == .user }?.typedByUser, true)
+    }
+
+    // MARK: Every cloud router out of quota
+
+    /// A chat-completions model server on this Mac's loopback that answers every request alike.
+    private final class ModelServer: @unchecked Sendable {
+        private let listener: NWListener
+        private let lock = NSLock()
+        private var bodies: [String] = []
+        private let answer: String
+        var requests: [String] { lock.withLock { bodies } }
+        var baseURL: String { "http://127.0.0.1:\(listener.port?.rawValue ?? 0)/v1" }
+
+        private let takesSchema: Bool
+
+        init(answering verdict: [String: Any], takesSchema: Bool = true) async throws {
+            self.takesSchema = takesSchema
+            let content = String(decoding: try JSONSerialization.data(withJSONObject: verdict), as: UTF8.self)
+            answer = String(decoding: try JSONSerialization.data(withJSONObject: ["choices": [["message": ["content": content]]]]), as: UTF8.self)
+            let parameters = NWParameters.tcp
+            parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+            listener = try NWListener(using: parameters)
+            listener.newConnectionHandler = { [weak self] connection in
+                connection.start(queue: .global())
+                self?.read(connection, Data())
+            }
+            await withCheckedContinuation { (ready: CheckedContinuation<Void, Never>) in
+                listener.stateUpdateHandler = { [listener] state in
+                    guard case .ready = state else { return }
+                    listener.stateUpdateHandler = nil
+                    ready.resume()
+                }
+                listener.start(queue: .global())
+            }
+        }
+
+        private func read(_ connection: NWConnection, _ data: Data) {
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] chunk, _, done, _ in
+                guard let self else { return }
+                let all = data + (chunk ?? Data())
+                let text = String(decoding: all, as: UTF8.self)
+                let length = text.range(of: #"(?i)content-length: \d+"#, options: .regularExpression)
+                    .flatMap { Int(text[$0].split(separator: " ")[1]) } ?? 0
+                guard let head = all.range(of: Data("\r\n\r\n".utf8)), all.count >= head.upperBound + length else {
+                    if !done { self.read(connection, all) }
+                    return
+                }
+                self.lock.withLock { self.bodies.append(text) }
+                let status = self.takesSchema || !text.contains("response_format") ? "200 OK" : "400 Bad Request"
+                let reply = "HTTP/1.1 \(status)\r\nContent-Type: application/json\r\nContent-Length: \(self.answer.utf8.count)\r\nConnection: close\r\n\r\n" + self.answer
+                connection.send(content: Data(reply.utf8), completion: .contentProcessed { _ in connection.cancel() })
+            }
+        }
+
+        func stop() { listener.cancel() }
+    }
+
+    /// Both cloud routers as they fail at their quotas, counting how often each is asked.
+    private func exhaustedCloud() throws -> MessageRouter.Provider {
+        let calls = directory.appendingPathComponent("cloud-calls").path
+        let body = "echo x >> '\(calls)'\necho 'You have exceeded your monthly quota' >&2\nexit 1"
+        return .chain([.claude(command: try script("claude-quota", body)), .antigravity(command: try script("agy-quota", body))])
+    }
+
+    private func useLocalModel(_ url: String?, _ model: String?) {
+        let defaults = CantripPaths.defaults
+        for (key, value) in [(CantripHomeDoneWhen.localURLKey, url), (CantripHomeDoneWhen.localModelKey, model)] {
+            if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
+        }
+    }
+
+    func testTheLocalModelGradesWhenEveryCloudRouterFails() async throws {
+        let server = try await ModelServer(answering: ["met": true, "confidence": 0.9, "evidence": proofs])
+        useLocalModel(server.baseURL, "local-test")
+        defer {
+            useLocalModel(nil, nil)
+            server.stop()
+        }
+        let reply = "Outcome: Fixed.\n" + proofs.joined(separator: "\n")
+        let input = try XCTUnwrap(CantripHomeDoneWhen.input(doneWhen: doneWhen, goal: nil, replies: [reply]))
+        let verdict = try await CantripHomeDoneWhen.check(input, try exhaustedCloud())
+        XCTAssertEqual(CantripHomeDoneWhen.outcome(of: verdict, sendBacks: 0), .met)
+        XCTAssertEqual(verdict.gradedBy, "local-test")
+        XCTAssertEqual(server.requests.count, 1)
+        let calls = try String(contentsOf: directory.appendingPathComponent("cloud-calls"), encoding: .utf8)
+        XCTAssertEqual(calls.split(separator: "\n").count, 2, "each cloud router failed once, before the local model")
+        let note = CantripHomeDoneWhen.note(nil, gradedBy: verdict.gradedBy)
+        XCTAssertEqual(CantripHomeDoneWhen.cardLine(state: .met, note: note),
+                       "Checked against Done when: met. Graded by the local model local-test because every cloud router failed.")
+        XCTAssertEqual(CantripHomeProvedLater.decision(for: .success(verdict)).note, note)
+
+        // A cloud router that answers is never followed by the local model.
+        let cloud = try await CantripHomeDoneWhen.check(input, try router("ok", answering: ["met": true, "confidence": 0.9, "evidence": proofs]))
+        XCTAssertNil(cloud.gradedBy)
+        XCTAssertEqual(server.requests.count, 1)
+    }
+
+    /// The local model is asked for its likeliest answer, without thinking first, in the verdict's
+    /// shape and order; a server that refuses a schema is asked again without one.
+    func testTheLocalModelIsHeldToTheAnswersShape() async throws {
+        defer { useLocalModel(nil, nil) }
+        let input = try XCTUnwrap(CantripHomeDoneWhen.input(doneWhen: doneWhen, goal: nil, replies: ["Outcome: Fixed.\n" + proofs.joined(separator: "\n")]))
+        for takesSchema in [true, false] {
+            let server = try await ModelServer(answering: ["met": true, "confidence": 0.9, "evidence": proofs], takesSchema: takesSchema)
+            defer { server.stop() }
+            useLocalModel(server.baseURL, "local-test")
+            let verdict = try await CantripHomeDoneWhen.check(input, try exhaustedCloud())
+            XCTAssertEqual(CantripHomeDoneWhen.outcome(of: verdict, sendBacks: 0), .met)
+            XCTAssertEqual(server.requests.count, takesSchema ? 1 : 2)
+            let first = try XCTUnwrap(server.requests.first?.components(separatedBy: "\r\n\r\n").last)
+            XCTAssertTrue(first.contains(CantripHomeDoneWhen.answerSchema), "the schema's fields keep their order: \(first.prefix(300))")
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(first.utf8)) as? [String: Any])
+            XCTAssertEqual(body["temperature"] as? Double, 0)
+            XCTAssertEqual((body["chat_template_kwargs"] as? [String: Bool])?["enable_thinking"], false)
+            if !takesSchema { XCTAssertFalse(try XCTUnwrap(server.requests.last).contains("response_format")) }
+        }
+    }
+
+    /// Missing proof beside a reason to wait: the local model's answer counts as not met, never as waiting.
+    func testTheLocalModelsMissingProofOutweighsAReasonToWait() async throws {
+        let server = try await ModelServer(answering: ["met": false, "missing": "The suite's output isn't shown.", "issue": "missingEvidence",
+                                                       "waitingFor": "user", "needsUser": true, "confidence": 0.9])
+        useLocalModel(server.baseURL, "local-test")
+        defer {
+            useLocalModel(nil, nil)
+            server.stop()
+        }
+        let input = try XCTUnwrap(CantripHomeDoneWhen.input(doneWhen: doneWhen, goal: nil, replies: ["Outcome: All done."]))
+        let verdict = try await CantripHomeDoneWhen.check(input, try exhaustedCloud())
+        XCTAssertEqual(CantripHomeDoneWhen.outcome(of: verdict, sendBacks: 0),
+                       .notMet("Missing evidence: The suite's output isn't shown."), "and nothing is sent back to the tab")
+    }
+
+    /// The local model is held to the same evidence and approval rules as a cloud router.
+    func testTheLocalModelsInventedProofIsRefused() async throws {
+        let server = try await ModelServer(answering: ["met": true, "confidence": 1, "evidence": ["All 212 tests passed on the iPhone", "make check: passed"]])
+        useLocalModel(server.baseURL, "local-test")
+        defer {
+            useLocalModel(nil, nil)
+            server.stop()
+        }
+        let input = try XCTUnwrap(CantripHomeDoneWhen.input(doneWhen: doneWhen, goal: nil, replies: ["Outcome: All done."]))
+        do {
+            let verdict = try await CantripHomeDoneWhen.check(input, try exhaustedCloud())
+            XCTFail("graded \(verdict)")
+        } catch {
+            let text = error.localizedDescription
+            XCTAssertTrue(text.contains("Claude Code · haiku") && text.contains("Antigravity") && text.contains("Local model: "), text)
+        }
+    }
+
+    /// The local path can't reach a cloud service: public servers, plain HTTP off this Mac, Cantrip's
+    /// own API (it forwards to cloud models) and cloud models are refused before any request.
+    func testTheLocalGraderIsNeverACloudService() throws {
+        defer { useLocalModel(nil, nil) }
+        let saved = CantripPaths.defaults.data(forKey: "privateLocalConfiguration")
+        defer { CantripPaths.defaults.set(saved, forKey: "privateLocalConfiguration") }
+        CantripPaths.defaults.removeObject(forKey: "privateLocalConfiguration")
+        XCTAssertThrowsError(try CantripHomeDoneWhen.localGrader(), "none set up")
+        for (url, model) in [("https://api.example.com/v1", "m"), ("http://server.example.ts.net:11234/v1", "m"),
+                             ("http://127.0.0.1:11439/v1", "m"), ("http://127.0.0.1:11434/v1", "big:cloud")] {
+            useLocalModel(url, model)
+            XCTAssertThrowsError(try CantripHomeDoneWhen.localGrader(), url)
+        }
+        useLocalModel("https://server.example.ts.net/v1", "m")
+        XCTAssertEqual(try CantripHomeDoneWhen.localGrader().model, "m")
+        // Without its own setting: Private Local's server and model.
+        useLocalModel(nil, nil)
+        var local = PrivateLocalConfiguration()
+        local.model = "small"
+        CantripPaths.defaults.set(try JSONEncoder().encode(local), forKey: "privateLocalConfiguration")
+        let grader = try CantripHomeDoneWhen.localGrader()
+        XCTAssertEqual(grader.baseURL, "http://127.0.0.1:11434/v1")
+        XCTAssertEqual(grader.model, "small")
     }
 }

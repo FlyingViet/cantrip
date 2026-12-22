@@ -678,6 +678,16 @@ CONTRACTS = [
         ("Sources/Cantrip/CantripHomeDoneWhenOwner.swift", "message.typedByUser == true, ", ""),
     ),
     Contract(
+        "contract-done-when-local-grader-is-local",
+        "the local Done when grader refuses a server that isn't the user's own, and cloud models, before any request",
+        [("Sources/Cantrip/CantripHomeDoneWhenLocal.swift",
+          ["guard PrivacyHostCheck.problem(with: baseURL) == nil else {",
+           "guard !PrivateLocalConfiguration.isCloudModel(model) else {",
+           "return (baseURL, model)", "let local = try localGrader()"])],
+        ("Sources/Cantrip/CantripHomeDoneWhenLocal.swift",
+         "guard PrivacyHostCheck.problem(with: baseURL) == nil else {", "guard !baseURL.isEmpty else {"),
+    ),
+    Contract(
         "contract-landing-recheck-verified-by-git",
         "a child tab's landing is taken from git (its merge commit on the remote branch), not from its record, and "
         "Home's refresh looks for it",
