@@ -639,6 +639,37 @@ class SwiftUIStackAndMacWindowRuleTests(unittest.TestCase):
             self.assertEqual(len(findings), 1)
             self.assertEqual(findings[0].rule, "macos-fullsize-window-init")
 
+    def test_swift_self_shadow_catches_a_closure_reading_the_name_it_declares(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(
+                root,
+                "Sources/Cantrip/Good.swift",
+                """
+                let (tabs, said) = lock.withLock { (away, notes) }
+                let (tabs, notes) = lock.withLock { (Self.away, Self.notes) }
+                let (first, id) = rows.map { row(id: $0.id) }
+                guard let (first, id) = parse(text) else { return fail(first: first, id) }
+                if let (code, text) = failure { close(code, text) }
+                let (a, b) = lock.withLock {
+                    let b = b + 1
+                    return (a, b)
+                }
+                // let (tabs, notes) = lock.withLock { (away, notes) }
+                guard let (index, found) = working.find({ $0.id == step.id }), found.state == .running else { return }
+                """,
+            )
+            self.assertEqual(chk.check_swift_self_shadow(root), [])
+
+            # The line GitHub's Swift 6.3.3 refused on 2026-12-22, and the same over several lines.
+            _write(
+                root,
+                "Sources/Cantrip/Bad.swift",
+                "let (tabs, notes) = lock.withLock { (away, notes) }\nlet (a, b) = lock.withLock {\n    (x,\n     b)\n}\n",
+            )
+            findings = chk.check_swift_self_shadow(root)
+            self.assertEqual([(f.rule, f.line) for f in findings], [("swift-self-shadow", 1), ("swift-self-shadow", 2)])
+
     def test_release_arm64_disassembly_stack_analyzer_flags_bloat(self) -> None:
         import importlib.machinery
         import importlib.util

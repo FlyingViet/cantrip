@@ -205,6 +205,24 @@
    ]
   },
   {
+   "id": "hosted-swift-rejects-self-shadow",
+   "title": "The host didn't compile on GitHub's Macs: TabPlacements.merge read `notes` in the closure whose result it named `notes`, which Swift 6.3.3 there can't compile and Swift 6.4 on the build Macs can",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "unresolved",
+   "install": {
+    "host": "n/a",
+    "clients": "n/a",
+    "evidence": "2026-12-22: both macOS jobs of Cantrip CI stopped on that line (run 51197737724). Negative control seen: with the line put back, make check reports swift-self-shadow on it and nothing else in the repository."
+   },
+   "obligations": [
+    "suite-make-check",
+    "suite-cluster-two-devices"
+   ]
+  },
+  {
    "id": "call-screen-showed-a-gradient-circle",
    "title": "A live call shows the Cantrip mascot, not a gradient circle: it listens, thinks and speaks with the voice, dozes while muted and frowns while another app has the audio (behaviour change)",
    "refs": {
@@ -917,6 +935,14 @@
    "summary": "Nothing the stamp requires runs the Familiar client: the swipe and the chat's stand-ins run only in FamiliarChatOpensTests and FamiliarLiveVoiceUITests on a simulator. In no installed build yet.",
    "evidence": "The gate compiles no iOS code. Negative control seen on the simulator: all four tests that existed then failed before the fix.",
    "closes_when": "A real-code obligation runs the Familiar tests in the gate, and the owner's installed build no longer opens Chat blank."
+  },
+  {
+   "id": "hosted-swift-compiler-outside-stamp",
+   "entry": "hosted-swift-rejects-self-shadow",
+   "kind": "missing proof",
+   "summary": "The gate compiles with the build Mac's Swift only; code that GitHub's older compiler rejects for another reason passes the gate and fails in Cantrip CI.",
+   "evidence": "No Mac here has Swift 6.3. The swift-self-shadow rule catches this one pattern.",
+   "closes_when": "The gate compiles the host with the hosted Macs' Swift version, or its result there is recorded for the stamp."
   },
   {
    "id": "call-mascot-outside-stamp",

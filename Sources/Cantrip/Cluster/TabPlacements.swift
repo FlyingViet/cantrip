@@ -81,7 +81,7 @@ enum TabPlacements {
     /// The coordinator's tab list with the tabs other devices run, each where it was.
     static func merge(into rows: [[String: Any]]) -> [[String: Any]] {
         guard active else { return rows }
-        let (tabs, notes) = lock.withLock { (away, notes) }
+        let (tabs, said) = lock.withLock { (away, notes) }
         guard !tabs.isEmpty else { return rows }
         var out = rows
         for (id, tab) in tabs.sorted(by: { ($0.value.index, $0.key.uuidString) < ($1.value.index, $1.key.uuidString) }) {
@@ -93,7 +93,7 @@ enum TabPlacements {
             row["supportsChildTabs"] = false
             row["supportsTabSections"] = false
             var device: [String: Any] = ["id": tab.deviceID, "name": tab.deviceName, "online": tab.online]
-            device.merge(notes[id] ?? [:]) { $1 }
+            device.merge(said[id] ?? [:]) { $1 }
             row["device"] = device
             if !tab.online {
                 row["isStreaming"] = false

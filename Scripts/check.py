@@ -27,6 +27,9 @@ Rules:
                       capability fields, version and policy; every backend row of
                       `capabilities.v1.json` is valid and names a proof test that exists; the
                       shared fixtures match the reference engine.
+  13. swift-self-shadow Rejects `let (a, b) = f { (x, b) }`: the closure reads `b` while the same
+                      statement declares it. Swift 6.4 accepts it; the older compiler on GitHub's
+                      hosted Macs stops with "failed to produce diagnostic for expression".
 """
 
 from __future__ import annotations
@@ -1752,6 +1755,47 @@ def check_turn_contract(root: Path) -> list[Finding]:
     return findings
 
 
+# ---------------------------------------------------------------------------
+# Rule 13: A tuple binding whose closure reads a name the binding declares
+# ---------------------------------------------------------------------------
+
+# Everything the hosted Macs compile with SwiftPM.
+SELF_SHADOW_SCAN_ROOTS = ("Sources", "Tests")
+# A plain statement only: after `if let` or `guard let`, the brace opens a block, not a closure.
+TUPLE_BINDING_RX = re.compile(r"^[ \t]*(?:let|var)\s*\(([\w\s,]+)\)\s*=[^\n={}]*\{", re.MULTILINE)
+
+
+def check_swift_self_shadow(root: Path) -> list[Finding]:
+    """Flags `let (tabs, notes) = lock.withLock { (away, notes) }`, which older Swift can't compile."""
+    findings: list[Finding] = []
+    for rel_dir in SELF_SHADOW_SCAN_ROOTS:
+        base = root / rel_dir
+        if not base.is_dir():
+            continue
+        for swift_file in sorted(base.rglob("*.swift")):
+            raw = swift_file.read_text(encoding="utf-8")
+            if not TUPLE_BINDING_RX.search(raw):
+                continue
+            code = strip_swift_comments_and_strings(raw)
+            for m in TUPLE_BINDING_RX.finditer(code):
+                body = (extract_brace_block(code, m.end() - 1) or "").strip()
+                # With statements of its own the closure is checked apart from the binding, and compiles.
+                if ";" in body or re.search(r"\b(?:let|var|return|if|guard|for|switch)\b", body):
+                    continue
+                for name in (n.strip() for n in m.group(1).split(",")):
+                    # `x.name` and the label `name:` don't read the variable.
+                    if name in ("", "_") or not re.search(rf"(?<![\w.]){re.escape(name)}\b(?!\s*:)", body):
+                        continue
+                    findings.append(Finding(
+                        "swift-self-shadow",
+                        str(swift_file.relative_to(root)),
+                        line_number_at(code, m.start()),
+                        f"`{name}` is declared by this binding and read inside its closure; GitHub's older Swift compiler rejects that.",
+                        f"Give the new value another name, or write `Self.{name}` / `self.{name}` in the closure.",
+                    ))
+    return findings
+
+
 def run_all_checks(
     root: Path,
     base_ref: str | None = None,
@@ -1776,6 +1820,7 @@ def run_all_checks(
     findings.extend(check_macos_fullsize_window_init(root))
     findings.extend(check_voice_mic_startup_auth(root))
     findings.extend(check_turn_contract(root))
+    findings.extend(check_swift_self_shadow(root))
 
     if run_typecheck:
         changed = _changed_files(root, base_ref) if not force_typecheck else set()
