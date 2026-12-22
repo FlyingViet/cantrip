@@ -625,6 +625,14 @@ CONTRACTS = [
          "true else"),
     ),
     Contract(
+        "contract-action-card-dialog-off-main",
+        "the Mac's approval dialog has one caller, which runs it on a background queue, and the route opens it only for confirm: mac",
+        [("Sources/Cantrip/ActionBroker.swift", ["DispatchQueue.global(qos: .userInitiated).async { done.resume(returning: prompt(card)) }", "var presencePrompt: @Sendable (ActionBrokerCard) -> Bool = ActionBroker.defaultMacPresencePrompt"]),
+         ("Sources/Cantrip/RemoteControl/RemoteActionBrokerRoutes.swift", ['} else if body["confirm"] as? String == "mac" {', '"code": "needs-proof"'])],
+        ("Sources/Cantrip/ActionBroker.swift", "DispatchQueue.global(qos: .userInitiated).async { done.resume(returning: prompt(card)) }",
+         "done.resume(returning: prompt(card))"),
+    ),
+    Contract(
         "contract-windows-hook-test-no-clock",
         "the Windows client's agy hook test gets its six answers from the installed helper inside the test process, and its one real process start has no time limit; the hook engine test and the checkpointed turns, which start several real processes in a row, end by each step's own limit",
         [("Clients/CantripGatewayMac/windows/tests/host-policy-hooks.test.ts", ["compileFunction(readFileSync(helperPath, \"utf8\")", "and hard policy precedence\", { timeout: 0 }, async () => {", "const runHelper = (env: Record<string, string>, payload: unknown) => runHelperHere(installed.helperPath, env, payload);", "{ timeout: 0 }, async () => {"]),

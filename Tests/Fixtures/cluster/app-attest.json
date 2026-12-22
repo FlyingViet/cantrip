@@ -17,7 +17,8 @@
   "key": "BAIX5hfwtkQ5KCePlpmeaaI6TywVK99tbN9m5bgCgtTtGUp968uXcS0t2jyoWqh2Wlb0X8dYWZZS8ol8ZTBuV5Q="
  },
  "enrollText": "cantrip-cluster/phone-enroll/v1\nhost=AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\nnonce=n1\nid=client:00000000-0000-4000-8000-000000000001\nname=Pat's iPhone\nkey=BAIX5hfwtkQ5KCePlpmeaaI6TywVK99tbN9m5bgCgtTtGUp968uXcS0t2jyoWqh2Wlb0X8dYWZZS8ol8ZTBuV5Q=",
- "codeText": "cantrip-cluster/phone-code/v1\nhost=AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\nnonce=n1\nname=Pat's iPhone\nkey=BAIX5hfwtkQ5KCePlpmeaaI6TywVK99tbN9m5bgCgtTtGUp968uXcS0t2jyoWqh2Wlb0X8dYWZZS8ol8ZTBuV5Q=",
+ "cardText": "cantrip-cluster/phone-card/v1\nhost=AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\nnonce=n1\ncard=00000000-0000-4000-8000-0000000000C1\nrevision=2\ndigest=abab\nshown=63e215c67975b6d8f8017567ecfb7a99e744442fa9a3b05115e25a0782694638\nsigner=client:00000000-0000-4000-8000-000000000001",
+  "codeText": "cantrip-cluster/phone-code/v1\nhost=AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\nnonce=n1\nname=Pat's iPhone\nkey=BAIX5hfwtkQ5KCePlpmeaaI6TywVK99tbN9m5bgCgtTtGUp968uXcS0t2jyoWqh2Wlb0X8dYWZZS8ol8ZTBuV5Q=",
  "sealed": {
   "phonePrivate": "ERERERERERERERERERERERERERERERERERERERERERE=",
   "key": "BNZak5d8qj0bCBhS/1ennkZfFmBXcwS66tUF3TpIWJzzUBheiVNy32Ih6joTdVfkc/3bZ1XwW9UHw8Uz/OnJEoU=",

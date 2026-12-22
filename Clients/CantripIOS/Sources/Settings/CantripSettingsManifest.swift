@@ -413,15 +413,7 @@ final class CantripSettingsStore: ObservableObject {
         let field = pending.field, signed = pending.signed
         do {
             if field.key == CantripSettingsManifest.enrollKey {
-                let name = Self.deviceName, change: CantripSettingsChange
-                // An older host has no challenge, and this device may not be able to prove itself: then it waits for the owner there.
-                if proof.isAvailable(), let challenge = await challenge() {
-                    let (me, text) = try await approvalKey.enroll(name: name, reason: "Use this device to approve") { try ClusterPhoneProof.enrollText(challenge, $0) }
-                    change = .enroll(me, proof: try await proof.attest(text, challenge))
-                } else {
-                    change = .enroll(try approvalKey.approver(name: name) ?? approvalKey.create(name: name))
-                }
-                guard let reply = await remote.updateSettings(change) else { return remote.lastSettingsError ?? "That didn't work." }
+                let reply = try await remote.enrollToApprove(key: approvalKey, proof: proof)
                 apply(reply.manifest)
                 notes[field.key] = nil
                 if reply.result?.approves == true { (done, enrolled) = (reply.result?.message, nil) } else { enrolled = reply.result?.message }

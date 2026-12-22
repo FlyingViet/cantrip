@@ -695,10 +695,15 @@ extension CantripRemoteAPI {
         return response.card
     }
 
-    /// Action Broker card approve / edit / cancel (`POST /api/v1/actions/{id}/{action}`).
-    func actionBrokerAction(id: String, action: String, body: Data) async throws {
-        struct Ack: Decodable { let ok: Bool? }
-        let _: Ack = try await request(
+    struct ActionAck: Decodable { let ok: Bool? }
+
+    func actionBrokerCard<T: Decodable>(id: String) async throws -> T {
+        try await request(path: "/api/v1/actions/\(try Self.pathComponent(id))")
+    }
+
+    /// Action Broker card challenge / approve / edit / cancel (`POST /api/v1/actions/{id}/{action}`).
+    func actionBrokerAction<T: Decodable>(id: String, action: String, body: Data) async throws -> T {
+        try await request(
             path: "/api/v1/actions/\(try Self.pathComponent(id))/\(try Self.pathComponent(action))",
             method: "POST", body: body
         )

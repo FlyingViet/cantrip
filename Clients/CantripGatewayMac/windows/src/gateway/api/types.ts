@@ -401,6 +401,9 @@ export interface RemoteActionCard {
   resultReference?: string;
   executor?: string;
   edited?: boolean;
+  /** What came of asking on the Mac, while the card is open. */
+  confirmation?: string;
+  confirming?: boolean;
   payload?: Record<string, unknown>;
 }
 

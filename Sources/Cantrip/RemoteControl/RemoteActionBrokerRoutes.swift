@@ -5,6 +5,8 @@ import Foundation
 extension RemoteControlServer {
     /// `GET /api/v1/actions`: list recent and open Action Broker cards.
     /// `POST /api/v1/actions/{id}/approve`: explicitly approve & execute (bound to exact `revision` + `payloadDigest` + human gesture).
+    /// Without a proof it answers 403 `needs-proof` at once; `confirm: "mac"` asks on this Mac's screen and answers 202.
+    /// `POST /api/v1/actions/{id}/challenge`: what an iPhone signs into its proof, and whether it may approve here.
     /// `POST /api/v1/actions/{id}/edit`: update editable fields, bumping revision & digest and re-running Privacy Gate.
     /// `POST /api/v1/actions/{id}/cancel`: cancel an open action card.
     func handleActionBroker(_ request: HTTPRequest, on connection: RemoteRequestConnection) {
@@ -40,14 +42,14 @@ extension RemoteControlServer {
                     self.sendError(400, "Invalid action card ID.", on: connection)
                     return
                 }
-                guard request.body.count <= 8_192, let body = request.json,
+                guard request.body.count <= 65_536, let body = request.json,
                       let revision = body["revision"] as? Int,
                       let payloadDigest = body["payloadDigest"] as? String else {
                     self.sendError(400, "Send {\"revision\": N, \"payloadDigest\": \"...\"}.", on: connection)
                     return
                 }
-                // Bearer tokens alone cannot silently approve: require LocalClientKey, cryptographic Watch
-                // device signature, or an explicit user-presence confirmation dialog on this Mac.
+                // The bearer token alone isn't enough here: it takes LocalClientKey, a signed Watch, the owner's
+                // iPhone proving itself, or the owner answering on this Mac, asked for with `confirm: "mac"`.
                 let gesture: String
                 let executorLabel: String
                 let effectiveNonce: String
@@ -67,18 +69,38 @@ extension RemoteControlServer {
                     gesture = "watch"
                     executorLabel = "Apple Watch"
                     effectiveNonce = provided
+                } else if let proof = body["proof"] {
+                    // The owner's iPhone, on any network: what it signed names this card and this revision.
+                    guard let currentCard = ActionBroker.shared.card(id: id), currentCard.isOpen else {
+                        self.sendError(404, "Action card not found or no longer open.", on: connection)
+                        return
+                    }
+                    do {
+                        executorLabel = try PhoneCardProof.check(proof, card: currentCard, revision: revision, digest: payloadDigest)
+                    } catch {
+                        let refusal = PhoneCardProof.answer(error)
+                        self.sendError(refusal.status, refusal.message, on: connection)
+                        return
+                    }
+                    gesture = "phone"
+                    effectiveNonce = currentCard.approvalNonce
+                } else if body["confirm"] as? String == "mac" {
+                    do {
+                        let asked = try ActionBroker.shared.askOnThisMac(
+                            id: id, revision: revision, payloadDigest: payloadDigest,
+                            executorLabel: "\((body["executor"] as? String ?? "Cantrip").prefix(40)) (confirmed on the Mac)")
+                        self.sendJSON(["ok": true, "action": asked.snapshot(includeApprovalNonce: false)], status: 202, on: connection)
+                    } catch {
+                        self.sendError((error as? ActionBrokerError)?.status ?? 500, error.localizedDescription, on: connection)
+                    }
+                    return
                 } else {
                     guard let currentCard = ActionBroker.shared.card(id: id), currentCard.isOpen else {
                         self.sendError(404, "Action card not found or no longer open.", on: connection)
                         return
                     }
-                    guard ActionBroker.shared.confirmRemotePresence(currentCard) else {
-                        self.sendError(403, "Action Broker approval requires local user-presence confirmation or a signed Watch device.", on: connection)
-                        return
-                    }
-                    gesture = "human_ui"
-                    executorLabel = (body["executor"] as? String) ?? "Cantrip Remote UI (Mac Confirmed)"
-                    effectiveNonce = currentCard.approvalNonce
+                    self.sendJSON(["error": ActionBroker.waysToApprove, "code": "needs-proof"], status: 403, on: connection)
+                    return
                 }
                 do {
                     let updated = try await ActionBroker.shared.approve(
@@ -94,6 +116,18 @@ extension RemoteControlServer {
                     self.sendError(error.status, error.localizedDescription, on: connection)
                 } catch {
                     self.sendError(500, error.localizedDescription, on: connection)
+                }
+
+            case ("POST", 2, let rawID?, "challenge"):
+                guard let id = UUID(uuidString: rawID), ActionBroker.shared.card(id: id)?.isOpen == true else {
+                    self.sendError(404, "Action card not found or no longer open.", on: connection)
+                    return
+                }
+                do {
+                    self.sendJSON(try PhoneCardProof.challenge(signerId: request.json?["signerId"] as? String), on: connection)
+                } catch {
+                    let refusal = PhoneCardProof.answer(error)
+                    self.sendError(refusal.status, refusal.message, on: connection)
                 }
 
             case ("POST", 2, let rawID?, "edit"):

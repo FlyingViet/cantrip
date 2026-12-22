@@ -33,6 +33,8 @@ final class ClusterMember: @unchecked Sendable {
         /// What still needs a person on this device, by bundle or refused setting.
         var steps: [String: [String]] = [:]
         var lastHeartbeat: Int64 = 0
+        /// Who may approve, as the founding device signed them; the coordinator's last answer. Nil in older files.
+        var approvers: [ClusterApprover]?
     }
 
     private struct PendingJoin: Codable {
@@ -325,6 +327,7 @@ final class ClusterMember: @unchecked Sendable {
             return ClusterApprover(id: id, name: name, publicKey: key, nonce: nonce, signerId: signer, signature: signature)
         }
         let trust = ClusterTrust(founderId: m.coordinatorId, founderKey: m.coordinatorKey, approvers: approvers, revoked: json["revoked"] as? [String] ?? [])
+        m.approvers = approvers.filter { trust.approver($0.id) == $0.publicKey }
         let seeding = !m.seeded
         for row in Self.rows(json) {
             if let reason = trust.refusal(row, applied: m.applied[row.key] ?? 0) {

@@ -26,7 +26,7 @@ final class ClusterAdoptionHost {
     /// Checks what a phone says about itself, and tells the owner on this Mac what it did. Tests replace both.
     var attest = AppAttest()
     var notify: (String, String) -> Void = { MacNotices.post(MacNotice(id: "cluster-phone-\(UUID().uuidString)", title: $0, body: $1)) }
-    private var challenges = PhoneChallenges()
+    var challenges = PhoneChallenges()
 
     private var host: ClusterHost { ClusterSettings.host }
 
@@ -133,7 +133,7 @@ final class ClusterAdoptionHost {
     }
 
     /// The challenge is used up first, whatever follows. A failed proof is refused, never treated as no proof.
-    private func proven(_ json: [String: Any], _ text: (_ host: String, _ nonce: String) throws -> String) throws -> String {
+    func proven(_ json: [String: Any], _ text: (_ host: String, _ nonce: String) throws -> String) throws -> String {
         guard let given = PhoneAttestation(json["attestation"]) else {
             throw SettingsManifestError(status: 403, message: "Use Cantrip on your iPhone, or do this on \(SettingsManifest.displayName).")
         }

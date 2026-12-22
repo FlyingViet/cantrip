@@ -681,6 +681,18 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
     const actText = collectText(actCard);
     expect(actText.includes("Send email to ops@example.com"), "Web action card renders explicit target headline");
     expect(actText.includes("Approve") && actText.includes("Edit") && actText.includes("Cancel"), "Web action card renders Approve, Edit, Cancel buttons");
+    // A refused approve says so on the card, and asks on the Mac only when told to.
+    const actSent = [], actWays = "Not approved yet. Approve with the latest Cantrip on your iPhone.";
+    Object.assign(context, { renderedPayload: "x", refresh: async () => {}, api: async (path, options) => { actSent.push(JSON.parse(options.body)); if (!JSON.parse(options.body).confirm) throw Error(actWays); } });
+    const gatesCard = { id: "act-2", verbTitle: "Approve merge checks", headline: "Approve", revision: 1, payloadDigest: "ab", state: "pending", actions: ["approve", "cancel"] };
+    const findButton = (node, text) => (node.children || []).map(c => c.textContent === text && c.onclick ? c : findButton(c, text)).find(Boolean);
+    expect(!findButton(context.actionBrokerCard(gatesCard), "Edit"), "Web action card has no Edit where the card can't be edited");
+    await findButton(context.actionBrokerCard(gatesCard), "Approve").onclick();
+    const refusedCard = context.actionBrokerCard(gatesCard);
+    expect(collectText(refusedCard).includes(actWays), "Web action card shows why it wasn't approved");
+    await findButton(refusedCard, "Ask on the Mac Instead").onclick();
+    same(actSent.map(b => b.confirm ?? null), [null, "mac"], "Web action card asks on the Mac only on request");
+    expect(collectText(context.actionBrokerCard({ ...gatesCard, confirmation: "Waiting for you to confirm on Desk." })).includes("Waiting for you to confirm on Desk."), "Web action card shows the Mac is asking");
 
     const cmpContext = vm.createContext({
         document: {

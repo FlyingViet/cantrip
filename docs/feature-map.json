@@ -482,6 +482,32 @@
       }
     },
     {
+      "id": "macos-action-card-approval",
+      "platform": "macos",
+      "title": "Approve an action card from a paired device",
+      "ownerPaths": [
+        "Sources/Cantrip/RemoteControl/RemoteActionBrokerRoutes.swift",
+        "Sources/Cantrip/Cluster/PhoneCardProof.swift",
+        "Clients/CantripIOS/Sources/Cluster/ActionCardApproval.swift",
+        "Clients/CantripIOS/Sources/CantripActionBrokerViews.swift",
+        "Clients/CantripIOS/UITests/CantripActionCardUITests.swift",
+        "Scripts/action-card-fixture-host.py",
+        "Tests/ClusterHostTests/ActionCardFromAnywhereXCTests.swift"
+      ],
+      "navigation": "Tap Approve on an action card in Home or a tab. An iPhone or iPad that can approve asks for Face ID; anything else says on the card how to approve.",
+      "driver": "shell-test",
+      "spec": {
+        "command": ["swift", "test", "-j", "3", "--filter", "ActionCardFromAnywhereXCTests"]
+      },
+      "proof": {
+        "assertions": [
+          "Without a proof the host answers at once and names the ways to approve.",
+          "The dialog on the Mac opens only when asked for and holds up no other request.",
+          "An attested approver phone approves from any network; a token, a replay and another card's proof don't."
+        ]
+      }
+    },
+    {
       "id": "macos-per-model-usage-limits",
       "platform": "macos",
       "title": "Usage limits per model, with the same backend's other models tried first",

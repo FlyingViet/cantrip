@@ -271,6 +271,11 @@ extension RemoteControlServer {
       else{if(canSteer){const s=document.createElement("button");s.type="button";s.className="control";s.textContent="Steer…";s.onclick=()=>openSteerModal(session);bar.append(s)}
         if(canPause){const p=document.createElement("button");p.type="button";p.className="control";p.textContent="Clean Pause";p.onclick=()=>{if(confirm("Checkpoint current work and pause queued work?"))queueMutate(`/api/v1/sessions/${session.id}/pause`,{method:"POST"},"Couldn't pause tab")};bar.append(p)}}
       return bar}
+    const actionCardNotes=new Map();
+    async function actionCardApprove(card,button,confirmOnMac){button.disabled=true;actionCardNotes.delete(card.id);
+      try{await api(`/api/v1/actions/${card.id}/approve`,{method:"POST",body:JSON.stringify({revision:card.revision,payloadDigest:card.payloadDigest,approvalNonce:card.approvalNonce||"",executor:"Cantrip Web",...(confirmOnMac?{confirm:"mac"}:{})})})}
+      catch(error){actionCardNotes.set(card.id,error.message)}
+      button.disabled=false;renderedPayload="";await refresh()}
     function actionBrokerCard(card){const box=document.createElement("section");box.className=`muse-card ${card.state}`;box.setAttribute("role","group");box.setAttribute("aria-label",card.headline||card.title);
       const label=document.createElement("span"),title=document.createElement("strong"),status=document.createElement("p");
       label.className="muse-label";label.textContent=`${card.verbTitle||"Action"} · ${card.state}`;
@@ -278,14 +283,17 @@ extension RemoteControlServer {
       if((card.previewLines||[]).length){const pre=document.createElement("pre");pre.className="muse-text";pre.textContent=card.previewLines.join("\\n");box.append(pre)}
       if(card.privacyNotice&&card.state!=="succeeded"&&card.state!=="cancelled"){const warn=document.createElement("p");warn.className="queue-card-meta warn";warn.textContent=card.privacyNotice;box.append(warn)}
       status.className="muse-status";status.textContent=card.statusLine||"";box.append(status);
+      const refused=actionCardNotes.get(card.id),note=refused||card.confirmation;
+      if((card.actions||[]).includes("approve")&&note){const p=document.createElement("p");p.className=`queue-card-meta${refused?" warn":""}`;p.setAttribute("role","status");p.textContent=note;box.append(p);
+        if(refused){const ask=document.createElement("button");ask.type="button";ask.className="control";ask.textContent="Ask on the Mac Instead";ask.onclick=()=>actionCardApprove(card,ask,true);box.append(ask)}}
       if((card.actions||[]).includes("approve")){const row=document.createElement("div");row.className="muse-actions";
         const app=document.createElement("button"),ed=document.createElement("button"),can=document.createElement("button");
         app.type=ed.type=can.type="button";app.className="control primary";app.textContent=card.state==="held"?"Approve anyway":"Approve";
         app.onclick=async()=>{if((card.requiresConfirm||card.state==="held")&&!confirm(`Confirm: ${card.headline}?\\n\\n${card.privacyNotice||card.riskLabel||""}`))return;
-          app.disabled=true;await queueMutate(`/api/v1/actions/${card.id}/approve`,{method:"POST",body:JSON.stringify({revision:card.revision,payloadDigest:card.payloadDigest,approvalNonce:card.approvalNonce||"",executor:"Cantrip Web"})},"Approval failed");app.disabled=false};
+          await actionCardApprove(card,app)};
         ed.className="control";ed.textContent="Edit";ed.onclick=()=>openActionBrokerEditor(card);
         can.className="control quiet";can.textContent="Cancel";can.onclick=()=>queueMutate(`/api/v1/actions/${card.id}/cancel`,{method:"POST",body:"{}"},"Cancel failed");
-        row.append(app,ed,can);box.append(row)}
+        row.append(...((card.actions||[]).includes("edit")?[app,ed,can]:[app,can]));box.append(row)}
       return box}
     function openActionBrokerEditor(card){const dlg=document.createElement("dialog");dlg.className="muse-editor";
       const h=document.createElement("h2");h.textContent=`Edit: ${card.verbTitle||"Action"}`;

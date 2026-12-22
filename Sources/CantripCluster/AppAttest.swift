@@ -159,6 +159,13 @@ public extension ClusterText {
         try canonical("phone-code", [("host", host), ("nonce", nonce), ("name", name), ("key", key)])
     }
 
+    /// What a phone attests, and signs with its approval key, to approve one revision of one action card. `shown` is what
+    /// the card said on the phone, so another device can't get this approval by showing it as something else.
+    static func phoneCard(host: String, nonce: String, card: String, revision: Int, digest: String, shown: [String], signerId: String) throws -> String {
+        try canonical("phone-card", [("host", host), ("nonce", nonce), ("card", card), ("revision", String(revision)), ("digest", digest),
+                                     ("shown", SHA256.hash(data: Data(shown.map { "\($0.utf8.count):\($0)" }.joined().utf8)).map { String(format: "%02x", $0) }.joined()), ("signer", signerId)])
+    }
+
     static func codeAnswer(text: String, key: String, box: String, expiresAt: Int64) throws -> String {
         let hash = SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
         return try canonical("phone-code-answer", [("request", hash), ("key", key), ("box", box), ("expires", String(expiresAt))])

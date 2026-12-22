@@ -1174,11 +1174,11 @@ export async function museRequestAction(id: string, action: "send" | "edit" | "c
   }
 }
 
-export async function actionBrokerApprove(id: string, revision: number, payloadDigest: string, approvalNonce = ""): Promise<void> {
+export async function actionBrokerApprove(id: string, revision: number, payloadDigest: string, approvalNonce = "", confirmOnMac = false): Promise<void> {
   try {
     await mutate(() => api(`/api/v1/actions/${pathComponent(id)}/approve`, {
       method: "POST",
-      body: { revision, payloadDigest, approvalNonce, executor: "Cantrip Gateway Windows" },
+      body: { revision, payloadDigest, approvalNonce, executor: "Cantrip Gateway Windows", ...(confirmOnMac ? { confirm: "mac" } : {}) },
     }));
   } finally {
     void refresh();

@@ -156,6 +156,8 @@
   "suite-cluster-adoption": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterAdoptionXCTests: the adoption protocol without a network: limits on wrong codes, one guess at a time, an edited offer, invitation or key refused, only the same subnet local, bounded frames, no code in the hello; each refusal beside an accepted run"},
   "suite-cluster-adoption-host": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterAdoptionHostXCTests: a device is found locally, adopted with the right code and listed; refused, each beside its accepted twin: a wrong code, two devices that don't share a network (at both ends), a device in a cluster, one that left before its owner allows it, an agent, an unreachable main device, and an admission by a key that did not prove the code; the new device's owner confirms before its code shows, no screen capture shows that window, and silent peers and abandoned joins stop counting; a paired iPhone on another network is set up first, adopts, approves a join and gets a new device's code sealed for it, an unproven or later phone waits for the Mac, the code is in no log, settings answer, notice or capture, and an offer stops from anywhere and after 15 minutes"},
   "suite-cluster-phone-proof": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "AppAttestXCTests: Apple's sample attestation passes under Apple's root and fails as Cantrip; one wrong part at a time (root, app, environment, system, build category, key, counter, statement, date) is refused beside an accepted twin; a challenge counts once; texts and sealing equal the fixture the Windows host uses"},
+  "suite-action-card-approval": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ActionCardFromAnywhereXCTests, over HTTP with only the pairing token: an approve without a proof answers at once with the ways to approve and opens nothing on the Mac; the Mac's dialog, asked for, leaves other requests answered while it blocks, approves only the revision it showed, and isn't asked about a card too long to show in full; an attested approver phone approves a card, on a member too; a token, a replay, a proof for another card, revision, Mac or wording, another key, app or build and a stopped phone are refused beside an accepted twin"},
+  "contract-action-card-dialog-off-main": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the Mac's approval dialog has one caller, which runs it on a background queue, and the route opens it only for confirm: mac"},
   "single-device-settings-parity": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SingleDeviceSettingsParityXCTests: the Settings manifest of a Mac with one device equals the one recorded from v1.1.39, fresh and upgraded, local and remote, plus one pinned section (Add a device); negative controls: an added Cluster name field, another field in that section and the real Devices page fail it; the comparison brings its own agy stand-in, so a Mac without Antigravity (CI) compares the same fields (the Windows host has the same gate in tests/single-device-settings-parity.test.ts)"}
  },
  "entries": [
@@ -542,6 +544,14 @@
    "status": "fixed",
    "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-21: GatesApprovalXCTests pass (8 tests) on scratch repositories with the real gate engine. Negative controls seen in one build: keeping one hash only, trusting everything, never asking, asking about a child's own version, and asking repeatedly each fail the suite."},
    "obligations": ["suite-gates-approval", "contract-gates-approval-is-the-owners"]
+  },
+  {
+   "id": "action-card-approve-froze-host",
+   "title": "Approve on an action card from a paired iPhone said nothing for 90 seconds and then failed: the host put a dialog on the Mac's screen and waited for it on its main thread. The iPhone now approves with Face ID from any network, and every client is told at once how to approve",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "unresolved",
+   "install": {"host": "pending install", "clients": "pending install", "evidence": "2026-12-22: ActionCardFromAnywhereXCTests pass (8 tests). Negative controls seen failing in one build, each beside a passing run of the same build: the dialog on the main thread, the dialog opened without being asked for, and skipping the signature, the approver list, the challenge, Apple's statement or the wording the phone showed."},
+   "obligations": ["suite-action-card-approval", "suite-cluster-phone-proof", "contract-action-card-dialog-off-main"]
   },
   {
    "id": "windows-hook-test-follows-machine-load",
@@ -1018,6 +1028,14 @@
    "summary": "No real iPhone has proved itself to a host. Not seen: a TestFlight build signed with the App Attest entitlement, Apple's certificate carrying the system name and build category the hosts require (both refuse without them), and iOS reporting iPhone Mirroring so the code is covered.",
    "evidence": "2026-12-21: Apple's published sample passes the same checks under Apple's root; the rest are attestations made by a test root. The simulator has no App Attest. Pending install.",
    "closes_when": "The owner's iPhone, off the local network, gets the new Mac's code, is set up on the main Mac and adopts it."
+  },
+  {
+   "id": "action-card-phone-approval-unproven-on-devices",
+   "entry": "action-card-approve-froze-host",
+   "kind": "external wait",
+   "summary": "No real iPhone has approved an action card: the simulator has no App Attest, so the app's side ran against a stand-in host and the host's side against attestations made by a test root.",
+   "evidence": "2026-12-22: ActionCardFromAnywhereXCTests on the host; CantripActionCardUITests on the iPhone simulator with -CantripUITestPhoneProof. Pending install.",
+   "closes_when": "The owner approves an action card from their iPhone with Face ID while away from the Mac."
   },
   {
    "id": "cluster-local-adoption-windows-unproven",

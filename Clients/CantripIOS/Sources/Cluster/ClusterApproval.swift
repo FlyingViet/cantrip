@@ -200,6 +200,13 @@ struct ClusterApprovalKey {
         return ClusterApproval(signerId: saved.id, code: code, signature: try sign(main), also: Dictionary(uniqueKeysWithValues: try also.map { ($0.0, try sign($0.1)) }))
     }
 
+    /// Signs one text, which names this key, after one Face ID or Touch ID check.
+    func sign(reason: String, _ text: (_ signerId: String) throws -> String) async throws -> (id: String, text: String, signature: String) {
+        guard let saved = saved() else { throw ServerConfigurationError(message: "Set up this device to approve first.") }
+        let said = try text(saved.id)
+        return (saved.id, said, try await signer(saved, reason: reason)(said))
+    }
+
     /// This device as an approver, with its signature over `text`. A key that stopped working is replaced: asking to be set up is how it's mended.
     func enroll(name: String, reason: String, text: (ClusterApprover) throws -> String) async throws -> (approver: ClusterApprover, text: String) {
         var me = try approver(name: name) ?? create(name: name)

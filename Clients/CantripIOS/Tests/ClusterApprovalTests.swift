@@ -67,6 +67,7 @@ final class ClusterApprovalTests: XCTestCase {
         let challenge = ClusterPhoneProof.Challenge(nonce: i["nonce"]!, host: i["host"]!), codeText = try XCTUnwrap(f["codeText"] as? String)
         XCTAssertEqual(try ClusterPhoneProof.enrollText(challenge, ClusterApprover(id: i["id"]!, name: i["name"]!, publicKey: i["key"]!)), f["enrollText"] as? String)
         XCTAssertEqual(try ClusterPhoneProof.codeText(challenge, name: i["name"]!, key: i["key"]!), codeText)
+        XCTAssertEqual(try ClusterPhoneProof.cardText(challenge, card(), signerId: i["id"]!), f["cardText"] as? String)
         let host = Curve25519.Signing.PrivateKey(), hostKey = host.publicKey.rawRepresentation.base64EncodedString()
         let key = try P256.KeyAgreement.PrivateKey(rawRepresentation: Data(base64Encoded: s["phonePrivate"] as! String)!)
         let signature = try host.signature(for: Data((f["answerText"] as! String).utf8)).base64EncodedString()
@@ -127,7 +128,44 @@ final class ClusterApprovalTests: XCTestCase {
         XCTAssertFalse(ClusterPhoneProof().isAvailable(), "a simulator or a Mac can't")
     }
 
+    private func card(state: String = "pending") throws -> CantripRemoteActionCard {
+        try JSONDecoder().decode(CantripRemoteActionCard.self, from: JSONSerialization.data(withJSONObject: [
+            "id": "00000000-0000-4000-8000-0000000000C1", "kind": "gates_trust", "symbol": "s", "verbTitle": "v", "title": "t", "headline": "h", "targetSummary": "x",
+            "previewLines": ["Line é"], "revision": 2, "payloadDigest": "abab", "state": state, "isHighRisk": true, "riskLabel": "r", "requiresConfirm": true,
+            "statusLine": "s", "expiresAt": 1, "updatedAt": 1, "actions": ["approve"], "confirmation": "Waiting", "confirming": true] as [String: Any]))
+    }
+
     #if targetEnvironment(simulator)
+    /// An action card is signed for one revision, after Face ID and never without it.
+    func testACardIsSignedOnlyAfterFaceID() async throws {
+        let challenge = ClusterPhoneProof.Challenge(nonce: "n", host: "h"), box = Box(), card = try card()
+        XCTAssertEqual(card.confirmation, "Waiting")
+        let me = try key(box).create(name: "Phone")
+        var asked: [String] = []
+        let signed = try await key(box) { asked.append($0) }.sign(reason: "Approve: h") { try ClusterPhoneProof.cardText(challenge, card, signerId: $0) }
+        XCTAssertEqual(asked, ["Approve: h"])
+        XCTAssertEqual(signed.id, me.id)
+        XCTAssertTrue(signed.text.contains("revision=2\ndigest=abab\nshown="))
+        let publicKey = try P256.Signing.PublicKey(x963Representation: XCTUnwrap(Data(base64Encoded: me.publicKey)))
+        XCTAssertTrue(publicKey.isValidSignature(try .init(rawRepresentation: XCTUnwrap(Data(base64Encoded: signed.signature))), for: Data(signed.text.utf8)))
+        do {
+            _ = try await key(box) { _ in throw CancellationError() }.sign(reason: "x") { $0 }
+            XCTFail("signed without Face ID")
+        } catch is CancellationError {}
+    }
+
+    func testAnotherMacsChallengeIsNotSigned() throws {
+        let suite = "pin-\(UUID().uuidString)", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let pin = ClusterHostPin(defaults: defaults)
+        try pin.check("key-b", for: "b")
+        try pin.check("key-b", for: "b")
+        XCTAssertThrowsError(try pin.check("key-a", for: "b")) { XCTAssertTrue($0.localizedDescription.contains("nothing was signed")) }
+        try pin.check("key-a", for: "a")
+        pin.forget("b")
+        try pin.check("key-c", for: "b")
+    }
+
     /// Face ID comes before Apple is asked, and without it nothing is.
     func testSettingUpSignsWhatItAttests() async throws {
         let challenge = ClusterPhoneProof.Challenge(nonce: "n", host: "h")

@@ -267,6 +267,8 @@ struct CantripTranscriptRow: Identifiable {
         h.combine(m.handoffResult?.updatedAt)
         h.combine(m.actionCard?.id)
         h.combine(m.actionCard?.state)
+        h.combine(m.actionCard?.revision)
+        h.combine(m.actionCard?.confirmation)
         h.combine(m.museRequest?.id)
         h.combine(m.checkpoint?.checkpointID)
         h.combine(m.checkpoint?.kind)

@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import SystemConfiguration
 
 // MARK: - Approval-Gated Action Broker (Separate Security Domain)
 
@@ -329,6 +330,8 @@ struct ActionBrokerCard: Codable, Equatable, Identifiable, Sendable {
     var originSessionID: UUID?
     var messageID: UUID?
     var edited: Bool?
+    /// Until when this Mac asks its owner to confirm; once past, nobody did.
+    var confirmUntil: Date?
     var createdAt: Date
     var expiresAt: Date
     var updatedAt: Date
@@ -359,6 +362,16 @@ struct ActionBrokerCard: Codable, Equatable, Identifiable, Sendable {
             return "Sends calendar invites to \((payload.attendees ?? []).joined(separator: ", "))."
         }
         return nil
+    }
+
+    /// What a phone signs as the content it showed.
+    var shown: [String] { [explicitHeadline, kind.riskLabel] + payload.previewLines(kind: kind) }
+
+    /// What came of asking on this Mac, while the card is still open.
+    var confirmation: String? {
+        guard isOpen, let confirmUntil else { return nil }
+        let mac = SCDynamicStoreCopyComputerName(nil, nil) as String? ?? "the Mac"
+        return confirmUntil > Date() ? "Waiting for you to confirm on \(mac). It asks for 90 seconds." : "Not confirmed on \(mac), so nothing ran."
     }
 
     var statusLine: String {
@@ -407,6 +420,10 @@ struct ActionBrokerCard: Codable, Equatable, Identifiable, Sendable {
         if let resultReference { obj["resultReference"] = resultReference }
         if let executor { obj["executor"] = executor }
         if let edited { obj["edited"] = edited }
+        if let confirmation {
+            obj["confirmation"] = confirmation
+            obj["confirming"] = (confirmUntil ?? .distantPast) > Date()
+        }
         if let data = try? JSONEncoder().encode(payload),
            let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             obj["payload"] = dict
@@ -808,7 +825,7 @@ final class ActionBroker {
     var now: () -> Date = Date.init
     weak var manager: SessionManager?
 
-    private static let allowedHumanGestures: Set<String> = ["human_ui", "mac_panel", "watch"]
+    private static let allowedHumanGestures: Set<String> = ["human_ui", "mac_panel", "watch", "phone"]
 
     init() {
         loadFromDisk()
@@ -824,6 +841,7 @@ final class ActionBroker {
         self.configProvider = { config }
         self.executor = executor
         self.cards = [:]
+        self.asking = nil
     }
 
     func allCards(limit: Int = 50) -> [ActionBrokerCard] {
@@ -917,6 +935,7 @@ final class ActionBroker {
         card.findings = findings.isEmpty ? nil : findings
         card.state = findings.isEmpty ? .pending : .held
         card.edited = true
+        card.confirmUntil = nil
         card.updatedAt = now()
         cards[id] = card
         syncToSessionMessage(card)
@@ -926,18 +945,74 @@ final class ActionBroker {
         return card
     }
 
-    var confirmRemotePresence: (ActionBrokerCard) -> Bool = ActionBroker.defaultMacPresencePrompt
+    /// How to approve, for a client that brought no proof of its owner.
+    static var waysToApprove: String {
+        "Not approved yet. Approve with the latest Cantrip on your iPhone or iPad, which asks for Face ID or Touch ID, on your Apple Watch, or in Cantrip on \(SettingsManifest.displayName)."
+    }
+
+    /// Asks the owner on this Mac's screen. It waits for a person, so never on the main thread.
+    private func confirmRemotePresence(_ card: ActionBrokerCard) async -> Bool {
+        let prompt = presencePrompt
+        return await withCheckedContinuation { done in
+            DispatchQueue.global(qos: .userInitiated).async { done.resume(returning: prompt(card)) }
+        }
+    }
+    /// The dialog itself, which blocks its thread until someone answers. Tests replace it.
+    var presencePrompt: @Sendable (ActionBrokerCard) -> Bool = ActionBroker.defaultMacPresencePrompt
+    /// The card this Mac is asking about: one dialog at a time.
+    private(set) var asking: UUID?
+
+    /// Puts the question on this Mac's screen and returns at once. Yes approves exactly the revision that was
+    /// asked about; the card says when nobody answered.
+    func askOnThisMac(id: UUID, revision: Int, payloadDigest: String, executorLabel: String) throws -> ActionBrokerCard {
+        guard var card = card(id: id) else { throw ActionBrokerError(404, "Action card not found.") }
+        guard card.isOpen else { throw ActionBrokerError(409, "Action card was already \(card.state.rawValue).") }
+        guard card.revision == revision, DefaultActionBrokerExecutor.constantTimeEquals(card.payloadDigest, payloadDigest) else {
+            throw ActionBrokerError(409, "Action card changed. Review the updated preview before approving.")
+        }
+        guard Self.dialogText(card) != nil else {
+            throw ActionBrokerError(409, "This is too long to show in full in a dialog. Read and approve it in Cantrip on \(SettingsManifest.displayName), or on your iPhone.")
+        }
+        guard asking == nil else { throw ActionBrokerError(409, "\(SettingsManifest.displayName) is already asking you to confirm an action. Answer that first.") }
+        asking = id
+        card.confirmUntil = Date().addingTimeInterval(90)
+        note(card)
+        Task {
+            let confirmed = await confirmRemotePresence(card)
+            asking = nil
+            guard confirmed else {
+                guard var current = cards[id], current.isOpen, current.revision == revision else { return }
+                current.confirmUntil = Date()
+                note(current)
+                return
+            }
+            do {
+                try await approve(id: id, revision: revision, payloadDigest: payloadDigest, approvalNonce: card.approvalNonce,
+                                  gesture: "human_ui", executorLabel: executorLabel)
+            } catch {
+                Log.write("action broker: confirmed on this Mac but not approved: \(error.localizedDescription)")
+            }
+        }
+        return card
+    }
+
+    private func note(_ card: ActionBrokerCard) {
+        var card = card
+        card.updatedAt = now()
+        cards[card.id] = card
+        syncToSessionMessage(card)
+        persist()
+    }
+
+    /// All of what is being approved, or nil when it doesn't fit a dialog.
+    nonisolated static func dialogText(_ card: ActionBrokerCard) -> String? {
+        let preview = card.payload.previewLines(kind: card.kind).joined(separator: "\n")
+        guard preview.count <= 2_000, preview.split(whereSeparator: \.isNewline).count <= 30, preview.filter(\.isNewline).count <= 40 else { return nil }
+        return "A paired remote client requested approval for:\n\n\(card.explicitHeadline)\n\(card.kind.riskLabel)\n\n\(preview)"
+    }
 
     nonisolated static func defaultMacPresencePrompt(_ card: ActionBrokerCard) -> Bool {
-        let preview = card.payload.previewLines(kind: card.kind).prefix(4).joined(separator: "\n").prefix(2_000)
-        let msg = """
-        A paired remote client requested approval for:
-
-        \(card.explicitHeadline)
-        \(card.kind.riskLabel)
-
-        \(preview)
-        """
+        guard let msg = dialogText(card) else { return false }
         let script = """
         on run argv
             set msg to item 1 of argv

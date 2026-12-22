@@ -7,33 +7,40 @@ import * as remote from "../../state/remote";
 import { Icon, symbolIcon } from "../icons";
 import { confirmDialog, Sheet, toast } from "../kit";
 
+/** Approves, or asks on the Mac's own screen. Returns why it didn't go through, to say on the card; null when it did. */
+export async function actionCardApprove(card: RemoteActionCard, onMac = false): Promise<string | null> {
+  if (!onMac && (card.requiresConfirm || card.state === "held")) {
+    const ok = await confirmDialog({
+      title: `Confirm: ${card.headline}?`,
+      message: card.privacyNotice || card.riskLabel,
+      confirm: card.verbTitle,
+      destructive: card.isHighRisk,
+    });
+    if (!ok) return null;
+  }
+  try {
+    await remote.actionBrokerApprove(card.id, card.revision, card.payloadDigest, card.approvalNonce ?? "", onMac);
+    return null;
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
+
 export function ActionBrokerCard(props: { card: RemoteActionCard }): JSX.Element {
   const { card } = props;
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [showDetails, setShowDetails] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
   const open = (card.actions ?? []).includes("approve");
   const disabled = busy || remote.isMutating.value;
 
-  const approve = async () => {
-    if (card.requiresConfirm || card.state === "held") {
-      const ok = await confirmDialog({
-        title: `Confirm: ${card.headline}?`,
-        message: card.privacyNotice || card.riskLabel,
-        confirm: card.verbTitle,
-        destructive: card.isHighRisk,
-      });
-      if (!ok) return;
-    }
+  const approve = async (onMac = false) => {
+    setRefused(null);
     setBusy(true);
-    try {
-      await remote.actionBrokerApprove(card.id, card.revision, card.payloadDigest, card.approvalNonce ?? "");
-    } catch (error) {
-      toast(`Approval failed: ${(error as Error).message}`);
-    } finally {
-      setBusy(false);
-    }
+    setRefused(await actionCardApprove(card, onMac));
+    setBusy(false);
   };
 
   const cancel = async () => {
@@ -85,17 +92,21 @@ export function ActionBrokerCard(props: { card: RemoteActionCard }): JSX.Element
           <p class="act-queue-note" role="note">{card.privacyNotice ?? card.riskLabel}</p>
         ) : null}
         <p class="muse-status">{card.statusLine}</p>
+        {open && (refused ?? card.confirmation) ? <p class="act-queue-note" role="status">{refused ?? card.confirmation}</p> : null}
+        {open && refused ? (
+          <button type="button" class="btn small" disabled={disabled} onClick={() => void approve(true)}>Ask on the Mac Instead</button>
+        ) : null}
         {open ? (
           <div class="row muse-actions">
             <button type="button" class="btn primary" disabled={disabled} onClick={() => void approve()}>
               <Icon name="checkmark.circle" size={14} />{card.state === "held" ? "Approve anyway" : "Approve"}
             </button>
-            <button type="button" class="btn" disabled={disabled} onClick={() => {
+            {card.actions.includes("edit") ? <button type="button" class="btn" disabled={disabled} onClick={() => {
               setDraft(JSON.stringify(card.payload ?? {}, null, 2));
               setEditing(true);
             }}>
               <Icon name="pencil" size={14} />Edit
-            </button>
+            </button> : null}
             <button type="button" class="btn" disabled={disabled} onClick={() => void cancel()}>
               <Icon name="xmark" size={14} />Cancel
             </button>

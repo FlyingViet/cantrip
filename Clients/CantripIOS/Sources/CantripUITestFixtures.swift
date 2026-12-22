@@ -114,7 +114,7 @@ enum CantripUITestFixtures {
         UserDefaults.standard.string(forKey: "CantripUITestViewFixture")
     }
 
-    /// `-CantripUITestPhoneProof` stands in for App Attest, which the simulator hasn't got. Only tests/clusterDemoHost.ts takes it.
+    /// `-CantripUITestPhoneProof` stands in for App Attest, which the simulator hasn't got. Only tests/clusterDemoHost.ts and Scripts/action-card-fixture-host.py take it.
     static var stubsPhoneProof: Bool { ProcessInfo.processInfo.arguments.contains("-CantripUITestPhoneProof") }
 
     /// Face ID can't be satisfied from a UI test on the simulator; only fixture-host runs skip it.

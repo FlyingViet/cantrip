@@ -1110,33 +1110,11 @@ extension CantripRemoteModel {
     }
 
     @discardableResult
-    func approveActionCard(id: String, revision: Int, payloadDigest: String, approvalNonce: String) async -> Bool {
-        #if os(macOS)
-        let executor = "Cantrip Gateway Mac"
-        #else
-        let executor = "Cantrip iOS"
-        #endif
-        let body: [String: Any] = [
-            "revision": revision,
-            "payloadDigest": payloadDigest,
-            "approvalNonce": approvalNonce,
-            "executor": executor,
-        ]
-        guard let data = try? JSONSerialization.data(withJSONObject: body) else { return false }
-        let ok = await mutate(prepare: { _ in () }, { api, _ in
-            try await api.actionBrokerAction(id: id, action: "approve", body: data)
-            return true
-        }) ?? false
-        if ok { await refreshNow() }
-        return ok
-    }
-
-    @discardableResult
     func editActionCard(id: String, payload: CantripRemoteActionCard.EditablePayload) async -> Bool {
         struct Wrapper: Encodable { let payload: CantripRemoteActionCard.EditablePayload }
         guard let data = try? JSONEncoder().encode(Wrapper(payload: payload)) else { return false }
         let ok = await mutate(prepare: { _ in () }, { api, _ in
-            try await api.actionBrokerAction(id: id, action: "edit", body: data)
+            let _: CantripRemoteAPI.ActionAck = try await api.actionBrokerAction(id: id, action: "edit", body: data)
             return true
         }) ?? false
         if ok { await refreshNow() }
@@ -1147,7 +1125,7 @@ extension CantripRemoteModel {
     func cancelActionCard(id: String) async -> Bool {
         let data = Data("{}".utf8)
         let ok = await mutate(prepare: { _ in () }, { api, _ in
-            try await api.actionBrokerAction(id: id, action: "cancel", body: data)
+            let _: CantripRemoteAPI.ActionAck = try await api.actionBrokerAction(id: id, action: "cancel", body: data)
             return true
         }) ?? false
         if ok { await refreshNow() }

@@ -50,9 +50,39 @@ struct ClusterPhoneProof {
         try ClusterSigned.canonical("phone-enroll", [("host", c.host), ("nonce", c.nonce), ("id", me.id), ("name", me.name), ("key", me.publicKey)])
     }
 
+    /// One revision of one action card, for one host, and what the card said here.
+    static func cardText(_ c: Challenge, _ card: CantripRemoteActionCard, signerId: String) throws -> String {
+        let shown = ([card.headline, card.riskLabel] + card.previewLines).map { "\($0.utf8.count):\($0)" }.joined()
+        return try ClusterSigned.canonical("phone-card", [
+            ("host", c.host), ("nonce", c.nonce), ("card", card.id), ("revision", String(card.revision)), ("digest", card.payloadDigest),
+            ("shown", SHA256.hash(data: Data(shown.utf8)).map { String(format: "%02x", $0) }.joined()), ("signer", signerId),
+        ])
+    }
+
     static func codeText(_ c: Challenge, name: String, key: String) throws -> String {
         try ClusterSigned.canonical("phone-code", [("host", c.host), ("nonce", c.nonce), ("name", name), ("key", key)])
     }
+}
+
+/// The key each paired Mac first showed this device. A Mac that passes on another Mac's challenge would get an
+/// approval meant for that other one, so a different key signs nothing until the Mac is paired again.
+struct ClusterHostPin {
+    static let defaultsKey = "cluster-host-keys"
+    var defaults = UserDefaults.standard
+
+    private var saved: [String: String] { defaults.dictionary(forKey: Self.defaultsKey) as? [String: String] ?? [:] }
+
+    func check(_ host: String, for pairing: String) throws {
+        if let known = saved[pairing] {
+            guard known == host else {
+                throw ServerConfigurationError(message: "This isn't the Mac this device approved on before, so nothing was signed. If you set Cantrip up again there, remove the Mac here and pair it again.")
+            }
+        } else {
+            defaults.set(saved.merging([pairing: host]) { $1 }, forKey: Self.defaultsKey)
+        }
+    }
+
+    func forget(_ pairing: String) { defaults.set(saved.filter { $0.key != pairing }, forKey: Self.defaultsKey) }
 }
 
 /// A new device's code as its host seals it for this phone.

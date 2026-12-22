@@ -9,7 +9,7 @@ final class AppAttestXCTests: XCTestCase {
         struct Apple: Decodable { var appID, challenge, keyId, object: String; var category: UInt32; var now, expired: Int64 }
         struct Input: Decodable { var host, nonce, id, name, key: String }
         struct Sealed: Decodable { var phonePrivate, key, box, code: String; var expiresAt: Int64 }
-        var apple: Apple, input: Input, sealed: Sealed, enrollText, codeText, answerText: String
+        var apple: Apple, input: Input, sealed: Sealed, enrollText, codeText, cardText, answerText: String
     }
 
     func fixture() throws -> Fixture {
@@ -83,6 +83,7 @@ final class AppAttestXCTests: XCTestCase {
         let f = try fixture(), i = f.input
         XCTAssertEqual(try ClusterText.phoneEnroll(host: i.host, nonce: i.nonce, id: i.id, name: i.name, publicKey: i.key), f.enrollText)
         XCTAssertEqual(try ClusterText.phoneCode(host: i.host, nonce: i.nonce, name: i.name, key: i.key), f.codeText)
+        XCTAssertEqual(try ClusterText.phoneCard(host: i.host, nonce: i.nonce, card: "00000000-0000-4000-8000-0000000000C1", revision: 2, digest: "abab", shown: ["h", "r", "Line é"], signerId: i.id), f.cardText)
         XCTAssertEqual(try ClusterText.codeAnswer(text: f.codeText, key: f.sealed.key, box: f.sealed.box, expiresAt: f.sealed.expiresAt), f.answerText)
         let host = ClusterCrypto.generateDeviceKey(), key = try P256.KeyAgreement.PrivateKey(rawRepresentation: Data(base64Encoded: f.sealed.phonePrivate)!)
         let vector: [String: Any] = ["key": f.sealed.key, "box": f.sealed.box, "expiresAt": f.sealed.expiresAt, "signature": ClusterCrypto.sign(f.answerText, secretKey: host.secretKey)]

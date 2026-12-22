@@ -16,6 +16,9 @@ public struct ClusterTrust: Sendable {
         }
     }
 
+    /// The key of an owner's phone or PC that may approve, never a device's own.
+    public func approver(_ id: String) -> String? { id.hasPrefix(ClusterKernel.clientPrefix) ? keys[id] : nil }
+
     /// Why a synced row must not be applied; nil when it may. `applied` is the newest revision
     /// of this key the device already took, so an old signed value can't be replayed.
     public func refusal(_ row: ClusterSettingRow, applied: Int) -> String? {

@@ -5,7 +5,7 @@ import Foundation
 // parts of kernel.ts.
 
 /// A paired client (a phone, a tablet, a PC) whose own key an owner device enrolled.
-public struct ClusterApprover: Equatable, Sendable {
+public struct ClusterApprover: Codable, Equatable, Sendable {
     public var id: String
     public var name: String
     public var publicKey: String

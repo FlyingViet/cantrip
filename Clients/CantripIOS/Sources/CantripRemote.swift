@@ -797,6 +797,7 @@ final class CantripRemoteModel: ObservableObject {
         serverReachabilityProbeIDs.removeValue(forKey: server.id)
         serverReachability.removeValue(forKey: server.id)
         try servers.remove(server)
+        ClusterHostPin().forget(server.id.uuidString)
         if subscribed { completionAlerts.forget(serverID: server.id) }
     }
 

@@ -81,6 +81,22 @@ The coordinator can stop a phone from approving at any time. Who may approve fro
 this leaves open, is in the [design](distributed-control-plane.md#102-trust). The Home window inside
 Cantrip.app has no key of its own: it approves for its own Mac, through that Mac's check.
 
+### Action cards
+
+An action card (send this email, restart that service, approve these merge checks) runs nothing until you approve it.
+What counts as you:
+
+- **An iPhone or iPad that can approve**, from any network: Face ID or Touch ID, then its key signs this card, its
+  revision and what it said on the phone for this Mac, and Apple vouches that Cantrip did it. This works without a cluster and on a
+  member too. If the device isn't set up yet, the card offers **Use This Device to Approve**; on a member it says which
+  device to do that on.
+- **Your Apple Watch**, and **Cantrip on that Mac**.
+- **Ask on the Mac Instead** puts the question on the Mac's screen for 90 seconds. The card says that it is waiting,
+  and if nobody answered. The Mac keeps working meanwhile. A card too long for a dialog isn't asked there.
+
+Any other client (Familiar, the browser, Windows, another Mac) is told this at once, on the card. A request with
+only the pairing token gets that answer and runs nothing.
+
 ## Devices page
 
 With a cluster, Settings › Macs becomes **Devices** on the Mac, iPhone, iPad, Windows and the

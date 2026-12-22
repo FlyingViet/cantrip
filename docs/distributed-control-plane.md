@@ -954,8 +954,29 @@ iPhone and Cantrip, not which person: see *What this leaves open*.
    No window opens on the new device, where nobody may be looking; its
    Devices page and a notice say which phone the code went to, never the code.
 
+**Action cards** (2026-12-22). A phone that can approve also
+approves the host's action cards from any network. For each approval it asks
+for a challenge (`POST /api/v1/actions/{id}/challenge`), then signs and attests
+one `phone-card` text: the host's key, the nonce, the card's ID, revision and
+payload digest, a hash of what the card said on the phone, and its approver ID.
+The host builds that text from its own card, takes the nonce first, checks the
+attestation as in step 3, and accepts only a phone whose enrolment carries the
+founding device's signature. A member learns those phones from the
+coordinator's heartbeat. The phone keeps the key each paired Mac first showed it,
+signs nothing when a different one comes back, and names the Mac when it asks
+for Face ID. A request without a proof is refused at once with the
+ways to approve. A dialog opens on the host only when a client asks for it
+(`confirm: "mac"`), one at a time and never on the main thread; its *Approve*
+counts for the revision it showed.
+
 What this leaves open:
 
+- A phone that can approve now also approves action cards, including one that
+  lets a repository's merge checks run commands on that Mac. Stopping it ends that
+  too; a member that can't reach the coordinator learns of it at its next
+  heartbeat.
+- A client with only the pairing token can open the dialog on the Mac's screen.
+  It approves nothing unless someone there presses *Approve*.
 - Someone who has **both** a device's pairing token and an iPhone with the
   genuine app could set up that phone as the first approver of a main device
   that never had one, or get a new device's code. That is more than the token

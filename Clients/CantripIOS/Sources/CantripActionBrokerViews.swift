@@ -28,6 +28,9 @@ struct CantripRemoteActionCard: Decodable, Equatable, Identifiable {
     let executor: String?
     let edited: Bool?
     let payload: EditablePayload?
+    /// What came of asking on the Mac, while the card is open.
+    var confirmation: String? = nil
+    var confirming: Bool? = nil
 
     struct EditablePayload: Codable, Equatable {
         var to: [String]?
@@ -66,6 +69,8 @@ struct CantripActionBrokerCardView: View {
     @State private var showingEditor = false
     @State private var showingReceiptDetails = false
     @State private var errorText: String?
+    @State private var canSetUp = false
+    @State private var canAskMac = false
 
     private var accentColor: Color {
         switch card.state {
@@ -135,11 +140,25 @@ struct CantripActionBrokerCardView: View {
                 }
             }
 
-            if let errorText {
-                Text(verbatim: errorText)
-                    .font(.caption)
-                    .foregroundStyle(CantripChildTabStyle.bad)
-                    .fixedSize(horizontal: false, vertical: true)
+            if let message = errorText ?? card.confirmation, card.isOpen || errorText != nil {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(verbatim: message)
+                        .font(.caption)
+                        .foregroundStyle(errorText == nil ? Color.secondary : CantripChildTabStyle.bad)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("action.broker.message.\(card.id)")
+                    if card.isOpen, canSetUp {
+                        Button("Use This Device to Approve") { run { await remote.setUpToApprove() } }
+                            .accessibilityIdentifier("action.broker.setup.\(card.id)")
+                    }
+                    if card.isOpen, canAskMac {
+                        Button("Ask on the Mac Instead") { run { await remote.askOnMac(card) } }
+                            .accessibilityIdentifier("action.broker.askmac.\(card.id)")
+                    }
+                }
+                .font(.subheadline.weight(.semibold))
+                .buttonStyle(.bordered)
+                .disabled(isActing || !remote.isConnected)
             }
 
             // Actions (open) OR in-place Receipt (terminal)
@@ -167,16 +186,18 @@ struct CantripActionBrokerCardView: View {
                     .disabled(isActing || !remote.isConnected)
                     .accessibilityIdentifier("action.broker.approve.\(card.id)")
 
-                    Button {
-                        showingEditor = true
-                    } label: {
-                        Text("Edit")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(minWidth: 56, minHeight: 44)
+                    if card.actions.contains("edit") {
+                        Button {
+                            showingEditor = true
+                        } label: {
+                            Text("Edit")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(minWidth: 56, minHeight: 44)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(isActing || !remote.isConnected)
+                        .accessibilityIdentifier("action.broker.edit.\(card.id)")
                     }
-                    .buttonStyle(.bordered)
-                    .disabled(isActing || !remote.isConnected)
-                    .accessibilityIdentifier("action.broker.edit.\(card.id)")
 
                     Button(role: .cancel) {
                         performCancel()
@@ -266,16 +287,14 @@ struct CantripActionBrokerCardView: View {
         }
     }
 
-    private func performApprove() {
-        errorText = nil
+    private func performApprove() { run { await remote.approveActionCard(card) } }
+
+    private func run(_ work: @escaping () async -> CantripActionCardOutcome) {
+        (errorText, canSetUp, canAskMac) = (nil, false, false)
         isActing = true
         Task {
-            let ok = await remote.approveActionCard(
-                id: card.id, revision: card.revision, payloadDigest: card.payloadDigest,
-                approvalNonce: card.approvalNonce ?? ""
-            )
+            if case .notApproved(let why, let setUp, let askMac) = await work() { (errorText, canSetUp, canAskMac) = (why, setUp, askMac) }
             isActing = false
-            if !ok { errorText = remote.errorMessage ?? "Approval failed." }
         }
     }
 
