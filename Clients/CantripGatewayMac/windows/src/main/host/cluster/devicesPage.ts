@@ -25,7 +25,7 @@ export interface DevicesView {
   devices: Array<{ id: string; name: string; publicKey: string; tier: string; roles: string[]; state: string; protocol: number; capabilities: string[]; signins: Record<string, string>; probe: Json; lastSeen: number; settings: boolean }>;
   requests: Array<{ id: string; name: string; publicKey: string; tailnetNode: string; tier: string; roles: string[]; nonce: string; expiresAt: number }>;
   approvers: Array<{ id: string; name: string; publicKey: string }>;
-  approverRequests: Array<{ id: string; name: string; publicKey: string }>;
+  approverRequests: Array<{ id: string; name: string; publicKey: string; attested?: boolean }>;
   secrets: Array<{ name: string; version: number; scope: { devices?: string[]; roles?: string[]; allMembers?: boolean }; recipients: string[]; pending: string[] }>;
   audit: Array<{ seq: number; secret: string; version: number; device: string; job: string; at: number }>;
   auditProblem: string;
@@ -178,7 +178,7 @@ export function devicesSections(v: DevicesView): Json[] {
     approvers.push(signed(`cluster.revoke.${a.id}`, `Stop ${a.name} From Approving…`, { kind: "revoke", id: a.id, name: a.name, publicKey: a.publicKey, epoch: v.epoch }, { destructive: true }));
   }
   for (const a of v.approverRequests) {
-    approvers.push(info(`cluster.waiting.${a.id}`, a.name, `Asks to approve · key ${fingerprint(a.publicKey)}. Check that it shows the same key.`, { tone: "warning" }));
+    approvers.push(info(`cluster.waiting.${a.id}`, a.name, `${a.attested ? "" : "Unverified · "}Asks to approve · key ${fingerprint(a.publicKey)}. Check that it shows the same key.`, { tone: "warning" }));
     approvers.push({
       key: `cluster.trust.${a.id}`,
       type: "action",

@@ -938,7 +938,9 @@ iPhone and Cantrip, not which person: see *What this leaves open*.
    **has never had an approver**. That is a permanent mark, checked and set in the
    same database transaction as the phone, so stopping a phone doesn't reopen
    the door and two phones can't both be first. Otherwise the phone waits for
-   the main device, as before. The host says what it did in its log, and the
+   the main device, as before. A request without a proof can't replace a waiting
+   one that has it, and the main device's Touch ID or Windows Hello prompt says
+   when a device is unverified. The host says what it did in its log, and the
    phone is listed under *Who can approve*, where the main device can stop it.
 5. A code: the host starts offering the device if it wasn't, and answers with
    the code and its expiry **encrypted to the phone's one-time key** (P-256 key
@@ -948,7 +950,8 @@ iPhone and Cantrip, not which person: see *What this leaves open*.
    its own Devices page, and offers it when the owner adopts **the device with
    that same key**. It never goes to a chat, a notification or the clipboard, and
    the page covers it while iOS reports that the screen is being recorded or
-   mirrored. No window opens on the new device, where nobody may be looking; its
+   mirrored. The Adopt sheet then says the code is filled in, without its digits.
+   No window opens on the new device, where nobody may be looking; its
    Devices page and a notice say which phone the code went to, never the code.
 
 What this leaves open:
@@ -971,6 +974,10 @@ What this leaves open:
   trusted with these approvals.
 - A screenshot, or iPhone Mirroring if iOS doesn't report it, can show the code
   while the owner has it open.
+- A client with only the pairing token can ask to become an approver on a device
+  without a cluster, which starts a cluster of one there. It then waits and can
+  approve nothing, but that device can't be adopted until its owner deals with the
+  request. It's refused while the device is ready to adopt.
 - The phone learns the host's key with the challenge, not when it pairs. A
   paired device that was taken over could pass on another one's challenge.
 - Removing the app, or setting up Face ID again, ends a phone's key; the next

@@ -51,7 +51,7 @@ export interface ClusterSettingsDeps {
   clusterDir: string;
   hostName(): string;
   /** The window with the code, and what the tests replace. */
-  adoption?: Pick<AdoptionDeps, "showScreen" | "interfaces" | "announce"> & Pick<MainAdoptionDeps, "browse" | "browseMs"> & { address?(): string };
+  adoption?: Pick<AdoptionDeps, "showScreen" | "interfaces" | "announce" | "attest" | "notify"> & Pick<MainAdoptionDeps, "browse" | "browseMs"> & { address?(): string };
   probe?: () => Promise<ProbeReport>;
   now?: () => number;
   commandMs?: number;
@@ -387,13 +387,12 @@ export class ClusterSettings implements ClusterSettingsView {
     for (const item of also) approval.also[item.key] = sign(settingText(item.key, item.value, item.revision, me), key.secretKey);
   }
 
-  /** `{"action": "cluster.…"}`: the result, or null when it isn't one of ours. `direct`: the paired device
-   *  asked over a connection that never left the local network. */
-  async perform(json: Json, local: boolean, direct: () => Promise<boolean> = async () => false): Promise<Json | null> {
+  /** `{"action": "cluster.…"}`: the result, or null when it isn't one of ours. */
+  async perform(json: Json, local: boolean): Promise<Json | null> {
     const action = typeof json.action === "string" ? json.action : "";
     if (!action.startsWith("cluster.")) return null;
     try {
-      const adoption = await this.adoption.perform(action, readApproval(json.approval), local, direct);
+      const adoption = await this.adoption.perform(action, json, readApproval(json.approval), local);
       if (adoption) return adoption;
     } catch (e) {
       throw refusal(e);
@@ -451,13 +450,13 @@ export class ClusterSettings implements ClusterSettingsView {
           const who = json.approver as { id?: unknown; name?: unknown; publicKey?: unknown } | undefined;
           if (typeof who?.id !== "string" || typeof who.publicKey !== "string") throw new SettingsRefusal(422, "Update Cantrip on this device to approve with it.");
           const r = k.requestApprover({ id: who.id, name: String(who.name ?? ""), publicKey: who.publicKey }, now);
-          return { message: `Now open Settings › Devices in Cantrip on ${here} and let ${r.name} approve. Check that both show ${fingerprint(r.publicKey)}.` };
+          return { message: waitingMessage(here, r) };
         }
         case "trust": {
           if (!local) throw new SettingsRefusal(403, `Confirm this once on ${here}.`);
           const r = k.approverRequests(now).find((x) => x.id === target);
           if (!r) throw new SettingsRefusal(404, "That device is no longer waiting. Ask again on it.");
-          await this.signatures(approval, true, `Let ${r.name} approve for your cluster`, (me) => approverText({ ...r, signerId: me }));
+          await this.signatures(approval, true, `Let ${r.attested ? "" : "the unverified device "}${r.name} (key ${fingerprint(r.publicKey)}) approve for your cluster`, (me) => approverText({ ...r, signerId: me }));
           k.addApprover(r.id, approval, this.now());
           return { message: `${r.name} can approve now.` };
         }
@@ -665,3 +664,6 @@ export function refusal(e: unknown): SettingsRefusal {
   if (e instanceof ClusterError) return new SettingsRefusal(e.status, e.message);
   return new SettingsRefusal(500, "The cluster request failed.");
 }
+
+export const waitingMessage = (host: string, r: { name: string; publicKey: string }): string =>
+  `Now open Settings › Devices in Cantrip on ${host} and let ${r.name} approve. Check that both show ${fingerprint(r.publicKey)}.`;

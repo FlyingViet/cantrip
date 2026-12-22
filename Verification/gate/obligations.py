@@ -890,9 +890,16 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
               "same subnet is local (the cases the Windows host runs), and the hello never holds the code"),
         suite("suite-cluster-adoption-host", ["ClusterAdoptionHostXCTests"],
               "two Mac hosts over this computer's network: a device is found, adopted with the right code and listed; "
-              "a wrong code, a request from outside the local network, a device already in a cluster, one that left "
+              "a wrong code, two devices that don't share a network, a device already in a cluster, one that left "
               "and an agent are refused, each beside its accepted twin; the new device's owner confirms before its code "
-              "shows, no screen capture shows that window, and silent peers and abandoned joins stop counting"),
+              "shows, no screen capture shows that window, and silent peers and abandoned joins stop counting. A paired "
+              "iPhone on another network is set up first, adopts and approves with nobody at the Mac, and gets a new "
+              "device's code sealed for it; an unproven, later or second-device phone waits for the Mac, the code is in "
+              "no log, settings answer, notice or capture, and an offer stops from anywhere and after 15 minutes"),
+        suite("suite-cluster-phone-proof", ["AppAttestXCTests"],
+              "what proves an owner's iPhone: Apple's own sample passes under Apple's root and fails as Cantrip; a "
+              "wrong root, app, environment, system, build category, key, counter, statement or date is refused one at "
+              "a time; a challenge counts once; the texts and the sealed code match the Windows host's"),
         suite("single-device-settings-parity", ["SingleDeviceSettingsParityXCTests"],
               "a Mac with one device answers with exactly the Settings manifest recorded from the release before the "
               "Devices page (fresh and upgraded, this Mac and remote) plus one pinned section, Add a device; an added "

@@ -74,7 +74,7 @@ public enum ClusterAdoption {
         case "stale": return ClusterError(code: code, message: "The code on the new device changed. Find it again and use the new code.", status: 409)
         case "busy": return ClusterError(code: code, message: "Someone else is adopting that device right now. Try again in a moment.", status: 409)
         case "unreachable": return ClusterError(code: code, message: "The new device can't reach this one over Tailscale. Sign in to Tailscale on it, then try again.", status: 502)
-        case "not-local": return ClusterError(code: code, message: "Be on the same network as both devices.", status: 403)
+        case "not-local": return ClusterError(code: code, message: "Both devices have to be on the same network.", status: 403)
         case "closed": return ClusterError(code: code, message: "That device no longer shows Ready to adopt.", status: 410)
         default: return ClusterError(code: "adoption", message: "The adoption didn't finish. Try again.", status: 502)
         }
@@ -199,6 +199,12 @@ public final class AdoptableDevice {
 
     /// A new code when the old one ran out, but not under an adoption that is under way.
     public func refresh(_ now: Int64) { if isOpen, current == nil, now >= offer.expiresAt { renew(now) } }
+
+    /// A main device is typing the code, or finishing with it.
+    public var isBusy: Bool { current != nil }
+
+    /// A fresh code when this one runs out too soon to be read somewhere else and typed.
+    public func renew(ifUnder ms: Int64, _ now: Int64) { if isOpen, current == nil, offer.expiresAt - now < ms { renew(now) } }
 
     public func close() {
         isOpen = false
@@ -360,9 +366,14 @@ public struct AdoptionView: Codable {
     /// What goes with the approval, by name.
     public var also: [ClusterShareItem]
     public var found: [Found]
+    /// "ready", "joining" or why it stopped, while this device offers itself or just did.
+    public var offering: String?
+    /// The phone its code went to.
+    public var sentTo: String?
 
-    public init(local: Bool, alone: Bool, allowed: Bool, clustered: Bool, host: String, also: [ClusterShareItem], found: [Found]) {
+    public init(local: Bool, alone: Bool, allowed: Bool, clustered: Bool, host: String, also: [ClusterShareItem], found: [Found], offering: String? = nil, sentTo: String? = nil) {
         (self.local, self.alone, self.allowed, self.clustered, self.host, self.also, self.found) = (local, alone, allowed, clustered, host, also, found)
+        (self.offering, self.sentTo) = (offering, sentTo)
     }
 }
 
@@ -392,7 +403,17 @@ extension ClusterDevicesPage {
             if v.clustered { (enroll["readOnly"], enroll["readOnlyReason"]) = (true, signedReason) }
             fields.append(enroll)
         }
-        fields.append(action("cluster.find", "Find a Device to Adopt", help: "Looks for devices on this network that show Ready to adopt."))
+        fields.append(action("cluster.find", "Find a Device to Adopt", help: "Looks for devices on \(v.host)'s network that show Ready to adopt."))
+        if v.alone, let offering = v.offering {
+            switch offering {
+            case "ready":
+                let sent = v.sentTo.map { " · code sent to \($0)" } ?? ""
+                fields.append(info("cluster.adoptable.state", "This device", "Ready to adopt\(sent) · stops by itself after 15 minutes"))
+                fields.append(action("cluster.adoptable.stop", "Stop Offering This Device"))
+            case "joining": fields.append(info("cluster.adoptable.state", "This device", "Joining…"))
+            default: fields.append(info("cluster.adoptable.state", "This device", offering, tone: "warning"))
+            }
+        }
         if v.local, v.alone {
             if v.allowed {
                 fields.append(action("cluster.adoptable.show", "Get This Device Adopted…", help: "Shows a code to type on the device it should join."))
@@ -400,8 +421,14 @@ extension ClusterDevicesPage {
             } else {
                 fields.append(action("cluster.adoptable.on", "Allow Adopting This Device"))
             }
+        } else if v.alone, v.allowed {
+            // Live only in Cantrip on an iPhone or iPad, which can prove what it is.
+            var code = action("cluster.adoptable.code", "Get This Device Adopted…", help: "Shows a code to type on the device it should join.")
+            (code["readOnly"], code["readOnlyReason"]) = (true, "Use Cantrip on your iPhone, or do this on \(v.host).")
+            code["signed"] = ["kind": "code", "host": v.host]
+            fields.append(code)
         }
         return ["id": adoptionID, "title": "Add a device", "fields": fields,
-                "footer": "On the new device, open Cantrip and choose Get This Device Adopted. Both have to be on the same network."]
+                "footer": "On the new device, open Cantrip and choose Get This Device Adopted. The two devices have to be on the same network; you can be anywhere."]
     }
 }

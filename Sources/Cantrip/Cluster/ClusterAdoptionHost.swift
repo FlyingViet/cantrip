@@ -23,6 +23,11 @@ final class ClusterAdoptionHost {
         return await Task.detached(priority: .userInitiated) { Tailscale.serveURL(forPort: port) }.value
     }
 
+    /// Checks what a phone says about itself, and tells the owner on this Mac what it did. Tests replace both.
+    var attest = AppAttest()
+    var notify: (String, String) -> Void = { MacNotices.post(MacNotice(id: "cluster-phone-\(UUID().uuidString)", title: $0, body: $1)) }
+    private var challenges = PhoneChallenges()
+
     private var host: ClusterHost { ClusterSettings.host }
 
     private func current() -> [Found] {
@@ -31,14 +36,15 @@ final class ClusterAdoptionHost {
         return found
     }
 
-    func reset() { found = [] }
+    func reset() { (found, challenges) = ([], PhoneChallenges()) }
 
     // MARK: Settings
 
-    /// Nil while there's nothing found, so a single device's revision stays what it was.
+    /// Nil while there's nothing found or offered, so a single device's revision stays what it was.
     func stamp() -> String? {
-        let ids = current().map(\.id)
-        return ids.isEmpty ? nil : ClusterCrypto.hashHex(ids.joined(separator: ","))
+        var parts = current().map(\.id)
+        if let offering = AdoptionScreen.shared.offering { parts.append("\(offering)|\(AdoptionScreen.shared.sentTo ?? "")") }
+        return parts.isEmpty ? nil : ClusterCrypto.hashHex(parts.joined(separator: ","))
     }
 
     func section(local: Bool) -> [String: Any] {
@@ -49,7 +55,8 @@ final class ClusterAdoptionHost {
         return ClusterDevicesPage.adoptionSection(AdoptionView(
             local: local, alone: ClusterSettings.membership == nil && !host.hasCluster, allowed: ClusterAdoptable(folder: host.folder).allowed,
             clustered: clustered, host: SettingsManifest.displayName, also: devices.isEmpty ? [] : also,
-            found: devices.map { .init(id: $0.id, offer: $0.offer) }))
+            found: devices.map { .init(id: $0.id, offer: $0.offer) },
+            offering: AdoptionScreen.shared.offering, sentTo: AdoptionScreen.shared.sentTo))
     }
 
     /// The one section a single device has: everything else stays exactly as before (`single-device-settings-parity`).
@@ -70,19 +77,31 @@ final class ClusterAdoptionHost {
     // MARK: Actions
 
     /// Nil when it isn't an adoption action.
-    func perform(_ action: String, _ json: [String: Any], _ s: AppSettings, local: Bool, direct: Bool) async throws -> [String: Any]? {
+    func perform(_ action: String, _ json: [String: Any], _ s: AppSettings, local: Bool) async throws -> [String: Any]? {
         let isAdopt = action.hasPrefix("cluster.adopt.")
         let enrollsFirst = action == "cluster.enroll" && !host.hasCluster && ClusterSettings.membership == nil
-        guard isAdopt || enrollsFirst || action == "cluster.find" || action == "cluster.look" || action.hasPrefix("cluster.adoptable.") else { return nil }
+        let attests = action == "cluster.enroll" && json["attestation"] != nil
+        guard isAdopt || enrollsFirst || attests || action == "cluster.challenge" || action == "cluster.find" || action == "cluster.look" || action.hasPrefix("cluster.adoptable.") else { return nil }
         do {
             if let m = ClusterSettings.membership { throw SettingsManifestError(status: 409, message: "Add devices on \(m.coordinatorName).") }
+            // The next four are for a phone on any network: what it proves about itself counts, not where it is.
+            if action == "cluster.challenge" {
+                return ["nonce": challenges.issue(ClusterSettings.now()), "host": try host.deviceKey().publicKey]
+            }
+            if action == "cluster.adoptable.stop" {
+                guard AdoptionScreen.shared.state != .joining else { throw ClusterAdoption.error("busy") }
+                AdoptionScreen.shared.close()
+                Log.write("cluster: stopped showing Ready to adopt")
+                return ["message": "This device no longer offers itself."]
+            }
+            if action == "cluster.adoptable.code" { return try sendCode(json) }
+            if attests { return try enroll(json, s) }
             if action.hasPrefix("cluster.adoptable.") {
                 guard local else { throw SettingsManifestError(status: 403, message: "Do this on \(SettingsManifest.displayName).") }
                 return try await screen(action)
             }
-            // Over Tailscale, a relay or the browser the other end isn't in this Mac's subnet.
-            guard local || direct else { throw ClusterAdoption.error("not-local") }
             if enrollsFirst {
+                try notOffering()
                 // The phone's request waits in the cluster this founds; the owner still confirms it on this Mac.
                 _ = try host.foundIfNeeded(now: ClusterSettings.now())
                 return nil
@@ -103,6 +122,62 @@ final class ClusterAdoptionHost {
             defer { adopting.remove(id) }
             return try await adopt(id, ClusterSettings.Approval(json["approval"]), s, local: local)
         } catch { throw ClusterSettings.failure(error) }
+    }
+
+    // MARK: A phone that proves itself (design section 10.2, "Approving from anywhere")
+
+    /// Founding a cluster would end an offer the owner is in the middle of.
+    private func notOffering() throws {
+        guard !host.hasCluster, ["ready", "joining"].contains(AdoptionScreen.shared.offering) else { return }
+        throw SettingsManifestError(status: 409, message: "This device is ready to be adopted by another one. Stop that first, then set up approving here.")
+    }
+
+    /// The challenge is used up first, whatever follows. A failed proof is refused, never treated as no proof.
+    private func proven(_ json: [String: Any], _ text: (_ host: String, _ nonce: String) throws -> String) throws -> String {
+        guard let given = PhoneAttestation(json["attestation"]) else {
+            throw SettingsManifestError(status: 403, message: "Use Cantrip on your iPhone, or do this on \(SettingsManifest.displayName).")
+        }
+        let at = ClusterSettings.now()
+        do {
+            try challenges.take(given.nonce, at)
+            let text = try text(try host.deviceKey().publicKey, given.nonce)
+            try attest.check(given, text: text, now: at)
+            return text
+        } catch {
+            Log.write("cluster: refused a phone (\((error as? ClusterError)?.code ?? "error"))")
+            throw error
+        }
+    }
+
+    private func enroll(_ json: [String: Any], _ s: AppSettings) throws -> [String: Any] {
+        guard let who = json["approver"] as? [String: Any], let id = who["id"] as? String, let key = who["publicKey"] as? String,
+              let name = who["name"] as? String, let signature = who["signature"] as? String else {
+            throw SettingsManifestError(status: 422, message: "Update Cantrip on this device to approve with it.")
+        }
+        let text = try proven(json) { try ClusterText.phoneEnroll(host: $0, nonce: $1, id: id, name: name, publicKey: key) }
+        guard ClusterCrypto.isClientKey(key), ClusterCrypto.verify(text, signature: signature, publicKey: key) else {
+            throw ClusterError(code: "bad-signature", message: "That request does not verify, so nothing changed.", status: 403)
+        }
+        try notOffering()
+        let kernel = try host.foundIfNeeded(now: ClusterSettings.now())
+        let (request, approves) = try kernel.enrollAttested(id: id, name: name, publicKey: key, now: ClusterSettings.now()) { try host.sign($0) }
+        ClusterSettings.refresh(s)
+        guard approves else { return ["message": ClusterSettings.waiting(request)] }
+        Log.write("cluster: \(request.id) may approve, the first phone here, confirmed by Apple")
+        notify("\(request.name) can approve now", "It approves for your devices from anywhere. If that wasn't you, stop it in Settings › Devices.")
+        return ["message": "\(request.name) can approve now.", "approves": true]
+    }
+
+    private func sendCode(_ json: [String: Any]) throws -> [String: Any] {
+        let name = ClusterKernel.plainName(json["name"] as? String ?? ""), key = json["key"] as? String ?? ""
+        let text = try proven(json) { try ClusterText.phoneCode(host: $0, nonce: $1, name: json["name"] as? String ?? "", key: key) }
+        guard ClusterCrypto.isClientKey(key) else { throw ClusterError(code: "bad-key", message: "Malformed key.") }
+        let phone = name.isEmpty ? "an iPhone" : name
+        let (code, expiresAt) = try AdoptionScreen.shared.open(forPhone: phone)
+        let sealed = try SealedAdoptionCode(code: code, expiresAt: expiresAt, text: text, phoneKey: key) { try host.sign($0) }
+        Log.write("cluster: sent the adoption code to \(phone)")
+        notify("Code sent to \(phone)", "It lets another device on this network adopt this one. If that wasn't you, choose Stop Offering This Device in Settings › Devices.")
+        return ["sealed": sealed.json]
     }
 
     static let noAddress = SettingsManifestError(status: 409, message: "Other devices can't reach this one yet. Turn on Tailscale Serve for Cantrip here first (Settings › Devices).")

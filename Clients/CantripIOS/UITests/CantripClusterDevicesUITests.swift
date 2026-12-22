@@ -27,17 +27,71 @@ final class CantripClusterDevicesUITests: XCTestCase {
         try await approve("Adopt \(name)…", name: name, code: code, shots: "adopt-")
     }
 
-    /// Starts a device that wants in, then the app on its Devices page.
-    private func open(_ route: String) async throws -> (name: String, code: String) {
-        guard let host = environment["CANTRIP_UITEST_HOME_URL"], let token = environment["CANTRIP_UITEST_HOME_TOKEN"],
+    /// The first phone that proves itself approves at once: nobody confirms anything on the main device.
+    func testTheFirstPhoneAdoptsWithNobodyAtTheMainDevice() async throws {
+        let (name, code) = try await open("first", proves: true)
+        let adopt = app.buttons["Adopt \(name)…"].firstMatch
+        XCTAssertTrue(adopt.waitForExistence(timeout: 40))
+        XCTAssertFalse(adopt.isEnabled, "locked until this phone may approve")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Use This Device to Approve'")).firstMatch.tap()
+        let confirm = app.buttons["cluster.approval.confirm"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+        save("first-enroll")
+        confirm.tap()
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(adopt.wait(for: \.isEnabled, toEqual: true, timeout: 15), "it approves right away")
+        save("first-approves")
+        adopt.tap()
+        let field = app.textFields["cluster.approval.code"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText(code)
+        app.buttons["cluster.approval.confirm.top"].firstMatch.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["cluster.done"].firstMatch.waitForExistence(timeout: 15))
+        save("first-joined")
+    }
+
+    /// The code of a new device nobody is in front of, and stopping its offer.
+    func testAPhoneShowsANewDevicesCodeAndStopsItsOffer() async throws {
+        _ = try await open("alone", proves: true)
+        let get = app.buttons["Get This Device Adopted…"].firstMatch
+        XCTAssertTrue(app.staticTexts.firstMatch.waitForExistence(timeout: 40))
+        show(get)
+        XCTAssertTrue(get.waitForExistence(timeout: 20))
+        XCTAssertTrue(get.isEnabled)
+        get.tap()
+        let code = app.staticTexts["cluster.code"].firstMatch
+        XCTAssertTrue(code.waitForExistence(timeout: 15))
+        let shown = try await control("shown") as! [String: String]
+        XCTAssertEqual(shown["kind"], "ready")
+        XCTAssertEqual(code.label.filter(\.isNumber), shown["code"], "the code that device waits for")
+        save("code-shown")
+        app.buttons["Done"].firstMatch.tap()
+        let stop = app.buttons["Stop Offering This Device"].firstMatch
+        show(stop)
+        XCTAssertTrue(stop.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'code sent to'")).firstMatch.exists)
+        save("code-offering")
+        stop.tap()
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 15))
+        let after = try await control("shown") as! [String: String]
+        XCTAssertEqual(after["kind"], "off")
+        save("code-stopped")
+    }
+
+    /// Starts a device that wants in, then the app on its Devices page, or on the page of the host the route names.
+    private func open(_ route: String, proves: Bool = false) async throws -> (name: String, code: String) {
+        guard let home = environment["CANTRIP_UITEST_HOME_URL"], let homeToken = environment["CANTRIP_UITEST_HOME_TOKEN"],
               environment["CANTRIP_UITEST_CLUSTER_CONTROL"] != nil else {
             throw XCTSkip("Start tests/clusterDemoHost.ts and set CANTRIP_UITEST_HOME_URL, _HOME_TOKEN and _CLUSTER_CONTROL")
         }
         continueAfterFailure = false
         let device = try await control(route) as! [String: String]
+        let host = device["url"] ?? home, token = device["token"] ?? homeToken
         app = XCUIApplication()
         app.launchArguments = ["-CantripUITestRemoteURL", host, "-CantripUITestRemoteToken", token,
                                "-CantripUITestLane", "home", "-CantripUITestSettings", "devices"]
+        if proves { app.launchArguments.append("-CantripUITestPhoneProof") }
         if environment["CANTRIP_UITEST_LANDSCAPE"] != nil { app.launchArguments.append("-CantripUITestLandscape") }
         app.launch()
         return (device["name"]!, device["code"]!)

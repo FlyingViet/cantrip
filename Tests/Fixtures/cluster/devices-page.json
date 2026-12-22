@@ -151,6 +151,12 @@
       "id": "client:tablet-0001",
       "name": "Tablet",
       "publicKey": "eQJpm+Qsio5G+7tFAXJlF+hrIsVqGJ92JabaSQgbJFE="
+     },
+     {
+      "id": "client:phone-0002",
+      "name": "New phone",
+      "publicKey": "LGJCMs3SIXcSlN+7MQrKAAoN9qyLZraW2Q7wb977ZKM=",
+      "attested": true
      }
     ],
     "secrets": [
@@ -754,13 +760,25 @@
        "key": "cluster.waiting.client:tablet-0001",
        "type": "info",
        "label": "Tablet",
-       "value": "Asks to approve · key 9509 9147 dadb f2ec. Check that it shows the same key.",
+       "value": "Unverified · Asks to approve · key 9509 9147 dadb f2ec. Check that it shows the same key.",
        "tone": "warning"
       },
       {
        "key": "cluster.trust.client:tablet-0001",
        "type": "action",
        "label": "Let Tablet Approve…"
+      },
+      {
+       "key": "cluster.waiting.client:phone-0002",
+       "type": "info",
+       "label": "New phone",
+       "value": "Asks to approve · key eaba 5ad4 c9b5 658c. Check that it shows the same key.",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.trust.client:phone-0002",
+       "type": "action",
+       "label": "Let New phone Approve…"
       }
      ],
      "scopeLabel": "All devices"
@@ -1017,6 +1035,12 @@
       "id": "client:tablet-0001",
       "name": "Tablet",
       "publicKey": "eQJpm+Qsio5G+7tFAXJlF+hrIsVqGJ92JabaSQgbJFE="
+     },
+     {
+      "id": "client:phone-0002",
+      "name": "New phone",
+      "publicKey": "LGJCMs3SIXcSlN+7MQrKAAoN9qyLZraW2Q7wb977ZKM=",
+      "attested": true
      }
     ],
     "secrets": [
@@ -1629,13 +1653,27 @@
        "key": "cluster.waiting.client:tablet-0001",
        "type": "info",
        "label": "Tablet",
-       "value": "Asks to approve · key 9509 9147 dadb f2ec. Check that it shows the same key.",
+       "value": "Unverified · Asks to approve · key 9509 9147 dadb f2ec. Check that it shows the same key.",
        "tone": "warning"
       },
       {
        "key": "cluster.trust.client:tablet-0001",
        "type": "action",
        "label": "Let Tablet Approve…",
+       "readOnly": true,
+       "readOnlyReason": "Confirm this once on Desk A."
+      },
+      {
+       "key": "cluster.waiting.client:phone-0002",
+       "type": "info",
+       "label": "New phone",
+       "value": "Asks to approve · key eaba 5ad4 c9b5 658c. Check that it shows the same key.",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.trust.client:phone-0002",
+       "type": "action",
+       "label": "Let New phone Approve…",
        "readOnly": true,
        "readOnlyReason": "Confirm this once on Desk A."
       },
@@ -1755,10 +1793,951 @@
    ]
   }
  ],
+ "adoption": [
+  {
+   "view": {
+    "alone": true,
+    "allowed": true,
+    "clustered": false,
+    "host": "desk-a",
+    "also": [
+     {
+      "key": "agentPolicy",
+      "label": "Agent policy",
+      "value": "ab12",
+      "revision": 5
+     }
+    ],
+    "found": [],
+    "local": true
+   },
+   "section": {
+    "id": "adoption",
+    "title": "Add a device",
+    "fields": [
+     {
+      "key": "cluster.find",
+      "type": "action",
+      "label": "Find a Device to Adopt",
+      "help": "Looks for devices on desk-a's network that show Ready to adopt."
+     },
+     {
+      "key": "cluster.adoptable.show",
+      "type": "action",
+      "label": "Get This Device Adopted…",
+      "help": "Shows a code to type on the device it should join."
+     },
+     {
+      "key": "cluster.adoptable.off",
+      "type": "action",
+      "label": "Don't Allow Adopting This Device"
+     }
+    ],
+    "footer": "On the new device, open Cantrip and choose Get This Device Adopted. The two devices have to be on the same network; you can be anywhere."
+   }
+  },
+  {
+   "view": {
+    "alone": true,
+    "allowed": true,
+    "clustered": false,
+    "host": "desk-a",
+    "also": [
+     {
+      "key": "agentPolicy",
+      "label": "Agent policy",
+      "value": "ab12",
+      "revision": 5
+     }
+    ],
+    "found": [],
+    "local": false
+   },
+   "section": {
+    "id": "adoption",
+    "title": "Add a device",
+    "fields": [
+     {
+      "key": "cluster.find",
+      "type": "action",
+      "label": "Find a Device to Adopt",
+      "help": "Looks for devices on desk-a's network that show Ready to adopt."
+     },
+     {
+      "key": "cluster.adoptable.code",
+      "type": "action",
+      "label": "Get This Device Adopted…",
+      "help": "Shows a code to type on the device it should join.",
+      "readOnly": true,
+      "readOnlyReason": "Use Cantrip on your iPhone, or do this on desk-a.",
+      "signed": {
+       "kind": "code",
+       "host": "desk-a"
+      }
+     }
+    ],
+    "footer": "On the new device, open Cantrip and choose Get This Device Adopted. The two devices have to be on the same network; you can be anywhere."
+   }
+  },
+  {
+   "view": {
+    "alone": true,
+    "allowed": false,
+    "clustered": false,
+    "host": "desk-a",
+    "also": [
+     {
+      "key": "agentPolicy",
+      "label": "Agent policy",
+      "value": "ab12",
+      "revision": 5
+     }
+    ],
+    "found": [],
+    "local": true
+   },
+   "section": {
+    "id": "adoption",
+    "title": "Add a device",
+    "fields": [
+     {
+      "key": "cluster.find",
+      "type": "action",
+      "label": "Find a Device to Adopt",
+      "help": "Looks for devices on desk-a's network that show Ready to adopt."
+     },
+     {
+      "key": "cluster.adoptable.on",
+      "type": "action",
+      "label": "Allow Adopting This Device"
+     }
+    ],
+    "footer": "On the new device, open Cantrip and choose Get This Device Adopted. The two devices have to be on the same network; you can be anywhere."
+   }
+  },
+  {
+   "view": {
+    "alone": true,
+    "allowed": false,
+    "clustered": false,
+    "host": "desk-a",
+    "also": [
+     {
+      "key": "agentPolicy",
+      "label": "Agent policy",
+      "value": "ab12",
+      "revision": 5
+     }
+    ],
+    "found": [],
+    "local": false
+   },
+   "section": {
+    "id": "adoption",
+    "title": "Add a device",
+    "fields": [
+     {
+      "key": "cluster.find",
+      "type": "action",
+      "label": "Find a Device to Adopt",
+      "help": "Looks for devices on desk-a's network that show Ready to adopt."
+     }
+    ],
+    "footer": "On the new device, open Cantrip and choose Get This Device Adopted. The two devices have to be on the same network; you can be anywhere."
+   }
+  },
+  {
+   "view": {
+    "alone": true,
+    "allowed": true,
+    "clustered": false,
+    "host": "desk-a",
+    "also": [
+     {
+      "key": "agentPolicy",
+      "label": "Agent policy",
+      "value": "ab12",
+      "revision": 5
+     }
+    ],
+    "found": [],
+    "offering": "ready",
+    "local": true
+   },
+   "section": {
+    "id": "adoption",
+    "title": "Add a device",
+    "fields": [
+     {
+      "key": "cluster.find",
+      "type": "action",
+      "label": "Find a Device to Adopt",
+      "help": "Looks for devices on desk-a's network that show Ready to adopt."
+     },
+     {
+      "key": "cluster.adoptable.state",
+      "type": "info",
+      "label": "This device",
+      "value": "Ready to adopt · stops by itself after 15 minutes"
+     },
+     {
+      "key": "cluster.adoptable.stop",
+      "type": "action",
+      "label": "Stop Offering This Device"
+     },
+     {
+      "key": "cluster.adoptable.show",
+      "type": "action",
+      "label": "Get This Device Adopted…",
+      "help": "Shows a code to type on the device it should join."
+     },
+     {
+      "key": "cluster.adoptable.off",
+      "type": "action",
+      "label": "Don't Allow Adopting This Device"
+     }
+    ],
+    "footer": "On the new device, open Cantrip and choose Get This Device Adopted. The two devices have to be on the same network; you can be anywhere."
+   }
+  },
+  {
+   "view": {
+    "alone": true,
+    "allowed": true,
+    "clustered": false,
+    "host": "desk-a",
+    "also": [
+     {
+      "key": "agentPolicy",
+      "label": "Agent policy",
+      "value": "ab12",
+      "revision": 5
+     }
+    ],
+    "found": [],
+    "offering": "ready",
+    "local": false
+   },
+   "section": {
+    "id": "adoption",
+    "title": "Add a device",
+    "fields": [
+     {
+      "key": "cluster.find",
+      "type": "action",
+      "label": "Find a Device to Adopt",
+      "help": "Looks for devices on desk-a's network that show Ready to adopt."
+     },
+     {
+      "key": "cluster.adoptable.state",
+      "type": "info",
+      "label": "This device",
+      "value": "Ready to adopt · stops by itself after 15 minutes"
+     },
+     {
+      "key": "cluster.adoptable.stop",
+      "type": "action",
+      "label": "Stop Offering This Device"
+     },
+     {
+      "key": "cluster.adoptable.code",
+      "type": "action",
+      "label": "Get This Device Adopted…",
+      "help": "Shows a code to type on the device it should join.",
+      "readOnly": true,
+      "readOnlyReason": "Use Cantrip on your iPhone, or do this on desk-a.",
+      "signed": {
+       "kind": "code",
+       "host": "desk-a"
+      }
+     }
+    ],
+    "footer": "On the new device, open Cantrip and choose Get This Device Adopted. The two devices have to be on the same network; you can be anywhere."
+   }
+  },
+  {
+   "view": {
+    "alone": true,
+    "allowed": true,
+    "clustered": false,
+    "host": "desk-a",
+    "also": [
+     {
+      "key": "agentPolicy",
+      "label": "Agent policy",
+      "value": "ab12",
+      "revision": 5
+     }
+    ],
+    "found": [],
+    "offering": "ready",
+    "sentTo": "Phone",
+    "local": true
+   },
+   "section": {
+    "id": "adoption",
+    "title": "Add a device",
+    "fields": [
+     {
+      "key": "cluster.find",
+      "type": "action",
+      "label": "Find a Device to Adopt",
+      "help": "Looks for devices on desk-a's network that show Ready to adopt."
+     },
+     {
+      "key": "cluster.adoptable.state",
+      "type": "info",
+      "label": "This device",
+      "value": "Ready to adopt · code sent to Phone · stops by itself after 15 minutes"
+     },
+     {
+      "key": "cluster.adoptable.stop",
+      "type": "action",
+      "label": "Stop Offering This Device"
+     },
+     {
+      "key": "cluster.adoptable.show",
+      "type": "action",
+      "label": "Get This Device Adopted…",
+      "help": "Shows a code to type on the device it should join."
+     },
+     {
+      "key": "cluster.adoptable.off",
+      "type": "action",
+      "label": "Don't Allow Adopting This Device"
+     }
+    ],
+    "footer": "On the new device, open Cantrip and choose Get This Device Adopted. The two devices have to be on the same network; you can be anywhere."
+   }
+  },
+  {
+   "view": {
+    "alone": true,
+    "allowed": true,
+    "clustered": false,
+    "host": "desk-a",
+    "also": [
+     {
+      "key": "agentPolicy",
+      "label": "Agent policy",
+      "value": "ab12",
+      "revision": 5
+     }
+    ],
+    "found": [],
+    "offering": "ready",
+    "sentTo": "Phone",
+    "local": false
+   },
+   "section": {
+    "id": "adoption",
+    "title": "Add a device",
+    "fields": [
+     {
+      "key": "cluster.find",
+      "type": "action",
+      "label": "Find a Device to Adopt",
+      "help": "Looks for devices on desk-a's network that show Ready to adopt."
+     },
+     {
+      "key": "cluster.adoptable.state",
+      "type": "info",
+      "label": "This device",
+      "value": "Ready to adopt · code sent to Phone · stops by itself after 15 minutes"
+     },
+     {
+      "key": "cluster.adoptable.stop",
+      "type": "action",
+      "label": "Stop Offering This Device"
+     },
+     {
+      "key": "cluster.adoptable.code",
+      "type": "action",
+      "label": "Get This Device Adopted…",
+      "help": "Shows a code to type on the device it should join.",
+      "readOnly": true,
+      "readOnlyReason": "Use Cantrip on your iPhone, or do this on desk-a.",
+      "signed": {
+       "kind": "code",
+       "host": "desk-a"
+      }
+     }
+    ],
+    "footer": "On the new device, open Cantrip and choose Get This Device Adopted. The two devices have to be on the same network; you can be anywhere."
+   }
+  },
+  {
+   "view": {
+    "alone": true,
+    "allowed": true,
+    "clustered": false,
+    "host": "desk-a",
+    "also": [
+     {
+      "key": "agentPolicy",
+      "label": "Agent policy",
+      "value": "ab12",
+      "revision": 5
+     }
+    ],
+    "found": [],
+    "offering": "joining",
+    "local": true
+   },
+   "section": {
+    "id": "adoption",
+    "title": "Add a device",
+    "fields": [
+     {
+      "key": "cluster.find",
+      "type": "action",
+      "label": "Find a Device to Adopt",
+      "help": "Looks for devices on desk-a's network that show Ready to adopt."
+     },
+     {
+      "key": "cluster.adoptable.state",
+      "type": "info",
+      "label": "This device",
+      "value": "Joining…"
+     },
+     {
+      "key": "cluster.adoptable.show",
+      "type": "action",
+      "label": "Get This Device Adopted…",
+      "help": "Shows a code to type on the device it should join."
+     },
+     {
+      "key": "cluster.adoptable.off",
+      "type": "action",
+      "label": "Don't Allow Adopting This Device"
+     }
+    ],
+    "footer": "On the new device, open Cantrip and choose Get This Device Adopted. The two devices have to be on the same network; you can be anywhere."
+   }
+  },
+  {
+   "view": {
+    "alone": true,
+    "allowed": true,
+    "clustered": false,
+    "host": "desk-a",
+    "also": [
+     {
+      "key": "agentPolicy",
+      "label": "Agent policy",
+      "value": "ab12",
+      "revision": 5
+     }
+    ],
+    "found": [],
+    "offering": "joining",
+    "local": false
+   },
+   "section": {
+    "id": "adoption",
+    "title": "Add a device",
+    "fields": [
+     {
+      "key": "cluster.find",
+      "type": "action",
+      "label": "Find a Device to Adopt",
+      "help": "Looks for devices on desk-a's network that show Ready to adopt."
+     },
+     {
+      "key": "cluster.adoptable.state",
+      "type": "info",
+      "label": "This device",
+      "value": "Joining…"
+     },
+     {
+      "key": "cluster.adoptable.code",
+      "type": "action",
+      "label": "Get This Device Adopted…",
+      "help": "Shows a code to type on the device it should join.",
+      "readOnly": true,
+      "readOnlyReason": "Use Cantrip on your iPhone, or do this on desk-a.",
+      "signed": {
+       "kind": "code",
+       "host": "desk-a"
+      }
+     }
+    ],
+    "footer": "On the new device, open Cantrip and choose Get This Device Adopted. The two devices have to be on the same network; you can be anywhere."
+   }
+  },
+  {
+   "view": {
+    "alone": true,
+    "allowed": true,
+    "clustered": false,
+    "host": "desk-a",
+    "also": [
+     {
+      "key": "agentPolicy",
+      "label": "Agent policy",
+      "value": "ab12",
+      "revision": 5
+     }
+    ],
+    "found": [],
+    "offering": "It failed.",
+    "local": true
+   },
+   "section": {
+    "id": "adoption",
+    "title": "Add a device",
+    "fields": [
+     {
+      "key": "cluster.find",
+      "type": "action",
+      "label": "Find a Device to Adopt",
+      "help": "Looks for devices on desk-a's network that show Ready to adopt."
+     },
+     {
+      "key": "cluster.adoptable.state",
+      "type": "info",
+      "label": "This device",
+      "value": "It failed.",
+      "tone": "warning"
+     },
+     {
+      "key": "cluster.adoptable.show",
+      "type": "action",
+      "label": "Get This Device Adopted…",
+      "help": "Shows a code to type on the device it should join."
+     },
+     {
+      "key": "cluster.adoptable.off",
+      "type": "action",
+      "label": "Don't Allow Adopting This Device"
+     }
+    ],
+    "footer": "On the new device, open Cantrip and choose Get This Device Adopted. The two devices have to be on the same network; you can be anywhere."
+   }
+  },
+  {
+   "view": {
+    "alone": true,
+    "allowed": true,
+    "clustered": false,
+    "host": "desk-a",
+    "also": [
+     {
+      "key": "agentPolicy",
+      "label": "Agent policy",
+      "value": "ab12",
+      "revision": 5
+     }
+    ],
+    "found": [],
+    "offering": "It failed.",
+    "local": false
+   },
+   "section": {
+    "id": "adoption",
+    "title": "Add a device",
+    "fields": [
+     {
+      "key": "cluster.find",
+      "type": "action",
+      "label": "Find a Device to Adopt",
+      "help": "Looks for devices on desk-a's network that show Ready to adopt."
+     },
+     {
+      "key": "cluster.adoptable.state",
+      "type": "info",
+      "label": "This device",
+      "value": "It failed.",
+      "tone": "warning"
+     },
+     {
+      "key": "cluster.adoptable.code",
+      "type": "action",
+      "label": "Get This Device Adopted…",
+      "help": "Shows a code to type on the device it should join.",
+      "readOnly": true,
+      "readOnlyReason": "Use Cantrip on your iPhone, or do this on desk-a.",
+      "signed": {
+       "kind": "code",
+       "host": "desk-a"
+      }
+     }
+    ],
+    "footer": "On the new device, open Cantrip and choose Get This Device Adopted. The two devices have to be on the same network; you can be anywhere."
+   }
+  },
+  {
+   "view": {
+    "alone": true,
+    "allowed": true,
+    "clustered": false,
+    "host": "desk-a",
+    "also": [
+     {
+      "key": "agentPolicy",
+      "label": "Agent policy",
+      "value": "ab12",
+      "revision": 5
+     }
+    ],
+    "found": [
+     {
+      "id": "r1",
+      "offer": {
+       "deviceId": "desk-b",
+       "name": "Desk B",
+       "system": "macOS 27.0",
+       "publicKey": "k",
+       "nonce": "n",
+       "tier": "member",
+       "roles": [
+        "runner",
+        "executor"
+       ],
+       "protocol": 1,
+       "expiresAt": 1766300000000
+      }
+     }
+    ],
+    "local": true
+   },
+   "section": {
+    "id": "adoption",
+    "title": "Add a device",
+    "fields": [
+     {
+      "key": "cluster.adopt.r1",
+      "type": "action",
+      "label": "Adopt Desk B…",
+      "help": "macOS 27.0 · shows Ready to adopt",
+      "signed": {
+       "kind": "join",
+       "adopt": true,
+       "requestId": "r1",
+       "name": "Desk B",
+       "publicKey": "k",
+       "tailnetNode": "",
+       "tier": "member",
+       "roles": [
+        "executor",
+        "runner"
+       ],
+       "nonce": "n",
+       "expiresAt": 1766300000000,
+       "needsCode": true,
+       "also": [
+        {
+         "key": "agentPolicy",
+         "label": "Agent policy",
+         "value": "ab12",
+         "revision": 5
+        }
+       ],
+       "byHost": true
+      }
+     },
+     {
+      "key": "cluster.find",
+      "type": "action",
+      "label": "Find a Device to Adopt",
+      "help": "Looks for devices on desk-a's network that show Ready to adopt."
+     },
+     {
+      "key": "cluster.adoptable.show",
+      "type": "action",
+      "label": "Get This Device Adopted…",
+      "help": "Shows a code to type on the device it should join."
+     },
+     {
+      "key": "cluster.adoptable.off",
+      "type": "action",
+      "label": "Don't Allow Adopting This Device"
+     }
+    ],
+    "footer": "On the new device, open Cantrip and choose Get This Device Adopted. The two devices have to be on the same network; you can be anywhere."
+   }
+  },
+  {
+   "view": {
+    "alone": true,
+    "allowed": true,
+    "clustered": false,
+    "host": "desk-a",
+    "also": [
+     {
+      "key": "agentPolicy",
+      "label": "Agent policy",
+      "value": "ab12",
+      "revision": 5
+     }
+    ],
+    "found": [
+     {
+      "id": "r1",
+      "offer": {
+       "deviceId": "desk-b",
+       "name": "Desk B",
+       "system": "macOS 27.0",
+       "publicKey": "k",
+       "nonce": "n",
+       "tier": "member",
+       "roles": [
+        "runner",
+        "executor"
+       ],
+       "protocol": 1,
+       "expiresAt": 1766300000000
+      }
+     }
+    ],
+    "local": false
+   },
+   "section": {
+    "id": "adoption",
+    "title": "Add a device",
+    "fields": [
+     {
+      "key": "cluster.adopt.r1",
+      "type": "action",
+      "label": "Adopt Desk B…",
+      "help": "macOS 27.0 · shows Ready to adopt",
+      "readOnly": true,
+      "readOnlyReason": "Set up this device to approve first, or adopt it on desk-a.",
+      "signed": {
+       "kind": "join",
+       "adopt": true,
+       "requestId": "r1",
+       "name": "Desk B",
+       "publicKey": "k",
+       "tailnetNode": "",
+       "tier": "member",
+       "roles": [
+        "executor",
+        "runner"
+       ],
+       "nonce": "n",
+       "expiresAt": 1766300000000,
+       "needsCode": true,
+       "also": [
+        {
+         "key": "agentPolicy",
+         "label": "Agent policy",
+         "value": "ab12",
+         "revision": 5
+        }
+       ]
+      }
+     },
+     {
+      "key": "cluster.enroll",
+      "type": "action",
+      "label": "Use This Device to Approve…",
+      "signed": {
+       "kind": "enroll",
+       "host": "desk-a"
+      }
+     },
+     {
+      "key": "cluster.find",
+      "type": "action",
+      "label": "Find a Device to Adopt",
+      "help": "Looks for devices on desk-a's network that show Ready to adopt."
+     },
+     {
+      "key": "cluster.adoptable.code",
+      "type": "action",
+      "label": "Get This Device Adopted…",
+      "help": "Shows a code to type on the device it should join.",
+      "readOnly": true,
+      "readOnlyReason": "Use Cantrip on your iPhone, or do this on desk-a.",
+      "signed": {
+       "kind": "code",
+       "host": "desk-a"
+      }
+     }
+    ],
+    "footer": "On the new device, open Cantrip and choose Get This Device Adopted. The two devices have to be on the same network; you can be anywhere."
+   }
+  },
+  {
+   "view": {
+    "alone": false,
+    "allowed": true,
+    "clustered": true,
+    "host": "desk-a",
+    "also": [
+     {
+      "key": "agentPolicy",
+      "label": "Agent policy",
+      "value": "ab12",
+      "revision": 5
+     }
+    ],
+    "found": [
+     {
+      "id": "r1",
+      "offer": {
+       "deviceId": "desk-b",
+       "name": "Desk B",
+       "system": "macOS 27.0",
+       "publicKey": "k",
+       "nonce": "n",
+       "tier": "member",
+       "roles": [
+        "runner",
+        "executor"
+       ],
+       "protocol": 1,
+       "expiresAt": 1766300000000
+      }
+     }
+    ],
+    "offering": "ready",
+    "local": true
+   },
+   "section": {
+    "id": "adoption",
+    "title": "Add a device",
+    "fields": [
+     {
+      "key": "cluster.adopt.r1",
+      "type": "action",
+      "label": "Adopt Desk B…",
+      "help": "macOS 27.0 · shows Ready to adopt",
+      "signed": {
+       "kind": "join",
+       "adopt": true,
+       "requestId": "r1",
+       "name": "Desk B",
+       "publicKey": "k",
+       "tailnetNode": "",
+       "tier": "member",
+       "roles": [
+        "executor",
+        "runner"
+       ],
+       "nonce": "n",
+       "expiresAt": 1766300000000,
+       "needsCode": true,
+       "also": [
+        {
+         "key": "agentPolicy",
+         "label": "Agent policy",
+         "value": "ab12",
+         "revision": 5
+        }
+       ],
+       "byHost": true
+      }
+     },
+     {
+      "key": "cluster.find",
+      "type": "action",
+      "label": "Find a Device to Adopt",
+      "help": "Looks for devices on desk-a's network that show Ready to adopt."
+     }
+    ],
+    "footer": "On the new device, open Cantrip and choose Get This Device Adopted. The two devices have to be on the same network; you can be anywhere."
+   }
+  },
+  {
+   "view": {
+    "alone": false,
+    "allowed": true,
+    "clustered": true,
+    "host": "desk-a",
+    "also": [
+     {
+      "key": "agentPolicy",
+      "label": "Agent policy",
+      "value": "ab12",
+      "revision": 5
+     }
+    ],
+    "found": [
+     {
+      "id": "r1",
+      "offer": {
+       "deviceId": "desk-b",
+       "name": "Desk B",
+       "system": "macOS 27.0",
+       "publicKey": "k",
+       "nonce": "n",
+       "tier": "member",
+       "roles": [
+        "runner",
+        "executor"
+       ],
+       "protocol": 1,
+       "expiresAt": 1766300000000
+      }
+     }
+    ],
+    "offering": "ready",
+    "local": false
+   },
+   "section": {
+    "id": "adoption",
+    "title": "Add a device",
+    "fields": [
+     {
+      "key": "cluster.adopt.r1",
+      "type": "action",
+      "label": "Adopt Desk B…",
+      "help": "macOS 27.0 · shows Ready to adopt",
+      "readOnly": true,
+      "readOnlyReason": "Approve on a paired device.",
+      "signed": {
+       "kind": "join",
+       "adopt": true,
+       "requestId": "r1",
+       "name": "Desk B",
+       "publicKey": "k",
+       "tailnetNode": "",
+       "tier": "member",
+       "roles": [
+        "executor",
+        "runner"
+       ],
+       "nonce": "n",
+       "expiresAt": 1766300000000,
+       "needsCode": true,
+       "also": [
+        {
+         "key": "agentPolicy",
+         "label": "Agent policy",
+         "value": "ab12",
+         "revision": 5
+        }
+       ]
+      }
+     },
+     {
+      "key": "cluster.enroll",
+      "type": "action",
+      "label": "Use This Device to Approve…",
+      "readOnly": true,
+      "readOnlyReason": "Approve on a paired device.",
+      "signed": {
+       "kind": "enroll",
+       "host": "desk-a"
+      }
+     },
+     {
+      "key": "cluster.find",
+      "type": "action",
+      "label": "Find a Device to Adopt",
+      "help": "Looks for devices on desk-a's network that show Ready to adopt."
+     }
+    ],
+    "footer": "On the new device, open Cantrip and choose Get This Device Adopted. The two devices have to be on the same network; you can be anywhere."
+   }
+  }
+ ],
  "p256": {
-  "publicKey": "BHTt4OCt1awzWqNUFfeqQgqIfRsGdiAFAxo8gvquwxknXx57HDrQkj1eCoXSUEnfT1dY2FKEh/TaVrkQBnp5VDc=",
+  "publicKey": "BIztrFdsXkbMLTrB+co+U1skPqtPM+hkaiXiQvmDrGRpB+AgomgOty4kQxOWesfutcd6sGLz1pEEdHg0v2ipW+4=",
   "text": "cantrip-cluster/join-approval/v1\nrequest=r1\nkey=k\ntailnet=\ntier=member\nroles=runner\nnonce=n\nexpires=1\ncode=123456\nsigner=client:0a1b2c3d-0000",
-  "signature": "rGwBP6gWwDKkVWXBVGyJQ0GyH/PpSvQIWOY03Fz+CSUgAlEog8bTCIaFJThvR5WpMSWdTh6L7uINJE+EDYXpOg=="
+  "signature": "7VJMDhYFidCOGzPNpTG4Jpb4uOIvDhLbN9u9Y0SzFon89LvR1HNKoxyTcRkkwRwO5RJHDO2reR6SOxJfURAvWw=="
  },
  "approver": "cantrip-cluster/approver/v1\nid=client:0a1b2c3d-0000\nname=Phone\nkey=k\nnonce=n\nsigner=desk-a",
  "revoke": "cantrip-cluster/approver-revoke/v1\nid=client:0a1b2c3d-0000\nkey=k\nepoch=3\nsigner=desk-a"

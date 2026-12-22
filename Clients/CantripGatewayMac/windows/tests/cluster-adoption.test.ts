@@ -2,15 +2,14 @@
 // the macOS host's cases, then two Windows hosts over this computer's own network address. Every refusal has a control.
 import { readFileSync, existsSync, writeFileSync, mkdirSync, utimesSync } from "node:fs";
 import { connect, type Socket } from "node:net";
-import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { AdoptableDevice, AdoptionByMain, addressBytes, CODE_TTL_MS, frame, frameLength, isLocal, isPlausible, isRefusedAddress, MAXIMUM_FRAME, newOffer, offerContext, possession, readMessage, type AdoptionMessage, type AdoptionOffer } from "../src/main/host/cluster/adoption";
-import { AdoptionLink, type LocalAddress } from "../src/main/host/cluster/adoptionNetwork";
+import { AdoptableDevice, AdoptionByMain, addressBytes, CODE_TTL_MS, frame, frameLength, isLocal, isPlausible, MAXIMUM_FRAME, newOffer, offerContext, possession, readMessage, type AdoptionMessage, type AdoptionOffer } from "../src/main/host/cluster/adoption";
+import { AdoptionLink } from "../src/main/host/cluster/adoptionNetwork";
 import { adoptionSection } from "../src/main/host/cluster/adoptionPage";
 import { adoptionHTML } from "../src/main/host/cluster/adoptionWindow";
 import { b64, cryptoReady, generateDeviceKey, hashHex, sign, type DeviceKeyPair } from "../src/main/host/cluster/crypto";
-import { ask, approval, enroll, join2, Phone, TestHost, until, type Json } from "./clusterHosts";
+import { ask, approval, enroll, join2, lan, Phone, TestHost, until, type Json } from "./clusterHosts";
 
 const fixture = JSON.parse(readFileSync(join(__dirname, "../../../../Tests/Fixtures/cluster/adoption.json"), "utf8"));
 const NOW = 1_800_000_000_000;
@@ -132,11 +131,6 @@ describe("adoption protocol", () => {
   });
 });
 
-const lan: LocalAddress[] = Object.values(networkInterfaces()).flatMap((l) => l ?? []).flatMap((i) => {
-  const address = addressBytes(i.address);
-  return !address || i.internal || !i.cidr || i.family !== "IPv4" || isRefusedAddress(address) || i.address.startsWith("169.254.") ? [] : [{ address, prefix: Number(i.cidr.split("/")[1]), text: i.address, family: 4 as const }];
-}).slice(0, 1);
-
 describe.runIf(lan.length)("adoption between Windows hosts", () => {
   const hosts: TestHost[] = [];
   let network = lan;
@@ -164,14 +158,16 @@ describe.runIf(lan.length)("adoption between Windows hosts", () => {
   const code = (h: TestHost): string => (h.screen.kind === "ready" ? h.screen.code : "");
   const wrong = (h: TestHost): string => (code(h) === "000000" ? "111111" : "000000");
   async function found(main: TestHost, local = true): Promise<Json> {
-    const r = await main.cluster?.settings.perform({ action: "cluster.find" }, local, async () => true) ?? (await main.request({ action: "cluster.find" }, { local: true })).body.result;
+    const r = await main.cluster?.settings.perform({ action: "cluster.find" }, local) ?? (await main.request({ action: "cluster.find" }, { local: true })).body.result;
     expect(r.message).toMatch(/^Found/);
     return Object.entries(await main.fields(local)).find(([k]) => k.startsWith("cluster.adopt."))![1];
   }
   const adopt = (main: TestHost, field: Json, typed: string) => main.request({ action: field.key, approval: { code: typed } }, { local: true });
-  /** As a paired phone on this network. */
-  const fromPhone = (main: TestHost, action: string, given: Json = {}, direct = true) =>
-    main.cluster.settings.perform({ action, approval: given }, false, async () => direct).then((r) => ({ status: 200, message: String(r?.message) }), (e) => ({ status: e.status as number, message: e.message as string }));
+  /** As a paired phone, on whatever network it is. */
+  const fromPhone = async (main: TestHost, action: string, given: Json = {}) => {
+    const { status, body } = await main.request({ action, approval: given });
+    return { status, message: String(body.result?.message ?? body.error) };
+  };
 
   it("a device is found locally, adopted with the right code and listed", async () => {
     const { main, device } = await pair();
@@ -219,12 +215,10 @@ describe.runIf(lan.length)("adoption between Windows hosts", () => {
     expect((await adopt(main, field, code(device))).status).toBe(200);
   });
 
-  it("a request from outside the local network is refused, at both ends", async () => {
+  // The rule is about the two devices; where the approving phone is doesn't matter (cluster-phone-anywhere.test.ts).
+  it("two devices on different networks are refused, at both ends", async () => {
     const { main, device } = await pair();
-    // Over loopback without this PC's own key, as Tailscale Serve and a relay arrive.
-    for (const action of ["cluster.find", "cluster.look"]) expect((await main.request({ action })).body.error).toMatch(/same network/);
     const field = await found(main);
-    expect((await main.request({ action: field.key, approval: { code: code(device) } })).status).toBe(403);
     network = [{ address: addressBytes("192.0.2.10")!, prefix: 24, text: "192.0.2.10", family: 4 }];
     expect((await adopt(main, field, code(device))).body.error).toMatch(/same network/);
     // The new device hangs up by itself, without a word.
@@ -290,7 +284,7 @@ describe.runIf(lan.length)("adoption between Windows hosts", () => {
     const held = await Promise.all([1, 2, 3, 4].map(dial));
     for (const s of held) s.write(frame({ type: "nonsense" }));
     await Promise.all(held.map((s) => new Promise((r) => s.once("end", r))));
-    const look = async () => (await main.cluster.settings.perform({ action: "cluster.find" }, true, async () => true))!.message;
+    const look = async () => (await main.cluster.settings.perform({ action: "cluster.find" }, true))!.message;
     await main.request({ action: "cluster.find" }, { local: true });
     expect(await look()).toMatch(/^No device/);
     await until(() => held.every((s) => s.destroyed || s.closed) || (held.forEach((s) => s.write("x")), false), "cut off");
@@ -341,20 +335,17 @@ describe.runIf(lan.length)("adoption between Windows hosts", () => {
     const io = main.cliIO({ env: { CLAUDECODE: "1" } });
     expect(await main.cli(["approve", "x"], io)).not.toBe(0);
     const asked = main.asked.length;
-    expect((await fromPhone(main, field.key, approval(field.signed, phone, { code: typed }), false)).message).toMatch(/same network/);
     expect((await fromPhone(main, field.key, approval(field.signed, phone, { code: typed }))).message).toBe("desk-b joined.");
     expect(main.asked.length).toBe(asked);
     await until(() => device.screen.kind === "joined", "joined");
   });
 
-  it("a phone can be set up for the first adoption, only on this network", async () => {
+  it("a phone that proves nothing can be set up for the first adoption once the owner confirms it here", async () => {
     const { main } = await pair();
     await found(main, false);
     const phone = new Phone(), body = { action: "cluster.enroll", approver: { id: phone.id, name: "Phone", publicKey: phone.publicKey } };
     expect(await main.fields()).toHaveProperty(["cluster.enroll"]);
-    expect((await main.request(body)).status).toBe(403);
-    expect(main.cluster.kernel()).toBeNull();
-    await main.cluster.settings.perform(body, false, async () => true);
+    expect((await main.request(body)).status).toBe(200);
     expect(main.kernel.approvers()).toHaveLength(0);
     expect((await main.request({ action: `cluster.trust.${phone.id}` }, { local: true })).status).toBe(200);
     expect(await main.fields()).toHaveProperty([`cluster.approver.${phone.id}`]);

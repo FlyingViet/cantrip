@@ -1,3 +1,4 @@
+import LocalAuthentication
 import SwiftUI
 
 /// Join requests, devices to adopt and what the last approval did, at the top of Settings › Devices.
@@ -72,6 +73,8 @@ struct ClusterApprovalSheet: View {
     @ObservedObject var store: CantripSettingsStore
     let pending: CantripSettingsStore.PendingApproval
     @Environment(\.dismiss) private var dismiss
+    /// The code came from this device's own request, and isn't shown again.
+    @State private var filled = false
     @State private var code = ""
     @State private var working = false
     @State private var error: String?
@@ -96,15 +99,22 @@ struct ClusterApprovalSheet: View {
                 }
                 if needsCode {
                     Section {
-                        TextField("6-digit code", text: $code)
-                            .font(.title2.monospacedDigit())
-                            .focused($typing)
-                            #if os(iOS)
-                            .keyboardType(.numberPad)
-                            .textContentType(.oneTimeCode)
-                            #endif
-                            .onSubmit { if ready { approve() } }
-                            .accessibilityIdentifier("cluster.approval.code")
+                        if filled {
+                            // Never its digits: this screen may be recorded or mirrored.
+                            Label("Filled in from this device", systemImage: "checkmark.circle")
+                                .accessibilityIdentifier("cluster.approval.code.filled")
+                            Button("Type a Code Instead") { (filled, code, typing) = (false, "", true) }
+                        } else {
+                            TextField("6-digit code", text: $code)
+                                .font(.title2.monospacedDigit())
+                                .focused($typing)
+                                #if os(iOS)
+                                .keyboardType(.numberPad)
+                                .textContentType(.oneTimeCode)
+                                #endif
+                                .onSubmit { if ready { approve() } }
+                                .accessibilityIdentifier("cluster.approval.code")
+                        }
                         refusal
                     } header: {
                         Text("Code shown on \(signed.name ?? "the device")")
@@ -150,7 +160,10 @@ struct ClusterApprovalSheet: View {
             }
         }
         .interactiveDismissDisabled(working)
-        .onAppear { typing = needsCode }
+        .onAppear {
+            // The code this device was just given for exactly that device.
+            if signed.adopt == true, let known = ClusterAdoptionCode.current(for: signed.publicKey) { (code, filled) = (known, true) } else { typing = needsCode }
+        }
         #if os(macOS)
         .frame(minWidth: 440, minHeight: 420)
         #endif
@@ -186,6 +199,80 @@ struct ClusterApprovalSheet: View {
     }
 }
 
+/// A new device's code, away from its screen. Covered while the phone's screen is recorded or mirrored, never
+/// on the clipboard, and gone from the sheet when it runs out.
+struct ClusterCodeSheet: View {
+    @ObservedObject var store: CantripSettingsStore
+    let host: String
+    @Environment(\.dismiss) private var dismiss
+    #if os(iOS)
+    @Environment(\.isSceneCaptured) private var isCaptured
+    #else
+    private let isCaptured = false // A Mac never gets a code here.
+    #endif
+    @State private var shown: ClusterAdoptionCode?
+    @State private var error: String?
+    @State private var working = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TimelineView(.periodic(from: .now, by: 1)) { time in
+                        VStack(spacing: 8) {
+                            if working {
+                                ProgressView("Asking \(host)…")
+                            } else if isCaptured, shown != nil {
+                                Label("Hidden while this screen is recorded or mirrored.", systemImage: "eye.slash")
+                            } else if let shown, shown.expires > time.date {
+                                Text(shown.code.prefix(3) + " " + shown.code.suffix(3))
+                                    .font(.system(.largeTitle, design: .rounded).weight(.semibold).monospacedDigit())
+                                    .privacySensitive()
+                                    .accessibilityLabel(shown.code.map(String.init).joined(separator: " "))
+                                    .accessibilityIdentifier("cluster.code")
+                                Text("Works for \(Duration.seconds(shown.expires.timeIntervalSince(time.date).rounded(.up)).formatted(.time(pattern: .minuteSecond)))")
+                                    .font(.callout.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                Label(error ?? "That code ran out.", systemImage: "exclamationmark.triangle")
+                                    .foregroundStyle(.orange)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .accessibilityIdentifier("cluster.code.error")
+                            }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 96)
+                    }
+                } footer: {
+                    Text("Now switch to the device \(host) should join, open Settings › Devices and choose Adopt \(host). The code is filled in for you there. Both devices have to be on the same network; you can be anywhere.")
+                }
+                Section {
+                    Button("Get a New Code") { Task { await ask() } }.disabled(working)
+                } footer: {
+                    Text("\(host) offers itself for 15 minutes. You can stop it in Settings › Devices.")
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("Ready to Adopt")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .task { await ask() }
+        #if os(macOS)
+        .frame(minWidth: 440, minHeight: 360)
+        #endif
+    }
+
+    private func ask() async {
+        (working, error, shown) = (true, nil, nil)
+        defer { working = false }
+        do { shown = try await store.adoptionCode() } catch is CancellationError {
+            error = "Not confirmed, so there's no code."
+        } catch let failure as LAError where [.userCancel, .systemCancel, .appCancel].contains(failure.code) {
+            error = "Not confirmed, so there's no code."
+        } catch { self.error = error.localizedDescription }
+    }
+}
+
 /// The approval sheet's words for each kind of change.
 struct ClusterApprovalCopy: Equatable {
     var heading = "Approve"
@@ -216,7 +303,7 @@ struct ClusterApprovalCopy: Equatable {
                 heading = "Adopt Device"
                 title = "Adopt \(name)?"
                 action = "Adopt"
-                codeHelp = "The code is on that device's screen, under Ready to adopt. It proves each device to the other."
+                codeHelp = "The code is on that device's screen, or in Cantrip on your iPhone when that device is selected, under Get This Device Adopted. It proves each device to the other."
             }
         case "remove":
             heading = signed.lost == true ? "Lost or Stolen" : "Remove Device"
@@ -233,7 +320,7 @@ struct ClusterApprovalCopy: Equatable {
         case "enroll":
             heading = "Approve From Here"
             title = "Use this device to approve?"
-            detail = "This device makes a key that only \(ClusterApprovalKey.gateName) unlocks and that never leaves it. Then confirm it once in Cantrip on \(signed.host ?? "the coordinator")."
+            detail = "This device makes a key that only \(ClusterApprovalKey.gateName) unlocks and that never leaves it. \(signed.host ?? "The coordinator") then lets the first iPhone or iPad approve at once; any other device waits until you confirm it there."
             action = "Continue"
         case "share":
             heading = "Share Changes"

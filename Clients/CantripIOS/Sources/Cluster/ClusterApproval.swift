@@ -69,7 +69,7 @@ struct ClusterSigned: Decodable, Equatable {
         try canonical("setting", [("key", key), ("value", value), ("revision", String(revision)), ("signer", signerId)])
     }
 
-    private static func canonical(_ domain: String, _ fields: [(String, String)]) throws -> String {
+    static func canonical(_ domain: String, _ fields: [(String, String)]) throws -> String {
         var lines = ["cantrip-cluster/\(domain)/v1"]
         for (key, value) in fields {
             guard !value.utf8.contains(where: { $0 == 10 || $0 == 13 }) else { throw incomplete }
@@ -112,6 +112,8 @@ struct ClusterApprover: Encodable, Equatable {
     let id: String
     let name: String
     let publicKey: String
+    /// Over the text it attested, when it proves itself.
+    var signature: String?
 }
 
 /// This device's own approval key: P-256 in the Secure Enclave, unusable without Face ID or Touch ID
@@ -194,11 +196,34 @@ struct ClusterApprovalKey {
         guard let saved = saved() else { throw ServerConfigurationError(message: "Set up this device to approve first.") }
         let main = try signed.text(signerId: saved.id, code: code, value: value)
         let also = try (signed.also ?? []).map { ($0.key, try ClusterSigned.setting(key: $0.key, value: $0.value, revision: $0.revision, signerId: saved.id)) }
-        let sign: (String) throws -> String
+        let sign = try await signer(saved, reason: reason)
+        return ClusterApproval(signerId: saved.id, code: code, signature: try sign(main), also: Dictionary(uniqueKeysWithValues: try also.map { ($0.0, try sign($0.1)) }))
+    }
+
+    /// This device as an approver, with its signature over `text`. A key that stopped working is replaced: asking to be set up is how it's mended.
+    func enroll(name: String, reason: String, text: (ClusterApprover) throws -> String) async throws -> (approver: ClusterApprover, text: String) {
+        var me = try approver(name: name) ?? create(name: name)
+        guard let saved = saved() else { throw ServerConfigurationError(message: "This device couldn't save its approval key. Try again.") }
+        var said = try text(me)
+        do { me.signature = try await signer(saved, reason: reason)(said) } catch is DeadKey {
+            me = try create(name: name)
+            guard let new = self.saved() else { throw DeadKey() }
+            said = try text(me)
+            me.signature = try await signer(new, reason: reason)(said)
+        }
+        return (me, said)
+    }
+
+    private struct DeadKey: LocalizedError {
+        var errorDescription: String? { "This device's approval key no longer works, for example after Face ID was set up again. Stop it from approving on another device, then set it up again." }
+    }
+
+    /// Signs any number of texts after one Face ID or Touch ID check.
+    private func signer(_ saved: Saved, reason: String) async throws -> (String) throws -> String {
         if saved.software {
             let key = try P256.Signing.PrivateKey(rawRepresentation: saved.key)
             try await authorize(reason)
-            sign = { try key.signature(for: Data($0.utf8)).rawRepresentation.base64EncodedString() }
+            return { try key.signature(for: Data($0.utf8)).rawRepresentation.base64EncodedString() }
         } else {
             // The Secure Enclave itself refuses to sign without this check; one covers every signature.
             let context = LAContext()
@@ -211,13 +236,10 @@ struct ClusterApprovalKey {
             #endif
             guard try await context.evaluatePolicy(policy, localizedReason: reason) else { throw CancellationError() }
             let key = try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: saved.key, authenticationContext: context)
-            sign = { text in
-                do { return try key.signature(for: Data(text.utf8)).rawRepresentation.base64EncodedString() } catch {
-                    throw ServerConfigurationError(message: "This device's approval key no longer works, for example after Face ID was set up again. Stop it from approving on another device, then set it up again.")
-                }
+            return { text in
+                do { return try key.signature(for: Data(text.utf8)).rawRepresentation.base64EncodedString() } catch { throw DeadKey() }
             }
         }
-        return ClusterApproval(signerId: saved.id, code: code, signature: try sign(main), also: Dictionary(uniqueKeysWithValues: try also.map { ($0.0, try sign($0.1)) }))
     }
 
     /// What people compare on two screens; the hosts' `fingerprint`.
@@ -246,6 +268,21 @@ struct ClusterApprovalKey {
 
 extension CantripSettingsManifest {
     static let enrollKey = "cluster.enroll"
+
+    /// *Get This Device Adopted* on a paired device: live only where this one can prove what it is.
+    func forPhone(proves: Bool) -> CantripSettingsManifest {
+        guard proves, fields.contains(where: { $0.signed?.kind == "code" }) else { return self }
+        var copy = self
+        for p in copy.pages.indices {
+            for s in copy.pages[p].sections.indices {
+                for f in copy.pages[p].sections[s].fields.indices where copy.pages[p].sections[s].fields[f].signed?.kind == "code" {
+                    copy.pages[p].sections[s].fields[f].readOnly = nil
+                    copy.pages[p].sections[s].fields[f].readOnlyReason = nil
+                }
+            }
+        }
+        return copy
+    }
 
     /// The same manifest as this device may use it: with its key approved, what needs an approval is
     /// a live control; until then the lock says where to set that up, and only setting it up is live. Unchanged without a cluster.

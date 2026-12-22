@@ -3368,7 +3368,7 @@ export interface SettingsField {
 
 /** What an approval covers. This client never signs: on a paired PC these stay locked. */
 export interface SettingsSigned {
-  kind: "join" | "remove" | "revoke" | "setting" | "share" | "enroll" | string;
+  kind: "join" | "remove" | "revoke" | "setting" | "share" | "enroll" | "code" | string;
   byHost?: boolean;
   name?: string;
   tier?: string;
@@ -3376,7 +3376,7 @@ export interface SettingsSigned {
   tailnetNode?: string;
   expiresAt?: number;
   needsCode?: boolean;
-  /** Found on the local network: the code is on its *Ready to adopt* screen. */
+  /** Found on the local network: the code is on its *Ready to adopt* screen, or on the owner's iPhone. */
   adopt?: boolean;
   lost?: boolean;
   also?: { key: string; label: string }[];

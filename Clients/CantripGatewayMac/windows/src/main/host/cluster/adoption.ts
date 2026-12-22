@@ -56,7 +56,7 @@ export function adoptionError(code: string): ClusterError {
     case "stale": return new ClusterError(code, "The code on the new device changed. Find it again and use the new code.", 409);
     case "busy": return new ClusterError(code, "Someone else is adopting that device right now. Try again in a moment.", 409);
     case "unreachable": return new ClusterError(code, "The new device can't reach this one over Tailscale. Sign in to Tailscale on it, then try again.", 502);
-    case "not-local": return new ClusterError(code, "Be on the same network as both devices.", 403);
+    case "not-local": return new ClusterError(code, "Both devices have to be on the same network.", 403);
     case "closed": return new ClusterError(code, "That device no longer shows Ready to adopt.", 410);
     default: return new ClusterError("adoption", "The adoption didn't finish. Try again.", 502);
   }
@@ -218,6 +218,11 @@ export class AdoptableDevice {
   /** A new code when the old one ran out, but not under an adoption that is under way. */
   refresh(now: number): void {
     if (this.isOpen && !this.current && now >= this.offer.expiresAt) this.renew(now);
+  }
+
+  /** A fresh code when this one runs out too soon to be read somewhere else and typed. */
+  renewIfUnder(ms: number, now: number): void {
+    if (this.isOpen && !this.current && this.offer.expiresAt - now < ms) this.renew(now);
   }
 
   close(): void {

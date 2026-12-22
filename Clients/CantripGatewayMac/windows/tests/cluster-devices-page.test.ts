@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { cryptoReady, generateDeviceKey, sign, type DeviceKeyPair } from "../src/main/host/cluster/crypto";
 import { ClusterKernel, type JoinRequest } from "../src/main/host/cluster/kernel";
+import { adoptionSection, type AdoptionView } from "../src/main/host/cluster/adoptionPage";
 import { devicesSections, devicesView, type DevicesView } from "../src/main/host/cluster/devicesPage";
 import { approvalText, approverRevokeText, approverText, removalText, settingText, type Role } from "../src/main/host/cluster/protocol";
 
@@ -69,7 +70,7 @@ function sampleView(local: boolean): DevicesView {
       { id: "r2", name: "nas-2", publicKey: pk(5), tailnetNode: "node-2", tier: "linux-member", roles: ["executor"], nonce: "n2", expiresAt: T0 + 61_000 },
     ],
     approvers: [{ id: PHONE, name: "Phone", publicKey: pk(6) }],
-    approverRequests: [{ id: "client:tablet-0001", name: "Tablet", publicKey: pk(7) }],
+    approverRequests: [{ id: "client:tablet-0001", name: "Tablet", publicKey: pk(7) }, { id: "client:phone-0002", name: "New phone", publicKey: pk(8), attested: true }],
     secrets: [
       { name: "sign-key", version: 2, scope: { roles: ["signing"] }, recipients: [], pending: ["desk-b"] },
       { name: "shared", version: 1, scope: { allMembers: true, devices: ["nas"] }, recipients: ["desk-a", "nas"], pending: [] },
@@ -87,16 +88,26 @@ beforeAll(async () => {
   await cryptoReady();
 });
 
+/** "Add a device" for the owner's own window and for a paired phone, in every state it can be in. */
+function adoptionCases(): Array<{ view: AdoptionView; section: unknown }> {
+  const offer = { deviceId: "desk-b", name: "Desk B", system: "macOS 27.0", publicKey: "k", nonce: "n", tier: "member", roles: ["runner", "executor"], protocol: 1, expiresAt: T0 } as AdoptionView["found"][number]["offer"];
+  const base = { alone: true, allowed: true, clustered: false, host: "desk-a", also: [{ key: "agentPolicy", label: "Agent policy", value: "ab12", revision: 5 }], found: [] };
+  const views = [{}, { allowed: false }, { offering: "ready" }, { offering: "ready", sentTo: "Phone" }, { offering: "joining" }, { offering: "It failed." }, { found: [{ id: "r1", offer }] }, { alone: false, clustered: true, offering: "ready", found: [{ id: "r1", offer }] }]
+    .flatMap((over) => [true, false].map((local): AdoptionView => ({ ...base, ...over, local })));
+  return views.map((view) => ({ view, section: adoptionSection(view) }));
+}
+
 describe("Devices page", () => {
   it("builds the page the macOS host builds (shared fixture)", () => {
     const cases = [true, false].map((local) => ({ view: sampleView(local), sections: devicesSections(sampleView(local)) }));
     if (process.env.CANTRIP_WRITE_CLUSTER_FIXTURES === "1" || !existsSync(FIXTURE)) {
       const phone = phoneKey();
       const text = approvalText({ requestId: "r1", publicKey: "k", tailnetNode: "", tier: "member", roles: ["runner"], nonce: "n", expiresAt: 1, code: "123456", signerId: PHONE });
-      writeFileSync(FIXTURE, `${JSON.stringify({ generatedBy: "Clients/CantripGatewayMac/windows/tests/cluster-devices-page.test.ts", cases, p256: { publicKey: phone.publicKey, text, signature: phone.sign(text) }, approver: approverText({ id: PHONE, name: "Phone", publicKey: "k", nonce: "n", signerId: "desk-a" }), revoke: approverRevokeText(PHONE, "k", 3, "desk-a") }, null, 1)}\n`);
+      writeFileSync(FIXTURE, `${JSON.stringify({ generatedBy: "Clients/CantripGatewayMac/windows/tests/cluster-devices-page.test.ts", cases, adoption: adoptionCases(), p256: { publicKey: phone.publicKey, text, signature: phone.sign(text) }, approver: approverText({ id: PHONE, name: "Phone", publicKey: "k", nonce: "n", signerId: "desk-a" }), revoke: approverRevokeText(PHONE, "k", 3, "desk-a") }, null, 1)}\n`);
     }
     const onDisk = JSON.parse(readFileSync(FIXTURE, "utf8"));
     expect(JSON.parse(JSON.stringify(cases))).toEqual(onDisk.cases);
+    expect(JSON.parse(JSON.stringify(adoptionCases()))).toEqual(onDisk.adoption);
   });
 
   it("shows members, sign-ins, requests, secrets without values, leases and holds from a real kernel", () => {

@@ -142,6 +142,8 @@ export interface ApproverRequest {
   publicKey: string;
   nonce: string;
   expiresAt: number;
+  /** Apple confirmed it is Cantrip on an iPhone or iPad; otherwise it is only what it says it is. */
+  attested?: boolean;
 }
 
 export interface SettingRow {
@@ -195,11 +197,14 @@ export class ClusterKernel {
       CREATE TABLE IF NOT EXISTS blobs (hash TEXT PRIMARY KEY, body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS approvers (id TEXT PRIMARY KEY, name TEXT NOT NULL, public_key TEXT NOT NULL UNIQUE, nonce TEXT NOT NULL,
         signer TEXT NOT NULL, signature TEXT NOT NULL, created_at INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS approver_requests (id TEXT PRIMARY KEY, name TEXT NOT NULL, public_key TEXT NOT NULL, nonce TEXT NOT NULL, expires_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS approver_requests (id TEXT PRIMARY KEY, name TEXT NOT NULL, public_key TEXT NOT NULL, nonce TEXT NOT NULL, expires_at INTEGER NOT NULL,
+        attested INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS device_settings (device_id TEXT PRIMARY KEY, manifest TEXT NOT NULL, revision TEXT NOT NULL, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS device_commands (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, body TEXT NOT NULL, result TEXT, expires_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS attached_workers (id TEXT PRIMARY KEY, entry TEXT NOT NULL, source TEXT NOT NULL);
     `);
+    // A kernel from before phones could prove themselves.
+    if (!(this.db.prepare("PRAGMA table_info(approver_requests)").all() as Row[]).some((c) => c.name === "attested")) this.db.exec("ALTER TABLE approver_requests ADD COLUMN attested INTEGER NOT NULL DEFAULT 0");
   }
 
   /** Opens an existing kernel or creates one. Callers create one only when a cluster is founded or joined. */
@@ -923,17 +928,48 @@ export class ClusterKernel {
 
   // ---- approvers: paired clients that may sign with their own biometric key ----
 
-  requestApprover(input: { id: string; name: string; publicKey: string }, now: number): ApproverRequest {
+  requestApprover(input: { id: string; name: string; publicKey: string }, now: number, attested = false): ApproverRequest {
     if (!/^client:[A-Za-z0-9-]{8,64}$/.test(input.id)) throw new ClusterError("bad-id", "Malformed client ID.");
     if (b64.dec(input.publicKey).length !== 65) throw new ClusterError("bad-key", "Malformed approval key.");
     if (this.isKeyRevoked(input.publicKey)) throw new ClusterError("revoked-key", "This approval key was revoked.", 403);
     if (this.approver(input.id)?.publicKey === input.publicKey) throw new ClusterError("exists", "This device can already approve.", 409);
+    // The ID is on the Devices page, so an unverified request can't take a real phone's place.
+    const waiting = attested ? undefined : this.approverRequests(now).find((r) => r.id === input.id && r.attested);
+    if (waiting) {
+      if (waiting.publicKey !== input.publicKey) throw new ClusterError("exists", "That device is already waiting to approve.", 409);
+      return waiting;
+    }
     this.db.prepare("DELETE FROM approver_requests WHERE expires_at <= ? OR id = ?").run(now, input.id);
     const n = this.db.prepare("SELECT COUNT(*) AS n FROM approver_requests").get() as Row;
-    if (Number(n.n) >= 5) throw new ClusterError("rate-limited", "Too many devices are waiting. Try again in a few minutes.", 429);
-    const request: ApproverRequest = { id: input.id, name: plainName(input.name) || "Device", publicKey: input.publicKey, nonce: randomUUID(), expiresAt: now + APPROVER_REQUEST_TTL_MS };
-    this.db.prepare("INSERT INTO approver_requests (id, name, public_key, nonce, expires_at) VALUES (?, ?, ?, ?, ?)").run(request.id, request.name, request.publicKey, request.nonce, request.expiresAt);
+    // Anyone with the token can fill the list, so an unverified one makes room for a real phone.
+    if (Number(n.n) >= 5 && !(attested && this.db.prepare("DELETE FROM approver_requests WHERE id = (SELECT id FROM approver_requests WHERE attested = 0 ORDER BY expires_at LIMIT 1)").run().changes)) {
+      throw new ClusterError("rate-limited", "Too many devices are waiting. Try again in a few minutes.", 429);
+    }
+    const request: ApproverRequest = { id: input.id, name: plainName(input.name) || "Device", publicKey: input.publicKey, nonce: randomUUID(), expiresAt: now + APPROVER_REQUEST_TTL_MS, attested };
+    this.db.prepare("INSERT INTO approver_requests (id, name, public_key, nonce, expires_at, attested) VALUES (?, ?, ?, ?, ?, ?)").run(request.id, request.name, request.publicKey, request.nonce, request.expiresAt, attested ? 1 : 0);
     return request;
+  }
+
+  /** Whether any client could ever approve here. It never goes back: stopping a phone doesn't make the next one the first. */
+  get hadApprover(): boolean {
+    return this.meta("had_approver") === "1" || this.approvers().length > 0 || !!this.db.prepare("SELECT 1 FROM revoked_keys WHERE device_id LIKE 'client:%'").get();
+  }
+
+  /** An attested phone's request. The first one ever, while the coordinator is alone, may approve at once, with the
+   *  coordinator's own signature; any other waits for the owner. Checked and set in one transaction. */
+  enrollAttested(input: { id: string; name: string; publicKey: string }, now: number, sign: (text: string) => string): { request: ApproverRequest; approves: boolean } {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const me = this.coordinatorId;
+      const approves = !!me && !this.hadApprover && this.devices().length === 1;
+      const request = this.requestApprover(input, now, true);
+      if (approves) this.addApprover(request.id, { signerId: me, signature: sign(approverText({ ...request, signerId: me })) }, now);
+      this.db.exec("COMMIT");
+      return { request, approves };
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
   }
 
   approverRequests(now: number): ApproverRequest[] {
@@ -943,6 +979,7 @@ export class ClusterKernel {
       publicKey: String(r.public_key),
       nonce: String(r.nonce),
       expiresAt: Number(r.expires_at),
+      attested: Number(r.attested) === 1,
     }));
   }
 
@@ -960,6 +997,7 @@ export class ClusterKernel {
     this.db
       .prepare("INSERT OR REPLACE INTO approvers (id, name, public_key, nonce, signer, signature, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
       .run(r.id, r.name, r.publicKey, r.nonce, signed.signerId, signed.signature, now);
+    this.setMeta("had_approver", 1);
     this.dropApproverRequest(id);
     return this.approver(id)!;
   }

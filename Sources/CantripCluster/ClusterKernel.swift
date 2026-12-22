@@ -160,11 +160,16 @@ public final class ClusterKernel {
         CREATE TABLE IF NOT EXISTS blobs (hash TEXT PRIMARY KEY, body TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS approvers (id TEXT PRIMARY KEY, name TEXT NOT NULL, public_key TEXT NOT NULL UNIQUE, nonce TEXT NOT NULL,
           signer TEXT NOT NULL, signature TEXT NOT NULL, created_at INTEGER NOT NULL);
-        CREATE TABLE IF NOT EXISTS approver_requests (id TEXT PRIMARY KEY, name TEXT NOT NULL, public_key TEXT NOT NULL, nonce TEXT NOT NULL, expires_at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS approver_requests (id TEXT PRIMARY KEY, name TEXT NOT NULL, public_key TEXT NOT NULL, nonce TEXT NOT NULL, expires_at INTEGER NOT NULL,
+          attested INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS device_settings (device_id TEXT PRIMARY KEY, manifest TEXT NOT NULL, revision TEXT NOT NULL, at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS device_commands (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, body TEXT NOT NULL, result TEXT, expires_at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS attached_workers (id TEXT PRIMARY KEY, entry TEXT NOT NULL, source TEXT NOT NULL);
         """)
+        // A kernel from before phones could prove themselves.
+        if try !db.rows("PRAGMA table_info(approver_requests)").contains(where: { $0["name"]?.string == "attested" }) {
+            try db.run("ALTER TABLE approver_requests ADD COLUMN attested INTEGER NOT NULL DEFAULT 0")
+        }
     }
 
     // MARK: meta

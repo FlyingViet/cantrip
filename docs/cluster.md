@@ -22,23 +22,29 @@ and sign-ins, then pending join requests, secret names (never values), leases an
 1. On the new device open Cantrip and choose **Get This Device Adopted…** (first run, or
    Settings › Devices) and confirm with Touch ID, your password or Windows Hello. It shows
    *Ready to adopt* and a six-digit code.
-2. On your main device, or a paired iPhone, iPad or Mac on the same network, open
+   Not in front of it? In Cantrip on an iPhone or iPad paired with the new device, open
+   Settings › Devices › **Get This Device Adopted…** and confirm with Face ID or Touch ID. The code
+   shows there instead.
+2. On your main device, or an iPhone, iPad or Mac paired with it, open
    Settings › Devices. The new device appears under **Add a device** within about 20 seconds;
    **Find a Device to Adopt** looks right away.
 3. Tap **Adopt**, type the code and confirm with Face ID, Touch ID, your password or Windows
    Hello. The new device then says it joined.
 
-Both devices need Tailscale, because that is how they talk afterwards; the main one needs
+The new and the main device have to be on the same network. You don't: a paired iPhone or iPad
+does all of this from anywhere. Both devices need Tailscale, because that is how they talk afterwards; the main one needs
 Tailscale Serve on.
 
-- The new device offers itself only while that window is open, and only on Wi-Fi and Ethernet.
-  A request over Tailscale, a relay or the browser is refused.
-- The code changes every five minutes and after three wrong tries; ten wrong tries close the
-  window. It is never sent, logged or shown in Settings.
+- The new device offers itself only on Wi-Fi and Ethernet, and only to a device on the same
+  network. While it does, Settings › Devices says so and has **Stop Offering This Device**, also on
+  a paired phone. It stops when its window closes, and by itself after 15 minutes.
+- The code changes every five minutes and after three wrong tries; ten wrong tries stop the
+  offer. It is never logged, in the settings API or in a screen capture. The one place it is sent
+  is an iPhone or iPad that proved itself, encrypted for that phone.
 - A device already in a cluster can't be adopted. One that left can be again only after you
   choose **Allow Adopting This Device** on that device. **Don't Allow Adopting This Device**
   turns it off for good.
-- Agents can't open the window, read the code or adopt.
+- Agents, Windows and Mac clients and the browser can't get the code; agents can't adopt either.
 - A phone that has never approved anything has to be set up once
   ([below](#let-a-phone-approve)).
 
@@ -62,9 +68,17 @@ signed by a removed or revoked key, widens the roles it asked for, or carries th
 ### Let a phone approve
 
 On the phone: Settings › Devices › **Use This Device to Approve…**. It makes a P-256 key in the
-Secure Enclave, used only after Face ID or Touch ID, and sends the public half. Then confirm
-that phone once in Cantrip on the coordinator. Until then its approval buttons stay locked and
-say why. The coordinator can stop a phone from approving at any time. The Home window inside
+Secure Enclave, used only after Face ID or Touch ID, and sends the public half.
+
+- **The first iPhone or iPad, while the coordinator is still alone:** it can approve right away,
+  from any network. Apple's App Attest shows the coordinator that it is the real Cantrip app on a
+  real iPhone, which no agent can imitate.
+- **Any later one, a Mac, or a phone that can't prove that:** confirm it once in Cantrip on the
+  coordinator and check that both show the same key. Until then its approval buttons stay locked
+  and say why. This also goes for a phone whose app was removed or whose Face ID was set up again.
+
+The coordinator can stop a phone from approving at any time. Who may approve from where, and what
+this leaves open, is in the [design](distributed-control-plane.md#102-trust). The Home window inside
 Cantrip.app has no key of its own: it approves for its own Mac, through that Mac's check.
 
 ## Devices page
@@ -159,7 +173,8 @@ from a checkout of the release:
 ## Try it without touching a live host
 
 `Clients/CantripGatewayMac/windows/tests/clusterDemoHost.ts` starts a throwaway cluster on this computer: two
-devices, a third asking to join and one showing *Ready to adopt*. `CantripClusterDevicesUITests` (iPhone, iPad and Duo simulators) and
+devices, a third asking to join and one showing *Ready to adopt*; and, for a simulator that stands in for a
+phone Apple vouches for, a main device with no cluster yet and a new device whose code nobody can see. `CantripClusterDevicesUITests` (iPhone, iPad and Duo simulators) and
 `ClusterDevicesMacRenderTests` enrol, get a wrong code refused, approve and take screenshots against it.
 
 ## Limits in phase 1
@@ -167,6 +182,8 @@ devices, a third asking to join and one showing *Ready to adopt*. `CantripCluste
 - The Mac host doesn't check a joining device's Tailscale identity yet, so every join needs the code.
 - Adopting on a Windows PC works through physical network adapters only. If its network runs through a
   Hyper-V virtual switch, or the PC has no Windows Hello, use `cantrip cluster join`.
+- App Attest hasn't been tried on a real iPhone yet, and needs an iOS version that says how the app was
+  installed. A phone that can't prove itself is told so and uses the device's own screen.
 - A Tailscale subnet router or a VPN that rewrites addresses can make a distant device look local. The code
   and your approval still protect the new device.
 - A Windows host lists a shared tool server that runs over a URL but doesn't install it.

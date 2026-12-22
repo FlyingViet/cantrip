@@ -9,7 +9,7 @@ import { actionRequest, normalizeManifest, settingsValues } from "../src/gateway
 import { projectSettingsManifest } from "../src/gateway/ui/settings/settingsProjection";
 import { settingsBridgeRequest } from "../src/main/settingsBridge";
 
-const fixture = JSON.parse(readFileSync(join(__dirname, "../../../../Tests/Fixtures/cluster/devices-page.json"), "utf8")) as { cases: Array<{ sections: SettingsSection[] }> };
+const fixture = JSON.parse(readFileSync(join(__dirname, "../../../../Tests/Fixtures/cluster/devices-page.json"), "utf8")) as { cases: Array<{ sections: SettingsSection[] }>; adoption: Array<{ section: SettingsSection }> };
 const manifests = fixture.cases.map((c) => normalizeManifest({ version: 1, revision: "r", mac: "Desk", pages: [{ id: "macs", title: "Devices", sections: c.sections }] })!);
 
 describe("the Devices page in the Windows Settings window", () => {
@@ -23,6 +23,24 @@ describe("the Devices page in the Windows Settings window", () => {
     }
   });
 
+  it("never gets a new device's code, but can stop its offer", () => {
+    let locked = 0, stops = 0;
+    for (const { section } of fixture.adoption) {
+      const manifest = normalizeManifest({ version: 1, revision: "r", mac: "Desk", pages: [{ id: "macs", title: "Devices", sections: [section] }] })!;
+      const fields = projectSettingsManifest(manifest, settingsValues(manifest)).devices.primary.flatMap((s) => s.section.fields);
+      for (const f of fields.filter((f) => f.signed?.kind === "code")) {
+        locked += 1;
+        expect([f.readOnly, f.readOnlyReason]).toEqual([true, expect.stringContaining("Use Cantrip on your iPhone")]);
+      }
+      for (const f of fields.filter((f) => f.key === "cluster.adoptable.stop")) {
+        stops += 1;
+        expect(f.readOnly ?? false).toBe(false);
+        expect(settingsBridgeRequest({ method: "POST", body: actionRequest(f.key, undefined) })).toHaveProperty("method");
+      }
+    }
+    expect(Math.min(locked, stops)).toBeGreaterThan(0);
+  });
+
   it("says what an approval covers, and takes six digits", () => {
     const signed = manifests.flatMap((m) => m.pages[0].sections).flatMap((s) => s.fields).filter((f) => f.signed);
     expect(new Set(signed.map((f) => f.signed!.kind))).toEqual(new Set(["join", "remove", "revoke", "share"]));
@@ -32,7 +50,7 @@ describe("the Devices page in the Windows Settings window", () => {
     const adopted = { kind: "join", name: "nas", tier: "member", roles: ["runner"], tailnetNode: "", adopt: true };
     expect([approvalCopy(adopted).title, approvalCopy(adopted).action]).toEqual(["Adopt nas?", "Adopt"]);
     expect(approvalCopy(adopted).rows).toContainEqual(["Identity", "Checked by the code"]);
-    expect(codeHelp(adopted)).toContain("Ready to adopt");
+    expect(codeHelp(adopted)).toContain("or in Cantrip on your iPhone");
     expect(codeHelp({ ...adopted, adopt: undefined })).toContain("didn't come over Tailscale");
     expect(approvalCopy({ kind: "remove", name: "nas", lost: true }).detail).toContain("list of secrets");
     expect(approvalCopy({ kind: "remove", name: "nas" }).destructive).toBe(true);

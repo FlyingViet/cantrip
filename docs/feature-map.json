@@ -456,11 +456,12 @@
       "ownerPaths": [
         "Clients/CantripIOS/Sources/Cluster/ClusterApproval.swift",
         "Clients/CantripIOS/Sources/Cluster/ClusterApprovalViews.swift",
+        "Clients/CantripIOS/Sources/Cluster/ClusterPhoneProof.swift",
         "Clients/CantripIOS/Sources/Settings/CantripSettingsManifest.swift",
         "Clients/CantripIOS/Sources/Settings/SettingsPages.swift",
         "Clients/CantripIOS/Tests/ClusterApprovalTests.swift"
       ],
-      "navigation": "On the new device open Cantrip and choose Get This Device Adopted. On the iPhone: Settings -> Devices -> Adopt <name>, type its code, confirm.",
+      "navigation": "On the new device open Cantrip and choose Get This Device Adopted, or do that on an iPhone paired with it, which then shows the code. On the iPhone, with the main device selected: Settings -> Devices -> Adopt <name>, type its code, confirm. Any network works for the iPhone.",
       "driver": "xcuitest",
       "simDevice": "iPhone",
       "spec": {
@@ -471,7 +472,9 @@
       },
       "proof": {
         "assertions": [
-          "Adopting says where the code is and signs exactly what a join signs; a plain join keeps its own words."
+          "Adopting says where the code is and signs exactly what a join signs; a plain join keeps its own words.",
+          "A phone that can prove itself sends Apple's statement over the host's challenge and approves at once; one that can't waits for the main device.",
+          "A new device's code opens only from the host the challenge named, for that request, and is never in a description or a dump."
         ]
       }
     },
@@ -1938,12 +1941,16 @@
         "Sources/Cantrip/Cluster/ClusterHost.swift",
         "Sources/CantripCluster/ClusterPAKE.swift",
         "Sources/CantripCluster/ClusterAdoption.swift",
+        "Sources/CantripCluster/AppAttest.swift",
         "Sources/Cantrip/Cluster/ClusterAdoptionHost.swift",
         "Sources/Cantrip/Cluster/AdoptionNetwork.swift",
         "Sources/Cantrip/Cluster/AdoptionScreen.swift",
         "Tests/ClusterKernelTests/ClusterPAKEXCTests.swift",
         "Tests/ClusterKernelTests/ClusterAdoptionXCTests.swift",
         "Tests/ClusterHostTests/ClusterAdoptionHostXCTests.swift",
+        "Tests/ClusterHostTests/ClusterPhoneFromAnywhereXCTests.swift",
+        "Tests/ClusterHostTests/AppAttestXCTests.swift",
+        "Tests/Fixtures/cluster/app-attest.json",
         "Tests/Fixtures/cluster/adoption.json",
         "Sources/Cantrip/Cluster/ClusterCLI.swift",
         "Tests/ClusterKernelTests/ClusterParityXCTests.swift",
@@ -1985,7 +1992,9 @@
           "One device answers Settings exactly as v1.1.39 did; an added Cluster name field fails the same comparison",
           "A paired phone approves with one signature and each refusal has an accepted twin",
           "The browser draws the same Devices page with every approval locked",
-          "A device showing Ready to adopt is found on the local network, adopted with its six-digit code and listed; a wrong code, another network, a device already in a cluster and an agent are refused, each beside its accepted twin"
+          "A device showing Ready to adopt is found on the local network, adopted with its six-digit code and listed; a wrong code, a new device on another network, a device already in a cluster and an agent are refused, each beside its accepted twin",
+          "A paired iPhone on another network is set up as the first approver, adopts and approves a join with nobody at the main device; a phone Apple doesn't vouch for, a later phone and a cluster of two still need the main device",
+          "An iPhone gets a new device's code encrypted for it; the code is in no log, settings answer, notice or capture, and the offer stops from anywhere and after 15 minutes"
         ]
       }
     },
@@ -2016,6 +2025,7 @@
         "Clients/CantripGatewayMac/windows/tests/cluster-client.test.ts",
         "Clients/CantripGatewayMac/windows/src/main/host/cluster/pake.ts",
         "Clients/CantripGatewayMac/windows/src/main/host/cluster/adoption.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/cluster/appAttest.ts",
         "Clients/CantripGatewayMac/windows/src/main/host/cluster/adoptionHost.ts",
         "Clients/CantripGatewayMac/windows/src/main/host/cluster/adoptionNetwork.ts",
         "Clients/CantripGatewayMac/windows/src/main/host/cluster/adoptionPage.ts",
@@ -2023,6 +2033,7 @@
         "Clients/CantripGatewayMac/windows/src/main/host/cluster/mdns.ts",
         "Clients/CantripGatewayMac/windows/tests/cluster-pake.test.ts",
         "Clients/CantripGatewayMac/windows/tests/cluster-adoption.test.ts",
+        "Clients/CantripGatewayMac/windows/tests/cluster-phone-anywhere.test.ts",
         "Clients/CantripGatewayMac/windows/tests/mdns.test.ts",
         "Clients/CantripGatewayMac/windows/tests/clusterDemoHost.ts",
         "Clients/CantripGatewayMac/windows/member/smoke.sh",
@@ -2048,6 +2059,7 @@
           "tests/cluster-client.test.ts",
           "tests/cluster-pake.test.ts",
           "tests/cluster-adoption.test.ts",
+          "tests/cluster-phone-anywhere.test.ts",
           "tests/mdns.test.ts"
         ]
       },
@@ -2060,7 +2072,9 @@
           "One device answers Settings exactly as v1.1.39 did; an added Cluster name field and the real Devices page fail the same comparison",
           "A paired phone approves with one signature, and each refusal (wrong code, forged, replayed, widened, revoked) has an accepted twin",
           "A member refuses unsigned, forged and replayed signed settings",
-          "A device is found on the local network, adopted with the right code and listed; a wrong code, another network, a device already in a cluster and an agent are refused, each beside its accepted twin",
+          "A device is found on the local network, adopted with the right code and listed; a wrong code, a new device on another network, a device already in a cluster and an agent are refused, each beside its accepted twin",
+          "A paired iPhone on another network is set up as the first approver, adopts and approves a join with nobody at the main device; a phone Apple doesn't vouch for, a later phone and a cluster of two still need the main device",
+          "An iPhone gets a new device's code encrypted for it; the code is in no log, settings answer, notice or capture, and the offer stops from anywhere and after 15 minutes",
           "What this host announces and finds matches the Mac's own Bonjour (mdns.test.ts, on a Mac)"
         ]
       }

@@ -1,5 +1,5 @@
 // Local adoption on the Windows host (design sections 10.2 and 19.4): the *Ready to adopt* screen of a new
-// device, and the main device's Find and Adopt. Nothing runs between two requests except an open screen.
+// device, the main device's Find and Adopt, and what an owner's iPhone may do from anywhere. Nothing runs between two requests except an open screen.
 // Mirrors AdoptionScreen.swift and ClusterAdoptionHost.swift.
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -9,18 +9,19 @@ import { ADOPTION_SERVICE, AdoptableDevice, AdoptionByMain, adoptionError, newOf
 import { AdoptionLink, bonjour, findDevices, isDirect, localAddresses, type Browse, type FoundDevice, type Interfaces } from "./adoptionNetwork";
 import { addAdoption, adoptablePath, adoptionAllowed, adoptionSection, type AdoptionView } from "./adoptionPage";
 import { BUNDLE_LABELS, MCP_KEY, POLICY_KEY, SKILLS_KEY } from "./bundles";
-import { hashHex, sign, type DeviceKeyPair } from "./crypto";
+import { checkAttestation, PhoneChallenges, phoneCodeText, phoneEnrollText, readAttestation, sealCode } from "./appAttest";
+import { b64, hashHex, sign, verify, type DeviceKeyPair } from "./crypto";
 import { SIGNED_REASON, type Json, type ShareItem } from "./devicesPage";
 import { ClusterError } from "./errors";
 import type { HostMember } from "./hostMember";
-import type { ClusterKernel } from "./kernel";
+import { type ClusterKernel, plainName } from "./kernel";
 import { sanitizeId, writePrivate } from "./member";
 import { announce } from "./mdns";
 import { approvalText, settingText, type JoinApproval, type Role } from "./protocol";
 import { SCOPES } from "./scopes";
-import { SettingsRefusal, SIGNED_LABELS, type Approval } from "./settings";
+import { SettingsRefusal, SIGNED_LABELS, waitingMessage, type Approval } from "./settings";
 
-/** What the window shows. The code is only here and in the window: not in the log, the settings API or an announcement. */
+/** What the window shows. The code is only here, in the window, and sealed for the owner's iPhone: not in the log, the settings API or an announcement. */
 export type ScreenState =
   | { kind: "off" | "joining" }
   | { kind: "ready"; code: string; expiresAt: number }
@@ -42,16 +43,27 @@ export interface AdoptionDeps {
   announce?: typeof announce;
   /** Asks the owner at this PC; throws unless they said yes. */
   confirm(reason: string): Promise<void>;
+  /** Tests bring their own root. */
+  attest?: typeof checkAttestation;
+  notify?: (title: string, body: string) => void;
 }
 
 const MAXIMUM_LINKS = 4;
 const MESSAGE_SECONDS = 10;
+/** It never stays open unseen: this long after the owner last asked for it, it stops. */
+export const OFFERS_FOR_MS = 15 * 60_000;
 
-/** This PC offering itself: while the window shows the code, it listens on its Wi-Fi and Ethernet addresses. */
+/** This PC offering itself: it listens on its Wi-Fi and Ethernet addresses until the window closes, the owner stops it or nobody came for 15 minutes. */
 export class AdoptionScreen {
   state: ScreenState = { kind: "off" };
   /** Where it listens. */
   places: Array<{ host: string; port: number }> = [];
+  /** The owner confirmed at this PC. A phone can start the offer, but doesn't put the code on this screen. */
+  confirmedHere = false;
+  /** The phone the code went to. */
+  sentTo: string | null = null;
+  private asked = 0;
+  private stopped = 0;
   private device: AdoptableDevice | null = null;
   private servers: Server[] = [];
   private announced: Array<{ stop(): void }> = [];
@@ -67,6 +79,13 @@ export class AdoptionScreen {
     return this.device?.offer.publicKey ?? null;
   }
 
+  /** For the Devices page: "ready", "joining", or why it stopped a moment ago. */
+  get offering(): string | null {
+    if (this.state.kind === "failed") return this.d.now() - this.stopped < OFFERS_FOR_MS ? this.state.reason : null;
+    if (this.state.kind === "joining") return "joining";
+    return this.device ? "ready" : null;
+  }
+
   /** Why this PC can't be adopted, or null. Checked again for every connection. */
   refusal(): string | null {
     const m = this.d.member.membership();
@@ -77,16 +96,39 @@ export class AdoptionScreen {
     return null;
   }
 
-  async open(): Promise<void> {
-    if (this.device) return this.tell(this.state);
+  private check(): void {
+    if (this.state.kind === "joining") throw adoptionError("busy");
     const reason = this.refusal();
     if (reason) throw new SettingsRefusal(409, reason);
-    if (!this.d.showScreen) throw new SettingsRefusal(409, "Open Cantrip on this PC to show its code.");
-    // Whoever reads the code can take this PC into their cluster, and any program running as the owner could press the button.
-    await this.d.confirm("Show a code that lets another device adopt this PC");
-    if (this.device) return this.tell(this.state);
-    const now = this.refusal();
-    if (now) throw new SettingsRefusal(409, now);
+  }
+
+  async open(): Promise<void> {
+    if (!this.device || !this.confirmedHere) {
+      this.check();
+      if (!this.d.showScreen) throw new SettingsRefusal(409, "Open Cantrip on this PC to show its code.");
+      // Whoever reads the code can take this PC into their cluster, and any program running as the owner could press the button.
+      await this.d.confirm("Show a code that lets another device adopt this PC");
+    }
+    await this.start(true);
+  }
+
+  /** The code for an iPhone that proved itself (`sendCode`), good for long enough to type it elsewhere. */
+  async openForPhone(name: string): Promise<{ code: string; expiresAt: number }> {
+    await this.start(false);
+    if (!this.device) throw new SettingsRefusal(409, this.state.kind === "failed" ? this.state.reason : "This PC stopped offering itself. Try again.");
+    this.device.renewIfUnder(120_000, this.d.now());
+    this.sentTo = name;
+    return { code: this.device.code, expiresAt: this.device.offer.expiresAt };
+  }
+
+  private async start(here: boolean): Promise<void> {
+    this.check();
+    this.asked = this.d.now();
+    if (this.device) {
+      if (here) this.confirmedHere = true;
+      return this.show(this.device);
+    }
+    this.confirmedHere = here;
     const name = this.d.hostName();
     const device = new AdoptableDevice(newOffer(sanitizeId(name), name.slice(0, 64), (process.platform === "win32" ? version() : "Windows").slice(0, 64), this.d.deviceKey().publicKey), this.d.now(), (text) => sign(text, this.d.deviceKey().secretKey));
     this.device = device;
@@ -111,15 +153,26 @@ export class AdoptionScreen {
       this.stop({ kind: "failed", reason: "This PC couldn't announce itself on the network. Check Wi-Fi or Ethernet, then try again." });
       return;
     }
-    this.timer = setInterval(() => device.refresh(this.d.now()), 1000);
+    this.timer = setInterval(() => this.tick(), 1000);
     this.timer.unref();
     this.show(device);
     this.d.log?.("cluster: showing Ready to adopt");
   }
 
+  /** Every second while it offers itself. */
+  tick(): void {
+    const { device } = this;
+    if (!device) return;
+    if (!device.current && this.state.kind === "ready" && this.d.now() - this.asked >= OFFERS_FOR_MS) {
+      this.d.log?.("cluster: stopped showing Ready to adopt after 15 minutes");
+      this.stop({ kind: "off" });
+      this.d.refresh();
+    } else device.refresh(this.d.now());
+  }
+
   private tell(state: ScreenState): void {
     this.state = state;
-    this.d.showScreen?.(state);
+    if (this.confirmedHere) this.d.showScreen?.(state);
   }
 
   private show(device: AdoptableDevice): void {
@@ -141,6 +194,7 @@ export class AdoptionScreen {
       this.links.clear();
     }
     [this.timer, this.announced, this.servers, this.places, this.device] = [null, [], [], [], null];
+    [this.sentTo, this.stopped] = [null, this.d.now()];
     this.tell(next);
   }
 
@@ -229,6 +283,7 @@ export class ClusterAdoption {
   private finding: Promise<void> | null = null;
   private readonly adopting = new Set<string>();
   private readonly interfaces: Interfaces;
+  private readonly challenges = new PhoneChallenges();
 
   constructor(private readonly d: MainAdoptionDeps) {
     this.screen = new AdoptionScreen(d);
@@ -245,10 +300,12 @@ export class ClusterAdoption {
     return !!this.d.kernel()?.clusterId;
   }
 
-  /** Null while there's nothing found, so a single device's revision stays what it was. */
+  /** Null while there's nothing found or offered, so a single device's revision stays what it was. */
   stamp(): string | null {
-    const ids = this.current().map((f) => f.id);
-    return ids.length ? hashHex(ids.join(",")) : null;
+    const parts = this.current().map((f) => f.id);
+    const { offering, sentTo } = this.screen;
+    if (offering) parts.push(`${offering}|${sentTo ?? ""}`);
+    return parts.length ? hashHex(parts.join(",")) : null;
   }
 
   private view(local: boolean): AdoptionView {
@@ -260,7 +317,7 @@ export class ClusterAdoption {
         ...[POLICY_KEY, MCP_KEY, SKILLS_KEY].map((key) => ({ key, label: BUNDLE_LABELS[key], value: "", revision: 0 })),
         ...SCOPES.clusterSigned.map((key) => ({ key, label: SIGNED_LABELS[key] ?? key, value: "", revision: 0 })),
       ],
-      found: devices,
+      found: devices, offering: this.screen.offering, sentTo: this.screen.sentTo,
     };
   }
 
@@ -272,20 +329,30 @@ export class ClusterAdoption {
     return addAdoption(manifest, this.view(local));
   }
 
-  /** Null when it isn't an adoption action. `direct`: the paired device's connection never left the local network. */
-  async perform(action: string, code: Approval, local: boolean, direct: () => Promise<boolean>): Promise<Json | null> {
+  /** Null when it isn't an adoption action. */
+  async perform(action: string, json: Json, code: Approval, local: boolean): Promise<Json | null> {
     const isAdopt = action.startsWith("cluster.adopt.");
     const m = this.d.member.membership();
     const enrollsFirst = action === "cluster.enroll" && !this.hasCluster && !m;
-    if (!isAdopt && !enrollsFirst && action !== "cluster.find" && action !== "cluster.look" && !action.startsWith("cluster.adoptable.")) return null;
+    const attests = action === "cluster.enroll" && json.attestation != null;
+    if (!isAdopt && !enrollsFirst && !attests && action !== "cluster.challenge" && action !== "cluster.find" && action !== "cluster.look" && !action.startsWith("cluster.adoptable.")) return null;
     if (m) throw new SettingsRefusal(409, `Add devices on ${m.cluster?.coordinatorName ?? "the main device"}.`);
+    // The next four are for a phone on any network: what it proves about itself counts, not where it is.
+    if (action === "cluster.challenge") return { nonce: this.challenges.issue(this.d.now()), host: this.d.deviceKey().publicKey };
+    if (action === "cluster.adoptable.stop") {
+      if (this.screen.state.kind === "joining") throw adoptionError("busy");
+      this.screen.close();
+      this.d.log?.("cluster: stopped showing Ready to adopt");
+      return { message: "This device no longer offers itself." };
+    }
+    if (action === "cluster.adoptable.code") return this.sendCode(json);
+    if (attests) return this.enroll(json);
     if (action.startsWith("cluster.adoptable.")) {
       if (!local) throw new SettingsRefusal(403, `Do this on ${this.d.hostName()}.`);
       return this.offerSelf(action);
     }
-    // Over Tailscale, a relay or the browser the other end isn't in this PC's subnet.
-    if (!local && !(await direct())) throw adoptionError("not-local");
     if (enrollsFirst) {
+      this.notOffering();
       // The phone's request waits in the cluster this founds; the owner still confirms it on this PC.
       this.d.found();
       return null;
@@ -309,6 +376,56 @@ export class ClusterAdoption {
     } finally {
       this.adopting.delete(id);
     }
+  }
+
+  // ---- a phone that proves itself (design section 10.2, "Approving from anywhere") ----
+
+  /** Founding a cluster would end an offer the owner is in the middle of. */
+  private notOffering(): void {
+    if (this.hasCluster || !["ready", "joining"].includes(this.screen.offering ?? "")) return;
+    throw new SettingsRefusal(409, "This device is ready to be adopted by another one. Stop that first, then set up approving here.");
+  }
+
+  /** The challenge is used up first, whatever follows. A failed proof is refused, never treated as no proof. */
+  private proven(json: Json, text: (host: string, nonce: string) => string): string {
+    const given = readAttestation(json.attestation);
+    if (!given) throw new SettingsRefusal(403, `Use Cantrip on your iPhone, or do this on ${this.d.hostName()}.`);
+    const now = this.d.now();
+    try {
+      this.challenges.take(given.nonce, now);
+      const statement = text(this.d.deviceKey().publicKey, given.nonce);
+      (this.d.attest ?? checkAttestation)(given, statement, now);
+      return statement;
+    } catch (e) {
+      this.d.log?.(`cluster: refused a phone (${e instanceof ClusterError ? e.code : "error"})`);
+      throw e;
+    }
+  }
+
+  private enroll(json: Json): Json {
+    const who = json.approver as Record<string, unknown> | undefined;
+    const { id, name, publicKey, signature } = who ?? {};
+    if (typeof id !== "string" || typeof name !== "string" || typeof publicKey !== "string" || typeof signature !== "string") throw new SettingsRefusal(422, "Update Cantrip on this device to approve with it.");
+    const text = this.proven(json, (host, nonce) => phoneEnrollText(host, nonce, { id, name, publicKey }));
+    if (b64.dec(publicKey).length !== 65 || !verify(text, signature, publicKey)) throw new SettingsRefusal(403, "That request does not verify, so nothing changed.");
+    this.notOffering();
+    const { request, approves } = this.d.found().enrollAttested({ id, name, publicKey }, this.d.now(), (t) => sign(t, this.d.deviceKey().secretKey));
+    if (!approves) return { message: waitingMessage(this.d.hostName(), request) };
+    this.d.log?.(`cluster: ${request.id} may approve, the first phone here, confirmed by Apple`);
+    this.d.notify?.(`${request.name} can approve now`, "It approves for your devices from anywhere. If that wasn't you, stop it in Settings › Devices.");
+    return { message: `${request.name} can approve now.`, approves: true };
+  }
+
+  private async sendCode(json: Json): Promise<Json> {
+    const name = typeof json.name === "string" ? json.name : "", key = typeof json.key === "string" ? json.key : "";
+    const text = this.proven(json, (host, nonce) => phoneCodeText(host, nonce, name, key));
+    if (b64.dec(key).length !== 65) throw new ClusterError("bad-key", "Malformed key.");
+    const phone = plainName(name) || "an iPhone";
+    const { code, expiresAt } = await this.screen.openForPhone(phone);
+    const sealed = sealCode(code, expiresAt, text, key, (t) => sign(t, this.d.deviceKey().secretKey));
+    this.d.log?.(`cluster: sent the adoption code to ${phone}`);
+    this.d.notify?.(`Code sent to ${phone}`, "It lets another device on this network adopt this one. If that wasn't you, choose Stop Offering This Device in Settings › Devices.");
+    return { sealed };
   }
 
   private async offerSelf(action: string): Promise<Json> {

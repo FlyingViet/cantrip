@@ -17,7 +17,8 @@ final class SingleDeviceSettingsParityXCTests: XCTestCase {
     static func added(_ view: String) -> [String] {
         if view == "onboarding" { return ["\"onboarding.adopt\""] }
         return [" section adoption “Add a device” fields,footer,id,title", "  cluster.find action “Find a Device to Adopt” [] -"]
-            + (view.hasSuffix("local") ? ["  cluster.adoptable.show action “Get This Device Adopted…” [] -", "  cluster.adoptable.off action “Don't Allow Adopting This Device” [] -"] : [])
+            + (view.hasSuffix("local") ? ["  cluster.adoptable.show action “Get This Device Adopted…” [] -", "  cluster.adoptable.off action “Don't Allow Adopting This Device” [] -"]
+               : ["  cluster.adoptable.code action “Get This Device Adopted…” [readOnly] - +signed"])
     }
 
     /// `lines` without exactly those lines, once, together and in order.

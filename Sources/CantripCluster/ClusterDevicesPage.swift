@@ -55,7 +55,7 @@ public struct DevicesView: Codable {
         public var nonce: String
         public var expiresAt: Int64
     }
-    public struct Client: Codable { public var id, name, publicKey: String }
+    public struct Client: Codable { public var id, name, publicKey: String; public var attested: Bool? }
     public struct Secret: Codable { public var name: String; public var version: Int; public var scope: SecretScope; public var recipients: [String]; public var pending: [String] }
     public struct Audit: Codable { public var seq: Int; public var secret: String; public var version: Int; public var device, job: String; public var at: Int64 }
     public struct Lease: Codable { public var resource, holder, deviceId: String; public var generation: Int; public var expiresAt: Int64 }
@@ -101,7 +101,7 @@ public struct DevicesView: Codable {
                     roles: $0.requestedRoles.map(\.rawValue), nonce: $0.nonce, expiresAt: $0.expiresAt)
         }
         approvers = k.approvers().map { Client(id: $0.id, name: $0.name, publicKey: $0.publicKey) }
-        approverRequests = k.approverRequests(now: now).map { Client(id: $0.id, name: $0.name, publicKey: $0.publicKey) }
+        approverRequests = k.approverRequests(now: now).map { Client(id: $0.id, name: $0.name, publicKey: $0.publicKey, attested: $0.attested) }
         secrets = k.secretList().map { Secret(name: $0.name, version: $0.version, scope: $0.scope, recipients: $0.recipients, pending: $0.pending) }
         audit = k.auditEntries().suffix(20).reversed().map { Audit(seq: $0.seq, secret: $0.secret, version: $0.version, device: $0.device, job: $0.job, at: $0.at) }
         auditProblem = k.verifyAudit().map { "Entry \($0.seq): \($0.reason)" } ?? ""
@@ -285,7 +285,7 @@ public enum ClusterDevicesPage {
             approvers.append(signed("cluster.revoke.\(a.id)", "Stop \(a.name) From Approving…", ["kind": "revoke", "id": a.id, "name": a.name, "publicKey": a.publicKey, "epoch": v.epoch], destructive: true))
         }
         for a in v.approverRequests {
-            approvers.append(info("cluster.waiting.\(a.id)", a.name, "Asks to approve · key \(ClusterCrypto.fingerprint(a.publicKey)). Check that it shows the same key.", tone: "warning"))
+            approvers.append(info("cluster.waiting.\(a.id)", a.name, "\(a.attested == true ? "" : "Unverified · ")Asks to approve · key \(ClusterCrypto.fingerprint(a.publicKey)). Check that it shows the same key.", tone: "warning"))
             var trust = action("cluster.trust.\(a.id)", "Let \(a.name) Approve…")
             if !v.local {
                 trust["readOnly"] = true

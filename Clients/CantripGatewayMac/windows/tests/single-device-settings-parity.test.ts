@@ -56,13 +56,16 @@ function snapshots(module: Pick<typeof current, "HostConfigStore">): Json {
 const added = (local: boolean): Json => ({
   id: "adoption", title: "Add a device",
   fields: [
-    { key: "cluster.find", type: "action", label: "Find a Device to Adopt", help: "Looks for devices on this network that show Ready to adopt." },
+    { key: "cluster.find", type: "action", label: "Find a Device to Adopt", help: "Looks for devices on Example PC's network that show Ready to adopt." },
     ...(local ? [
       { key: "cluster.adoptable.show", type: "action", label: "Get This Device Adopted…", help: "Shows a code to type on the device it should join." },
       { key: "cluster.adoptable.off", type: "action", label: "Don't Allow Adopting This Device" },
-    ] : []),
+    ] : [
+      { key: "cluster.adoptable.code", type: "action", label: "Get This Device Adopted…", help: "Shows a code to type on the device it should join.",
+        readOnly: true, readOnlyReason: "Use Cantrip on your iPhone, or do this on Example PC.", signed: { kind: "code", host: "Example PC" } },
+    ]),
   ],
-  footer: "On the new device, open Cantrip and choose Get This Device Adopted. Both have to be on the same network.",
+  footer: "On the new device, open Cantrip and choose Get This Device Adopted. The two devices have to be on the same network; you can be anywhere.",
 });
 /** `manifest` without exactly that section, once, at the end of the Devices page. */
 function before(manifest: Json, local: boolean): Json {

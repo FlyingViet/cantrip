@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import SwiftUI
 import XCTest
 @testable import Hermes
 
@@ -60,7 +61,93 @@ final class ClusterApprovalTests: XCTestCase {
         XCTAssertThrowsError(try signed(["kind": "join", "requestId": "r"]).text(signerId: "p"), "nor an incomplete one")
     }
 
+    /// A phone's proof and the code sealed for it, byte for byte as both hosts make them.
+    func testTheProofAndTheSealedCodeMatchTheHosts() throws {
+        let f = try fixture("app-attest.json"), i = try XCTUnwrap(f["input"] as? [String: String]), s = try XCTUnwrap(f["sealed"] as? [String: Any])
+        let challenge = ClusterPhoneProof.Challenge(nonce: i["nonce"]!, host: i["host"]!), codeText = try XCTUnwrap(f["codeText"] as? String)
+        XCTAssertEqual(try ClusterPhoneProof.enrollText(challenge, ClusterApprover(id: i["id"]!, name: i["name"]!, publicKey: i["key"]!)), f["enrollText"] as? String)
+        XCTAssertEqual(try ClusterPhoneProof.codeText(challenge, name: i["name"]!, key: i["key"]!), codeText)
+        let host = Curve25519.Signing.PrivateKey(), hostKey = host.publicKey.rawRepresentation.base64EncodedString()
+        let key = try P256.KeyAgreement.PrivateKey(rawRepresentation: Data(base64Encoded: s["phonePrivate"] as! String)!)
+        let signature = try host.signature(for: Data((f["answerText"] as! String).utf8)).base64EncodedString()
+        func sealed(_ expires: Int64 = 1_800_000_000_000) -> ClusterSealedCode { ClusterSealedCode(key: s["key"] as! String, box: s["box"] as! String, signature: signature, expiresAt: expires) }
+        let code = try sealed().open(text: codeText, with: key, host: hostKey)
+        XCTAssertEqual(code.code, s["code"] as? String)
+        XCTAssertThrowsError(try sealed(1_800_000_000_001).open(text: codeText, with: key, host: hostKey), "a changed expiry")
+        XCTAssertThrowsError(try sealed().open(text: codeText + " ", with: key, host: hostKey), "another request")
+        XCTAssertThrowsError(try sealed().open(text: codeText, with: key, host: Curve25519.Signing.PrivateKey().publicKey.rawRepresentation.base64EncodedString()), "another device")
+        XCTAssertThrowsError(try sealed().open(text: codeText, with: P256.KeyAgreement.PrivateKey(), host: hostKey), "another phone")
+
+        // Filled in only for that device, only while it counts, and never printed.
+        defer { ClusterAdoptionCode.keep(nil) }
+        ClusterAdoptionCode.keep(code)
+        XCTAssertEqual(ClusterAdoptionCode.current(for: hostKey, now: .distantPast), code.code)
+        XCTAssertNil(ClusterAdoptionCode.current(for: "another", now: .distantPast))
+        var dumped = ""
+        dump(code, to: &dumped)
+        XCTAssertFalse("\(code) \(String(reflecting: code)) \(dumped)".contains(code.code))
+        XCTAssertNil(ClusterAdoptionCode.current(for: hostKey, now: code.expires))
+        XCTAssertNil(ClusterAdoptionCode.current(for: hostKey, now: .distantPast), "gone once it ran out")
+    }
+
+    #if os(iOS)
+    /// The Adopt sheet uses a code this phone was given without showing it: the screen may be recorded or mirrored.
+    func testAFilledInCodeIsNotShownOnTheAdoptSheet() throws {
+        var json = Self.join
+        json["adopt"] = true
+        let field = try JSONDecoder().decode(CantripSettingsManifest.Field.self, from: Data(#"{"key": "cluster.adopt.r1", "type": "action", "label": "Adopt nas…"}"#.utf8))
+        let pending = CantripSettingsStore.PendingApproval(field: field, signed: try signed(json))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        func fields() -> [String] {
+            let window = UIWindow(windowScene: scene)
+            window.rootViewController = UIHostingController(rootView: ClusterApprovalSheet(store: CantripSettingsStore(), pending: pending))
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+            for _ in 0..<10 {
+                window.layoutIfNeeded()
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            }
+            func inside(_ view: UIView) -> [String] { ((view as? UITextField).map { [$0.text ?? ""] } ?? []) + view.subviews.flatMap(inside) }
+            return inside(window)
+        }
+        defer { ClusterAdoptionCode.keep(nil) }
+        XCTAssertEqual(fields(), [""], "control: without one there's a field to type it in")
+        ClusterAdoptionCode.keep(ClusterAdoptionCode(code: "135790", expires: .distantFuture, device: "KEY"))
+        XCTAssertEqual(fields(), [])
+    }
+    #endif
+
+    func testTheCodeIsAskedForOnlyWhereThePhoneCanProveItself() throws {
+        let json = #"{"version": 1, "revision": "r", "mac": "Desk", "pages": [{"id": "macs", "title": "Macs", "sections": [{"id": "adoption", "title": "Add a device", "fields": [{"key": "cluster.adoptable.code", "type": "action", "label": "Get This Device Adopted…", "readOnly": true, "readOnlyReason": "x", "signed": {"kind": "code", "host": "Desk"}}, {"key": "other", "type": "action", "label": "y", "readOnly": true}]}]}]}"#
+        let manifest = try JSONDecoder().decode(CantripSettingsManifest.self, from: Data(json.utf8))
+        XCTAssertEqual(manifest.forPhone(proves: false), manifest)
+        let phone = manifest.forPhone(proves: true).forApprover(nil, available: true)
+        XCTAssertEqual(phone.field("cluster.adoptable.code")?.isReadOnly, false)
+        XCTAssertEqual(phone.field("other")?.isReadOnly, true, "control: nothing else opens")
+        XCTAssertFalse(ClusterPhoneProof().isAvailable(), "a simulator or a Mac can't")
+    }
+
     #if targetEnvironment(simulator)
+    /// Face ID comes before Apple is asked, and without it nothing is.
+    func testSettingUpSignsWhatItAttests() async throws {
+        let challenge = ClusterPhoneProof.Challenge(nonce: "n", host: "h")
+        var steps: [String] = []
+        let key = key { _ in steps.append("Face ID") }
+        var proof = ClusterPhoneProof()
+        proof.certify = { hash in steps.append("Apple"); return ("id", hash) }
+        let (me, text) = try await key.enroll(name: "Phone", reason: "x") { try ClusterPhoneProof.enrollText(challenge, $0) }
+        let attested = try await proof.attest(text, challenge)
+        XCTAssertEqual(steps, ["Face ID", "Apple"])
+        XCTAssertEqual(attested, .init(nonce: "n", keyId: "id", object: Data(SHA256.hash(data: Data(text.utf8))).base64EncodedString()))
+        let publicKey = try P256.Signing.PublicKey(x963Representation: XCTUnwrap(Data(base64Encoded: me.publicKey)))
+        XCTAssertTrue(publicKey.isValidSignature(try .init(rawRepresentation: XCTUnwrap(Data(base64Encoded: me.signature ?? ""))), for: Data(text.utf8)))
+        XCTAssertTrue(text.contains(me.publicKey))
+        do {
+            _ = try await self.key { _ in throw CancellationError() }.enroll(name: "Phone", reason: "x") { try ClusterPhoneProof.enrollText(challenge, $0) }
+            XCTFail("signed without Face ID")
+        } catch is CancellationError {}
+    }
+
     func testOneCheckSignsTheApprovalAndWhatItCarries() async throws {
         var asked: [String] = []
         let key = key { asked.append($0) }
@@ -180,7 +267,7 @@ final class ClusterApprovalTests: XCTestCase {
         json["adopt"] = true
         let adopt = ClusterApprovalCopy(try signed(json), label: "", value: nil)
         XCTAssertEqual([adopt.title, adopt.action, adopt.rows.last?.1], ["Adopt nas?", "Adopt", "Checked by the code"])
-        XCTAssertTrue(adopt.codeHelp.contains("Ready to adopt"))
+        XCTAssertTrue(adopt.codeHelp.contains("or in Cantrip on your iPhone"))
         XCTAssertEqual([join.title, join.action, join.rows.last?.1], ["Let nas join?", "Approve", "Not verified"], "control")
         XCTAssertTrue(join.codeHelp.contains("didn't come over Tailscale"))
         XCTAssertEqual(try signed(json).text(signerId: "p", code: "123456"), try signed(Self.join).text(signerId: "p", code: "123456"), "signed exactly like a join")
@@ -193,6 +280,8 @@ final class ClusterApprovalTests: XCTestCase {
         XCTAssertEqual(try object(.action("cluster.approve.r1", approval: ClusterApproval(code: "123456"))), ["action": "cluster.approve.r1", "approval": ["code": "123456"]])
         XCTAssertEqual(try object(.enroll(ClusterApprover(id: "client:1", name: "Phone", publicKey: "k"))),
                        ["action": "cluster.enroll", "approver": ["id": "client:1", "name": "Phone", "publicKey": "k"]])
+        XCTAssertEqual(try object(.code(name: "Phone", key: "k", proof: .init(nonce: "n", keyId: "i", object: "o"))),
+                       ["action": "cluster.adoptable.code", "name": "Phone", "key": "k", "attestation": ["nonce": "n", "keyId": "i", "object": "o"]])
         XCTAssertEqual(try CantripRemoteAPI.settingsPath(nil), "/api/v1/settings")
         XCTAssertEqual(try CantripRemoteAPI.settingsPath("desk b"), "/api/v1/settings?device=desk%20b")
     }

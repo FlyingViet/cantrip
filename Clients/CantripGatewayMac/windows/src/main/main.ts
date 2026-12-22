@@ -1,6 +1,6 @@
 import {
   app, BrowserWindow, clipboard, dialog, globalShortcut, Menu, MenuItemConstructorOptions, ipcMain, IpcMainEvent, IpcMainInvokeEvent,
-  nativeImage, nativeTheme, net, protocol, safeStorage, session, shell, Tray,
+  nativeImage, nativeTheme, net, protocol, safeStorage, session, shell, Tray, Notification,
 } from "electron";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -1227,6 +1227,7 @@ if (process.argv.includes("--cli")) {
       isPackaged: app.isPackaged,
       onSettingsChanged: () => syncHostLifecycle(),
       showAdoption,
+      showNotice: (title, body) => new Notification({ title, body }).show(),
       onRestart: () => {
         quitting = true;
         globalShortcut.unregisterAll();

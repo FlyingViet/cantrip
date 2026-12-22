@@ -11,7 +11,7 @@ export function adoptionHTML(state: ScreenState): string {
       const at = new Date(state.expiresAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
       body = `<h1>Ready to adopt</h1><p>On the device this PC should join, open Settings \u203a Devices, choose this PC and type this code.</p>
 <p class="code" role="img" aria-label="Code ${state.code.split("").join(" ")}">${spaced}</p><p class="muted">New code at ${escape(at)}</p>
-<p class="muted">Both have to be on the same network. Closing this window stops it.</p>`;
+<p class="muted">Both have to be on the same network. It stops when you close this window, or after 15 minutes.</p>`;
       break;
     }
     case "joining":

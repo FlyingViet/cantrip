@@ -417,10 +417,9 @@ enum ClusterSettings {
     }
 
     /// `{"action": "cluster.…"}`. Nil when it isn't one of ours.
-    /// `direct`: the paired device asked over a connection that never left the local network.
-    static func perform(_ json: [String: Any], _ s: AppSettings, local: Bool, direct: Bool = false) async throws -> [String: Any]? {
+    static func perform(_ json: [String: Any], _ s: AppSettings, local: Bool) async throws -> [String: Any]? {
         guard let action = json["action"] as? String, action.hasPrefix("cluster.") else { return nil }
-        if let adoption = try await ClusterAdoptionHost.shared.perform(action, json, s, local: local, direct: direct) { return adoption }
+        if let adoption = try await ClusterAdoptionHost.shared.perform(action, json, s, local: local) { return adoption }
         // The first approver asks while this Mac is still alone in its cluster.
         guard coordinates || (action == "cluster.enroll" && host.hasCluster) else { throw SettingsManifestError(status: 422, message: "There's no action \(action).") }
         defer { refresh(s) }
@@ -487,13 +486,13 @@ enum ClusterSettings {
                     throw SettingsManifestError(status: 422, message: "Update Cantrip on this device to approve with it.")
                 }
                 let request = try kernel { try $0.requestApprover(id: id, name: who["name"] as? String ?? "", publicKey: key, now: at) }
-                return ["message": "Now open Settings › Devices in Cantrip on \(SettingsManifest.displayName) and let \(request.name) approve. Check that both show \(ClusterCrypto.fingerprint(key))."]
+                return ["message": waiting(request)]
             case "trust":
                 guard local else { throw SettingsManifestError(status: 403, message: "Confirm this once on \(SettingsManifest.displayName).") }
                 guard let request = try kernel({ $0.approverRequests(now: at).first { $0.id == target } }) else {
                     throw SettingsManifestError(status: 404, message: "That device is no longer waiting. Ask again on it.")
                 }
-                try await signatures(&approval, local: true, reason: "let \(request.name) approve for your cluster", { me in
+                try await signatures(&approval, local: true, reason: "let \(request.attested ? "" : "the unverified device ")\(request.name) (key \(ClusterCrypto.fingerprint(request.publicKey))) approve for your cluster", { me in
                     try ClusterText.approver(id: request.id, name: request.name, publicKey: request.publicKey, nonce: request.nonce, signerId: me)
                 }, also: [])
                 try kernel { _ = try $0.addApprover(request.id, signerId: approval.signerId, signature: approval.signature, now: at) }
@@ -539,6 +538,10 @@ enum ClusterSettings {
             }
         } catch { throw failure(error) }
         throw SettingsManifestError(status: 422, message: "There's no action \(action).")
+    }
+
+    static func waiting(_ r: ApproverRequest) -> String {
+        "Now open Settings › Devices in Cantrip on \(SettingsManifest.displayName) and let \(r.name) approve. Check that both show \(ClusterCrypto.fingerprint(r.publicKey))."
     }
 
     /// The one way in, for a join and an adoption alike.
@@ -770,7 +773,7 @@ enum ClusterSettings {
     static func start(_ s: AppSettings = .shared) {}
     static func stamp() -> String? { nil }
     static func decorate(_ object: [String: Any], _ s: AppSettings, local: Bool) -> [String: Any] { object }
-    static func perform(_ json: [String: Any], _ s: AppSettings, local: Bool, direct: Bool = false) async throws -> [String: Any]? { nil }
+    static func perform(_ json: [String: Any], _ s: AppSettings, local: Bool) async throws -> [String: Any]? { nil }
     static func prepare(_ changes: [String: Any], approvals: Any?, _ s: AppSettings, local: Bool) async throws -> (() throws -> Void)? { nil }
     static func configRefusal(_ keys: [String]) -> String? { nil }
     static func isThisDevice(_ id: String) -> Bool { false }

@@ -2,9 +2,11 @@
 // Credential Manager, a person who answers as told, and a fixed probe. Nothing reaches a live host.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { generateKeyPairSync, randomUUID, sign as nodeSign } from "node:crypto";
-import { tmpdir } from "node:os";
+import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { WindowsHostServer } from "../src/main/host/server";
+import { addressBytes, isRefusedAddress } from "../src/main/host/cluster/adoption";
+import type { LocalAddress } from "../src/main/host/cluster/adoptionNetwork";
 import { runClusterCli, clusterPaths, type ClusterCliIO } from "../src/main/host/cluster/clusterCli";
 import type { HostCluster } from "../src/main/host/cluster/hostCluster";
 import type { ClusterKernel } from "../src/main/host/cluster/kernel";
@@ -186,3 +188,9 @@ export async function enroll(coordinator: TestHost): Promise<Phone> {
   if (reply.status !== 200) throw new Error(JSON.stringify(reply.body));
   return phone;
 }
+
+/** This computer's own network address, for two devices that have to be on the same network. */
+export const lan: LocalAddress[] = Object.values(networkInterfaces()).flatMap((l) => l ?? []).flatMap((i) => {
+  const address = addressBytes(i.address);
+  return !address || i.internal || !i.cidr || i.family !== "IPv4" || isRefusedAddress(address) || i.address.startsWith("169.254.") ? [] : [{ address, prefix: Number(i.cidr.split("/")[1]), text: i.address, family: 4 as const }];
+}).slice(0, 1);

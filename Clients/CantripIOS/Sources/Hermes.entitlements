@@ -4,6 +4,9 @@
 <dict>
     <key>aps-environment</key>
     <string>$(APS_ENVIRONMENT)</string>
+    <!-- Always Apple's production service: hosts refuse the development one. -->
+    <key>com.apple.developer.devicecheck.appattest-environment</key>
+    <string>production</string>
     <!-- The app's own group stays first so existing Keychain items keep their default group. -->
     <key>keychain-access-groups</key>
     <array>

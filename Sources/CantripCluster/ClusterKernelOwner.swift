@@ -28,6 +28,8 @@ public struct ApproverRequest: Equatable, Sendable {
     public var publicKey: String
     public var nonce: String
     public var expiresAt: Int64
+    /// Apple confirmed it is Cantrip on an iPhone or iPad; otherwise it is only what it says it is.
+    public var attested = false
 }
 
 public struct ClusterSettingRow: Equatable, Sendable {
@@ -58,25 +60,55 @@ public extension ClusterKernel {
     // MARK: approvers
 
     @discardableResult
-    func requestApprover(id: String, name: String, publicKey: String, now: Int64) throws -> ApproverRequest {
+    func requestApprover(id: String, name: String, publicKey: String, now: Int64, attested: Bool = false) throws -> ApproverRequest {
         guard id.range(of: "^client:[A-Za-z0-9-]{8,64}$", options: .regularExpression) != nil else { throw ClusterError(code: "bad-id", message: "Malformed client ID.") }
         guard ClusterCrypto.bytes(publicKey)?.count == 65 else { throw ClusterError(code: "bad-key", message: "Malformed approval key.") }
         if isKeyRevoked(publicKey) { throw ClusterError(code: "revoked-key", message: "This approval key was revoked.", status: 403) }
         if approver(id)?.publicKey == publicKey { throw ClusterError(code: "exists", message: "This device can already approve.", status: 409) }
+        // The ID is on the Devices page, so an unverified request can't take a real phone's place.
+        if !attested, let waiting = approverRequests(now: now).first(where: { $0.id == id }), waiting.attested {
+            guard waiting.publicKey == publicKey else { throw ClusterError(code: "exists", message: "That device is already waiting to approve.", status: 409) }
+            return waiting
+        }
         try db.run("DELETE FROM approver_requests WHERE expires_at <= ? OR id = ?", [.int(now), .text(id)])
         if (try db.rows("SELECT COUNT(*) AS n FROM approver_requests").first?["n"]?.int ?? 0) >= 5 {
-            throw ClusterError(code: "rate-limited", message: "Too many devices are waiting. Try again in a few minutes.", status: 429)
+            // Anyone with the token can fill the list, so an unverified one makes room for a real phone.
+            guard attested, try db.run("DELETE FROM approver_requests WHERE id = (SELECT id FROM approver_requests WHERE attested = 0 ORDER BY expires_at LIMIT 1)") == 1 else { throw ClusterError(code: "rate-limited", message: "Too many devices are waiting. Try again in a few minutes.", status: 429) }
         }
         let plain = Self.plainName(name)
-        let r = ApproverRequest(id: id, name: plain.isEmpty ? "Device" : plain, publicKey: publicKey, nonce: UUID().uuidString.lowercased(), expiresAt: now + Self.approverRequestTTL)
-        try db.run("INSERT INTO approver_requests (id, name, public_key, nonce, expires_at) VALUES (?, ?, ?, ?, ?)",
-                   [.text(r.id), .text(r.name), .text(r.publicKey), .text(r.nonce), .int(r.expiresAt)])
+        let r = ApproverRequest(id: id, name: plain.isEmpty ? "Device" : plain, publicKey: publicKey, nonce: UUID().uuidString.lowercased(), expiresAt: now + Self.approverRequestTTL, attested: attested)
+        try db.run("INSERT INTO approver_requests (id, name, public_key, nonce, expires_at, attested) VALUES (?, ?, ?, ?, ?, ?)",
+                   [.text(r.id), .text(r.name), .text(r.publicKey), .text(r.nonce), .int(r.expiresAt), .int(attested ? 1 : 0)])
         return r
     }
 
     func approverRequests(now: Int64) -> [ApproverRequest] {
         ((try? db.rows("SELECT * FROM approver_requests WHERE expires_at > ? ORDER BY expires_at", [.int(now)])) ?? []).map {
-            ApproverRequest(id: $0["id"]!.string, name: $0["name"]!.string, publicKey: $0["public_key"]!.string, nonce: $0["nonce"]!.string, expiresAt: $0["expires_at"]!.int)
+            ApproverRequest(id: $0["id"]!.string, name: $0["name"]!.string, publicKey: $0["public_key"]!.string, nonce: $0["nonce"]!.string, expiresAt: $0["expires_at"]!.int, attested: $0["attested"]?.int == 1)
+        }
+    }
+
+    /// Whether any client could ever approve here. It never goes back: stopping a phone doesn't make the next one the first.
+    var hadApprover: Bool {
+        meta("had_approver") == "1" || !approvers().isEmpty || !((try? db.rows("SELECT 1 FROM revoked_keys WHERE device_id LIKE 'client:%'")) ?? [["x": .null]]).isEmpty
+    }
+
+    /// An attested phone's request. The first one ever, while the coordinator is alone, may approve at once, with the
+    /// coordinator's own signature; any other waits for the owner. Checked and set in one transaction.
+    func enrollAttested(id: String, name: String, publicKey: String, now: Int64, sign: (String) throws -> String) throws -> (request: ApproverRequest, approves: Bool) {
+        try db.run("BEGIN IMMEDIATE")
+        do {
+            let first = !hadApprover && devices().count == 1
+            let r = try requestApprover(id: id, name: name, publicKey: publicKey, now: now, attested: true)
+            if first, let me = coordinatorId {
+                let signature = try sign(ClusterText.approver(id: r.id, name: r.name, publicKey: r.publicKey, nonce: r.nonce, signerId: me))
+                try addApprover(r.id, signerId: me, signature: signature, now: now)
+            }
+            try db.run("COMMIT")
+            return (r, first)
+        } catch {
+            _ = try? db.run("ROLLBACK")
+            throw error
         }
     }
 
@@ -98,6 +130,7 @@ public extension ClusterKernel {
         }
         try db.run("INSERT OR REPLACE INTO approvers (id, name, public_key, nonce, signer, signature, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
                    [.text(r.id), .text(r.name), .text(r.publicKey), .text(r.nonce), .text(signerId), .text(signature), .int(now)])
+        try setMeta("had_approver", "1")
         try dropApproverRequest(id)
         return approver(id)!
     }

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import LocalAuthentication
 import SwiftUI
@@ -203,6 +204,12 @@ struct CantripSettingsActionResult: Decodable, Equatable {
     var qr: Bool? = nil
     /// The Mac's new pairing token after this device replaced it: saved here, then the change is kept.
     var pairingToken: String? = nil
+    /// `cluster.challenge`: what a phone's proof has to cover, and the host's own key.
+    var nonce: String? = nil
+    var host: String? = nil
+    /// This phone may approve already.
+    var approves: Bool? = nil
+    var sealed: ClusterSealedCode? = nil
 
     var showsSheet: Bool { copy != nil || link != nil }
 }
@@ -223,18 +230,20 @@ struct CantripSettingsReply: Decodable {
 enum CantripSettingsChange {
     case set([String: CantripSettingValue], revision: String, approvals: [String: ClusterApproval]? = nil)
     case action(String, approval: ClusterApproval? = nil)
-    case enroll(ClusterApprover)
+    case enroll(ClusterApprover, proof: ClusterPhoneProof.Attestation? = nil)
+    case code(name: String, key: String, proof: ClusterPhoneProof.Attestation)
     case keep(String)
     case revert(String)
 
     var body: Data {
         get throws {
             struct Changes: Encodable { let revision: String; let changes: [String: CantripSettingValue]; let approvals: [String: ClusterApproval]? }
-            struct Action: Encodable { let action: String; var approval: ClusterApproval?; var approver: ClusterApprover? }
+            struct Action: Encodable { let action: String; var approval: ClusterApproval?; var approver: ClusterApprover?; var attestation: ClusterPhoneProof.Attestation?; var name: String?; var key: String? }
             switch self {
             case .set(let changes, let revision, let approvals): return try JSONEncoder().encode(Changes(revision: revision, changes: changes, approvals: approvals))
             case .action(let key, let approval): return try JSONEncoder().encode(Action(action: key, approval: approval))
-            case .enroll(let approver): return try JSONEncoder().encode(Action(action: CantripSettingsManifest.enrollKey, approver: approver))
+            case .enroll(let approver, let proof): return try JSONEncoder().encode(Action(action: CantripSettingsManifest.enrollKey, approver: approver, attestation: proof))
+            case .code(let name, let key, let proof): return try JSONEncoder().encode(Action(action: "cluster.adoptable.code", attestation: proof, name: name, key: key))
             case .keep(let id): return try JSONEncoder().encode(["keep": id])
             case .revert(let id): return try JSONEncoder().encode(["revert": id])
             }
@@ -306,6 +315,7 @@ final class CantripSettingsStore: ObservableObject {
     /// Another device in the cluster whose own settings these are (`?device=`); nil for the paired one.
     let device: String?
     let approvalKey: ClusterApprovalKey
+    var proof = ClusterPhoneProof()
 
     init(device: String? = nil, approvalKey: ClusterApprovalKey? = nil) {
         self.device = device
@@ -403,12 +413,18 @@ final class CantripSettingsStore: ObservableObject {
         let field = pending.field, signed = pending.signed
         do {
             if field.key == CantripSettingsManifest.enrollKey {
-                let name = Self.deviceName
-                let approver = try approvalKey.approver(name: name) ?? approvalKey.create(name: name)
-                guard let reply = await remote.updateSettings(.enroll(approver)) else { return remote.lastSettingsError ?? "That didn't work." }
+                let name = Self.deviceName, change: CantripSettingsChange
+                // An older host has no challenge, and this device may not be able to prove itself: then it waits for the owner there.
+                if proof.isAvailable(), let challenge = await challenge() {
+                    let (me, text) = try await approvalKey.enroll(name: name, reason: "Use this device to approve") { try ClusterPhoneProof.enrollText(challenge, $0) }
+                    change = .enroll(me, proof: try await proof.attest(text, challenge))
+                } else {
+                    change = .enroll(try approvalKey.approver(name: name) ?? approvalKey.create(name: name))
+                }
+                guard let reply = await remote.updateSettings(change) else { return remote.lastSettingsError ?? "That didn't work." }
                 apply(reply.manifest)
                 notes[field.key] = nil
-                enrolled = reply.result?.message
+                if reply.result?.approves == true { (done, enrolled) = (reply.result?.message, nil) } else { enrolled = reply.result?.message }
                 return nil
             }
             let approval = signed.byHost == true ? ClusterApproval(code: code)
@@ -424,6 +440,7 @@ final class CantripSettingsStore: ObservableObject {
             }
             apply(reply.manifest)
             done = reply.result?.message
+            if signed.adopt == true { ClusterAdoptionCode.keep(nil) }
             return nil
         } catch is CancellationError {
             return "Not confirmed, so nothing changed."
@@ -433,6 +450,30 @@ final class CantripSettingsStore: ObservableObject {
             return error.localizedDescription
         }
     }
+
+    private func challenge() async -> ClusterPhoneProof.Challenge? {
+        guard let result = await remote?.updateSettings(.action("cluster.challenge"))?.result, let nonce = result.nonce, let host = result.host else { return nil }
+        return .init(nonce: nonce, host: host)
+    }
+
+    /// *Get This Device Adopted* from here: Face ID, then the code, sealed by that device for this request alone.
+    func adoptionCode() async throws -> ClusterAdoptionCode {
+        let failed = { [weak self] in ServerConfigurationError(message: self?.remote?.lastSettingsError ?? "That didn't work.") }
+        guard let remote else { throw ServerConfigurationError(message: "Not connected.") }
+        try await proof.confirm("Show the code that adds this device to your others")
+        guard let challenge = await challenge() else { throw failed() }
+        let key = P256.KeyAgreement.PrivateKey(), name = Self.deviceName, shown = key.publicKey.x963Representation.base64EncodedString()
+        let text = try ClusterPhoneProof.codeText(challenge, name: name, key: shown)
+        guard let reply = await remote.updateSettings(.code(name: name, key: shown, proof: try await proof.attest(text, challenge))) else { throw failed() }
+        apply(reply.manifest)
+        guard let sealed = reply.result?.sealed else { throw failed() }
+        let code = try sealed.open(text: text, with: key, host: challenge.host)
+        ClusterAdoptionCode.keep(code)
+        return code
+    }
+
+    /// The device whose code is on screen, in its sheet.
+    @Published var showingCode: PendingApproval?
 
     /// What the last approval did, shown at the top of Devices until the next one.
     @Published var done: String?
@@ -451,7 +492,8 @@ final class CantripSettingsStore: ObservableObject {
         guard let remote else { return }
         if let signed = field.signed {
             done = nil
-            approving = PendingApproval(field: field, signed: signed)
+            let pending = PendingApproval(field: field, signed: signed)
+            if signed.kind == "code" { showingCode = pending } else { approving = pending }
             return
         }
         errors[field.key] = nil
@@ -512,7 +554,7 @@ final class CantripSettingsStore: ObservableObject {
         unsupported = false
         loadError = nil
         let me = manifest.cluster == nil ? nil : approvalKey.approver(name: "")?.id
-        self.manifest = manifest.forApprover(me, available: ClusterApprovalKey.isAvailable)
+        self.manifest = manifest.forPhone(proves: proof.isAvailable()).forApprover(me, available: ClusterApprovalKey.isAvailable)
         if let me, manifest.field("cluster.approver.\(me)") != nil { enrolled = nil }
         pendingDeadline = manifest.pending.map { Date().addingTimeInterval(TimeInterval($0.secondsLeft)) }
     }

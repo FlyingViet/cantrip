@@ -41,7 +41,7 @@ export function approvalCopy(signed: SettingsSigned): ApprovalCopy {
 
 /** Why the sheet asks for a code. */
 export function codeHelp(signed: SettingsSigned): string {
-  return signed.adopt ? "The code is on that device's screen, under Ready to adopt. It proves each device to the other."
+  return signed.adopt ? "The code is on that device's screen, or in Cantrip on your iPhone when that device is selected, under Get This Device Adopted. It proves each device to the other."
     : "This request didn't come over Tailscale, so the code proves it's your device.";
 }
 

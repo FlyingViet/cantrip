@@ -59,6 +59,8 @@ export interface WindowsHostOptions {
   clusterOverrides?: Partial<Pick<HostClusterOptions, "keyStore" | "confirmOwner" | "workersFile" | "probe" | "adoption">>;
   /** The window with this PC's adoption code, while it shows one. */
   showAdoption?: (state: ScreenState) => void;
+  /** Tells the owner at this PC what a phone did from elsewhere. */
+  showNotice?: (title: string, body: string) => void;
   /** Optional log sink (never logs secrets or message content). */
   log?: (line: string) => void;
 }
@@ -124,7 +126,7 @@ export class WindowsHostServer {
           workersFile: join(homedir(), ".cache", "Cantrip", "fleet", "workers.json"),
           log: this.log,
           ...this.options.clusterOverrides,
-          adoption: { showScreen: this.options.showAdoption, ...this.options.clusterOverrides?.adoption },
+          adoption: { showScreen: this.options.showAdoption, notify: this.options.showNotice, ...this.options.clusterOverrides?.adoption },
         });
         this.cluster = cluster;
         return cluster;
@@ -1647,10 +1649,10 @@ export class WindowsHostServer {
     }
 
     if (typeof body.action === "string") {
-      if (body.action.startsWith("cluster.") && (this.cluster || /^cluster\.(find$|look$|adopt\.|adoptable\.|enroll$)/.test(body.action))) {
+      if (body.action.startsWith("cluster.") && (this.cluster || /^cluster\.(find$|look$|adopt\.|adoptable\.|enroll$|challenge$)/.test(body.action))) {
         const cluster = await this.loadCluster();
         await this.clusterReply(req, res, local, async () => {
-          const result = await cluster.settings.perform(body, local, () => cluster.isDirect(req.socket));
+          const result = await cluster.settings.perform(body, local);
           return this.configStore.buildManifest(local, this.listenerStatus(), result ?? {});
         });
         return;

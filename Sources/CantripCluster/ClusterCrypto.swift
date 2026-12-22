@@ -26,6 +26,9 @@ public enum ClusterCrypto {
         Data(base64Encoded: base64).map { [UInt8]($0) }
     }
 
+    /// A phone's P-256 key, as X9.63; a device's own keys are shorter.
+    public static func isClientKey(_ base64: String) -> Bool { bytes(base64)?.count == 65 }
+
     static func b64(_ bytes: [UInt8]) -> String {
         Data(bytes).base64EncodedString()
     }

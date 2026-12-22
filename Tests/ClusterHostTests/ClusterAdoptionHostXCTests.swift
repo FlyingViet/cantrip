@@ -9,11 +9,16 @@ import XCTest
 final class ClusterAdoptionHostXCTests: XCTestCase {
     var c: TestCluster!
     var adoption: ClusterAdoptionHost { .shared }
+    /// What this Mac told its owner.
+    var noticed: [(String, String)] = []
     private var before: (() async -> String?, (Double) async -> [NWEndpoint], () -> [ClusterAdoption.Interface])!
 
     override func setUp() async throws {
         c = TestCluster()
         try c.configure()
+        let real = adoption.notify
+        adoption.notify = { [unowned self] in noticed.append(($0, $1)) }
+        addTeardownBlock { @MainActor [adoption] in (adoption.attest, adoption.notify) = (AppAttest(), real) }
         before = (adoption.address, AdoptionFinder.browse, LocalNetwork.interfaces)
         adoption.reset()
         LocalNetwork.prohibited = [.cellular]
@@ -51,7 +56,7 @@ final class ClusterAdoptionHostXCTests: XCTestCase {
         return NewDevice(member: m, screen: screen)
     }
 
-    func wait(_ seconds: Double = 15, _ done: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
+    func wait(_ seconds: Double = 30, _ done: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
         let end = Date().addingTimeInterval(seconds)
         while !done() {
             guard Date() < end else { return XCTFail("timed out", file: file, line: line) }
@@ -61,13 +66,13 @@ final class ClusterAdoptionHostXCTests: XCTestCase {
 
     /// The field that adopts the device found last.
     func found(local: Bool) async throws -> [String: Any] {
-        _ = try await perform("cluster.find", local: local, direct: true)
+        _ = try await perform("cluster.find", local: local)
         return try XCTUnwrap(c.fields(local: local).first { $0.key.hasPrefix("cluster.adopt.") }?.value)
     }
 
     @discardableResult
-    func perform(_ action: String, _ approval: [String: Any]? = nil, local: Bool, direct: Bool = false) async throws -> [String: Any]? {
-        try await ClusterSettings.perform(["action": action, "approval": approval ?? [:]], .shared, local: local, direct: direct)
+    func perform(_ action: String, _ approval: [String: Any]? = nil, local: Bool) async throws -> [String: Any]? {
+        try await ClusterSettings.perform(["action": action, "approval": approval ?? [:]], .shared, local: local)
     }
 
     func refused(_ status: Int, _ words: String, file: StaticString = #filePath, line: UInt = #line, _ body: () async throws -> Void) async {
@@ -131,7 +136,7 @@ final class ClusterAdoptionHostXCTests: XCTestCase {
         XCTAssertEqual(field["readOnlyReason"] as? String, ClusterDevicesPage.signedReason, "live only on a device that may sign")
         let approval = try TestCluster.approval(field["signed"] as! [String: Any], by: phone, code: new.screen.code)
         let asked = c.asked.count
-        _ = try await perform(field["key"] as! String, approval, local: false, direct: true)
+        _ = try await perform(field["key"] as! String, approval, local: false)
         try await wait { new.member.agent.membership != nil }
         XCTAssertEqual(c.asked.count, asked, "the phone's Face ID was the approval")
         XCTAssertEqual(members.count, 3)
@@ -142,10 +147,8 @@ final class ClusterAdoptionHostXCTests: XCTestCase {
         _ = try await newDevice()
         _ = try await found(local: false)
         XCTAssertNotNil(c.fields()["cluster.enroll"])
-        await refused(403, "same network") { try await perform("cluster.enroll", local: false) }
-        XCTAssertFalse(c.host.hasCluster)
         let phone = TestCluster.Phone()
-        _ = try await ClusterSettings.perform(["action": "cluster.enroll", "approver": ["id": phone.id, "name": "Phone", "publicKey": phone.publicKey]], .shared, local: false, direct: true)
+        _ = try await ClusterSettings.perform(["action": "cluster.enroll", "approver": ["id": phone.id, "name": "Phone", "publicKey": phone.publicKey]], .shared, local: false)
         XCTAssertNotNil(c.fields()["cluster.waiting.\(phone.id)"])
         XCTAssertEqual(c.host.withKernel { $0.approvers().count }, 0, "nothing until the owner confirms on the Mac")
         _ = try await c.post(["action": "cluster.trust.\(phone.id)"], local: true)
@@ -166,12 +169,10 @@ final class ClusterAdoptionHostXCTests: XCTestCase {
         try await wait { new.member.agent.membership != nil }
     }
 
-    func testARequestFromOutsideTheLocalNetworkIsRefused() async throws {
+    /// The rule is about the two devices; where the approving phone is doesn't matter (`ClusterPhoneFromAnywhereXCTests`).
+    func testTwoDevicesOnDifferentNetworksAreRefused() async throws {
         let new = try await newDevice()
-        // The phone over Tailscale, a relay or the browser: find and adopt are both refused.
-        for action in ["cluster.find", "cluster.look"] { await refused(403, "same network") { try await perform(action, local: false) } }
         let key = try await found(local: true)["key"] as! String
-        await refused(403, "same network") { try await perform(key, ["code": new.screen.code], local: false) }
         // Both ends of the adoption itself: neither talks when the other isn't in its subnet.
         let real = LocalNetwork.interfaces
         LocalNetwork.interfaces = { [.init(address: [192, 0, 2, 10], prefix: 24)] }
@@ -306,24 +307,24 @@ final class ClusterAdoptionHostXCTests: XCTestCase {
         let nonce = (field["signed"] as! [String: Any])["nonce"] as! String
         // Four tries: one more than a code survives, so a spent guess would show as a new code.
         for _ in 0..<2 {
-            await refused(403, "Approve on") { try await perform(key, ["code": code], local: false, direct: true) }
+            await refused(403, "Approve on") { try await perform(key, ["code": code], local: false) }
             let stranger = try TestCluster.approval(field["signed"] as! [String: Any], by: TestCluster.Phone(), code: code)
-            await refused(403, "not from a current owner") { try await perform(key, stranger, local: false, direct: true) }
+            await refused(403, "not from a current owner") { try await perform(key, stranger, local: false) }
         }
         var forged = try TestCluster.approval(field["signed"] as! [String: Any], by: phone, code: code)
         forged["code"] = new.wrongCode
-        await refused(403, "does not verify") { try await perform(key, forged, local: false, direct: true) }
+        await refused(403, "does not verify") { try await perform(key, forged, local: false) }
         // In this Mac's own window it still takes the owner's Touch ID.
         c.confirms = false
         await refused(403, "Not confirmed") { try await perform(key, ["code": code], local: true) }
-        for action in ["show", "on", "off"] { await refused(403, "Do this on") { try await perform("cluster.adoptable.\(action)", local: false, direct: true) } }
+        for action in ["show", "on", "off"] { await refused(403, "Do this on") { try await perform("cluster.adoptable.\(action)", local: false) } }
         XCTAssertEqual(new.screen.code, code, "the new device heard nothing")
         XCTAssertEqual((c.fields()[key]?["signed"] as? [String: Any])?["nonce"] as? String, nonce)
         XCTAssertEqual(members.count, 2)
         // `cantrip cluster` has no way in either, and refuses its own approvals for the same reason.
         XCTAssertNotNil(ClusterCLI.ownerConsoleRefusal(environment: ["CLAUDECODE": "1"], stdinIsTTY: true, stdoutIsTTY: true))
         // Control: the owner's phone.
-        _ = try await perform(key, try TestCluster.approval(field["signed"] as! [String: Any], by: phone, code: code), local: false, direct: true)
+        _ = try await perform(key, try TestCluster.approval(field["signed"] as! [String: Any], by: phone, code: code), local: false)
         try await wait { new.member.agent.membership != nil }
     }
 

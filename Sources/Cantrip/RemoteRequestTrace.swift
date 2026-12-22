@@ -142,14 +142,6 @@ final class RemoteRequestConnection {
     }
 
     let socket: NWConnection
-    /// The other end is on this Mac's local network, not behind Tailscale, a relay or this Mac itself.
-    var isDirect: Bool {
-        #if canImport(CantripCluster)
-        LocalNetwork.isDirect(socket)
-        #else
-        false
-        #endif
-    }
     private(set) var trace: RemoteRequestTrace
     private let queue: DispatchQueue
     private let sendTimeout: TimeInterval

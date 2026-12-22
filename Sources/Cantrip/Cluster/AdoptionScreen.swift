@@ -4,9 +4,10 @@ import CantripCluster
 import Network
 import SwiftUI
 
-/// This Mac offering itself (design section 10.2): while the window shows the code, it announces a random
-/// name on the local network and answers one main device at a time. Closing the window stops all of it.
-/// The code is only here and in the window: not in the log, the settings API or an announcement.
+/// This Mac offering itself (design section 10.2): it announces a random name on the local network and
+/// answers one main device at a time, until the window closes, the owner stops it or nobody came for 15
+/// minutes. The code is only here, in the window, and sealed for the owner's iPhone: not in the log, the
+/// settings API or an announcement.
 @MainActor
 final class AdoptionScreen: ObservableObject {
     static let shared = AdoptionScreen()
@@ -15,12 +16,21 @@ final class AdoptionScreen: ObservableObject {
     @Published private(set) var state = State.off
     @Published private(set) var code = ""
     @Published private(set) var expiresAt = Date()
+    /// The owner confirmed on this Mac. A phone can start the offer, but doesn't put the code on this screen.
+    @Published private(set) var confirmedHere = false
+    /// The phone the code went to.
+    @Published private(set) var sentTo: String?
 
     private var device: AdoptableDevice?
     private var listener: NWListener?
     private var timer: DispatchSourceTimer?
     private var links: [ObjectIdentifier: AdoptionLink] = [:]
     static let maximumLinks = 4
+    /// It never stays open unseen: this long after the owner last asked for it, it stops.
+    static let offersFor: Int64 = 15 * 60_000
+    private var asked: Int64 = 0, stopped: Int64 = 0
+    /// Tests replace it.
+    var now: () -> Int64 = { ClusterSettings.now() }
     /// Where it listens, once it does. Tests connect to it.
     private(set) var port: NWEndpoint.Port?
 
@@ -32,6 +42,16 @@ final class AdoptionScreen: ObservableObject {
     }
 
     var publicKey: String? { device?.offer.publicKey }
+
+    /// For the Devices page: "ready", "joining", or why it stopped a moment ago.
+    var offering: String? {
+        switch state {
+        case .ready: return "ready"
+        case .joining: return "joining"
+        case .failed(let reason): return now() - stopped < Self.offersFor ? reason : nil
+        case .off, .joined: return nil
+        }
+    }
 
     /// Why this Mac can't be adopted, or nil. Checked again for every connection.
     func refusal() -> String? {
@@ -45,17 +65,39 @@ final class AdoptionScreen: ObservableObject {
     /// The owner confirms first: whoever reads the code can take this Mac into their cluster, and a program
     /// running as the owner, or someone in a View Mac session, could press the button.
     func open() async throws {
-        if listener != nil { return }
-        if let reason = refusal() { throw SettingsManifestError(status: 409, message: reason) }
-        guard await ClusterSettings.confirmOwner("show a code that lets another device adopt this Mac") else {
-            throw SettingsManifestError(status: 403, message: "Not confirmed, so nothing changed.")
+        if listener == nil || !confirmedHere {
+            try check()
+            guard await ClusterSettings.confirmOwner("show a code that lets another device adopt this Mac") else {
+                throw SettingsManifestError(status: 403, message: "Not confirmed, so nothing changed.")
+            }
         }
-        if listener != nil { return }
+        try start()
+        confirmedHere = true
+    }
+
+    /// The code for an iPhone that proved itself (`ClusterAdoptionHost.sendCode`), good for long enough to type it elsewhere.
+    func open(forPhone name: String) throws -> (code: String, expiresAt: Int64) {
+        try start()
+        guard let device else { throw ClusterAdoption.error("closed") }
+        device.renew(ifUnder: 120_000, now())
+        show()
+        sentTo = name
+        return (device.code, device.offer.expiresAt)
+    }
+
+    private func check() throws {
+        if state == .joining { throw ClusterAdoption.error("busy") }
         if let reason = refusal() { throw SettingsManifestError(status: 409, message: reason) }
+    }
+
+    private func start() throws {
+        try check()
+        asked = now()
+        if listener != nil { return }
         let host = host(), name = host.ownName, v = ProcessInfo.processInfo.operatingSystemVersion
         let device = AdoptableDevice(offer: AdoptionOffer(deviceId: ClusterHost.deviceID(name), name: String(name.prefix(64)), system: "macOS \(v.majorVersion).\(v.minorVersion)",
                                                           publicKey: try host.deviceKey().publicKey, nonce: "", expiresAt: 0),
-                                     now: ClusterSettings.now()) { try host.sign($0) }
+                                     now: now()) { try host.sign($0) }
         device.onChange = { [weak self] in self?.show() }
         let listener = try NWListener(using: LocalNetwork.parameters())
         listener.service = NWListener.Service(name: UUID().uuidString.prefix(8).lowercased(), type: ClusterAdoption.service)
@@ -73,11 +115,23 @@ final class AdoptionScreen: ObservableObject {
         show()
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(deadline: .now() + 1, repeating: 1)
-        timer.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.device?.refresh(ClusterSettings.now()) } }
+        timer.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.tick() } }
         self.timer = timer
         timer.resume()
         listener.start(queue: .main)
         Log.write("cluster: showing Ready to adopt")
+    }
+
+    /// Every second while it offers itself.
+    func tick() {
+        guard let device else { return }
+        if !device.isBusy, state == .ready, now() - asked >= Self.offersFor {
+            Log.write("cluster: stopped showing Ready to adopt after 15 minutes")
+            stop(.off)
+            ClusterSettings.refresh()
+        } else {
+            device.refresh(now())
+        }
     }
 
     private func show() {
@@ -97,6 +151,7 @@ final class AdoptionScreen: ObservableObject {
         listener?.cancel()
         if next != .joining { for link in links.values { link.close() }; links = [:] }
         (timer, listener, device, port, code) = (nil, nil, nil, nil, "")
+        (confirmedHere, sentTo, stopped) = (false, nil, now())
         state = next
     }
 
@@ -193,6 +248,10 @@ struct AdoptionScreenView: View {
     var body: some View {
         VStack(spacing: 16) {
             switch screen.state {
+            case .ready where !screen.confirmedHere:
+                Text("Ready to adopt").font(.title2.weight(.semibold))
+                Text("The code went to \(screen.sentTo ?? "your iPhone").").foregroundStyle(.secondary)
+                Button("Show the Code Here…") { Task { try? await screen.open() } }
             case .ready:
                 Text("Ready to adopt").font(.title2.weight(.semibold))
                 Text("On the device this Mac should join, open Settings › Devices, choose this Mac and type this code.")
@@ -208,7 +267,7 @@ struct AdoptionScreenView: View {
                 }
                 .font(.callout)
                 .foregroundStyle(.secondary)
-                Text("Both have to be on the same network. Closing this window stops it.")
+                Text("Both have to be on the same network. It stops when you close this window, or after 15 minutes.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             case .joining:
@@ -224,6 +283,7 @@ struct AdoptionScreenView: View {
                 Button("Try Again") { Task { try? await screen.open() } }
             case .off:
                 Text("This Mac isn't offering itself.").foregroundStyle(.secondary)
+                Button("Try Again") { Task { try? await screen.open() } }
             }
             Button(screen.state == .ready ? "Cancel" : "Close", action: close)
                 .keyboardShortcut(.cancelAction)

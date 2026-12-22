@@ -36,6 +36,15 @@ final class ClusterDevicesPageXCTests: XCTestCase {
         }
     }
 
+    func testBuildsTheSameAddADeviceSectionAsTheWindowsHost() throws {
+        let cases = try XCTUnwrap(fixture()["adoption"] as? [[String: Any]])
+        XCTAssertEqual(cases.count, 16)
+        for c in cases {
+            let view = try JSONDecoder().decode(AdoptionView.self, from: JSONSerialization.data(withJSONObject: c["view"]!))
+            XCTAssertEqual(ClusterDevicesPage.adoptionSection(view) as NSDictionary, c["section"] as? NSDictionary)
+        }
+    }
+
     func testReadsTheOtherHostsPhoneSignatureAndTexts() throws {
         let f = try fixture()
         let p = try XCTUnwrap(f["p256"] as? [String: String])
