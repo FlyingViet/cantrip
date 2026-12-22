@@ -1405,10 +1405,13 @@ final class WatchSurfaceAndMascotTests: XCTestCase {
         model.isCardModeExpanded = false
         XCTAssertEqual(model.faceDisplayState(isLuminanceReduced: false), .activeVoice)
 
+        // Each poll also asks for pending decisions, so count only the surface requests.
+        func surfacePolls() -> Int { mac.requests.count { $0.0.url?.path == "/api/v1/voice/surfaces" } }
+
         // 3. Background 5s poll returns the SAME unchanged surface -> must NOT re-open card mode.
-        let pollsBeforeUnchanged = mac.requests.count
+        let pollsBeforeUnchanged = surfacePolls()
         await model.syncSurfaces()
-        XCTAssertEqual(mac.requests.count, pollsBeforeUnchanged + 1)
+        XCTAssertEqual(surfacePolls(), pollsBeforeUnchanged + 1)
         XCTAssertFalse(model.isCardModeExpanded, "Unchanged background poll must not pop dismissed card back open")
 
         // 4. Subsequent weather ask pushes the same surface ID again over WebSocket -> MUST re-expand!
@@ -1422,9 +1425,9 @@ final class WatchSurfaceAndMascotTests: XCTestCase {
         // 5. Collapse again; if a WebSocket push is missed, a newer updatedAt on poll still re-expands while live.
         model.isCardModeExpanded = false
         polledSurfaceJSON = makeWeatherJSON(id: "weather-portland", place: "Portland, OR", temp: 57, updatedAt: "2026-12-06T22:09:10.000Z")
-        let pollsBeforeFresh = mac.requests.count
+        let pollsBeforeFresh = surfacePolls()
         await model.syncSurfaces()
-        XCTAssertEqual(mac.requests.count, pollsBeforeFresh + 1)
+        XCTAssertEqual(surfacePolls(), pollsBeforeFresh + 1)
         XCTAssertTrue(model.isCardModeExpanded, "Freshly republished updatedAt on sync must re-expand during active voice")
         XCTAssertEqual(model.surfacePresentationToken, 3)
 
@@ -1443,9 +1446,9 @@ final class WatchSurfaceAndMascotTests: XCTestCase {
         model.stopDuplex()
         model.isCardModeExpanded = false
         polledSurfaceJSON = makeWeatherJSON(id: "weather-seattle", place: "Seattle, WA", temp: 50, updatedAt: "2026-12-06T22:10:00.000Z")
-        let pollsBeforeIdle = mac.requests.count
+        let pollsBeforeIdle = surfacePolls()
         await model.syncSurfaces()
-        XCTAssertEqual(mac.requests.count, pollsBeforeIdle + 1)
+        XCTAssertEqual(surfacePolls(), pollsBeforeIdle + 1)
         XCTAssertFalse(model.isCardModeExpanded, "Idle Watch must not auto-expand non-approval surfaces on poll")
     }
 }
