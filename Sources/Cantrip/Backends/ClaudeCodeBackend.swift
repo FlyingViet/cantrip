@@ -163,6 +163,16 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
         }
     }
 
+    /// Starts the process without a message, so its launch and MCP servers overlap with the user still
+    /// speaking. The first `send` with the same settings reuses it; a failure here is reported by that `send`.
+    func warmUp(workdir: String) {
+        queue.async { [weak self] in
+            guard let self, self.currentOnEvent == nil, self.process?.isRunning != true else { return }
+            self.startProcess(workdir: workdir)
+            self.scheduleIdleRelease()
+        }
+    }
+
     /// How many of the tab's completed turns this Claude session has seen (saved with its session).
     private var seenTurnsKey: String { persistKey + ".seenTurns" }
     /// The count to save once this turn completes.

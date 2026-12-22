@@ -76,6 +76,9 @@ enum DuplexVoiceControlEvent: Equatable, Sendable {
     case watchSurface(json: String)
     case watchSurfaceState(surfaceID: String, status: String, detail: String?)
     case watchSurfaceRemove(surfaceID: String, reason: String?)
+    /// What a client that draws displays puts on screen (`display.*`, `timer.command`): the whole event.
+    /// The Mac sends them only to a client that asked in `session.start`; every other client ignores them.
+    case screen(json: String)
     case sessionError(code: String, message: String, recoverable: Bool, fallbackToOnDevice: Bool)
     case pong(ts: Int)
     case unknown(type: String)
@@ -143,6 +146,8 @@ enum DuplexVoiceControlEvent: Equatable, Sendable {
                 surfaceID: obj["surfaceId"] as? String ?? "",
                 reason: obj["reason"] as? String
             )
+        case "display.show", "display.state", "display.clear", "timer.command":
+            return .screen(json: jsonText)
         case "session.error":
             return .sessionError(
                 code: obj["code"] as? String ?? "error",
@@ -168,7 +173,8 @@ enum DuplexVoiceControlEvent: Equatable, Sendable {
                                  sampleRate: Int = DuplexVoiceAudioPacket.defaultSampleRate,
                                  frameMs: Int = DuplexVoiceAudioPacket.defaultFrameMs,
                                  systemHint: String? = nil,
-                                 location: [String: Any]? = nil) -> String {
+                                 location: [String: Any]? = nil,
+                                 displays: Bool = false) -> String {
         var obj: [String: Any] = [
             "type": "session.start",
             "sessionId": sessionID,
@@ -181,6 +187,7 @@ enum DuplexVoiceControlEvent: Equatable, Sendable {
         if let location, !location.isEmpty, JSONSerialization.isValidJSONObject(location) {
             obj["location"] = location
         }
+        if displays { obj["displays"] = 1 }
         return encodeJSON(obj) ?? #"{"type":"session.start"}"#
     }
 

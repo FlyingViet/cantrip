@@ -2178,6 +2178,8 @@ final class DuplexVoiceHostXCTests: XCTestCase {
         return Data()
     }
 
+    static func freePort() throws -> Int { try DuplexVoiceHostXCTests().pickFreePort() }
+
     private func pickFreePort() throws -> Int {
         let sock = Darwin.socket(AF_INET, SOCK_STREAM, 0)
         XCTAssertGreaterThanOrEqual(sock, 0)
@@ -2421,7 +2423,7 @@ private final class XCTMemoryLoggingMockBrain: DuplexVoiceBrain, @unchecked Send
     func stop() {}
 }
 
-private final class XCTLocalMockSpeechIOWorker: @unchecked Sendable {
+final class XCTLocalMockSpeechIOWorker: @unchecked Sendable {
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "cantrip.xctest.mock-speech-io-worker")
     private var sockets: [NWConnection] = []

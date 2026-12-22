@@ -1049,7 +1049,7 @@ enum UberEatsCards {
         return t.isEmpty ? nil : t
     }
 
-    fileprivate static func safePublicURL(_ raw: String?) -> String? {
+    static func safePublicURL(_ raw: String?) -> String? {
         guard let text = nonEmpty(raw), let url = URL(string: text),
               let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
               LinkPreviewSecurity.isAllowed(url: url) else { return nil }

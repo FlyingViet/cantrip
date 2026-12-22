@@ -322,6 +322,11 @@ final class CantripNotifications: NSObject, ObservableObject, UNUserNotification
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
+        // An alert this app scheduled for itself (a timer) has no session behind it and always shows.
+        if notification.request.trigger is UNTimeIntervalNotificationTrigger {
+            completionHandler([.banner, .sound, .list])
+            return
+        }
         let target = CantripNotificationTarget(userInfo: notification.request.content.userInfo)
         Task { @MainActor in
             guard let target, accepts(target) else { completionHandler([]); return }

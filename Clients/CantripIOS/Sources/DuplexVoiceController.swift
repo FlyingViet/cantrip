@@ -55,6 +55,10 @@ final class DuplexVoiceController: ObservableObject {
     @Published private(set) var bargeInCount: Int = 0
     @Published private(set) var statusSnapshot: CantripDuplexVoiceStatus?
 
+    /// Set by an app that draws what the assistant shows (Familiar): the session then asks for displays
+    /// and passes each `display.*` / `timer.command` event here. Nil: none are asked for, any are ignored.
+    var onScreenEvent: ((String) -> Void)?
+
     /// Injectable seams for unit tests (never touch real hardware or network in unit tests).
     var statusFetcher: ((CantripRemoteModel) async throws -> CantripDuplexVoiceStatus)?
     var webSocketRequestBuilder: ((CantripRemoteModel) -> URLRequest?)?
@@ -309,7 +313,8 @@ final class DuplexVoiceController: ObservableObject {
             sampleRate: DuplexVoiceAudioPacket.defaultSampleRate,
             frameMs: DuplexVoiceAudioPacket.defaultFrameMs,
             systemHint: systemHint,
-            location: initialLocation?.jsonObject
+            location: initialLocation?.jsonObject,
+            displays: onScreenEvent != nil
         )
         let connectedTask: URLSessionWebSocketTask?
         do {
@@ -503,6 +508,19 @@ final class DuplexVoiceController: ObservableObject {
         cb?()
     }
 
+    /// Tells the Mac what happened on the screen (a step tapped, a timer started or finished).
+    func sendScreenMessage(_ object: [String: Any]) {
+        guard mode.isLiveDuplex, let json = DuplexVoiceControlEvent.encodeJSON(object) else { return }
+        sendControl(json)
+    }
+
+    /// Says `text` for the user (a button on a display): stops what is being spoken, then asks.
+    func say(_ text: String) {
+        guard mode.isLiveDuplex else { return }
+        if assistantState == .speaking { triggerBargeIn() }
+        sendScreenMessage(["type": "display.say", "text": text])
+    }
+
     private func sendControl(_ json: String) {
         controlTextSender?(json)
         webSocket?.send(.string(json)) { _ in }
@@ -623,6 +641,8 @@ final class DuplexVoiceController: ObservableObject {
             if !recoverable || fallback {
                 activateFallback(message)
             }
+        case .screen(let json):
+            onScreenEvent?(json)
         case .watchSurface, .watchSurfaceState, .watchSurfaceRemove, .pong, .unknown:
             break
         }

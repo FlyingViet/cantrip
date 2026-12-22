@@ -1146,7 +1146,7 @@ final class WatchDuplexController: ObservableObject {
             if !recoverable || fallback {
                 activateFallback(message)
             }
-        case .pong, .unknown:
+        case .screen, .pong, .unknown:
             break
         }
     }

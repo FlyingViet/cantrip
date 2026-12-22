@@ -10,102 +10,6 @@ import Network
 //   in Cantrip Home without blocking live audio frames, streaming `delegate.progress` and
 //   `delegate.result` back to both the Studio worker and the iOS client.
 
-// MARK: - Local-only worker URL policy
-
-enum DuplexVoiceURLPolicy {
-    struct ValidatedURLs: Equatable, Sendable {
-        /// Normalized base HTTP/HTTPS URL (no trailing slash), e.g. `https://studio.tailnet.ts.net:8766`
-        /// or `http://127.0.0.1:8766`.
-        let baseURL: URL
-        let healthURL: URL
-        let webSocketURL: URL
-    }
-
-    struct ValidationError: LocalizedError, Equatable {
-        let message: String
-        var errorDescription: String? { message }
-    }
-
-    static func validate(_ raw: String) throws -> ValidatedURLs {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            throw ValidationError(message: "Enter a local or Tailscale URL for the Studio duplex voice worker.")
-        }
-        guard var components = URLComponents(string: trimmed),
-              let rawScheme = components.scheme?.lowercased(),
-              let host = components.host?.lowercased(), !host.isEmpty else {
-            throw ValidationError(message: "Invalid worker URL. Use https://your-studio.ts.net:8766 or http://127.0.0.1:8766.")
-        }
-        guard components.user == nil, components.password == nil, components.fragment == nil,
-              components.queryItems == nil else {
-            throw ValidationError(message: "Worker URL cannot include credentials, query parameters, or fragments.")
-        }
-        let isLoopback = host == "127.0.0.1" || host == "localhost" || host == "::1"
-        let isPrivateNetwork = isLoopback || isPrivateHost(host)
-        guard isPrivateNetwork else {
-            throw ValidationError(message: "Voice audio stays strictly local/private: use loopback, LAN, or a Tailscale (.ts.net) host, never a public cloud endpoint.")
-        }
-        let httpScheme: String
-        let wsScheme: String
-        switch rawScheme {
-        case "https", "wss":
-            httpScheme = "https"
-            wsScheme = "wss"
-        case "http", "ws":
-            guard isLoopback else {
-                throw ValidationError(message: "Use https:// or wss:// for non-loopback local/Tailscale hosts.")
-            }
-            httpScheme = "http"
-            wsScheme = "ws"
-        default:
-            throw ValidationError(message: "Unsupported scheme \(rawScheme). Use https:// or wss:// (or http:// on loopback).")
-        }
-
-        // Normalize path: strip trailing slash and any explicit `/v1/duplex` or `/health` suffix.
-        var basePath = components.path
-        while basePath.hasSuffix("/") { basePath.removeLast() }
-        for suffix in ["/v1/duplex", "/health"] {
-            if basePath.hasSuffix(suffix) {
-                basePath = String(basePath.dropLast(suffix.count))
-            }
-        }
-
-        components.scheme = httpScheme
-        components.path = basePath
-        guard let baseURL = components.url else {
-            throw ValidationError(message: "Could not normalize worker base URL.")
-        }
-
-        var healthComponents = components
-        healthComponents.path = basePath + "/health"
-        var wsComponents = components
-        wsComponents.scheme = wsScheme
-        wsComponents.path = basePath + "/v1/duplex"
-
-        guard let healthURL = healthComponents.url, let webSocketURL = wsComponents.url else {
-            throw ValidationError(message: "Could not derive worker health and WebSocket endpoints.")
-        }
-        return ValidatedURLs(baseURL: baseURL, healthURL: healthURL, webSocketURL: webSocketURL)
-    }
-
-    static func isPrivateHost(_ host: String) -> Bool {
-        if host.hasSuffix(".ts.net") || host.hasSuffix(".local") || host.hasSuffix(".internal") || host.hasSuffix(".lan") {
-            return true
-        }
-        if host.hasPrefix("10.") || host.hasPrefix("192.168.") { return true }
-        if host.hasPrefix("172.") {
-            let parts = host.split(separator: ".")
-            if parts.count == 4, let second = Int(parts[1]), (16...31).contains(second) { return true }
-        }
-        if host.hasPrefix("100.") {
-            // Tailscale CGNAT range 100.64.0.0/10
-            let parts = host.split(separator: ".")
-            if parts.count == 4, let second = Int(parts[1]), (64...127).contains(second) { return true }
-        }
-        return false
-    }
-}
-
 // MARK: - Binary Audio Frame Header (v1)
 
 struct DuplexVoiceAudioPacket: Equatable, Sendable {
@@ -505,6 +409,14 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
     private var delegationPrompts: [String: String] = [:]
     private var pendingAnnouncements: [PendingDelegationAnnouncement] = []
     private var watchSurfaceSubscriptionID: UUID?
+    /// What the client has on screen; nil for a client that doesn't draw displays (Watch, Cantrip Agent, older apps).
+    private var displays: VoiceDisplaySession?
+    private var pendingHostWords: [String] = []
+    /// The latest restaurant or menu look-up (an older one's answer is dropped), and cart changes in order.
+    private var foodLookup: UUID?
+    private var foodQueue: [VoiceFoodCall] = []
+    private var isChangingCart = false
+    private var timing = VoiceTurnTiming()
 
     private var defaultDelegationTarget: DuplexVoiceStreamParser.Delegation.Target {
         delegationKind == "watch" ? .watch : .cantrip
@@ -662,6 +574,10 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
                     } else {
                         delegationKind = "home"
                     }
+                    if delegationKind != "watch", (obj["displays"] as? Int ?? 0) > 0 {
+                        displays = VoiceDisplaySession()
+                        loadSpacesLocked()
+                    }
                     activeTurnParser = DuplexVoiceStreamParser(defaultDelegationTarget: defaultDelegationTarget)
                     if obj.keys.contains("location") {
                         updateClientLocationLocked(raw: obj["location"])
@@ -694,6 +610,8 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
                     let detail = (obj["detail"] as? String) ?? ""
                     Log.write("duplex-voice: client telemetry [\(id.uuidString.prefix(8))] event=\(event) strategy=\(strategy) \(detail)")
                     return
+                } else if displays != nil, handleDisplayEventLocked(type, obj) {
+                    return
                 }
             }
             upstreamTask?.send(.string(outboundText)) { [weak self] error in
@@ -723,6 +641,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
                     queue.async { [weak self] in
                         guard let self, !self.closed else { return }
                         self.upstreamAudioFrames += 1
+                        if self.activeTurnTTSSeq > 0 { self.timing.mark(.firstAudio) }
                         self.upstreamAudioBytes += data.count
                         self.sendToClient(WebSocketFrame(opcode: .binary, payload: data))
                     }
@@ -756,6 +675,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
             let kind = delegationKind
             let factory = brainFactory
             let initialLocation = clientLocation
+            let showsDisplays = displays != nil
             var readyPayload = obj
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -764,7 +684,9 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
                     for: kind,
                     clientLocation: namedLocation
                 )
-                let seed = seedAndFreshStarts.seed
+                var seed = seedAndFreshStarts.seed
+                seed.showsDisplays = showsDisplays
+                if showsDisplays { Self.prefetchForecast(at: namedLocation) }
                 let freshStarts = seedAndFreshStarts.freshStartCount
                 let created: any DuplexVoiceBrain = factory?(seed) ?? CantripDuplexVoiceBrain.makeDefault(seed: seed)
                 created.warmUp()
@@ -805,6 +727,12 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
                         "text": partial,
                         "final": false,
                     ])
+                    // The forecast is fetched while the question is still being asked.
+                    if displays != nil, partial.localizedCaseInsensitiveContains("weather")
+                        || partial.localizedCaseInsensitiveContains("forecast") {
+                        let place = clientLocation
+                        Task { @MainActor in Self.prefetchForecast(at: place) }
+                    }
                 }
                 return
             case "stt.final":
@@ -826,7 +754,9 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
                     "state": "thinking",
                     "epoch": currentEpoch,
                 ])
-                startBrainUtteranceTurnLocked(utterance, epoch: currentEpoch)
+                logTimingLocked()
+                timing = VoiceTurnTiming(final: obj)
+                startUtteranceTurnLocked(utterance, epoch: currentEpoch)
                 return
             case "barge_in":
                 // Studio VAD detected user interrupting playback.
@@ -842,6 +772,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
                 return
             case "tts.done":
                 assistantSpeaking = false
+                logTimingLocked()
                 maybeAnnouncePendingDelegationLocked()
                 return
             case "assistant.state":
@@ -963,11 +894,35 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
         activeTurnParser = DuplexVoiceStreamParser(defaultDelegationTarget: defaultDelegationTarget)
         activeTurnTTSSeq = 0
         activeTurnToolOutputs = []
+        if let displays { sendFramesLocked(displays.endTurn() + displays.dropLoading()) }
         brain?.abortCurrentTurn()
     }
 
-    private func startBrainUtteranceTurnLocked(_ utterance: String, epoch: Int) {
+    /// Answers what the host can by itself (a step, a timer, a plain forecast) at once; the rest goes to the brain.
+    private func startUtteranceTurnLocked(_ utterance: String, epoch: Int) {
         abortBrainTurnLocked()
+        guard let displays else { return startBrainUtteranceTurnLocked(utterance, epoch: epoch) }
+        switch displays.handle(utterance) {
+        case .pass:
+            startBrainUtteranceTurnLocked(utterance, epoch: epoch)
+        case .reply(let reply):
+            timing.route = "command"
+            sendFramesLocked(reply.frames)
+            speakHostReplyLocked(reply.spoken, user: reply.isRecorded ? utterance : nil, epoch: epoch)
+        case .weather(let question):
+            answerWeatherLocked(question, utterance: utterance, epoch: epoch)
+        case .food(let step):
+            answerFoodLocked(step, user: utterance, epoch: epoch)
+        }
+    }
+
+    private func answerFoodLocked(_ step: VoiceFood.Step, user: String, epoch: Int) {
+        timing.route = "food"
+        applyFoodStepLocked(step)
+        speakHostReplyLocked(step.spoken, user: user, epoch: epoch)
+    }
+
+    private func startBrainUtteranceTurnLocked(_ utterance: String, epoch: Int) {
         guard let brain else {
             sendUpstreamJSON([
                 "type": "tts.speak",
@@ -987,6 +942,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
             lastSeededClientLocation = updatedLocation
             contextualized += "\n\n" + RemoteClientContextNote.note(for: updatedLocation, macLocation: nil)
         }
+        if let note = displays?.contextNote() { contextualized += "\n\n" + note }
         let token = UUID()
         activeTurnToken = token
         activeTurnUserUtterance = rawUtterance
@@ -1070,6 +1026,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
 
         switch event {
         case .toolActivity(let label):
+            timing.mark(.toolStart)
             if activeTurnParser.visibleTranscript.isEmpty {
                 sendClientJSON([
                     "type": "transcript.delta",
@@ -1088,11 +1045,14 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
                 }
             }
         case .toolResult(let name, let output):
+            timing.mark(.toolResult)
             if activeTurnToolOutputs.count < 16 {
                 activeTurnToolOutputs.append((name: name, output: output))
             }
         case .delta(let chunk):
+            timing.mark(.brainFirstText)
             let parsed = activeTurnParser.append(chunk)
+            if !parsed.sentences.isEmpty { timing.mark(.firstSentence) }
             if !parsed.visibleTranscript.isEmpty {
                 cancelSpokenAckLocked()
                 sendClientJSON([
@@ -1114,6 +1074,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
                     "final": false,
                 ])
             }
+            applyDisplayTagsLocked(parsed, epoch: epoch)
             if allowDelegation {
                 for item in parsed.delegationItems {
                     activeTurnDidDelegate = true
@@ -1133,6 +1094,8 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
         case .finished:
             cancelSpokenAckLocked()
             let parsed = activeTurnParser.finish()
+            applyDisplayTagsLocked(parsed, epoch: epoch)
+            if let displays { sendFramesLocked(displays.endTurn()) }
             var emittedDelegation = false
             if allowDelegation {
                 for item in parsed.delegationItems {
@@ -1156,7 +1119,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
             if !activeTurnIsDelegationAnnouncement,
                !activeTurnDispatchedWatchWeather,
                !activeTurnDidDelegate,
-               (isWatchClient || delegationKind == "watch") {
+               (isWatchClient || delegationKind == "watch" || displays != nil) {
                 if let toolPlace = DuplexVoiceWeatherBridge.extractPlace(fromToolOutputs: activeTurnToolOutputs) {
                     dispatchWatchWeatherLocked(place: toolPlace, source: "tool-fallback")
                 } else if let rawUser = activeTurnUserUtterance,
@@ -1174,6 +1137,11 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
                     finalSentences = [ack]
                     if transcript.isEmpty { transcript = ack }
                 }
+            }
+            // A display with nothing said about it still gets a word.
+            if finalSentences.isEmpty, activeTurnTTSSeq == 0, transcript.isEmpty, timing[.displayFrame] != nil {
+                finalSentences = ["Here you go."]
+                transcript = finalSentences[0]
             }
             if finalSentences.isEmpty {
                 if activeTurnTTSSeq > 0 {
@@ -1383,8 +1351,13 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
     }
 
     private func maybeAnnouncePendingDelegationLocked() {
-        guard speechIOMode, !closed, !userSpeaking, !brainBusy, !assistantSpeaking,
-              !pendingAnnouncements.isEmpty else { return }
+        guard speechIOMode, !closed, !userSpeaking, !brainBusy, !assistantSpeaking else { return }
+        if !pendingHostWords.isEmpty {
+            speakHostReplyLocked(pendingHostWords.joined(separator: " "), user: nil, epoch: currentEpoch)
+            pendingHostWords.removeAll()
+            return
+        }
+        guard !pendingAnnouncements.isEmpty else { return }
         let next = pendingAnnouncements.removeFirst()
         startDelegationAnnouncementLocked(next, epoch: currentEpoch)
     }
@@ -1445,25 +1418,235 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
         let proposal = WeatherBlockProposal(place: cleaned.isEmpty ? nil : cleaned)
         let deviceLocation = clientLocation
         let sessionPrefix = String(id.uuidString.prefix(8))
+        let asked = activeTurnUserUtterance.flatMap { VoiceCommands.weather($0) }.map(VoiceWeatherAnswer.focus)
         Task { @MainActor in
-            let named = await deviceLocation?.named()
-            let devicePlace = named.map { loc in
-                WeatherCardResolver.KnownPlace(
-                    label: loc.label,
-                    coordinate: .init(latitude: loc.latitude, longitude: loc.longitude),
-                    note: WeatherCardResolver.deviceNote(loc.device)
-                )
+            let card = await WeatherCardResolver.shared.resolve(proposal, context: await Self.weatherContext(deviceLocation))
+            self.queue.async { [weak self] in
+                guard let self, let displays = self.displays else { return }
+                self.sendFramesLocked(displays.showWeather(card, focus: asked ?? "now"))
             }
-            let context = WeatherCardResolver.Context(
-                device: devicePlace,
-                mac: WeatherCardResolver.macPlace(),
-                unit: WeatherCardResolver.preferredUnit
-            )
-            let card = await WeatherCardResolver.shared.resolve(proposal, context: context)
             let surface = WatchSurfaceBuilder.fromWeather(card)
             WatchSurfaceStore.shared.publish(surface)
             Log.write("duplex-voice: published watch weather surface [\(sessionPrefix)] id=\(surface.id) place=\(card.place) via=\(source)")
         }
+    }
+
+    // MARK: - Displays (clients that asked for them in `session.start`)
+
+    private func loadSpacesLocked() {
+        Task { @MainActor [weak self] in
+            let spaces = HomeSpaces.shared.all.map { VoiceDisplaySession.Space(id: $0.id.uuidString, name: $0.name, subtitle: $0.subtitle) }
+            self?.queue.async { [weak self] in self?.displays?.spaces = spaces }
+        }
+    }
+
+    @MainActor
+    private static func weatherContext(_ location: RemoteClientLocation?) async -> WeatherCardResolver.Context {
+        let named = await location?.named()
+        let device = named.map { loc in
+            WeatherCardResolver.KnownPlace(label: loc.label,
+                                           coordinate: .init(latitude: loc.latitude, longitude: loc.longitude),
+                                           note: WeatherCardResolver.deviceNote(loc.device))
+        }
+        return .init(device: device, mac: WeatherCardResolver.macPlace(), unit: WeatherCardResolver.preferredUnit)
+    }
+
+    /// Fills the 10-minute forecast cache for where the user is, so "what's the weather" is instant.
+    @MainActor
+    private static func prefetchForecast(at location: RemoteClientLocation?) {
+        Task { @MainActor in
+            _ = await WeatherCardResolver.shared.resolve(.init(place: nil), context: await weatherContext(location))
+        }
+    }
+
+    private func sendFramesLocked(_ frames: [[String: Any]]) {
+        for frame in frames {
+            if let display = frame["display"] as? [String: Any] {
+                timing.mark(.displayFrame)
+                if display["complete"] as? Bool == true { timing.mark(.displayReady) }
+            }
+            sendClientJSON(frame)
+        }
+    }
+
+    private func logTimingLocked() {
+        guard let line = timing.line() else { return }
+        Log.write("duplex-voice: turn timing [\(id.uuidString.prefix(8))] \(line)")
+    }
+
+    /// Says one host-written line as this turn's whole reply.
+    private func speakHostReplyLocked(_ text: String?, user: String?, epoch: Int) {
+        guard let text, !text.isEmpty else {
+            sendClientJSON(["type": "assistant.state", "state": "listening", "epoch": epoch])
+            return
+        }
+        sendClientJSON(["type": "transcript.delta", "role": "assistant", "text": text, "final": true])
+        activeTurnTTSSeq = 1
+        assistantSpeaking = true
+        sendUpstreamJSON(["type": "tts.speak", "text": text, "epoch": epoch, "seq": 1, "final": true])
+        if let user { recordTurnLocked(DuplexVoiceTurn(user: user, assistant: text, source: .voice)) }
+    }
+
+    private func applyDisplayTagsLocked(_ parsed: DuplexVoiceStreamParser.Output, epoch: Int) {
+        guard let displays, !parsed.displayEvents.isEmpty || !parsed.timerTags.isEmpty || !parsed.foodTags.isEmpty else { return }
+        for tag in parsed.timerTags { sendFramesLocked(displays.runTimerTag(tag)) }
+        for tag in parsed.foodTags {
+            // The brain already said it is looking.
+            if let step = displays.food.handleTag(tag, said: activeTurnUserUtterance ?? "") { applyFoodStepLocked(step) }
+        }
+        // With tools behind the answer, its figures have to come from them (or from what was said).
+        let sources = activeTurnToolOutputs.isEmpty ? [] : activeTurnToolOutputs.map(\.output)
+            + [activeTurnUserUtterance ?? "", activeTurnParser.visibleTranscript, displays.contextNote() ?? ""]
+        let reply = displays.apply(parsed.displayEvents, sources: sources)
+        sendFramesLocked(reply.frames)
+        guard let spoken = reply.spoken else { return }
+        cancelSpokenAckLocked()
+        activeTurnTTSSeq += 1
+        assistantSpeaking = true
+        sendUpstreamJSON(["type": "tts.speak", "text": spoken, "epoch": epoch, "seq": activeTurnTTSSeq, "final": false])
+    }
+
+    /// The forecast straight from the weather command's own resolver: shown and said without a model call.
+    private func answerWeatherLocked(_ question: VoiceWeatherQuestion, utterance: String, epoch: Int) {
+        guard let displays else { return }
+        let token = UUID()
+        activeTurnToken = token
+        activeTurnUserUtterance = utterance
+        brainBusy = true
+        timing.route = "weather"
+        timing.mark(.toolStart)
+        sendFramesLocked(displays.showWeatherLoading(place: question.place))
+        let location = clientLocation
+        Task { @MainActor [weak self] in
+            let card = await WeatherCardResolver.shared.resolve(.init(place: question.place), context: await Self.weatherContext(location))
+            let spoken = VoiceWeatherAnswer.spoken(question, card: card)
+            if spoken != nil { WatchSurfaceStore.shared.publish(WatchSurfaceBuilder.fromWeather(card)) }
+            self?.queue.async { [weak self] in
+                guard let self, !self.closed, self.activeTurnToken == token, epoch == self.currentEpoch else { return }
+                self.activeTurnToken = nil
+                self.activeTurnUserUtterance = nil
+                self.brainBusy = false
+                self.timing.mark(.toolResult)
+                guard let spoken else {
+                    // A place it couldn't find, or hours this forecast doesn't reach: the brain answers.
+                    self.timing.route = "brain"
+                    self.sendFramesLocked(displays.dropLoading())
+                    self.startBrainUtteranceTurnLocked(utterance, epoch: epoch)
+                    return
+                }
+                self.lastWatchWeatherPlace = card.place
+                self.sendFramesLocked(displays.showWeather(card, focus: VoiceWeatherAnswer.focus(question)))
+                self.speakHostReplyLocked(spoken, user: utterance, epoch: epoch)
+                let kind = self.delegationKind
+                Task { @MainActor in
+                    DuplexVoiceGateway.shared.logDirectVoiceTurn(user: utterance, assistant: spoken, targetKind: kind)
+                }
+            }
+        }
+    }
+
+    // MARK: Food (Uber Eats by voice)
+
+    private func applyFoodStepLocked(_ step: VoiceFood.Step) {
+        guard let displays else { return }
+        if let display = step.display {
+            sendFramesLocked(displays.showFood(display))
+            loadFoodPhotosLocked(display.id)
+        }
+        guard let call = step.call else { return }
+        if call.isLookup {
+            let token = UUID()
+            foodLookup = token
+            runFoodCallLocked(call) { [weak self] in self?.foodLookup == token }
+        } else if !foodQueue.contains(call) || call != .cart {
+            foodQueue.append(call)
+            runNextCartChangeLocked()
+        }
+    }
+
+    private func runNextCartChangeLocked() {
+        // One look at the cart after the last change is enough.
+        while foodQueue.count > 1, foodQueue[0] == .cart { foodQueue.removeFirst() }
+        guard !isChangingCart, !foodQueue.isEmpty else { return }
+        isChangingCart = true
+        runFoodCallLocked(foodQueue.removeFirst()) { true }
+    }
+
+    private func runFoodCallLocked(_ call: VoiceFoodCall, isWanted: @escaping () -> Bool) {
+        timing.mark(.toolStart)
+        let tools = VoiceFoodTools.current
+        Task { [weak self] in
+            let output = await tools.run(call)
+            self?.queue.async { [weak self] in
+                guard let self, !self.closed else { return }
+                self.timing.mark(.toolResult)
+                if !call.isLookup { self.isChangingCart = false }
+                if isWanted(), let displays = self.displays {
+                    let step = displays.food.apply(call, output: output)
+                    if step.display == nil { self.sendFramesLocked(displays.dropLoading(food: true)) }
+                    self.applyFoodStepLocked(step)
+                    if let spoken = step.spoken { self.pendingHostWords.append(spoken) }
+                    self.maybeAnnouncePendingDelegationLocked()
+                }
+                self.runNextCartChangeLocked()
+            }
+        }
+    }
+
+    /// Photos follow the words, all in one update, so the list doesn't flicker.
+    private func loadFoodPhotosLocked(_ id: String) {
+        guard let urls = displays?.pendingImages(id), !urls.isEmpty else { return }
+        let tools = VoiceFoodTools.current
+        Task { [weak self] in
+            let images = await withTaskGroup(of: (String, String?).self) { group in
+                for raw in urls { if let url = URL(string: raw) { group.addTask { (raw, await tools.image(url)) } } }
+                return await group.reduce(into: [String: String]()) { if let image = $1.1 { $0[$1.0] = image } }
+            }
+            self?.queue.async { [weak self] in
+                guard let self, !self.closed, let displays = self.displays, !images.isEmpty else { return }
+                self.sendFramesLocked(displays.fillImages(images, in: id))
+            }
+        }
+    }
+
+    /// Taps and timers on the client's side. Returns whether it was one of these.
+    private func handleDisplayEventLocked(_ type: String, _ obj: [String: Any]) -> Bool {
+        guard let displays else { return false }
+        switch type {
+        case "display.step":
+            if let id = obj["id"] as? String, let step = obj["step"] as? Int { displays.clientMoved(to: step, id: id) }
+        case "display.focus":
+            if let id = obj["id"] as? String { displays.focus(id) }
+        case "display.drawn":
+            timing.mark(.displayDrawn)
+        case "display.say":
+            // A button is the same as saying its words, with the same limits, except one drawn from a
+            // restaurant's page: that does what it was drawn for, and its words are never the user's.
+            guard speechIOMode, let raw = obj["text"] as? String else { return true }
+            let text = String(raw.trimmingCharacters(in: .whitespacesAndNewlines).prefix(VoiceFood.maximumSaid))
+            guard !text.isEmpty else { return true }
+            currentEpoch += 1
+            sendUpstreamJSON(["type": "barge_in", "epoch": currentEpoch])
+            sendClientJSON(["type": "transcript.delta", "role": "user", "text": text, "final": true])
+            sendClientJSON(["type": "assistant.state", "state": "thinking", "epoch": currentEpoch])
+            logTimingLocked()
+            timing = VoiceTurnTiming()
+            guard let tap = displays.food.tap(text) else {
+                startUtteranceTurnLocked(text, epoch: currentEpoch)
+                return true
+            }
+            abortBrainTurnLocked()
+            answerFoodLocked(tap.step, user: tap.heard, epoch: currentEpoch)
+        case "client.timers":
+            displays.updateTimers(obj["timers"] as? [[String: Any]] ?? [])
+        case "timer.finished":
+            guard let id = obj["id"] as? String else { return true }
+            pendingHostWords.append(displays.timerFinished(id: id, name: obj["name"] as? String, duration: obj["duration"] as? Int))
+            maybeAnnouncePendingDelegationLocked()
+        default:
+            return false
+        }
+        return true
     }
 
     private func dispatchWatchSurfaceLocked(
@@ -1526,6 +1709,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
         guard !closed else { return }
         closed = true
         Log.write("duplex-voice: closed session \(id.uuidString) (reason=\(reason), speechIO=\(speechIOMode), clientFrames=\(clientAudioFrames), upstreamFrames=\(upstreamAudioFrames), clientBytes=\(clientAudioBytes), upstreamBytes=\(upstreamAudioBytes))")
+        logTimingLocked()
         cancelSpokenAckLocked()
         keepaliveTimer?.cancel()
         keepaliveTimer = nil
@@ -1556,141 +1740,6 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
             self?.bridge = nil
         }
         onClosed(id)
-    }
-}
-
-// MARK: - Watch Weather Fallback Bridge
-
-/// Ensures Apple Watch full-duplex weather turns always push a verified Open-Meteo weather card
-/// even when the voice brain forgets `[[WATCH_WEATHER: ...]]` after calling `cantrip weather` or
-/// answering a repeat weather question from conversation context.
-enum DuplexVoiceWeatherBridge {
-    private static let weatherSummaryRegex = try? NSRegularExpression(
-        pattern: #"(?m)^[ \t]*Weather for ([^:\n]+?)(?:,\s*from Open-Meteo\b|:\s*forecast unavailable\b)"#,
-        options: []
-    )
-    private static let weatherQueryRegex = try? NSRegularExpression(
-        pattern: #"\b(weather|forecast)\b"#,
-        options: [.caseInsensitive]
-    )
-    private static let forecastReplyRegex = try? NSRegularExpression(
-        pattern: #"\b(?:\d{1,3}\s*(?:°|degrees?\b)|(?:high|low)\s+(?:of|is|around|near)\s+\d{1,3}\b)"#,
-        options: [.caseInsensitive]
-    )
-    private static let explicitPlaceRegex = try? NSRegularExpression(
-        pattern: #"\b(?:weather|forecast)\s+(?:like\s+)?(?:(?:right\s+now|today|tomorrow|tonight|this\s+week|this\s+weekend|next\s+week)\s+)?(?:in|for)\s+([A-Za-z][A-Za-z\s.,'-]{1,60})"#,
-        options: [.caseInsensitive]
-    )
-    private static let metaExclusions = [
-        "weather card", "weather call", "bug", "fix", "broken",
-        "why didn't", "why did", "dismiss", "close", "hide", "remove", "stop showing",
-    ]
-    private static let nonPlacePhrases: Set<String> = [
-        "today", "tomorrow", "tonight", "now", "right now",
-        "this week", "next week", "this weekend", "the week", "the weekend",
-        "the day", "here", "my area", "my location", "current location", "me", "us",
-    ]
-    private static let trailingTimeSuffixes = [
-        "right now", "this weekend", "this week", "next week", "the weekend", "the week",
-        "today", "tomorrow", "tonight", "now", "please",
-    ]
-
-    /// Extracts the place from the most recent `cantrip weather` tool output (`textSummary` or `--json`),
-    /// returning `""` when the output used the local device/Mac fallback place.
-    static func extractPlace(fromToolOutputs outputs: [(name: String, output: String)]) -> String? {
-        for entry in outputs.reversed() {
-            let text = entry.output.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { continue }
-            if text.hasPrefix("{"),
-               let data = text.data(using: .utf8),
-               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               (obj["attribution"] as? String) == WeatherCard.attribution,
-               let place = obj["place"] as? String {
-                return normalizePlace(place)
-            }
-            if let regex = weatherSummaryRegex {
-                let range = NSRange(text.startIndex..<text.endIndex, in: text)
-                if let match = regex.matches(in: text, range: range).last,
-                   let placeRange = Range(match.range(at: 1), in: text) {
-                    return normalizePlace(String(text[placeRange]))
-                }
-            }
-        }
-        return nil
-    }
-
-    /// Fallback for Watch repeat weather turns answered from context without emitting a tag or tool call.
-    /// Returns `""` for the local area, a place name when one is clearly targeted, or `nil` otherwise.
-    static func fallbackPlace(utterance: String, reply: String, lastPlace: String?) -> String? {
-        let trimmedUtterance = utterance.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedReply = reply.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedUtterance.isEmpty, !trimmedReply.isEmpty else { return nil }
-
-        let uLower = trimmedUtterance.lowercased()
-        if metaExclusions.contains(where: { uLower.contains($0) }) { return nil }
-
-        let uRange = NSRange(trimmedUtterance.startIndex..<trimmedUtterance.endIndex, in: trimmedUtterance)
-        guard weatherQueryRegex?.firstMatch(in: trimmedUtterance, range: uRange) != nil else { return nil }
-
-        let rRange = NSRange(trimmedReply.startIndex..<trimmedReply.endIndex, in: trimmedReply)
-        guard forecastReplyRegex?.firstMatch(in: trimmedReply, range: rRange) != nil else { return nil }
-
-        if let explicit = extractExplicitPlace(from: trimmedUtterance) {
-            return explicit
-        }
-
-        if let last = lastPlace?.trimmingCharacters(in: .whitespacesAndNewlines), !last.isEmpty {
-            let city = last.split(separator: ",").first.map {
-                $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            } ?? ""
-            if !city.isEmpty, trimmedReply.lowercased().contains(city) {
-                return last
-            }
-        }
-        return ""
-    }
-
-    private static func normalizePlace(_ raw: String) -> String {
-        var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if cleaned.hasSuffix(")"), let open = cleaned.range(of: " (", options: .backwards) {
-            let note = cleaned[open.upperBound..<cleaned.index(before: cleaned.endIndex)].lowercased()
-            if note.contains("location") {
-                cleaned = String(cleaned[..<open.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-            }
-        }
-        let lower = cleaned.lowercased()
-        if cleaned.isEmpty || lower == "your location" || lower == "the mac's location" || lower == "weather" {
-            return ""
-        }
-        return cleaned
-    }
-
-    private static func extractExplicitPlace(from utterance: String) -> String? {
-        guard let regex = explicitPlaceRegex else { return nil }
-        let range = NSRange(utterance.startIndex..<utterance.endIndex, in: utterance)
-        guard let match = regex.firstMatch(in: utterance, range: range),
-              let group = Range(match.range(at: 1), in: utterance) else { return nil }
-        var candidate = String(utterance[group])
-            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
-        var changed = true
-        while changed {
-            changed = false
-            let lower = candidate.lowercased()
-            for suffix in trailingTimeSuffixes {
-                if lower == suffix {
-                    return nil
-                }
-                if lower.hasSuffix(" " + suffix) {
-                    candidate = String(candidate.dropLast(suffix.count + 1))
-                        .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
-                    changed = true
-                    break
-                }
-            }
-        }
-        let normalized = candidate.lowercased()
-        guard !normalized.isEmpty, !nonPlacePhrases.contains(normalized) else { return nil }
-        return candidate
     }
 }
 

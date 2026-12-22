@@ -13,7 +13,7 @@ import Foundation
 
 /// Parses streamed LLM text deltas into natural spoken sentences for low-latency Kokoro TTS while
 /// stripping `[[DELEGATE: ...]]`, `[[DELEGATE_CANTRIP: ...]]`, `[[DELEGATE_FAMILIAR: ...]]`,
-/// `[[WATCH_WEATHER: ...]]`, and `[[WATCH_SURFACE: ...]]` directives cleanly so control syntax is
+/// `[[WATCH_WEATHER: ...]]`, `[[WATCH_SURFACE: ...]]`, `[[SHOW: ...]]`, `[[TIMER: ...]]` and `[[FOOD: ...]]` directives cleanly so control syntax is
 /// never spoken or displayed.
 struct DuplexVoiceStreamParser: Sendable {
     struct Delegation: Equatable, Sendable {
@@ -32,6 +32,12 @@ struct DuplexVoiceStreamParser: Sendable {
         var delegationItems: [Delegation] = []
         var watchWeatherPlaces: [String] = []
         var watchSurfaces: [String] = []
+        /// `[[SHOW: …]]`, event by event so a display fills in while it is written.
+        var displayEvents: [VoiceDisplayTagEvent] = []
+        /// `[[TIMER: …]]` payloads.
+        var timerTags: [String] = []
+        /// `[[FOOD: …]]` payloads.
+        var foodTags: [String] = []
         var visibleTranscript: String = ""
 
         var delegations: [String] { delegationItems.map(\.prompt) }
@@ -44,6 +50,9 @@ struct DuplexVoiceStreamParser: Sendable {
         case delegateWatch
         case watchWeather
         case watchSurface
+        case show
+        case timer
+        case food
     }
 
     private static let openMarkers: [(prefix: String, kind: TagKind)] = [
@@ -53,6 +62,9 @@ struct DuplexVoiceStreamParser: Sendable {
         ("[[DELEGATE_WATCH:", .delegateWatch),
         ("[[WATCH_WEATHER:", .watchWeather),
         ("[[WATCH_SURFACE:", .watchSurface),
+        ("[[SHOW:", .show),
+        ("[[TIMER:", .timer),
+        ("[[FOOD:", .food),
     ]
     private static let closeMarker = "]]"
 
@@ -68,6 +80,7 @@ struct DuplexVoiceStreamParser: Sendable {
     private var jsonSawRootBrace = false
     private var jsonInString = false
     private var jsonEscaped = false
+    private var displayReader = VoiceDisplayTagReader()
     private var candidatePrefix = ""
     private var pendingSpeech = ""
     private var visible = ""
@@ -89,7 +102,10 @@ struct DuplexVoiceStreamParser: Sendable {
 
     mutating func finish() -> Output {
         var out = Output()
-        if let tag = activeTag {
+        if activeTag == .show {
+            displayReader.finish(into: &out.displayEvents)
+            resetTagState()
+        } else if let tag = activeTag {
             let payload = tagBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
             emitTag(tag, payload: payload, into: &out)
             resetTagState()
@@ -109,6 +125,7 @@ struct DuplexVoiceStreamParser: Sendable {
         jsonSawRootBrace = false
         jsonInString = false
         jsonEscaped = false
+        displayReader = VoiceDisplayTagReader()
     }
 
     private mutating func emitTag(_ tag: TagKind, payload: String, into out: inout Output) {
@@ -134,6 +151,12 @@ struct DuplexVoiceStreamParser: Sendable {
             out.watchWeatherPlaces.append(payload)
         case .watchSurface:
             if !payload.isEmpty { out.watchSurfaces.append(payload) }
+        case .timer:
+            if !payload.isEmpty { out.timerTags.append(payload) }
+        case .food:
+            if !payload.isEmpty { out.foodTags.append(payload) }
+        case .show:
+            break // read line by line in `consumeCharacter`
         }
     }
 
@@ -170,6 +193,10 @@ struct DuplexVoiceStreamParser: Sendable {
     }
 
     private mutating func consumeCharacter(_ ch: Character, into out: inout Output) {
+        if activeTag == .show {
+            if displayReader.append(ch, into: &out.displayEvents) { resetTagState() }
+            return
+        }
         if let tag = activeTag {
             tagBuffer.append(ch)
             if tag == .watchSurface {
@@ -361,6 +388,8 @@ struct DuplexVoiceBrainSeed: Equatable, Sendable {
     var notesIndex: String? = nil
     var tasksSummary: String? = nil
     var mascotName: String = MascotLibrary.defaultName
+    /// The client draws displays (`"displays"` in `session.start`): the brain may write them.
+    var showsDisplays = false
 }
 
 /// Bounded in-memory rolling voice history, strictly isolated per target (`"home"` vs `"familiar"`).
@@ -1126,13 +1155,14 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
     }
 
     func warmUp() {
-        // Pre-instantiate the primary Cantrip backend AND pre-warm Copilot's session bridge on
-        // `session.ready` so Node/Copilot/MCP init overlaps with the user speaking their first turn.
+        // Pre-instantiate the primary Cantrip backend AND start its process on
+        // `session.ready` so Node/CLI/MCP init overlaps with the user speaking their first turn.
         Task { @MainActor [weak self] in
             guard let self else { return }
-            if let active = self.ensureBackendOnMainActor(),
-               let copilot = active.backend as? CopilotBackend {
-                copilot.warmUp(workdir: self.workdir)
+            switch self.ensureBackendOnMainActor()?.backend {
+            case let copilot as CopilotBackend: copilot.warmUp(workdir: self.workdir)
+            case let claude as ClaudeCodeBackend: claude.warmUp(workdir: self.workdir)
+            default: break
             }
         }
     }
@@ -1631,6 +1661,8 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
             - Never mention the bracket syntax aloud. Do NOT transfer requests that your allowed tools above can answer directly.
             """
         ]
+
+        if seed.showsDisplays { sections.append(VoiceDisplayCatalog.guidance) }
 
         if let coreMemory, !coreMemory.isEmpty {
             let notesHint = canReadMemoryNotes
