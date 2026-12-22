@@ -453,6 +453,8 @@ struct BackendUsage {
     var reportsInput = true
     var reportsOutput = true
     var reportsCached = false
+    /// False when this usage had a cost that couldn't be told (`costUSD` is then 0).
+    var reportsCost = true
     var subagent = false
     var firstTokenMS: Int?
 }

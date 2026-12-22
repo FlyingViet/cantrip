@@ -55,6 +55,7 @@ LANDING = "Sources/Cantrip/CantripHomeDoneWhenLanding.swift"
 VOICE_FOOD = "Sources/Cantrip/VoiceDisplay/VoiceFood.swift"
 VOICE_GATEWAY = "Sources/Cantrip/DuplexVoiceGateway.swift"
 ANTIGRAVITY = "Sources/Cantrip/Backends/AntigravityBackend.swift"
+CLAUDE = "Sources/Cantrip/Backends/ClaudeCodeBackend.swift"
 
 CONTRACTS = [
     Contract(
@@ -785,6 +786,12 @@ CONTRACTS = [
         "Antigravity's usage event adds the cached part to the input it reports",
         [(ANTIGRAVITY, ["inputTokens: deltaInput + deltaCached,", "cachedInputTokens: deltaCached,"])],
         (ANTIGRAVITY, "inputTokens: deltaInput + deltaCached,", "inputTokens: deltaInput,"),
+    ),
+    Contract(
+        "contract-claude-cost-is-the-turns",
+        "Claude's result cost goes through the ledger that takes the running total apart",
+        [(CLAUDE, ['if obj["total_cost_usd"] is NSNumber { let cost = turnCost(of: obj)', "reportsCost: cost != nil"])],
+        (CLAUDE, "                let cost = turnCost(of: obj)\n", '                let cost = obj["total_cost_usd"] as? Double\n'),
     ),
 ]
 

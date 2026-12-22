@@ -604,6 +604,8 @@ final class ChatSession: ObservableObject {
     var currentRunSmartRouting: SmartTierRoutingDecision?
     var currentRunCostUSD: Double = 0
     var currentRunHasCost = false
+    /// Part of the run had a cost its backend couldn't tell, so the run's cost is unknown.
+    var currentRunCostUnknown = false
     /// Output tokens the backend reported for this run; nil until it reports them.
     var currentRunOutputTokens: Int?
     var journalRetryTask: Task<Void, Never>?

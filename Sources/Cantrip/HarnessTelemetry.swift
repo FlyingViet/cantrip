@@ -55,6 +55,9 @@ struct HarnessTelemetryRecord: Codable, Equatable, Sendable {
     var cachedTokens: Int?
     var outputTokens: Int?
     var costUSD: Double?
+    /// "turn": `costUSD` is what this turn cost. Nil on older records, where a turn with Claude
+    /// holds its session's running total instead (`turnCostUSD`).
+    var costBasis: String?
     var wallClockMS: Int?
     var toolCallCount: Int?
     var fallbackCount: Int?
@@ -94,6 +97,13 @@ struct HarnessTelemetryRecord: Codable, Equatable, Sendable {
     var backendCompleted: Bool?
     var acceptance: HarnessAcceptance?
     var deferred: Bool?
+
+    static let turnCostBasis = "turn"
+    /// The turn's own cost; nil for an older record that can hold a running total, so totals never
+    /// mix the two. A failed-over run can hold Claude's under another backend's name.
+    var turnCostUSD: Double? {
+        costBasis == Self.turnCostBasis || (backend != "claude" && (fallbackCount ?? 0) == 0) ? costUSD : nil
+    }
 }
 
 // MARK: - Aggregation Summary (Real Data Only — Optional When Absent)
@@ -447,6 +457,7 @@ final class HarnessTelemetryStore: @unchecked Sendable {
             cachedTokens: cachedTokens,
             outputTokens: outputTokens,
             costUSD: sanitizeCostUSD(costUSD),
+            costBasis: costUSD == nil ? nil : HarnessTelemetryRecord.turnCostBasis,
             wallClockMS: max(0, wallClockMS),
             toolCallCount: toolCallCount.map { max(0, $0) },
             fallbackCount: max(0, fallbackCount),
@@ -958,9 +969,9 @@ final class HarnessTelemetryStore: @unchecked Sendable {
     }
 
     private func costStats(for rows: [HarnessTelemetryRecord]) -> (total: Double?, perSolved: Double?) {
-        let costed = rows.filter { $0.costUSD != nil }
+        let costed = rows.filter { $0.turnCostUSD != nil }
         guard !costed.isEmpty else { return (nil, nil) }
-        let total = costed.compactMap(\.costUSD).reduce(0, +)
+        let total = costed.compactMap(\.turnCostUSD).reduce(0, +)
         let solvedCosted = costed.filter { $0.succeeded == true }.count
         let perSolved: Double? = solvedCosted > 0 ? total / Double(solvedCosted) : nil
         return (total, perSolved)

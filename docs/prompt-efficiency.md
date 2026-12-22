@@ -378,6 +378,11 @@ zero usage. No tool arguments, results or run IDs are added to those fields.
   Antigravity report the two side by side, so the host adds them. Until
   2026-12-22 Antigravity's were not added: a turn recorded before that may show
   more cached than input, also on another backend if Antigravity was tried first.
+* **Cost:** Claude Code reports a running total for its session; the host records
+  the difference each turn made, or no cost when the starting total isn't known.
+  Turn records carry `costBasis: "turn"`. Claude rows without it (and rows of runs
+  that fell back) hold the running total; they are kept as they were and left out
+  of cost totals, as is the old `cost` in the daily usage store (now `turnCost`).
 * **Coverage:** Copilot can report separate system, tool-schema and conversation
   counts and first streamed token time. Claude content-block events are
   deduplicated by message ID, with final output totals from the turn result.

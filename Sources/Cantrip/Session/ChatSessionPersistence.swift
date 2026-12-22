@@ -759,6 +759,7 @@ extension ChatSession {
         currentAttempt = 1
         currentRunCostUSD = 0
         currentRunHasCost = false
+        currentRunCostUnknown = false
         currentRunOutputTokens = nil
         promptUsageMessageID = nil
         activityStartedAt.removeAll()
@@ -925,6 +926,7 @@ extension ChatSession {
     func recordUsage(_ usage: BackendUsage) {
         turnProfiler?.usage(usage)
         if usage.reportsOutput { currentRunOutputTokens = (currentRunOutputTokens ?? 0) + usage.outputTokens }
+        if !usage.reportsCost { currentRunCostUnknown = true }
         if usage.costUSD > 0, usage.costUSD.isFinite {
             currentRunCostUSD += usage.costUSD
             currentRunHasCost = true
@@ -1096,7 +1098,7 @@ extension ChatSession {
                 inputTokens: turnProfiler?.input,
                 cachedTokens: turnProfiler?.cached,
                 outputTokens: turnProfiler?.output,
-                costUSD: currentRunHasCost ? currentRunCostUSD : nil,
+                costUSD: currentRunHasCost && !currentRunCostUnknown ? currentRunCostUSD : nil,
                 wallClockMS: Int(now.timeIntervalSince(currentRunStartedAt ?? now) * 1000),
                 toolCallCount: turnProfiler?.toolCount,
                 // Only failed attempts are recorded, and a failover finishes the turn and resumes on the
@@ -1191,6 +1193,7 @@ extension ChatSession {
         currentRunSmartRouting = nil
         currentRunCostUSD = 0
         currentRunHasCost = false
+        currentRunCostUnknown = false
         currentRunOutputTokens = nil
         reportedUsageLimit = nil
         currentRunAttempts = []

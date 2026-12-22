@@ -175,6 +175,19 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
 
     /// How many of the tab's completed turns this Claude session has seen (saved with its session).
     private var seenTurnsKey: String { persistKey + ".seenTurns" }
+    /// The session's cost totals so far (saved with it, since a resumed process continues them).
+    private var costTotalsKey: String { persistKey + ClaudeCostLedger.keySuffix }
+    private lazy var costs = persistsSession
+        ? UserDefaults.standard.data(forKey: costTotalsKey).flatMap { try? JSONDecoder().decode(ClaudeCostLedger.self, from: $0) }
+            ?? ClaudeCostLedger()
+        : ClaudeCostLedger()
+
+    /// This turn's own cost from its `result`; nil when the total's start isn't known.
+    private func turnCost(of result: [String: Any]) -> Double? {
+        let cost = costs.turnCost(of: result, session: sessionID)
+        if persistsSession, let data = try? JSONEncoder().encode(costs) { UserDefaults.standard.set(data, forKey: costTotalsKey) }
+        return cost
+    }
     /// The count to save once this turn completes.
     private var pendingSeenTurns: Int?
 
@@ -372,6 +385,8 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
         cancel()
         sessionID = nil
         UserDefaults.standard.removeObject(forKey: seenTurnsKey)
+        if persistsSession { UserDefaults.standard.removeObject(forKey: costTotalsKey) }
+        costs = ClaudeCostLedger()
         pendingSeenTurns = nil
         activities.removeAll()
     }
@@ -1115,6 +1130,7 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
         do {
             try p.run()
             process = p
+            costs.processStarted(resuming: sessionID)
             stdinHandle = stdinPipe.fileHandleForWriting
             processWorkdir = workdir
             processSignature = launchSignature(workdir: workdir)
@@ -1255,12 +1271,14 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
         // Aborted-turn suppression (see interruptTurn): drop everything
         // from the interrupted turn, up to and including its terminal
         // `result`, so it can't leak into the next turn's event sink.
-        // (The interrupted turn's cost/usage is knowingly not recorded.)
+        // (The interrupted turn's cost/usage is knowingly not recorded; its total still counts as
+        // the next turn's start, so that turn isn't charged for it.)
         // Deliberately does NOT touch turnInFlight — that may already
         // describe a successor turn queued behind the interrupt.
         if suppressUntilResult {
             if type == "result" {
                 suppressUntilResult = false
+                _ = turnCost(of: obj)
                 Log.write("interrupt: aborted turn's result consumed")
             }
             return
@@ -1471,10 +1489,11 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
                     onEvent(.context(BackendContextUsage(limit: window)))
                 }
             }
-            if let cost = obj["total_cost_usd"] as? Double {
+            if obj["total_cost_usd"] is NSNumber {
+                let cost = turnCost(of: obj)
                 let usage = obj["usage"] as? [String: Any]
                 onEvent(.usage(BackendUsage(
-                    backend: "Claude Code", costUSD: cost,
+                    backend: "Claude Code", costUSD: cost ?? 0,
                     inputTokens: (usage?["input_tokens"] as? Int ?? 0)
                         + (usage?["cache_creation_input_tokens"] as? Int ?? 0)
                         + (usage?["cache_read_input_tokens"] as? Int ?? 0),
@@ -1483,7 +1502,8 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
                     modelCalls: max(1, obj["num_turns"] as? Int ?? 1),
                     reportsInput: usage?["input_tokens"] is Int,
                     reportsOutput: usage?["output_tokens"] is Int,
-                    reportsCached: usage?["cache_read_input_tokens"] is Int
+                    reportsCached: usage?["cache_read_input_tokens"] is Int,
+                    reportsCost: cost != nil
                 )))
             }
             if let isError = obj["is_error"] as? Bool, isError,
