@@ -41,6 +41,8 @@ security find-identity -v -p codesigning | grep -q "\"$SIGN_IDENTITY" \
     || { echo "No \"$SIGN_IDENTITY\" signing certificate in the keychain." >&2; exit 1; }
 
 say "Building Cantrip $VERSION (Universal) and the Home window"
+# As in `make app`: nothing is compiled for sources the verification gate has not passed.
+python3 Scripts/verify-gate --check-stamp --action "Scripts/release-mac.sh"
 # Never inherit a developer's alternate Home window checkout for a release.
 make HOME_WINDOW_SOURCE=Clients/CantripGatewayMac build icon home-window
 [ -d .build/home-window/CantripHomeWindow.bundle ] \
@@ -48,6 +50,8 @@ make HOME_WINDOW_SOURCE=Clients/CantripGatewayMac build icon home-window
 rm -rf "$OUT"
 mkdir -p "$OUT"
 BUILD_DIR="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)" bash Scripts/assemble-app.sh "$APP"
+# Before signing, so the signature seals it: `cantrip restart` refuses a staged build without it.
+python3 Scripts/verify-gate --embed-stamp "$APP" --action "Scripts/release-mac.sh"
 IDENTITY=$(plutil -extract CantripBuildIdentity raw "$APP/Contents/Info.plist")
 if [ "$PUBLISH" = 1 ] && [ "$IDENTITY" != "$TAG" ]; then
     echo "The build is stamped $IDENTITY, not $TAG." >&2; exit 1
@@ -69,6 +73,9 @@ notarize() {
     grep -q "status: Accepted" "$OUT/notary-$(basename "$1").log" \
         || { echo "Notarization of $1 was not accepted." >&2; exit 1; }
 }
+
+# The signed binary's hash; stapling the notarization ticket later doesn't change the binary.
+python3 Scripts/verify-gate --record-build "$APP"
 
 if [ "$NOTARIZE" = 1 ]; then
     say "Notarizing the app"

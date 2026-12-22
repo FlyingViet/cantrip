@@ -83,6 +83,7 @@
   "suite-home-prefix-counts-own-turns": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "HomeFTS5RetrievalXCTests in the gate's own test process, after HandoffProvedLaterXCTests, which leaves a Home transcript behind: the prefix test saves a leftover Home transcript itself, the new Home session restores it, and the two turns it sends are the only user turns counted, each with its prompt usage"},
   "contract-home-prefix-test-starts-empty": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the Home prefix test saves a leftover Home transcript, creates the Home session and empties its messages before the first turn, in that order"},
   "suite-home-run-blob-cleanup-off-main": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "HomeRunBlobCleanupXCTests: retiring a real Home background run (discardCantripHomeRun) returns with the run's rows deleted and its blob still on disk while the maintenance queue is held, and the cleanup removes it once the queue runs; a full cleanup started from another thread between a session event's blob being indexed and its row being written deletes nothing, and the blob still loads"},
+  "exec-release-build-carries-stamp": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real release-mac.sh, with compiling and signing stubbed, makes an app that --check-app verifies and refuses sources without a stamp; negative controls: the script without the gate's steps, and without the build record"},
   "diff-streaming-ui-gate-ignores-load": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real iOS streaming UI gate script gives the wanted verdict for 10 recorded or altered runs: hitch time and frozen-frame runs (which follow machine load) never fail it; anchor drift, scroll jumps and reversals, flicker, blank spans, a crash and a probe that never ran do"},
   "contract-home-run-blob-prune-deferred": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "deleteSession queues the unreferenced-blob cleanup instead of running it inline, and a session event's blob is stored inside the transaction that references it"},
   "suite-storage-upkeep-xcrun-off-main": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "StorageUpkeepMainThreadXCTests: the real free-space check (StorageUpkeepStatus.checkFreeSpace) looks for simctl zero times on the main thread, and each real cleanup looks once off it, so Xcode being installed or removed is still noticed"},
@@ -632,6 +633,23 @@
    "status": "unresolved",
    "install": {"host": "pending install", "clients": "pending install", "evidence": "2026-12-21: swift test ClusterPAKEXCTests (6), ClusterAdoptionXCTests (12) and ClusterAdoptionHostXCTests (16, one of them with real Bonjour) pass; the full Windows suite passes (776), with cluster-pake, cluster-adoption and mdns. HermesTests ClusterApprovalTests pass on iOS, and CantripClusterDevicesUITests adopts a demo device from the iPhone simulator. Broken implementations, each caught on both hosts: every address local, every connection direct, no owner signature checked, wrong codes not counted, any proof accepted, leaving a cluster leaves no mark, the code shown or adoption allowed again without the new device's owner, silent peers kept, an abandoned join still counting. On the Mac also: the code window left in a capture. On Windows also: links not counted until closed, half-closed links kept, port 0 answered. The owner's iPhone from anywhere, 2026-12-21: ClusterAdoptionHostXCTests (23, six of them for the phone) and AppAttestXCTests (4) pass; Windows tests/cluster-phone-anywhere.test.ts (11) passes over loopback HTTP without the PC's own key, as Tailscale Serve arrives; HermesTests ClusterApprovalTests pass and CantripClusterDevicesUITests (4) sets up a first phone, adopts, shows a new device's code and stops its offer. Broken implementations, each caught on both hosts: the attestation, challenge or phone signature not checked, a challenge used twice, developer or Mac builds accepted, every phone or the phone of a two-device cluster counted as first, an unverified request replacing a real phone's, a prompt that hides it, the code in the log, the settings answer, the notice or unsealed, the window opened for a phone or left in captures, an offer that never stops or can't be stopped, and the old local-network rule for the phone."},
    "obligations": ["suite-cluster-pake", "suite-cluster-adoption", "suite-cluster-adoption-host", "suite-cluster-phone-proof", "suite-cluster-devices-page", "single-device-settings-parity"]
+  },
+  {
+   "id": "release-script-build-refused-at-restart",
+   "title": "A private host build made by Scripts/release-mac.sh carried no verification stamp or build record, so cantrip restart refused to install it although the gate had passed for its sources",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "n/a",
+    "clients": "n/a",
+    "evidence": "2026-12-21: staged build v1.1.40-11-ga5f9f769 was refused (no verification stamp); its sources had a passing stamp (142 of 142). Build tooling only, not in any app. No real signed and notarized build has been made with the fixed script yet."
+   },
+   "obligations": [
+    "exec-release-build-carries-stamp"
+   ]
   },
   {
    "id": "gate-cached-swift-result-after-cluster-change",

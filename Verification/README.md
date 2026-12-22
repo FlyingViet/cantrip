@@ -85,6 +85,7 @@ under a hash of just their inputs, so an edit to a Python file does not re-run T
 | Path | What it checks |
 |---|---|
 | `make app` | `verify-stamp` runs first: no stamp for the current sources, no build. The message names the files changed since the last pass. The stamp is written into the bundle before signing, and the signed binary's hash is recorded against it. |
+| `Scripts/release-mac.sh` | The same three steps as `make app` (stamp required, embedded before signing, signed binary recorded), so a private Developer ID build staged on a source install passes the restart check. |
 | `./install.sh`, `Scripts/self-update.sh` | Run the gate, then `make app`. |
 | Update or Rebuild from a paired device | Runs `make verify-gate`, then `make app`; a failed gate ends the job with its report and nothing is built. |
 | `cantrip restart`, `cantrip daemon restart` | Refuse to install a staged build whose embedded stamp is missing, failed, or was not made for that binary. Release (Developer ID) installs are outside the gate. |

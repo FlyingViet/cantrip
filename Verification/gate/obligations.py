@@ -8,7 +8,12 @@ does not count as passed.
 from __future__ import annotations
 
 import json
+import os
+import plistlib
+import shutil
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
@@ -568,6 +573,75 @@ def streaming_ui_gate(root: Path) -> Result:
         if not bad else "wrong verdict for: " + ", ".join(bad),
         Control("the removed 10 ms/s hitch limit put back, and a gate that fails nothing", caught,
                 f"wrong for {', '.join(limited)}; the empty gate is wrong for {len(lenient)} defects"))
+
+
+# What Scripts/release-mac.sh calls, without Xcode, a keychain or a network. Signing changes the binary, as codesign does.
+RELEASE_STUBS = {
+    "bin/make": 'touch made; mkdir -p .build/home-window/CantripHomeWindow.bundle',
+    "bin/swift": "echo .build/bin",
+    "bin/security": 'echo "  1) 0000000000000000000000000000000000000000 \\"Developer ID Application: Test\\""',
+    "bin/codesign": 'for last; do :; done; case " $* " in *" --sign "*) [ ! -d "$last/Contents/MacOS" ] || printf signed >> "$last/Contents/MacOS/Cantrip";; esac',
+    "bin/hdiutil": 'for last; do :; done; printf image > "$last"',
+    "Scripts/assemble-app.sh": 'mkdir -p "$1/Contents/MacOS" "$1/Contents/Resources"; printf binary > "$1/Contents/MacOS/Cantrip"; '
+                               'cp Info.plist "$1/Contents/Info.plist"',
+}
+RELEASE_INFO = {"CFBundleExecutable": "Cantrip", "CantripBuildIdentity": "v0.0.0"}
+
+
+def release_build_problem(root: Path, script: str, stamped: bool = True) -> Optional[str]:
+    """Runs `script` as release-mac.sh in a scratch checkout. Why its app isn't a build the gate vouches for, or None."""
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp).resolve() / "repo"
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("CANTRIP_", "GIT_", "RELEASE_"))}
+        env.update(CANTRIP_VERIFY_CACHE=str(repo.parent / "cache"), PATH=f"{repo}/bin:{env.get('PATH', '/usr/bin:/bin')}",
+                   PYTHONDONTWRITEBYTECODE="1", NOTARIZE="0", PUBLISH="0")
+        shutil.copytree(root / "Verification", repo / "Verification", ignore=shutil.ignore_patterns("__pycache__"))
+        for name, body in dict(RELEASE_STUBS, **{"Scripts/release-mac.sh": script}).items():
+            path = repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body if body.startswith("#!") else f"#!/bin/bash\n{body}\n")
+            path.chmod(0o755)
+        shutil.copy(root / "Scripts" / "verify-gate", repo / "Scripts" / "verify-gate")
+        (repo / "Info.plist").write_bytes(plistlib.dumps(RELEASE_INFO))
+        (repo / ".gitignore").write_text(".build/\nmade\n")
+
+        def run(*argv: str) -> subprocess.CompletedProcess:
+            return subprocess.run(argv, cwd=str(repo), env=env, capture_output=True, text=True, timeout=120)
+
+        run("git", "init", "-q")
+        if stamped:
+            made = run(sys.executable, "-c", "import sys; sys.path.insert(0, 'Verification'); from pathlib import Path; "
+                       "from gate import SCHEMA, fingerprint, store; root = Path.cwd(); store.write_stamp(root, "
+                       "{'schema': SCHEMA, 'passed': True, 'created_at': store.now_iso(), 'unresolved': [], 'results': [], "
+                       "'source': fingerprint.source_fingerprint(root), 'obligations': {'count': 1, 'passed': 1, 'by_tier': {}}})")
+            if made.returncode != 0:
+                return f"the scratch stamp could not be written: {made.stderr.strip()[-200:]}"
+        built = run("bash", "Scripts/release-mac.sh", "0.0.0")
+        if built.returncode != 0:
+            return ("refused before compiling" if "BLOCKED" in built.stderr and not (repo / "made").exists()
+                    else f"the script failed: {(built.stderr or built.stdout).strip()[-200:]}")
+        checked = run(sys.executable, "Scripts/verify-gate", "--check-app", ".build/distribution/0.0.0/Cantrip.app")
+        return None if checked.returncode == 0 else checked.stdout.strip().splitlines()[-1]
+
+
+def release_build_vouched(root: Path) -> Result:
+    """2026-12-21: a private host build from release-mac.sh had no stamp, so `cantrip restart` refused to install it."""
+    oid, script = "exec-release-build-carries-stamp", (root / "Scripts" / "release-mac.sh").read_text()
+    without = "".join(line for line in script.splitlines(True) if "Scripts/verify-gate" not in line)
+    unrecorded = "".join(line for line in script.splitlines(True) if "--record-build" not in line)
+    try:
+        good, blocked = release_build_problem(root, script), release_build_problem(root, script, stamped=False)
+        bug, half = release_build_problem(root, without), release_build_problem(root, unrecorded)
+    except (OSError, subprocess.SubprocessError) as error:
+        return Result(oid, "DIFFERENTIAL", False, f"release-mac.sh could not be run: {error}")
+    passed = good is None and blocked == "refused before compiling"
+    caught = "no verification stamp" in (bug or "") and "no build record" in (half or "")
+    return Result(
+        oid, "DIFFERENTIAL", passed,
+        "the real release-mac.sh, with signing and compiling stubbed, makes an app that passes the restart check, and "
+        "compiles nothing for sources without a stamp" if passed else f"stamped sources: {good}; unstamped sources: {blocked}",
+        Control("the script as it was, without the gate's steps, and one that never records the signed binary", caught,
+                f"{bug}; {half}"))
 
 
 # --- REPLAY FIXTURE ---------------------------------------------------------------------------
