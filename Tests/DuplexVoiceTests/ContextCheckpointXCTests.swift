@@ -38,6 +38,9 @@ final class ContextCheckpointXCTests: XCTestCase {
         var finishesInstead = false
         /// Write the checkpoint when asked, then carry on with the task in the same turn.
         var carriesOnAfterCheckpoint = false
+        /// Start no step after this one until a checkpoint request has arrived. The host looks up the tab's
+        /// leases before it asks, and on a slow machine an agent that never waits is done by then.
+        var holdsForRequestAfterStep: Int?
         var onStep: ((Int) -> Void)?
         var onRequest: (() -> Void)?
 
@@ -107,6 +110,7 @@ final class ContextCheckpointXCTests: XCTestCase {
         private func step(_ run: Int) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.002) { [self] in
                 guard run == generation, let sink else { return }
+                if let hold = holdsForRequestAfterStep, stepsDone >= hold, requests.isEmpty { return step(run) }
                 let context = Self.systemTokens + PromptUsage.estimatedTokens(characters: characters) + results
                 sessionContexts[sessionContexts.count - 1].append(context)
                 turnInput += context
@@ -571,6 +575,7 @@ final class ContextCheckpointXCTests: XCTestCase {
     func testACheckpointTheAgentWorkedPastIsNotUsed() async throws {
         let backend = LongTurnBackend(totalSteps: 16)
         backend.carriesOnAfterCheckpoint = true
+        backend.holdsForRequestAfterStep = 14
         let tab = makeTab(backend)
         var stepsAtRequest: Int?
         backend.onRequest = { stepsAtRequest = backend.stepsDone }
