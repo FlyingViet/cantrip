@@ -166,7 +166,10 @@ final class DoneWhenLandingXCTests: XCTestCase {
         child.mergeCommit = commit
         store.upsert(child)
         world.delegations.refresh()
-        try await Task.sleep(nanoseconds: 600_000_000)
+        // The look at origin/main has started by the time `refresh` returns. Wait for it to end: a
+        // refresh while it runs starts no second one, so step 3's would be skipped.
+        XCTAssertEqual(world.delegations.landingProbes.count, 1, "origin/main is looked at")
+        try await waitUntil { world.delegations.doneWhenRechecksRunning.isEmpty }
         XCTAssertTrue(world.checker.inputs.isEmpty, "Cantrip doesn't take the record's word: the commit isn't on origin/main")
         XCTAssertNil(current(world, handoff.id)?.doneWhenLanded)
 
