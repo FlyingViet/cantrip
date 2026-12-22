@@ -775,7 +775,7 @@ only ask to join).
 - **Ready to adopt.** A device that is in no cluster can show a *Ready to adopt*
   screen: on first run, or later from Settings › Devices. The screen shows a
   six-digit code, and only while it is open does the device announce itself on
-  the local network. A main device lists it under *Available devices* while its
+  the local network. A main device lists it under *Add a device* while its
   own Devices page is open. The rules are in
   [section 10.2](#102-trust), *Adopting on the local network*.
 
@@ -845,7 +845,10 @@ terminal command stays for a device somewhere else.
    nothing about the owner; the device answers a hello with its name, system,
    device public key, a nonce and an expiry.
 2. The main device browses for it only while its Devices page is open, on
-   itself or on a paired phone that is showing it.
+   itself or on a paired phone that is showing it: three seconds when *Find a
+   Device to Adopt* is pressed, and the same short look every 20 seconds while
+   the page stays open. Nothing browses in between, and a device that stops
+   answering leaves the list after a minute.
 3. The owner taps **Adopt**, types the code and confirms with the same biometric
    approval as a join. The approval is signed first. It covers the new device's
    public key, roles, nonce, expiry and the code, exactly as for a join.
@@ -861,16 +864,28 @@ terminal command stays for a device somewhere else.
 | **Few guesses** | A wrong code ends the attempt on both sides. The third wrong one replaces the code; the tenth closes the screen. The code also changes every five minutes. |
 | **Local only** | The listener and the main device's connection use Wi-Fi and Ethernet interfaces only, and each side refuses a peer whose address is not in the subnet of the interface it came in on. Tailscale addresses (and any tunnel interface), relays and loopback are refused. A phone's Adopt counts only when it reaches the main device over the direct local connection; over Tailscale, a relay or the browser it is refused with "Be on the same network as both devices". |
 | **Never in a cluster before** | A device that is a member, coordinates a cluster or has a pending request does not show the screen, announce or answer. One that left or was removed keeps a mark, and is adoptable again only after the owner turns on **Allow adopting this device** at that device. The same switch turns adoption off on a device that was never in a cluster. It can't be changed from another device or by an agent. |
-| **Owners only** | Adopt is refused for agents, hooks, the sandbox and `cantrip secret run`, exactly like `cantrip cluster approve`. There is no command that opens the screen or prints the code. |
-| **The code stays on the screen** | It is kept in memory only, and is not in the log, the settings API, the hello or a crash report. |
+| **Owners only** | Adopt is refused for agents, hooks, the sandbox and `cantrip secret run`, exactly like `cantrip cluster approve`. There is no command that opens the screen or prints the code. Opening the screen, and allowing adoption again, each need the new device's owner too (Touch ID or password, Windows Hello): whoever reads the code can take the device, and a program running as the owner could press the button. |
+| **The code stays on the screen** | It is kept in memory only, and is not in the log, the settings API, the hello or a crash report. View Mac and Cantrip's own screen captures leave the window out. |
 
 Two limits. A Tailscale subnet router or a VPN that rewrites addresses makes a
 distant peer look local, because it really does connect from a local address;
-then the code and the owner's approval are what protect the device. And after
+then the code and the owner's approval are what protect the device. On Windows
+only physical adapters count, so a PC whose network runs through a Hyper-V
+virtual switch can't adopt or be adopted this way and uses the join command, and so
+does a PC without Windows Hello. Someone on the same network can also get in the
+way, by holding the new device's few connections or announcing fake devices; that
+delays an adoption but can't complete one. Software that already runs as the owner
+with its own screen-recording permission can read any window, this one included. And after
 adoption a member still talks to the main device over its encrypted address
 (Tailscale Serve), as every full member does, so the main device offers Adopt
 only when it has one, and the new device checks that it can reach it before
 accepting.
+
+*The first cluster.* On the main device its own owner confirms, and the cluster
+starts once both sides proved the code. A phone can't start one alone: *Use This
+Device to Approve* over the direct local connection creates a cluster of one
+with the phone waiting in it, and the owner confirms that phone on the main
+device before it can adopt anything.
 
 **Recovery key.** When the second device joins, the cluster creates an offline
 recovery key that the owner stores outside the cluster, for example in a
@@ -1621,7 +1636,7 @@ recommended answer to every item below:
 | 11 | Gemini Flash routing | One cluster-wide choice, applied where the CLI is installed. |
 | 12 | Device-hosted endpoints | Per device until phase 4. |
 | 13 | State backups | Each device backs up its own state; every voter keeps kernel snapshots. |
-| 14 | Adding a device from a single device's Settings | Changed by the owner on 2026-12-21: one *Devices* section for adopting on the local network ([section 19.4](#194-the-devices-page)). First answer: no entry point. |
+| 14 | Adding a device from a single device's Settings | Changed by the owner on 2026-12-21: one *Add a device* section for adopting on the local network ([section 19.4](#194-the-devices-page)). First answer: no entry point. |
 
 The owner also added an optional NAS member to phase 1 with restricted roles
 ([sections 4](#4-topologies-one-device-two-devices-three-or-more), [5](#5-roles),
@@ -1682,7 +1697,7 @@ Settings scopes that are not obvious ([section 19.3](#193-every-existing-setting
     starts on the new device and is approved by one tap, so a single device's
     Settings stay identical (recommended); or one optional "Add a device" action
     under About, which the parity gate would then have to allow. *Decided
-    2026-12-21: one Devices section, for adopting on the local network
+    2026-12-21: one "Add a device" section, for adopting on the local network
     ([section 19.4](#194-the-devices-page)).*
 
 ---
@@ -1910,7 +1925,7 @@ phase 1.
 | **Cluster** | Topology in words ("One device", "Primary and standby", "3 voters, 1 witness-only"), coordinator and epoch, kernel health, the owner's recovery key status. |
 | **Members** | One linked row per device: name, roles, state ([section 10.6](#106-commands-and-the-status-view)), version, load. Opening a row shows its roles; voter status (voter, witness-only voter, not a voter; a laptop says "Laptops never vote"); capabilities; **backend sign-ins** with one line per backend: Verified, Not signed in, or Expired, plus "Takes sessions for this backend: yes / no, sign in on this device"; private-data grants; pending manual steps; and **Settings on this device**, which opens that device's Device and Pinned settings. |
 | **Actions on a member** | Check again (re-run the probe), Cordon or Uncordon, Drain (with a deadline), Make voter or Stop voting (disabled with the reason for laptops and when it would break the majority), Promote (only on the standby of a two-device pair), Remove (destructive), Remove as lost (destructive). |
-| **Available devices** | Devices on the local network that are showing *Ready to adopt*: name, system, and **Adopt** with the code field and the owner's approval ([section 10.2](#102-trust)). Browsing runs only while the page is open. Shown only on a client that is on the same network; elsewhere the section says so. |
+| **Add a device** | Devices on the local network that are showing *Ready to adopt*: name, system, and **Adopt** with the code field and the owner's approval ([section 10.2](#102-trust)). Browsing runs only while the page is open. A client that isn't on the same network is told so when it looks. |
 | **Join requests** | Each pending request as an approval card with the identity Tailscale verified and, when needed, the code field ([section 10.2](#102-trust)). |
 | **Secrets** | Name, scope ("All members", "Devices with signing", "Only desk-a"), version, last rotated, devices still waiting for a sealed copy. **Values are never shown or returned by the API**, as for `localAPIKey` today (`SettingsManifest.swift:476-480`). Actions: Change scope, Rotate, Show audit. |
 | **Leases and holds** | Cluster leases (resource, holder, generation, expiry) and deploy holds (scope, reason, who set it, until). Actions: Lift hold; Break lease (destructive, needs the reason). |
@@ -1946,7 +1961,7 @@ The API grows in a backward-compatible way:
   devices"; a Device field shows the device name.
 - A client too old to know `scope` still renders and saves correctly, because
   the device parameter defaults to the device it is connected to.
-- **The manifest adds one thing on a single device**: a *Devices* section with
+- **The manifest adds one thing on a single device**: an *Add a device* section with
   *Find a device to adopt* and *Get this device adopted* (owner decision,
   2026-12-21, replacing [section 18](#18-decisions-needed-before-phase-1) item
   14). Without it a first cluster could only start in a terminal. No `scope`, no
@@ -2010,7 +2025,7 @@ into the remaining device's preferences.
 **A single device after the update.** Pages, sections, fields, order, labels,
 values, the revision hash, the onboarding wizard's steps, `cantrip config` output
 and every API response are identical to the release before, apart from the one
-*Devices* section of [section 19.4](#194-the-devices-page). Values stay in the same
+*Add a device* section of [section 19.4](#194-the-devices-page). Values stay in the same
 store. This is checked by the gate in [section 19.7](#197-which-phase-delivers-what-and-the-single-device-settings-gate).
 
 ### 19.7 Which phase delivers what, and the single-device settings gate
@@ -2034,7 +2049,7 @@ it fails if:
 - the onboarding wizard gains a step;
 - `cantrip cluster status` reports a pending manual step.
 
-One section is allowed, and nothing else: the *Devices* section for adopting on
+One section is allowed, and nothing else: the *Add a device* section for adopting on
 the local network ([section 19.4](#194-the-devices-page)). The gate pins its
 fields, takes it out and compares the rest with the unchanged snapshot. On first
 run the wizard offers *Ready to adopt* as a button on its first step, not as a
