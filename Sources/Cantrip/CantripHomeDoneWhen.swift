@@ -456,8 +456,10 @@ enum CantripHomeDoneWhen {
     /// the user's own local model (`gradedLocallyIfNeeded`).
     /// Tests replace it.
     @MainActor static var check: (Input, MessageRouter.Provider) async throws -> Verdict = { input, provider in
-        let data = try JSONEncoder().encode(input)
-        let text = String(decoding: data, as: UTF8.self)
+        let encoder = JSONEncoder()
+        // Escaped slashes ("origin\\/main") got copied into quotes, which then weren't in the replies.
+        encoder.outputFormatting = .withoutEscapingSlashes
+        let text = String(decoding: try encoder.encode(input), as: UTF8.self)
         let parse = { try Verdict.parse($0, input: input) }
         return try await gradedLocallyIfNeeded(text, provider: provider, parse: parse) {
             try await MessageRouter.decide(input: text, instructions: instructions, provider: provider,

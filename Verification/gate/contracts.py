@@ -654,6 +654,14 @@ CONTRACTS = [
          "limit: Self.restoredMessageCount"),
     ),
     Contract(
+        "contract-done-when-input-keeps-slashes",
+        "the Done when input is written without escaped slashes, so a copied quote matches the reply",
+        [("Sources/Cantrip/CantripHomeDoneWhen.swift", ["encoder.outputFormatting = .withoutEscapingSlashes"])],
+        ("Sources/Cantrip/CantripHomeDoneWhen.swift",
+         "encoder.outputFormatting = .withoutEscapingSlashes",
+         "encoder.outputFormatting = []"),
+    ),
+    Contract(
         "contract-release-train-blames-and-holds",
         "the train installs only on a clear readiness, finds a failing child by halving and tests the target "
         "itself before blaming the first child, needs trust, and doesn't re-run a returned child's unchanged branch",

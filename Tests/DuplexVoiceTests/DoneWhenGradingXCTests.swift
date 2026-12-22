@@ -115,6 +115,22 @@ final class DoneWhenGradingXCTests: XCTestCase {
         XCTAssertEqual(CantripHomeDelegations.savedReplies(handoff, child: child, waitsForAnswer: true), [reply.text])
     }
 
+    /// The router copies the proof out of the text it was sent, as models do: what it copies has to be
+    /// what the reply says, slashes included.
+    func testAProofWithSlashesCopiedFromTheInputIsAccepted() async throws {
+        let received = directory.appendingPathComponent("received").path
+        let copy = try script("copier", """
+        { printf '%s ' "$@"; cat; } > '\(received)'
+        proof=$(grep -o 'Pushed 1a2b3c4d..5e6f7a8b HEAD to origin[^ ]*main' '\(received)' | head -1 | sed 's/\\\\/\\\\\\\\/g')
+        printf '{"met":true,"confidence":0.9,"evidence":["%s"]}' "$proof"
+        """)
+        let input = try XCTUnwrap(CantripHomeDoneWhen.input(
+            doneWhen: "The fix is on origin/main.", goal: nil, replies: ["Pushed 1a2b3c4d..5e6f7a8b HEAD to origin/main ok."]))
+        let verdict = try await CantripHomeDoneWhen.check(input, .claude(command: copy))
+        XCTAssertEqual(verdict.evidence, ["Pushed 1a2b3c4d..5e6f7a8b HEAD to origin/main"])
+        XCTAssertTrue(verdict.met)
+    }
+
     // MARK: The user's own approval
 
     private final class TabBackend: Backend {

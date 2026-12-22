@@ -127,6 +127,7 @@
   "contract-deploy-holds-keep-installs-away": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Headless's idle count restarts under a deploy hold, GracefulRestart refuses --now and returns before relaunch while one is active, and PendingUpdate keeps a staged build staged at launch under one"},
   "contract-done-when-reads-outcome-block": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the Done when input looks for the closing Outcome block in the whole reply, not only in its last characters"},
   "contract-done-when-cards-survive-restart": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a restart restores Home's messages back to its cards still to be re-checked, not only the last few"},
+  "contract-done-when-input-keeps-slashes": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the Done when input is written without escaped slashes, so a copied quote matches the reply"},
   "contract-release-train-blames-and-holds": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "ReleaseTrainDeploy.step installs only when clear, the train halves to find the child that brought a failure in and tests the target alone before blaming the first child, ChildTabTrain needs the config trusted and skips a returned child's unchanged branch"},
   "contract-wait-holds-only-dependent-work": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "ChildTabWaitQueue gives a dependsOn handoff a queue plan and an independent Home handoff a child-tab plan on a wait-parked tab, and considerAutoFork plans that queue first"},
   "contract-done-when-approval-is-typed": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "every Done when verdict passes refusedApproval before it is used, and the user's messages the checker gets are only those marked typedByUser"},
@@ -424,6 +425,14 @@
    "status": "fixed",
    "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-21: in no installed host build yet; on the installed host the landing re-check had run for exactly 3 handoffs. DoneWhenGradingXCTests pass. Negative control seen: with 30 messages restored as before, testARestartKeepsCardsStillToBeRechecked finds 30 messages instead of 76 and the card gone."},
    "obligations": ["suite-done-when-grading", "contract-done-when-cards-survive-restart"]
+  },
+  {
+   "id": "done-when-escaped-slashes-broke-quotes",
+   "title": "Verdicts with real proof were thrown away as invented: the checker's input wrote every / as \\/, models copied that into their quotes, and the quotes then didn't match the reply (fix)",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "fixed",
+   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-21: found by replaying 28 real handoffs. DoneWhenGradingXCTests pass. Negative control seen: with slashes escaped again, testAProofWithSlashesCopiedFromTheInputIsAccepted is rejected ('Pushed 1a2b3c4d..5e6f7a8b HEAD to origin\\/main')."},
+   "obligations": ["suite-done-when-grading", "contract-done-when-input-keeps-slashes"]
   },
   {
    "id": "home-could-not-change-a-tabs-model",
