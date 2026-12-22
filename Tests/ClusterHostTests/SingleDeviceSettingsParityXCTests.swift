@@ -33,6 +33,14 @@ final class SingleDeviceSettingsParityXCTests: XCTestCase {
         XCTAssertNil(ClusterSettings.configRefusal(["allowActions", "backend"]), "`cantrip config` works as before")
     }
 
+    /// The comparison doesn't depend on what the Mac running it has installed: CI has no Antigravity.
+    @MainActor
+    func testComparisonBringsItsOwnTools() throws {
+        let stub = CantripPaths.xctestHomeDirectory!.appendingPathComponent("parity-tools/agy").path
+        try SettingsSnapshot.with(upgraded: false) { _ in XCTAssertEqual(AntigravityBackend.resolveExecutable(), stub) }
+        XCTAssertNotEqual(AntigravityBackend.resolveExecutable(), stub, "only during the comparison")
+    }
+
     /// No cluster file, no pending manual step, and the saved files stay as they were.
     @MainActor
     func testUpgradeTouchesNothing() throws {

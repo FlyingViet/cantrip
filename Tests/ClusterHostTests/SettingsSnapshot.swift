@@ -48,6 +48,16 @@ enum SettingsSnapshot {
     static let configURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("Fixtures/cluster/parity-upgraded-config.json")
 
+    /// Settings shows some fields only where Antigravity's command is installed, as it was when the fixture
+    /// was recorded. A stand-in that does nothing makes the comparison the same on a Mac without it.
+    static func stubTools(in home: URL) throws -> URL {
+        let bin = home.appendingPathComponent("parity-tools", isDirectory: true), tool = bin.appendingPathComponent("agy")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        try Data("#!/bin/sh\nexit 1\n".utf8).write(to: tool)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+        return bin
+    }
+
     /// `body` with a fresh install's settings, or with today's configuration saved by the release before.
     @MainActor
     static func with(upgraded: Bool, _ body: (AppSettings) throws -> Void) throws {
@@ -58,6 +68,8 @@ enum SettingsSnapshot {
         let before = saved.keys.map { ($0, d.object(forKey: $0)) }
         let files = [(home.appendingPathComponent(".cache/Cantrip/fleet/workers.json"), config["workers"]!), (home.appendingPathComponent(".config/cantrip/mcp.json"), config["mcp"]!)]
         for key in saved.keys { d.removeObject(forKey: key) }
+        let path = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin"
+        setenv("PATH", try stubTools(in: home).path + ":" + path, 1)
         if upgraded {
             for (key, value) in saved { d.set(value, forKey: key) }
             for (url, object) in files {
@@ -66,6 +78,7 @@ enum SettingsSnapshot {
             }
         }
         defer {
+            setenv("PATH", path, 1)
             for (key, value) in before { value == nil ? d.removeObject(forKey: key) : d.set(value, forKey: key) }
             for (url, _) in files { try? FileManager.default.removeItem(at: url) }
         }
