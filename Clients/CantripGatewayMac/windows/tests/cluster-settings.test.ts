@@ -12,7 +12,7 @@ import { cryptoReady, generateDeviceKey, sign } from "../src/main/host/cluster/c
 import { credentialKeyStore, encodedCommand, fileKeyStore, loadOrCreate, powershellPath, type CredentialHelper } from "../src/main/host/cluster/keyStore";
 import { clusterPaths, hostKeyStore } from "../src/main/host/cluster/clusterCli";
 import { isSignedSetting } from "../src/main/host/cluster/kernel";
-import { joinUntilAnswered } from "../src/main/host/cluster/memberMain";
+import { joinUntilAnswered, waitForAnswer } from "../src/main/host/cluster/memberMain";
 import { HELLO_SCRIPT, presenceFrom } from "../src/main/host/cluster/ownerPresence";
 import { settingText } from "../src/main/host/cluster/protocol";
 import { SCOPES, scopeOf } from "../src/main/host/cluster/scopes";
@@ -406,4 +406,29 @@ it("a Linux member asks again when a request expires or the coordinator is away,
   expect(waits).toEqual([15_000, 15_000, 30_000]);
   answers.push("refused", "admitted");
   expect(await joinUntilAnswered(next, async () => undefined, () => undefined)).toBe(false);
+});
+
+it("a Linux member stops waiting on a request that is past its lifetime, though the coordinator still says pending", async () => {
+  let now = 0;
+  let polls = 0;
+  const wait = async (ms: number) => void (now += ms);
+  const pending = async () => {
+    if (++polls > 1000) throw new Error("still waiting on a request nobody can see");
+    return "pending";
+  };
+  const wedged = waitForAnswer(async () => pending().catch(() => "never stopped"), wait, () => now);
+  expect(await wedged).toBe("expired");
+  expect(now).toBeGreaterThan(5 * 60_000);
+  expect(now).toBeLessThan(5 * 60_000 + 10_000);
+
+  // An answer just before the end counts, and so does one given while the coordinator was out of reach at the end.
+  for (const [until, answer] of [[4 * 60_000, "pending"], [7 * 60_000, "away"]] as const) {
+    now = 0;
+    const poll = async () => {
+      if (now >= until) return "admitted";
+      if (answer === "away") throw new Error("offline");
+      return "pending";
+    };
+    expect(await waitForAnswer(poll, wait, () => now)).toBe("admitted");
+  }
 });

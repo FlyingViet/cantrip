@@ -5,6 +5,7 @@
 /** Bumped on any incompatible change. A peer one version away works; two away is refused. */
 export const CLUSTER_PROTOCOL_VERSION = 1;
 export const CLUSTER_ROUTE_PREFIX = "/cluster/v1/";
+export const JOIN_REQUEST_TTL_MS = 5 * 60_000;
 
 export type DeviceTier = "member" | "linux-member";
 export type Role = "coordinator" | "runner" | "executor" | "service" | "storage";

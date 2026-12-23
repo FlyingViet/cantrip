@@ -12,6 +12,7 @@ import {
   auditText,
   checkProtocol,
   CLUSTER_PROTOCOL_VERSION,
+  JOIN_REQUEST_TTL_MS,
   removalText,
   sanitizeCapabilities,
   scopeText,
@@ -42,7 +43,6 @@ import { envelopeText, openEnvelope, type SecretEnvelope } from "./secrets";
 import { returnSessions, SESSION_TABLES } from "./sessions";
 export { envelopeText, openEnvelope, type SecretEnvelope } from "./secrets";
 
-export const JOIN_REQUEST_TTL_MS = 5 * 60_000;
 export const JOIN_CODE_ATTEMPTS = 3;
 
 import { ClusterError } from "./errors";

@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { cryptoReady, hashHex } from "./crypto";
 import { MemberAgent } from "./member";
 import { probeLocal } from "./probe";
-import type { Role } from "./protocol";
+import { JOIN_REQUEST_TTL_MS, type Role } from "./protocol";
 
 const HEARTBEAT_MS = 2000;
 const PROBE_EVERY = 30; // heartbeats
@@ -32,22 +32,27 @@ async function joinAndWait(agent: MemberAgent, address: string): Promise<string>
   const roles: Role[] = process.env.CANTRIP_MEMBER_STORAGE === "1" ? ["executor", "storage"] : ["executor"];
   const { requestId, code } = await agent.requestJoin(address, { deviceId: process.env.CANTRIP_MEMBER_ID, name: process.env.CANTRIP_MEMBER_NAME, roles });
   log(`join requested (${requestId.slice(0, 8)}) for ${roles.join(" ")}. Approve it with \`cantrip cluster approve ${requestId.slice(0, 8)}\` on the coordinator.${code ? ` Confirmation code: ${code}` : ""}`);
+  const state = await waitForAnswer(() => agent.pollJoin());
+  log(state === "admitted" ? state : `join ${state}`);
+  return state;
+}
+
+/**
+ * Waits for the owner's answer. A coordinator can keep saying "pending" after the request's lifetime, when
+ * nobody can see or approve it any more, so that answer counts as expired once the lifetime has passed.
+ * No answer at all proves nothing: the owner may have approved while the coordinator was out of reach.
+ */
+export async function waitForAnswer(poll: () => Promise<string>, wait: (ms: number) => Promise<void> = sleep, clock: () => number = () => performance.now()): Promise<string> {
+  const asked = clock();
   for (;;) {
-    let state: string;
     try {
-      state = await agent.pollJoin();
+      const state = await poll();
+      if (state !== "pending") return state;
+      if (clock() - asked > JOIN_REQUEST_TTL_MS) return "expired";
     } catch {
-      state = "pending";
+      // Out of reach: ask again.
     }
-    if (state === "admitted") {
-      log("admitted");
-      return state;
-    }
-    if (state !== "pending") {
-      log(`join ${state}`);
-      return state;
-    }
-    await sleep(3000);
+    await wait(3000);
   }
 }
 

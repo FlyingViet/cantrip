@@ -1373,6 +1373,14 @@
    "closes_when": "Over 24 h on a host with the fix, no main-stall sample shows hasUnreferencedBlobs or pruneUnreferencedBlobs."
   },
   {
+   "id": "cluster-join-expired-still-pending",
+   "entry": "cluster-phase1",
+   "kind": "open gap",
+   "summary": "A coordinator keeps answering pending for a join request past its five-minute lifetime, while its device list no longer shows the request. The Linux member now stops waiting by its own clock and asks again; the coordinators and cantrip cluster join on a Mac still behave the old way.",
+   "evidence": "2026-12-22: on a live cluster the request left joinRequests after five minutes and its status route still said pending, so the member never asked again. tests/cluster-settings.test.ts (a Linux member stops waiting on a request that is past its lifetime) fails without the member's lifetime check and passes with it.",
+   "closes_when": "Both coordinators answer expired for a request past its lifetime, with a test over the real route on each host."
+  },
+  {
    "id": "cluster-phase1-suites-outside-stamp",
    "entry": "cluster-phase1",
    "kind": "missing proof",
