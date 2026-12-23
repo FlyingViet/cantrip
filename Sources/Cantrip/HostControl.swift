@@ -28,6 +28,16 @@ final class HostControl {
         }
     }
 
+    /// `cantrip tab` about a tab another device runs.
+    func relay(_ request: [String: Any]) -> (@MainActor () async -> [String: Any])? {
+        #if canImport(CantripCluster)
+        guard let device = AwayTabCommands.device(for: request) else { return nil }
+        return { [manager] in await AwayTabCommands.run(request, on: device, manager: manager) }
+        #else
+        return nil
+        #endif
+    }
+
     private static let savedTabsQueue = DispatchQueue(label: "cantrip.cli.saved-tabs", qos: .userInitiated)
 
     func handle(_ request: [String: Any]) -> [String: Any] {

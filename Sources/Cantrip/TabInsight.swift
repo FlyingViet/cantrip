@@ -130,7 +130,11 @@ enum TabInsight {
             parts += CantripHomeDelegations.childParts(for: tab.id, manager: manager, limit: 5)
             lines.append(parts.joined(separator: "; "))
         }
-        if tabs.isEmpty { lines.append("- none") }
+        let away = AwayTabs.all
+        for tab in away {
+            lines.append("- \(tab.id.uuidString) “\(oneLine(tab.title, 80))” (\(tab.state)); on \(tab.deviceName)" + (tab.workdir.isEmpty ? "" : "; folder \(tab.workdir) there"))
+        }
+        if tabs.isEmpty, away.isEmpty { lines.append("- none") }
         lines.append("Closed child tabs and other closed tabs open with `tab read` by ID.")
         return lines.joined(separator: "\n")
     }
@@ -323,7 +327,7 @@ enum TabInsight {
                 guard let id = request["id"] as? String else { throw Failure("Which tab? Give its ID.") }
                 let from = (request["from"] as? String).flatMap { UUID(uuidString: $0) }
                 let ask = try manager.tabAsks.ask(id, question: request["question"] as? String ?? "", from: from,
-                                                  steer: request["steer"] as? Bool == true)
+                                                  steer: request["steer"] as? Bool == true, conversationOnly: request["conversationOnly"] as? Bool == true)
                 return ask.snapshot
             case "reply":
                 guard let raw = request["askID"] as? String, let id = UUID(uuidString: raw),
@@ -544,7 +548,7 @@ final class TabAskCoordinator {
     /// Puts `question` in the tab or Specialist Agent `reference` names, for `askerID` (nil: the terminal).
     @discardableResult
     func ask(_ reference: String, question: String, from askerID: UUID?, steer: Bool,
-             hopDepth: Int = 0, now: Date = Date()) throws -> TabAsk {
+             hopDepth: Int = 0, conversationOnly: Bool = false, now: Date = Date()) throws -> TabAsk {
         guard let manager else { throw TabInsight.Failure("Cantrip isn't ready yet. Try again in a moment.") }
         let text = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw TabInsight.Failure("Write the question after the tab ID.") }
@@ -624,7 +628,7 @@ final class TabAskCoordinator {
             return try askTemporaryChild(session, question: text, askerID: asker == nil ? nil : askerID,
                                          askerTitle: askerID == ChatSession.cantripHomeID ? "Cantrip Home" : askerTitle,
                                          askerSession: asker,
-                                         child: child, targetAgent: targetAgent, now: now)
+                                         child: child, targetAgent: targetAgent, conversationOnly: conversationOnly, now: now)
         }
         if let askerID, asks.values.contains(where: { $0.isActive && $0.temporary != true && $0.askerID == session.id && $0.targetID == askerID }) {
             throw TabInsight.Failure("“\(session.title)” is already waiting on a question it asked this tab, so steering it now would leave both waiting. Finish your turn first, or read it with `tab read`.")
@@ -659,7 +663,7 @@ final class TabAskCoordinator {
     /// the tab's history, queue, running turn and child tabs stay as they are.
     private func askTemporaryChild(_ session: ChatSession, question: String, askerID: UUID?, askerTitle: String,
                                    askerSession: ChatSession? = nil,
-                                   child: ChildTab?, targetAgent: SpecialistAgent? = nil, now: Date) throws -> TabAsk {
+                                   child: ChildTab?, targetAgent: SpecialistAgent? = nil, conversationOnly: Bool = false, now: Date) throws -> TabAsk {
         var tracking = CantripHomeDelegation(
             tabID: session.id, tabTitle: session.title, summary: TabInsight.oneLine(question, 120),
             prompt: question, createdAt: now, anchorMessageID: nil,
@@ -735,7 +739,7 @@ final class TabAskCoordinator {
                                     label: targetAgent != nil
                                         ? "Consult @\(TabInsight.oneLine(targetAgent!.name, 40))"
                                         : "Question for “\(TabInsight.oneLine(session.title, 40))”",
-                                    guardrail: targetAgent != nil ? .agentConsult : .answerOnly,
+                                    guardrail: conversationOnly ? .conversationOnly : targetAgent != nil ? .agentConsult : .answerOnly,
                                     allowedMCPServers: consultScope?.allowedMCPServers,
                                     fallbackTargets: fallbackTargets)
         let runner = TabAskChild(spec: spec)
@@ -774,7 +778,7 @@ final class TabAskCoordinator {
                 )
             }
             return TabAskChild.prompt(question: question, askerTitle: askerTitle, tab: session, context: context,
-                                      child: child, memory: memory)
+                                      child: child, memory: conversationOnly ? "" : memory, conversationOnly: conversationOnly)
         }
         runner.onStatus = { [weak self] status in self?.childStatus(ask.id, status) }
         runner.onFootprint = { [weak self] footprint in

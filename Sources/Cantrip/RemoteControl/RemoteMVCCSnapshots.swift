@@ -666,7 +666,7 @@ extension RemoteControlServer {
     /// and multiplexed SSE `homeRevisions` events so clients skip unchanged/off-screen Home polls.
     @MainActor
     func homeSectionRevisions() -> [String: String] {
-        let approvals = ["approvalsRevision": ActionBroker.shared.revision.uuidString]
+        let approvals = ["approvalsRevision": AwayTabs.approvalsRevision(ActionBroker.shared.revision)]
         // Action cards are raised in ordinary tabs too, so they're listed with Home turned off.
         guard AppSettings.shared.cantripHomeEnabled else { return approvals }
         let store = CantripHomeStore.shared

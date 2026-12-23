@@ -327,7 +327,13 @@ extension RemoteControlServer {
         if let status = session.statusText { result["status"] = status }
         // How its last move to another device goes or ended (`TabMoves`), and why it stays here.
         if let device = TabPlacements.device(session.id) { result["device"] = device }
-        if TabPlacements.isGuest(session.id), let pin = TabPin.reason(session.id) { result["devicePin"] = pin }
+        if TabPlacements.isGuest(session.id) {
+            if let pin = TabPin.reason(session.id) { result["devicePin"] = pin }
+            // For the main device's live status, which can't look into this tab.
+            if session.isStreaming, let start = session.currentRunStart { result["runStartedAt"] = start.timeIntervalSince1970 }
+            if let input = session.pendingInputs.first { (result["pendingInputTitle"], result["pendingInputKind"]) = (input.title, input.kind.rawValue) }
+            if let outcome = session.lastRunOutcome { result["lastRunOutcome"] = ["status": outcome.status.rawValue, "finishedAt": outcome.finishedAt.timeIntervalSince1970] as [String: Any] }
+        }
         if let agentID = session.specialistAgentID { result["specialistAgentID"] = agentID.uuidString }
         // The project's environment profile (Xcode, Node, PATH): names and versions, never values.
         if let environment = EnvironmentProfiles.resolved(for: session.workdir) { result["environment"] = environment.payload }

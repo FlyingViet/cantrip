@@ -574,7 +574,7 @@ final class RemoteControlServer {
                 lastRunOutcome: session.lastRunOutcome,
                 activeSubagents: activeSubagents(in: session)
             )
-        })
+        } + AwayTabs.liveStatus)
     }
 
     @MainActor

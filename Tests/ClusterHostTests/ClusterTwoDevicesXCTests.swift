@@ -1,4 +1,5 @@
 import CantripCluster
+import SwiftUI
 import XCTest
 @testable import Cantrip
 
@@ -499,6 +500,131 @@ final class ClusterTwoDevicesXCTests: XCTestCase {
         XCTAssertNil(TabPlacements.away(tab.id))
         XCTAssertFalse(device.manager.sessions.contains { $0.id == tab.id })
         XCTAssertEqual(try StateStore.shared.loadMessages(sessionID: tab.id).filter { $0.role == .user }.map(\.text), ["After the restart"])
+    }
+
+    /// Every part of this app that looks tabs up in its own list also knows the ones another device runs.
+    func testAPlacedTabShowsInEveryPartOfTheApp() async throws {
+        let tab = try device.tab(in: try repository("surfaces")), asker = try device.tab(in: try repository("asker")), id = tab.id
+        try tab.updateTab(name: "Placed tab")
+        _ = try await turn(id, "Read them for the list")
+        func ready() async throws -> [String: Any]? { (try await request("GET", "ready").json["sessions"] as? [[String: Any]])?.first { $0["id"] as? String == id.uuidString } }
+        func live() async throws -> [String: Any]? { (try await request("GET", "live-status").json["tabs"] as? [[String: Any]])?.first { $0["id"] as? String == id.uuidString } }
+        let control = HostControl(manager: device.manager)
+        func cli(_ action: String, _ more: [String: Any] = [:], caller: String = "terminal") async throws -> [String: Any] {
+            let run = try XCTUnwrap(control.relay(["command": "tab", "action": action, "id": String(id.uuidString.prefix(8)), "_verifiedCaller": caller].merging(more) { $1 }), "\(action) stayed here")
+            return await run()
+        }
+        XCTAssertNil(control.relay(["command": "tab", "action": "read", "id": id.uuidString]), "control: a tab here is answered here")
+        XCTAssertFalse(AwayTabs.all.contains { $0.id == id })
+        try await move(id, to: other)
+        try await wait("its own row") { try await self.row(id)?["customTitle"] as? String == "Placed tab" }
+        XCTAssertFalse(device.manager.sessions.contains { $0.id == id }, "control: none of this comes from a copy here")
+
+        let isReady = try await ready()
+        XCTAssertEqual((isReady?["device"] as? [String: Any])?["name"] as? String, "desk-b")
+        // The row remembered here is shown until that device sends its own, which says how the last turn ended.
+        try await wait("live status, with how its last turn ended") {
+            let row = try await live()
+            return row?["title"] as? String == "Placed tab" && row?["state"] as? String == "done"
+        }
+        let pill = try XCTUnwrap(AwayTabs.all.first { $0.id == id })
+        XCTAssertEqual([pill.title, pill.deviceName, pill.state], ["Placed tab", "desk-b", "idle"])
+
+        let suggested = try XCTUnwrap(TabMentions.candidates(for: asker, in: device.manager).first { $0.id == id })
+        XCTAssertTrue(suggested.detail.contains("On desk-b"), suggested.detail)
+        let note = try XCTUnwrap(TabMentions.notes(for: asker, prompt: "See \(TabMentions.token(label: "Placed tab", id: id))", manager: device.manager))
+        XCTAssertTrue(note.contains("open on desk-b"), note)
+
+        XCTAssertTrue(TabInsight.list(manager: device.manager).contains("\(id.uuidString) “Placed tab” (idle); on desk-b"))
+        let read = try await cli("read")
+        XCTAssertTrue((read["text"] as? String)?.hasPrefix("Runs on desk-b.\n") == true && (read["text"] as? String)?.contains("Read them for the list") == true, "\(read)")
+        let paused = try await cli("pause"), resumed = try await cli("resume"), model = try await cli("model"), steered = try await cli("steer", ["message": "Go on"])
+        XCTAssertEqual(paused["paused"] as? Bool, true, "\(paused)")
+        XCTAssertEqual(resumed["tabID"] as? String, id.uuidString, "\(resumed)")
+        XCTAssertNil(model["error"], "\(model)")
+        XCTAssertTrue((steered["error"] as? String)?.contains("is idle right now") == true, "that device's own answer: \(steered)")
+        let asked = try await cli("ask", ["question": "Is it done?"])
+        let question = try XCTUnwrap(asked["askID"] as? String, "\(asked)")
+        func answer(_ id: String) async throws -> [String: Any] {
+            var last: [String: Any] = [:]
+            try await wait("an answer") {
+                last = control.relay(["command": "tab", "action": "reply", "askID": id]) == nil ? control.handle(["command": "tab", "action": "reply", "askID": id, "_verifiedCaller": "terminal"])
+                    : try await XCTUnwrapAsync(control.relay(["command": "tab", "action": "reply", "askID": id]))()
+                return last["done"] as? Bool == true || last["askID"] == nil
+            }
+            return last
+        }
+        let reply = try await answer(question)
+        XCTAssertEqual(reply["askID"] as? String, question, "\(reply)")
+        // The copy that answers there may use no tool, and says nothing after it used one.
+        XCTAssertEqual(reply["reply"] as? String, "A read was refused.", "\(reply)")
+        let second = try await cli("ask", ["question": "Please use a tool anyway"])
+        let sly = try await answer(try XCTUnwrap(second["askID"] as? String, "\(second)"))
+        XCTAssertEqual(sly["status"] as? String, "failed", "\(sly)")
+        XCTAssertFalse("\(sly)".contains("marigold"), "\(sly)")
+        let near = try await answer(try XCTUnwrap(control.handle(["command": "tab", "action": "ask", "id": asker.id.uuidString, "question": "Please use a tool anyway", "_verifiedCaller": "terminal"])["askID"] as? String))
+        XCTAssertEqual(near["reply"] as? String, "The file says: marigold.", "control: a tab here may look: \(near)")
+        let background = try await cli("ask", ["question": "Is it done?", "from": ChatSession.cantripHomeBackgroundID.uuidString], caller: ChatSession.cantripHomeBackgroundID.uuidString)
+        XCTAssertTrue((background["error"] as? String)?.contains("background runs don't ask") == true, "\(background)")
+        // Who may ask is this device's rule, and nothing is sent when they may not.
+        let other = try await cli("pause", ["from": asker.id.uuidString], caller: asker.id.uuidString), familiar = try await cli("read", ["from": ChatSession.familiarID.uuidString], caller: ChatSession.familiarID.uuidString)
+        XCTAssertTrue((other["error"] as? String)?.hasPrefix("Only Cantrip Home") == true, "\(other)")
+        XCTAssertTrue((familiar["error"] as? String)?.contains("firewall") == true, "\(familiar)")
+        // What a tab read in Mail there never enters an agent's context here.
+        try await change(id, ["pin": "It used Mail, which stays on this device."])
+        for (action, more) in [("read", [:]), ("ask", ["question": "What was in the mail?"])] as [(String, [String: Any])] {
+            let refused = try await cli(action, more)
+            XCTAssertTrue((refused["error"] as? String)?.hasPrefix("It used Mail") == true && refused["text"] == nil, "\(action): \(refused)")
+        }
+        let late = try await XCTUnwrapAsync(control.relay(["command": "tab", "action": "reply", "askID": question]))()
+        XCTAssertTrue((late["error"] as? String)?.hasPrefix("It used Mail") == true, "\(late)")
+        if let path = ProcessInfo.processInfo.environment["CANTRIP_TWO_DEVICES_PILL"] {
+            let view = LauncherView(manager: device.manager, onDismiss: {}).awayPill(pill).padding(8)
+            let image = ImageRenderer(content: view); image.scale = 3
+            try image.nsImage?.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }?.write(to: URL(fileURLWithPath: path))
+        }
+        print("TWO-DEVICES surfaces: ready, live status, panel, mentions, tab list/read/pause/resume/model/steer/ask/reply")
+    }
+
+    /// An action card a tab raised on another device is listed here, and only that device's own proof approves it.
+    func testAnApprovalRaisedOnTheOtherDeviceIsListedHereAndDecidedThere() async throws {
+        let tab = try device.tab(in: try repository("cards")), id = tab.id
+        func cards() async throws -> [[String: Any]] { (try await request("GET", "actions/open").json["actions"] as? [[String: Any]] ?? []).filter { $0["originSessionID"] as? String == id.uuidString } }
+        try await move(id, to: other)
+        let before = try await cards(), revision = try await request("GET", "sessions").json["approvalsRevision"] as? String
+        XCTAssertTrue(before.isEmpty)
+        try await change(id, ["card": "Water the plants"])
+        try await wait("the card") { try await !cards().isEmpty }
+        let card = try await XCTUnwrapAsync(try await cards().first), cardID = try XCTUnwrap(card["id"] as? String)
+        XCTAssertEqual((card["device"] as? [String: Any])?["name"] as? String, "desk-b")
+        XCTAssertTrue((card["originTitle"] as? String)?.hasSuffix(" on desk-b") == true)
+        XCTAssertNil(card["approvalNonce"])
+        try await wait("the new revision") { try await self.request("GET", "sessions").json["approvalsRevision"] as? String != revision }
+        XCTAssertNil(ActionBroker.shared.card(id: try XCTUnwrap(UUID(uuidString: cardID))), "control: this device has no such card")
+
+        let digest = try XCTUnwrap(card["payloadDigest"] as? String), version = try XCTUnwrap(card["revision"] as? Int)
+        let bare = try await request("POST", "actions/\(cardID)/approve", ["revision": version, "payloadDigest": digest])
+        XCTAssertEqual(bare.status, 403); XCTAssertEqual(bare.json["code"] as? String, "needs-proof")
+        let forged = try await request("POST", "actions/\(cardID)/approve", ["revision": version, "payloadDigest": digest, "proof": ["signerId": "someone", "signature": "AAAA", "nonce": "AAAA"]])
+        XCTAssertGreaterThanOrEqual(forged.status, 400, "\(forged)")
+        let challenge = try await request("POST", "actions/\(cardID)/challenge", ["signerId": "someone"])
+        XCTAssertEqual(challenge.status, 200, "\(challenge)")
+        XCTAssertNotEqual(challenge.json["host"] as? String, try ClusterHost.shared.deviceKey().publicKey, "a proof is made for the device that runs it")
+        let still = try await cards()
+        XCTAssertEqual(still.count, 1, "nothing approved it")
+        // A device that sends the ID of a card raised here doesn't get that card's requests.
+        let mine = try device.tab(in: try repository("own-card"))
+        let own = try ActionBroker.shared.propose(ActionBrokerProposal(kind: .reminderCreate, title: nil, payload: ActionBrokerPayload(title: "Raised here"), expiresInMinutes: nil), attachTo: mine)
+        ClusterRelay.shared.onCards?(other, [card, card.merging(["id": own.id.uuidString]) { $1 }])
+        try await Task.sleep(for: .milliseconds(200)) // check:allow-timer: the report is handled on the main actor
+        XCTAssertNil(AwayTabs.cardOwner("/api/v1/actions/\(own.id.uuidString)/approve"))
+        XCTAssertEqual(AwayTabs.cardOwner("/api/v1/actions/\(cardID)/approve")?.tab, id, "control: its own card still goes there")
+        let cancelled = try await request("POST", "actions/\(cardID)/cancel", [:])
+        XCTAssertEqual(cancelled.status, 200, "\(cancelled)")
+        try await wait("the card to go") { try await cards().isEmpty }
+        let after = try await request("GET", "sessions").json["approvalsRevision"] as? String
+        XCTAssertEqual(after?.contains("."), false, "no other device has a card open: this one's own revision again")
+        print("TWO-DEVICES approvals: listed here, refused without that device's proof, cancelled there")
     }
 
     private func XCTUnwrapAsync<T>(_ value: T?) async throws -> T { try XCTUnwrap(value) }

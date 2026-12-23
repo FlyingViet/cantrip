@@ -132,7 +132,9 @@ final class ClusterRunner: @unchecked Sendable {
 
     /// Every published snapshot: the coordinator's list follows the tabs run here for it.
     static func published(_ rows: @autoclosure () -> [UUID: Data]) {
-        if TabPlacements.hasGuests { ClusterLink.shared.publish(rows()) }
+        guard TabPlacements.hasGuests else { return }
+        ClusterLink.shared.publish(rows())
+        Task { @MainActor in ClusterLink.shared.publishCards() }
     }
 
     static func contextNote(for id: UUID) -> String? {
@@ -157,6 +159,12 @@ final class ClusterRunner: @unchecked Sendable {
             case "retire": return try await retire(id, a)
             case "enqueue": try await enqueue(id, a); return [:]
             case "close": try await close(id); return [:]
+            case "tab":
+                // What it says would go into an agent's context on another device (design section 8, rule 2).
+                if ["read", "ask", "reply"].contains((a["request"] as? [String: Any])?["action"] as? String), let reason = TabPin.scan(id) {
+                    throw Self.error("pinned", "\(reason) Open the tab to read it.")
+                }
+                return try await command(id, a)
             default: throw Self.error("bad-request", "This device doesn't know that step. Update Cantrip on it.")
             }
         } catch let failure as ClusterWorkspace.Failure { throw Self.error(failure.code, failure.message) }
@@ -396,6 +404,19 @@ final class ClusterRunner: @unchecked Sendable {
             session.enqueue(text, includesAmbientContext: false, replyTo: reply)
         }
         session.resumeQueueAfterChildMerge()
+    }
+
+    /// `cantrip tab` from the main device, which has checked who asks. Only for a tab run here for it.
+    @MainActor
+    private func command(_ id: UUID, _ a: [String: Any]) throws -> [String: Any] {
+        guard var request = a["request"] as? [String: Any], let manager = manager() else { throw Self.error("bad-request", "Malformed command.") }
+        request["_verifiedCaller"] = "terminal"
+        request["from"] = nil
+        // The copy that answers is on this device and could read more of it than the tab ever did.
+        request["conversationOnly"] = true
+        guard TabPlacements.isGuest(id) else { throw Self.error("no-session", "This tab isn't open on that device.") }
+        request["id"] = id.uuidString
+        return TabInsight.handle(request, manager: manager)
     }
 
     @MainActor

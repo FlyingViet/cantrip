@@ -171,6 +171,7 @@ final class HostServices {
         let control = HostControl(manager: manager)
         CLIServer.shared.controlHandler = { control.handle($0) }
         CLIServer.shared.controlPreparer = { control.prepare($0, then: $1) }
+        CLIServer.shared.controlRelay = { control.relay($0) }
         CLIServer.shared.start()
 
         // Authenticated loopback HTTP for Tailscale plus encrypted Bonjour LAN access.

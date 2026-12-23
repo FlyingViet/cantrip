@@ -34,6 +34,7 @@ final class ClusterRelay: @unchecked Sendable {
     /// A member told what it runs, which tabs changed, or that one was closed there.
     var onReport: ((_ device: String, _ hosted: [String: Int], _ staged: [String: Int]) -> Void)?
     var onRows: ((_ device: String, _ rows: [(id: UUID, epoch: Int, row: [String: Any])]) -> Void)?
+    var onCards: ((_ device: String, _ cards: [[String: Any]]) -> Void)?
     var onNotice: ((_ device: String, _ notice: [String: Any]) -> Void)?
     var onOnline: (() -> Void)?
 
@@ -137,6 +138,7 @@ final class ClusterRelay: @unchecked Sendable {
                     guard let row = r["row"] as? [String: Any], let id = (r["id"] as? String).flatMap(UUID.init(uuidString:)), let epoch = r["epoch"] as? Int else { return nil }
                     return (id, epoch, row)
                 })
+                if let cards = json["cards"] as? [[String: Any]] { onCards?(device.id, cards) }
                 reply(.init(status: 200, body: [:]))
             case ("POST", "relay", 2) where parts[1] == "notice":
                 onNotice?(device.id, json)
@@ -280,6 +282,8 @@ final class ClusterLink: @unchecked Sendable {
     private var names: [String] = []
     private var rows: [UUID: Data] = [:], sentRows: [UUID: Data] = [:]
     private var rowsScheduled = false
+    /// Open action cards of the tabs run here for the cluster; nil until the coordinator has them.
+    private var cards = Data("[]".utf8), sentCards: Data?
     private var running: [String: Task<Void, Never>] = [:]
 
     func start() {
@@ -335,7 +339,7 @@ final class ClusterLink: @unchecked Sendable {
         let calls = json["calls"] as? [[String: Any]] ?? [], now = json["session"] as? String ?? ""
         let new = lock.withLock { () -> [[String: Any]] in
             if session != now { // The coordinator started again: it knows none of our rows.
-                (session, seen, sentRows) = (now, 0, [:])
+                (session, seen, sentRows, sentCards) = (now, 0, [:], nil)
             }
             self.names = json["protected"] as? [String] ?? []
             let new = calls.filter { ($0["n"] as? Int ?? 0) > seen }
@@ -395,12 +399,19 @@ final class ClusterLink: @unchecked Sendable {
 
     private static let withheld: Set<String> = ["authorization", "host", "content-length", "connection", "accept-encoding", "transfer-encoding", LocalClientKey.header.lowercased()]
 
+    /// The tab a request is about: by its own path, or through the action card it raised.
+    @MainActor
+    private static func tab(of path: String) -> UUID? {
+        let parts = path.split(separator: "/")
+        guard parts.count > 3, parts[0] == "api", parts[1] == "v1", let id = UUID(uuidString: String(parts[3])) else { return nil }
+        return parts[2] == "sessions" ? id : parts[2] == "actions" ? ActionBroker.shared.card(id: id)?.originSessionID : nil
+    }
+
     /// A client's request for a tab this device runs, on this device's own server.
     private func replay(_ id: String, _ call: [String: Any]) async {
         let json = "application/json; charset=utf-8"
         guard let target = call["target"] as? String, let method = call["method"] as? String, let url = URLComponents(string: target),
-              url.scheme == nil, url.host == nil, url.path.hasPrefix("/api/v1/sessions/"),
-              let tab = url.path.split(separator: "/").dropFirst(3).first.flatMap({ UUID(uuidString: String($0)) }), !url.path.contains("/.."), let server = await server(), let full = URL(string: "http://127.0.0.1:\(server.port)\(target)"),
+              url.scheme == nil, url.host == nil, let tab = await Self.tab(of: url.path), !url.path.contains("/.."), let server = await server(), let full = URL(string: "http://127.0.0.1:\(server.port)\(target)"),
               TabPlacements.isGuest(tab) || runner.state.staged[tab.uuidString] != nil else {
             return await send(id, 404, json, Data(#"{"error":"session not found"}"#.utf8))
         }
@@ -527,19 +538,32 @@ final class ClusterLink: @unchecked Sendable {
         if changed { flushRowsSoon() }
     }
 
+    /// A card says what it would do, so only a tab that may leave this device has its cards listed elsewhere.
+    @MainActor
+    func publishCards() {
+        let mine = ActionBroker.shared.openSnapshot(onThisMac: false).filter { card in
+            (card["originSessionID"] as? String).flatMap(UUID.init(uuidString:)).map { TabPlacements.isGuest($0) && TabPin.reason($0) == nil } == true
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: mine, options: .sortedKeys) else { return }
+        let changed = lock.withLock { () -> Bool in defer { cards = data }; return cards != data }
+        if changed { flushRowsSoon() }
+    }
+
     private func flushRowsSoon() {
         guard lock.withLock({ () -> Bool in if rowsScheduled || loop == nil { return false }; rowsScheduled = true; return true }) else { return }
         Task.detached { [self] in
             try? await Task.sleep(for: .milliseconds(250)) // check:allow-timer: one report for a burst of changes
-            let (now, sent) = lock.withLock { rowsScheduled = false; return (rows, sentRows) }
+            let (now, sent, cards, cardsSent) = lock.withLock { rowsScheduled = false; return (rows, sentRows, self.cards, sentCards) }
             let epochs = runner.state.hosted
             let due = now.filter { sent[$0.key] != $0.value }.compactMap { id, data -> [String: Any]? in
                 guard let epoch = epochs[id.uuidString]?.epoch, let row = try? JSONSerialization.jsonObject(with: data) else { return nil }
                 return ["id": id.uuidString, "epoch": epoch, "row": row]
             }
-            guard !due.isEmpty else { return }
-            guard let reply = try? await post("relay/rows", ["rows": due]), reply.status == 200 else { return }
-            lock.withLock { sentRows.merge(now) { $1 } }
+            guard !due.isEmpty || cards != cardsSent else { return }
+            var body: [String: Any] = ["rows": due]
+            if cards != cardsSent { body["cards"] = try? JSONSerialization.jsonObject(with: cards) }
+            guard let reply = try? await post("relay/rows", body), reply.status == 200 else { return }
+            lock.withLock { sentRows.merge(now) { $1 }; sentCards = cards }
         }
     }
 

@@ -23,6 +23,11 @@ extension RemoteControlServer {
             send(status: reply.status, contentType: "application/json; charset=utf-8", body: reply.data, on: connection)
             return true
         }
+        if let (tab, away) = AwayTabs.cardOwner(path) {
+            guard authorized(request.headers["authorization"]) else { return false }
+            relayToDevice(request, tab: tab, away: away, on: connection)
+            return true
+        }
         guard path.hasPrefix("/api/v1/sessions/") else { return false }
         if path.hasSuffix("/placement") { return handlePlacement(request, on: connection) }
         if let device = TabPlacements.blocked(request.method, path) {

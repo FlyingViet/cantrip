@@ -2404,6 +2404,7 @@
       "title": "Run a tab on another device of the cluster: pick it in the tab's menu, move an idle tab there and back, private tabs stay, a benchmark keeps tabs away",
       "ownerPaths": [
         "Sources/CantripCluster/ClusterSessions.swift",
+        "Sources/Cantrip/Cluster/AwayTabs.swift",
         "Sources/Cantrip/Cluster/TabMoves.swift",
         "Sources/Cantrip/Cluster/TabPlacements.swift",
         "Sources/Cantrip/Cluster/TabPin.swift",
@@ -2441,7 +2442,8 @@
           "An idle tab moves both ways in under 30 seconds and its next turn runs there with the whole conversation.",
           "A tab that read private data is refused by the menu, the move, the export and the bundle.",
           "A device running a benchmark takes no tab, by process, by lease and by its own last check.",
-          "After any lost answer the tab runs on exactly one device."
+          "After any lost answer the tab runs on exactly one device.",
+          "The quick panel, mentions, live status, /api/v1/ready, cantrip tab and the open approvals show a tab that runs on another device."
         ]
       }
     },

@@ -99,7 +99,7 @@ enum AgentPolicyGate {
         }
         // Read-only consult, voice front-end, and answer-only children stay under strict built-in guardrails only.
         if guardrail == .agentConsult || guardrail == .voiceFrontEnd
-            || guardrail == .voiceFrontEndPrivate || guardrail == .answerOnly {
+            || guardrail == .voiceFrontEndPrivate || guardrail == .answerOnly || guardrail == .conversationOnly {
             return AgentPolicyEvaluation(outcome: core)
         }
 
@@ -272,6 +272,9 @@ enum AgentPolicyGate {
                 }
             }
             return .allow(by: "Cantrip Voice")
+        }
+        if guardrail == .conversationOnly {
+            return .deny(reason: TabAskPolicy.conversationOnlyRefusal, by: "Question from another device")
         }
         // A question's temporary child only looks; nobody is there to approve anything.
         if guardrail == .answerOnly {

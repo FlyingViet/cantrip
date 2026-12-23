@@ -166,6 +166,8 @@ enum TabMentions {
         var agentIcon: String? = nil
         var agentAccent: String? = nil
         var subtitle: String? = nil
+        /// The other device that runs it.
+        var device: String? = nil
 
         var project: String? {
             if isAgent { return nil }
@@ -184,6 +186,7 @@ enum TabMentions {
             }
             if let parentTitle { parts.append("Child of \(parentTitle)") }
             if let project, project.caseInsensitiveCompare(title) != .orderedSame { parts.append(project) }
+            if let device { parts.append("On \(device)") }
             if needsAnswer { parts.append("Needs your answer") }
             else if isStreaming { parts.append("Working") }
             else if isWaiting { parts.append("Waiting") }
@@ -195,6 +198,7 @@ enum TabMentions {
             if isAgent { parts.append("specialist agent") }
             if let parentTitle { parts.append("child of \(parentTitle)") }
             if let project, project.caseInsensitiveCompare(title) != .orderedSame { parts.append("project \(project)") }
+            if let device { parts.append("on \(device)") }
             if needsAnswer { parts.append("needs your answer") }
             else if isStreaming { parts.append("working") }
             else if isWaiting { parts.append("waiting") }
@@ -313,6 +317,9 @@ enum TabMentions {
                 return Candidate(id: tab.id, title: tab.title, workdir: tab.workdir, parentTitle: parentTitle,
                                  isStreaming: tab.isStreaming, needsAnswer: !tab.pendingInputs.isEmpty,
                                  isWaiting: !tab.isStreaming && tab.pendingInputs.isEmpty && tab.hasQueueHoldingActiveWaits)
+            } + AwayTabs.all.filter(\.mentionable).map { tab in
+                Candidate(id: tab.id, title: tab.title, workdir: tab.workdir, parentTitle: nil, isStreaming: tab.isStreaming,
+                          needsAnswer: tab.needsAnswer, isWaiting: tab.isWaiting, device: tab.deviceName)
             }
         }
 
@@ -400,6 +407,12 @@ enum TabMentions {
             // Personal Agents firewall: Familiar and non-coding agents cannot resolve coding project tabs.
             if session.isFamiliar || (session.isSpecialistAgent && session.specialistAgent?.canAccessCodingProjects != true) {
                 lines.append("- @\(label): unavailable (coding project tabs are isolated from personal agents).")
+                continue
+            }
+            if let away = AwayTabs.tab(mention.id), away.mentionable {
+                lines.append("- @\(label) = “\(TabInsight.oneLine(away.title, 80))” · \(mention.id.uuidString) · open on \(away.deviceName), \(away.state)"
+                    + (away.workdir.isEmpty ? "" : " · folder \(away.workdir) there") + " · takes no handoffs while it runs there")
+                anyOpen = anyOpen || away.online
                 continue
             }
             guard TabInsight.isVisible(mention.id, in: manager) else {

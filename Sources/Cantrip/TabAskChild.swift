@@ -7,6 +7,14 @@ import Foundation
 enum TabAskPolicy {
     static let refusal = "This is an answer-only question: you may read files, logs, git state and the tab's conversation and run read-only commands, but not change anything, run other programs, use the web or MCP tools, or message other tabs. Answer from what you can see; if the answer needs a change, say what would change and suggest a handoff."
 
+    static let conversationOnlyRefusal = "This question came from another device, so it is answered from the conversation above only: no tool may run, not even to read a file. If the conversation doesn't say, answer that."
+
+    /// Whether a step of a conversation-only copy may have brought something in. A refused step fails without
+    /// output; Codex runs simple reads without asking, and one that failed may still have printed something.
+    static func mayHaveRead(_ activity: ToolActivity, _ kind: BackendKind) -> Bool {
+        kind == .codex || activity.state == .succeeded || activity.children.contains { mayHaveRead($0, kind) }
+    }
+
     /// Why `request` is refused, or nil when it may run.
     static func denial(for request: CantripHomeActionRequest) -> String? {
         switch request.kind {
@@ -362,6 +370,8 @@ final class TabAskChild {
     private var hasReportedStatus = false
     private var finished = false
     private var stoppedManually = false
+    /// A conversation-only copy ran a tool, on any attempt: nothing it says leaves this device.
+    private var usedTool = false
     private var attemptGeneration = 0
     private var reportedUsageLimit: UsageLimitReport?
     private var savedPrompt = ""
@@ -497,6 +507,7 @@ final class TabAskChild {
             armInactivityTimer()
         case .activity(let activity):
             profiler?.activity(activity)
+            if spec.guardrail == .conversationOnly, TabAskPolicy.mayHaveRead(activity, activeSpec.kind) { usedTool = true }
             armInactivityTimer()
             if activity.state == .running {
                 hasReportedStatus = true
@@ -509,7 +520,10 @@ final class TabAskChild {
             reportedUsageLimit = report
         case .done:
             let answer = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if answer.isEmpty {
+            if usedTool {
+                stoppedManually = true
+                finish(.failure(.init("Its answer was withheld: the temporary copy used a tool, and a question from another device is answered from the conversation only. Read the tab with `tab read` instead.")))
+            } else if answer.isEmpty {
                 handleAttemptFailure("Its temporary copy finished without an answer.")
             } else {
                 BackendLimitTracker.shared.clearOutage(activeSpec.kind, model: activeSpec.selection?.model)
@@ -724,13 +738,14 @@ final class TabAskChild {
     /// question. Earlier turns travel as `previousTurns` (the backend sends a compact summary and
     /// the recent ones); `memory` is the vault's read-only block.
     static func prompt(question: String, askerTitle: String, tab: ChatSession, context: ChatSession.QuestionContext,
-                       child: ChildTab?, memory: String) -> String {
+                       child: ChildTab?, memory: String, conversationOnly: Bool = false) -> String {
         let title = TabInsight.oneLine(tab.title, 80)
+        let limits = conversationOnly ? "Answer only, from the conversation above and the turn below. The question came from another device, so use no tool at all, not even to read a file: Cantrip refuses it, and withholds an answer given after one. If the conversation doesn't say, say so." : "Answer only. You may read files, logs, git state and the conversation, and run read-only commands."
         var lines = [
             """
             (You are a temporary, read-only copy of the tab “\(title)”, started only to answer one question from \(askerTitle), sent with `tab ask`. The tab keeps working and never sees this. You have its conversation (earlier turns above as context, and the turn it's on now below), and you run in its project folder with its model.
 
-            Answer only. You may read files, logs, git state and the conversation, and run read-only commands. Don't edit files, commit, push, deploy, start builds or simulators, create handoffs, tasks or child tabs, or message other tabs: Cantrip refuses those. If answering needs a change, say what would need to change and suggest a handoff to the tab. Answer briefly and directly; your reply goes back to \(askerTitle), and this copy is deleted afterwards.)
+            \(limits) Don't edit files, commit, push, deploy, start builds or simulators, create handoffs, tasks or child tabs, or message other tabs: Cantrip refuses those. If answering needs a change, say what would need to change and suggest a handoff to the tab. Answer briefly and directly; your reply goes back to \(askerTitle), and this copy is deleted afterwards.)
             """,
         ]
         var state = "Tab “\(title)” (\(tab.id.uuidString)); folder \(tab.workdir.isEmpty ? "none" : tab.workdir); " + TabInsight.state(of: tab)

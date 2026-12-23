@@ -183,7 +183,7 @@
   "suite-cluster-host": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterHostXCTests: single device creates no cluster file and keeps its health body; a Linux member joins over the real routes, gets only its own secret and is refused after removal; forged and old-protocol requests refused; console approval refuses agents; gate-offload migration exact"},
   "suite-cluster-devices-page": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterDevicesPageXCTests: the Devices page sections equal the fixture the Windows host writes; a paired phone's P-256 approval is accepted and each refusal (wrong code, forged, replayed, widened, revoked) is not"},
   "suite-cluster-settings": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterSettingsXCTests: scopes for every manifest key, phone approval with each refusal beside an accepted control, signed settings verified by members (unsigned, forged and replayed refused), 409 on a stale revision, migration with gate offload off and credentials kept home, ?device= over the heartbeat"},
-  "suite-cluster-two-devices": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterTwoDevicesXCTests: two hosts as two processes: a remote turn's stream equals a local one, an idle tab moves both ways in under 30 seconds, a private tab and a device running a benchmark refuse, and after a lost answer, a failed move or a restart the tab runs on exactly one device, and a move that can't start yet is refused at once"},
+  "suite-cluster-two-devices": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterTwoDevicesXCTests: two hosts as two processes: a remote turn's stream equals a local one, an idle tab moves both ways in under 30 seconds, a private tab and a device running a benchmark refuse, and after a lost answer, a failed move or a restart the tab runs on exactly one device, a move that can't start yet is refused at once, and a tab that runs on the other device shows in every list here, answers cantrip tab commands and has its approvals decided there"},
   "suite-cluster-workspace": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterWorkspaceXCTests: uncommitted work travels between real repositories; ignored files, credentials and unsafe remotes don't, and nothing is pushed or overwritten"},
   "suite-cluster-tab-rules": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterTabRulesXCTests: what pins a tab, what counts as a running benchmark, a tool server's paths on another Mac, and what the relay believes"},
   "suite-cluster-pake": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterPAKEXCTests: CPace reproduces the CFRG draft's vectors and, after the key, the Windows host's proofs and sealed messages; negative controls: a wrong code, another context, swapped labels, a reflected or replayed message, points of small order"},
@@ -284,6 +284,23 @@
     "host": "pending install",
     "clients": "n/a",
     "evidence": "2026-12-23: ClusterTwoDevicesXCTests.testAMoveThatCannotStartYetIsRefusedAndNeverShownAsFailed. Negative control seen: the code before the fix answers 202 instead of 409 and shows the failed move; the fixed code passes."
+   },
+   "obligations": [
+    "suite-cluster-two-devices"
+   ]
+  },
+  {
+   "id": "away-tabs-missing-from-surfaces",
+   "title": "The quick panel, cantrip tab commands, mentions, the list of open approvals, /api/v1/ready and live status on the main device didn't know a tab that runs on another device",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "unresolved",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-23: ClusterTwoDevicesXCTests.testAPlacedTabShowsInEveryPartOfTheApp and testAnApprovalRaisedOnTheOtherDeviceIsListedHereAndDecidedThere. Negative controls seen: with ready not merged, cards not merged, the pin check off and the caller check off, the two tests fail; so they do when a question from the other device may use tools, when a Home background run may ask, and when a device may name a card raised here."
    },
    "obligations": [
     "suite-cluster-two-devices"
@@ -1241,6 +1258,14 @@
    "summary": "No installed build has the fix, and the old code was run against the test by hand, not in the gate.",
    "evidence": "2026-12-23: old code 5 failures in the new test, fixed code 0.",
    "closes_when": "The Mac that runs the cluster has a build with the fix, and the gate runs a control in which a move is accepted without being claimed."
+  },
+  {
+   "id": "away-tabs-missing-from-surfaces-pending-install",
+   "entry": "away-tabs-missing-from-surfaces",
+   "kind": "external wait",
+   "summary": "No installed build has the change, and the broken variants were run against the tests by hand, not in the gate.",
+   "evidence": "2026-12-23: with the four breaks ready had no device, the card was never listed, another tab could pause it, and a pinned tab answered read, ask and reply; the finished code passes.",
+   "closes_when": "The Mac that runs the cluster has a build with the change and its cantrip tab list names the device of a tab that runs elsewhere, and the gate runs a control in which away tabs aren't merged."
   },
   {
    "id": "lease-checkpoint-slow-lookup-control-by-hand",

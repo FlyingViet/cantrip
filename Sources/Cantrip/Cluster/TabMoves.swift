@@ -55,6 +55,13 @@ final class TabMoves {
             runner.onAttach = { [weak self] id in self?.attached(id) }
             relay.onReport = { device, hosted, staged in Task { @MainActor in TabMoves.shared.reconcile(device, hosted, staged) } }
             relay.onRows = { device, rows in Task { @MainActor in TabMoves.shared.rows(device, rows) } }
+            relay.onCards = { device, cards in
+                Task { @MainActor in
+                    // A device can't take over a card this one raised by sending its ID.
+                    AwayTabs.setCards(cards.filter { ($0["id"] as? String).flatMap(UUID.init(uuidString:)).map { ActionBroker.shared.card(id: $0) == nil } == true }, of: device)
+                    TabMoves.shared.publish()
+                }
+            }
             relay.onNotice = { device, notice in Task { @MainActor in TabMoves.shared.notice(device, notice) } }
             relay.onOnline = { Task { @MainActor in TabMoves.shared.onlineChanged() } }
             restorePlaced()
@@ -367,10 +374,19 @@ final class TabMoves {
             guard host.withKernel({ (try? $0.checkSession(r.id.uuidString, deviceId: device, epoch: r.epoch)) != nil }) == true, let old = TabPlacements.away(r.id) else { continue }
             TabPlacements.updateAway(r.id) { $0.row = r.row; $0.online = true }
             // While a reply streams only its counters change; those needn't be on disk.
+            if Self.shown(old.row) != Self.shown(r.row) || !old.online { listChanged() }
             if r.row["isStreaming"] as? Bool != true || old.row["title"] as? String != r.row["title"] as? String { savePlaced(r.id) }
         }
         publish()
     }
+
+    /// What the quick panel and live status say about a tab.
+    private static func shown(_ row: [String: Any]) -> [String] {
+        ["title", "customTitle", "isStreaming", "isWaiting", "pendingInputCount", "queuedCount", "status"].map { "\(row[$0] ?? "")" }
+    }
+
+    /// This device's own views follow the tabs other devices run; both take changes at their own pace.
+    private func listChanged() { runner.manager()?.objectWillChange.send() }
 
     private func onlineChanged() {
         for (id, away) in TabPlacements.allAway {
@@ -379,6 +395,7 @@ final class TabMoves {
             TabPlacements.updateAway(id) { $0.online = online }
             if !online { RemoteSSEBroker.shared.disconnectAndClear(sessionID: id) }
         }
+        listChanged()
         publish()
     }
 

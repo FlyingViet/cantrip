@@ -130,7 +130,7 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
     /// The sandbox and approval policy Codex runs under for `access`.
     static func threadPolicy(_ access: Access, sandboxActive: Bool = false) -> (sandbox: String, approval: String) {
         switch access {
-        case .readOnly, .guardrail(.answerOnly), .guardrail(.voiceFrontEnd), .guardrail(.voiceFrontEndPrivate): return ("read-only", "untrusted")
+        case .readOnly, .guardrail(.answerOnly), .guardrail(.conversationOnly), .guardrail(.voiceFrontEnd), .guardrail(.voiceFrontEndPrivate): return ("read-only", "untrusted")
         case .full: return sandboxActive ? ("workspace-write", "untrusted") : ("danger-full-access", "never")
         // Codex runs reads it knows are safe on its own and asks about everything else.
         case .policy: return (sandboxActive ? "workspace-write" : "danger-full-access", "untrusted")

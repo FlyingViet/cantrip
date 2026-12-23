@@ -748,7 +748,7 @@ extension RemoteControlServer {
             }
             let sessions = manager.sessions.filter { !$0.isPrivate }
                 .map { snapshot($0, includeMessages: false, on: connection) }
-            sendJSON(["status": "ready", "sessions": sessions, "supportsUsageFallback": true, "supportsModelTiers": true,
+            sendJSON(["status": "ready", "sessions": TabPlacements.merge(into: sessions), "supportsUsageFallback": true, "supportsModelTiers": true,
                       "supportsSettings": true, "settingsRevision": SettingsManifest.revision()], on: connection)
             return
         }

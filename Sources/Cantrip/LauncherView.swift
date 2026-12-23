@@ -31,6 +31,7 @@ struct LauncherView: View {
     /// Opens Cantrip's Settings window; false where there's none (macOS before 26), and the
     /// panel shows its own Settings column instead.
     var onOpenSettings: () -> Bool = { false }
+    var onOpenHomeWindow: () -> Void = {}
     /// Posted to show the panel's Settings column where there's no Settings window.
     static let showSettingsNotification = Notification.Name("CantripShowPanelSettings")
     @State var pinned = false
@@ -914,6 +915,7 @@ struct LauncherView: View {
                         tabPill(chat, position: index, order: order)
                     }
                 }
+                ForEach(AwayTabs.all) { awayPill($0) }
 
                 Button(action: {
                     manager.newSession()
@@ -947,6 +949,30 @@ struct LauncherView: View {
             ? NSColor(srgbRed: 0.647, green: 0.706, blue: 0.988, alpha: 1)
             : NSColor(srgbRed: 0.263, green: 0.220, blue: 0.792, alpha: 1)
     })
+
+    /// A tab another device runs. The panel can't show its conversation; the Home window can.
+    func awayPill(_ tab: AwayTabs.Tab) -> some View {
+        Button(action: onOpenHomeWindow) {
+            HStack(spacing: 5) {
+                if tab.needsAnswer {
+                    Image(systemName: "questionmark.circle.fill").font(.system(size: 10, weight: .semibold)).foregroundStyle(.orange)
+                } else if tab.isStreaming {
+                    ProgressView().controlSize(.mini)
+                }
+                Text(tab.title).font(.caption).lineLimit(1).frame(maxWidth: 140)
+                Text(tab.deviceName).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .opacity(tab.online ? 1 : 0.6)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(tab.online ? "Runs on \(tab.deviceName). Opens in the Home window." : "\(tab.deviceName) is offline. This tab runs there.")
+        .accessibilityLabel("\(tab.title), on \(tab.deviceName)")
+        .accessibilityValue(tab.state)
+        .accessibilityHint("Opens the Home window")
+    }
 
     /// A tab's pill; `position` is its place in `order`, the strip's display order.
     func tabPill(_ chat: ChatSession, position: Int, order: [ChatSession]) -> some View {

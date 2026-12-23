@@ -181,6 +181,13 @@ If the connection drops during a move, the tab runs on exactly one device: befor
 one, after it the new one, which settles when it reconnects. While a tab's device is offline its row says
 so and the tab waits; it isn't started elsewhere. Closing a tab that runs elsewhere brings its history home first.
 
+On the main device such a tab shows wherever its own tabs do: the quick panel, mentions, live status,
+`/api/v1/ready`, and `cantrip tab list`, each with the device's name. `cantrip tab read`, `ask`, `reply`, `pause`,
+`resume`, `model` and `steer` are passed on to it and answered there. The usual rules about who may ask are checked here first,
+and that device refuses `read`, `ask` and `reply` for a tab that read private data. A question from
+another device is answered from the tab's conversation alone: the copy that answers may use no tool, and if it did, its answer is withheld. Its open action cards are in
+the Inspector's **Live** pane as "<tab> on <device>", and your approval is checked by the device that would act.
+
 A tab that comes home brings no new rights: it keeps this device's sandbox and check settings, its waiting
 messages stay paused until you resume them, and what the other device says about its files is checked
 first. One that switched to another project there can't come home, but can be closed.
@@ -207,8 +214,7 @@ Moving a tab in the middle of a reply, picking a run up after its device died or
 choosing a device automatically come later. A project folder made for a moved tab stays on that device
 for a quick return; delete it from `~/.cache/Cantrip/worktrees` when you no longer need it. A Windows host takes no tabs.
 
-The quick panel, `cantrip tab` commands, mentions, the Inspector's list of open approvals, `/api/v1/ready` and live status on the main device
-don't know about tabs that run elsewhere yet.
+Home's handoffs and its tab blocks don't reach a tab on another device: they are told which command to use instead.
 
 ## Linux member (NAS)
 

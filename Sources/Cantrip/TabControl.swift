@@ -365,6 +365,9 @@ enum TabControlService {
             }
         }
         guard let target = match else {
+            if let away = AwayTabs.find(trimmed) {
+                throw TabControlError(409, "“\(away.title)” runs on \(away.deviceName). Use `cantrip tab steer|pause|resume|model \(away.id.uuidString)` for it.")
+            }
             throw TabControlError(404, "No open tab matches “\(trimmed)”.")
         }
         guard isAuthorized(callerID: callerID, target: target, manager: manager) else {

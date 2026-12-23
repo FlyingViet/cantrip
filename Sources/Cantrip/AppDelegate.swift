@@ -110,7 +110,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 }
             },
             onKeepVisibleChange: { [weak self] keep in self?.panel.keepVisibleWhileUnfocused = keep },
-            onOpenSettings: { [weak self] in self?.showSettingsWindow() ?? false }
+            onOpenSettings: { [weak self] in self?.showSettingsWindow() ?? false },
+            onOpenHomeWindow: { [weak self] in self?.openHomeWindow() }
         ))
         // The Home and Settings windows reach this Mac on loopback: follow a new port or token.
         Publishers.CombineLatest(AppSettings.shared.$remoteControlPort.removeDuplicates(),

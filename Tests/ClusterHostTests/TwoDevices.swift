@@ -38,6 +38,24 @@ final class ScriptedBackend: Backend, @unchecked Sendable {
     }
 }
 
+/// The temporary copy a `tab ask` starts. It says what the policy answered to a harmless read; asked to
+/// "use a tool anyway" it does, as a backend that runs reads without asking would.
+final class ScriptedCopy: Backend, @unchecked Sendable {
+    let spec: TabAskChild.Spec
+    init(_ spec: TabAskChild.Spec) { self.spec = spec }
+    func send(_ request: BackendRequest, workdir: String, onEvent: @escaping (BackendEvent) -> Void) {
+        let outcome = AgentPolicyGate.decide(.init(claudeTool: "Read", input: ["file_path": workdir + "/notes.txt"]), guardrail: spec.guardrail, approval: .automatic, label: spec.label, workdir: workdir, policy: AgentPolicyDocument())
+        var allowed = false
+        if case .allow = outcome { allowed = true }
+        let anyway = request.userMessage.contains("use a tool anyway")
+        onEvent(.activity(ToolActivity(id: "r", title: "Read", toolName: "Read", state: allowed || anyway ? .succeeded : .failed, input: "notes.txt", output: nil, fileChanges: [], terminalCommand: nil)))
+        onEvent(.textDelta(anyway ? "The file says: marigold." : allowed ? "A read was allowed." : "A read was refused."))
+        onEvent(.done)
+    }
+    func cancel() {}
+    func reset() {}
+}
+
 /// One device of the test cluster in this process: its own server, tabs and scripted backends.
 /// Everything it saves is in the scratch home `CantripPaths` gives a test process.
 @MainActor
@@ -48,6 +66,7 @@ final class TestDevice {
     init(folder: URL, name: String, port: Int, token: String, protectedProcess: @escaping () -> String?) throws {
         (self.port, self.token) = (port, token)
         SecretRedaction.update([])
+        TabAskChild.makeBackend = { ScriptedCopy($0) }
         let s = AppSettings.shared, stub = folder.appendingPathComponent("no-cli.sh"), projects = folder.appendingPathComponent("projects")
         try FileManager.default.createDirectory(at: projects, withIntermediateDirectories: true)
         try "#!/bin/sh\nexit 9\n".write(to: stub, atomically: true, encoding: .utf8)
@@ -61,6 +80,7 @@ final class TestDevice {
         }
         manager = SessionManager(homeSession: make(ChatSession.cantripHomeID), familiarSession: make(ChatSession.familiarID), homeBackgroundSession: make(ChatSession.cantripHomeBackgroundID))
         let manager = manager
+        ActionBroker.shared.attach(manager: manager)
         ClusterRunner.shared.makeSession = make
         ClusterRunner.shared.manager = { manager }
         ClusterRunner.shared.runningProcess = { names in names.isEmpty ? nil : protectedProcess() }
@@ -144,6 +164,11 @@ final class ClusterSecondDevice: XCTestCase {
         let session = try XCTUnwrap(device.manager.sessions.first { $0.id.uuidString == what["id"] as? String }), key = "sessionTab-\(session.id.uuidString)"
         if let folder = what["workdir"] as? String { session.workdir = folder }
         if let settings = what["settings"] as? [String: Any] { UserDefaults.standard.set((UserDefaults.standard.dictionary(forKey: key) ?? [:]).merging(settings) { $1 }, forKey: key) }
+        if let reason = what["pin"] as? String { TabPin.pin(session.id, reason) }
+        if let title = what["card"] as? String {
+            _ = try ActionBroker.shared.propose(ActionBrokerProposal(kind: .reminderCreate, title: nil, payload: ActionBrokerPayload(title: title), expiresInMinutes: nil), attachTo: session)
+            device.server.scheduleMVCCPublish()
+        }
         if let text = what["queue"] as? String {
             session.childMergeHold = true
             session.enqueue(text, includesAmbientContext: false)

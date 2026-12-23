@@ -32,8 +32,8 @@ extension RemoteControlServer {
                 self.sendJSON(["actions": list], on: connection)
 
             case ("GET", 1, "open"?, _):
-                self.sendJSON(["actions": ActionBroker.shared.openSnapshot(onThisMac: isLocalPanel),
-                               "revision": ActionBroker.shared.revision.uuidString], on: connection)
+                self.sendJSON(["actions": AwayTabs.mergeCards(into: ActionBroker.shared.openSnapshot(onThisMac: isLocalPanel)),
+                               "revision": AwayTabs.approvalsRevision(ActionBroker.shared.revision)], on: connection)
 
             case ("GET", 1, let rawID?, _):
                 guard let id = UUID(uuidString: rawID), let card = ActionBroker.shared.card(id: id),
