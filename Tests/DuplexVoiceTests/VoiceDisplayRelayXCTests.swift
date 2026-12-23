@@ -42,13 +42,21 @@ final class VoiceDisplayRelayXCTests: XCTestCase {
         func stop() {}
     }
 
-    private static let forecast = WeatherForecast(
-        timeZone: "America/Los_Angeles",
-        current: .init(temperature: 47, feelsLike: 43, code: 61, isDay: true, precipitationChance: 80),
-        hours: [],
-        days: [.init(date: "2026-12-22", high: 51, low: 39, code: 61, precipitationChance: 85),
-               .init(date: "2026-12-23", high: 49, low: 37, code: 3, precipitationChance: 20)],
-        fetchedAt: Date(timeIntervalSince1970: 1_797_976_800))
+    /// Today and tomorrow in the forecast's own zone: the card drops days that have passed.
+    private static var forecast: WeatherForecast {
+        let zone = "America/Los_Angeles", now = Date()
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.timeZone = TimeZone(identifier: zone)
+        format.dateFormat = "yyyy-MM-dd"
+        return WeatherForecast(
+            timeZone: zone,
+            current: .init(temperature: 47, feelsLike: 43, code: 61, isDay: true, precipitationChance: 80),
+            hours: [],
+            days: [.init(date: format.string(from: now), high: 51, low: 39, code: 61, precipitationChance: 85),
+                   .init(date: format.string(from: now.addingTimeInterval(86_400)), high: 49, low: 37, code: 3, precipitationChance: 20)],
+            fetchedAt: now)
+    }
 
     private var restore: [() -> Void] = []
     private static let phone: [String: Any] = ["latitude": 37.34, "longitude": -121.89, "label": "San Jose, CA, United States", "device": "iPhone"]
