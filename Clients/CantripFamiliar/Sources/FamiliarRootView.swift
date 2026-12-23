@@ -170,8 +170,7 @@ struct FamiliarRootView: View {
     private var onboardingView: some View {
         VStack(spacing: 20) {
             Spacer()
-            FamiliarMascotAvatar(mascotID: "fox", accentHex: "#F59E6C", size: 72, presence: .neutral)
-                .accessibilityHidden(true)
+            FamiliarMascot(mood: .idle, size: 112)
 
             VStack(spacing: 8) {
                 Text("Meet Familiar")

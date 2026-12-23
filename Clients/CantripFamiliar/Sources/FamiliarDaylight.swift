@@ -151,28 +151,6 @@ struct FamiliarGlyph: View {
     }
 }
 
-/// Familiar's presence: a soft gradient orb, not a character. It breathes only while Familiar is
-/// working (never with Reduce Motion), so an idle screen draws nothing new.
-struct FamiliarPresenceOrb: View {
-    var size: CGFloat
-    var active: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var breathe = false
-
-    var body: some View {
-        Circle()
-            .fill(AngularGradient(colors: [Color(familiarHex: 0xFFB38A), Color(familiarHex: 0xB79CFF),
-                                           Color(familiarHex: 0x7FC8FF), Color(familiarHex: 0xFFB38A)], center: .center))
-            .overlay(Circle().fill(.white.opacity(0.35)).frame(width: size * 0.42).blur(radius: size * 0.12)
-                .offset(x: -size * 0.12, y: -size * 0.14))
-            .frame(width: size, height: size)
-            .scaleEffect(breathe ? 1.06 : 1)
-            .animation(breathe ? .easeInOut(duration: 0.9).repeatForever(autoreverses: true) : .default, value: breathe)
-            .onChange(of: active && !reduceMotion, initial: true) { _, on in breathe = on }
-            .accessibilityHidden(true)
-    }
-}
-
 /// The row at the top of a Duo pane (and above the companion on iPhone): a round mark, a title and
 /// one line under it. Both unfolded panes use it, so their tops line up.
 struct FamiliarPaneHeader<Mark: View>: View {

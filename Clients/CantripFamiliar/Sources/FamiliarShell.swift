@@ -55,7 +55,7 @@ struct FamiliarHeader: View {
                 .accessibilityLabel("Back")
                 .accessibilityIdentifier("familiar.back")
             } else {
-                FamiliarCompanionAvatar(agent: nil, size: 28)
+                FamiliarMascot(remote: remote, size: 32, isLive: false)
                     .padding(.leading, 8)
             }
             if showsInlineClockAndBattery {
@@ -188,7 +188,7 @@ struct FamiliarHomeScreen: View {
                 }
                 Button { open(.companion) } label: {
                     HStack(spacing: 14) {
-                        FamiliarPresenceOrb(size: 52, active: remote.selectedSession?.isStreaming == true)
+                        FamiliarMascot(remote: remote, size: 64, isLive: !store.showingVoiceMode)
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Talk to \(mascotName)").font(FamiliarType.rounded(18, .semibold)).foregroundStyle(p.ink)
                             Text(companionLine).font(FamiliarType.rounded(14)).foregroundStyle(p.secondary)
@@ -248,8 +248,9 @@ struct FamiliarHomeScreen: View {
     }
 }
 
-/// The header above the companion: Familiar's presence and its connection.
+/// The header above the companion: its mascot, name and connection.
 struct FamiliarCompanionBand: View {
+    @ObservedObject var store: FamiliarStore
     @ObservedObject var remote: CantripRemoteModel
     @Environment(\.familiarMascotName) private var mascotName
 
@@ -260,7 +261,7 @@ struct FamiliarCompanionBand: View {
                 session: remote.selectedSession, isConnected: remote.isConnected,
                 serverName: remote.servers.selected?.name, connectionState: remote.connectionState)
         ) {
-            FamiliarPresenceOrb(size: 38, active: remote.selectedSession?.isStreaming == true)
+            FamiliarMascot(remote: remote, size: 38, isLive: store.isCompanionVisible && !store.showingVoiceMode)
         }
     }
 }

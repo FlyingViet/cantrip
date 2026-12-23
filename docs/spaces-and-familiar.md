@@ -97,6 +97,10 @@ The mascot set in Cantrip stands for the call: it listens, thinks and speaks, mo
 dozes while the microphone is muted and holds still with Reduce Motion or Low Power Mode. Beside a display it sits small in the
 dock, or in the voice half of an unfolded Duo.
 
+Outside a call the same mascot stands on Familiar's home screen, in its top bar and above the chat. Its pose follows the
+conversation: it thinks, searches, works and writes with the reply, looks curious when it waits for your answer, frowns at an
+error and sleeps while the Mac can't be reached.
+
 The last few displays stay reachable as chips. On an unfolded iPhone Duo the display fills one half and the voice the other.
 
 The layouts are made of general blocks, and what the voice model is told about them lives on the Mac

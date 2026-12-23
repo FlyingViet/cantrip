@@ -89,6 +89,25 @@ final class FamiliarLiveVoiceUITests: XCTestCase {
         }
     }
 
+    /// The Cantrip mascot on the home screen and above the chat, light and dark. Unfolded, both show at once.
+    func testMascotOnHomeAndChat() throws {
+        for appearance in ["light", "dark"] {
+            let app = try open(appearance: appearance)
+            let suffix = appearance == "dark" ? "-dark" : ""
+            if !isUnfolded {
+                let tile = element(app, "familiar.home.companion")
+                XCTAssertTrue(tile.waitForExistence(timeout: 20))
+                shot("mascot-home\(suffix)")
+                tile.tap()
+            }
+            let composer = element(app, "familiar.chat.composer")
+            XCTAssertTrue(composer.waitForExistence(timeout: 20))
+            XCTAssertTrue(composer.isHittable)
+            shot("mascot-chat\(suffix)")
+            app.terminate()
+        }
+    }
+
     private func mascot(_ app: XCUIApplication, becomes state: String) {
         let mascot = element(app, "duplex.mascot")
         let shows = NSPredicate(format: "exists == true AND value == %@", state)

@@ -238,7 +238,7 @@ struct FamiliarChatView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
             }
-            FamiliarCompanionBand(remote: remote)
+            FamiliarCompanionBand(store: store, remote: remote)
             if hasNoticeBanner {
                 noticeBanner
             }
@@ -354,19 +354,28 @@ struct FamiliarChatView: View {
 
     private var welcome: some View {
         ViewThatFits(in: .vertical) {
-            VStack(spacing: 18) {
-                FamiliarCompanionAvatar(agent: activeAgent, size: 64)
-                Text("What’s on your mind?")
-                    .font(FamiliarType.rounded(24, .semibold))
-                    .foregroundStyle(FamiliarPalette.of(colorScheme).ink)
-                    .multilineTextAlignment(.center)
-            }
-            .padding(24)
+            welcome(mascot: 112)
+            welcome(mascot: 56)
             Text("What’s on your mind?")
                 .multilineTextAlignment(.center)
             Color.clear
         }
         .accessibilityIdentifier("familiar.chat.welcome")
+    }
+
+    private func welcome(mascot size: CGFloat) -> some View {
+        VStack(spacing: size > 60 ? 18 : 8) {
+            if let activeAgent {
+                FamiliarCompanionAvatar(agent: activeAgent, size: min(size, 64))
+            } else {
+                FamiliarMascot(remote: remote, size: size, isLive: store.isCompanionVisible && !store.showingVoiceMode)
+            }
+            Text("What’s on your mind?")
+                .font(FamiliarType.rounded(24, .semibold))
+                .foregroundStyle(FamiliarPalette.of(colorScheme).ink)
+                .multilineTextAlignment(.center)
+        }
+        .padding(size > 60 ? 24 : 8)
     }
 
     private var noticeBanner: some View {
