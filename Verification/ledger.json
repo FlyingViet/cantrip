@@ -414,7 +414,7 @@
    "title": "A question or approval from an agent did not appear until the tab was reopened",
    "refs": {"handoffs": ["26919398"], "commits": ["2215e829", "6df5b728"]},
    "status": "fixed",
-   "install": {"host": "installed", "clients": "unknown", "evidence": "2026-12-19: the maintainer's host build v1.1.36-45-gb5576787 contains both commits by subject. Whether the iPhone/iPad build on devices contains 2215e829 cannot be read from the repository."},
+   "install": {"host": "installed", "clients": "installed on the iPhone (TestFlight)", "evidence": "2026-12-19: the maintainer's host build v1.1.36-45-gb5576787 contains both commits by subject. Whether the iPhone/iPad build on devices contains 2215e829 cannot be read from the repository. Closed client-builds-on-devices-unknown, 2026-12-23: the owner's iPhone enrolled, adopted a Mac and approved with App Attest on 2026-12-22, code that first shipped in ebb556cb. git merge-base --is-ancestor finds 2215e829 and d675b3a6 in ebb556cb, and the hosts accept that proof only from a TestFlight or App Store build; the app ships only through TestFlight. This says nothing about an iPad."},
    "obligations": ["tlc-InputPromptDelivery", "exec-spec-InputPromptDelivery", "trace-prompt-host", "fixture-prompt-hidden-until-reopen", "contract-open-ended-prompt-no-timer", "contract-open-tab-prompt-refresh"]
   },
   {
@@ -462,7 +462,7 @@
    "title": "A log write that failed on a full disk aborted the host",
    "refs": {"handoffs": [], "commits": []},
    "status": "fixed",
-   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-19 15:45: the engine (build before v1.1.36-45) aborted in Log.write on an uncaught NSFileHandleOperationException; the unified log gives the reason as `-[NSConcreteFileHandle writeData:]: No space left on device`. The fix is committed on a child branch and is in no installed build yet."},
+   "install": {"host": "installed: v1.1.45-14-g1b839918 (2026-12-22)", "clients": "n/a", "evidence": "2026-12-19 15:45: the engine (build before v1.1.36-45) aborted in Log.write on an uncaught NSFileHandleOperationException; the unified log gives the reason as `-[NSConcreteFileHandle writeData:]: No space left on device`. The fix is committed on a child branch and is in no installed build yet. Closed log-write-fix-pending-install, 2026-12-23: Cantrip.log '[2026-12-23T05:37:44Z] launch: build v1.1.45-14-g1b839918'; git merge-base --is-ancestor finds the fix (727462d3) in 1b839918."},
    "obligations": ["fixture-log-write-enospc", "suite-log-write-failure", "contract-log-append-throws"]
   },
   {
@@ -470,7 +470,7 @@
    "title": "After a crash the background engine stayed down for 20 minutes: its app had been rebuilt in place and launchd could not spawn the new executable",
    "refs": {"handoffs": [], "commits": []},
    "status": "unresolved",
-   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-19 15:45 to 16:05, launchd's log: the first respawn ended in `OS_REASON_CODESIGNING | Launch Constraint Violation`, the next 130 in `Unable to get updated LWCR`, each of the window app's kickstarts was answered `launch already in progress`, and the agent stayed enabled. The engine returned within a second once the agent was booted out by hand and the app registered it again. The fix is committed on a child branch and is in no installed build yet."},
+   "install": {"host": "installed: v1.1.45-14-g1b839918 (2026-12-22)", "clients": "n/a", "evidence": "2026-12-19 15:45 to 16:05, launchd's log: the first respawn ended in `OS_REASON_CODESIGNING | Launch Constraint Violation`, the next 130 in `Unable to get updated LWCR`, each of the window app's kickstarts was answered `launch already in progress`, and the agent stayed enabled. The engine returned within a second once the agent was booted out by hand and the app registered it again. The fix is committed on a child branch and is in no installed build yet. Closed engine-recovery-pending-install, 2026-12-23: Cantrip.log '[2026-12-23T05:37:44Z] launch: build v1.1.45-14-g1b839918'; git merge-base --is-ancestor finds the fix (fd03dd8d) in 1b839918. No recovery line has been logged since, so the launchd item stays open."},
    "obligations": ["diff-engine-recovery-decisions", "fixture-engine-stale-launch-constraint", "suite-engine-recovery", "contract-watcher-confirms-engine"]
   },
   {
@@ -621,7 +621,7 @@
    "title": "A request approved from a Familiar suggestion arrived cut: the Mac saved only its first 1,200 characters, losing the limits and \"Done when\" at its end",
    "refs": {"handoffs": [], "commits": []},
    "status": "fixed",
-   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-22: 22 of the last 100 saved cards held a request of exactly 1,200 characters, and Familiar replied that a message was cut off. Controls seen failing: with the request cut at 1,200 again and the 4 KB approve body back, testALongRequestReachesFamiliarsChatWholeOverHTTP finds the suggested request cut and the edited one refused, and recorded requests disagree with the reference. FamiliarSuggestionSimulatorHost runs the real app against the real server with only the model simulated."},
+   "install": {"host": "installed: v1.1.45-14-g1b839918 (2026-12-22)", "clients": "n/a", "evidence": "2026-12-22: 22 of the last 100 saved cards held a request of exactly 1,200 characters, and Familiar replied that a message was cut off. Controls seen failing: with the request cut at 1,200 again and the 4 KB approve body back, testALongRequestReachesFamiliarsChatWholeOverHTTP finds the suggested request cut and the edited one refused, and recorded requests disagree with the reference. FamiliarSuggestionSimulatorHost runs the real app against the real server with only the model simulated. Closed familiar-suggestion-request-pending-install, 2026-12-23: the suggestions saved after the install hold requests of 3,331, 3,527 and 3,832 characters, each ending in a full sentence; those from before it stop at exactly 1,200."},
    "obligations": ["diff-familiar-suggestion-request-whole", "suite-familiar-approvals", "contract-familiar-approve-route-takes-long-edits"]
   },
   {
@@ -693,7 +693,7 @@
    "title": "Hours-long project and child tab turns carried one growing context that every model call sent again (five turns used 41% of a day's input tokens): a long turn on Claude Code now writes a checkpoint and continues in a fresh backend session as the same run, never under a lease or mid-tool, with its segments in turn telemetry (behaviour change)",
    "refs": {"handoffs": [], "commits": []},
    "status": "unresolved",
-   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-20: on branch feature/turn-checkpoints-1220, in no installed host build yet. The day's telemetry (147 turns, 872M input tokens) showed every large turn on Claude Code with a context between about 65K and 365K tokens that the CLI compacts by itself; replayed against that day, the suggested limits alone (150 tool calls, 40M tokens, 60 minutes) save about 4% of input tokens and a 180K ceiling after 40 tool calls about 20%, leaving the five largest turns near 35% of the day, not under 25%. ContextCheckpointXCTests 12/12 pass with a scripted backend whose context is computed from what its session was sent: a 45-step turn ran as 4 sessions (context 20K to 68K, then 20K again), 2.11M input tokens against 5.06M on one context, and cantrip telemetry turns --json printed checkpoints 3 and four segments for it, also from the built binary reading the test's telemetry file. Negative controls seen against deliberately broken code: without backend.reset() the long-turn test fails and the reference rejects the recording (1 session, input no lower than on one context); without the lease check before asking, testNoCheckpointWhileTheTabHoldsALease fails and the reference counts 2 requests under a lease; without the lease check before the switch, testACheckpointWrittenUnderALeaseKeepsTheSession fails; with an incomplete checkpoint accepted, testAnIncompleteCheckpointNeverCostsTheContext fails and the reference reports a context replaced without a complete checkpoint; without the context ceiling in due, 540 of 2,700 recorded decisions disagree with the reference and six tests fail; with nothing exempt, testHomeFamiliarAndAgentsAreExempt fails; without the segments handed to the profiler, the long-turn test's telemetry checks fail; without the background-work check, testATurnIsLeftAloneWhenOffUnsupportedOrBusyInTheBackground fails. A checkpoint the agent wrote and then worked past was used at first: testACheckpointTheAgentWorkedPastIsNotUsed failed on that code (a second session started from the stale checkpoint) and passes now that a step started after the request moves the part of the reply that is read. One real Claude Code turn was checkpointed in the opt-in ContextCheckpointLiveXCTests (see the open item)."},
+   "install": {"host": "installed: v1.1.45-14-g1b839918 (2026-12-22)", "clients": "n/a", "evidence": "2026-12-20: on branch feature/turn-checkpoints-1220, in no installed host build yet. The day's telemetry (147 turns, 872M input tokens) showed every large turn on Claude Code with a context between about 65K and 365K tokens that the CLI compacts by itself; replayed against that day, the suggested limits alone (150 tool calls, 40M tokens, 60 minutes) save about 4% of input tokens and a 180K ceiling after 40 tool calls about 20%, leaving the five largest turns near 35% of the day, not under 25%. ContextCheckpointXCTests 12/12 pass with a scripted backend whose context is computed from what its session was sent: a 45-step turn ran as 4 sessions (context 20K to 68K, then 20K again), 2.11M input tokens against 5.06M on one context, and cantrip telemetry turns --json printed checkpoints 3 and four segments for it, also from the built binary reading the test's telemetry file. Negative controls seen against deliberately broken code: without backend.reset() the long-turn test fails and the reference rejects the recording (1 session, input no lower than on one context); without the lease check before asking, testNoCheckpointWhileTheTabHoldsALease fails and the reference counts 2 requests under a lease; without the lease check before the switch, testACheckpointWrittenUnderALeaseKeepsTheSession fails; with an incomplete checkpoint accepted, testAnIncompleteCheckpointNeverCostsTheContext fails and the reference reports a context replaced without a complete checkpoint; without the context ceiling in due, 540 of 2,700 recorded decisions disagree with the reference and six tests fail; with nothing exempt, testHomeFamiliarAndAgentsAreExempt fails; without the segments handed to the profiler, the long-turn test's telemetry checks fail; without the background-work check, testATurnIsLeftAloneWhenOffUnsupportedOrBusyInTheBackground fails. A checkpoint the agent wrote and then worked past was used at first: testACheckpointTheAgentWorkedPastIsNotUsed failed on that code (a second session started from the stale checkpoint) and passes now that a step started after the request moves the part of the reply that is read. One real Claude Code turn was checkpointed in the opt-in ContextCheckpointLiveXCTests (see the open item). Closed context-checkpoints-live-cli-unproven, 2026-12-23: on v1.1.45-14-g1b839918 a Claude Code project tab's 28-minute turn recorded the step 'Checkpoint 1: continued in a fresh context' at 2026-12-23T06:06:16Z and finished with its report at 06:18:05Z. Its telemetry row: succeeded, checkpoints 1, first segment peak 366,513 tokens, second segment starting at 76,972. The saving itself is still to be measured."},
    "obligations": ["diff-context-checkpoint-decisions", "diff-context-checkpoint-long-turn", "suite-context-checkpoints", "contract-context-checkpoint-wired-into-turn"]
   },
   {
@@ -717,7 +717,7 @@
    "title": "Cantrip installed a staged build or restarted as soon as no tab was busy, whatever else depended on the running build: a multi-day measurement of this build or a benchmark on the fleet could be cut short by an install. A wait (cantrip schedule wait --hold-deploys), an exclusive fleet lease, a protected process on a fleet Mac or a saved hold (cantrip deploy-hold) now keeps installs and restarts away until it ends (behaviour change)",
    "refs": {"handoffs": [], "commits": []},
    "status": "fixed",
-   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-20: in no installed host build yet; the running host does not read deploy holds. DeployHoldXCTests 6/6 pass. Negative controls seen against deliberately broken code: with the update watcher ignoring the hold, testTheUpdateWatcherCountsNoIdleCheckUnderAHold counts 2 and 3 idle checks where 0 are expected; with a wait's flag ignored, testOnlyDeclaredHoldsHoldDeploys finds the lease alone. Removing only evaluatePending's own hold check was not caught: a --when-idle restart is still held through the busy list, which names the hold."},
+   "install": {"host": "installed: v1.1.45-14-g1b839918 (2026-12-22)", "clients": "n/a", "evidence": "2026-12-20: in no installed host build yet; the running host does not read deploy holds. DeployHoldXCTests 6/6 pass. Negative controls seen against deliberately broken code: with the update watcher ignoring the hold, testTheUpdateWatcherCountsNoIdleCheckUnderAHold counts 2 and 3 idle checks where 0 are expected; with a wait's flag ignored, testOnlyDeclaredHoldsHoldDeploys finds the lease alone. Removing only evaluatePending's own hold check was not caught: a --when-idle restart is still held through the busy list, which names the hold. Closed deploy-holds-pending-install, 2026-12-23: cantrip status on the installed host: 'Update v1.1.46-11-gf3b8baa0 has waited since 2026-12-23T11:37:01Z to install ... deploy hold ... running on studio'. The install before it, in Cantrip.log on 2026-12-22 (PT): 21:37:01 held by a deploy hold, 21:37:36.690 'deploy-hold: clear; installs may go ahead' (written when no hold is left), 21:37:41.178 restarting in place, then launch of v1.1.45-14-g1b839918. The host that did it, a721f8cf, contains e8e2520f."},
    "obligations": ["suite-deploy-holds", "contract-deploy-holds-keep-installs-away"]
   },
   {
@@ -892,8 +892,8 @@
    "id": "action-card-approve-froze-host",
    "title": "Approve on an action card from a paired iPhone said nothing for 90 seconds and then failed: the host put a dialog on the Mac's screen and waited for it on its main thread. The iPhone now approves with Face ID from any network, and every client is told at once how to approve",
    "refs": {"handoffs": [], "commits": []},
-   "status": "unresolved",
-   "install": {"host": "pending install", "clients": "pending install", "evidence": "2026-12-22: ActionCardFromAnywhereXCTests pass (8 tests). Negative controls seen failing in one build, each beside a passing run of the same build: the dialog on the main thread, the dialog opened without being asked for, and skipping the signature, the approver list, the challenge, Apple's statement or the wording the phone showed."},
+   "status": "fixed",
+   "install": {"host": "installed: v1.1.45-14-g1b839918 (2026-12-22)", "clients": "installed on the iPhone (TestFlight)", "evidence": "2026-12-22: ActionCardFromAnywhereXCTests pass (8 tests). Negative controls seen failing in one build, each beside a passing run of the same build: the dialog on the main thread, the dialog opened without being asked for, and skipping the signature, the approver list, the challenge, Apple's statement or the wording the phone showed. Closed action-card-phone-approval-unproven-on-devices, 2026-12-23: the action broker's audit log has the merge-checks card approved and succeeded at 2026-12-22T14:27:07Z with actor phone, which the approve route records only after PhoneCardProof has checked the iPhone's signature and App Attest. The key needs Face ID or Touch ID. gates-trust.json gained the card's hash in the same second, and the owner, away from the Mac, wrote that they had just approved it. The same card had failed from the iPhone on an earlier build."},
    "obligations": ["suite-action-card-approval", "suite-cluster-phone-proof", "contract-action-card-dialog-off-main"]
   },
   {
@@ -957,7 +957,7 @@
    "title": "The Windows host reported a CLI turn's end (Claude Code result line, Codex turn/completed, Copilot prompt reply, Antigravity result) while the CLI process was still running in the work directory, so the next checkpoint segment or queued turn started beside it and removing the work directory failed with EPERM on Windows: each runner now ends the CLI and reports done/failure only after its process has exited and its pipes closed (5 s grace after closing stdin, then the tree is ended, then 5 s more at most)",
    "refs": {"handoffs": [], "commits": []},
    "status": "unresolved",
-   "install": {"host": "n/a", "clients": "pending install", "evidence": "2026-12-21: bug seen in CI: Gateway Windows app runs 50800599261 (46161a26) and 50861409058 (1189a165) failed tests/checkpoint-host.test.ts (Claude Code long turn) with EPERM, syscall rm, on the cantrip-checkpoint-work-* directory, the fake CLI's cwd, because the session set isStreaming=false on the result line's done and the test's cleanup removed the directory before the CLI exited. Windows tests/host-cli-exit.test.ts (4/4) drives the real runClaudeStream, runCodexStream and runCopilotACP against scripted CLIs and checks the CLI's pid is gone when done arrives (including a Claude CLI that ignores the closed stdin, ended after the grace). Negative control seen: with origin/main's backends.ts all 4 fail (the CLI was still running when done arrived); checkpoint-host.test.ts (4/4) still passes with the fix. The macOS host keeps one Claude process across turns and terminates a replaced one without waiting, which POSIX tolerates (a process's cwd can be removed), so it has no matching bug."},
+   "install": {"host": "n/a", "clients": "pending install", "evidence": "2026-12-21: bug seen in CI: Gateway Windows app runs 50800599261 (46161a26) and 50861409058 (1189a165) failed tests/checkpoint-host.test.ts (Claude Code long turn) with EPERM, syscall rm, on the cantrip-checkpoint-work-* directory, the fake CLI's cwd, because the session set isStreaming=false on the result line's done and the test's cleanup removed the directory before the CLI exited. Windows tests/host-cli-exit.test.ts (4/4) drives the real runClaudeStream, runCodexStream and runCopilotACP against scripted CLIs and checks the CLI's pid is gone when done arrives (including a Claude CLI that ignores the closed stdin, ended after the grace). Negative control seen: with origin/main's backends.ts all 4 fail (the CLI was still running when done arrived); checkpoint-host.test.ts (4/4) still passes with the fix. The macOS host keeps one Claude process across turns and terminates a replaced one without waiting, which POSIX tolerates (a process's cwd can be removed), so it has no matching bug. Closed windows-cli-turn-exit-suite-outside-stamp, 2026-12-23: Gateway Windows app passed tests/checkpoint-host.test.ts and tests/host-cli-exit.test.ts (4 tests each) on windows-latest on main in runs 50975218983, 51026877026, 51064092600, 51116675579, 51131221002, 51136289344, 51197737668, 51250407029 and 51262444755. One main run between them, 51023222095, was red from tests/cluster-adoption.test.ts (5 s timeout) while both files passed; the eight after it are green."},
    "obligations": ["suite-make-check"]
   },
   {
@@ -973,7 +973,7 @@
    "title": "Distributed control plane phase 1 (docs/distributed-control-plane.md section 16): a SQLite coordination kernel on both hosts, device keys, one-tap join with signed approvals, capability probe and placement, leases with generations and deploy-hold scopes, the sealed secret store with signed versions and an audit chain, protocol version in /health, the config migration, and an optional Linux member (cantrip-member) for a NAS with executor and storage roles only, Settings scopes with signed changes and ?device=, the Devices page on every client, and approval from a paired phone; nothing changes on a single device",
    "refs": {"handoffs": [], "commits": []},
    "status": "unresolved",
-   "install": {"host": "pending install", "clients": "pending install", "evidence": "2026-12-21: swift test ClusterParityXCTests (5), ClusterKernelXCTests (6), ClusterHostXCTests (5) pass; Windows tests/cluster-kernel, cluster-secrets, cluster-member and cluster-fixtures pass. Negative controls inside the suites: each join refusal has an accepted twin; a sidecar listener is caught by the single-device listener check; a planted canary is caught by the secret-leak gate and a masked one is not; an edited audit copy is rejected. A live check on a Docker NAS: the cantrip-member container joined a throwaway coordinator with a wrong code refused, was listed as executor storage (linux member), received only its own secret, was never placed private, signing, simulator or AI-session work, drained, and erased its key on removal. Settings slice, 2026-12-21: ClusterHostTests and ClusterKernelTests pass, including the web client drawing the shared Devices page with approvals locked (ClusterWebSettingsXCTests) and a value with a line break refused in a signed text; Windows cluster-settings, cluster-client, cluster-devices-page and single-device-settings-parity pass; HermesTests ClusterApprovalTests (7) pass. CantripClusterDevicesUITests drives the page against tests/clusterDemoHost.ts on iPhone, iPhone Duo (folded and unfolded) and iPad: the approval stays locked until the phone is trusted, a wrong code is refused, the right one lets the device in. Its first run failed on a real bug, the enrol button locked by the host's own readOnly, which ClusterApprovalTests now pins. The parity gate fails on an added Cluster name field and on the real Devices page, on both hosts."},
+   "install": {"host": "installed: v1.1.45-14-g1b839918 (2026-12-22)", "clients": "installed on the iPhone (TestFlight); Windows pending install", "evidence": "2026-12-21: swift test ClusterParityXCTests (5), ClusterKernelXCTests (6), ClusterHostXCTests (5) pass; Windows tests/cluster-kernel, cluster-secrets, cluster-member and cluster-fixtures pass. Negative controls inside the suites: each join refusal has an accepted twin; a sidecar listener is caught by the single-device listener check; a planted canary is caught by the secret-leak gate and a masked one is not; an edited audit copy is rejected. A live check on a Docker NAS: the cantrip-member container joined a throwaway coordinator with a wrong code refused, was listed as executor storage (linux member), received only its own secret, was never placed private, signing, simulator or AI-session work, drained, and erased its key on removal. Settings slice, 2026-12-21: ClusterHostTests and ClusterKernelTests pass, including the web client drawing the shared Devices page with approvals locked (ClusterWebSettingsXCTests) and a value with a line break refused in a signed text; Windows cluster-settings, cluster-client, cluster-devices-page and single-device-settings-parity pass; HermesTests ClusterApprovalTests (7) pass. CantripClusterDevicesUITests drives the page against tests/clusterDemoHost.ts on iPhone, iPhone Duo (folded and unfolded) and iPad: the approval stays locked until the phone is trusted, a wrong code is refused, the right one lets the device in. Its first run failed on a real bug, the enrol button locked by the host's own readOnly, which ClusterApprovalTests now pins. The parity gate fails on an added Cluster name field and on the real Devices page, on both hosts. Closed cluster-phone-approval-on-device-unproven, 2026-12-23: Cantrip.log '[02:40:14.468] cluster: client:... approved nas as linux-member', and cantrip cluster status lists the NAS as ready. That client is the owner's iPhone, enrolled on 2026-12-22 in the same 4 ms the cluster was founded, which only the App Attest path does: it refuses a developer build, and the app ships only through TestFlight. On a real iPhone the signing key is a Secure Enclave key that needs Face ID or Touch ID."},
    "obligations": ["suite-cluster-parity", "suite-cluster-kernel", "suite-cluster-host", "suite-cluster-devices-page", "suite-cluster-settings", "single-device-settings-parity"]
   },
   {
@@ -981,7 +981,7 @@
    "title": "Adopt a device on the local network: it shows a six-digit code, the main device finds it with Bonjour, and one owner approval with that code lets it join. The code keys a CPace exchange, both ends accept only the same Wi-Fi or Ethernet subnet, and agents and devices already in a cluster are refused. The owner's iPhone approves from any network: the first one proves itself with App Attest, and can get a new device's code sealed for it",
    "refs": {"handoffs": [], "commits": []},
    "status": "unresolved",
-   "install": {"host": "pending install", "clients": "pending install", "evidence": "2026-12-21: swift test ClusterPAKEXCTests (6), ClusterAdoptionXCTests (12) and ClusterAdoptionHostXCTests (16, one of them with real Bonjour) pass; the full Windows suite passes (776), with cluster-pake, cluster-adoption and mdns. HermesTests ClusterApprovalTests pass on iOS, and CantripClusterDevicesUITests adopts a demo device from the iPhone simulator. Broken implementations, each caught on both hosts: every address local, every connection direct, no owner signature checked, wrong codes not counted, any proof accepted, leaving a cluster leaves no mark, the code shown or adoption allowed again without the new device's owner, silent peers kept, an abandoned join still counting. On the Mac also: the code window left in a capture. On Windows also: links not counted until closed, half-closed links kept, port 0 answered. The owner's iPhone from anywhere, 2026-12-21: ClusterAdoptionHostXCTests (23, six of them for the phone) and AppAttestXCTests (4) pass; Windows tests/cluster-phone-anywhere.test.ts (11) passes over loopback HTTP without the PC's own key, as Tailscale Serve arrives; HermesTests ClusterApprovalTests pass and CantripClusterDevicesUITests (4) sets up a first phone, adopts, shows a new device's code and stops its offer. Broken implementations, each caught on both hosts: the attestation, challenge or phone signature not checked, a challenge used twice, developer or Mac builds accepted, every phone or the phone of a two-device cluster counted as first, an unverified request replacing a real phone's, a prompt that hides it, the code in the log, the settings answer, the notice or unsealed, the window opened for a phone or left in captures, an offer that never stops or can't be stopped, and the old local-network rule for the phone."},
+   "install": {"host": "installed: v1.1.45-14-g1b839918 (2026-12-22)", "clients": "installed on the iPhone (TestFlight); Windows pending install", "evidence": "2026-12-21: swift test ClusterPAKEXCTests (6), ClusterAdoptionXCTests (12) and ClusterAdoptionHostXCTests (16, one of them with real Bonjour) pass; the full Windows suite passes (776), with cluster-pake, cluster-adoption and mdns. HermesTests ClusterApprovalTests pass on iOS, and CantripClusterDevicesUITests adopts a demo device from the iPhone simulator. Broken implementations, each caught on both hosts: every address local, every connection direct, no owner signature checked, wrong codes not counted, any proof accepted, leaving a cluster leaves no mark, the code shown or adoption allowed again without the new device's owner, silent peers kept, an abandoned join still counting. On the Mac also: the code window left in a capture. On Windows also: links not counted until closed, half-closed links kept, port 0 answered. The owner's iPhone from anywhere, 2026-12-21: ClusterAdoptionHostXCTests (23, six of them for the phone) and AppAttestXCTests (4) pass; Windows tests/cluster-phone-anywhere.test.ts (11) passes over loopback HTTP without the PC's own key, as Tailscale Serve arrives; HermesTests ClusterApprovalTests pass and CantripClusterDevicesUITests (4) sets up a first phone, adopts, shows a new device's code and stops its offer. Broken implementations, each caught on both hosts: the attestation, challenge or phone signature not checked, a challenge used twice, developer or Mac builds accepted, every phone or the phone of a two-device cluster counted as first, an unverified request replacing a real phone's, a prompt that hides it, the code in the log, the settings answer, the notice or unsealed, the window opened for a phone or left in captures, an offer that never stops or can't be stopped, and the old local-network rule for the phone. Closed cluster-local-adoption-unproven-on-devices and cluster-phone-proof-unproven-on-devices, 2026-12-23. On 2026-12-22 (PT) the Studio's log has '[06:22:25.142] cluster: showing Ready to adopt', '[06:23:38.642] cluster: sent the adoption code to iPhone' (sent only after the App Attest check) and '[06:23:57.717] cluster: adopted by' the main Mac. The main Mac's kernel enrolled that iPhone at 06:23:12 and admitted the Studio at 06:23:57; the settings shared with it carry the iPhone's signature. The owner was away from both Macs' network and reached them over the tailnet, by their own account that day; the request log has no address to confirm it. cantrip cluster status on the main Mac lists both as ready."},
    "obligations": ["suite-cluster-pake", "suite-cluster-adoption", "suite-cluster-adoption-host", "suite-cluster-phone-proof", "suite-cluster-devices-page", "single-device-settings-parity"]
   },
   {
@@ -1079,7 +1079,7 @@
    "install": {
     "host": "not needed (CI only)",
     "clients": "not needed (CI only)",
-    "evidence": "2026-12-22: read-only runs against the GitHub API select both macOS jobs of 51084841465, one of 51116675527 attempt 1 (not the one that ran and failed) and both of attempt 2. Broken rules, each caught: going by the conclusion alone, and no limit."
+    "evidence": "2026-12-22: read-only runs against the GitHub API select both macOS jobs of 51084841465, one of 51116675527 attempt 1 (not the one that ran and failed) and both of attempt 2. Broken rules, each caught: going by the conclusion alone, and no limit. Closed ci-rerun-not-seen-on-main, 2026-12-23: workflow run 51332208373 re-ran the job of CI run 51327865763 (a043e2f2, main) that never got a runner, and attempt 2 ended success. CI run 51271195865 (bfa74091, main) had a real failure: workflow run 51283174920 said 'every job that isn't green got a runner, so its result stands', and it is still a failure."
    },
    "obligations": [
     "fixture-ci-rerun-unassigned"
@@ -1096,7 +1096,7 @@
    "install": {
     "host": "not needed (test only)",
     "clients": "not needed (test only)",
-    "evidence": "2026-12-22: run 51116675527 attempt 1 failed at the test's last commit in a held checkout. Repeating that add and commit 120 times with the ticks on gave the same error in one of two runs, and in the other the child stopped as unmerged; with the ticks paused, no collision in two runs of 120. The fixed test passed 3 of 3 runs."
+    "evidence": "2026-12-22: run 51116675527 attempt 1 failed at the test's last commit in a held checkout. Repeating that add and commit 120 times with the ticks on gave the same error in one of two runs, and in the other the child stopped as unmerged; with the ticks paused, no collision in two runs of 120. The fixed test passed 3 of 3 runs. Closed premerge-test-race-pending-hosted-run, 2026-12-23: macOS Child-Tab Merge Verification passed on GitHub's hosted Macs in five main runs that contain the fix (f95e913f): 0312a9d0, ee0b46e6, 359ad6c4, a043e2f2 and 8ef05c8e. Each log has 'Child tab pre-merge verification gate passed' and no index.lock line."
    },
    "obligations": [
     "contract-premerge-test-pauses-retries"
@@ -1170,9 +1170,9 @@
    },
    "status": "fixed",
    "install": {
-    "host": "pending install",
+    "host": "installed: v1.1.45-14-g1b839918 (2026-12-22)",
     "clients": "n/a",
-    "evidence": "2026-12-22: checked against CLI 2.1.354: total_cost_usd grows over a session, continues after --resume from the total saved at the last clean exit, and starts at 0 after /clear. With the total taken as the cost, the tests record 239.80 and 240.61 instead of 0.87 and 0.81 and add 1,679.27 instead of 2.43 to the day. The first turn of a session from before the ledger has an unknown cost. Old records keep their figure, which totals no longer read."
+    "evidence": "2026-12-22: checked against CLI 2.1.354: total_cost_usd grows over a session, continues after --resume from the total saved at the last clean exit, and starts at 0 after /clear. With the total taken as the cost, the tests record 239.80 and 240.61 instead of 0.87 and 0.81 and add 1,679.27 instead of 2.43 to the day. The first turn of a session from before the ledger has an unknown cost. Old records keep their figure, which totals no longer read. Closed claude-turn-cost-pending-install, 2026-12-23: cantrip telemetry turns --json has 93 Claude turns recorded since the install: 88 with costBasis turn, the dearest 13.97 USD, where the running total gave 239.80. The other five carry no cost at all: three began before the restart, and two came later in tabs with earlier turns, cause not checked."
    },
    "obligations": [
     "suite-claude-turn-cost",
@@ -1188,9 +1188,9 @@
    },
    "status": "fixed",
    "install": {
-    "host": "pending install",
+    "host": "installed: v1.1.45-14-g1b839918 (2026-12-22)",
     "clients": "n/a",
-    "evidence": "2026-12-22: in the test the second message, with one task changed, is about 1,600 characters instead of 7,808. Broken implementations, each caught: trimming off for Claude, the compaction report dropped, the hook that gives the background back in a compacted turn left out, a trimmed message sent to a new session, a new session not reported. On CLI 2.1.354 a compaction reports compact_boundary in the same session, and the hook's parts under 10,000 characters all reach the model."
+    "evidence": "2026-12-22: in the test the second message, with one task changed, is about 1,600 characters instead of 7,808. Broken implementations, each caught: trimming off for Claude, the compaction report dropped, the hook that gives the background back in a compacted turn left out, a trimmed message sent to a new session, a new session not reported. On CLI 2.1.354 a compaction reports compact_boundary in the same session, and the hook's parts under 10,000 characters all reach the model. Closed claude-home-background-pending-install, 2026-12-23: in the telemetry since the install most follow-up Home messages are about 600 to 4,000 tokens, with homeRepeatedCharactersSaved about 25,000 to 29,000 characters (one: 624 tokens, 28,974 characters saved); before they were about 8,000 to 9,000 tokens. Some are still 8,400 to 11,400 tokens."
    },
    "obligations": [
     "suite-claude-home-background",
@@ -1202,7 +1202,6 @@
   {"id": "cluster-coordinator-failover-not-built", "entry": "cluster-coordinator-failover", "kind": "open gap", "summary": "Phase 3 is specified and measured, not built: the three specs have no executable form and no real code is checked against them.", "evidence": "2026-12-23: see the entry.", "closes_when": "Real-code runs of the coordinator lease, standby promotion and session recovery stay inside the three specs in the gate."},
   {"id": "standalone-mac-client-leftovers-pending-install", "entry": "standalone-mac-client-leftovers", "kind": "external wait", "summary": "The installed host's pairing command still names the retired standalone Mac client.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "After an install, cantrip pair says another Mac's Cantrip."},
   {"id": "familiar-approved-result-pending-install", "entry": "familiar-approved-result-cut", "kind": "external wait", "summary": "Familiar builds before 52 still cut the result on an approved card.", "evidence": "2026-12-22: not seen on a phone yet.", "closes_when": "With build 52 on the phone, an approved card with a long result offers Show all and opens the whole of it."},
-  {"id": "familiar-suggestion-request-pending-install", "entry": "familiar-suggestion-request-cut", "kind": "external wait", "summary": "The installed host still cuts suggested requests at 1,200 characters.", "evidence": "2026-12-22: not in an installed build yet; cards saved before the install stay cut.", "closes_when": "After an install, a saved suggestion holds a request over 1,200 characters with its ending."},
   {
    "id": "familiar-chat-opened-blank-outside-stamp",
    "entry": "familiar-chat-opened-blank",
@@ -1294,7 +1293,6 @@
   {"id": "gate-package-clones-pending-install", "entry": "cleanup-removed-packages-gate-snapshots-use", "kind": "external wait", "summary": "The running host still has the old cleanup and gate code.", "evidence": "2026-12-22: proven in tests and with xcodebuild on copies of the real folder only.", "closes_when": "After an install, a nightly cleanup leaves Clients/CantripGatewayMac/.spm in place while a gate snapshot uses it, and gateway-mac-ship passes on a child merge."},
   {"id": "reply-checkpoint-rows-pending-install", "entry": "raw-context-checkpoint-in-reply", "kind": "external wait", "summary": "No installed client shows the rows yet.", "evidence": "2026-12-21: proven in tests and on the iPhone simulator only.", "closes_when": "On an installed iPhone build, a long turn that passed a checkpoint shows one collapsed Checkpoint row."},
   {"id": "reply-checkpoint-client-suites-outside-stamp", "entry": "raw-context-checkpoint-in-reply", "kind": "missing proof", "summary": "The stamp runs the Swift and browser splitters; the iPhone row (cantrip-verify ios-reply-checkpoints*) and the Windows one (vitest) are tested outside it.", "evidence": "2026-12-21: the gate leaves out the Windows clients and needs no simulator.", "closes_when": "The gate runs the client suites, or their results are recorded for the stamp."},
-  {"id": "windows-cli-turn-exit-suite-outside-stamp", "entry": "windows-cli-turn-ends-before-exit", "kind": "missing proof", "summary": "The proof is the Windows vitest suite (host-cli-exit.test.ts, checkpoint-host.test.ts), which runs in npm test and the Gateway Windows app workflow, not in the stamp; Antigravity's runner has the same change but no scripted test (it needs the agy hook server).", "evidence": "2026-12-21: npx vitest run tests/host-cli-exit.test.ts tests/checkpoint-host.test.ts 8/8 on macOS; 4/4 of host-cli-exit fail on the old runners. Later on 2026-12-21: Gateway Windows app run 50886722824 (3a649bdb) failed checkpoint-host.test.ts (Claude Code long turn, one checkpoint instead of two). Cause: the scripted CLI took steps every few ms without waiting for the checkpoint request; reading the request 60 ms late reproduced it on macOS. The scripted tool of a call over the ceiling now ends once the request is in, and the tests expect exact checkpoint counts: 4/4 pass, also with the request read 400 ms late; with a host that never sends the request 2 tests fail. Runs 50882475779 and 50902160897 also failed host-server-e2e.test.ts (terminal wait over 10 s): the first Windows PowerShell start on a fresh runner loads from disk (2.6 s idle, 0.26 s once loaded). Measured on fresh runners: that test took 7.5 to 9.9 s cold (6 runs, run 50904807037, where Chrome's cold start also failed one) and 2.5 to 5 s with PowerShell loaded first. tests/globalSetup.ts now loads both before the suite, with every limit unchanged: 12 of 12 fresh runners pass (run 50905458148).", "closes_when": "The Gateway Windows app workflow passes checkpoint-host.test.ts and host-cli-exit.test.ts on windows-latest on main, and stays green over the next pushes."},
   {"id": "windows-cli-turn-exit-pending-install", "entry": "windows-cli-turn-ends-before-exit", "kind": "external wait", "summary": "No installed Windows host build has the change yet.", "evidence": "2026-12-21: on main only; no windows-v release cut.", "closes_when": "A Windows host build with the change runs a long Claude Code turn on the Windows PC and its tab can be removed right after it finishes."},
   {"id": "tab-checks-running-pending-install", "entry": "tab-checks-running-state", "kind": "external wait", "summary": "No installed host or client build has the Checks running state yet; a child's real gate run has not been seen on the iPhone or the Mac Home window.", "evidence": "2026-12-21: TabChecksXCTests (3/3) on the real coordinator and a real repository; CantripTabChecksStateTests (3/3) in the macOS Home window suite. Pending install (a queued handoff installs main after the measurement deploy hold).", "closes_when": "After the install, a child tab's pre-merge gate run shows that tab and its parent under Active with Checks running on the iPhone and the Mac Home window, and a Try Again no longer shows the previous failure while it runs."},
   {"id": "tab-checks-running-client-suites-outside-stamp", "entry": "tab-checks-running-state", "kind": "missing proof", "summary": "The stamp runs the host suite; the client grouping tests (Swift CantripTabChecksStateTests, web Tests/WebSlashCommandTests, Windows sections.test.ts and host-checks-running.test.ts) run outside it, and the iOS/Duo simulator suite was not run for this change (the same shared code ran in the macOS Home window suite).", "evidence": "2026-12-21: CantripTabChecksStateTests 3/3 via xcodebuild test (macOS), web tests 302 passed, Windows npm test 668/668 on rerun.", "closes_when": "The gate runs the client suites, or the Hermes iOS tests including CantripTabChecksStateTests pass on a leased simulator."},
@@ -1331,22 +1329,6 @@
    "closes_when": "On an installed build, the engine is killed after Cantrip.app's executable was replaced and Cantrip.log shows `recovery: the background engine is running again` within the bound."
   },
   {
-   "id": "engine-recovery-pending-install",
-   "entry": "engine-not-respawned-after-rebuild",
-   "kind": "external wait",
-   "summary": "The running host's watcher still logs one line and leaves; its window app still only kickstarts.",
-   "evidence": "Pending install: the installed host is v1.1.36-45-gb5576787, built before the fix.",
-   "closes_when": "A host build containing the fix is installed and restarted, and `install.host` is updated with that build."
-  },
-  {
-   "id": "log-write-fix-pending-install",
-   "entry": "log-write-aborts-host",
-   "kind": "external wait",
-   "summary": "The running host still appends its log with the calls that raise on a failed write.",
-   "evidence": "Pending install: the fix exists only in the sources this gate reads. The installed host is v1.1.36-45-gb5576787, built before it.",
-   "closes_when": "A host build containing the fix is installed and restarted, and `install.host` is updated with that build."
-  },
-  {
    "id": "transcript-overlap-unproven-in-stamp",
    "entry": "ios-transcript-rows-overlap",
    "kind": "missing proof",
@@ -1361,14 +1343,6 @@
    "summary": "The client half of the fix (fetch the open tab when its pending count changes) is model-checked and pinned by a source contract, not executed by the stamp.",
    "evidence": "The real client path runs in CantripSSETests.testPromptOnOpenTabShowsFromSSEWithoutSwitchingTabs, which needs an iPhone simulator and runs with `Scripts/verify-gate --full`. The host half is executed by trace-prompt-host.",
    "closes_when": "The client reconcile path is executed by an obligation the stamp requires."
-  },
-  {
-   "id": "client-builds-on-devices-unknown",
-   "entry": "prompt-hidden-until-reopen",
-   "kind": "external wait",
-   "summary": "The iPhone/iPad fixes reach devices through TestFlight; the repository cannot show which build a device runs.",
-   "evidence": "2215e829 and d675b3a6 change Clients/CantripIOS. iOS ships through ios-testflight.yml, outside this gate.",
-   "closes_when": "A TestFlight build containing both commits is confirmed installed."
   },
   {
    "id": "relay-backend-without-registry-backing",
@@ -1469,28 +1443,12 @@
    "closes_when": "The next TestFlight run archives with iphoneos27.3 and that build shows the Duo layout on an iPhone Duo."
   },
   {
-   "id": "context-checkpoints-live-cli-unproven",
-   "entry": "long-turn-context-checkpoints",
-   "kind": "missing proof",
-   "summary": "No long turn on an installed host has been checkpointed. One real Claude Code turn was, in an opt-in test: a short read-only task on one model with nothing open. Unseen: an hours-long coding task with waits, child tabs and uncommitted work, a request put off under a lease or background work, and a new session started right after reset() on a busy host. A checkpoint is only as complete as the agent writes it; Cantrip adds the waits, leases, branch and child tabs it knows itself.",
-   "evidence": "2026-12-20: ContextCheckpointXCTests with a scripted backend. ContextCheckpointLiveXCTests (opt-in, CANTRIP_CHECKPOINT_LIVE=1, outside the stamp) ran one real Claude Code turn on Sonnet 5.5 with a 40,000-token ceiling: 12 chained file reads, the request answered after the sixth with all seven parts, the new session starting at 28,712 tokens after 76,718 and finishing the task with the first file's mark from the checkpoint; telemetry showed checkpoints 1 and two segments. Pending install.",
-   "closes_when": "On an installed host a Claude Code tab's long turn shows 'Checkpoint 1: continued in a fresh context', finishes its task, and its telemetry row has checkpoints >= 1 with a second segment whose first context is well under the first segment's peak."
-  },
-  {
    "id": "context-checkpoints-saving-unmeasured",
    "entry": "long-turn-context-checkpoints",
    "kind": "external wait",
    "summary": "The saving is a replay of one recorded day, not a measurement: about 20% fewer input tokens, with the five largest turns near 35% of the day (41% before). The handoff's target of under 25% is not expected from checkpoints alone, because a new session still starts from the system prompt and tools and the turns stay long.",
    "evidence": "2026-12-20: cantrip telemetry turns --days 1 --json, 147 turns; the replay matched the recorded input within 5% before any ceiling was applied.",
    "closes_when": "48 hours after an installed host has run with checkpoints on, cantrip telemetry turns --days 1 --json shows the five largest turns' share of input tokens and the failed-turn count against the 2026-12-20 baseline."
-  },
-  {
-   "id": "deploy-holds-pending-install",
-   "entry": "deploy-holds",
-   "kind": "missing proof",
-   "summary": "No installed host enforces deploy holds yet, and no real install has been seen waiting on one. The fleet probe for protected processes (SSH) runs only on a live host and is not in the stamp; a worker that does not answer holds nothing.",
-   "evidence": "2026-12-20: DeployHoldXCTests against the real restart coordinator and a file store. Pending install.",
-   "closes_when": "On an installed host, cantrip status shows a staged update held by a deploy hold, and the log shows the install only after cantrip deploy-hold list is empty."
   },
   {
    "id": "release-train-no-real-train-yet",
@@ -1653,30 +1611,6 @@
    "closes_when": "The gate runs these suites, or their CI runs on the landed commit are recorded here."
   },
   {
-   "id": "cluster-local-adoption-unproven-on-devices",
-   "entry": "cluster-local-adoption",
-   "kind": "external wait",
-   "summary": "No real second device has been adopted. Not seen on real devices: macOS's and iOS's local-network prompts, Bonjour between two machines, and the code window on a Mac.",
-   "evidence": "2026-12-21: two fixture hosts on one Mac over its own network address, with real Bonjour. Pending install.",
-   "closes_when": "The owner adopts a second Mac with its code and cantrip cluster status on the main one lists both."
-  },
-  {
-   "id": "cluster-phone-proof-unproven-on-devices",
-   "entry": "cluster-local-adoption",
-   "kind": "external wait",
-   "summary": "No real iPhone has proved itself to a host. Not seen: a TestFlight build signed with the App Attest entitlement, Apple's certificate carrying the system name and build category the hosts require (both refuse without them), and iOS reporting iPhone Mirroring so the code is covered.",
-   "evidence": "2026-12-21: Apple's published sample passes the same checks under Apple's root; the rest are attestations made by a test root. The simulator has no App Attest. Pending install.",
-   "closes_when": "The owner's iPhone, off the local network, gets the new Mac's code, is set up on the main Mac and adopts it."
-  },
-  {
-   "id": "action-card-phone-approval-unproven-on-devices",
-   "entry": "action-card-approve-froze-host",
-   "kind": "external wait",
-   "summary": "No real iPhone has approved an action card: the simulator has no App Attest, so the app's side ran against a stand-in host and the host's side against attestations made by a test root.",
-   "evidence": "2026-12-22: ActionCardFromAnywhereXCTests on the host; CantripActionCardUITests on the iPhone simulator with -CantripUITestPhoneProof. Pending install.",
-   "closes_when": "The owner approves an action card from their iPhone with Face ID while away from the Mac."
-  },
-  {
    "id": "cluster-local-adoption-windows-unproven",
    "entry": "cluster-local-adoption",
    "kind": "missing proof",
@@ -1691,14 +1625,6 @@
    "summary": "The Windows device key in Credential Manager and the Windows Hello confirmation have not run on a Windows PC: the suites on macOS use a scripted helper, and a real Hello prompt needs a person.",
    "evidence": "2026-12-21: the Windows PC was unreachable. The Credential Manager round trip in tests/cluster-settings.test.ts runs only on Windows.",
    "closes_when": "The Gateway Windows app workflow passes the Credential Manager test on windows-latest, and the owner confirms one join with Windows Hello on a PC."
-  },
-  {
-   "id": "cluster-phone-approval-on-device-unproven",
-   "entry": "cluster-phase1",
-   "kind": "external wait",
-   "summary": "A phone's approval is proven in the simulator, where the key is a software key and Face ID is skipped for fixture hosts. The Secure Enclave key behind Face ID has not signed on a real iPhone.",
-   "evidence": "2026-12-21: enrolled and approved a join on a throwaway coordinator from the simulator.",
-   "closes_when": "The owner approves the NAS or Studio from the iPhone with a TestFlight build."
   },
   {
    "id": "voice-displays-unproven-on-devices",
@@ -1733,20 +1659,12 @@
     "closes_when": "With the host and clients installed, Live lists the real open cards and the owner opens one from Live or its notification on the iPhone."
   },
   {
-   "id": "ci-rerun-not-seen-on-main",
-   "entry": "ci-red-without-a-runner",
-   "kind": "external wait",
-   "summary": "The workflow has not re-run a real shortage yet: it only starts once it is on main. GitHub's docs don't say whether the end of a re-run starts it again, so it also runs twice an hour. While a run on main is still going, or a newer one exists, an older red run stays red.",
-   "evidence": "2026-12-22: tests with a stand-in for the GitHub API, actionlint, and read-only runs against the real one.",
-   "closes_when": "A shortage on main's newest run is re-run by the workflow within its limit, and a run with a real failure stays red."
-  },
-  {
-   "id": "premerge-test-race-pending-hosted-run",
+   "id": "premerge-test-race-outside-stamp",
    "entry": "premerge-test-races-retry-tick",
    "kind": "missing proof",
-   "summary": "The fix has not run on a hosted Mac, and the stamp only checks that the pause is still in the test: the test itself is not part of the gate. The same collision can stop a held child as unmerged when a person commits in its checkout during a tick (every 30 s or 2 min); that is unchanged, and its note says to choose Try Again.",
-   "evidence": "2026-12-22: 240 rounds with the ticks paused on a Mac mini, no collision.",
-   "closes_when": "macOS Child-Tab Merge Verification passes on hosted Macs with this fix, with no index.lock failure."
+   "summary": "Left over from premerge-test-race-pending-hosted-run, whose own condition is met. The stamp only checks that the pause is still in the test: the test itself runs on GitHub's hosted Macs, not in the gate. The same collision can stop a held child as unmerged when a person commits in its checkout during a tick (every 30 s or 2 min); that is unchanged, and its note says to choose Try Again.",
+   "evidence": "2026-12-23: the entry's only obligation is contract-premerge-test-pauses-retries, a source contract, so the gate has no real-code proof of this fix. The test passed in five hosted main runs that contain it.",
+   "closes_when": "The gate runs the child-tab pre-merge test, with a negative control that takes the pause out."
   },
   {
    "id": "cluster-tab-placement-pending-install",
@@ -1757,8 +1675,6 @@
    "closes_when": "Both Macs run a build with this, Scripts/mcp-copy-servers has run, a test tab completes a turn on the Studio, and the owner moves a tab there and back from the iPhone."
   },
   {"id": "antigravity-cached-tokens-pending-install", "entry": "antigravity-cached-above-input", "kind": "external wait", "summary": "No installed host counts Antigravity's cached tokens as input yet.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "After an install, no new turn record has cached tokens above input."},
-  {"id": "claude-turn-cost-pending-install", "entry": "claude-running-total-as-turn-cost", "kind": "external wait", "summary": "No installed host records Claude's own turn costs yet.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "After an install, new turn records on Claude show costs of single turns and costBasis turn."},
-  {"id": "claude-home-background-pending-install", "entry": "claude-home-resends-background", "kind": "external wait", "summary": "No installed host trims Home's background on Claude yet.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "After an install, a normal follow-up Home message on Claude is much smaller than the 33,000 characters before."},
   {"id": "tabs-publish-spaces-pending-install", "entry": "tabs-publish-spaces", "kind": "external wait", "summary": "No installed host lets an allowed tab publish a Space yet, and no installed app shows which tabs may.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "After an install, an allowed tab updates a Space with `cantrip space publish` and the phone reloads it without a block from Home."},
   {"id": "host-command-forged-tab-pending-install", "entry": "host-command-forged-tab", "kind": "external wait", "summary": "No installed host refuses a tab ID forged below a command Cantrip runs for itself yet.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "A host with this change is installed."}
  ],
