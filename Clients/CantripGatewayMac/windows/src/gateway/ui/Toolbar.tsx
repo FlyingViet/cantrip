@@ -254,10 +254,10 @@ function TabRunControls(): JSX.Element | null {
     if (!trimmed) return;
     setBusy(true);
     try {
-      await remote.steerSession(session.id, trimmed);
+      const summary = await remote.steerSession(session.id, trimmed);
       setNote("");
       setSteerOpen(false);
-      toast("Steering note injected");
+      toast(summary ?? "Steering note sent; not read yet.");
     } catch (error) {
       toast(`Steer failed: ${(error as Error).message}`);
     } finally {
@@ -330,7 +330,7 @@ function TabRunControls(): JSX.Element | null {
       ) : null}
       {session.isStreaming && session.supportsTabSteering ? (
         <button type="button" class="glass-btn" disabled={disabled} data-id="tab.control.steer"
-          title="Inject a live steering note at the next tool boundary" onClick={() => setSteerOpen(true)}>
+          title="Send a steering note without stopping the work" onClick={() => setSteerOpen(true)}>
           <Icon name="arrow.up.circle" size={14} />
           <span>Steer</span>
         </button>
@@ -351,7 +351,7 @@ function TabRunControls(): JSX.Element | null {
             </button>
           </>}>
           <div class="act-content">
-            <p class="act-queue-note">Injects a non-destructive steering note at the active turn's next tool boundary without losing WIP.</p>
+            <p class="act-queue-note">The tab reads the note at its next step, or right after the current turn when its AI can't take one mid-turn. Its work carries on.</p>
             <textarea class="act-edit-textarea" value={note} autofocus
               placeholder="Give the running turn a course correction or constraint…"
               onInput={(event) => setNote((event.target as HTMLTextAreaElement).value)} />

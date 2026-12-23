@@ -248,7 +248,7 @@ extension RemoteControlServer {
       return list}
     function openSteerModal(session){let dlg=$("steerModal");if(!dlg){dlg=document.createElement("dialog");dlg.id="steerModal";document.body.append(dlg)}
       dlg.replaceChildren();const head=document.createElement("div");head.className="queue-edit-head";const h=document.createElement("strong");h.textContent=`Steer “${session.title||"Tab"}”`;const x=document.createElement("button");x.type="button";x.className="control quiet";x.textContent="Cancel";x.onclick=()=>dlg.close();head.append(h,x);
-      const body=document.createElement("div");body.className="queue-edit-body";const hint=document.createElement("p");hint.className="queue-note";hint.textContent="Injects a non-destructive steering note at the next tool boundary without losing work in progress.";
+      const body=document.createElement("div");body.className="queue-edit-body";const hint=document.createElement("p");hint.className="queue-note";hint.textContent="The agent reads this at its next step, without losing work in progress. The tab shows when it was read.";
       const ta=document.createElement("textarea");ta.placeholder="Give the running turn a steering note…";const foot=document.createElement("div");foot.className="queue-edit-foot";
       const cancel=document.createElement("button");cancel.type="button";cancel.className="control";cancel.textContent="Cancel";cancel.onclick=()=>dlg.close();
       const send=document.createElement("button");send.type="button";send.className="control primary";send.textContent="Inject";

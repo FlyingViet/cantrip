@@ -63,6 +63,7 @@ class CLIRoutingTests(unittest.TestCase):
                      ["api", "key", "new"], ["api", "--json"],
                      ["weather", "Portland, OR"], ["build-queue", "run"], ["seed-worktree", "/tmp/x"],
                      ["tab", "list"], ["tab", "steer", "ABCDEF12", "focus on tests"],
+                     ["tab", "notes", "ABCDEF12"], ["tab", "notes", "ABCDEF12", "--json"],
                      ["tab", "pause", "ABCDEF12", "--reason", "reprioritizing"], ["tab", "resume", "ABCDEF12"],
                      ["action", "list"], ["action", "status", "12345678"], ["action", "propose", "--payload", "{}"],
                      ["action", "cancel", "12345678"], ["action", "approve", "12345678"],

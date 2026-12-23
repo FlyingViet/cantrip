@@ -30,6 +30,7 @@ from specs.prompt_delivery import InputPromptDelivery  # noqa: E402
 from specs.relay_identity import MCPRelayIdentity  # noqa: E402
 from specs.session_move import SessionMove  # noqa: E402
 from specs.sse_resync import SSEResyncReplay  # noqa: E402
+from specs.steering_note_delivery import SteeringNoteDelivery  # noqa: E402
 
 from .model import Control, Result  # noqa: E402
 
@@ -43,6 +44,7 @@ SPECS: Dict[str, Callable] = {
     "MCPRelayIdentity": lambda c, **v: MCPRelayIdentity(c.get("Tabs", ("home", "project")),
                                                         c.get("Backends", ("ClaudeCode", "Codex", "Copilot")), **v),
     "SessionMove": lambda c, **v: SessionMove(c.get("MaxEpoch", 7), **v),
+    "SteeringNoteDelivery": lambda c, **v: SteeringNoteDelivery(c.get("Notes", ("n1", "n2")), **v),
 }
 BROKEN_INVARIANT = {
     "BackendFailoverLifecycle": "NoSilentEmptySuccess",
@@ -50,6 +52,7 @@ BROKEN_INVARIANT = {
     "InputPromptDelivery": "PendingPromptVisibleOrRefreshArmed",
     "MCPRelayIdentity": "EveryLegitimateSpawnAccepted",
     "SessionMove": "OnlyTheOwnerWorks",
+    "SteeringNoteDelivery": "NoNoteLost",
 }
 FOLDED_SPECS = ("DuplexVoiceLifecycle", "ChildTabMergeRollout")
 # Checked by TLC with a broken variant; no executable form until the code they describe exists.
@@ -1165,6 +1168,12 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "attended Home on Claude, reading what a scripted CLI received: unchanged background goes once, a "
               "changed task still goes, and everything goes again after a compaction (also in the compacted turn), a "
               "lost, cleared or reset session and a model or private mode change; other backends get everything"),
+        suite("suite-steering-notes", ["SteeringNoteDeliveryXCTests"],
+              "a note sent into a running turn on the real ChatSession: one sent while the checkpoint is being "
+              "written is in the fresh context in full, also when a wait notice joins the turn; tab read and tab notes "
+              "show each note and whether it was read, also after a reload; one the turn never read runs next, "
+              "ahead of an active wait; a scripted Claude Code reads one that arrives in its last call; and over 15,625 "
+              "event orders a receipt never comes before the call that could have read the note"),
         suite("suite-deploy-holds", ["DeployHoldXCTests"],
               "a wait that says so, a held exclusive lease and a saved hold keep installs and restarts away: the "
               "update watcher counts no idle check, restart --now is refused and --when-idle waits, a staged build "

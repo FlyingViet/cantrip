@@ -155,7 +155,7 @@ struct CantripTabRunControls: View {
                             }
                             .buttonStyle(.bordered)
                             .disabled(disabled)
-                            .help("Inject a steering note at the next tool boundary without losing WIP")
+                            .help("Send a steering note without stopping the work")
                             .accessibilityIdentifier("tab.control.steer")
                         }
                         if supportsPause {
@@ -211,7 +211,7 @@ struct CantripTabSteerSheet: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Injects a non-destructive steering note into “\(tabTitle)” at its next tool boundary without discarding progress.")
+                Text("“\(tabTitle)” reads the note at its next step, or right after this turn if it can't take one now. Its work carries on.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

@@ -1451,7 +1451,7 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
             clearTurn(token: token)
             onEvent(.failed(message))
 
-        case .thinkingDelta, .status, .usage, .context, .approval, .backgroundWake, .commandFinished, .heartbeat:
+        case .thinkingDelta, .status, .usage, .context, .approval, .backgroundWake, .commandFinished, .heartbeat, .inputRead, .turnContinues:
             break
         }
     }

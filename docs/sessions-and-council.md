@@ -627,6 +627,16 @@ their PATH.
   during its current step; the child treats it like the user's message about
   its request, and its reply comes back to the parent. It's the one way a
   model adds a turn to another tab.
+- **`cantrip tab notes <ID>`** (`--json`): the notes put into the tab's turns
+  with `cantrip tab steer` or the Steer button, each with what became of it:
+  *not read yet*, *read* with the time, *given to the agent's new context in
+  full*, *queued as the tab's next message*, *delivered*, or *removed from the
+  queue*. `tab steer` prints the note's ID, and `tab read` shows the notes of
+  each turn. "Read" is only said once there is evidence: Claude Code reports it,
+  and for the other backends a model call that began after the note arrived must
+  have produced something. A note the turn never got to runs next, ahead of the
+  queue. See [Checkpoints in long turns](#checkpoints-in-long-turns) for notes
+  sent while a checkpoint is being written.
 
 Rules: Private and Private Local tabs, Cantrip Home's chat, its background log
 and its background runs are never listed, read or asked, and private tabs can't
@@ -751,7 +761,9 @@ A Claude Code tab's turn that has grown large (40 tool calls and a 180,000-token
 context by default) writes a checkpoint and continues in a fresh context, as the
 same turn: the transcript shows "Checkpoint N: continued in a fresh context".
 Open waits, leases, the branch and unresolved findings are carried over, and no
-checkpoint is taken while the tab holds a lease. Turn it off or change the size
+checkpoint is taken while the tab holds a lease. A steering note or message that
+arrives while the checkpoint is being written goes into the new context in full,
+and earlier notes of the turn are listed there too. Turn it off or change the size
 in Settings › Home & tabs › Tabs. Details:
 [prompt efficiency](prompt-efficiency.md#checkpoints-in-long-turns).
 

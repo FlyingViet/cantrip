@@ -226,7 +226,7 @@ extension ChatSession {
             }
         case .usage(let usage):
             recordUsage(usage)
-        case .context, .backgroundWake, .commandFinished, .usageLimit, .heartbeat:
+        case .context, .backgroundWake, .commandFinished, .usageLimit, .heartbeat, .inputRead, .turnContinues:
             break // several models share the prompt
         case .processExit(let exit):
             recordBackendExit(exit)
@@ -331,7 +331,7 @@ extension ChatSession {
                     }
                 case .usage(let usage):
                     self.recordUsage(usage)
-                case .context, .backgroundWake, .commandFinished, .usageLimit, .heartbeat:
+                case .context, .backgroundWake, .commandFinished, .usageLimit, .heartbeat, .inputRead, .turnContinues:
                     break
                 case .processExit(let exit):
                     self.recordBackendExit(exit)
@@ -807,6 +807,7 @@ extension ChatSession {
     func handle(_ event: BackendEvent) {
         armWatchdog()
         if case .textDelta = event {} else if let line = deltaStream.log.flush() { Log.write(line) }
+        noteSteeringReceipts(event)
         switch event {
         case .inputRequired(let request):
             receiveInput(request)
@@ -980,10 +981,12 @@ extension ChatSession {
                     )
                 }
             }
-        case .heartbeat:
+        case .heartbeat, .inputRead:
             break // armWatchdog() above is the point
         case .usageLimit(let report):
             reportedUsageLimit = report
+        case .turnContinues:
+            continueForLateInput()
         case .processExit(let exit):
             recordBackendExit(exit)
             if exit.recovery != nil { statusText = "Starting a new session…" }
@@ -1000,6 +1003,7 @@ extension ChatSession {
             }
             if continueAfterContextCheckpoint() { return }
             if continueWithCantripHomeCorrection() { return }
+            requeueUnreadSteeringNotes()
             turnProfiler?.backendDone()
             finalizeRunningActivities(as: .succeeded)
             let summary = messages.last(where: { $0.role == .assistant })?.text ?? ""

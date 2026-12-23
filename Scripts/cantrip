@@ -308,7 +308,7 @@ def inspect_runs(identifier=None):
 
 HOST_COMMANDS = {"daemon", "pair", "config", "status", "doctor", "cleanup", "seed-worktree", "secret", "secrets", "env",
                  "weather", "protocol", "export", "import", "search", "records", "backup", "help"}
-TAB_ACTIONS = {"list", "read", "ask", "reply", "steer", "pause", "resume", "help"}
+TAB_ACTIONS = {"list", "read", "ask", "reply", "steer", "notes", "pause", "resume", "help"}
 SKILLS_ACTIONS = {"list", "add", "edit", "enable", "disable", "sync", "check", "help"}
 INSTRUCTIONS_ACTIONS = {"list", "edit", "check", "help"}
 MCP_ACTIONS = {"list", "migrate", "restore", "connect", "approve", "decline", "signout", "enable", "disable", "serve", "bitwarden-auth", "help"}

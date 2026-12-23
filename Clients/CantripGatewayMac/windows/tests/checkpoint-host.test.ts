@@ -1,10 +1,11 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { SecretBox } from "../src/main/store";
 import { runClaudeStream, runCodexStream, type BackendRunRequest, type HostBackendRuntime } from "../src/main/host/backends";
 import { CHECKPOINT_TOOL_NAME, checkpointPolicyFromEnvironment, checkpointRequestNote, type CheckpointSegmentRecord } from "../src/main/host/checkpointEngine";
+import { HostRunJournal, type JournalEvent } from "../src/main/host/runJournal";
 import { WindowsHostServer } from "../src/main/host/server";
 import { supportsCheckpoints, turnCapabilities } from "../src/main/host/turnEvents";
 
@@ -65,6 +66,11 @@ async function waitFor(check: () => Promise<boolean>, timeoutMs = 30_000): Promi
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   throw new Error("Timed out waiting");
+}
+
+function journalLines(dir: string, tab: string): JournalEvent[] {
+  const file = (readdirSync(dir, { recursive: true }) as string[]).find((name) => name.toLowerCase().endsWith(`${tab.toLowerCase()}.jsonl`));
+  return file ? jsonLines(join(dir, file)) as unknown as JournalEvent[] : [];
 }
 
 function jsonLines(path: string): Array<Record<string, unknown>> {
@@ -446,5 +452,42 @@ describe("context checkpoints on the Windows host", () => {
     const on = await startHost(runtime, "Claude Code");
     await on.runTurn("Run all 20 steps of the sweep and report the totals.");
     expect(steers).toEqual([checkpointRequestNote("context")]);
+  });
+
+  it("a steering note sent during a turn runs next, says it is unread, and outlives a restart of the host", ENDS_WITH_ITS_STEPS, async () => {
+    const note = `Keep the newest fifty builds. ${"Check each folder first. ".repeat(40)}END-OF-NOTE`;
+    const prompts: string[] = [];
+    let finish: (() => void) | undefined;
+    const runtime: HostBackendRuntime = {
+      run: (req, onEvent) => {
+        prompts.push(req.prompt);
+        finish = () => { onEvent({ type: "textDelta", text: "Done." }); onEvent({ type: "done" }); };
+        return { cancel() {} };
+      },
+    };
+    const { host, dir, tab } = await startHost(runtime, "Claude Code");
+    const call = async (path: string, body: unknown) => (await fetch(`http://127.0.0.1:${host.loopbackPort}/api/v1/sessions/${tab}/${path}`, {
+      method: "POST", headers: { authorization: `Bearer ${host.token}`, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(REQUEST_MS),
+    })).json() as Promise<Record<string, unknown>>;
+    await call("messages", { text: "Run the sweep.", mode: "auto" });
+    await waitFor(async () => prompts.length === 1);
+    await call("messages", { text: "Then write the report.", mode: "queue" });
+    const answer = await call("steer", { message: note });
+    expect(answer).toMatchObject({ delivery: "queued_at_front", status: "queued", read: false });
+    expect(String(answer.summary)).toContain("not read yet");
+
+    // What a host started again from this journal would run, in order.
+    const events = journalLines(dir, tab);
+    const restored = HostRunJournal.replay(events)!.queued.map((q) => q.text);
+    expect(restored).toHaveLength(2);
+    expect(restored[0]).toContain(note);
+    expect(restored[1]).toBe("Then write the report.");
+
+    finish!();
+    await waitFor(async () => prompts.length === 2);
+    expect(prompts[1]).toContain(note);
+    finish!();
+    await waitFor(async () => prompts.length === 3);
+    finish!();
   });
 });

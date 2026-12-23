@@ -182,9 +182,9 @@ one, after it the new one, which settles when it reconnects. While a tab's devic
 so and the tab waits; it isn't started elsewhere. Closing a tab that runs elsewhere brings its history home first.
 
 On the main device such a tab shows wherever its own tabs do: the quick panel, mentions, live status,
-`/api/v1/ready`, and `cantrip tab list`, each with the device's name. `cantrip tab read`, `ask`, `reply`, `pause`,
+`/api/v1/ready`, and `cantrip tab list`, each with the device's name. `cantrip tab read`, `notes`, `ask`, `reply`, `pause`,
 `resume`, `model` and `steer` are passed on to it and answered there. The usual rules about who may ask are checked here first,
-and that device refuses `read`, `ask` and `reply` for a tab that read private data. A question from
+and that device refuses `read`, `notes`, `ask` and `reply` for a tab that read private data. A question from
 another device is answered from the tab's conversation alone: the copy that answers may use no tool, and if it did, its answer is withheld. Its open action cards are in
 the Inspector's **Live** pane as "<tab> on <device>", and your approval is checked by the device that would act.
 

@@ -220,6 +220,11 @@ enum CantripCLI {
       cantrip tab read ID         A tab's recent turns, read-only (ID or its first 8 characters)
           --turns N | --all       How many turns (default 3)
           --full                  Whole messages instead of their start and end
+      cantrip tab steer ID "note" [--json]
+                                  Put a note into a tab's running turn; it reads it at its next step. A note always
+                                  arrives: in the turn, in the context that replaces it, or as the next message
+      cantrip tab notes ID [--json]
+                                  Every steering note sent to a tab, and whether and when it was read
       cantrip tab model ID [MODEL|TIER|default] [--effort E] [--backend NAME] [--json]
                                   A tab's backend, model, effort and whether you pinned its model or Smart tier
                                   routing chooses it; with MODEL (pins it), fast|standard|deep, or default
@@ -264,6 +269,7 @@ enum CantripCLI {
         case ask(id: String, question: String, steer: Bool, wait: Int)
         case reply(askID: String, wait: Int)
         case steer(id: String, message: String, json: Bool)
+        case notes(id: String, json: Bool)
         case pause(id: String, reason: String?, json: Bool)
         case resume(id: String, json: Bool)
         /// `tab model ID [MODEL|TIER|default] [--effort E] [--backend NAME]`: no model, effort or
@@ -313,7 +319,7 @@ enum CantripCLI {
                 }
                 index += 1
             }
-            let usage = "Usage: cantrip tab list | read ID | ask ID \"question\" | reply ASK_ID | steer ID \"message\" | pause ID [--reason TEXT] | resume ID | model ID [MODEL|TIER|default] [--effort E] [--backend NAME] (see `cantrip help`)."
+            let usage = "Usage: cantrip tab list | read ID | ask ID \"question\" | reply ASK_ID | steer ID \"message\" | notes ID [--json] | pause ID [--reason TEXT] | resume ID | model ID [MODEL|TIER|default] [--effort E] [--backend NAME] (see `cantrip help`)."
             switch words.first {
             case nil, "list":
                 guard words.count <= 1 else { throw Failure(message: usage, code: 2) }
@@ -330,6 +336,9 @@ enum CantripCLI {
             case "steer":
                 guard words.count >= 3 else { throw Failure(message: "Give the tab's ID, then the steering message.", code: 2) }
                 return .steer(id: words[1], message: words[2...].joined(separator: " "), json: json)
+            case "notes":
+                guard words.count == 2 else { throw Failure(message: "Give the tab's ID to see its steering notes.", code: 2) }
+                return .notes(id: words[1], json: json)
             case "pause":
                 guard words.count == 2 else { throw Failure(message: "Give the tab's ID to pause.", code: 2) }
                 return .pause(id: words[1], reason: reason, json: json)
@@ -515,7 +524,18 @@ enum CantripCLI {
                 let data = try JSONSerialization.data(withJSONObject: response, options: [.prettyPrinted, .sortedKeys])
                 print(String(decoding: data, as: UTF8.self))
             } else {
-                print(response["summary"] as? String ?? "Steered tab \(id).")
+                print(response["summary"] as? String ?? "Sent to tab \(id).")
+            }
+        case .notes(let id, let json):
+            var payload: [String: Any] = ["command": "tab", "action": "notes", "id": id]
+            payload["from"] = ProcessInfo.processInfo.environment[TabInsight.tabIDVariable]
+            var response = try request(payload)
+            if json {
+                response["text"] = nil
+                let data = try JSONSerialization.data(withJSONObject: response, options: [.prettyPrinted, .sortedKeys])
+                print(String(decoding: data, as: UTF8.self))
+            } else {
+                print(response["text"] as? String ?? "")
             }
         case .pause(let id, let reason, let json):
             var payload: [String: Any] = ["command": "tab", "action": "pause", "id": id]

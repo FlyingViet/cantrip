@@ -931,10 +931,15 @@ export async function resumeQueue(id: string): Promise<void> {
   }
 }
 
-/** Injects a live steering note into an active turn at its next tool boundary. */
-export async function steerSession(id: string, message: string): Promise<void> {
+/** Sends a steering note to a working tab. Resolves to the host's own words on where it is: in the running turn, or next in the queue. */
+export async function steerSession(id: string, message: string): Promise<string | undefined> {
   try {
-    await mutate(() => sessionAction(id, "steer", { message }));
+    return await mutate(async () => {
+      const data = await api<SessionResponse & { summary?: string }>(sessionPath(id, "steer"), { method: "POST", body: { message }, recent: true });
+      apply(data.session);
+      // Up to the Mac's hint for the terminal.
+      return data.summary?.split(": `")[0];
+    });
   } finally {
     schedule();
   }

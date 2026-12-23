@@ -163,24 +163,7 @@ enum TabInsight {
                      store: ChildTabStore? = nil, from askerID: UUID? = nil) throws -> String {
         let store = store ?? .shared
         let target = try resolve(reference, in: manager, store: store)
-        if let askerID {
-            let askerSession = manager.managedSession(id: askerID)
-            let targetAgent = target.session?.specialistAgentID.flatMap { SpecialistAgentStore.shared.agent(id: $0) }
-                ?? SpecialistAgentStore.shared.agent(id: target.id)
-            if askerID == ChatSession.familiarID {
-                guard let targetAgent, !targetAgent.canAccessCodingProjects else {
-                    throw Failure("Familiar cannot read coding project tabs or coding Specialist Agents (Personal Agents firewall).")
-                }
-            } else if let askerAgentID = askerSession?.specialistAgentID,
-                      let askerAgent = SpecialistAgentStore.shared.agent(id: askerAgentID),
-                      !askerAgent.canAccessCodingProjects, targetAgent == nil {
-                throw Failure("\(askerAgent.name) cannot read coding project tabs (Personal Agents firewall).")
-            } else if askerID != ChatSession.cantripHomeID,
-                      askerSession?.specialistAgentID == nil,
-                      let targetAgent, !targetAgent.canAccessCodingProjects {
-                throw Failure("\(targetAgent.name) is a personal-only Specialist Agent and cannot be read from coding project tabs (Personal Agents firewall).")
-            }
-        }
+        try checkMayRead(target, askerID: askerID, manager: manager)
         var header = ["Tab “\(oneLine(target.title, 80))” · \(target.id.uuidString)"]
         if let child = target.child {
             var line = "Child tab · \(child.statusLine)"
@@ -210,6 +193,42 @@ enum TabInsight {
         let body = transcript(target.messages, turns: turns, full: full,
                               streaming: target.session?.isStreaming == true)
         return header.joined(separator: "\n") + "\n" + body
+    }
+
+    /// The Personal Agents firewall: which tabs `askerID` may not read.
+    private static func checkMayRead(_ target: Target, askerID: UUID?, manager: SessionManager) throws {
+        if let askerID {
+            let askerSession = manager.managedSession(id: askerID)
+            let targetAgent = target.session?.specialistAgentID.flatMap { SpecialistAgentStore.shared.agent(id: $0) }
+                ?? SpecialistAgentStore.shared.agent(id: target.id)
+            if askerID == ChatSession.familiarID {
+                guard let targetAgent, !targetAgent.canAccessCodingProjects else {
+                    throw Failure("Familiar cannot read coding project tabs or coding Specialist Agents (Personal Agents firewall).")
+                }
+            } else if let askerAgentID = askerSession?.specialistAgentID,
+                      let askerAgent = SpecialistAgentStore.shared.agent(id: askerAgentID),
+                      !askerAgent.canAccessCodingProjects, targetAgent == nil {
+                throw Failure("\(askerAgent.name) cannot read coding project tabs (Personal Agents firewall).")
+            } else if askerID != ChatSession.cantripHomeID,
+                      askerSession?.specialistAgentID == nil,
+                      let targetAgent, !targetAgent.canAccessCodingProjects {
+                throw Failure("\(targetAgent.name) is a personal-only Specialist Agent and cannot be read from coding project tabs (Personal Agents firewall).")
+            }
+        }
+    }
+
+    /// Every steering note sent to a tab, oldest first, with whether the tab has read it.
+    static func notes(_ reference: String, manager: SessionManager, store: ChildTabStore? = nil,
+                      from askerID: UUID? = nil) throws -> [String: Any] {
+        let target = try resolve(reference, in: manager, store: store ?? .shared)
+        try checkMayRead(target, askerID: askerID, manager: manager)
+        let notes = target.messages.flatMap(\.steeringNotes)
+        var lines = ["Tab “\(oneLine(target.title, 80))” · \(target.id.uuidString)"]
+        lines.append(notes.isEmpty ? "No steering notes were sent to this tab."
+            : "\(notes.count) steering note\(notes.count == 1 ? "" : "s"), oldest first:")
+        for note in notes { lines.append("\n\(note.line) [\(note.id.uuidString.prefix(8))]\n" + note.text) }
+        return ["text": lines.joined(separator: "\n"), "tabID": target.id.uuidString, "tabTitle": target.title,
+                "notes": notes.map(\.json)]
     }
 
     /// The last `turns` turns of `messages` (nil: all). A turn is a request and what followed
@@ -261,8 +280,9 @@ enum TabInsight {
                     break
                 }
             }
+            for note in group.flatMap(\.steeringNotes) { lines.append(note.line + "\n" + note.text) }
             if isLast {
-                let steps = group.flatMap(\.activities).map(\.title).filter { !$0.isEmpty }
+                let steps = group.flatMap(\.activities).filter { $0.toolName != SteeringNote.toolName }.map(\.title).filter { !$0.isEmpty }
                 if !steps.isEmpty {
                     lines.append("Steps so far: " + steps.suffix(8).map { oneLine($0, 80) }.joined(separator: " · "))
                 }
@@ -323,6 +343,9 @@ enum TabInsight {
                 let from = (request["from"] as? String).flatMap { UUID(uuidString: $0) }
                 return ["text": try read(id, turns: all ? nil : turns, full: request["full"] as? Bool == true,
                                          manager: manager, from: from)]
+            case "notes":
+                guard let id = request["id"] as? String else { throw Failure("Which tab? Give its ID.") }
+                return try notes(id, manager: manager, from: (request["from"] as? String).flatMap { UUID(uuidString: $0) })
             case "ask":
                 guard let id = request["id"] as? String else { throw Failure("Which tab? Give its ID.") }
                 let from = (request["from"] as? String).flatMap { UUID(uuidString: $0) }

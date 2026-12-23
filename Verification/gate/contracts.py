@@ -57,6 +57,8 @@ VOICE_GATEWAY = "Sources/Cantrip/DuplexVoiceGateway.swift"
 BUSY_MERGE_TEST = "Tests/SessionTabTests/ChildTabBusyMergeTests.swift"
 ANTIGRAVITY = "Sources/Cantrip/Backends/AntigravityBackend.swift"
 CLAUDE = "Sources/Cantrip/Backends/ClaudeCodeBackend.swift"
+CHECKPOINT_SESSION = "Sources/Cantrip/Session/ChatSessionContextCheckpoint.swift"
+SESSION_EVENTS = "Sources/Cantrip/Session/ChatSessionCouncil.swift"
 HOME_REPEATED = "Sources/Cantrip/HomeRepeatedData.swift"
 
 CONTRACTS = [
@@ -959,6 +961,15 @@ CONTRACTS = [
                    "if suppressUntilResult {"]),
          (HOME_REPEATED, ["static let backends: Set<BackendKind> = [.copilot, .claudeCode]"])],
         (CLAUDE, 'if subtype.contains("compact") { onHomeContextLoss?() }', ""),
+    ),
+    Contract(
+        "contract-steering-notes-carried",
+        "the switch to a fresh context takes the turn's notes along before the old session goes, and the end of a "
+        "turn queues what it wasn't seen to read",
+        [(CHECKPOINT_SESSION, ["steeringReceipts.checkpointAskedAt = Date()", "carryNotes(into: &facts)", "backend.reset()"]),
+         (SESSION_EVENTS, ["noteSteeringReceipts(event)", "if continueAfterContextCheckpoint() { return }",
+                           "requeueUnreadSteeringNotes()"])],
+        (CHECKPOINT_SESSION, "        carryNotes(into: &facts)\n", ""),
     ),
 ]
 

@@ -7,6 +7,7 @@
   "tlc-InputPromptDelivery": {"tier": "MODEL CHECKED", "exercises": "model", "summary": "TLC: a pending prompt is shown on an attached open tab, or a refresh that will show it is armed"},
   "tlc-MCPRelayIdentity": {"tier": "MODEL CHECKED", "exercises": "model", "summary": "TLC: every legitimate backend hello is accepted; terminals, other tabs and impersonated siblings are rejected"},
   "tlc-SessionMove": {"tier": "MODEL CHECKED", "exercises": "model", "summary": "TLC: whichever answers of a tab's move are lost or refused, only the device the kernel names can start its turns, the tab is never lost and never left held"},
+  "tlc-SteeringNoteDelivery": {"tier": "MODEL CHECKED", "exercises": "model", "summary": "TLC: a note sent into a running turn is in the agent's context, on its way there or next in the queue, through a checkpoint, a context switch, late or missing receipts and the end of the turn; it is only called read when the agent has it"},
   "tlc-CoordinatorLease": {"tier": "MODEL CHECKED", "exercises": "model", "summary": "TLC: with three voters, never two coordinators in one epoch, no write from an older epoch and no job sent twice, whatever is stalled, cut off or late"},
   "tlc-StandbyPromotion": {"tier": "MODEL CHECKED", "exercises": "model", "summary": "TLC: promoting a standby by hand, also in a split, loses no acknowledged write without a review copy, leaves one coordinator and keeps every revocation the approver knew"},
   "tlc-SessionOwnership": {"tier": "MODEL CHECKED", "exercises": "model", "summary": "TLC: a runner that lost a session can't write to it, and no outside action happens twice"},
@@ -17,6 +18,7 @@
   "exec-spec-InputPromptDelivery": {"tier": "MODEL CHECKED", "exercises": "model", "summary": "the executable form used for trace checks explores exactly the state space TLC does"},
   "exec-spec-MCPRelayIdentity": {"tier": "MODEL CHECKED", "exercises": "model", "summary": "the executable form used for trace checks explores exactly the state space TLC does"},
   "exec-spec-SessionMove": {"tier": "MODEL CHECKED", "exercises": "model", "summary": "the executable form explores exactly the state space TLC does"},
+  "exec-spec-SteeringNoteDelivery": {"tier": "MODEL CHECKED", "exercises": "model", "summary": "the executable form explores exactly the state space TLC does"},
 
   "trace-failover-kernel": {"tier": "TRACE CONFORMANCE", "exercises": "real-code", "summary": "seeded runs of the real classifier, limit tracker, fallback picker and empty-turn check stay inside BackendFailoverLifecycle"},
   "trace-sse-broker": {"tier": "TRACE CONFORMANCE", "exercises": "real-code", "summary": "seeded publish/disconnect/reconnect runs of the real RemoteSSEBroker stay inside SSEResyncReplay"},
@@ -199,6 +201,8 @@
   "contract-premerge-test-pauses-retries": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the pre-merge check test stops the retry ticks, and waits for a running one, before it commits in a held child's checkout"},
    "suite-antigravity-cached-tokens": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "AntigravityCachedTokensXCTests: a turn on the real Antigravity backend and turn profile, and a one-shot answer, record the cached tokens agy reports beside its input as part of that input; negative control: the input as agy gives it is below the cached count"},
    "contract-antigravity-input-has-cached": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Antigravity's usage event adds the cached part to the input it reports"},
+   "suite-steering-notes": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SteeringNoteDeliveryXCTests: a note sent while a checkpoint is being written is in the fresh context in full, also with a wait notice joining; tab read, tab notes and a saved transcript show it with whether it was read; an unread one runs next despite an active wait; a scripted Claude Code reads one that arrives in its last call; receipts never run ahead over 15,625 event orders"},
+   "contract-steering-notes-carried": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the context switch takes the turn's notes along before the old session goes, and the end of a turn queues the unread ones"},
    "suite-claude-turn-cost": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClaudeTurnCostXCTests: totals 238.93, 239.80, 240.61, a restart, 1.57 and 2.00 become unknown, 0.87, 0.81, 1.57 and 0.43; a scripted CLI through the real session gives each turn's own cost in turn records and daily totals, with two results in one turn, a killed process and a Cantrip restart; stored running totals stay and are left out of sums"},
    "contract-claude-cost-is-the-turns": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Claude's result cost goes through the ledger that takes the running total apart"},
    "suite-claude-home-background": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClaudeHomeBackgroundXCTests: what a scripted CLI received from the real Home session; unchanged background once, a changed task still sent, everything again after compaction (also inside the compacted turn), a lost, cleared or reset session, and a model or private mode change; a resumed session still holds it; backends other than Copilot and Claude get everything"},
@@ -1231,9 +1235,30 @@
     "suite-claude-home-background",
     "contract-claude-home-context-signals"
    ]
+  },
+  {
+   "id": "steering-notes-lost-at-checkpoint",
+   "title": "A steering note sent while a tab was writing a checkpoint went away with the old session: three were lost in one day, and nothing showed it",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "pending install",
+    "clients": "pending install",
+    "evidence": "2026-12-23: three real notes went out while a checkpoint was being written and existed only in the session it replaced (host log). The new tests on the old code: 2 of 2 fail (the note is missing from the fresh context; tab read doesn't show it); on the new code all 8 pass, also six runs at once. Broken implementations, each caught: notes not carried into the new context, unread notes not queued at the turn's end, a receipt taken from the call already running (missed at first; the test now covers more text from that call). The model finds the loss in 4 states. The Windows host's test fails with its old session manager. Claude Code 2.1.356 reports when it starts on a message sent to its input, which is where 'read' comes from; other backends are inferred from the next model call."
+   },
+   "obligations": [
+    "tlc-SteeringNoteDelivery",
+    "exec-spec-SteeringNoteDelivery",
+    "suite-steering-notes",
+    "contract-steering-notes-carried"
+   ]
   }
  ],
  "unresolved_failures": [
+  {"id": "steering-notes-pending-install", "entry": "steering-notes-lost-at-checkpoint", "kind": "external wait", "summary": "The installed host still drops a steering note that arrives while a checkpoint is being written.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "After an install, a real steering note shows in cantrip tab read with whether it was read, and in the next checkpoint's context."},
   {"id": "cluster-coordinator-failover-not-built", "entry": "cluster-coordinator-failover", "kind": "open gap", "summary": "Phase 3 is specified and measured, not built: the three specs have no executable form and no real code is checked against them.", "evidence": "2026-12-23: see the entry.", "closes_when": "Real-code runs of the coordinator lease, standby promotion and session recovery stay inside the three specs in the gate."},
   {"id": "standalone-mac-client-leftovers-pending-install", "entry": "standalone-mac-client-leftovers", "kind": "external wait", "summary": "The installed host's pairing command still names the retired standalone Mac client.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "After an install, cantrip pair says another Mac's Cantrip."},
   {"id": "familiar-approved-result-pending-install", "entry": "familiar-approved-result-cut", "kind": "external wait", "summary": "Familiar builds before 52 still cut the result on an approved card.", "evidence": "2026-12-22: not seen on a phone yet.", "closes_when": "With build 52 on the phone, an approved card with a long result offers Show all and opens the whole of it."},

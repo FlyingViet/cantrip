@@ -1129,6 +1129,7 @@ export class HostSession {
   private tabPausedCheckpoint = false;
   private steeredNote?: string;
   private steeredAt?: number;
+  private steeredNoteID?: string;
 
   pauseQueue(): void {
     if (!this.queued.length) return;
@@ -1148,21 +1149,37 @@ export class HostSession {
     this.drainQueueIfReady();
   }
 
-  steerActiveTurn(message: string): { ok: true; delivery: string; summary: string } | { ok: false; status: number; error: string } {
+  /**
+   * This host's backends take no user note mid-turn, so a note runs next, ahead of the queue. That
+   * also keeps it out of a context checkpoint: it is never inside a session that gets replaced.
+   */
+  steerActiveTurn(message: string):
+    | { ok: true; delivery: string; summary: string; noteID: string; status: "queued"; read: false }
+    | { ok: false; status: number; error: string } {
     if (!this.isStreaming) {
       return { ok: false, status: 409, error: `“${this.title}” is idle right now.` };
     }
     const shortNote = message.slice(0, 160);
     this.steeredNote = shortNote;
     this.steeredAt = Date.now() / 1000;
-    this.queued.unshift({
-      id: randomUUID(),
-      text: `(Live steering note from Cantrip — apply at your next step without discarding progress so far): ${message}`,
-      images: [],
-    });
+    const noteID = randomUUID().toUpperCase();
+    const text = `(Live steering note from Cantrip — apply at your next step without discarding progress so far): ${message}`;
+    this.queued.unshift({ id: noteID, text, images: [] });
+    // Saved like any queued message, and in its place, so a restart of this host keeps it.
+    const runID = this.currentRunID ?? randomUUID().toUpperCase();
+    this.journal.append({ runID, kind: "queue_added", queueItem: { id: noteID, text } });
+    this.journal.append({ runID, kind: "queue_reordered", queueOrder: this.queued.map((q) => q.id) }, true);
+    this.steeredNoteID = noteID;
     this.deliveryStatus = `Steer note queued next: ${shortNote}`;
     this.touch();
-    return { ok: true, delivery: "queued_at_front", summary: `Steered “${this.title}”.` };
+    return {
+      ok: true,
+      delivery: "queued_at_front",
+      summary: `Queued next in “${this.title}”; not read yet. It runs when the current turn ends.`,
+      noteID,
+      status: "queued",
+      read: false,
+    };
   }
 
   cleanPauseTab(reason?: string): { ok: true; wasStreaming: boolean; queuedCount: number; paused: true; reason?: string } {
@@ -1331,6 +1348,12 @@ export class HostSession {
   private drainQueueIfReady(): void {
     if (this.isStreaming || this.queuePaused || this.interruptionAwaitsResume || !this.queued.length) return;
     const next = this.queued.shift()!;
+    if (next.id === this.steeredNoteID) {
+      // The note is a message of its own from here on.
+      this.steeredNote = undefined;
+      this.steeredAt = undefined;
+      this.steeredNoteID = undefined;
+    }
     this.startRun({
       prompt: next.text,
       displayText: next.displayText,

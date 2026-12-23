@@ -165,7 +165,7 @@ extension ChatSession {
         if queuePaused { return "queue stopped" }
         if queueHeldByFailedRun { return "queue waiting for Continue" }
         if drainWaitsForNetwork { return "queue waiting for the network" }
-        if holdsQueueForActiveWaits, !queued.contains(where: { $0.waitNotice != nil }) {
+        if holdsQueueForActiveWaits, !queued.contains(where: runsDuringActiveWaits) {
             let waits = activeWaits
             if let first = waits.first {
                 return waits.count == 1
@@ -244,7 +244,7 @@ extension ChatSession {
             if !isStreaming, !queued.isEmpty {
                 drainQueue()
             }
-        } else if !isStreaming, !queued.isEmpty, !queued.contains(where: { $0.waitNotice != nil }),
+        } else if !isStreaming, !queued.isEmpty, !queued.contains(where: runsDuringActiveWaits),
                   !queuePaused, !queueHeldByFailedRun, !hasRestoredInterruptedRun,
                   !autoResumePending, !awaitsLaunchResume, !childMergeHold {
             deliveryStatus = Self.activeWaitQueueStatus(for: waits)
@@ -277,7 +277,7 @@ extension ChatSession {
         let silent = messages.allSatisfy { message in
             message.runID != runID || message.role != .assistant
                 || (message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    && message.thinking.isEmpty && message.activities.isEmpty)
+                    && message.thinking.isEmpty && message.activities.allSatisfy { $0.toolName == SteeringNote.toolName })
         }
         guard silent, currentRunOutputTokens == 0, (turnProfiler?.toolCount ?? 0) == 0 else { return nil }
         let kind = runningBackendKind ?? currentRunBackend
@@ -686,6 +686,7 @@ extension ChatSession {
             preamble += "\nSteps already taken before the interruption:\n\(steps)"
         }
         if let context = interruptedUserContext(runs: runs) { preamble += "\n\n\(context)" }
+        if let notes = steeringNotesForResume(runs: runs) { preamble += "\n\n\(notes)" }
         if let checkpoint = latestContextCheckpoint(runs: runs) {
             preamble += "\n\nYour last checkpoint in that run, written before Cantrip replaced its context:\n\(checkpoint)"
         }
@@ -1148,7 +1149,7 @@ extension ChatSession {
             .filter { $0.isActive && $0.tabID == id }.map(\.prompt))
         let excluded = Set(queued.indices.filter {
             queued[$0].id == routingItemID || pendingInjections.contains(queued[$0].id)
-                || queued[$0].waitNotice != nil
+                || runsDuringActiveWaits(queued[$0])
                 || handoffs.contains(queued[$0].text)
         })
         return QueueGroupingPolicy.candidateIndices(queued.map(\.text), excluded: excluded)
@@ -1220,7 +1221,7 @@ extension ChatSession {
     }
 
     func nextQueuedWaitNotice() -> QueuedPrompt? {
-        queued.first { $0.waitNotice != nil && !pendingInjections.contains($0.id) && routingItemID != $0.id }
+        queued.first { runsDuringActiveWaits($0) && !pendingInjections.contains($0.id) && routingItemID != $0.id }
     }
 
     func invalidateGrouping() {

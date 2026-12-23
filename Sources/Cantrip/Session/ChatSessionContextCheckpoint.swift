@@ -114,6 +114,7 @@ extension ChatSession {
             Log.write("checkpoint: asking (\(reason.rawValue)) over \(channel.rawValue) at \(segment?.toolCalls ?? 0) tool calls, "
                 + "context \(segment?.contextTokens ?? 0) tokens, segment \(self.contextCheckpoint?.index ?? 0)")
             let note = ContextCheckpoint.requestNote(reason)
+            self.steeringReceipts.checkpointAskedAt = Date()
             if channel == .toolResult {
                 // The engine hears `sent` when the relay has put the note in a tool result.
                 ToolResultNotes.shared.post(tab: self.id, note: note) { [weak self] in
@@ -234,6 +235,8 @@ extension ChatSession {
     private func switchContext(at index: Int, reason: ContextCheckpointPolicy.Reason, block: ContextCheckpoint.Block,
                                facts: ContextCheckpoint.Facts, backend: Backend) {
         guard let runID = currentRunID else { return }
+        var facts = facts
+        carryNotes(into: &facts)
         let ended = contextCheckpoint?.segment()
         backend.reset()
         // The new session holds only what the continuation prompt gives it.
@@ -289,7 +292,7 @@ extension ChatSession {
     /// The checkpoint a run's reply ends with, for a run interrupted between the checkpoint and
     /// the new session's first words: its resume would otherwise start with neither context.
     func latestContextCheckpoint(runs: [UUID]) -> String? {
-        guard let message = messages.last(where: { $0.role == .assistant && $0.runID.map(runs.contains) == true }),
+        guard let message = messages.last(where: { $0.role == .assistant && !$0.text.isEmpty && $0.runID.map(runs.contains) == true }),
               message.text.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("```"),
               case .valid(let block) = ContextCheckpoint.parse(message.text) else { return nil }
         return block.text

@@ -27,7 +27,7 @@ SWIFT_FILTER = "|".join([
     "LogKeptFileXCTests", "EngineStartXCTests", "UpcomingMachineReadsXCTests",
     "RemoteStaticPageXCTests", "StreamAppendXCTests",
     "FamiliarApprovalXCTests", "HomeSpacePublishingXCTests", "HostCommandCallerXCTests", "HandoffProvedLaterXCTests", "SpecialistAgentsXCTests",
-    "HomeFTS5RetrievalXCTests", "ContextCheckpointXCTests", "DeployHoldXCTests",
+    "HomeFTS5RetrievalXCTests", "ContextCheckpointXCTests", "SteeringNoteDeliveryXCTests", "DeployHoldXCTests",
     "ReleaseTrainXCTests", "ChildTabTrainXCTests", "DoneWhenGradingXCTests", "DoneWhenEvidenceXCTests", "DoneWhenLandingXCTests", "ChildTabWaitQueueXCTests",
     "SmartTierRoutingXCTests", "HomeRunBlobCleanupXCTests", "StorageUpkeepMainThreadXCTests",
     "MainThreadWorkXCTests", "GatesApprovalXCTests", "GatePackageClonesXCTests", "SavedTabCommandsXCTests", "TranscriptSaveXCTests", "RemoteSnapshotPublishXCTests",

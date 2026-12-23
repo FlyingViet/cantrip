@@ -59,6 +59,7 @@ final class ChatSession: ObservableObject {
     /// Live mid-turn steering note recently sent to this tab (cleared once acknowledged or when turn ends).
     @Published var tabSteeredNote: String?
     var tabSteeredAt: Date?
+    var steeringReceipts = SteeringReceipts()
     /// Checkpoint run ID and optional reason set by `cleanPauseTab(reason:)`.
     @Published var tabPausedCheckpointID: UUID?
     @Published var tabPausedReason: String?
@@ -1142,13 +1143,7 @@ final class ChatSession: ObservableObject {
             // no session memory of the interrupted turn — carry its work
             // log into the redirect so partial progress isn't lost.
             // Compute BEFORE finishStream/send mutate the transcript.
-            var interruptContext: String?
-            if !backendKeepsSession {
-                let context = [interruptedStepSummary(), interruptedUserContext()].compactMap { $0 }
-                if !context.isEmpty {
-                    interruptContext = "(Context — my interrupted request:\n\(context.joined(separator: "\n\n")))"
-                }
-            }
+            let interruptContext = redirectContext()
             cancelRun(reason: "redirected by user")
             finishStream(dequeue: false, notify: false, waitForJournal: false)
             if councilMode {
@@ -1173,7 +1168,7 @@ final class ChatSession: ObservableObject {
     /// (`receiveWaitNotice`). The user's own queued messages wait for the turn to end, as before.
     func isDeliverableAtPause(_ item: QueuedPrompt) -> Bool {
         let text = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard item.waitNotice != nil || CantripHomeHandoffBrief.isIndependentHandoff(text), !pendingInjections.contains(item.id),
+        guard runsDuringActiveWaits(item) || CantripHomeHandoffBrief.isIndependentHandoff(text), !pendingInjections.contains(item.id),
               routingItemID != item.id, Self.queuedItemClaimedElsewhere?(item.id) != true else { return false }
         let plan = queuePlans[item.id]
         if plan?.after != nil || plan?.afterChild != nil { return false }
@@ -1284,7 +1279,7 @@ final class ChatSession: ObservableObject {
                 let delivered = item.replyTo.map { self.replyContextNote(for: $0) + "\n\n" + deliveredBase } ?? deliveredBase
                 let text = parallel ? MessageRoutingPolicy.parallelDelivery(delivered)
                     : waitNotice && !sendNow ? Self.waitNoticePreface + "\n\n" + delivered
-                    : atPause ? Self.pauseDeliveryPreface + "\n\n" + delivered : delivered
+                    : atPause && !self.isQueuedSteeringNote(item) ? Self.pauseDeliveryPreface + "\n\n" + delivered : delivered
                 let result = await withCheckedContinuation { continuation in
                     let resume = { (result: MidTurnDelivery) in continuation.resume(returning: result) }
                     sendNow ? self.activeBackend.sendNowMidTurn(text, completion: resume)
@@ -1302,6 +1297,7 @@ final class ChatSession: ObservableObject {
                         : "Context accepted; it will be applied at the next opportunity."
                 case .notSent:
                     self.recordInjection(item, status: "not_sent")
+                    self.setSteeringNote(item.id, .queued)
                     // A message sent now runs next once the task ends.
                     self.queued.insert(item, at: sendNow ? 0 : min(queueIndex, self.queued.count))
                     self.recordQueueEvent(.queueAdded, item: item)

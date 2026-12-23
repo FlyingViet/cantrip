@@ -300,6 +300,7 @@ extension ChatSession {
             deliveryStatus = "Removed queued message."
         }
         recordQueueEvent(.queueRemoved, item: item)
+        setSteeringNote(item.id, .removed)
     }
 
     /// Sends a queued message now instead of after the current work. A live Copilot turn takes it
@@ -380,6 +381,7 @@ extension ChatSession {
         invalidateRouting()
         invalidateGrouping()
         guard !queued.isEmpty else { return }
+        for item in queued { setSteeringNote(item.id, .removed) }
         queued.removeAll()
         let runID = ensureJournalRunID()
         appendRunEvent(RunJournal.Event(

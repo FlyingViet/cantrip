@@ -26,6 +26,9 @@ struct TabSteerResult: Equatable, Sendable {
     let mode: TabSteerDeliveryMode
     let note: String
     let summary: String
+    /// The note's record in the tab (`cantrip tab notes`), and what is known of it now.
+    let noteID: UUID
+    let status: SteeringNote.Status
 
     var json: [String: Any] {
         [
@@ -36,6 +39,9 @@ struct TabSteerResult: Equatable, Sendable {
             "delivery": mode.rawValue,
             "note": note,
             "summary": summary,
+            "noteID": noteID.uuidString,
+            "status": status.rawValue,
+            "read": status.reachedAgent,
         ]
     }
 }
@@ -95,7 +101,7 @@ extension ChatSession {
     }
 
     /// Formats a non-destructive steering note injected mid-turn.
-    static func formattedSteeringNote(_ message: String, source: String) -> String {
+    nonisolated static func formattedSteeringNote(_ message: String, source: String) -> String {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
         return "(Live steering note from \(source) — apply at your next step without discarding progress so far): \(trimmed)"
     }
@@ -108,76 +114,29 @@ extension ChatSession {
         remoteMessageRevision = UUID()
     }
 
-    /// Non-destructively injects a steering note into the active turn at its next tool boundary,
-    /// falling back to the front of the queue when the active backend doesn't support live steering.
+    /// Puts a steering note into the running turn, which reads it at its next step, or at the front of
+    /// the queue when the backend can't take one now. `completion` runs once the backend took it.
     func steerActiveTurn(
         _ rawMessage: String,
         source: String = "Cantrip",
         completion: @escaping (Result<TabSteerResult, Error>) -> Void
     ) {
-        let message = rawMessage.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !message.isEmpty else {
-            return completion(.failure(TabControlError(400, "Give a non-empty steering message.")))
-        }
-        guard message.count <= Self.tabSteerNoteLimit else {
-            return completion(.failure(TabControlError(400, "Steering message must be under \(Self.tabSteerNoteLimit) characters.")))
-        }
-        guard !isPrivate, !isLocalPrivate, !isMuseTab else {
-            return completion(.failure(TabControlError(403, "Live steering is not available on this tab.")))
-        }
-        guard isStreaming else {
-            return completion(.failure(TabControlError(409, "“\(title)” is idle right now. Send a normal message or handoff instead of steering.")))
-        }
-
-        let noteText = Self.formattedSteeringNote(message, source: source)
-        let shortNote = String(message.prefix(160))
-        recordSteeringJournalEvent(note: shortNote)
-
-        guard !isWaitingOnBackgroundWatchers, currentRunMode == .single, activeBackend.supportsMidTurnInjection else {
-            enqueueSteeringNoteAtFront(noteText, shortNote: shortNote)
-            let result = TabSteerResult(
-                tabID: id, tabTitle: title, mode: .queuedAtFront, note: shortNote,
-                summary: "Queued steering note next in “\(title)” (active backend does not accept mid-turn injection)."
-            )
-            return completion(.success(result))
-        }
-
-        tabSteeredNote = shortNote
-        tabSteeredAt = Date()
-        statusText = "Steered · applying note…"
-        deliveryStatus = "Steering note sent to “\(title)”."
-        remoteMessageRevision = UUID()
-
-        let generation = streamGeneration
-        steerCantripNote(noteText) { [weak self] accepted in
-            guard let self else { return }
-            if accepted {
-                let result = TabSteerResult(
-                    tabID: self.id, tabTitle: self.title, mode: .injected, note: shortNote,
-                    summary: "Steered “\(self.title)” mid-turn at its next tool boundary."
-                )
-                completion(.success(result))
-            } else if self.streamGeneration == generation && self.isStreaming {
-                self.tabSteeredNote = nil
-                self.tabSteeredAt = nil
-                self.enqueueSteeringNoteAtFront(noteText, shortNote: shortNote)
-                let result = TabSteerResult(
-                    tabID: self.id, tabTitle: self.title, mode: .queuedAtFront, note: shortNote,
-                    summary: "Queued steering note next in “\(self.title)” (backend did not accept mid-turn injection)."
-                )
-                completion(.success(result))
-            } else {
-                let result = TabSteerResult(
-                    tabID: self.id, tabTitle: self.title, mode: .injected, note: shortNote,
-                    summary: "Steered “\(self.title)” before the turn ended."
-                )
-                completion(.success(result))
-            }
+        do {
+            let sent = try startSteering(rawMessage, source: source) { completion(.success($0)) }
+            if sent.mode == .queuedAtFront { completion(.success(sent)) }
+        } catch {
+            completion(.failure(error))
         }
     }
 
     /// Synchronous entry point for CLI socket / Home blocks running on MainActor without deadlocking.
     func steerActiveTurnSync(_ rawMessage: String, source: String = "Cantrip") throws -> TabSteerResult {
+        try startSteering(rawMessage, source: source, taken: nil)
+    }
+
+    /// Records the note in the running reply first, so it is never sent without a trace. `taken`
+    /// hears what came of handing it to the backend (not called for a note queued at once).
+    private func startSteering(_ rawMessage: String, source: String, taken: ((TabSteerResult) -> Void)?) throws -> TabSteerResult {
         let message = rawMessage.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !message.isEmpty else {
             throw TabControlError(400, "Give a non-empty steering message.")
@@ -192,36 +151,63 @@ extension ChatSession {
             throw TabControlError(409, "“\(title)” is idle right now. Send a normal message or handoff instead of steering.")
         }
 
-        let noteText = Self.formattedSteeringNote(message, source: source)
+        let note = SteeringNote(source: source, text: message)
         let shortNote = String(message.prefix(160))
         recordSteeringJournalEvent(note: shortNote)
+        recordSteeringNote(note)
 
         guard !isWaitingOnBackgroundWatchers, currentRunMode == .single, activeBackend.supportsMidTurnInjection else {
-            enqueueSteeringNoteAtFront(noteText, shortNote: shortNote)
-            return TabSteerResult(
-                tabID: id, tabTitle: title, mode: .queuedAtFront, note: shortNote,
-                summary: "Queued steering note next in “\(title)” (active backend does not accept mid-turn injection)."
-            )
+            enqueueSteeringNoteAtFront(note)
+            scheduleDeliveryAtPause()
+            return steerResult(note, .queuedAtFront)
         }
 
         tabSteeredNote = shortNote
         tabSteeredAt = Date()
-        statusText = "Steered · applying note…"
+        statusText = "Steering note sent; not read yet…"
         deliveryStatus = "Steering note sent to “\(title)”."
         remoteMessageRevision = UUID()
 
         let generation = streamGeneration
-        steerCantripNote(noteText) { [weak self] accepted in
-            guard let self, !accepted, self.streamGeneration == generation, self.isStreaming else { return }
-            self.tabSteeredNote = nil
-            self.tabSteeredAt = nil
-            self.enqueueSteeringNoteAtFront(noteText, shortNote: shortNote)
+        activeBackend.injectMidTurn(note.delivery) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                guard self.streamGeneration == generation, self.isStreaming else {
+                    // The turn's end, or the checkpoint, has already taken care of the note.
+                    taken?(self.steerResult(note, self.steeringNote(note.id)?.status == .queued ? .queuedAtFront : .injected))
+                    return
+                }
+                switch result {
+                case .accepted(let nativeID):
+                    _ = self.steeringReceipts.observe(.accepted(note.id, nativeID: nativeID))
+                    taken?(self.steerResult(note, .injected))
+                case .uncertain:
+                    // Unread until shown otherwise: it goes into the next context, or runs next.
+                    taken?(self.steerResult(note, .injected))
+                case .notSent:
+                    self.tabSteeredNote = nil
+                    self.tabSteeredAt = nil
+                    self.enqueueSteeringNoteAtFront(note)
+                    taken?(self.steerResult(note, .queuedAtFront))
+                }
+            }
         }
+        return steerResult(note, .injected)
+    }
 
-        return TabSteerResult(
-            tabID: id, tabTitle: title, mode: .injected, note: shortNote,
-            summary: "Steered “\(title)” mid-turn at its next tool boundary."
-        )
+    func steeringNote(_ id: UUID) -> SteeringNote? {
+        messages.lazy.reversed().flatMap(\.steeringNotes).first { $0.id == id }
+    }
+
+    /// Says what is known now: handed over is not read.
+    private func steerResult(_ note: SteeringNote, _ mode: TabSteerDeliveryMode) -> TabSteerResult {
+        let check = "`cantrip tab notes \(id.uuidString.prefix(8))` shows when it has"
+        let summary = switch mode {
+        case .injected: "Sent to “\(title)”; not read yet. It reads the note at its next step: \(check)."
+        case .queuedAtFront: "Queued next in “\(title)”; not read yet. It can't take a note into the running turn right now: \(check)."
+        }
+        return TabSteerResult(tabID: id, tabTitle: title, mode: mode, note: String(note.text.prefix(160)), summary: summary,
+                              noteID: note.id, status: steeringNote(note.id)?.status ?? note.status)
     }
 
     private func recordSteeringJournalEvent(note: String) {
@@ -231,10 +217,13 @@ extension ChatSession {
         appendRunEvent(event, durable: true)
     }
 
-    private func enqueueSteeringNoteAtFront(_ noteText: String, shortNote: String) {
-        let item = QueuedPrompt(text: noteText, includesAmbientContext: false)
+    /// The queue item keeps the note's ID, so what happens to it is recorded on the note.
+    func enqueueSteeringNoteAtFront(_ note: SteeringNote, suffix: String = "") {
+        let item = QueuedPrompt(id: note.id, text: note.delivery + suffix, includesAmbientContext: false)
         queued.insert(item, at: 0)
-        deliveryStatus = "Steer note queued next: \(shortNote)"
+        recordQueueEvent(.queueAdded, item: item)
+        setSteeringNote(note.id, .queued)
+        deliveryStatus = "Steer note queued next: \(note.text.prefix(160))"
         remoteQueueRevision = UUID()
     }
 
@@ -441,7 +430,7 @@ enum CantripHomeTabControlBlocks {
     static var protocolGuidance: String {
         """
         Live tab steering and clean pause (`cantrip-tab-control` block or CLI):
-        - Use `cantrip tab steer TAB_ID "message"` (or a `cantrip-tab-control` block with `"action":"steer"`) to inject a non-destructive steering note into a running tab at its next tool boundary without restarting or losing context.
+        - Use `cantrip tab steer TAB_ID "message"` (or a `cantrip-tab-control` block with `"action":"steer"`) to put a steering note into a running tab without restarting it or losing context. The tab reads it at its next step, so the reply says "not read yet"; `cantrip tab notes TAB_ID` lists every note sent to that tab with whether and when it was read. A note always arrives: one sent while the tab writes a checkpoint goes into its new context, and one its turn never read runs next.
         - Use `cantrip tab pause TAB_ID [--reason "..."]` (or `"action":"pause"`) to checkpoint an active turn cleanly to RunJournal and pause queue advance so you can reprioritize without losing work in progress.
         - Use `cantrip tab resume TAB_ID` (or `"action":"resume"`) to continue from the clean-pause checkpoint and unlock queued work.
         - Use `cantrip tab model TAB_ID` to see a tab's backend, model, effort and whether the owner pinned its model or Smart tier routing chooses it. `cantrip tab model TAB_ID MODEL|fast|standard|deep|default [--effort E] [--backend NAME]` (or `"action":"model"`) changes it while the tab is idle: a model name pins it, a tier or `default` lets routing choose. Pin a model only when the owner asks for that model; otherwise prefer `default` or a tier so routing picks per turn.

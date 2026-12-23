@@ -511,7 +511,7 @@ final class TabAskChild {
                 hasReportedStatus = true
                 onStatus?(trimmed)
             }
-        case .heartbeat:
+        case .heartbeat, .inputRead, .turnContinues:
             armInactivityTimer()
         case .activity(let activity):
             profiler?.activity(activity)

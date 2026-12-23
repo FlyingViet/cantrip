@@ -94,6 +94,8 @@ struct ChatMessage: Identifiable, Equatable, Codable {
     var automatedNotice: AutomatedNoticeMetadata? = nil
     /// Non-intrusive shadow-index git checkpoint recorded when this coding turn edited files.
     var checkpoint: TurnCheckpointSummary? = nil
+    /// Notes steered into the turn while it wrote this reply, and whether it read them.
+    var steeringNotes: [SteeringNote] = []
     /// `handoff`: a Home result card posted by Cantrip, never a model turn.
     /// `freshStart`: the Start Fresh divider; turns above it are never sent to the model.
     enum Role: String, Codable { case user, assistant, error, handoff, freshStart }
@@ -106,7 +108,7 @@ struct ChatMessage: Identifiable, Equatable, Codable {
         case id, role, text, createdAt, completedAt, author, runID, apps, promptUsage, delegations, handoffResult, freshStart, childResult
         case agentConsolidationCompletedAt, consolidatedFromMessageID, consolidatedLocalOnly
         case threadID, replyTo, continuesRunID, linkPreviews, placeCard, weatherCard, cards, inlineCanvases, watchSurface, builds, privacy, muse, museRequest, actionCard
-        case toolMarks, toolCalls, reasoningTimes, activityTimeline, nextTimelineSequence, activityOwnerMessageID, automatedNotice, checkpoint, typedByUser
+        case toolMarks, toolCalls, reasoningTimes, activityTimeline, nextTimelineSequence, activityOwnerMessageID, automatedNotice, checkpoint, typedByUser, steeringNotes
     }
 }
 
@@ -266,6 +268,7 @@ extension ChatMessage {
         activityOwnerMessageID = try? container.decodeIfPresent(UUID.self, forKey: .activityOwnerMessageID)
         automatedNotice = try? container.decodeIfPresent(AutomatedNoticeMetadata.self, forKey: .automatedNotice)
         checkpoint = try? container.decodeIfPresent(TurnCheckpointSummary.self, forKey: .checkpoint)
+        steeringNotes = (try? container.decodeIfPresent([SteeringNote].self, forKey: .steeringNotes)) ?? []
         // A saved build still running was cut off (Cantrip restarted): nothing will finish it.
         builds = ((try? container.decodeIfPresent([BuildRun].self, forKey: .builds)) ?? []).map { build in
             var build = build
@@ -330,6 +333,7 @@ extension ChatMessage {
         try container.encodeIfPresent(activityOwnerMessageID, forKey: .activityOwnerMessageID)
         try container.encodeIfPresent(automatedNotice, forKey: .automatedNotice)
         try container.encodeIfPresent(checkpoint, forKey: .checkpoint)
+        if !steeringNotes.isEmpty { try container.encode(steeringNotes, forKey: .steeringNotes) }
     }
 }
 

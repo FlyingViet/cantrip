@@ -161,7 +161,7 @@ final class ClusterRunner: @unchecked Sendable {
             case "close": try await close(id); return [:]
             case "tab":
                 // What it says would go into an agent's context on another device (design section 8, rule 2).
-                if ["read", "ask", "reply"].contains((a["request"] as? [String: Any])?["action"] as? String), let reason = TabPin.scan(id) {
+                if ["read", "notes", "ask", "reply"].contains((a["request"] as? [String: Any])?["action"] as? String), let reason = TabPin.scan(id) {
                     throw Self.error("pinned", "\(reason) Open the tab to read it.")
                 }
                 return try await command(id, a)

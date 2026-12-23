@@ -354,7 +354,7 @@ struct LauncherTabControlBar: View {
             .popover(isPresented: $showingSteer) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Steer “\(session.title)”").font(.headline)
-                    Text("Injects a non-destructive note at the next tool boundary without discarding progress.")
+                    Text("The agent reads this at its next step, without losing work in progress. The tab shows when it was read.")
                         .font(.caption).foregroundStyle(.secondary)
                     TextEditor(text: $steerDraft)
                         .font(.body)

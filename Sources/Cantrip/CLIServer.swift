@@ -632,7 +632,7 @@ final class CLIServer {
                     outputTokens: usage.outputTokens, costUSD: usage.costUSD
                 )
                 self.appendRunEvent(usageEvent, durable: true)
-            case .context, .backgroundWake, .heartbeat, .commandFinished:
+            case .context, .backgroundWake, .heartbeat, .commandFinished, .inputRead, .turnContinues:
                 break
             case .processExit(let exit):
                 var exitEvent = RunJournal.Event(sessionID: self.journalSessionID, runID: runID, kind: .backendExit)

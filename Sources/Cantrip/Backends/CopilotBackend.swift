@@ -1343,7 +1343,7 @@ private extension BackendEvent {
     var isVisibleOutput: Bool {
         switch self {
         case .textDelta, .thinkingDelta, .activity, .approval, .inputRequired: true
-        case .status, .usage, .context, .backgroundWake, .commandFinished, .usageLimit, .heartbeat, .processExit, .done,
+        case .status, .usage, .context, .backgroundWake, .commandFinished, .usageLimit, .heartbeat, .inputRead, .turnContinues, .processExit, .done,
              .failure: false
         }
     }

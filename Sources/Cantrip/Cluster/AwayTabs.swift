@@ -126,7 +126,7 @@ enum AwayTabCommands {
             guard let id = (request["askID"] as? String).flatMap(UUID.init(uuidString:)), let tab = asked[id].flatMap(AwayTabs.tab), let away = TabPlacements.away(tab.id) else { return nil }
             return (away.deviceID, away.deviceName, tab)
         }
-        guard ["read", "ask", "steer", "pause", "resume", "model"].contains(request["action"] as? String), let tab = (request["id"] as? String).flatMap(AwayTabs.find), let away = TabPlacements.away(tab.id) else { return nil }
+        guard ["read", "notes", "ask", "steer", "pause", "resume", "model"].contains(request["action"] as? String), let tab = (request["id"] as? String).flatMap(AwayTabs.find), let away = TabPlacements.away(tab.id) else { return nil }
         return (away.deviceID, away.deviceName, tab)
     }
 
@@ -138,9 +138,9 @@ enum AwayTabCommands {
             let asker = manager.managedSession(id: from), agent = asker?.specialistAgentID.flatMap { SpecialistAgentStore.shared.agent(id: $0) }
             if from == ChatSession.familiarID || agent?.canAccessCodingProjects == false { return "Coding project tabs are isolated from personal agents (Personal Agents firewall)." }
             if from == ChatSession.privateLocalID || asker?.isPrivate == true || asker?.isLocalPrivate == true { return "Private tabs can't use tabs on another device: what they send would leave this one." }
-            if TabAskChild.running.contains(from), action != "read" { return "A temporary copy can't ask another tab." }
+            if TabAskChild.running.contains(from), action != "read", action != "notes" { return "A temporary copy can't ask another tab." }
         }
-        if action == "read" { return nil }
+        if action == "read" || action == "notes" { return nil }
         if let from, from != ChatSession.cantripHomeID, SessionManager.isCantripHomeReserved(from), manager.managedSession(id: from)?.isSpecialistAgent != true {
             return "Cantrip Home background runs don't ask tabs. Read one with `tab read`."
         }

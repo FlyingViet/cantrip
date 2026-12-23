@@ -631,6 +631,11 @@ enum BackendEvent {
     /// The backend is still working but has nothing to show (a long command's progress tick).
     /// It only keeps the run's inactivity watchdog from firing.
     case heartbeat
+    /// The agent took in messages sent into the running turn, by the IDs `injectMidTurn` returned.
+    case inputRead([String])
+    /// The root's turn ended, and the backend goes on by itself with a message that reached it too
+    /// late for that turn. Another `done` follows.
+    case turnContinues
     /// The backend's process ended a turn abnormally: its exit status and stderr, saved to the
     /// run's history. Sent before the `.failure` it explains, or alone when the backend recovered.
     case processExit(BackendProcessExit)

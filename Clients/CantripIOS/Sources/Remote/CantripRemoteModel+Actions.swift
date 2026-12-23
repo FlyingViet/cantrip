@@ -886,7 +886,8 @@ extension CantripRemoteModel {
         return await sessionAction("resumeQueue", sessionID: sessionID)
     }
 
-    /// Injects a non-destructive live steering note into an active turn at its next tool boundary.
+    /// Puts a steering note into the tab's running turn at its next step. The host keeps it until the
+    /// agent has it, also across a context checkpoint; the reply it was sent during shows it.
     @discardableResult
     func steerSession(sessionID: String, message: String) async -> Bool {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)

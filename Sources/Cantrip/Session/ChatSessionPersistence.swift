@@ -85,7 +85,7 @@ extension ChatSession {
         // only content was runtime-only would reload as invisible husks.
         let persistable = messages.filter {
             !($0.role == .assistant && $0.text.isEmpty && $0.apps.isEmpty
-              && $0.delegations.isEmpty && $0.builds.isEmpty)
+              && $0.delegations.isEmpty && $0.builds.isEmpty && $0.steeringNotes.isEmpty)
         }
         if isLocalPrivate {
             // Private Local stays strictly excluded from shared SQLite persistence.
@@ -782,6 +782,7 @@ extension ChatSession {
         event.queueItemID = queueItemID
         event.queueItemIDs = additionalQueueItemIDs.isEmpty ? nil : additionalQueueItemIDs
         appendRunEvent(event, durable: true)
+        for item in [queueItemID].compactMap({ $0 }) + additionalQueueItemIDs { setSteeringNote(item, .delivered) }
         return runID
     }
 
@@ -820,6 +821,7 @@ extension ChatSession {
         message.runID = message.runID ?? currentRunID
         message.threadID = message.threadID ?? threadID(forNew: message)
         messages.append(message)
+        if let queueItemID { setSteeringNote(queueItemID, .delivered) }
         guard let runID = message.runID else { return message.id }
 
         var event = RunJournal.Event(
@@ -1293,6 +1295,7 @@ extension ChatSession {
                 if !transcriptIsNewer {
                     messages[index].text = recovered.text
                     messages[index].activities = activities
+                    messages[index].restoreSteeringNotes()
                 }
                 messages[index].author = recovered.author
                 messages[index].runID = run.id

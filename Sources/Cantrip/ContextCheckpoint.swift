@@ -286,6 +286,12 @@ struct ContextCheckpointMonitor {
               estimated: estimated ? true : nil)
     }
 
+    /// The reply so far ends in a checkpoint that can be used, and one was asked for.
+    var hasUsableCheckpoint: Bool {
+        guard wantsText, case .valid = ContextCheckpoint.parse(tail) else { return false }
+        return true
+    }
+
     /// Every segment, the running one last. Nil for a turn that was never checkpointed.
     func records(now: Date = Date()) -> [ContextCheckpointSegmentRecord]? {
         finished.isEmpty ? nil : finished + [record(endedBy: nil, now: now)]
@@ -300,6 +306,7 @@ enum ContextCheckpoint {
     static let required = Array(sections.prefix(4))
     static let originalLimit = 48_000
     static let userNotesLimit = 6_000
+    static let steeringNotesLimit = 12_000
 
     struct Block: Equatable {
         /// The fenced block's text, trimmed.
@@ -324,6 +331,19 @@ enum ContextCheckpoint {
         var queuedMessages = 0
         /// What the user added to this turn after its first message, oldest first.
         var userNotes: [String] = []
+        /// Steering notes it had read before it was asked for the checkpoint, oldest first.
+        var steeringNotes: [String] = []
+        /// What arrived once the checkpoint had been asked for, or was never read, oldest first: in full.
+        var lateNotes: [String] = []
+    }
+
+    /// `notes` (oldest first) newest first, in full while they fit in `limit`; older ones cut to a line.
+    static func recentNotes(_ notes: [String], limit: Int = steeringNotesLimit) -> String {
+        var left = limit
+        return notes.reversed().map { note in
+            left -= note.count
+            return "- " + (left >= 0 || note.count <= 200 ? note : String(note.prefix(200)) + "… [cut; `cantrip tab notes` has all of it]")
+        }.joined(separator: "\n")
     }
 
     static func requestNote(_ reason: ContextCheckpointPolicy.Reason) -> String {
@@ -433,6 +453,15 @@ enum ContextCheckpoint {
             "What Cantrip knows about this tab right now:\n" + known.joined(separator: "\n"),
             "Your checkpoint:\n```\(fence)\n\(checkpoint.text)\n```",
         ]
+        if !facts.lateNotes.isEmpty {
+            parts.append("These arrived while you were writing that checkpoint, or were never read, so the checkpoint may "
+                + "not mention them. Read them first; where they differ from the checkpoint, they win:\n\n"
+                + facts.lateNotes.joined(separator: "\n\n"))
+        }
+        if !facts.steeringNotes.isEmpty {
+            parts.append("Steering notes from earlier in this turn, newest first (you read them once; follow each that still applies):\n"
+                + recentNotes(facts.steeringNotes))
+        }
         if !facts.userNotes.isEmpty {
             let notes = clipMiddle(facts.userNotes.joined(separator: "\n\n"), to: userNotesLimit)
             parts.append("Messages the user added during this turn (already delivered once; follow any that still apply):\n" + notes)

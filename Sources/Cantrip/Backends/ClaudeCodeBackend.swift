@@ -85,6 +85,14 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
     private var finishedParallel = false
     /// Ends a wait whose wake turn never came (the result reached a turn that was still running).
     private var wakeFallback: DispatchWorkItem?
+    /// This CLI says when it takes a message in.
+    private var reportsInputLifecycle = false
+    /// Messages the CLI said it queued and hasn't started on (`command_lifecycle`, CLI 2.1.3xx).
+    private var queuedInputs: Set<String> = []
+    /// The message this turn began with. It isn't "left over" at the turn's `result`.
+    private var turnOpener: String?
+    /// The root turn ended with messages still queued: the CLI starts a turn of its own for them.
+    private var awaitingLateInput = false
     private var stopRequests: [String: (Result<Bool, Error>) -> Void] = [:]
     private var rootModel: String?
     private var contextLimit: Int?
@@ -252,7 +260,7 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
     /// no live process exists (caller should queue instead). While the run waits on
     /// background agents, a message starts a root turn alongside them.
     var supportsMidTurnInjection: Bool {
-        process?.isRunning == true && stdinHandle != nil && (turnInFlight || waitingOnBackground)
+        process?.isRunning == true && stdinHandle != nil && (turnInFlight || waitingOnBackground || awaitingLateInput)
     }
 
     var canSteerTurns: Bool { true }
@@ -263,16 +271,24 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
     var supportsContextCheckpoints: Bool { !readOnly }
     var hasLiveBackgroundWork: Bool { !liveBackgroundTasks.isEmpty || waitingOnBackground }
 
-    func injectMidTurn(_ text: String) -> Bool {
-        guard process?.isRunning == true, stdinHandle != nil else { return false }
+    func injectMidTurn(_ text: String) -> Bool { inject(text) != nil }
+
+    /// The ID comes back in `inputRead` once the agent has the message.
+    func injectMidTurn(_ text: String, completion: @escaping (MidTurnDelivery) -> Void) {
+        completion(inject(text).map { .accepted(messageID: reportsInputLifecycle ? $0 : nil) } ?? .notSent)
+    }
+
+    private func inject(_ text: String) -> String? {
+        guard process?.isRunning == true, stdinHandle != nil else { return nil }
+        let id = UUID().uuidString.lowercased()
         queue.async { [weak self] in
             guard let self else { return }
             // A message into a run waiting on background work starts the next root turn.
             if self.waitingOnBackground { self.endBackgroundWait() }
-            self.writeUserMessage(text)
+            self.writeUserMessage(text, id: id)
         }
         Log.write("inject: mid-turn message (\(text.count) chars)")
-        return true
+        return id
     }
 
     /// Stops one background agent through the CLI's `stop_task` (its result then reports it stopped).
@@ -340,9 +356,11 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
         return true
     }
 
-    private func writeUserMessage(_ text: String) {
+    private func writeUserMessage(_ text: String, id: String = UUID().uuidString.lowercased()) {
+        if !turnInFlight, !awaitingLateInput { turnOpener = id }
         let message: [String: Any] = [
             "type": "user",
+            "uuid": id,
             "message": ["role": "user", "content": text],
         ]
         guard let handle = stdinHandle,
@@ -424,6 +442,9 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
     // MARK: - Background agents and shells
 
     private func resetBackgroundTracking() {
+        queuedInputs.removeAll()
+        turnOpener = nil
+        awaitingLateInput = false
         wakeFallback?.cancel()
         wakeFallback = nil
         waitingOnBackground = false
@@ -461,10 +482,32 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
         } else if !finishedBackground.isEmpty {
             waitingOnBackground = true
             scheduleWakeFallback()
+        } else if !queuedInputs.isEmpty {
+            // A message that came during the turn's last model call: the CLI runs it next by itself.
+            Log.write("claude: the turn ended with \(queuedInputs.count) message(s) still queued; waiting for their turn")
+            awaitingLateInput = true
+            onEvent(.turnContinues)
+            scheduleLateInputFallback()
         } else {
             onEvent(.done)
             scheduleIdleRelease()
         }
+    }
+
+    /// The CLI should start on the queued messages at once. If it doesn't, the run still ends.
+    private func scheduleLateInputFallback() {
+        wakeFallback?.cancel()
+        let owner = process
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.process === owner, self.awaitingLateInput, !self.turnInFlight else { return }
+            Log.write("claude: the queued messages started no turn; ending the run")
+            self.awaitingLateInput = false
+            self.queuedInputs.removeAll()
+            self.currentOnEvent?(.done)
+            self.scheduleIdleRelease()
+        }
+        wakeFallback = work
+        queue.asyncAfter(deadline: .now() + Self.wakeGrace, execute: work) // check:allow-timer: bounds a CLI that never starts on a message it queued
     }
 
     /// Background work finished while the root waits for it; its wake turn should follow.
@@ -1302,6 +1345,18 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
         queue.asyncAfter(deadline: .now() + 3, execute: work) // check:allow-timer: bounds a CLI that reported a startup failure but never exits
     }
 
+    /// Where a message Cantrip wrote to the CLI has got to: queued, started (the agent has it), completed.
+    private func noteInputLifecycle(_ obj: [String: Any], _ onEvent: (BackendEvent) -> Void) {
+        guard let id = (obj["command_uuid"] as? String)?.lowercased(), let state = obj["state"] as? String else { return }
+        reportsInputLifecycle = true
+        if state == "queued" {
+            queuedInputs.insert(id)
+        } else {
+            queuedInputs.remove(id)
+            if state == "started" || state == "completed" { onEvent(.inputRead([id])) }
+        }
+    }
+
     private func handleLine(_ data: Data) {
         guard let onEvent = currentOnEvent else { return }
         guard !data.isEmpty,
@@ -1322,6 +1377,11 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
             if subtype.contains("compact") { onHomeContextLoss?() }
         }
 
+        if type == "command_lifecycle" {
+            noteInputLifecycle(obj, onEvent)
+            return
+        }
+
         // Aborted-turn suppression (see interruptTurn): drop everything
         // from the interrupted turn, up to and including its terminal
         // `result`, so it can't leak into the next turn's event sink.
@@ -1337,7 +1397,13 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
             }
             return
         }
-        if type == "result" { turnInFlight = false; askpass?.endTurn(); cancelInputs() }
+        if type == "result" {
+            turnInFlight = false
+            askpass?.endTurn()
+            cancelInputs()
+            if let turnOpener { queuedInputs.remove(turnOpener) }
+            turnOpener = nil
+        }
 
         switch type {
         case "control_response":
@@ -1590,7 +1656,14 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
             let subtype = obj["subtype"] as? String ?? ""
             if subtype == "init" {
                 if let model = obj["model"] as? String { rootModel = model }
-                if !turnInFlight, waitingOnBackground {
+                if !turnInFlight, awaitingLateInput {
+                    awaitingLateInput = false
+                    wakeFallback?.cancel()
+                    wakeFallback = nil
+                    turnInFlight = true
+                    countedRootMessages.removeAll()
+                    onEvent(.status("Thinking…"))
+                } else if !turnInFlight, waitingOnBackground {
                     // The CLI started a turn of its own: finished background work reports to the root.
                     let finished = finishedBackground
                     let parallel = finishedParallel

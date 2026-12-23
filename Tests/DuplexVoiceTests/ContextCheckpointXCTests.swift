@@ -11,7 +11,7 @@ final class ContextCheckpointXCTests: XCTestCase {
 
     /// A scripted agent: every step is one model call and one tool call. Its context is its system
     /// prompt, every message this session received and every tool result this session produced.
-    private final class LongTurnBackend: Backend {
+    final class LongTurnBackend: Backend {
         static let systemTokens = 20_000
         static let resultTokens = 4_000
         static let goodCheckpoint = """
@@ -41,6 +41,9 @@ final class ContextCheckpointXCTests: XCTestCase {
         /// Start no step after this one until a checkpoint request has arrived. The host looks up the tab's
         /// leases before it asks, and on a slow machine an agent that never waits is done by then.
         var holdsForRequestAfterStep: Int?
+        /// Start no step while this holds: steps here take 2 ms, and Cantrip asks only as a step starts,
+        /// so a message still being saved through all of them would leave none to ask at.
+        var holdsWhile: (() -> Bool)?
         var onStep: ((Int) -> Void)?
         var onRequest: (() -> Void)?
 
@@ -111,6 +114,7 @@ final class ContextCheckpointXCTests: XCTestCase {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.002) { [self] in
                 guard run == generation, let sink else { return }
                 if let hold = holdsForRequestAfterStep, stepsDone >= hold, requests.isEmpty { return step(run) }
+                if holdsWhile?() == true { return step(run) }
                 let context = Self.systemTokens + PromptUsage.estimatedTokens(characters: characters) + results
                 sessionContexts[sessionContexts.count - 1].append(context)
                 turnInput += context
