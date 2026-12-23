@@ -52,7 +52,7 @@
   "contract-maintenance-gates-build": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "paired-device rebuild and update run make verify-gate before make app (the order make test-maintenance runs for real)"},
 
   "suite-make-check": {"tier": "EXISTING SUITE", "exercises": "suite", "summary": "make check (linters, parity, guards, privacy scan)"},
-  "suite-host-fast": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "make test-host-fast: the ten small host suites Cantrip CI runs, each compiled from its own list of sources"},
+  "suite-host-fast": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "make test-host-fast: ten small host suites Cantrip CI runs, each compiled from its own list of sources, and the command routing test: every command the app handles reaches it through the cantrip script"},
   "suite-fuzz-child-tab-merge": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ChildTabMergeFuzzXCTests (seeded state-machine fuzz with shrinking)"},
   "suite-sse-regressions": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "RemoteSSECatchUpPlanXCTests and RemoteSSEResyncXCTests"},
   "suite-relay-identity-regressions": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "MCPRelayBackendIdentityXCTests"},
@@ -540,7 +540,8 @@
     "diff-space-publishing-needs-permission",
     "diff-space-publishing-tab-is-not-home",
     "diff-space-publishing-confined",
-    "suite-space-publishing"
+    "suite-space-publishing",
+    "suite-host-fast"
    ]
   },
   {

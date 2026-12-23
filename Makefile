@@ -103,7 +103,7 @@ test-iso-date:
 # dependency breaks it without breaking the app's build; the verification gate runs them too.
 test-host-fast: test-iso-date test-cantrip-paths test-process-runner test-context \
 	test-copilot-parser test-agent-policy test-message-routing \
-	test-rich-cards test-mcp-on-demand test-web-slash
+	test-rich-cards test-mcp-on-demand test-web-slash test-cli-routing
 
 test-cantrip-paths:
 	@BIN="/tmp/cantrip-paths-tests-$$$$"; H="$$(mktemp -d)"; \
