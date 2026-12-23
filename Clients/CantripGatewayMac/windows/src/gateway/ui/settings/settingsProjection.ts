@@ -69,6 +69,23 @@ export function scopeLabel(scope: SettingsScopeKind, macName: string): string {
   }
 }
 
+/** What a cluster's pages are listed under on Devices; undefined for every other page. */
+export function linkGroupTitle(sectionID: string): string | undefined {
+  if (sectionID.startsWith("member.")) return "Members";
+  return sectionID.startsWith("service.") ? "Services" : undefined;
+}
+
+/** Sections drawn inline, each on its own; neighbouring pages (`link`) of one kind share a list of rows. */
+export function groupLinkSections<T extends { section: SettingsSection }>(sections: readonly T[]): Array<{ links: boolean; items: T[] }> {
+  const groups: Array<{ links: boolean; items: T[] }> = [];
+  for (const item of sections) {
+    const last = groups[groups.length - 1], links = item.section.link === true;
+    if (links && last?.links && linkGroupTitle(last.items[0].section.id) === linkGroupTitle(item.section.id)) last.items.push(item);
+    else groups.push({ links, items: [item] });
+  }
+  return groups;
+}
+
 /** Migrates any of the 7 new destination IDs OR any of the 10 legacy 10-page IDs. */
 export function migrateSettingsDestination(raw: string | null | undefined): SettingsDestinationID | null {
   const normalized = (raw ?? "").trim().toLowerCase();

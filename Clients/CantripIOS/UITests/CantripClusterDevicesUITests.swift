@@ -79,6 +79,48 @@ final class CantripClusterDevicesUITests: XCTestCase {
         save("code-stopped")
     }
 
+    /// A service moves to the other device and back from its own page. Run against two real Mac hosts:
+    /// `CANTRIP_SERVICE_DEMO=<file>` with `ClusterHostTests.ServiceDemoHost`, which writes their address and token there.
+    func testAServiceMovesFromItsOwnPage() async throws {
+        guard let home = environment["CANTRIP_UITEST_SERVICES_URL"], let token = environment["CANTRIP_UITEST_SERVICES_TOKEN"] else {
+            throw XCTSkip("Start ServiceDemoHost and set CANTRIP_UITEST_SERVICES_URL and _SERVICES_TOKEN")
+        }
+        continueAfterFailure = false
+        start(home, token)
+        let row = app.buttons["settings.section.service.builds"].firstMatch
+        XCTAssertTrue(app.staticTexts.firstMatch.waitForExistence(timeout: 40))
+        show(row)
+        XCTAssertTrue(row.waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["Services"].firstMatch.exists, "under a heading of its own")
+        save("services-list")
+        row.tap()
+        XCTAssertTrue(app.staticTexts["Runs on"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Any device with macos"].firstMatch.exists)
+        save("service-page")
+        for step in ["there", "back"] {
+            let move = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Move to '")).firstMatch
+            XCTAssertTrue(move.waitForExistence(timeout: 60))
+            let target = String(move.label.dropFirst("Move to ".count))
+            show(move)
+            move.tap()
+            let confirm = app.buttons.matching(NSPredicate(format: "label == %@", move.label))
+            XCTAssertTrue(app.staticTexts["Builds pauses for a moment while it moves."].firstMatch.waitForExistence(timeout: 10))
+            save("service-confirm-\(step)")
+            confirm.allElementsBoundByIndex.last { $0.isHittable }?.tap()
+            XCTAssertTrue(app.staticTexts["Running on \(target)"].firstMatch.waitForExistence(timeout: 60), "it runs on \(target) now")
+            save("service-moved-\(step)")
+        }
+    }
+
+    private func start(_ host: String, _ token: String, proves: Bool = false) {
+        app = XCUIApplication()
+        app.launchArguments = ["-CantripUITestRemoteURL", host, "-CantripUITestRemoteToken", token,
+                               "-CantripUITestLane", "home", "-CantripUITestSettings", "devices"]
+        if proves { app.launchArguments.append("-CantripUITestPhoneProof") }
+        if environment["CANTRIP_UITEST_LANDSCAPE"] != nil { app.launchArguments.append("-CantripUITestLandscape") }
+        app.launch()
+    }
+
     /// Starts a device that wants in, then the app on its Devices page, or on the page of the host the route names.
     private func open(_ route: String, proves: Bool = false) async throws -> (name: String, code: String) {
         guard let home = environment["CANTRIP_UITEST_HOME_URL"], let homeToken = environment["CANTRIP_UITEST_HOME_TOKEN"],
@@ -87,13 +129,7 @@ final class CantripClusterDevicesUITests: XCTestCase {
         }
         continueAfterFailure = false
         let device = try await control(route) as! [String: String]
-        let host = device["url"] ?? home, token = device["token"] ?? homeToken
-        app = XCUIApplication()
-        app.launchArguments = ["-CantripUITestRemoteURL", host, "-CantripUITestRemoteToken", token,
-                               "-CantripUITestLane", "home", "-CantripUITestSettings", "devices"]
-        if proves { app.launchArguments.append("-CantripUITestPhoneProof") }
-        if environment["CANTRIP_UITEST_LANDSCAPE"] != nil { app.launchArguments.append("-CantripUITestLandscape") }
-        app.launch()
+        start(device["url"] ?? home, device["token"] ?? homeToken, proves: proves)
         return (device["name"]!, device["code"]!)
     }
 

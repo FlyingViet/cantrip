@@ -113,6 +113,12 @@ enum SettingsProjection {
         let scope: SettingsScopeKind
         let section: CantripSettingsManifest.Section
 
+        /// What a cluster's pages are listed under on Devices; nil for every other page.
+        var linkGroupTitle: String? {
+            if wireSectionID.hasPrefix("member.") { return "Members" }
+            return wireSectionID.hasPrefix("service.") ? "Services" : nil
+        }
+
         func hash(into hasher: inout Hasher) {
             hasher.combine(id)
         }

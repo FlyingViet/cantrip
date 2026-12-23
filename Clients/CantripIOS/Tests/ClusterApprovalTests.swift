@@ -51,6 +51,24 @@ final class ClusterApprovalTests: XCTestCase {
                        "cantrip-cluster/setting/v1\nkey=allowActions\nvalue=b:true\nrevision=7\nsigner=p")
     }
 
+    /// Each service is a page of its own under Services, saying where it can run, with its buttons live.
+    func testServicesAreListedUnderTheirOwnHeadingWithTheirPages() throws {
+        let cases = try XCTUnwrap(try fixture("devices-page.json")["cases"] as? [[String: Any]])
+        let sections = try XCTUnwrap(cases.compactMap { $0["sections"] as? [[String: Any]] }.first { $0.contains { ($0["id"] as? String)?.hasPrefix("service.") == true } })
+        let json: [String: Any] = ["version": 1, "revision": "r", "mac": "Desk", "pages": [["id": "macs", "title": "Devices", "sections": sections]]]
+        let manifest = try JSONDecoder().decode(CantripSettingsManifest.self, from: JSONSerialization.data(withJSONObject: json)).forApprover(nil, available: true)
+        let drawn = try XCTUnwrap(SettingsProjection.project(manifest)[.devices]).primary
+        let lists = SettingsProjectedManifestBody<EmptyView>.groups(drawn).filter(\.links)
+        XCTAssertEqual(lists.map { $0.sections.first?.linkGroupTitle }, ["Members", "Services", nil])
+        XCTAssertEqual(lists[1].sections.map(\.section.title), ["Builds", "Board", "Media", "Private", "Signs", "New"])
+        let builds = try XCTUnwrap(drawn.first { $0.wireSectionID == "service.builds" }).section
+        XCTAssertEqual(manifest.field("cluster.service.builds.runsOn")?.value, .string("Any device"))
+        XCTAssertEqual(manifest.field("cluster.service.signs.status")?.value, .string("No eligible host: Desk B has no signing"))
+        let buttons = builds.fields.filter { $0.type == .action }
+        XCTAssertEqual(buttons.map(\.label), ["Move to Desk A", "Restart", "Stop"])
+        XCTAssertFalse(buttons.contains(where: \.isReadOnly))
+    }
+
     func testValuesThatCouldForgeALineAreNeverSigned() throws {
         for bad in ["a\nroles=coordinator", "a\r\nroles=coordinator", "a\rb"] {
             var join = Self.join

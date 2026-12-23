@@ -75,7 +75,7 @@ extension SettingsProjectedManifestSections where Fallback == EmptyView {
     }
 }
 
-private struct SettingsProjectedManifestBody<Fallback: View>: View {
+struct SettingsProjectedManifestBody<Fallback: View>: View {
     @ObservedObject var store: CantripSettingsStore
     let destination: SettingsDestination
     let sections: [SettingsProjection.ProjectedSection]
@@ -93,7 +93,8 @@ private struct SettingsProjectedManifestBody<Fallback: View>: View {
     static func groups(_ sections: [SettingsProjection.ProjectedSection]) -> [SectionGroup] {
         var result: [SectionGroup] = []
         for item in sections {
-            if item.section.link == true, let last = result.last, last.links, last.sections.first?.scope == item.scope {
+            if item.section.link == true, let last = result.last, last.links, let first = last.sections.first, first.scope == item.scope,
+               first.linkGroupTitle == item.linkGroupTitle {
                 result[result.count - 1] = SectionGroup(id: last.id, links: true, sections: last.sections + [item])
             } else {
                 result.append(SectionGroup(id: item.id, links: item.section.link == true, sections: [item]))
@@ -130,8 +131,8 @@ private struct SettingsProjectedManifestBody<Fallback: View>: View {
                                 .accessibilityIdentifier("settings.section.\(item.wireSectionID)")
                             }
                         } header: {
-                            if group.sections.first?.wireSectionID.hasPrefix("member.") == true {
-                                Text("Members")
+                            if let title = group.sections.first?.linkGroupTitle {
+                                Text(title)
                             } else if showScopeBadges, let first = group.sections.first, first.section.scopeLabel == nil {
                                 SettingsScopeLabel.forKind(first.scope, macName: macName)
                             }

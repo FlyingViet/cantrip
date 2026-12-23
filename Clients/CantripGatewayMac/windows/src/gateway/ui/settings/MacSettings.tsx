@@ -11,6 +11,7 @@ import { Icon } from "../icons";
 import { confirmDialog, FormSection, Spinner, toast } from "../kit";
 import { askToApprove } from "./ClusterApproval";
 import { encodeQR, qrSvgPath } from "./qr";
+import { groupLinkSections, linkGroupTitle } from "./settingsProjection";
 import {
   actionRequest, changeRequest, choiceToken, coerceValue, fieldDOMID, fieldsByKey, isUnchanged, keepRequest, needsReload,
   numberText, pendingSecondsLeft, pendingText, portText, revertRequest, sameValue, secretStatus, settingsFailure, settingsValues,
@@ -416,28 +417,21 @@ export function MacSettingsProjectedList(props: {
     return () => clearInterval(timer);
   }, [looks]);
   if (!model.manifest || !sections.length) return null;
-  const groups: Array<{ kind: "inline"; item: (typeof sections)[number] } | { kind: "links"; items: Array<(typeof sections)[number]> }> = [];
-  for (const item of sections) {
-    if (!visibleFields(item.section, model.values).length) continue;
-    const last = groups[groups.length - 1];
-    if (item.section.link && last?.kind === "links") last.items.push(item);
-    else if (item.section.link) groups.push({ kind: "links", items: [item] });
-    else groups.push({ kind: "inline", item });
-  }
+  const groups = groupLinkSections(sections.filter((item) => visibleFields(item.section, model.values).length));
   if (!groups.length) return null;
   return (
     <div class="mac-settings">
-      {groups.map((group) => group.kind === "links" ? (
-        <FormSection key={group.items.map((i) => i.id).join()} header={group.items[0].id.startsWith("macs/member.") ? "Members" : group.items[0].scopeLabel} class="mac-links">
+      {groups.map((group) => group.links ? (
+        <FormSection key={group.items.map((i) => i.id).join()} header={linkGroupTitle(group.items[0].section.id) ?? group.items[0].scopeLabel} class="mac-links">
           {group.items.map((item) => <LinkRow key={item.id} section={item.section} onOpen={onOpen} />)}
         </FormSection>
       ) : (
         <FormSection
-          key={group.item.id}
-          header={group.item.scopeLabel ? `${group.item.section.title} · ${group.item.scopeLabel}` : (group.item.section.title || undefined)}
-          footer={group.item.section.footer}
+          key={group.items[0].id}
+          header={group.items[0].scopeLabel ? `${group.items[0].section.title} · ${group.items[0].scopeLabel}` : (group.items[0].section.title || undefined)}
+          footer={group.items[0].section.footer}
         >
-          {visibleFields(group.item.section, model.values).map((field) => (
+          {visibleFields(group.items[0].section, model.values).map((field) => (
             <div key={field.key} class={highlightedFieldKey === field.key ? "settings-field-highlight" : undefined}>
               <FieldRow field={field} model={model} />
             </div>

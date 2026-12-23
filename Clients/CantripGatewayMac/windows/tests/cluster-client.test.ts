@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import type { SettingsSection } from "../src/gateway/api/types";
 import { approvalCopy, codeDigits, codeHelp } from "../src/gateway/ui/settings/clusterApprovalLogic";
 import { actionRequest, normalizeManifest, settingsValues } from "../src/gateway/ui/settings/macSettingsLogic";
-import { projectSettingsManifest } from "../src/gateway/ui/settings/settingsProjection";
+import { groupLinkSections, linkGroupTitle, projectSettingsManifest } from "../src/gateway/ui/settings/settingsProjection";
 import { settingsBridgeRequest } from "../src/main/settingsBridge";
 
 const fixture = JSON.parse(readFileSync(join(__dirname, "../../../../Tests/Fixtures/cluster/devices-page.json"), "utf8")) as { cases: Array<{ sections: SettingsSection[] }>; adoption: Array<{ section: SettingsSection }> };
@@ -20,6 +20,22 @@ describe("the Devices page in the Windows Settings window", () => {
       expect(drawn.map((s) => s.wireSectionID)).toEqual(kept.map((s) => s.id));
       expect(drawn.every((s) => s.section.scopeLabel)).toBe(true);
       expect(drawn.flatMap((s) => s.section.fields).some((f) => f.key === "cluster.enroll")).toBe(false);
+    }
+  });
+
+  it("lists each service under Services as a page of its own, with its buttons live", () => {
+    const manifest = manifests.find((m) => m.pages[0].sections.some((s) => s.id.startsWith("service.")))!;
+    const drawn = projectSettingsManifest(manifest, settingsValues(manifest)).devices.primary;
+    const lists = groupLinkSections(drawn).filter((g) => g.links).map((g) => [linkGroupTitle(g.items[0].section.id), g.items.map((i) => i.section.title)]);
+    expect(lists).toEqual([["Members", ["Desk A", "Desk B", "nas"]], ["Services", ["Builds", "Board", "Media", "Private", "Signs", "New"]], [undefined, ["Secret use"]]]);
+    const page = (id: string) => drawn.find((s) => s.wireSectionID === id)!.section.fields;
+    expect(page("service.builds").find((f) => f.key.endsWith(".runsOn"))!.value).toBe("Any device");
+    expect(page("service.signs").find((f) => f.key.endsWith(".status"))!.value).toBe("No eligible host: Desk B has no signing");
+    const buttons = page("service.builds").filter((f) => f.type === "action");
+    expect(buttons.map((f) => f.label)).toEqual(["Move to Desk A", "Restart", "Stop"]);
+    for (const f of buttons) {
+      expect(f.readOnly ?? false).toBe(false);
+      expect(settingsBridgeRequest({ method: "POST", body: actionRequest(f.key, undefined) }), f.key).toHaveProperty("method");
     }
   });
 
