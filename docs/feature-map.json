@@ -2371,6 +2371,7 @@
         "Sources/Cantrip/ChildTabTrain.swift",
         "Sources/Cantrip/DeployHolds.swift",
         "Sources/Cantrip/ChildTabWaitQueue.swift",
+        "Sources/Cantrip/Session/ChatSessionWaitBound.swift",
         "Sources/Cantrip/CantripHomeDoneWhenLanding.swift",
         "Tests/DuplexVoiceTests/ReleaseTrainXCTests.swift",
         "Tests/DuplexVoiceTests/ChildTabTrainXCTests.swift",
@@ -2395,6 +2396,7 @@
           "Three children through one train: two merged with one build, the one that breaks a test in combination returned with the test named, gate stamps reused",
           "The install waits for a deploy hold and runs once when it clears",
           "An independent handoff on a wait-parked tab starts in a child tab while a dependsOn one stays queued",
+          "On a tab whose waits follow each other, a handoff that depends on none still running joins the turn after 30 minutes, and one that does depend stays queued",
           "A child-tab handoff not met only because its commit wasn't on origin/main is met after it lands, with no send-back"
         ]
       }

@@ -51,6 +51,7 @@ PENDING_UPDATE = "Sources/Cantrip/PendingUpdate.swift"
 TRAIN = "Sources/Cantrip/ReleaseTrain.swift"
 TRAIN_TABS = "Sources/Cantrip/ChildTabTrain.swift"
 WAIT_QUEUE = "Sources/Cantrip/ChildTabWaitQueue.swift"
+WAIT_BOUND = "Sources/Cantrip/Session/ChatSessionWaitBound.swift"
 LANDING = "Sources/Cantrip/CantripHomeDoneWhenLanding.swift"
 VOICE_FOOD = "Sources/Cantrip/VoiceDisplay/VoiceFood.swift"
 VOICE_GATEWAY = "Sources/Cantrip/DuplexVoiceGateway.swift"
@@ -870,6 +871,18 @@ CONTRACTS = [
          ("Sources/Cantrip/ChildTabCoordinator.swift", ["planQueueOfWaitingParent(parent)"])],
         (WAIT_QUEUE, "plan.explained(Self.independentOfWaitReason, kind: .fork)",
          "plan.explained(Self.independentOfWaitReason, kind: .queue)"),
+    ),
+    Contract(
+        "contract-wait-hold-has-a-limit",
+        "Upcoming's check offers every tab the work its waits held past the limit; work that depends on a running "
+        "wait, or on something that can't be checked, has no limit",
+        [("Sources/Cantrip/HomeUpcoming.swift",
+          ["for session in manager?.sessions ?? [] { session.takeWorkPastWaitHold() }"]),
+         (WAIT_BOUND, ["if running.contains(where: { names(need, $0.id, $0.title) }) { return .open }",
+                       "case .open: return nil"]),
+         (RECOVERY, ["if !waits.isEmpty, let item = nextPastWaitHold() {"])],
+        (WAIT_BOUND, "        case .open: return nil\n",
+         "        case .open: return queuedAt.addingTimeInterval(Self.waitHoldLimit)\n"),
     ),
     Contract(
         "contract-done-when-approval-is-typed",

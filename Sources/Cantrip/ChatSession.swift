@@ -133,6 +133,7 @@ final class ChatSession: ObservableObject {
     /// against. A running command sends many updates with the same command, so only new steps,
     /// changed commands or new notices need another look.
     var waitReadChecks: [String: (input: Int?, command: Int?, waits: Set<UUID>)] = [:]
+    var waitHoldDeliveredAt: Date?
     /// Queued handoffs already offered to the turn during this pause (`deliverQueuedAtPause`); a
     /// new pause clears it, so one the backend refused is tried again then, not in a loop.
     var pauseDeliveryAttempted: Set<UUID> = []
@@ -1221,6 +1222,7 @@ final class ChatSession: ObservableObject {
         let predecessor = injectionTask
         let wasWaiting = isWaitingOnBackgroundWatchers
         let waitNotice = item.waitNotice != nil
+        let heldPreface = sendNow || parallel ? nil : waitHoldPreface(for: item)
         pendingInjections.insert(item.id)
         deliveryStatus = sendNow ? "Sending now..." : waitNotice ? "Delivering a waiter notice into the current turn..."
             : atPause ? "Delivering a queued handoff at a pause..."
@@ -1279,7 +1281,7 @@ final class ChatSession: ObservableObject {
                 let delivered = item.replyTo.map { self.replyContextNote(for: $0) + "\n\n" + deliveredBase } ?? deliveredBase
                 let text = parallel ? MessageRoutingPolicy.parallelDelivery(delivered)
                     : waitNotice && !sendNow ? Self.waitNoticePreface + "\n\n" + delivered
-                    : atPause && !self.isQueuedSteeringNote(item) ? Self.pauseDeliveryPreface + "\n\n" + delivered : delivered
+                    : heldPreface.map { $0 + "\n\n" + delivered } ?? (atPause && !self.isQueuedSteeringNote(item) ? Self.pauseDeliveryPreface + "\n\n" + delivered : delivered)
                 let result = await withCheckedContinuation { continuation in
                     let resume = { (result: MidTurnDelivery) in continuation.resume(returning: result) }
                     sendNow ? self.activeBackend.sendNowMidTurn(text, completion: resume)

@@ -81,6 +81,17 @@ struct UpcomingRecords: Codable, Equatable {
     var steps: [ScheduledStep] = []
     var waits: [RegisteredWait] = []
     var macJobs: [String: MacJobNote] = [:]
+    /// Waits that ended in the last week, newest last. Optional: older records lack it.
+    var endedWaits: [EndedWait]?
+}
+
+/// A wait that ended or was stopped, so queued work that depends on it can be told from work that
+/// depends on one still running (`ChatSession.waitDependency`).
+struct EndedWait: Codable, Equatable {
+    var id: UUID
+    var title: String
+    var tabID: UUID?
+    var endedAt: Date
 }
 
 /// `~/.cache/Cantrip/home/upcoming.json` (0600, in Home's 0700 folder). Finished steps are kept a
@@ -115,6 +126,7 @@ struct UpcomingStore {
     func save(_ records: UpcomingRecords, now: Date = Date()) throws {
         var kept = records
         kept.steps.removeAll { $0.status != .scheduled && ($0.finishedAt ?? now) < now.addingTimeInterval(-86_400) }
+        kept.endedWaits = kept.endedWaits.map { Array($0.filter { $0.endedAt > now.addingTimeInterval(-7 * 86_400) }.suffix(200)) }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .secondsSince1970
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

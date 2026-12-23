@@ -187,6 +187,8 @@ final class HomeUpcoming {
             runHandoffCheck(check)
         }
         reapWaits()
+        // A tab whose waits follow each other never reaches its queue by itself.
+        for session in manager?.sessions ?? [] { session.takeWorkPastWaitHold() }
         _ = ResourceLeaseManager.shared.reapExpiredAndDead()
         Task { @MainActor in
             await GoalEngine.shared.tick()
@@ -195,6 +197,13 @@ final class HomeUpcoming {
 
     /// Every wait Cantrip lists now, ended ones included until they're reaped (`DeployHolds`).
     var registeredWaits: [RegisteredWait] { records.waits }
+    /// Waits that ended or were stopped in the last week.
+    var endedWaits: [EndedWait] { records.endedWaits ?? [] }
+
+    private func noteEnded(_ waits: [RegisteredWait]) {
+        let date = now()
+        records.endedWaits = Array((endedWaits + waits.map { EndedWait(id: $0.id, title: $0.title, tabID: $0.tabID, endedAt: date) }).suffix(200))
+    }
 
     func hasActiveWait(id: UUID) -> Bool {
         records.waits.contains { $0.id == id }
@@ -293,6 +302,7 @@ final class HomeUpcoming {
         }
         let gone = Set(ended.map(\.0.id))
         records.waits.removeAll { gone.contains($0.id) }
+        noteEnded(ended.map(\.0))
         persist()
         for (wait, how) in ended {
             Log.write("upcoming: wait \(Self.short(wait.id)) ended: \(how)")
@@ -577,6 +587,7 @@ final class HomeUpcoming {
             }
             Self.stop(pid: wait.pid, ownGroup: wait.ownGroup, rows: processes(fresh: true))
             records.waits.removeAll { $0.id == wait.id }
+            noteEnded([wait])
             persist()
             Log.write("upcoming: stopped registered wait \(Self.short(wait.id)) (process \(wait.pid)); cancelled, so no tab is woken")
             if let tabID = wait.tabID { notifyTabWaitsChanged(for: [tabID]) }

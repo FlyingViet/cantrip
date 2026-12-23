@@ -165,7 +165,7 @@ extension ChatSession {
         if queuePaused { return "queue stopped" }
         if queueHeldByFailedRun { return "queue waiting for Continue" }
         if drainWaitsForNetwork { return "queue waiting for the network" }
-        if holdsQueueForActiveWaits, !queued.contains(where: runsDuringActiveWaits) {
+        if holdsQueueForActiveWaits, !queued.contains(where: { runsDuringActiveWaits($0) || isPastWaitHold($0) }) {
             let waits = activeWaits
             if let first = waits.first {
                 return waits.count == 1
@@ -244,7 +244,7 @@ extension ChatSession {
             if !isStreaming, !queued.isEmpty {
                 drainQueue()
             }
-        } else if !isStreaming, !queued.isEmpty, !queued.contains(where: runsDuringActiveWaits),
+        } else if !isStreaming, !queued.isEmpty, !queued.contains(where: { runsDuringActiveWaits($0) || isPastWaitHold($0) }),
                   !queuePaused, !queueHeldByFailedRun, !hasRestoredInterruptedRun,
                   !autoResumePending, !awaitsLaunchResume, !childMergeHold {
             deliveryStatus = Self.activeWaitQueueStatus(for: waits)
@@ -1147,9 +1147,10 @@ extension ChatSession {
         // Home handoffs keep their own turn so stopping one never stops another request.
         let handoffs = Set(CantripHomeDelegations.shared.allHandoffs
             .filter { $0.isActive && $0.tabID == id }.map(\.prompt))
+        let waiting = hasActiveWaits
         let excluded = Set(queued.indices.filter {
             queued[$0].id == routingItemID || pendingInjections.contains(queued[$0].id)
-                || runsDuringActiveWaits(queued[$0])
+                || runsDuringActiveWaits(queued[$0]) || (waiting && isPastWaitHold(queued[$0]))
                 || handoffs.contains(queued[$0].text)
         })
         return QueueGroupingPolicy.candidateIndices(queued.map(\.text), excluded: excluded)
@@ -1281,6 +1282,11 @@ extension ChatSession {
             if let noticeItem = nextQueuedWaitNotice() {
                 return startQueued([noticeItem])
             }
+            // What they have held long enough and doesn't depend on them runs now.
+            if !waits.isEmpty, let item = nextPastWaitHold() {
+                Log.write("queue: item \(item.id.uuidString.prefix(8)) was held by this tab's waits for \(Int(Self.waitHoldLimit / 60)) min; it runs now")
+                return startQueued([item], preamble: waitHoldPreface(for: item))
+            }
             if !waits.isEmpty {
                 deliveryStatus = Self.activeWaitQueueStatus(for: waits)
                 scheduleQueuePlanning()
@@ -1301,14 +1307,14 @@ extension ChatSession {
         }
     }
 
-    func startQueued(_ group: [QueuedPrompt]) {
+    func startQueued(_ group: [QueuedPrompt], preamble: String? = nil) {
         guard let next = group.first else { return }
         let rest = Array(group.dropFirst())
         if rest.isEmpty {
             councilMode
                 ? sendCouncil(next.text, includesAmbientContext: next.includesAmbientContext,
                               consumesStagedContext: false, queuedItem: next, replyTo: next.replyTo)
-                : send(next.text, includesAmbientContext: next.includesAmbientContext,
+                : send(next.text, preamble: preamble, includesAmbientContext: next.includesAmbientContext,
                        consumesStagedContext: false, queuedItem: next, replyTo: next.replyTo)
             removeQueued(next)
             deliveryStatus = "Sent the next queued message."

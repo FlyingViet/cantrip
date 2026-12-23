@@ -16,7 +16,15 @@ final class ChildTabWaitQueueXCTests: XCTestCase {
             prompts.append(request.prompt)
             sink = onEvent
         }
-        func cancel() {}
+        var takesInput = false
+        var injected: [String] = []
+        var cancelled = 0
+        var supportsMidTurnInjection: Bool { takesInput && sink != nil }
+        func injectMidTurn(_ prompt: String, completion: @escaping (MidTurnDelivery) -> Void) {
+            injected.append(prompt)
+            completion(.accepted(messageID: nil))
+        }
+        func cancel() { cancelled += 1 }
         func reset() {}
         func finish(_ text: String) {
             let current = sink
@@ -316,5 +324,144 @@ final class ChildTabWaitQueueXCTests: XCTestCase {
         XCTAssertEqual(parent.queuePlans[itemA.id]?.kind, .fork)
         XCTAssertEqual(parent.queuePlans[itemA.id]?.reason, ChildTabCoordinator.independentOfWaitReason)
         XCTAssertEqual(parent.queuePlans[itemB.id]?.kind, .wait, "exclusive deploy wait stays .wait")
+    }
+
+    /// A tab whose waits follow each other for hours: its turn never ends, so its queue never runs
+    /// by itself. What doesn't depend on a running wait goes in once it has waited half an hour;
+    /// what does stays held. (Bound: `ChatSession.waitHoldLimit`, checked every 15 s.)
+    @MainActor
+    func testBackToBackWaitsHoldIndependentWorkNoLongerThanTheLimit() async throws {
+        let setup = try holdSetup()
+        defer { setup.restore() }
+        let (manager, upcoming, tab, backend) = (setup.manager, setup.upcoming, setup.tab, setup.backend)
+        tab.submitRemote("Run the overnight benchmarks", mode: .queue)
+        await waitUntil("the turn starts") { backend.prompts.count == 1 && tab.isStreaming }
+
+        // One wait ends (its notice joins the turn), the next is already running.
+        let first = try addWait("Waits for benchmark one to finish", to: tab, upcoming)
+        let independent = try queueHandoff("Fix the red parser test", in: tab, minutesAgo: 29)
+        let onEnded = try queueHandoff("Rank the first results", dependsOn: "the wait “\(first.title)”", in: tab, minutesAgo: 300)
+        let second = try addWait("Waits for benchmark two to finish", to: tab, upcoming)
+        let onRunning = try queueHandoff("Rank the second results", dependsOn: "wait:\(second.id.uuidString.prefix(8))", in: tab, minutesAgo: 300)
+        let onOther = try queueHandoff("Publish it", dependsOn: "the parser rewrite in this tab", in: tab, minutesAgo: 300)
+        tab.queued.append(QueuedPrompt(text: "And then clean up", includesAmbientContext: false, queuedAt: Date().addingTimeInterval(-300 * 60)))
+        _ = try upcoming.cancel("wait:\(first.id.uuidString)")
+
+        upcoming.tick()
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(backend.injected.count, 0, "29 minutes: still within the limit")
+
+        // Two minutes later the independent handoff is past it. The benchmark isn't interrupted.
+        upcoming.now = { Date().addingTimeInterval(2 * 60) }
+        upcoming.tick()
+        await waitUntil("the independent handoff joins the running turn", timeout: 5) { backend.injected.count == 1 }
+        XCTAssertTrue(backend.injected.first?.contains(independent.text) == true)
+        XCTAssertTrue(backend.injected.first?.contains(second.title) == true, "it names the wait to leave running")
+        XCTAssertTrue(tab.isStreaming)
+        XCTAssertEqual(backend.prompts.count, 1, "the running turn went on")
+        XCTAssertEqual(backend.cancelled, 0)
+
+        await waitUntil("that delivery is recorded", timeout: 5) { tab.pendingInjections.isEmpty }
+
+        // The handoff whose wait ended counts from that end; the others stay however long it takes.
+        upcoming.now = { Date().addingTimeInterval(31 * 60) }
+        upcoming.tick()
+        await waitUntil("the handoff whose wait ended joins the turn", timeout: 5) { backend.injected.count == 2 }
+        XCTAssertTrue(backend.injected.last?.contains(onEnded.text) == true)
+        for hours in 1...6 {
+            upcoming.now = { Date().addingTimeInterval(Double(hours) * 3_600) }
+            upcoming.tick()
+        }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(backend.injected.count, 2)
+        XCTAssertEqual(tab.queued.map(\.id).prefix(2), [onRunning.id, onOther.id])
+        XCTAssertEqual(tab.queued.last?.text, "And then clean up", "the user's own message still means after this")
+        XCTAssertEqual(manager.sessions.count, 1)
+    }
+
+    /// The same tab between turns: parked on a wait, with a queue that would only move once it ends.
+    @MainActor
+    func testAParkedTabStartsIndependentWorkAtTheLimitAndKeepsDependentWork() async throws {
+        let setup = try holdSetup()
+        defer { setup.restore() }
+        let (upcoming, tab, backend) = (setup.upcoming, setup.tab, setup.backend)
+        let wait = try addWait("Waits for the nightly benchmark", to: tab, upcoming)
+        let dependent = try queueHandoff("Rank the results", dependsOn: "wait:\(wait.id.uuidString.prefix(8))", in: tab, minutesAgo: 300)
+        let independent = try queueHandoff("Fix the red parser test", in: tab, minutesAgo: 31)
+        upcoming.tick()
+        await waitUntil("the independent handoff starts", timeout: 5) { backend.prompts.count == 1 }
+        XCTAssertTrue(backend.prompts.first?.contains(independent.text) == true)
+        XCTAssertTrue(backend.prompts.first?.contains(wait.title) == true, "it names the wait to leave running")
+        XCTAssertEqual(tab.queued.map(\.id), [dependent.id])
+        XCTAssertEqual(tab.queueHoldReason, "waiting on “\(wait.title)”")
+        XCTAssertEqual(tab.activeWaits.map(\.id), [wait.id], "the wait goes on")
+    }
+
+    private struct HoldSetup {
+        let manager: SessionManager, upcoming: HomeUpcoming, tab: ChatSession, backend: FixtureBackend
+        let restore: () -> Void
+    }
+
+    /// One throwaway project tab without child tabs, and its own Upcoming list.
+    @MainActor
+    private func holdSetup() throws -> HoldSetup {
+        let settings = AppSettings.shared
+        let saved = (settings.backend, settings.memoryEnabled, settings.voiceMode, settings.attachScreen, settings.childTabsAutoFork,
+                     settings.copilotPath, settings.claudePath, settings.codexPath)
+        let stub = tempRoot.appendingPathComponent("router-stub.sh")
+        try "#!/bin/sh\nexit 9\n".write(to: stub, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stub.path)
+        (settings.backend, settings.memoryEnabled, settings.voiceMode, settings.attachScreen, settings.childTabsAutoFork) = (.copilot, false, false, false, false)
+        (settings.copilotPath, settings.claudePath, settings.codexPath) = (stub.path, stub.path, stub.path)
+        NetworkMonitor.shared.setOnlineForTesting(true)
+        func session(_ id: UUID, _ backend: FixtureBackend) -> ChatSession {
+            let session = ChatSession(id: id, copilotBackend: backend,
+                                      backendOverrides: Dictionary(uniqueKeysWithValues: BackendKind.allCases.map { ($0, backend as Backend) }),
+                                      makeJournal: { _ in try RunJournal(sessionID: UUID()) })
+            session.messages = []
+            return session
+        }
+        let backend = FixtureBackend()
+        backend.takesInput = true
+        let tab = session(UUID(), backend)
+        tab.workdir = tempRoot.path
+        let home = session(ChatSession.cantripHomeID, FixtureBackend())
+        let manager = SessionManager(homeSession: home, familiarSession: session(ChatSession.familiarID, FixtureBackend()),
+                                     homeBackgroundSession: session(ChatSession.cantripHomeBackgroundID, FixtureBackend()))
+        manager.sessions = [tab]
+        let upcoming = HomeUpcoming()
+        upcoming.store = UpcomingStore(url: tempRoot.appendingPathComponent("upcoming-hold.json"))
+        upcoming.start(manager: manager)
+        tab.upcoming = upcoming
+        return HoldSetup(manager: manager, upcoming: upcoming, tab: tab, backend: backend) {
+            upcoming.stop()
+            for wait in upcoming.registeredWaits { _ = try? upcoming.cancel("wait:\(wait.id.uuidString)") }
+            for session in manager.sessions { session.cancel() }
+            home.cancel()
+            (settings.backend, settings.memoryEnabled, settings.voiceMode, settings.attachScreen, settings.childTabsAutoFork,
+             settings.copilotPath, settings.claudePath, settings.codexPath) = saved
+        }
+    }
+
+    /// A real process to wait for; cancelling the wait stops it.
+    @MainActor
+    private func addWait(_ title: String, to tab: ChatSession, _ upcoming: HomeUpcoming) throws -> RegisteredWait {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        process.arguments = ["600"]
+        try process.run()
+        var wait = RegisteredWait(title: title, pid: process.processIdentifier,
+                                  processStart: try XCTUnwrap(HomeUpcoming.processStart(process.processIdentifier)))
+        wait.tabID = tab.id
+        return try upcoming.addWait(wait)
+    }
+
+    @MainActor
+    private func queueHandoff(_ goal: String, dependsOn: String? = nil, in tab: ChatSession, minutesAgo: Double) throws -> QueuedPrompt {
+        let text = try CantripHomeHandoffBrief(goal: goal, context: [], constraints: [], doneWhen: "Tests pass.", dependsOn: dependsOn)
+            .composed(origin: .home(request: nil))
+        let item = QueuedPrompt(text: text, includesAmbientContext: false, queuedAt: Date().addingTimeInterval(-minutesAgo * 60))
+        tab.queued.append(item)
+        return item
     }
 }

@@ -779,6 +779,16 @@ and its row names the wait (*Waits for “…” to end*; `dependsOn` naming
 `wait:1A2B3C4D` matches that wait). Your own queued messages keep their place:
 Queue means "after this".
 
+Waits can't hold independent work without end, also on a tab that always has
+one running and so never ends its turn. A handoff that couldn't start in a
+child tab goes into the tab itself 30 minutes after it was queued: the agent
+finishes its current step, then takes it, and leaves the waits running. If the
+tab is between turns, it runs as the next turn. For a handoff that depends on
+a wait, the 30 minutes start when that wait ends. Cantrip looks every 15
+seconds and leaves a minute between two of them, so later ones follow one by
+one. Whatever depends on a wait still running, or on something Cantrip can't
+check, stays queued. `cantrip queue list` shows the time an item goes in.
+
 ### Background waiters
 
 After starting a long external build, TestFlight upload, download, or similar

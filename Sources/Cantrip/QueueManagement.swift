@@ -242,6 +242,9 @@ enum QueueManagementService {
             if let plan = session.queuePlans[item.id] {
                 entry["plan"] = plan.snapshot
             }
+            if session.hasQueueHoldingActiveWaits, let ends = session.waitHoldEnds(item) {
+                entry["waitHoldEnds"] = ends.timeIntervalSince1970
+            }
             return entry
         }
         var snapshot: [String: Any] = [
@@ -350,6 +353,9 @@ enum QueueManagementService {
             if session.isDeliveringQueued(item.id) { meta.append("delivering") }
             let deps = ChatSession.extractDependencies(from: [item.text])
             if !deps.isEmpty { meta.append("dependsOn: \(deps.joined(separator: "; "))") }
+            if session.hasQueueHoldingActiveWaits, let ends = session.waitHoldEnds(item) {
+                meta.append("goes in by \(HomeUpcoming.clock(ends)) even if a wait still runs")
+            }
             lines.append("  #\(index + 1) [\(meta.joined(separator: " · "))]")
             let body = full ? item.text : TabInsight.clip(item.text, head: 360, tail: 0)
             lines.append("      \(body.replacingOccurrences(of: "\n", with: "\n      "))")
