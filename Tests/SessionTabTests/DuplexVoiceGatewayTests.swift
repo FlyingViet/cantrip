@@ -733,7 +733,7 @@ extension SessionTabTests {
             }
         }
         try duplexCheck(sawUserFinal, "received final user transcript from Speech I/O worker")
-        try duplexCheck(delegatedPrompt.get() == "Check latest TestFlight build status", "Cantrip Home received clean delegated prompt")
+        try duplexCheck(delegatedPrompt.get() == DuplexVoiceConversationContext.requestLead + "Check latest TestFlight build status", "Cantrip Home received clean delegated prompt")
         try duplexCheck(delegatedKind.get() == "home", "task handoff routed to Cantrip Home (not trapped in Familiar)")
         try duplexCheck(sawDelegateResult, "client received Cantrip Home delegate.result")
         try duplexCheck(sawSummaryTranscript, "Voice Brain summarized Cantrip result aloud")

@@ -200,11 +200,15 @@ extension SessionTabTests {
         settings.remoteControlEnabled = true
         let paired = try await ask(["command": "pair"])
         let token = try RemoteTokenFile.load()
-        precondition(paired["token"] as? String == token && paired["tokenStore"] as? String == "file"
+        // Pairing hands out a one-time ticket: the token itself never leaves the Mac this way.
+        precondition(paired["token"] == nil && (paired["ticket"] as? String)?.hasPrefix("ctpt_") == true
+                     && paired["fingerprint"] as? String == token.map(RemoteLANProtocol.tokenFingerprint)
+                     && paired["tokenStore"] as? String == "file"
                      && !(paired["name"] as? String ?? "").isEmpty && paired["addresses"] is [String], "\(paired)")
         let rotated = try await ask(["command": "pair", "rotate": true])
         let stored = try RemoteTokenFile.load()
-        precondition(rotated["token"] as? String != token && rotated["token"] as? String == stored)
+        precondition(stored != nil && stored != token && rotated["token"] == nil
+                     && rotated["fingerprint"] as? String == stored.map(RemoteLANProtocol.tokenFingerprint))
         let refusal5 = await refused(["command": "dance"])
         precondition(refusal5?.contains("Unknown command") == true)
         try await testAppConnection(ask: ask, refused: refused, token: stored)
