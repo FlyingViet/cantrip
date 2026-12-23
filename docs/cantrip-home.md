@@ -188,6 +188,11 @@ waits for an install" (the change is built or staged and its proofs need it
 installed), "waits for a scheduled run" or "waits for you"; nothing is sent
 back for those.
 
+Every quote the checker gives as evidence has to be in the replies word for word;
+only formatting (backticks, bold, table bars, quote marks, dashes) may differ, so a
+changed number or commit ID never counts. A verdict with a quote that isn't there is
+asked for once more, naming that quote, at most once per check.
+
 When every cloud router in the fallback order fails (all at their quotas), a model
 on your own server grades instead, under the same evidence and approval rules, and
 the card and history say so ("Graded by the local model … because every cloud

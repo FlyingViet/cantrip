@@ -42,7 +42,7 @@ extension CantripHomeDoneWhen {
     "required":["met","missing","issue","evidence","approval","needsUser","waitingFor","confidence"],\
     "properties":{"met":{"type":"boolean"},"missing":{"type":"string","maxLength":400},\
     "issue":{"type":"string","enum":["","missingEvidence","failedCheck"]},\
-    "evidence":{"type":"array","maxItems":12,"items":{"type":"string","maxLength":240}},\
+    "evidence":{"type":"array","maxItems":12,"items":{"type":"string","maxLength":\(quoteLimit)}},\
     "approval":{"type":"string"},"needsUser":{"type":"boolean"},\
     "waitingFor":{"type":"string","enum":["","install","schedule","user"]},"confidence":{"type":"number"}}}
     """

@@ -769,6 +769,15 @@ CONTRACTS = [
          "encoder.outputFormatting = []"),
     ),
     Contract(
+        "contract-done-when-asks-again-once",
+        "a refused Done when verdict is asked for again at most once per check, and only a refused one",
+        [("Sources/Cantrip/CantripHomeDoneWhen.swift",
+          ["guard !asked, let again = retry(input, after: error, answer: answer) else { return nil }", "asked = true"]),
+         ("Sources/Cantrip/CantripHomeDoneWhenEvidence.swift",
+          ["guard case MessageRoutingError.rejected = error, let verdict = try? Verdict.parse(answer) else { return nil }"])],
+        ("Sources/Cantrip/CantripHomeDoneWhen.swift", "guard !asked, let again", "guard let again"),
+    ),
+    Contract(
         "contract-release-train-blames-and-holds",
         "the train installs only on a clear readiness, finds a failing child by halving and tests the target "
         "itself before blaming the first child, needs trust, and doesn't re-run a returned child's unchanged branch",

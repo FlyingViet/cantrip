@@ -148,31 +148,6 @@ enum CantripHomeDoneWhen {
         }
     }
 
-    /// Whether a quoted piece of evidence is in the replies. Models trim quotes: they drop Markdown
-    /// emphasis, change case, join fragments with "…", add a label ("Zero-arg run: \"…\"") or skip a
-    /// clause. So the quote is split into clauses (at quote marks, ellipses, commas, semicolons and
-    /// arrows) and counts when its clauses found verbatim (after that normalization) cover at least
-    /// 60% of its text, one of them 12+ characters. A claim the replies don't make still fails.
-    static func grounded(_ quote: String, in replies: [String]) -> Bool {
-        func normalized(_ text: String) -> String {
-            var text = text.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "__", with: "")
-            for (from, to) in [("\u{2018}", "'"), ("\u{2019}", "'"), ("\u{201C}", "\""), ("\u{201D}", "\"")] {
-                text = text.replacingOccurrences(of: from, with: to)
-            }
-            return text.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
-        }
-        let haystacks = replies.map(normalized)
-        let separators = CharacterSet(charactersIn: "\"\u{201C}\u{201D},;\u{2192}\u{2026}")
-        let clauses = quote.replacingOccurrences(of: "...", with: "\u{2026}")
-            .components(separatedBy: separators)
-            .map { normalized($0).trimmingCharacters(in: CharacterSet(charactersIn: " .:-()")) }
-            .filter { $0.count >= 6 }
-        let found = clauses.filter { clause in haystacks.contains { $0.contains(clause) } }
-        let total = clauses.reduce(0) { $0 + $1.count }
-        guard total > 0, let longest = found.map(\.count).max(), longest >= 12 else { return false }
-        return Double(found.reduce(0) { $0 + $1.count }) >= 0.6 * Double(total)
-    }
-
     struct Input: Encodable, Equatable {
         let doneWhen: String
         let goal: String?
@@ -183,6 +158,15 @@ enum CantripHomeDoneWhen {
         var provedLater: [String]? = nil
         /// What the user typed to the tab during this task, oldest first (`ownerMessages(_:)`).
         var ownerMessages: [String]? = nil
+        /// Quotes of a refused verdict, when it is asked for again (`retry`).
+        var rejectedQuotes: [String]? = nil
+
+        func encoded() throws -> String {
+            let encoder = JSONEncoder()
+            // Escaped slashes ("origin\\/main") got copied into quotes, which then weren't in the replies.
+            encoder.outputFormatting = .withoutEscapingSlashes
+            return String(decoding: try encoder.encode(self), as: UTF8.self)
+        }
     }
 
     /// What happens next for a handoff whose tab finished.
@@ -453,17 +437,20 @@ enum CantripHomeDoneWhen {
 
     /// The real check: one tool-free inference with Home's router, through its fallback order (a
     /// backend at its quota, or one whose answer isn't a verdict, hands the check to the next), then
-    /// the user's own local model (`gradedLocallyIfNeeded`).
+    /// the user's own local model (`gradedLocallyIfNeeded`). A verdict refused for its quotes is
+    /// asked for once more, at most once per check (`retry`).
     /// Tests replace it.
     @MainActor static var check: (Input, MessageRouter.Provider) async throws -> Verdict = { input, provider in
-        let encoder = JSONEncoder()
-        // Escaped slashes ("origin\\/main") got copied into quotes, which then weren't in the replies.
-        encoder.outputFormatting = .withoutEscapingSlashes
-        let text = String(decoding: try encoder.encode(input), as: UTF8.self)
+        let text = try input.encoded()
         let parse = { try Verdict.parse($0, input: input) }
+        var asked = false
         return try await gradedLocallyIfNeeded(text, provider: provider, parse: parse) {
             try await MessageRouter.decide(input: text, instructions: instructions, provider: provider,
-                                           timeout: 45, maxTokens: 600, parse: parse)
+                                           timeout: 45, maxTokens: 600, parse: parse) { error, answer in
+                guard !asked, let again = retry(input, after: error, answer: answer) else { return nil }
+                asked = true
+                return again
+            }
         }
     }
 }

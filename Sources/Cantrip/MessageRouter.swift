@@ -48,9 +48,11 @@ enum MessageRouter {
     /// One tool-free decision: `parse` reads each provider's answer, and in a chain the next
     /// provider runs when one fails, so an exhausted backend never decides for all of them.
     /// When every provider fails the error names each one and its reason; nothing passes silently.
+    /// `retry` may name what to ask the same provider once more after `parse` refused its answer.
     static func decide<T>(
         input: String, instructions: String, provider: Provider, timeout: TimeInterval = 12,
-        maxTokens: Int = 200, parse: (String) throws -> T
+        maxTokens: Int = 200, parse: (String) throws -> T,
+        retry: (Error, _ answer: String) -> (input: String, instructions: String)? = { _, _ in nil }
     ) async throws -> T {
         guard case .chain(let providers) = provider else {
             let answer = try await completion(input: input, instructions: instructions, provider: provider,
@@ -58,7 +60,10 @@ enum MessageRouter {
             do { return try parse(answer) } catch {
                 let shown = SecretRedaction.redact(answer).replacingOccurrences(of: "\n", with: " ")
                 Log.write("router: \(provider.label) answer isn't a valid decision (\(answer.utf8.count) bytes): \(shown.prefix(200))")
-                throw error
+                guard let again = retry(error, answer) else { throw error }
+                Log.write("router: asking \(provider.label) once more: \(error.localizedDescription)")
+                return try await decide(input: again.input, instructions: again.instructions, provider: provider,
+                                        timeout: timeout, maxTokens: maxTokens, parse: parse)
             }
         }
         var failures: [String] = []
@@ -66,7 +71,7 @@ enum MessageRouter {
             try Task.checkCancellation()
             do {
                 return try await decide(input: input, instructions: instructions, provider: candidate,
-                                        timeout: timeout, maxTokens: maxTokens, parse: parse)
+                                        timeout: timeout, maxTokens: maxTokens, parse: parse, retry: retry)
             } catch is CancellationError {
                 throw CancellationError()
             } catch {

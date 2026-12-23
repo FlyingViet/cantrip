@@ -152,6 +152,8 @@
   "contract-deploy-holds-keep-installs-away": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Headless's idle count restarts under a deploy hold, GracefulRestart refuses --now and returns before relaunch while one is active, and PendingUpdate keeps a staged build staged at launch under one"},
   "contract-done-when-reads-outcome-block": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the Done when input looks for the closing Outcome block in the whole reply, not only in its last characters"},
   "contract-done-when-cards-survive-restart": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a restart restores Home's messages back to its cards still to be re-checked, not only the last few"},
+  "suite-done-when-evidence": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "DoneWhenEvidenceXCTests: sanitized copies of six verdicts refused on 2026-12-22, on the real input builder, router (scripted CLI), and parser: three quotes copied without backticks are accepted in one call; three stitched or reworded quotes are still not evidence and are asked for once more; an invented quote is refused after one more call for the whole check; every digit of every genuine quote changed, doubled or dropped, another or cut commit ID, a moved number and a skipped negation are refused. The match before the fix is kept in the test as its negative control"},
+  "contract-done-when-asks-again-once": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a refused Done when verdict is asked for again at most once per check"},
   "contract-done-when-input-keeps-slashes": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the Done when input is written without escaped slashes, so a copied quote matches the reply"},
   "contract-release-train-blames-and-holds": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "ReleaseTrainDeploy.step installs only when clear, the train halves to find the child that brought a failure in and tests the target alone before blaming the first child, ChildTabTrain needs the config trusted and skips a returned child's unchanged branch"},
   "contract-wait-holds-only-dependent-work": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "ChildTabWaitQueue gives a dependsOn handoff a queue plan and an independent Home handoff a child-tab plan on a wait-parked tab, and considerAutoFork plans that queue first"},
@@ -529,6 +531,14 @@
    "status": "fixed",
    "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-21: found by replaying 28 real handoffs. DoneWhenGradingXCTests pass. Negative control seen: with slashes escaped again, testAProofWithSlashesCopiedFromTheInputIsAccepted is rejected ('Pushed 1a2b3c4d..5e6f7a8b HEAD to origin\\/main')."},
    "obligations": ["suite-done-when-grading", "contract-done-when-input-keeps-slashes"]
+  },
+  {
+   "id": "done-when-one-misquote-discarded-the-verdict",
+   "title": "Finished handoffs ended without a verdict: replies put test names and versions in backticks, the checker quoted them without, the quote match kept the backticks and so missed whole clauses, and one missed quote threw the verdict away with nothing asked again. The same match let a changed number through when enough of the rest matched. Quotes are now compared word by word without formatting, and a refused verdict is asked for once more (fix)",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "fixed",
+   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-22: in no installed host build yet. Found in eight real refusals of 2026-12-22: three differed from the reply only by backticks, five joined lines or added words. DoneWhenEvidenceXCTests 5/5 pass. Negative controls seen: with the old match and no second question, the replayed verdicts are refused ('quoted evidence isn't in the replies') and 'make check passed (0 issues in 3392 ms), 14 of 14 runs' and '8,808' for '7,808' are accepted. Five real handoffs replayed twice with the real checker model: the old match refused 6 of 10 verdicts, the new one none after at most one second question (needed in 4)."},
+   "obligations": ["suite-done-when-evidence", "contract-done-when-asks-again-once"]
   },
   {
    "id": "home-could-not-change-a-tabs-model",
