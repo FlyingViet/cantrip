@@ -3,6 +3,7 @@ import XCTest
 /// Drives Suggestions, Dashboard and Companion against a paired host. Skips unless the runner
 /// passes `FAMILIAR_QA_URL` and `FAMILIAR_QA_TOKEN` (loopback only), so CI never pairs a live Mac.
 /// `FAMILIAR_QA_APPROVE_TOPIC` / `FAMILIAR_QA_DISMISS_TOPIC` act on the card with that topic key.
+/// `FAMILIAR_QA_OUTCOME_ENDING` is text only the end of a long result has (FamiliarSuggestionSimulatorHost).
 final class FamiliarSectionsUITests: XCTestCase {
     private func launch(section: String?) throws -> XCUIApplication {
         let env = ProcessInfo.processInfo.environment
@@ -118,6 +119,18 @@ final class FamiliarSectionsUITests: XCTestCase {
         _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: finished, object: state)], timeout: 600)
         outcome.swipeUpUntilVisible(app)
         shot("approve-after")
+        // A long result is folded on the card, and "Show all" opens the whole of it there.
+        let showAll = element(app, "familiar.approval.showAll")
+        if let ending = ProcessInfo.processInfo.environment["FAMILIAR_QA_OUTCOME_ENDING"] {
+            XCTAssertFalse(outcome.label.contains(ending))
+            showAll.swipeUpUntilVisible(app)
+            XCTAssertTrue(showAll.exists, "a long result has no Show all")
+            showAll.tap()
+            let whole = NSPredicate(format: "label CONTAINS %@", ending)
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: whole, object: outcome)], timeout: 10), .completed)
+            showAll.swipeUpUntilVisible(app)
+            shot("approve-after-show-all")
+        }
     }
 
     func testDismissSuggestion() throws {

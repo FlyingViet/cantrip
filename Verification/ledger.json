@@ -116,6 +116,7 @@
   "suite-tab-model-cli": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "TabModelCLIXCTests: cantrip tab model get and set through the real CLI socket and HostControl, revision-checked, refusals for stale revisions, unknown models and backends and unrelated tabs; inherited pins survive a same-selection re-save and stay off the wire"},
   "contract-tab-model-revision-checked-and-guarded": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "cantrip tab model resolves the tab with the steer/pause authorization, saves through the revision-checked updateModelSettings, refuses unverified callers, keeps a re-saved inherited pin inherited and keeps inherited off the wire"},
   "suite-main-thread-watch": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "MainThreadWatchXCTests: a real command run on the main thread is reported once with the caller's file and line, the command's name without its arguments and the time waited, and one run off the main thread is not; a ping left unanswered for 2 s is one stall until it is answered, with at most 24 samples an hour and two being written at once; every stall logs its sample's path or the reason it has none; the sample names every thread"},
+  "contract-familiar-approved-card-keeps-whole-result": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "an approved card stores the whole reply and folds a long one behind Show all"},
   "contract-familiar-approve-route-takes-long-edits": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the approve route takes a body as long as the longest edited request; the other card actions stay at 4 KB"},
   "diff-familiar-suggestion-request-whole": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real HomeSuggestions, given requests of 1,200 to 6,001 characters, approves each whole with its ending or refuses it unsaved over 6,000, as the reference does; it never cuts one"},
   "contract-familiar-approve-route-passes-edit": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the suggestions route passes the request's edited prompt to HomeSuggestions.accept and starts the work from the suggestion it returns"},
@@ -452,6 +453,14 @@
    "status": "fixed",
    "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-22: 22 of the last 100 saved cards held a request of exactly 1,200 characters, and Familiar replied that a message was cut off. Controls seen failing: with the request cut at 1,200 again and the 4 KB approve body back, testALongRequestReachesFamiliarsChatWholeOverHTTP finds the suggested request cut and the edited one refused, and recorded requests disagree with the reference. FamiliarSuggestionSimulatorHost runs the real app against the real server with only the model simulated."},
    "obligations": ["diff-familiar-suggestion-request-whole", "suite-familiar-approvals", "contract-familiar-approve-route-takes-long-edits"]
+  },
+  {
+   "id": "familiar-approved-result-cut",
+   "title": "The result on an approved Familiar card stopped after 600 characters, with the rest only in the chat",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "unresolved",
+   "install": {"host": "n/a", "clients": "pending install", "evidence": "2026-12-22: FamiliarCompanionTests.testALongReplyStaysWholeOnTheCardBehindShowAll passes on the leased iPhone simulator, and fails with the 600-character cut back. FamiliarSectionsUITests.testApproveSuggestion approves a card in the real app against FamiliarSuggestionSimulatorHost: the 1,600-character request reaches the model whole, and Show all opens the whole reply. In build 52."},
+   "obligations": ["contract-familiar-approved-card-keeps-whole-result"]
   },
   {
    "id": "familiar-approve-edit-dismiss",
@@ -974,6 +983,7 @@
   }
  ],
  "unresolved_failures": [
+  {"id": "familiar-approved-result-pending-install", "entry": "familiar-approved-result-cut", "kind": "external wait", "summary": "Familiar builds before 52 still cut the result on an approved card.", "evidence": "2026-12-22: not seen on a phone yet.", "closes_when": "With build 52 on the phone, an approved card with a long result offers Show all and opens the whole of it."},
   {"id": "familiar-suggestion-request-pending-install", "entry": "familiar-suggestion-request-cut", "kind": "external wait", "summary": "The installed host still cuts suggested requests at 1,200 characters.", "evidence": "2026-12-22: not in an installed build yet; cards saved before the install stay cut.", "closes_when": "After an install, a saved suggestion holds a request over 1,200 characters with its ending."},
   {
    "id": "familiar-chat-opened-blank-outside-stamp",

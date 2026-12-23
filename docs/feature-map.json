@@ -1174,7 +1174,8 @@
       },
       "proof": {
         "assertions": [
-          "FamiliarSectionsUITests passes with TEST_RUNNER_FAMILIAR_QA_URL/_TOKEN set to a loopback paired host (it skips without them), and its screenshots show Home, Suggestions, Dashboard (with This week and Coming up) and Companion filled from that host"
+          "FamiliarSectionsUITests passes with TEST_RUNNER_FAMILIAR_QA_URL/_TOKEN set to a loopback paired host (it skips without them), and its screenshots show Home, Suggestions, Dashboard (with This week and Coming up) and Companion filled from that host",
+          "Run by hand with testApproveSuggestion against Tests/DuplexVoiceTests/FamiliarSuggestionSimulatorHost.swift: a card with a long request is approved, the whole request reaches the model, and Show all on the approved card opens the whole result"
         ]
       }
     },

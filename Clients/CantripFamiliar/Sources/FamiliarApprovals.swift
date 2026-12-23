@@ -39,7 +39,10 @@ enum FamiliarApprovalOutcome {
     }
 
     static let maximumKept = 20
-    static let outcomeCharacters = 600
+    /// The whole reply stays on the card (folded behind "Show all"); only a very long one is shortened.
+    static let outcomeCharacters = 8_000
+    /// Outcomes up to this long show unfolded.
+    static let foldedCharacters = 600
 
     /// The reply to `prompt`: the assistant turns after the last user turn that sent it.
     /// `streaming` is the session's live state; it only matters when this prompt is the latest one.
@@ -101,8 +104,19 @@ enum FamiliarApprovalOutcome {
     static func excerpt(_ text: String) -> String {
         let clean = FamiliarRedaction.redact(text)
         guard clean.count > outcomeCharacters else { return clean }
-        return String(clean.prefix(outcomeCharacters)).trimmingCharacters(in: .whitespacesAndNewlines) + "…"
+        return firstWords(of: clean, limit: outcomeCharacters)
     }
+
+    /// The start of `text`, ending after a whole word with "…".
+    static func firstWords(of text: String, limit: Int) -> String {
+        guard text.count > limit else { return text }
+        let head = text.prefix(limit)
+        let cut = text[head.endIndex].isWhitespace ? head : (head.lastIndex(where: \.isWhitespace).map { head[..<$0] } ?? head)
+        return cut.trimmingCharacters(in: .whitespacesAndNewlines) + "…"
+    }
+
+    /// What the card shows before "Show all".
+    static func folded(_ outcome: String) -> String { firstWords(of: outcome, limit: foldedCharacters) }
 
     /// Newest first, at most `maximumKept`, one card per suggestion.
     static func inserting(_ approval: FamiliarApproval, into list: [FamiliarApproval]) -> [FamiliarApproval] {

@@ -292,6 +292,7 @@ struct FamiliarWillDoText: View {
 private struct FamiliarApprovalCard: View {
     @ObservedObject var store: FamiliarStore
     let approval: FamiliarApproval
+    @State private var showsWholeOutcome = false
     @Environment(\.colorScheme) private var colorScheme
 
     private func status(_ p: FamiliarPalette) -> (text: String, symbol: String, color: Color) {
@@ -328,12 +329,21 @@ private struct FamiliarApprovalCard: View {
                     .foregroundStyle(p.secondary)
             }
             if let outcome = approval.outcome, !outcome.isEmpty {
-                Text(FamiliarLinkedText.attributed(outcome))
+                let folded = FamiliarApprovalOutcome.folded(outcome)
+                Text(FamiliarLinkedText.attributed(showsWholeOutcome ? outcome : folded))
                     .font(FamiliarType.rounded(14))
                     .foregroundStyle(p.ink.opacity(0.9))
                     .tint(p.calm)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("familiar.approval.outcome")
+                if folded != outcome {
+                    Button(showsWholeOutcome ? "Show less" : "Show all") { showsWholeOutcome.toggle() }
+                        .font(FamiliarType.rounded(14, .semibold))
+                        .foregroundStyle(p.accent)
+                        .frame(minHeight: 32)
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("familiar.approval.showAll")
+                }
             }
             HStack(spacing: 12) {
                 if approval.kind == "ask" || approval.kind == "createSpace" {

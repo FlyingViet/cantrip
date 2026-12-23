@@ -38,6 +38,25 @@ final class FamiliarCompanionTests: XCTestCase {
         XCTAssertNotNil(result.finishedAt)
     }
 
+    func testALongReplyStaysWholeOnTheCardBehindShowAll() throws {
+        let reply = String(repeating: "I checked the policy and compared it with last year. ", count: 40) + "Next step: call them by Friday."
+        let turns = [Turn(role: "user", text: "Check the renters policy"), Turn(role: "assistant", text: reply)]
+        let outcome = try XCTUnwrap(FamiliarApprovalOutcome.resolve(approval(), turns: turns, streaming: false, queuedCount: 0).outcome)
+        XCTAssertEqual(outcome, reply, "The card keeps the whole reply, ending included")
+        let folded = FamiliarApprovalOutcome.folded(outcome)
+        XCTAssertLessThanOrEqual(folded.count, FamiliarApprovalOutcome.foldedCharacters + 1)
+        let kept = String(folded.dropLast())
+        XCTAssertTrue(folded.hasSuffix("…") && reply.hasPrefix(kept + " "), "Folded text ends after a whole word")
+        XCTAssertEqual(FamiliarApprovalOutcome.folded("Short reply."), "Short reply.")
+    }
+
+    func testALongRequestStillMatchesItsReply() {
+        let request = String(repeating: "Compare every quote. ", count: 260) + "Done when: one is picked."
+        let turns = [Turn(role: "user", text: request), Turn(role: "assistant", text: "Picked the second one.")]
+        let result = FamiliarApprovalOutcome.resolve(approval(prompt: request), turns: turns, streaming: false, queuedCount: 0)
+        XCTAssertEqual(result.outcome, "Picked the second one.")
+    }
+
     func testAnEditedApprovalMatchesTheEditedPrompt() {
         var edited = approval(prompt: "Check only the price change")
         edited = FamiliarApprovalOutcome.resolve(edited, turns: [Turn(role: "user", text: "Check the renters policy"),
