@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Approved 2026-12-21; phase 1 in progress. The owner approved phases 1 to 5 as written and the recommended answer to every item in [section 18](#18-decisions-needed-before-phase-1). |
+| **Status** | Approved 2026-12-21; phases 1 and 2 in progress, phase 3's [entry spike](#phase-3-entry-spike-results-2026-12-23) done. The owner approved phases 1 to 5 as written and the recommended answer to every item in [section 18](#18-decisions-needed-before-phase-1). |
 | **Date** | 2026-12-21 |
 | **Decision record** | [ADR 0001](adr/0001-distributed-control-plane.md) |
 | **Evidence base** | Repository at commit `9ecb7594` (`origin/main`). Citations are `path:line` at that commit, except section 19, which cites commit `98b5d167`. |
@@ -1620,6 +1620,58 @@ Entry spike (decides whether the recommendation stands):
   fencing across a post-split reconnect, and session ownership under
   `Specs/tla/`, each with a broken variant the checker must reject.
 
+#### Phase 3 entry spike: results (2026-12-23)
+
+**Store: go.** rqlite 10.10.2 holds as the replicated store for three voters, so
+section 6.3 stands for it. **Two parts are no-go as written and wait for the
+owner:** a witness built on today's Node member, and Litestream for the
+manual-standby pair.
+
+Measured on throwaway clusters with stand-in coordinators using section 6.4's
+lease (10 seconds, renewed every 3). "NAS" is a container on an x86-64 NAS; the
+hosts were processes on one 16 GB Mac.
+
+| Question | Result | Target | Verdict |
+|---|---|---|---|
+| Failover, three hosts (one Mac) | 20 kills: 9.0 s median, 10.7 s p95, 13.0 s worst | 30 s p95 | Go |
+| Failover, two hosts plus a third voter that can't coordinate (one Mac) | 20 kills: 9.3 s median, 10.2 s p95 and worst | 30 s p95 | Go |
+| The same with the third voter on the NAS, mutual TLS | 5 kills: 8.5 to 10.6 s, also after the NAS led the store | 30 s p95 | Go |
+| Acknowledged writes lost | 0 of 1,362 over the first 40 kills; no epoch used twice | 0 | Go |
+| Lease write | One Mac 30 ms median; with the NAS 34.5 ms median, 76.7 ms p95, 142.6 ms worst | Well under 3 s | Go |
+| Store memory | 32 to 35 MB on macOS, 24 to 33 MB in the container | Part of 64 MB | Go |
+| **Witness memory, Node shim** | 80 to 88 MB with the store; Node's low-memory flags didn't help | 64 MB | **No-go** |
+| Witness memory, small compiled shim (Go, stand-in) | 35 MB with the store; 0.11% of a core with no peers | 64 MB, 1% | Go |
+| Witness disk | Store 38 MB and shim 7 MB, plus 3.3 MB of data | 200 MB | Go |
+| Clients without a certificate | Refused | Refused | Go |
+| **Standby copy, Litestream 0.5.21** | 0.22 to 0.32 s behind, including a restore; a second process of 45 MB | No sidecar in a pair | **No-go** |
+| Standby copy, built in (stand-in: changed rows sent after each commit) | 0.7 ms median, 9 ms worst over loopback; no extra process | No sidecar in a pair | Go |
+| Signed and notarised in an app | A test app holding the store, built from source: accepted and stapled | Accepted | Go |
+
+What that changes, if the owner agrees:
+
+1. **`cantrip-witness` is a small Go program.** It builds for all six witness
+   platforms from one Mac. Go becomes a build tool, not something users install.
+   Building the store for macOS from source needs it anyway: rqlite publishes no
+   macOS build. The alternative is to keep Node and raise the budget to about 100 MB.
+2. **A manual-standby pair copies the kernel itself.** The primary sends each
+   commit's changes over the existing device-key channel. This drops Litestream
+   and keeps Done-when item 6: no sidecar in a pair.
+
+The rules are model-checked (`Specs/tla/`), each with a variant the checker rejects:
+
+| Spec | Distinct states, no violation | Broken variant violates |
+|---|---|---|
+| `CoordinatorLease` | 2,921,344 | `OneCoordinatorPerEpoch` |
+| `StandbyPromotion` | 27,096 | `NoSilentLoss` |
+| `SessionOwnership` | 447,534 | `NoStaleAppend` |
+
+Not measured: a Raspberry Pi-class board; two hosts on separate computers; the
+store on Windows (rqlite publishes `amd64` only, so `arm64` needs our own build);
+promotion end to end, which needs phase 2's recovery from a shipped checkpoint;
+and the local-network prompt on a Mac that has never run Cantrip. Started by
+Cantrip on a Mac that had already allowed it, the store reached the NAS and was
+reached by it.
+
 Delivers: the replicated kernel backing; the coordinator lease and epochs;
 intent records; per-device client keys; every member as a gateway with mutual
 authentication between members; client member lists and leader hints; paired
@@ -1721,14 +1773,14 @@ agent work off the 16 GB machine, with no replication at all.
 
 | Claim | Basis | Verified by |
 |---|---|---|
-| rqlite runs acceptably as a sidecar on macOS and Windows and inside `cantrip-witness` on Linux, macOS, Windows and containers within the section 5.1 budget | Project release pages and documentation | Phase 3 spike |
+| rqlite runs acceptably as a sidecar on macOS and Windows and inside `cantrip-witness` on Linux, macOS, Windows and containers within the section 5.1 budget | Measured 2026-12-23 on macOS and in an x86-64 container; not on Windows or a small ARM board | [Spike results](#phase-3-entry-spike-results-2026-12-23); the rest before phase 3 ships |
 | rqlite offers non-voting nodes and selectable read consistency | Project documentation | Phase 3 spike |
 | dqlite does not run on macOS | Project FAQ | No action; it is ruled out |
 | LiteFS requires FUSE on Linux and replicates asynchronously | Project documentation | No action; it is ruled out |
-| Litestream is backup and restore with a single writer, suitable for continuous primary-to-standby kernel copy | Project documentation | Phase 3 spike |
+| Litestream is backup and restore with a single writer, suitable for continuous primary-to-standby kernel copy | Measured 2026-12-23: it works, but as a second process | [Spike results](#phase-3-entry-spike-results-2026-12-23); owner's decision |
 | A Tailscale service host must use tag-based identity, and services are available on personal plans | Tailscale documentation | Before offering the optional alias |
 | A tagged Tailscale device has no user identity | Tailscale documentation | Before enabling automatic approval |
-| A bundled sidecar can be signed and notarised with the app, and its local-network prompt is manageable | Not yet tested | Phase 3 spike |
+| A bundled sidecar can be signed and notarised with the app, and its local-network prompt is manageable | Signing and notarising measured 2026-12-23; the prompt not seen on a new Mac | [Spike results](#phase-3-entry-spike-results-2026-12-23); the prompt on a new Mac |
 | The fleet's memory snapshot | Supplied by the owner, not re-measured | Phase 2 baseline measurement |
 | The sibling branches' contents | Working notes only; no commits on `origin/main` | When they land |
 | macOS asks once for local-network access before a device can announce itself or browse, and adoption explains a refusal | Not yet tested on real devices | Local adoption |

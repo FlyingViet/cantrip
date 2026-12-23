@@ -52,6 +52,8 @@ BROKEN_INVARIANT = {
     "SessionMove": "OnlyTheOwnerWorks",
 }
 FOLDED_SPECS = ("DuplexVoiceLifecycle", "ChildTabMergeRollout")
+# Checked by TLC with a broken variant; no executable form until the code they describe exists.
+DESIGN_SPECS = ("CoordinatorLease", "StandbyPromotion", "SessionOwnership")
 
 
 # --- MODEL CHECKED ----------------------------------------------------------------------------
@@ -61,13 +63,13 @@ def model_checked(tlc: Optional[dict]) -> List[Result]:
     specs = {s["spec"]: s for s in summary.get("specs", [])}
     controls = {c["spec"]: c for c in summary.get("negativeControls", [])}
     results = []
-    for name in list(SPECS) + list(FOLDED_SPECS):
+    for name in list(SPECS) + list(DESIGN_SPECS) + list(FOLDED_SPECS):
         checked = specs.get(name)
         passed = bool(checked) and checked.get("invariantViolations") == 0 and checked.get("distinctStates", 0) > 0
         detail = (f"TLC: {checked['distinctStates']} distinct states, {checked['statesGenerated']} generated, "
                   f"depth {checked['searchDepth']}, 0 invariant violations") if checked else "TLC did not report this spec"
         control = None
-        if name in SPECS:
+        if name in SPECS or name in DESIGN_SPECS:
             caught = controls.get(f"{name}Broken")
             control = Control(
                 f"Specs/tla/broken/{name}Broken.tla", bool(caught and caught.get("counterexampleFound")),
