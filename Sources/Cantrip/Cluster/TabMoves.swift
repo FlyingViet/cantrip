@@ -74,6 +74,7 @@ final class TabMoves {
     }
 
     /// Entries of tabs that ran elsewhere when Cantrip quit; their devices send newer ones when they connect.
+    /// A device can have connected already, and then no change of its connection follows to correct the entry.
     func restorePlaced() {
         placed = (try? Data(contentsOf: placedFile)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: [String: Any]] ?? [:]
         guard let (sessions, names) = host.withKernel({ k in (k.placedSessions(), Dictionary(uniqueKeysWithValues: k.devices().map { ($0.id, $0.name) })) }) else { return }
@@ -83,7 +84,7 @@ final class TabMoves {
             guard let id = UUID(uuidString: s.id) else { continue }
             let entry = placed[s.id] ?? [:]
             away[id] = .init(deviceID: s.deviceId, deviceName: names[s.deviceId] ?? s.deviceId, index: entry["index"] as? Int ?? left[s.id]?.index ?? .max,
-                             sectionID: entry["sectionID"] as? String ?? left[s.id]?.sectionID?.uuidString, online: false,
+                             sectionID: entry["sectionID"] as? String ?? left[s.id]?.sectionID?.uuidString, online: relay.isOnline(s.deviceId),
                              row: entry["row"] as? [String: Any] ?? ["title": "Tab on \(names[s.deviceId] ?? s.deviceId)", "customTitle": "", "isStreaming": false])
             // Cantrip quit after the hand-over and before the tab closed here.
             if runner.manager()?.sessions.contains(where: { $0.id == id }) == true { settle(id) { try await self.finishRetire(id, s, names[s.deviceId] ?? s.deviceId) } }

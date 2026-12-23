@@ -219,6 +219,23 @@
    ]
   },
   {
+   "id": "placed-tab-restored-as-offline",
+   "title": "After Cantrip restarted, a tab that runs on another device was listed as offline even when that device was already connected, until the device sent something new",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "unresolved",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-23: ClusterTwoDevicesXCTests.testAPlacedTabSurvivesTheCoordinatorsRestart timed out once in Cantrip CI (run 51312063256) with the device connected. It now compares the restored entry with the connection in the same main-thread turn."
+   },
+   "obligations": [
+    "suite-cluster-two-devices"
+   ]
+  },
+  {
    "id": "tab-move-accepted-then-failed",
    "title": "A tab asked to move while its last device was still being told it left, or asked twice at once, was accepted and then shown as a failed move for up to five minutes",
    "refs": {
@@ -1136,6 +1153,14 @@
    "summary": "Nothing the stamp requires runs the Familiar client: the swipe and the chat's stand-ins run only in FamiliarChatOpensTests and FamiliarLiveVoiceUITests on a simulator. In no installed build yet.",
    "evidence": "The gate compiles no iOS code. Negative control seen on the simulator: all four tests that existed then failed before the fix.",
    "closes_when": "A real-code obligation runs the Familiar tests in the gate, and the owner's installed build no longer opens Chat blank."
+  },
+  {
+   "id": "placed-tab-restored-as-offline-pending-install",
+   "entry": "placed-tab-restored-as-offline",
+   "kind": "external wait",
+   "summary": "No installed build has the fix, and the old code was run against the test by hand, not in the gate.",
+   "evidence": "2026-12-23: see the entry; the control runs before the fix is pushed.",
+   "closes_when": "The Mac that runs the cluster has a build with the fix, and the gate runs a control that restores every entry as offline."
   },
   {
    "id": "tab-move-accepted-then-failed-pending-install",

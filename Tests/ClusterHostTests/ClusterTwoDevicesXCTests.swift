@@ -484,6 +484,9 @@ final class ClusterTwoDevicesXCTests: XCTestCase {
         ClusterRunner.loadPlacements()
         XCTAssertNotNil(TabPlacements.hasLeft(tab.id), "its old copy doesn't open here")
         TabMoves.shared.restorePlaced()
+        // Read in the same main-thread turn, so nothing the device sends later can correct it.
+        XCTAssertEqual(TabPlacements.away(tab.id)?.online, ClusterRelay.shared.isOnline(other), "a connected device isn't shown as offline")
+        XCTAssertTrue(ClusterRelay.shared.isOnline(other), "control: it is connected")
         let row = try await row(tab.id)
         XCTAssertEqual(row?["customTitle"] as? String, "Kept")
         try await wait("the other device") { (try await self.row(tab.id)?["device"] as? [String: Any])?["online"] as? Bool == true }
