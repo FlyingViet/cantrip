@@ -179,7 +179,8 @@ What stays:
 - A tab with questions open, a wait, a background agent or open child tabs.
 
 **A tab that is working moves at its next step.** Its turn writes a checkpoint, the same kind it writes when its
-context is full, and goes on from it on the other device; nothing it did is run again. If it takes longer than
+context is full, and goes on from it on the other device; nothing it did is run again. Until that step you can call it off: open
+**Runs On** again and choose the device it runs on. If it takes longer than
 15 minutes to reach a step, or the move fails, the turn goes on where it was. A run or waiting message that this
 device never saw doesn't start by itself when the tab comes home: it waits for you.
 
