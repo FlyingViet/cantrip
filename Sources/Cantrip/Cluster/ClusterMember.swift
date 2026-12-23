@@ -53,6 +53,8 @@ final class ClusterMember: @unchecked Sendable {
         var run: @MainActor ([String: Any]) async -> [String: Any]
         var probe: @MainActor () async -> ClusterProbe
         var bundles: ClusterBundles
+        /// The services this device runs for the cluster.
+        var services: ServiceRunner?
     }
 
     typealias Transport = (URLRequest) async throws -> (Data, Int)
@@ -200,6 +202,7 @@ final class ClusterMember: @unchecked Sendable {
     /// Erases the key and everything the cluster gave this device; its settings keep their last values.
     func erase() {
         stop()
+        local?.services?.stopAllSoon()
         ClusterAdoptable(folder: host.folder).left()
         for file in [membershipFile, pendingFile] { try? FileManager.default.removeItem(at: file) }
         try? host.forgetDeviceKey()
@@ -215,6 +218,7 @@ final class ClusterMember: @unchecked Sendable {
         t.schedule(deadline: .now(), repeating: Self.interval, leeway: .milliseconds(200))
         t.setEventHandler { [weak self] in
             guard let self else { return }
+            self.local?.services?.fence()
             Task { await self.beat() }
         }
         timer = t
@@ -258,6 +262,8 @@ final class ClusterMember: @unchecked Sendable {
         }
         let own = await local.settings()
         if own.revision != lock.withLock({ sentSettings }) { body["settings"] = ["revision": own.revision, "manifest": own.manifest] }
+        let services = local.services?.reports ?? [:], asked = ServiceRunner.clock()
+        if !services.isEmpty { body["services"] = services.mapValues(\.json) }
         guard let data = try? JSONSerialization.data(withJSONObject: body) else { return .unreachable }
         let reply: (json: [String: Any], status: Int)
         do { reply = try await request(m.address, "POST", "/cluster/v1/heartbeat", body: data, signedAs: m.deviceId) } catch {
@@ -285,6 +291,10 @@ final class ClusterMember: @unchecked Sendable {
         m.coordinatorName = reply.json["coordinatorName"] as? String ?? m.coordinatorName
         if reply.json["probe"] as? Bool == true { probeSoon() }
         await applySettings(reply.json, &m, local)
+        if let runner = local.services {
+            let wanted = reply.json["services"] as? [String: Int] ?? [:]
+            Task.detached { runner.apply(wanted, asked: asked) } // Waits for a program that ends.
+        }
         var visible = m != before
         m.lastHeartbeat = clock()
         if visible { try? save(m) } else { lock.withLock { cached = m } }
@@ -360,12 +370,21 @@ final class ClusterMember: @unchecked Sendable {
         do {
             m.steps[key] = try local.bundles.apply(key, body: body, managed: &m.managed)
             m.bundles[key] = hash
-            try? PrivateFile.write(Data(body.utf8), to: bundleFile(key))
+            try PrivateFile.write(Data(body.utf8), to: bundleFile(key))
+            if key == ClusterServices.key { probeSoon() } // Which of them could run here.
         } catch {
             m.steps[key] = [error.localizedDescription]
             Log.write("cluster: couldn't apply \(key): \(error.localizedDescription)")
         }
         return true
+    }
+
+    /// The services an owner registered, as last verified here, with this device's own paths.
+    func serviceRegistry() -> [String: ServiceDefinition] {
+        guard let hash = membership?.bundles[ClusterServices.key], let data = try? Data(contentsOf: bundleFile(ClusterServices.key)) else { return [:] }
+        let body = String(decoding: data, as: UTF8.self)
+        guard ClusterCrypto.hashHex(body) == hash else { return [:] }
+        return (ClusterServices.parse(body) ?? [:]).mapValues { $0.localized() }
     }
 
     private func bundleFile(_ key: String) -> URL { host.folder.appendingPathComponent("bundle-\(key).json") }

@@ -109,7 +109,8 @@ approval value. Cancel on a merge-check card means Cantrip won't ask about that 
 With a cluster, Settings › Macs becomes **Devices** on the Mac, iPhone, iPad, Windows and the
 web, drawn from the same manifest: members with roles, state, system, capabilities and backend
 sign-ins (each with a **Check**), join requests, cordon, drain, remove, secret names and scopes
-with their audit, leases and holds, and what still needs you on each device. The browser shows
+with their audit, leases and holds, a page for each [service](#services-that-follow-health), and what still
+needs you on each device. The browser shows
 it all but never approves.
 
 ## Settings scopes
@@ -119,7 +120,7 @@ Each setting says where it applies:
 | Label | Meaning |
 |---|---|
 | All devices | Shared: default backends, models, efforts, tiers, smart routing, fallback order. Changed on the coordinator |
-| All devices, signed | Allow actions, the agent policy, tool servers and skills. They can make code run, so each change carries your signature and every member checks it before using it |
+| All devices, signed | Allow actions, the agent policy, tool servers, skills and the list of services. They can make code run, so each change carries your signature and every member checks it before using it |
 | One device | Paths, ports, startup, build queue: kept on that device. Open them from its page (`?device=ID` on `/api/v1/settings`) |
 | Pinned | The memory folder and personal context: they stay on their device |
 
@@ -144,6 +145,7 @@ policies, because their rules can't express each other; each says so in a "Needs
 | `cantrip cluster hold add --scope ... --reason R` / `hold lift ID` | Deploy holds for the cluster, one device or the coordinator role |
 | `cantrip cluster lease list` | Leases and their generations |
 | `cantrip cluster secret` | Secret names, scopes and recipients; values are never printed (`secret put` is on the Windows host's CLI so far) |
+| `cantrip cluster service` / `service add NAME ...` / `service remove NAME` | List the services, or draft a change that **Share Changes With All Devices** then approves ([how](#services-that-follow-health)) |
 | `cantrip cluster join ADDRESS` / `leave` | Ask another device's cluster to take this one / erase this device's membership and key |
 | `cantrip cluster migrate --dry-run` | What approving a second device would bring over from `workers.json` (gate offload copied exactly; `workers.json` stays) |
 
@@ -216,6 +218,44 @@ for a quick return; delete it from `~/.cache/Cantrip/worktrees` when you no long
 
 Home's handoffs and its tab blocks don't reach a tab on another device: they are told which command to use instead.
 
+## Services that follow health
+
+A service is a program that keeps running and answers on a port, such as a builds page. In a cluster it can
+move: when its device drains or fails, another one starts it and callers keep the same address.
+
+```
+cantrip cluster service add builds --title "Builds" --port 8796 \
+  --data folder:~/Sites/example --requires macos -- /usr/bin/python3 ~/bin/server.py --port {port}
+```
+
+That only drafts it. **Share Changes With All Devices** in Settings › Devices approves the list, because it makes
+programs run on your devices. Stop whatever holds the port first: the address belongs to Cantrip from then on.
+
+- **Address.** `--port` is where callers find it, on the main device's loopback address, wherever it runs. The
+  program itself listens on the port it is given as `{port}`. Point Tailscale Serve at the address once.
+- **Data.** `none`; `shared:PATH,...` for folders every device already has; `folder:PATH` to copy a folder along;
+  or `device:ID` for data that never leaves one device.
+- **Needs.** `--requires signing,simulator` and `--ram` limit where it may run. If no device fits, its page says
+  *No eligible host* with the reason for each device, and it starts nowhere.
+
+Each service has a page in Settings › Devices on every client: where it runs and may run, its address and data,
+and Move, Restart, Stop and Start. The **OpenAI-compatible API** is a service of its own as soon as it is on, and
+its settings are on its page; so are those of the **Apple Watch over the internet** route.
+
+Draining a device moves its services first, with a last copy of a folder after the program stopped, so nothing is
+lost. A device that stops answering loses its services after about 30 seconds; it stops them itself by then, so
+two copies never run. The copy used then is up to five minutes old.
+
+Limits:
+
+- Services run on Macs. A Windows host keeps the list and shows the pages; a Linux member runs none.
+- The address is on the main device. While Cantrip restarts there, services pause; if that device itself fails,
+  they are gone until it is back.
+- The program and its files outside `--data` must already be on each device that may run it.
+- In a copied folder, symbolic links and empty folders stay behind.
+- Requests up to 32 MB, no WebSockets, and a request body needs a length (a chunked one gets `411`).
+- No credentials in `--env`: anything that looks like one is refused.
+
 ## Linux member (NAS)
 
 `cantrip-member` is a small Node program in a container for a Linux box or a NAS running
@@ -270,7 +310,9 @@ phone Apple vouches for, a main device with no cluster yet and a new device whos
 `ClusterDevicesMacRenderTests` enrol, get a wrong code refused, approve and take screenshots against it.
 
 `ClusterTwoDevicesXCTests` starts two Mac hosts as two processes, each with its own home, and moves test
-tabs between them with scripted replies.
+tabs between them with scripted replies. `ClusterServicesTwoDevicesXCTests` does the same with services.
+`CANTRIP_SERVICE_DEMO=<file> swift test --filter ServiceDemoHost` keeps two such hosts and one service running for
+`CantripClusterDevicesUITests.testAServiceMovesFromItsOwnPage`.
 
 ## Limits in phase 1
 

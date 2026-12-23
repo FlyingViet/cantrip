@@ -41,6 +41,7 @@ import {
 import type { DeviceState, PlacementDevice } from "./placement";
 import { envelopeText, openEnvelope, type SecretEnvelope } from "./secrets";
 import { returnSessions, SESSION_TABLES } from "./sessions";
+import { hasServices, releaseServices, SERVICE_TABLES } from "./services";
 export { envelopeText, openEnvelope, type SecretEnvelope } from "./secrets";
 
 export const JOIN_CODE_ATTEMPTS = 3;
@@ -116,7 +117,7 @@ export interface Job {
 }
 
 /** Setting keys that can make code run or widen what agents may do (design 19.2). */
-export const SIGNED_SETTING_PREFIXES = ["agentPolicy", "mcp.", "hooks.", "skills.", "permissionMode", "allowActions", "claudePermissionMode", "codexPermissionMode", "agyPermissionMode", "copilotAllowTools"];
+export const SIGNED_SETTING_PREFIXES = ["agentPolicy", "mcp.", "hooks.", "skills.", "services.", "permissionMode", "allowActions", "claudePermissionMode", "codexPermissionMode", "agyPermissionMode", "copilotAllowTools"];
 
 export function isSignedSetting(key: string): boolean {
   return SIGNED_SETTING_PREFIXES.some((p) => key === p || key.startsWith(p));
@@ -205,6 +206,7 @@ export class ClusterKernel {
       CREATE TABLE IF NOT EXISTS attached_workers (id TEXT PRIMARY KEY, entry TEXT NOT NULL, source TEXT NOT NULL);
     `);
     this.db.exec(SESSION_TABLES);
+    this.db.exec(SERVICE_TABLES);
     // A kernel from before phones could prove themselves.
     if (!(this.db.prepare("PRAGMA table_info(approver_requests)").all() as Row[]).some((c) => c.name === "attested")) this.db.exec("ALTER TABLE approver_requests ADD COLUMN attested INTEGER NOT NULL DEFAULT 0");
   }
@@ -406,8 +408,10 @@ export class ClusterKernel {
       if (!d || d.state !== "draining") continue;
       if (now >= Number(row.deadline)) {
         this.db.prepare("UPDATE jobs SET state = 'cancelled' WHERE device_id = ? AND state = 'running'").run(id);
+        releaseServices(this, id, now);
       }
-      if (this.runningJobs(id).length === 0) this.setState(id, "drained");
+      // Its services leave first; the coordinator moves them.
+      if (this.runningJobs(id).length === 0 && !hasServices(this, id)) this.setState(id, "drained");
     }
     this.db.prepare("DELETE FROM leases WHERE expires_at <= ?").run(now);
   }
@@ -603,6 +607,7 @@ export class ClusterKernel {
     this.db.prepare("UPDATE jobs SET state = 'cancelled' WHERE device_id = ? AND state = 'running'").run(id);
     this.db.prepare("DELETE FROM leases WHERE device_id = ?").run(id);
     returnSessions(this, id);
+    releaseServices(this, id, now);
     this.setState(id, "removed");
     this.db.prepare("DELETE FROM device_settings WHERE device_id = ?").run(id);
     this.db.prepare("DELETE FROM device_commands WHERE device_id = ?").run(id);

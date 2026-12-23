@@ -31,6 +31,7 @@ enum ClusterSettings {
             var probe = ClusterProbe.run(signins: signins)
             // Clients reach a tab here through this device's own server.
             if serves { probe.capabilities.append(TabMoves.capability) }
+            probe.capabilities += ServiceRunner.shared.capabilities()
             return probe
         }.value
     }
@@ -78,7 +79,9 @@ enum ClusterSettings {
             settings: { ownSettings(s) },
             run: { command in await runCommand(command, s) },
             probe: { await probe() },
-            bundles: bundles)
+            bundles: bundles,
+            services: .shared)
+        host.onServices = { device, said, k in ServiceKeeper.shared.heard(device, said, k) }
         let changed: @Sendable () -> Void = { DispatchQueue.main.async { MainActor.assumeIsolated { refresh(s) } } }
         host.onChange = changed
         member.onChange = changed
@@ -86,6 +89,7 @@ enum ClusterSettings {
         observer = DistributedNotificationCenter.default().addObserver(forName: Notification.Name(notice), object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
                 member.reload()
+                forgetBundles() // `cantrip cluster service` may have changed the draft.
                 refresh(s)
             }
         }
@@ -115,7 +119,8 @@ enum ClusterSettings {
         }
         settle(s)
         TabMoves.shared.refresh()
-        HostServices.running?.remoteControlServer?.publishMVCCSnapshot()
+        WatchInternetRoute.shared.clusterChanged()
+        RemoteControlServer.activeServer?.publishMVCCSnapshot()
     }
 
     // MARK: Values
@@ -175,6 +180,7 @@ enum ClusterSettings {
     /// values into the kernel; values changed around Settings go back to the approved ones.
     static func settle(_ s: AppSettings = .shared) {
         guard !applying else { return }
+        defer { ServiceKeeper.shared.refresh() }
         if let m = membership {
             for (key, text) in m.values where current(key, s) != text {
                 Log.write("cluster: \(key) comes from \(m.coordinatorName); put it back")
@@ -222,6 +228,7 @@ enum ClusterSettings {
             lines += k.secretList().map { "\($0.name)|\($0.version)|\($0.pending)" } + ["\(k.auditEntries().count)"]
             lines += k.leases(now: at).map { "\($0.resource)|\($0.generation)" } + k.holds(now: at).map(\.id)
             lines += shared.map { "\($0.key)|\($0.value)" }
+            lines += k.services().map { "\($0.name)|\($0.deviceId)|\($0.epoch)|\($0.state.rawValue)|\($0.detail)|\($0.copiedAt / 60_000)" } + ServiceKeeper.shared.portProblems.map { "\($0.key)|\($0.value)" }.sorted()
             return ClusterCrypto.hashHex(lines.joined(separator: "\n"))
         }
     }
@@ -275,7 +282,7 @@ enum ClusterSettings {
             }
             pages[p]["sections"] = sections
         }
-        object["pages"] = pages
+        object["pages"] = withServices(pages, membership: own, device: device)
         object["cluster"] = own.map { ["name": $0.clusterName, "device": $0.deviceId, "coordinator": $0.coordinatorId, "coordinatorName": $0.coordinatorName] }
             ?? host.withKernel { ["name": $0.clusterName, "device": $0.coordinatorId ?? "", "coordinator": $0.coordinatorId ?? "", "coordinatorName": device] } ?? [:]
         return object
@@ -283,8 +290,8 @@ enum ClusterSettings {
 
     private static func coordinatorSections(local: Bool) -> [[String: Any]] {
         probeSelfIfStale()
-        let shared = share()
-        let sections = host.withKernel { ClusterDevicesPage.sections(DevicesView($0, local: local, now: now(), share: shared)) } ?? []
+        let shared = share(), services = ServiceKeeper.shared.view()
+        let sections = host.withKernel { ClusterDevicesPage.sections(DevicesView($0, local: local, now: now(), share: shared, services: services)) } ?? []
         // With the requests, above the members: it's what someone adding a device came for.
         let at = (sections.lastIndex { ["cluster", "joinRequests"].contains($0["id"] as? String) } ?? -1) + 1
         let adoption = ClusterAdoptionHost.shared.section(local: local).merging(["scopeLabel": "All devices"]) { $1 }
@@ -325,7 +332,7 @@ enum ClusterSettings {
                    k.refusedSignedSettings([(row.key, row.value, row.revision, row.signerId, row.signature)]).isEmpty { return }
                 items.append(ClusterShareItem(key: key, label: label, value: value, revision: k.settingsRevision + 1 + items.count))
             }
-            for key in [ClusterBundles.policyKey, ClusterBundles.mcpKey, ClusterBundles.skillsKey] {
+            for key in [ClusterBundles.policyKey, ClusterBundles.mcpKey, ClusterBundles.skillsKey, ClusterBundles.servicesKey] {
                 guard let body = all[key] ?? (rows[key] == nil ? nil : "{}"), let hash = try? k.putBlob(body) else { continue }
                 offer(key, ClusterBundles.labels[key]!, hash)
             }
@@ -523,6 +530,12 @@ enum ClusterSettings {
             case "liftHold":
                 try kernel { try $0.liftHold(target) }
                 return ["message": "Hold lifted."]
+            case "serviceMove":
+                // A service's name has no dot; a device's may.
+                guard let dot = target.firstIndex(of: ".") else { break }
+                return ["message": try ServiceKeeper.shared.perform(verb, String(target[..<dot]), to: String(target[target.index(after: dot)...]))]
+            case "serviceRestart", "serviceStop", "serviceStart":
+                return ["message": try ServiceKeeper.shared.perform(verb, target)]
             case "check":
                 if target == (try kernel { $0.coordinatorId }) {
                     await probeSelf()
@@ -695,7 +708,7 @@ enum ClusterSettings {
             for section in page.sections {
                 var fields: [[String: Any]] = []
                 for field in section.fields {
-                    guard let scope = ClusterSettingScope.of(field.key), !scope.isCluster, field.access != .macApp else { continue }
+                    guard let scope = ClusterSettingScope.of(field.key), !scope.isCluster, field.access != .macApp, !isServiceField(field.key) else { continue }
                     var f = field.json(local: false)
                     f["scope"] = scope.rawValue
                     if let shown = field.visibleWhen, ClusterSettingScope.of(shown.key)?.isCluster == true { f["visibleWhen"] = nil }
@@ -777,6 +790,7 @@ enum ClusterSettings {
 @MainActor
 enum ClusterSettings {
     nonisolated static func announce() {}
+    static var followsCoordinator: Bool { false }
     static func start(_ s: AppSettings = .shared) {}
     static func stamp() -> String? { nil }
     static func decorate(_ object: [String: Any], _ s: AppSettings, local: Bool) -> [String: Any] { object }

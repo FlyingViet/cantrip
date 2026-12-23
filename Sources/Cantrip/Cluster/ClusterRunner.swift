@@ -80,7 +80,7 @@ final class ClusterRunner: @unchecked Sendable {
 
     static func file(_ move: String, _ part: String) -> URL { CantripPaths.cache("moves/\(move)/\(part)") }
     static func isMove(_ text: String) -> Bool { UUID(uuidString: text) != nil }
-    static let parts = ["tab", "work"]
+    static let parts = ["tab", "work", "data"]
 
     static func hash(_ url: URL) throws -> String {
         let handle = try FileHandle(forReadingFrom: url)

@@ -16,6 +16,8 @@ final class ClusterRelay: @unchecked Sendable {
         var number: Int, device: String, body: [String: Any]
         /// False stops the call on the member.
         var sink: (Chunk) -> Bool
+        /// Instead of `sink`: says when the next part may come, so a slow client isn't sent more than it takes.
+        var later: ((Chunk, @escaping (Bool) -> Void) -> Void)?
         var next = 0
         var stopped = false
     }
@@ -56,11 +58,11 @@ final class ClusterRelay: @unchecked Sendable {
 
     /// Sends a call; `sink` gets its answer in order, off the main thread.
     @discardableResult
-    func start(_ device: String, _ body: [String: Any], sink: @escaping (Chunk) -> Bool) -> String {
+    func start(_ device: String, _ body: [String: Any], later: ((Chunk, @escaping (Bool) -> Void) -> Void)? = nil, sink: @escaping (Chunk) -> Bool = { _ in true }) -> String {
         let id = UUID().uuidString
         let answer = lock.withLock { () -> (() -> Void)? in
             number += 1
-            calls[id] = Call(number: number, device: device, body: body.merging(["call": id, "n": number]) { $1 }, sink: sink)
+            calls[id] = Call(number: number, device: device, body: body.merging(["call": id, "n": number]) { $1 }, sink: sink, later: later)
             return answerLocked(device, seen: 0)
         }
         answer?()
@@ -143,7 +145,7 @@ final class ClusterRelay: @unchecked Sendable {
             case ("POST", "relay", 2) where parts[1] == "notice":
                 onNotice?(device.id, json)
                 reply(.init(status: 200, body: [:]))
-            case ("POST", "relay", 3) where parts[1] == "result": reply(.init(status: 200, body: ["stop": !result(device.id, parts[2], json)]))
+            case ("POST", "relay", 3) where parts[1] == "result": result(device.id, parts[2], json) { more in reply(.init(status: 200, body: ["stop": !more])) }
             case (_, "transfer", 4): reply(.init(status: 200, body: try transfer(method, device.id, parts, json)))
             default: throw ClusterError(code: "not-found", message: "Unknown cluster route.", status: 404)
             }
@@ -221,13 +223,16 @@ final class ClusterRelay: @unchecked Sendable {
             return ids.compactMap { calls.removeValue(forKey: $0) }
         }
         let body = Data(#"{"code":"unknown","error":"That device isn't connected right now."}"#.utf8)
-        for call in lost { _ = call.sink(Chunk(status: 503, contentType: "application/json; charset=utf-8", data: body, end: true)) }
+        for call in lost {
+            let chunk = Chunk(status: 503, contentType: "application/json; charset=utf-8", data: body, end: true)
+            if let later = call.later { later(chunk) { _ in } } else { _ = call.sink(chunk) }
+        }
         onOnline?()
     }
 
     /// Whether the member should go on.
-    private func result(_ device: String, _ id: String, _ json: [String: Any]) -> Bool {
-        guard let seq = json["seq"] as? Int, let status = json["status"] as? Int else { return false }
+    private func result(_ device: String, _ id: String, _ json: [String: Any], _ done: @escaping (Bool) -> Void) {
+        guard let seq = json["seq"] as? Int, let status = json["status"] as? Int else { return done(false) }
         let end = json["end"] as? Bool ?? true
         let found = lock.withLock { () -> (Call, Bool)? in
             guard let call = calls[id], call.device == device else { return nil }
@@ -236,12 +241,15 @@ final class ClusterRelay: @unchecked Sendable {
             if end || call.stopped { calls[id] = nil }
             return (call, true)
         }
-        guard let (call, new) = found, !call.stopped else { return false }
-        guard new else { return true }
+        guard let (call, new) = found, !call.stopped else { return done(false) }
+        guard new else { return done(true) }
         let data = (json["data"] as? String).flatMap { Data(base64Encoded: $0) } ?? Data()
-        let more = call.sink(Chunk(status: status, contentType: json["contentType"] as? String ?? "application/json; charset=utf-8", data: data, end: end))
-        if !more { lock.withLock { calls[id] = nil } }
-        return more
+        let chunk = Chunk(status: status, contentType: json["contentType"] as? String ?? "application/json; charset=utf-8", data: data, end: end)
+        let finish = { [self] (more: Bool) in
+            if !more { lock.withLock { calls[id] = nil } }
+            done(more)
+        }
+        if let later = call.later { later(chunk, finish) } else { finish(call.sink(chunk)) }
     }
 
     private func transfer(_ method: String, _ device: String, _ parts: [String], _ json: [String: Any]) throws -> [String: Any] {
@@ -253,7 +261,7 @@ final class ClusterRelay: @unchecked Sendable {
         let file = ClusterRunner.file(move, part), offset = index * Self.chunk
         if method == "POST" {
             guard let data = (json["data"] as? String).flatMap({ Data(base64Encoded: $0) }), data.count <= Self.chunk,
-                  offset + data.count <= ClusterWorkspace.largestBundle + TabBundle.largestAttachments * 2 else { throw ClusterError(code: "bad-request", message: "Malformed file.") }
+                  offset + data.count <= (part == "data" ? ServiceFolder.largest : ClusterWorkspace.largestBundle + TabBundle.largestAttachments * 2) else { throw ClusterError(code: "bad-request", message: "Malformed file.") }
             if index == 0 { try PrivateFile.write(Data(), to: file) }
             let handle = try FileHandle(forWritingTo: file)
             defer { try? handle.close() }
@@ -368,11 +376,13 @@ final class ClusterLink: @unchecked Sendable {
 
     private func answer(_ id: String, _ call: [String: Any]) async {
         if call["kind"] as? String == "http" { return await replay(id, call) }
+        if call["kind"] as? String == "service" { return await service(id, call) }
         guard call["kind"] as? String == "step", let op = call["op"] as? String else { return }
         if loses(op, false) { return }
         var status = 200, body: [String: Any]
         do {
-            body = try await runner.perform(op, call["arguments"] as? [String: Any] ?? [:], files: files)
+            let arguments = call["arguments"] as? [String: Any] ?? [:]
+            body = op.hasPrefix("service.") ? try await ServiceRunner.shared.perform(op, arguments, files: files) : try await runner.perform(op, arguments, files: files)
         } catch let e as ClusterError {
             (status, body) = (max(400, e.status), ["error": e.message, "code": e.code])
         } catch {
@@ -383,7 +393,7 @@ final class ClusterLink: @unchecked Sendable {
         await send(id, status, "application/json; charset=utf-8", (try? JSONSerialization.data(withJSONObject: body)) ?? Data("{}".utf8))
     }
 
-    private func send(_ id: String, _ status: Int, _ type: String, _ data: Data) async {
+    func send(_ id: String, _ status: Int, _ type: String, _ data: Data) async {
         var seq = 0, offset = 0
         repeat {
             let piece = data.subdata(in: offset..<min(offset + ClusterRelay.chunk, data.count))
@@ -394,7 +404,7 @@ final class ClusterLink: @unchecked Sendable {
     }
 
     /// Tried again when the way is lost: the coordinator takes each number once.
-    private func sendChunk(_ id: String, _ seq: Int, _ status: Int, _ type: String, _ data: Data, end: Bool) async -> Bool {
+    func sendChunk(_ id: String, _ seq: Int, _ status: Int, _ type: String, _ data: Data, end: Bool) async -> Bool {
         let body: [String: Any] = ["seq": seq, "status": status, "contentType": type, "data": data.base64EncodedString(), "end": end]
         for attempt in 0..<5 where !Task.isCancelled {
             if let reply = try? await post("relay/result/\(id)", body) { return reply.status == 200 && reply.json["stop"] as? Bool != true }

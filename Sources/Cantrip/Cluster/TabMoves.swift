@@ -141,7 +141,7 @@ final class TabMoves {
     }
 
     /// Devices an exclusive job holds: by a cluster lease, by one of the fleet's leases, or by a protected process.
-    private func exclusive(_ k: ClusterKernel, running: String?) -> Set<String> {
+    func exclusive(_ k: ClusterKernel, running: String?) -> Set<String> {
         var out = k.exclusiveDevices(now: ClusterSettings.now())
         let held = Set(leases().map(\.resource)), workers = fleet().workers
         for d in k.devices() {

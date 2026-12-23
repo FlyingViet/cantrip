@@ -29,16 +29,22 @@ final class WatchInternetRoute: ObservableObject {
         self.server = server
         observers = []
         settings.$watchInternetRouteEnabled.removeDuplicates().dropFirst()
-            .sink { [weak self] on in Task { @MainActor in await self?.apply(on: on && settings.remoteControlEnabled, switched: true) } }
+            .sink { [weak self] on in Task { @MainActor in await self?.apply(on: on && settings.remoteControlEnabled && !ClusterSettings.followsCoordinator, switched: true) } }
             .store(in: &observers)
         settings.$remoteControlEnabled.removeDuplicates().dropFirst()
             .sink { [weak self] remote in
-                Task { @MainActor in await self?.apply(on: remote && settings.watchInternetRouteEnabled, switched: false) }
+                Task { @MainActor in await self?.apply(on: remote && settings.watchInternetRouteEnabled && !ClusterSettings.followsCoordinator, switched: false) }
             }
             .store(in: &observers)
-        if settings.watchInternetRouteEnabled, settings.remoteControlEnabled {
+        if settings.watchInternetRouteEnabled, settings.remoteControlEnabled, !ClusterSettings.followsCoordinator {
             Task { await apply(on: true, switched: false) }
         }
+    }
+
+    /// Watches talk to Home, which runs on the coordinator. A Mac that joins another's cluster stops publishing its own.
+    func clusterChanged() {
+        guard server != nil, ClusterSettings.followsCoordinator, url != nil || server?.internetVoiceURL != nil else { return }
+        Task { await apply(on: false, switched: true) }
     }
 
     /// `switched` is the user flipping the setting; only then does Cantrip change Tailscale's

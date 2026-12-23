@@ -20,7 +20,7 @@ export interface PlacementDevice {
 }
 
 export interface WorkUnit {
-  kind: "session" | "job";
+  kind: "session" | "job" | "service";
   requires: string[];
   /** Sessions name their backend; placement requires a verified sign-in for it. */
   backend?: string;
@@ -41,7 +41,7 @@ export function isRestrictedRequirement(capability: string): boolean {
 export function eligible(device: PlacementDevice, work: WorkUnit, exclusiveHeld: Set<string>): string | null {
   if (device.state !== "ready") return `state ${device.state}`;
   if (exclusiveHeld.has(device.id)) return "exclusive lease held";
-  const role: Role = work.kind === "session" ? "runner" : "executor";
+  const role: Role = work.kind === "session" ? "runner" : work.kind === "service" ? "service" : "executor";
   if (!device.roles.includes(role)) return `no ${role} role`;
   if (work.kind === "session" && device.tier === "linux-member") return "Linux members take no AI sessions";
   for (const need of work.requires) {
@@ -53,7 +53,8 @@ export function eligible(device: PlacementDevice, work: WorkUnit, exclusiveHeld:
     if (device.signins[work.backend] !== "verified") return `${work.backend} sign-in not verified on this device`;
   }
   if ((work.minFreeRamGB ?? 0) > device.freeRamGB) return "not enough free memory";
-  if (device.slotsFree <= 0) return "no free slot";
+  // A service waits for callers; it takes no build or session slot.
+  if (work.kind !== "service" && device.slotsFree <= 0) return "no free slot";
   return null;
 }
 

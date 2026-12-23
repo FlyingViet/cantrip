@@ -2453,6 +2453,51 @@
       }
     },
     {
+      "id": "cluster-services",
+      "platform": "macos",
+      "title": "Services that follow health: a service keeps its address and moves to another device when its host drains or fails, from a page of its own",
+      "ownerPaths": [
+        "Sources/CantripCluster/ClusterServices.swift",
+        "Sources/Cantrip/Cluster/ServiceKeeper.swift",
+        "Sources/Cantrip/Cluster/ServiceRunner.swift",
+        "Sources/Cantrip/Cluster/ServiceGateway.swift",
+        "Sources/Cantrip/Cluster/ServiceFolder.swift",
+        "Sources/Cantrip/Cluster/ClusterServicePages.swift",
+        "Clients/CantripIOS/Sources/Settings/SettingsProjection.swift",
+        "Clients/CantripIOS/UITests/CantripClusterDevicesUITests.swift",
+        "Clients/CantripGatewayMac/windows/src/gateway/ui/settings/settingsProjection.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/cluster/services.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/cluster/placement.ts",
+        "Clients/CantripGatewayMac/windows/tests/cluster-services.test.ts",
+        "Tests/ClusterHostTests/ClusterServicesTwoDevicesXCTests.swift",
+        "Tests/ClusterHostTests/TwoDevicesTestCase.swift",
+        "Tests/ClusterHostTests/ServiceDemoHost.swift",
+        "Tests/ClusterKernelTests/ClusterServicesXCTests.swift",
+        "Tests/Fixtures/cluster/services.json",
+        "Tests/Fixtures/cluster/example-service.py"
+      ],
+      "navigation": "On the coordinator run cantrip cluster service add, then approve Share Settings in Settings -> Devices. The service has its own row under Services; its page says where it runs and has Move, Restart and Stop.",
+      "driver": "shell-test",
+      "spec": {
+        "command": [
+          "swift",
+          "test",
+          "-j",
+          "3",
+          "--filter",
+          "ClusterServicesTwoDevicesXCTests|ClusterServicesXCTests"
+        ]
+      },
+      "proof": {
+        "assertions": [
+          "Draining a device moves its services within 60 seconds; the same address answers with the same data, and no caller waits longer.",
+          "A device that hangs has stopped its services before another device starts them.",
+          "A service no device can run says No eligible host and starts nowhere; in 20,000 random clusters none is misplaced.",
+          "The tab list names a new settings revision after every step, so an open page follows the move."
+        ]
+      }
+    },
+    {
       "id": "macos-cluster-phase1",
       "platform": "macos",
       "title": "Cluster phase 1: device keys, one-tap join, capability registry, leases, sealed secrets and an optional Linux (NAS) member",

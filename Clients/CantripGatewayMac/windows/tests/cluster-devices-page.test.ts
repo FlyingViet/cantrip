@@ -8,7 +8,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { cryptoReady, generateDeviceKey, sign, type DeviceKeyPair } from "../src/main/host/cluster/crypto";
 import { ClusterKernel, type JoinRequest } from "../src/main/host/cluster/kernel";
 import { adoptionSection, type AdoptionView } from "../src/main/host/cluster/adoptionPage";
-import { devicesSections, devicesView, type DevicesView } from "../src/main/host/cluster/devicesPage";
+import { devicesSections, devicesView, type DevicesView, type ServiceView } from "../src/main/host/cluster/devicesPage";
 import { approvalText, approverRevokeText, approverText, removalText, settingText, type Role } from "../src/main/host/cluster/protocol";
 
 const FIXTURE = join(__dirname, "..", "..", "..", "..", "Tests", "Fixtures", "cluster", "devices-page.json");
@@ -84,6 +84,22 @@ function sampleView(local: boolean): DevicesView {
   };
 }
 
+/** A service in every state and with every kind of data. */
+function servicesView(): DevicesView {
+  const base = { detail: "", device: "desk-a", port: 8796, portProblem: "", requires: [] as string[], data: { kind: "none" } as ServiceView["data"], copiedAt: 0, targets: [] as string[], refusals: [] as ServiceView["refusals"] };
+  return {
+    ...sampleView(false),
+    services: [
+      { ...base, name: "builds", title: "Builds", state: "running", device: "desk-b", data: { kind: "folder", path: "~/Sites/example" }, copiedAt: T0 - 240_000, targets: ["desk-a"], refusals: [{ name: "nas", reason: "is a Linux member" }] },
+      { ...base, name: "board", title: "Board", state: "moving", detail: "To Desk B", data: { kind: "folder", path: "~/board" } },
+      { ...base, name: "media", title: "Media", state: "starting", detail: "Desk A: never answered", data: { kind: "shared", paths: ["/Volumes/one", "/Volumes/two"] }, portProblem: "Port 8796 is in use by another program." },
+      { ...base, name: "private", title: "Private", state: "off", data: { kind: "device", device: "desk-a" } },
+      { ...base, name: "signs", title: "Signs", state: "no-host", device: "", detail: "No eligible host: Desk B has no signing", requires: ["signing", "macos"] },
+      { ...base, name: "new", title: "New", state: "waiting", device: "" },
+    ],
+  };
+}
+
 beforeAll(async () => {
   await cryptoReady();
 });
@@ -100,6 +116,7 @@ function adoptionCases(): Array<{ view: AdoptionView; section: unknown }> {
 describe("Devices page", () => {
   it("builds the page the macOS host builds (shared fixture)", () => {
     const cases = [true, false].map((local) => ({ view: sampleView(local), sections: devicesSections(sampleView(local)) }));
+    cases.push({ view: servicesView(), sections: devicesSections(servicesView()) });
     if (process.env.CANTRIP_WRITE_CLUSTER_FIXTURES === "1" || !existsSync(FIXTURE)) {
       const phone = phoneKey();
       const text = approvalText({ requestId: "r1", publicKey: "k", tailnetNode: "", tier: "member", roles: ["runner"], nonce: "n", expiresAt: 1, code: "123456", signerId: PHONE });

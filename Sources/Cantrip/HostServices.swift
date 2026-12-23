@@ -290,14 +290,11 @@ final class HostServices {
             AppSettings.shared.$openAIEndpointKeyRevision
         )
         .debounce(for: .milliseconds(250), scheduler: DispatchQueue.main)
-        .sink { enabled, port, _ in
-            if enabled {
-                endpoint.start(port: port, key: AppSettings.shared.openAIEndpointKey)
-            } else {
-                endpoint.stop()
-            }
-        }
+        .sink { _, _, _ in Self.applyOpenAIEndpoint() }
         .store(in: &cancellables)
+        #if canImport(CantripCluster)
+        ServiceKeeper.shared.onManage = { Self.applyOpenAIEndpoint() }
+        #endif
 
         // The optional memory search index: built in the background while on, deleted when off.
         Publishers.CombineLatest3(
@@ -371,6 +368,16 @@ final class HostServices {
         }
     }
 
+    /// In a cluster the API is a service: this device's own listener makes way for the one that follows it (`ServiceKeeper`).
+    @MainActor
+    private static func applyOpenAIEndpoint() {
+        let s = AppSettings.shared
+        #if canImport(CantripCluster)
+        if ServiceKeeper.shared.managesModelAPI { return OpenAIEndpoint.shared.stop(quietly: true) }
+        #endif
+        if s.openAIEndpointEnabled { OpenAIEndpoint.shared.start(port: s.openAIEndpointPort, key: s.openAIEndpointKey) } else { OpenAIEndpoint.shared.stop() }
+    }
+
     /// Resumes runs a crash or relaunch interrupted. Call last, once the host is fully set up.
     func continueRestoredWork() {
         _ = NetworkMonitor.shared
@@ -382,6 +389,9 @@ final class HostServices {
         LSPManager.shared.shutdownAll(syncGraceSeconds: 0.4)
         remoteControlServer?.stop()
         OpenAIEndpoint.shared.stop()
+        #if canImport(CantripCluster)
+        ServiceRunner.shared.stopAll()
+        #endif
         if !alreadyCheckpointed {
             var checkpointed = 0
             for session in manager.managedSessions {

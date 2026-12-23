@@ -190,6 +190,9 @@
   "suite-cluster-devices-page": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterDevicesPageXCTests: the Devices page sections equal the fixture the Windows host writes; a paired phone's P-256 approval is accepted and each refusal (wrong code, forged, replayed, widened, revoked) is not"},
   "suite-cluster-settings": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterSettingsXCTests: scopes for every manifest key, phone approval with each refusal beside an accepted control, signed settings verified by members (unsigned, forged and replayed refused), 409 on a stale revision, migration with gate offload off and credentials kept home, ?device= over the heartbeat"},
   "suite-cluster-two-devices": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterTwoDevicesXCTests: two hosts as two processes: a remote turn's stream equals a local one, an idle tab moves both ways in under 30 seconds, a private tab and a device running a benchmark refuse, and after a lost answer, a failed move or a restart the tab runs on exactly one device, a move that can't start yet is refused at once, and a tab that runs on the other device shows in every list here, answers cantrip tab commands and has its approvals decided there"},
+  "suite-cluster-services": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterServicesXCTests: the service choices, reasons and registries equal the Windows host's fixture, and 20,000 random clusters place no simulator, signing or private service on a device that can't have it; negative control: a chooser without the requirements misplaces thousands"},
+  "suite-cluster-services-two-devices": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterServicesTwoDevicesXCTests: two hosts as two processes: a drain moves three services within 60 seconds at the same address with the same data and never two copies at once, a hung device's services start elsewhere only after it lost them, and a service nobody can run says so and starts nowhere"},
+  "suite-cluster-web-settings": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterWebSettingsXCTests: the browser draws the shared Devices page, each service with its own page and live buttons, approvals locked"},
   "suite-cluster-workspace": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterWorkspaceXCTests: uncommitted work travels between real repositories; ignored files, credentials and unsafe remotes don't, and nothing is pushed or overwritten"},
   "suite-cluster-tab-rules": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterTabRulesXCTests: what pins a tab, what counts as a running benchmark, a tool server's paths on another Mac, and what the relay believes"},
   "suite-cluster-pake": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterPAKEXCTests: CPace reproduces the CFRG draft's vectors and, after the key, the Windows host's proofs and sealed messages; negative controls: a wrong code, another context, swapped labels, a reflected or replayed message, points of small order"},
@@ -1167,6 +1170,46 @@
    ]
   },
   {
+   "id": "cluster-services",
+   "title": "A service keeps its address and moves to another device when its host drains or fails; one that no device can run says so and starts nowhere",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "unresolved",
+   "install": {
+    "host": "pending install",
+    "clients": "pending install",
+    "evidence": "2026-12-23, one computer, two processes with their own homes: a drain moved a builds page, a board and the model API in 1.9 to 2.1 s, the longest wait of a caller was 1.9 s, and the lists, rows and answers were the same at the same address. A device stopped with SIGSTOP lost its services and they ran on the other one 30 to 32 s later. Signing, simulator and private-data services answered 503 and never started on the second device. On iPhone, iPad and iPhone Duo simulators a service moved there and back from its own page (CantripClusterDevicesUITests.testAServiceMovesFromItsOwnPage). Negative controls seen: a chooser without requirements misplaced 5,129 of 20,000; before the relay fix (cluster-relay-silent-device) the hang test timed out. Until the coordinator checked itself for a newly listed service before placing it, a service added after the first went to another device; the two-device class run in one process caught it."
+   },
+   "obligations": [
+    "suite-cluster-services",
+    "suite-cluster-services-two-devices",
+    "suite-cluster-web-settings",
+    "suite-cluster-devices-page",
+    "suite-cluster-settings",
+    "single-device-settings-parity"
+   ]
+  },
+  {
+   "id": "cluster-relay-silent-device",
+   "title": "A device that went silent right after it was handed a call was never declared lost, so whatever waited for it waited up to 30 minutes",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "unresolved",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-23: ClusterServicesTwoDevicesXCTests.testAHungDeviceLosesItsServicesBeforeAnotherStartsThem. Negative control seen: without the deadline that starts when a call is handed over, the test times out after 70 s with the services still on the hung device; with it they run on the other one after about 30 s."
+   },
+   "obligations": [
+    "suite-cluster-services-two-devices",
+    "suite-cluster-two-devices"
+   ]
+  },
+  {
    "id": "cluster-coordinator-failover",
    "title": "The cluster has one coordinator and nothing takes over when it stops",
    "refs": {
@@ -1792,6 +1835,9 @@
    "evidence": "2026-12-22: ClusterTwoDevicesXCTests with two processes and two homes.",
    "closes_when": "Both Macs run a build with this, Scripts/mcp-copy-servers has run, a test tab completes a turn on the Studio, and the owner moves a tab there and back from the iPhone."
   },
+  {"id": "cluster-services-pending-install", "entry": "cluster-services", "kind": "external wait", "summary": "Not installed on either Mac, and no real service has moved: the tests use stand-ins for the Builds page and the operations board, with both hosts on one computer. A Windows host keeps the registry and shows the pages but runs no services.", "evidence": "2026-12-23: ClusterServicesTwoDevicesXCTests with two processes and two homes.", "closes_when": "Both Macs run a build with this, the owner's Builds page is registered as a service, and draining its device keeps the page at the same address with the same builds."},
+  {"id": "cluster-services-coordinator-dies", "entry": "cluster-services", "kind": "open gap", "summary": "A service's address is on the coordinator. When the coordinator itself fails, not drains, its services stop answering until it is back: that takeover is phase 3.", "evidence": "docs/distributed-control-plane.md, section 16, phase 4.", "closes_when": "Phase 3's coordinator failover is built and a test kills the coordinator with a service on it."},
+  {"id": "cluster-relay-silent-device-pending-install", "entry": "cluster-relay-silent-device", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "The Mac that runs the cluster has a build with the fix."},
   {"id": "antigravity-cached-tokens-pending-install", "entry": "antigravity-cached-above-input", "kind": "external wait", "summary": "No installed host counts Antigravity's cached tokens as input yet.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "After an install, no new turn record has cached tokens above input."},
   {"id": "tabs-publish-spaces-pending-install", "entry": "tabs-publish-spaces", "kind": "external wait", "summary": "No installed host lets an allowed tab publish a Space yet, and no installed app shows which tabs may.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "After an install, an allowed tab updates a Space with `cantrip space publish` and the phone reloads it without a block from Home."},
   {"id": "host-command-forged-tab-pending-install", "entry": "host-command-forged-tab", "kind": "external wait", "summary": "No installed host refuses a tab ID forged below a command Cantrip runs for itself yet.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "A host with this change is installed."}

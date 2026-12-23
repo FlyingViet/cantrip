@@ -56,6 +56,14 @@ final class ScriptedCopy: Backend, @unchecked Sendable {
     func reset() {}
 }
 
+/// A model that answers with the name of the device it ran on.
+struct NamedModel: OneShotRunning {
+    var device: String
+    func run(_ prompt: OneShotPrompt, on target: OneShotTarget, timeout: TimeInterval) async throws -> OneShotResult {
+        OneShotResult(text: "\(device) heard: \(prompt.conversationText)", model: "scripted")
+    }
+}
+
 /// One device of the test cluster in this process: its own server, tabs and scripted backends.
 /// Everything it saves is in the scratch home `CantripPaths` gives a test process.
 @MainActor
@@ -87,8 +95,14 @@ final class TestDevice {
         server = RemoteControlServer(manager: manager)
         server.advertisesLANService = false
         server.start(port: port, token: token, servesLAN: false)
+        ServiceRunner.shared.makeEndpoint = {
+            let endpoint = OpenAIEndpoint()
+            DispatchQueue.main.async { MainActor.assumeIsolated { endpoint.service = OpenAIEndpointService(runner: { _ in NamedModel(device: name) }) } }
+            return endpoint
+        }
         ClusterSettings.probe = { [weak self] in
-            ClusterProbe(capabilities: ["macos", "backend:claude", TabMoves.capability], signins: self?.signins ?? [:], details: ["os": "macOS", "arch": "arm64", "totalRamGB": 16, "freeRamGB": 8])
+            // Only the first device can sign and has simulators.
+            ClusterProbe(capabilities: ["macos", "backend:claude", TabMoves.capability] + (name == "desk-a" ? ["signing", "simulator"] : []) + ServiceRunner.shared.capabilities(), signins: self?.signins ?? [:], details: ["os": "macOS", "arch": "arm64", "totalRamGB": 16, "freeRamGB": 8])
         }
     }
 

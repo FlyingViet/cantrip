@@ -5,6 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
+import { SERVICES_KEY } from "./services";
 import type { HostMCPStore, HostSkillsStore, StoredMCPServer } from "../hostExtras";
 import type { AgentPolicyRule, AgentPolicyStore } from "../policyAndHooks";
 import { sortedJSON } from "./valueText";
@@ -12,7 +13,7 @@ import { sortedJSON } from "./valueText";
 export const POLICY_KEY = "agentPolicy";
 export const MCP_KEY = "mcp.servers";
 export const SKILLS_KEY = "skills.library";
-export const BUNDLE_LABELS: Record<string, string> = { [POLICY_KEY]: "Agent policy", [MCP_KEY]: "Tool servers", [SKILLS_KEY]: "Skills" };
+export const BUNDLE_LABELS: Record<string, string> = { [POLICY_KEY]: "Agent policy", [MCP_KEY]: "Tool servers", [SKILLS_KEY]: "Skills", [SERVICES_KEY]: "Services" };
 const MAX_SKILL_BYTES = 2_000_000;
 
 /** Names this PC got from the cluster, so its own servers and skills are never replaced. */

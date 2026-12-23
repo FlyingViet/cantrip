@@ -20,6 +20,10 @@ enum ClusterCLI {
       recovery-key --out <file>               Create the offline recovery key (never printed)
       hold add --scope cluster|device:<id>|role:coordinator --reason R [--for 2h] | hold lift <id> | hold
       lease acquire <resource> [--holder H] [--ttl 30m] | lease check <resource> <generation> | lease release <resource> <generation> | lease
+      service                                 Services that follow health, and where each runs
+      service add <name> --title T --port P [--data folder:DIR|shared:DIR,..|device:ID] [--requires cap,..] [--env K=V ..]
+                  [--cwd DIR] [--health /path] [--ram GB] -- <program> [args, {port} is the port to listen on]
+      service remove <name>                   Both change the draft; "Share Changes With All Devices" in Settings puts it to use
       secret                                  Secret names, scopes and recipients (values are never shown)
       migrate --dry-run [--json]              What approving a second device would migrate from workers.json
     """
@@ -228,6 +232,21 @@ enum ClusterCLI {
             default:
                 for l in k.leases(now: now) { print("\(l.resource)  \(l.holder) on \(l.deviceId)  generation \(l.generation)") }
             }
+        case "service", "services":
+            let bundles = ClusterBundles(), file = bundles.servicesFile
+            guard let verb = rest.first(where: { $0 != "--json" }), verb != "list" else {
+                let known = k.serviceRegistry(), draft = try draftServices(file), names = Dictionary(uniqueKeysWithValues: k.devices().map { ($0.id, $0.name) })
+                for s in k.services() { print("\(s.name)  \(s.state.rawValue)\(s.deviceId.isEmpty ? "" : " on \(names[s.deviceId] ?? s.deviceId)")\(known[s.name].map { "  port \($0.port)" } ?? "")\(s.detail.isEmpty ? "" : "  \(s.detail)")") }
+                if draft != known, !draft.isEmpty || !known.isEmpty { print("The draft differs from what runs. Approve it in Settings › Devices with “Share Changes With All Devices”.") }
+                return 0
+            }
+            let all = try editServices(draftServices(file), verb, Array(rest.drop { $0 != verb }.dropFirst()))
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            let data = try encoder.encode(all)
+            if let problem = bundles.serviceProblem(String(decoding: data, as: UTF8.self)) { throw CantripCLI.Failure(message: problem) }
+            try PrivateFile.write(data, to: file)
+            print("Saved the draft. Nothing changed yet: approve it in Settings › Devices with “Share Changes With All Devices”.")
         case "secret", "secrets":
             for s in k.secretList() { print("\(s.name)  v\(s.version)  \(s.recipients.joined(separator: " "))\(s.pending.isEmpty ? "" : "  waiting: \(s.pending.joined(separator: " "))")") }
         default:
@@ -235,6 +254,45 @@ enum ClusterCLI {
             return 1
         }
         return 0
+    }
+
+    static func draftServices(_ file: URL) throws -> [String: ServiceDefinition] {
+        guard let data = try? Data(contentsOf: file) else { return [:] }
+        do { return try JSONDecoder().decode([String: ServiceDefinition].self, from: data) } catch {
+            throw CantripCLI.Failure(message: "\(file.path) can't be read as services. Fix or remove it first.")
+        }
+    }
+
+    /// `add` or `remove` applied to the draft.
+    static func editServices(_ draft: [String: ServiceDefinition], _ verb: String, _ args: [String]) throws -> [String: ServiceDefinition] {
+        var all = draft
+        guard let name = args.first, !name.hasPrefix("-") else { throw CantripCLI.Failure(message: "Name the service.") }
+        switch verb {
+        case "remove":
+            guard all.removeValue(forKey: name) != nil else { throw CantripCLI.Failure(message: "The draft has no service \(name).") }
+        case "add":
+            let at = args.firstIndex(of: "--") ?? args.endIndex, options = Array(args[..<at]), program = Array(args[at...].dropFirst())
+            guard let port = flag(options, "--port").flatMap(Int.init) else { throw CantripCLI.Failure(message: "Give the port clients use: --port 8796") }
+            var data = ServiceData(kind: .none)
+            if let text = flag(options, "--data"), text != "none" {
+                let parts = text.split(separator: ":", maxSplits: 1).map(String.init)
+                guard parts.count == 2, let kind = ServiceData.Kind(rawValue: parts[0]) else { throw CantripCLI.Failure(message: "--data is none, folder:DIR, shared:DIR,DIR or device:ID.") }
+                data = ServiceData(kind: kind, path: kind == .folder ? parts[1] : nil, paths: kind == .shared ? parts[1].split(separator: ",").map(String.init) : nil, device: kind == .device ? parts[1] : nil)
+            }
+            var env: [String: String] = [:]
+            for (i, option) in options.enumerated() where option == "--env" && i + 1 < options.count {
+                let pair = options[i + 1].split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+                guard pair.count == 2 else { throw CantripCLI.Failure(message: "--env takes NAME=VALUE.") }
+                env[pair[0]] = pair[1]
+            }
+            if let ram = flag(options, "--ram"), Double(ram) == nil { throw CantripCLI.Failure(message: "--ram takes a number of GB.") }
+            all[name] = ServiceDefinition(title: flag(options, "--title") ?? name, port: port, command: program.first, args: Array(program.dropFirst()), cwd: flag(options, "--cwd"), env: env,
+                                          requires: (flag(options, "--requires") ?? "").split(separator: ",").map(String.init), minFreeRamGB: flag(options, "--ram").flatMap(Double.init),
+                                          health: flag(options, "--health") ?? "/", data: data)
+        default: throw CantripCLI.Failure(message: "Use service, service add or service remove.")
+        }
+        if let problem = ClusterServices.problem(all) { throw CantripCLI.Failure(message: problem) }
+        return all
     }
 
     /// Runs `body` to its end from the synchronous CLI.

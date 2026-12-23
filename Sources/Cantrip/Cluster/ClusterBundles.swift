@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CantripCluster)
+import CantripCluster
+#endif
 
 /// The three configurations that can make code run and so travel only as signed bundles (design
 /// sections 19.2 and 19.6): the agent policy, tool servers and skills. The signed setting carries
@@ -7,8 +10,8 @@ import Foundation
 /// What never leaves the founding Mac: names and private terms in the policy, servers that read
 /// private data, anything that looks like a credential, and skills holding one.
 struct ClusterBundles {
-    static let policyKey = "agentPolicy", mcpKey = "mcp.servers", skillsKey = "skills.library"
-    static let labels = [policyKey: "Agent policy", mcpKey: "Tool servers", skillsKey: "Skills"]
+    static let policyKey = "agentPolicy", mcpKey = "mcp.servers", skillsKey = "skills.library", servicesKey = "services.registry"
+    static let labels = [policyKey: "Agent policy", mcpKey: "Tool servers", skillsKey: "Skills", servicesKey: "Services"]
     static let maximumSkillBytes = 2_000_000
 
     var policy: AgentPolicyStore = .shared
@@ -31,6 +34,9 @@ struct ClusterBundles {
         return Thread.isMainThread ? ready() : DispatchQueue.main.sync { ready() }
     }
     var skills = SkillsLibrary()
+    /// The services as the owner drafted them here (`cantrip cluster service`).
+    var servicesFile: URL = (CantripPaths.xctestHomeDirectory ?? FileManager.default.homeDirectoryForCurrentUser)
+        .appendingPathComponent(".config/cantrip/services.json")
     /// This device's own copy of the tool server launcher, and its home folder.
     var launcher: () -> String = { CantripInstall.script("mcp-on-demand") }
     var home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -176,6 +182,26 @@ struct ClusterBundles {
         return out
     }
 
+    /// Nil while there is no draft, or one that can't be used: the last approved version stays.
+    func servicesBody() -> String? {
+        guard let data = try? Data(contentsOf: servicesFile), let all = Self.object(String(decoding: data, as: UTF8.self)) else { return nil }
+        let body = Self.text(all)
+        #if canImport(CantripCluster)
+        guard ClusterServices.parse(body) != nil, serviceProblem(body) == nil else { return nil }
+        #endif
+        return body
+    }
+
+    /// Definitions go to every device, so nothing in them may be a secret.
+    func serviceProblem(_ body: String) -> String? {
+        for (name, value) in Self.object(body) ?? [:] {
+            let d = value as? [String: Any] ?? [:], env = d["env"] as? [String: String] ?? [:]
+            if let key = env.keys.sorted().first(where: { MCPRegistry.isSecretEnv($0) }) { return "\(name) has a credential in \(key). Keep it in a file the program reads on each device." }
+            if Self.passesCredential(d["args"] as? [String] ?? []) || !SecretScan.scan(text: Self.text(d), file: name).isEmpty { return "\(name) has a credential in it. Keep it in a file the program reads on each device." }
+        }
+        return nil
+    }
+
     /// Key → bundle, for whatever this Mac has.
     func bodies() -> [String: String] {
         var out: [String: String] = [:]
@@ -183,6 +209,7 @@ struct ClusterBundles {
         let definitions = servers().definitions
         if !definitions.isEmpty { out[Self.mcpKey] = Self.text(definitions) }
         out[Self.skillsKey] = skillsBody()
+        out[Self.servicesKey] = servicesBody()
         return out
     }
 

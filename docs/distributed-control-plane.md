@@ -1737,6 +1737,28 @@ Done when:
 4. Simulator and signing work stays on devices with the capability throughout:
    zero misplacements.
 
+**Phase 4: results** (2026-12-23, two hosts as two processes on one computer, with stand-ins for the Builds
+page and the operations board and Cantrip's own model API):
+
+| Item | Check | Observed |
+|---|---|---|
+| 1, 2 | `ClusterServicesTwoDevicesXCTests.testADrainMovesTheServicesAndKeepsTheirAddressesAndData` | All three on the other device 1.9 to 2.1 s after the drain, same address, same list, rows and models; longest wait of a caller 1.9 s; never two copies |
+| 3 | `...testAServiceWithNowhereToGoSaysSoAndStartsNowhere` | "No eligible host" with each device's reason, `503` at the address, never started elsewhere |
+| 4 | `ClusterServicesXCTests`, and its twin on the Windows host | 0 of 20,000 random clusters misplaced; a chooser without requirements misplaced 5,129 |
+| Host fails | `...testAHungDeviceLosesItsServicesBeforeAnotherStartsThem` | On the other device 30 to 32 s after it hung; nothing overlapped, nothing came back when it woke |
+| Service page | `CantripClusterDevicesUITests.testAServiceMovesFromItsOwnPage`, `ClusterWebSettingsXCTests`, `cluster-client.test.ts`, `ClusterApprovalTests` | iPhone, iPad and Duo moved it there and back and followed the move; web, Windows and the Mac window list each service with live buttons |
+
+What was built differs from the plan in these ways:
+
+- **Services run on Macs only.** A Windows host has the same registry, placement rules and pages, and runs none.
+- **The address is on the coordinator**, which passes requests on. It survives a drain of the coordinator, whose
+  Cantrip keeps running, but not its failure: that needs phase 3.
+- **The registry is a signed setting** (`services.registry`), approved like tool servers, since it makes programs run.
+- **A data folder is copied** when its service moves and every five minutes otherwise. After a failure, changes
+  since the last copy are lost; the service's page says how old it is.
+- **The Apple Watch route has a service page but stays on the coordinator**: it publishes the address clients
+  already use, so it has nowhere better to run.
+
 ### Phase 5: rolling upgrades with mixed versions
 
 Size: medium. Depends on the release train and deploy holds.
@@ -1961,7 +1983,7 @@ in [section 18](#18-decisions-needed-before-phase-1).
 | `rotatePairingToken` | SettingsManifest.swift:367 | Settings.swift:202 | Device until phase 3, then replaced | Phase 3 retires the shared token; the action becomes "revoke this client" per paired client. |
 | `revokePairingTickets` | SettingsManifest.swift:376 | — | Device until phase 3, then Cluster | Tickets move into the kernel with paired clients. |
 | `showPairingCode` | SettingsManifest.swift:380 | — | Device (action) | From phase 3 a ticket from any member pairs with the whole cluster. |
-| `watchInternetRouteEnabled` | SettingsManifest.swift:384 | Settings.swift:515 | Device, then service — **Decision** | Publishes one device's port; becomes a service that follows health in phase 4. |
+| `watchInternetRouteEnabled` | SettingsManifest.swift:384 | Settings.swift:515 | Device, then service — **Decision** | Publishes one device's port. On a service page since phase 4; it stays with the coordinator. |
 
 **Models**
 
@@ -1993,7 +2015,7 @@ in [section 18](#18-decisions-needed-before-phase-1).
 
 | Key | Field | Stored | Scope | Notes |
 |---|---|---|---|---|
-| `openAIEndpointEnabled`, `openAIEndpointPort` | SettingsManifest.swift:499, :501 | Settings.swift:148, :151 | Device, then service — **Decision** | A loopback API per device; a phase 4 service candidate. |
+| `openAIEndpointEnabled`, `openAIEndpointPort` | SettingsManifest.swift:499, :501 | Settings.swift:148, :151 | Device, then service — **Decision** | A loopback API per device; one service with one address in a cluster since phase 4. |
 | `openAIEndpointModel`, `openAIEndpointEffort`, `openAIEndpointContextTier` | SettingsManifest.swift:896, :910, :917 | Settings.swift:156, :160, :163 | Device | Follow that device's backend. |
 | `openAIEndpointNote`, `openAIEndpointStatus` | SettingsManifest.swift:507, :513 | — | Device (status) | |
 | `makeOpenAIEndpointKey`, `removeOpenAIEndpointKey` | SettingsManifest.swift:518, :525 | — | Secret (action) | The proxy key is a secret scoped to its device. |

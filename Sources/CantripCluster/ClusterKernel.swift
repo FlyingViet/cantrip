@@ -114,7 +114,7 @@ public final class ClusterKernel {
     public static let joinRequestTTL: Int64 = 5 * 60_000
     public static let codeAttempts = 3
     /// Setting keys that can make code run or widen what agents may do (design 19.2).
-    public static let signedSettingPrefixes = ["agentPolicy", "mcp.", "hooks.", "skills.", "permissionMode", "allowActions",
+    public static let signedSettingPrefixes = ["agentPolicy", "mcp.", "hooks.", "skills.", "services.", "permissionMode", "allowActions",
                                                 "claudePermissionMode", "codexPermissionMode", "agyPermissionMode", "copilotAllowTools"]
 
     let db: ClusterSQLite
@@ -167,6 +167,7 @@ public final class ClusterKernel {
         CREATE TABLE IF NOT EXISTS attached_workers (id TEXT PRIMARY KEY, entry TEXT NOT NULL, source TEXT NOT NULL);
         """)
         try db.exec(Self.sessionTables)
+        try db.exec(Self.serviceTables)
         // A kernel from before phones could prove themselves.
         if try !db.rows("PRAGMA table_info(approver_requests)").contains(where: { $0["name"]?.string == "attested" }) {
             try db.run("ALTER TABLE approver_requests ADD COLUMN attested INTEGER NOT NULL DEFAULT 0")
@@ -331,8 +332,10 @@ public final class ClusterKernel {
             guard let d = device(id), d.state == .draining else { continue }
             if now >= row["deadline"]!.int {
                 try db.run("UPDATE jobs SET state = 'cancelled' WHERE device_id = ? AND state = 'running'", [.text(id)])
+                try releaseServices(of: id, now: now, detail: "")
             }
-            if runningJobs(id).isEmpty { try setState(id, .drained) }
+            // Its services leave first; the coordinator moves them (`ServiceKeeper`).
+            if runningJobs(id).isEmpty, !hasServices(id) { try setState(id, .drained) }
         }
         try db.run("DELETE FROM leases WHERE expires_at <= ?", [.int(now)])
     }
@@ -482,6 +485,7 @@ public final class ClusterKernel {
         try db.run("UPDATE jobs SET state = 'cancelled' WHERE device_id = ? AND state = 'running'", [.text(id)])
         try db.run("DELETE FROM leases WHERE device_id = ?", [.text(id)])
         try returnSessions(of: id)
+        try releaseServices(of: id, now: now, detail: "")
         try setState(id, .removed)
         try db.run("DELETE FROM device_settings WHERE device_id = ?", [.text(id)])
         try db.run("DELETE FROM device_commands WHERE device_id = ?", [.text(id)])

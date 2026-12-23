@@ -1114,6 +1114,18 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "uncommitted work, a tab that read Mail is refused by the menu, the move, the export and the bundle, a "
               "device running a benchmark takes no tab by process, lease or its own check, and after a lost answer, a "
               "failed move, a message sent on the way or a restart the tab runs on exactly one device"),
+        suite("suite-cluster-services", ["ClusterServicesXCTests"],
+              "where a service may run, on the macOS kernel: the same 200 choices, reasons and 11 registries as the "
+              "Windows host's fixture, and 20,000 random clusters in which simulator, signing and private work never "
+              "lands where it can't be, while a chooser that forgets the requirements is caught thousands of times"),
+        suite("suite-cluster-services-two-devices", ["ClusterServicesTwoDevicesXCTests"],
+              "services on two hosts as two processes: draining their device moves a builds page, a board and the "
+              "model API within 60 seconds, each at its old address with the same data and never two copies at once; a "
+              "device that hangs loses its services before another starts them; signing, simulator and private-data "
+              "services say No eligible host and start nowhere else"),
+        suite("suite-cluster-web-settings", ["ClusterWebSettingsXCTests"],
+              "the browser's Settings draws the shared Devices page: each service opens to its own fields with live "
+              "buttons and says why it runs nowhere, approvals stay locked"),
         suite("suite-cluster-workspace", ["ClusterWorkspaceXCTests"],
               "a project between real repositories: uncommitted work arrives, ignored files, large files and "
               "credentials don't, nothing is pushed, a changed folder isn't overwritten and unsafe remotes are refused"),

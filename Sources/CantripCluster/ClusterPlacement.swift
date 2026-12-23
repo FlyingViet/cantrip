@@ -28,7 +28,7 @@ public struct PlacementDevice: Codable, Equatable, Sendable {
 }
 
 public struct WorkUnit: Codable, Equatable, Sendable {
-    public enum Kind: String, Codable, Sendable { case session, job }
+    public enum Kind: String, Codable, Sendable { case session, job, service }
     public var kind: Kind
     public var requires: [String]
     public var backend: String?
@@ -45,7 +45,7 @@ public enum ClusterPlacement {
     public static func ineligibility(_ d: PlacementDevice, _ work: WorkUnit, exclusive: Set<String> = []) -> String? {
         if d.state != .ready { return "state \(d.state.rawValue)" }
         if exclusive.contains(d.id) { return "exclusive lease held" }
-        let role: ClusterRole = work.kind == .session ? .runner : .executor
+        let role: ClusterRole = work.kind == .session ? .runner : work.kind == .service ? .service : .executor
         if !d.roles.contains(role) { return "no \(role.rawValue) role" }
         if work.kind == .session && d.tier == .linuxMember { return "Linux members take no AI sessions" }
         for need in work.requires {
@@ -57,7 +57,8 @@ public enum ClusterPlacement {
             if d.signins[backend] != .verified { return "\(backend) sign-in not verified on this device" }
         }
         if (work.minFreeRamGB ?? 0) > d.freeRamGB { return "not enough free memory" }
-        if d.slotsFree <= 0 { return "no free slot" }
+        // A service waits for callers; it takes no build or session slot.
+        if work.kind != .service, d.slotsFree <= 0 { return "no free slot" }
         return nil
     }
 

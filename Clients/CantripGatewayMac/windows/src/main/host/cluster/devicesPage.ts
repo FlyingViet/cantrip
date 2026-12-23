@@ -3,6 +3,7 @@
 // builds the same sections and both are checked against Tests/Fixtures/cluster/devices-page.json.
 import { fingerprint } from "./crypto";
 import type { ClusterKernel } from "./kernel";
+import type { ServiceData } from "./services";
 
 export type Json = Record<string, unknown>;
 
@@ -33,6 +34,25 @@ export interface DevicesView {
   holds: Array<{ id: string; scope: string; source: string; reason: string; until: number | null }>;
   share: ShareItem[];
   workers: Array<{ id: string; name: string; state: string; gateOffload: boolean }>;
+  /** Missing on a host that has none. */
+  services?: ServiceView[];
+}
+
+export interface ServiceView {
+  name: string;
+  title: string;
+  state: string;
+  detail: string;
+  device: string;
+  port: number;
+  /** Why its address doesn't answer here, or empty. */
+  portProblem: string;
+  requires: string[];
+  data: ServiceData;
+  copiedAt: number;
+  /** Devices it can move to now, and why the others can't take it. */
+  targets: string[];
+  refusals: Array<{ name: string; reason: string }>;
 }
 
 export const SIGNED_REASON = "Approve on a paired device.";
@@ -169,6 +189,34 @@ export function devicesSections(v: DevicesView): Json[] {
       fields.push(signed(`cluster.removeLost.${d.id}`, "Remove as Lost or Stolen…", { ...base, lost: true }, { destructive: true }));
     }
     sections.push({ id: `member.${d.id}`, title: d.name, link: true, summary: [state, linux ? "Linux member" : "", roles].filter(Boolean).join(" · "), fields, scopeLabel: d.name });
+  }
+
+  // Services
+  for (const s of v.services ?? []) {
+    const id = `cluster.service.${s.name}`;
+    const on = s.device ? nameOf(s.device) : "";
+    const state = ({ running: `Running on ${on}`, starting: `Starting on ${on}`, moving: "Moving", off: "Stopped", "no-host": "No eligible host" } as Record<string, string>)[s.state] ?? "Waiting for a device";
+    const warns = s.state === "no-host" || (s.state !== "moving" && s.detail !== "");
+    const keeper = nameOf(s.data.device ?? "");
+    const fields: Json[] = [
+      info(`${id}.status`, "Status", s.state === "no-host" ? s.detail : [state, s.detail].filter(Boolean).join(" · "), warns ? { tone: "warning" } : {}),
+      info(`${id}.runsOn`, "Runs on", s.data.kind === "device" ? `Only ${keeper}, which keeps its data` : s.requires.length ? `Any device with ${s.requires.join(", ")}` : "Any device"),
+      info(`${id}.address`, "Address", s.portProblem || `Port ${s.port} on ${coordinator}, wherever it runs`, s.portProblem ? { tone: "error" } : {}),
+    ];
+    if (s.data.kind === "shared") fields.push(info(`${id}.data`, "Data", `In ${(s.data.paths ?? []).join(", ")}, which each device needs`));
+    if (s.data.kind === "folder") {
+      const copied = s.copiedAt > 0 && s.device !== v.coordinator ? `Copied to ${coordinator} ${ago(v.now - s.copiedAt)}. If ${on || "its device"} fails, later changes are lost.` : "";
+      fields.push(info(`${id}.data`, "Data", [`${s.data.path ?? ""} moves with it`, copied].filter(Boolean).join(" · ")));
+    }
+    if (s.data.kind === "device") fields.push(info(`${id}.data`, "Data", `Never leaves ${keeper}`));
+    for (const r of s.refusals) fields.push(info(`${id}.not.${r.name}`, `Not on ${r.name}`, `It ${r.reason}`));
+    if (s.state !== "off" && s.state !== "moving") {
+      for (const t of s.targets) fields.push({ key: `cluster.serviceMove.${s.name}.${t}`, type: "action", label: `Move to ${nameOf(t)}`, confirmation: `${s.title} pauses for a moment while it moves.` });
+      if (s.device) fields.push({ key: `cluster.serviceRestart.${s.name}`, type: "action", label: "Restart" });
+      fields.push({ key: `cluster.serviceStop.${s.name}`, type: "action", label: "Stop", confirmation: `${s.title} stays stopped until you start it.`, destructive: true });
+    }
+    if (s.state === "off") fields.push({ key: `cluster.serviceStart.${s.name}`, type: "action", label: "Start" });
+    sections.push({ id: `service.${s.name}`, title: s.title, link: true, summary: state, fields, scopeLabel: "All devices" });
   }
 
   // Approvers

@@ -62,6 +62,28 @@ final class ClusterSettingsXCTests: XCTestCase {
         XCTAssertNotNil(fields["cluster.settings.desk-b"], "the member's own settings open from its page")
     }
 
+    /// Design 19.7: in a cluster what belongs to a service is on its page, once, for every client and on every device.
+    func testServiceSettingsAreOnTheirServicesPage() async throws {
+        let keys = ["openAIEndpointEnabled": "service.model-api", "openAIEndpointPort": "service.model-api", "openAIEndpointModel": "service.model-api", "watchInternetRouteEnabled": "service.watch-route"]
+        func places(_ key: String) -> [String] {
+            (SettingsManifest.manifest(local: false)["pages"] as! [[String: Any]]).flatMap { page in
+                (page["sections"] as! [[String: Any]]).filter { ($0["fields"] as! [[String: Any]]).contains { $0["key"] as? String == key } }.map { "\(page["id"]!)/\($0["id"]!)" }
+            }
+        }
+        for key in keys.keys { XCTAssertEqual(places(key).filter { $0.contains("service.") }, [], "control: one device has no service page") }
+        _ = try await c.join()
+        for (key, page) in keys {
+            XCTAssertEqual(places(key), ["macs/\(page)"])
+            XCTAssertEqual(c.fields()[key]?["scope"] as? String, "cluster")
+        }
+        let section = try XCTUnwrap((SettingsManifest.manifest(local: false)["pages"] as! [[String: Any]])[0]["sections"] as? [[String: Any]]).first { $0["id"] as? String == "service.model-api" }
+        XCTAssertEqual(section?["link"] as? Bool, true, "it opens as a page of its own, as a device does")
+        XCTAssertEqual(section?["summary"] as? String, "Off")
+        // Changed from a client, it changes for the cluster.
+        _ = try await c.post(["revision": SettingsManifest.revision(), "changes": ["watchInternetRouteEnabled": false]])
+        XCTAssertEqual(places("watchInternetRouteEnabled"), ["macs/service.watch-route"])
+    }
+
     // MARK: Phone approval and its refusals
 
     func testPhoneApprovesAJoinWithOneSignature() async throws {

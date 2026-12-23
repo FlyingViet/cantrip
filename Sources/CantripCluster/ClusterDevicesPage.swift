@@ -61,6 +61,23 @@ public struct DevicesView: Codable {
     public struct Lease: Codable { public var resource, holder, deviceId: String; public var generation: Int; public var expiresAt: Int64 }
     public struct Hold: Codable { public var id, scope, source, reason: String; public var until: Int64? }
     public struct Worker: Codable { public var id, name, state: String; public var gateOffload: Bool }
+    public struct Service: Codable {
+        public struct Refusal: Codable { public var name, reason: String; public init(name: String, reason: String) { (self.name, self.reason) = (name, reason) } }
+        public var name, title, state, detail, device: String
+        public var port: Int
+        /// Why its address doesn't answer here, or empty.
+        public var portProblem: String
+        public var requires: [String]
+        public var data: ServiceData
+        public var copiedAt: Int64
+        /// Devices it can move to now, and why the others can't take it.
+        public var targets: [String]
+        public var refusals: [Refusal]
+        public init(_ p: ServicePlacement, _ d: ServiceDefinition, portProblem: String, targets: [String], refusals: [Refusal]) {
+            (name, title, state, detail, device) = (p.name, d.title, p.state.rawValue, p.detail, p.deviceId)
+            (port, self.portProblem, requires, data, copiedAt, self.targets, self.refusals) = (d.port, portProblem, d.requires, d.data, p.copiedAt, targets, refusals)
+        }
+    }
 
     public var name: String
     public var epoch: Int
@@ -80,9 +97,11 @@ public struct DevicesView: Codable {
     public var holds: [Hold]
     public var share: [ClusterShareItem]
     public var workers: [Worker]
+    /// Nil on a host that has none.
+    public var services: [Service]?
 
     /// Reads the kernel.
-    public init(_ k: ClusterKernel, local: Bool, now: Int64, share: [ClusterShareItem]) {
+    public init(_ k: ClusterKernel, local: Bool, now: Int64, share: [ClusterShareItem], services: [Service] = []) {
         try? k.tick(now)
         name = k.clusterName
         epoch = k.epoch
@@ -108,6 +127,7 @@ public struct DevicesView: Codable {
         leases = k.leases(now: now).map { Lease(resource: $0.resource, holder: $0.holder, deviceId: $0.deviceId, generation: $0.generation, expiresAt: $0.expiresAt) }
         holds = k.holds(now: now).map { Hold(id: $0.id, scope: $0.scope, source: $0.source, reason: $0.reason, until: $0.until) }
         self.share = share
+        self.services = services.isEmpty ? nil : services
         workers = k.attachedWorkers().map { w in
             let offload = (w["gateOffload"] ?? (w["deviceSettings"] as? [String: Any])?["gateOffload"]) as? [String: Any]
             return Worker(id: w["id"] as? String ?? "", name: w["name"] as? String ?? "", state: w["state"] as? String ?? "", gateOffload: offload?["enabled"] as? Bool == true)
@@ -276,6 +296,42 @@ public enum ClusterDevicesPage {
                 f.append(signed("cluster.removeLost.\(id)", "Remove as Lost or Stolen…", removal(true), destructive: true))
             }
             section("member.\(id)", d.name, f, summary: joined([state, linux ? "Linux member" : "", roles]), scope: d.name)
+        }
+
+        // Services
+        for s in v.services ?? [] {
+            let id = "cluster.service.\(s.name)", on = s.device.isEmpty ? "" : nameOf(s.device)
+            let state: String
+            switch s.state {
+            case "running": state = "Running on \(on)"
+            case "starting": state = "Starting on \(on)"
+            case "moving": state = "Moving"
+            case "off": state = "Stopped"
+            case "no-host": state = "No eligible host"
+            default: state = "Waiting for a device"
+            }
+            let bound = s.data.kind == .device
+            var f = [
+                info("\(id).status", "Status", s.state == "no-host" ? s.detail : joined([state, s.detail]), tone: s.state == "no-host" || (s.state != "moving" && !s.detail.isEmpty) ? "warning" : nil),
+                info("\(id).runsOn", "Runs on", bound ? "Only \(nameOf(s.data.device ?? "")), which keeps its data" : s.requires.isEmpty ? "Any device" : "Any device with \(s.requires.joined(separator: ", "))"),
+                info("\(id).address", "Address", s.portProblem.isEmpty ? "Port \(s.port) on \(coordinator), wherever it runs" : s.portProblem, tone: s.portProblem.isEmpty ? nil : "error"),
+            ]
+            switch s.data.kind {
+            case .none: break
+            case .shared: f.append(info("\(id).data", "Data", "In \((s.data.paths ?? []).joined(separator: ", ")), which each device needs"))
+            case .folder:
+                let copied = s.copiedAt > 0 && s.device != v.coordinator ? "Copied to \(coordinator) \(ago(v.now - s.copiedAt)). If \(on.isEmpty ? "its device" : on) fails, later changes are lost." : ""
+                f.append(info("\(id).data", "Data", joined(["\(s.data.path ?? "") moves with it", copied])))
+            case .device: f.append(info("\(id).data", "Data", "Never leaves \(nameOf(s.data.device ?? ""))"))
+            }
+            for r in s.refusals { f.append(info("\(id).not.\(r.name)", "Not on \(r.name)", "It \(r.reason)")) }
+            if s.state != "off", s.state != "moving" {
+                for t in s.targets { f.append(action("cluster.serviceMove.\(s.name).\(t)", "Move to \(nameOf(t))", confirmation: "\(s.title) pauses for a moment while it moves.")) }
+                if !s.device.isEmpty { f.append(action("cluster.serviceRestart.\(s.name)", "Restart")) }
+                f.append(action("cluster.serviceStop.\(s.name)", "Stop", confirmation: "\(s.title) stays stopped until you start it.", destructive: true))
+            }
+            if s.state == "off" { f.append(action("cluster.serviceStart.\(s.name)", "Start")) }
+            section("service.\(s.name)", s.title, f, summary: state)
         }
 
         // Approvers

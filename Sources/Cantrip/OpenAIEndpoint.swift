@@ -552,11 +552,12 @@ final class OpenAIEndpoint: @unchecked Sendable {
         }
     }
 
-    func stop() {
+    /// `quietly`: another listener answers in its place and reports for itself.
+    func stop(quietly: Bool = false) {
         queue.async { [self] in
             wantedPort = nil
             stopListener()
-            report(nil, nil)
+            if !quietly { report(nil, nil) }
         }
     }
 

@@ -63,6 +63,8 @@ final class ClusterHost: @unchecked Sendable {
 
     /// Called after a request that changes what Settings show (a join, a probe, an answered command).
     var onChange: (@Sendable () -> Void)?
+    /// A member said which services it runs; the answer is what it should run, nil when it has none.
+    var onServices: ((_ device: String, _ said: [String: Any]?, _ k: ClusterKernel) -> [String: Int]?)?
 
     /// Signs an approval as this device. Callers confirm with the owner first (Touch ID or password).
     func sign(_ text: String) throws -> String { ClusterCrypto.sign(text, secretKey: try deviceKey().secretKey) }
@@ -213,6 +215,7 @@ final class ClusterHost: @unchecked Sendable {
                 if try k.takeProbeRequest(device.id) { body["probe"] = true }
                 // Settings, approval keys and commands go to full members only.
                 if me.tier == .member {
+                    if let services = onServices?(device.id, json["services"] as? [String: Any], k) { body["services"] = services }
                     body["clusterName"] = k.clusterName
                     body["coordinatorName"] = k.coordinatorId.flatMap(k.device)?.name ?? ""
                     body["settingsRevision"] = k.settingsRevision

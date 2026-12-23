@@ -23,6 +23,26 @@ final class ClusterWebSettingsXCTests: XCTestCase {
         return js
     }
 
+    /// Each service opens to its own fields and says where it can run; its buttons work from the browser.
+    func testEachServiceHasAPageWithLiveButtons() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let fixture = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("Tests/Fixtures/cluster/devices-page.json"))) as? [String: Any])
+        let sections = try XCTUnwrap((fixture["cases"] as? [[String: Any]])?.compactMap { $0["sections"] as? [[String: Any]] }.first { $0.contains { ($0["id"] as? String)?.hasPrefix("service.") == true } })
+        let js = try context()
+        js.setObject(["version": 1, "revision": "r", "mac": "Desk", "pages": [["id": "macs", "title": "Devices", "sections": sections]]] as [String: Any], forKeyedSubscript: "manifest" as NSString)
+        js.evaluateScript("""
+        const drawn=projectMacSettings(manifest,{},true).devices.primary.filter(i=>i.wireSection.startsWith("service."));
+        const state={open:new Set(),errors:{},nodes:{},result:null};
+        const boxes=drawn.map(item=>renderMacSettingsSectionBox(state,item,"Desk"));
+        const builds=all(boxes[0]).filter(n=>n.tagName==="button");
+        """)
+        func check(_ script: String, _ message: String) { XCTAssertEqual(js.evaluateScript(script)?.toBool(), true, message) }
+        check(#"drawn.map(i=>i.section.title).join()==="Builds,Board,Media,Private,Signs,New"&&boxes.every(b=>b.tagName==="details")"#, "one page for each")
+        check(#"text(boxes[0]).includes("Runs on")&&text(boxes[0]).includes("Any device")"#, "it says where it can run")
+        check(#"text(boxes[4]).includes("No eligible host: Desk B has no signing")"#, "and why it runs nowhere")
+        check(#"builds.map(b=>b.textContent).join()==="Move to Desk A,Restart,Stop"&&builds.every(b=>!b.disabled)"#, "its buttons are live")
+    }
+
     func testDrawsTheSharedDevicesPageLockedAndOpensAnotherDevice() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let fixture = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("Tests/Fixtures/cluster/devices-page.json"))) as? [String: Any])
