@@ -219,6 +219,23 @@
    ]
   },
   {
+   "id": "spaces-screen-over-stack-limit",
+   "title": "The iPhone's Spaces screen kept too much on the main stack in a Release build once it also showed who may publish: 28 dynamic allocations in one body, over the limit of 24",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "unresolved",
+   "install": {
+    "host": "n/a",
+    "clients": "pending install",
+    "evidence": "2026-12-23: the archive stack audit (Scripts/ios-release-launch-check.py --audit-archive) refused TestFlight build 100332 (run 51328419094) with 28. With the publishing sheets in their own modifier it measures 20, and all 1,433 view functions pass."
+   },
+   "obligations": [
+    "suite-make-check"
+   ]
+  },
+  {
    "id": "placed-tab-restored-as-offline",
    "title": "After Cantrip restarted, a tab that runs on another device was listed as offline even when that device was already connected, until the device sent something new",
    "refs": {
@@ -1153,6 +1170,14 @@
    "summary": "Nothing the stamp requires runs the Familiar client: the swipe and the chat's stand-ins run only in FamiliarChatOpensTests and FamiliarLiveVoiceUITests on a simulator. In no installed build yet.",
    "evidence": "The gate compiles no iOS code. Negative control seen on the simulator: all four tests that existed then failed before the fix.",
    "closes_when": "A real-code obligation runs the Familiar tests in the gate, and the owner's installed build no longer opens Chat blank."
+  },
+  {
+   "id": "spaces-screen-stack-audit-outside-gate",
+   "entry": "spaces-screen-over-stack-limit",
+   "kind": "missing proof",
+   "summary": "The gate compiles no iOS code. The archive audit runs only in the TestFlight workflow, and the source check can't tell this screen from ones that pass.",
+   "evidence": "2026-12-23: this screen had 18 chained modifiers when it measured 28; three other files have views with as many and pass.",
+   "closes_when": "The gate or a referenced suite audits a Release archive, and a TestFlight build with the fix is installed."
   },
   {
    "id": "placed-tab-restored-as-offline-pending-install",

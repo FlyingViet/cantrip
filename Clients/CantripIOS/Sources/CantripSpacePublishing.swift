@@ -135,6 +135,22 @@ extension CantripRemoteModel {
 
 // MARK: - Views
 
+/// The Spaces screen's sheets and count for publishing. Its own modifier, because the screen's
+/// body is near the limit of what one Release function may keep on an iPhone's 1 MB main stack.
+struct CantripSpacePublishingSheets: ViewModifier {
+    let remote: CantripRemoteModel
+    @Binding var count: Int?
+    @Binding var showingPublishers: Bool
+    @Binding var historySpace: CantripSpaceSummary?
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: $showingPublishers) { CantripSpacePublishersSheet(remote: remote) }
+            .sheet(item: $historySpace) { CantripSpaceHistorySheet(remote: remote, space: $0) }
+            .onReceive(remote.$homeSpacePublisherCount.removeDuplicates()) { count = $0 }
+    }
+}
+
 /// The Spaces screen's way in: how many tabs may publish.
 struct CantripSpacePublishersRow: View {
     let count: Int

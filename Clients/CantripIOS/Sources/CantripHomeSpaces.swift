@@ -87,14 +87,14 @@ struct CantripHomeSpacesView: View {
 
     var body: some View {
         spacesPlatformBody
+            .modifier(CantripSpacePublishingSheets(
+                remote: remote, count: $publisherCount, showingPublishers: $showingPublishers, historySpace: $historySpace))
             .sheet(isPresented: $showingNewSpaceSheet) {
                 CantripNewSpaceSheet { description in
                     showingNewSpaceSheet = false
                     sendToChat(CantripSpaceKit.createPrompt(description: description))
                 }
             }
-            .sheet(isPresented: $showingPublishers) { CantripSpacePublishersSheet(remote: remote) }
-            .sheet(item: $historySpace) { CantripSpaceHistorySheet(remote: remote, space: $0) }
             .confirmationDialog(
                 deletingSpace.map { "Delete \($0.name)?" } ?? "",
                 isPresented: Binding(get: { deletingSpace != nil }, set: { if !$0 { deletingSpace = nil } }),
@@ -146,7 +146,6 @@ struct CantripHomeSpacesView: View {
             .onReceive(remote.$homeSpacesSupported.removeDuplicates()) { spacesSupported = $0 }
             .onReceive(remote.$homeSpacesError.removeDuplicates()) { spacesError = $0 }
             .onReceive(remote.$isLoadingHomeSpaces.removeDuplicates()) { isLoading = $0 }
-            .onReceive(remote.$homeSpacePublisherCount.removeDuplicates()) { publisherCount = $0 }
             .onReceive(
                 remote.$selectedSession
                     .map { $0?.isCantripHome == true }
