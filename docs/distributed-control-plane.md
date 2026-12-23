@@ -781,7 +781,9 @@ Where the build is more exact than, or differs from, 9.1 to 9.6:
   from afterwards. It still asks the coordinator before it acts outside its device,
   without saying what it does, so it can't act beside a tab that went on.
 - **Event numbers jump by 100,000 on a recovery.** A client may have seen numbers
-  the lost device gave out after its last copy.
+  the lost device gave out after its last copy. A client that is ahead of the tab
+  gets one `resync`, never "you have everything"
+  (`Specs/tla/SSERemoteOwner.tla`).
 - **A device that is removed or leaves** stops the tabs it runs and keeps them as
   its own. The coordinator reopens each as it was when it left, and asks before
   anything the device did since is done again.
@@ -1702,6 +1704,7 @@ The rules are model-checked (`Specs/tla/`), each with a variant the checker reje
 | `CoordinatorLease` | 2,921,344 | `OneCoordinatorPerEpoch` |
 | `StandbyPromotion` | 27,096 | `NoSilentLoss` |
 | `SessionOwnership` | 447,534 | `NoStaleAppend` |
+| `SSERemoteOwner` (phase 2) | 103,174 | `LiveClientHasTheTab` |
 
 Not measured: a Raspberry Pi-class board; two hosts on separate computers; the
 store on Windows (rqlite publishes `amd64` only, so `arm64` needs our own build);

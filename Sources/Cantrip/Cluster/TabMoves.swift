@@ -139,6 +139,9 @@ final class TabMoves {
                   let s = host.withKernel({ $0.session(key) }), s.deviceId == host.withKernel({ $0.coordinatorId }) ?? nil,
                   runner.state.staged[key] == nil, !manager.sessions.contains(where: { $0.id == id }) else { continue }
             Log.write("cluster-move: \(key.prefix(8)) is back; its device left the cluster")
+            // Clients may have seen numbers that device gave out since.
+            let seen = max(StateStore.shared.latestSeq(for: id), (TabPlacements.away(id)?.row["latestSeq"] as? NSNumber)?.uint64Value ?? 0)
+            StateStore.shared.advanceSeqFloor(for: id, to: seen + TabBundle.seqLeap)
             try? runner.forget(id)
             attached(id)
             if !s.closed { manager.attach(runner.makeSession(id), at: left.index) }

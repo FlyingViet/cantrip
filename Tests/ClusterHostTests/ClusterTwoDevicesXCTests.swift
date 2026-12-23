@@ -460,6 +460,78 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
         print(String(format: "TWO-DEVICES killed: went on here %.1f s after the kill (grace %.0f s) from %d of %d steps; the old device was refused and kept its tree", took, TabMoves.shared.graceSeconds, (prompt.contains("step") ? 1 : 0), there.count))
     }
 
+    private struct Frame: @unchecked Sendable { var id: UInt64?; var name: String; var json: [String: Any] }
+    /// A client's stream from `after` (its Last-Event-ID) until `done`, which gets every frame so far.
+    private func stream(_ id: UUID, after: UInt64? = nil, seconds: Double = 40, until done: @escaping @Sendable ([Frame]) -> Bool) async throws -> [Frame] {
+        var r = URLRequest(url: URL(string: "http://127.0.0.1:\(device.port)/api/v1/sessions/\(id.uuidString)/events")!, timeoutInterval: 60)
+        r.setValue("Bearer \(device.token)", forHTTPHeaderField: "authorization")
+        if let after { r.setValue("\(after)", forHTTPHeaderField: "last-event-id") }
+        let (bytes, response) = try await URLSession.shared.bytes(for: r), end = Date().addingTimeInterval(seconds)
+        defer { bytes.task.cancel() }
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw TimedOut(what: "the stream: \(response)") }
+        var frames: [Frame] = [], name = "", number: UInt64?
+        for try await line in bytes.lines {
+            guard Date() < end else { throw TimedOut(what: "the stream, after \(frames.map(\.name))") }
+            if line.hasPrefix("id: ") { number = UInt64(line.dropFirst(4)) }
+            if line.hasPrefix("event: ") { name = String(line.dropFirst(7)) }
+            guard line.hasPrefix("data: ") else { continue }
+            frames.append(Frame(id: number, name: name, json: (try? JSONSerialization.jsonObject(with: Data(line.dropFirst(6).utf8))) as? [String: Any] ?? [:]))
+            number = nil
+            if done(frames) { break }
+        }
+        return frames
+    }
+    /// The tab's own events: what a client counts by.
+    nonisolated private func events(_ frames: [Frame]) -> [Frame] { frames.filter { $0.id != nil && $0.name != "status" } }
+
+    /// Design section 16, phase 2, item 7: a client that reconnects in the middle of a turn to a tab another device runs
+    /// gets every event once, or one resync; also when that device was lost meanwhile and the tab went on here.
+    func testAClientThatReconnectsMissesNothingWhicheverDeviceRunsTheTab() async throws {
+        (TabMoves.shared.graceSeconds, TabMoves.shared.settleSeconds) = (2, 1)
+        defer { (TabMoves.shared.graceSeconds, TabMoves.shared.settleSeconds) = (180, 60) }
+        let name = "stream-\(UUID().uuidString.prefix(6))", folder = try repository(name), tab = try device.tab(in: folder), id = tab.id
+        try await move(id, to: other)
+        // One client stays connected, the other drops off in the middle and comes back.
+        async let whole = stream(id) { $0.last?.name == "turnComplete" }
+        async let start = stream(id) { self.events($0).count >= 5 }
+        try await Task.sleep(for: .milliseconds(400)) // check:allow-timer: both clients connect first
+        try await post(id, "Do the six steps inside for \(name)")
+        let first = events(try await start), cursor = try XCTUnwrap(first.last?.id)
+        try await Task.sleep(for: .milliseconds(1_200)) // check:allow-timer: it misses a step or two
+        let rest = try await stream(id, after: cursor) { $0.last?.name == "turnComplete" }, all = events(try await whole)
+        XCTAssertTrue(sent("a", name).isEmpty, "control: the turn ran on the other device")
+        XCTAssertGreaterThan(all.count, first.count + 5)
+        XCTAssertLessThanOrEqual(rest.filter { $0.name == "resync" }.count, 1)
+        if !rest.contains(where: { $0.name == "resync" }) {
+            XCTAssertEqual((first + events(rest)).map { "\($0.id!) \($0.name)" }, all.map { "\($0.id!) \($0.name)" })
+        }
+        // Caught up: nothing twice.
+        let last = try XCTUnwrap(all.last?.id)
+        let quiet = try await stream(id, after: last) { $0.contains { $0.name == "sessionsStatus" } }
+        XCTAssertTrue(events(quiet).isEmpty && !quiet.contains { $0.name == "resync" }, "\(quiet.map(\.name))")
+
+        // The next turn's device is lost while the client watches. What it saw last isn't in the copy.
+        try FileManager.default.removeItem(atPath: try XCTUnwrap(sent("b", name).first?["workdir"] as? String) + "/steps.txt")
+        try await change(id, ["copies": 60.0])
+        async let watched = stream(id, after: last) { self.events($0).filter { $0.name == "stepDelta" }.count >= 4 }
+        try await Task.sleep(for: .milliseconds(300)) // check:allow-timer: the client connects first
+        try await post(id, "Do the six steps inside again for \(name)")
+        let before = events(try await watched), seen = try XCTUnwrap(before.last?.id)
+        Self.shared!.kill()
+        try await wait("the task to go on here", seconds: 62) { !self.sent("a", name).isEmpty }
+        let after = try await stream(id, after: seen) { $0.last?.name == "turnComplete" }
+        XCTAssertEqual(after.filter { $0.name == "resync" }.count, 1, "\(after.map(\.name))")
+        let resync = try XCTUnwrap((after.first { $0.name == "resync" }?.json["latestSeq"] as? NSNumber)?.uint64Value)
+        XCTAssertGreaterThan(resync, seen)
+        let live = events(after).compactMap(\.id)
+        XCTAssertFalse(live.isEmpty)
+        XCTAssertEqual(live, Array(Set(live)).sorted(), "each once, in order")
+        XCTAssertGreaterThan(try XCTUnwrap(live.first), resync, "nothing the client would take for one it has")
+        print("TWO-DEVICES stream: \(all.count) events, \(first.count) before the drop, \(events(rest).count) after it, \(rest.filter { $0.name == "resync" }.count) resync; after the loss 1 resync from \(seen) to \(resync), then \(live.count) events")
+        try Self.shared!.start()
+        try await wait("the old device") { ClusterRelay.shared.isOnline(self.other) && !self.hostedThere(id) }
+    }
+
     /// What the lost device did outside after its last copy isn't done twice: the same action asks first.
     func testWhatALostDeviceDidOutsideAsksBeforeItHappensAgain() async throws {
         TabMoves.shared.graceSeconds = 1
@@ -637,6 +709,7 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
         XCTAssertLessThanOrEqual(lines(workdir).count, done.count + 1, "at most the step that ran ends")
         try await wait("the tab here") { self.device.manager.sessions.contains { $0.id == id } }
         XCTAssertNil(TabPlacements.away(id))
+        XCTAssertGreaterThan(StateStore.shared.latestSeq(for: id), TabBundle.seqLeap, "past every number the device gave out")
         // It was the only other device, and its record still counts.
         let first = CantripHomeActionRequest(claudeTool: "Bash", input: ["command": ScriptedBackend.command(1)])
         let asks = await Task.detached { if case .ask = OutsideActions.gate(first, tab: id, label: "T", workdir: folder.path, .allow(by: "test")) { return true }; return false }.value

@@ -810,6 +810,8 @@ final class RemoteSSEBroker: @unchecked Sendable {
         let ring = replayBySession[sessionID] ?? []
         let durable = stateStore.map { $0.latestSeq(for: sessionID) } ?? 0
         let latest = max(latestSeq, durable, ring.map(\.id).max() ?? 0)
+        // The client saw numbers of a device the tab was lost with, or of before a restart.
+        if afterSeq > latest { return .resync(reason: "ahead", latestSeq: latest) }
         guard afterSeq < latest else { return .replay([]) }
         if latest - afterSeq > maxReplaySeqGap {
             return .resync(reason: "gap", latestSeq: latest)

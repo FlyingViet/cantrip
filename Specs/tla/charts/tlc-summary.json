@@ -46,6 +46,41 @@
       "distinctStates": 184896,
       "searchDepth": 10,
       "invariantViolations": 0
+    },
+    {
+      "spec": "SessionMove",
+      "statesGenerated": 1073,
+      "distinctStates": 406,
+      "searchDepth": 23,
+      "invariantViolations": 0
+    },
+    {
+      "spec": "CoordinatorLease",
+      "statesGenerated": 18869521,
+      "distinctStates": 2921344,
+      "searchDepth": 30,
+      "invariantViolations": 0
+    },
+    {
+      "spec": "StandbyPromotion",
+      "statesGenerated": 121529,
+      "distinctStates": 27096,
+      "searchDepth": 21,
+      "invariantViolations": 0
+    },
+    {
+      "spec": "SessionOwnership",
+      "statesGenerated": 1682901,
+      "distinctStates": 447534,
+      "searchDepth": 23,
+      "invariantViolations": 0
+    },
+    {
+      "spec": "SSERemoteOwner",
+      "statesGenerated": 405493,
+      "distinctStates": 103174,
+      "searchDepth": 22,
+      "invariantViolations": 0
     }
   ],
   "negativeControls": [
@@ -76,6 +111,41 @@
       "violatedInvariant": "EveryLegitimateSpawnAccepted",
       "counterexampleFound": true,
       "counterexampleStates": 3
+    },
+    {
+      "spec": "SessionMoveBroken",
+      "expectedInvariant": "OnlyTheOwnerWorks",
+      "violatedInvariant": "OnlyTheOwnerWorks",
+      "counterexampleFound": true,
+      "counterexampleStates": 5
+    },
+    {
+      "spec": "CoordinatorLeaseBroken",
+      "expectedInvariant": "OneCoordinatorPerEpoch",
+      "violatedInvariant": "OneCoordinatorPerEpoch",
+      "counterexampleFound": true,
+      "counterexampleStates": 5
+    },
+    {
+      "spec": "StandbyPromotionBroken",
+      "expectedInvariant": "NoSilentLoss",
+      "violatedInvariant": "NoSilentLoss",
+      "counterexampleFound": true,
+      "counterexampleStates": 6
+    },
+    {
+      "spec": "SessionOwnershipBroken",
+      "expectedInvariant": "NoStaleAppend",
+      "violatedInvariant": "NoStaleAppend",
+      "counterexampleFound": true,
+      "counterexampleStates": 5
+    },
+    {
+      "spec": "SSERemoteOwnerBroken",
+      "expectedInvariant": "LiveClientHasTheTab",
+      "violatedInvariant": "LiveClientHasTheTab",
+      "counterexampleFound": true,
+      "counterexampleStates": 4
     }
   ]
 }

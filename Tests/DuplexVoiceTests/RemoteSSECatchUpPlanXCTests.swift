@@ -31,5 +31,7 @@ final class RemoteSSECatchUpPlanXCTests: XCTestCase {
                        .resync(reason: "budget", latestSeq: seqs[19]))
         // Caught up: nothing to send.
         XCTAssertEqual(broker.catchUpPreview(sessionID: session, afterSeq: seqs[19]), .replay([]))
+        // Ahead of the tab, which went on from an older copy: it doesn't have everything.
+        XCTAssertEqual(broker.catchUpPreview(sessionID: session, afterSeq: seqs[19] + 1), .resync(reason: "ahead", latestSeq: seqs[19]))
     }
 }

@@ -31,6 +31,7 @@ from specs.prompt_delivery import InputPromptDelivery  # noqa: E402
 from specs.relay_identity import MCPRelayIdentity  # noqa: E402
 from specs.session_move import SessionMove  # noqa: E402
 from specs.session_ownership import SessionOwnership  # noqa: E402
+from specs.sse_remote_owner import SSERemoteOwner  # noqa: E402
 from specs.sse_resync import SSEResyncReplay  # noqa: E402
 from specs.steering_note_delivery import SteeringNoteDelivery  # noqa: E402
 
@@ -48,6 +49,8 @@ SPECS: Dict[str, Callable] = {
     "SessionMove": lambda c, **v: SessionMove(c.get("MaxEpoch", 7), **v),
     "SteeringNoteDelivery": lambda c, **v: SteeringNoteDelivery(c.get("Notes", ("n1", "n2")), **v),
     "SessionOwnership": lambda c, **v: SessionOwnership(c.get("MaxEpoch", 4), c.get("MaxStep", 3), **v),
+    "SSERemoteOwner": lambda c, **v: SSERemoteOwner(c.get("MaxEvents", 4), c.get("MaxOwners", 3), c.get("RingCap", 2),
+                                                    c.get("MaxReplayGap", 3), c.get("Leap", 6), c.get("Lag", 1), **v),
 }
 BROKEN_INVARIANT = {
     "BackendFailoverLifecycle": "NoSilentEmptySuccess",
@@ -57,6 +60,7 @@ BROKEN_INVARIANT = {
     "SessionMove": "OnlyTheOwnerWorks",
     "SteeringNoteDelivery": "NoNoteLost",
     "SessionOwnership": "NoStaleAppend",
+    "SSERemoteOwner": "LiveClientHasTheTab",
 }
 FOLDED_SPECS = ("DuplexVoiceLifecycle", "ChildTabMergeRollout")
 # Checked by TLC with a broken variant; no executable form until the code they describe exists.
@@ -1177,7 +1181,8 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "told, is refused and keeps its work apart; what it did outside asks before it happens again, an idle tab "
               "waits, a private one leaves no copy, and a removed device stops its tabs; a device about to sleep hands its "
               "working tab over first, one that falls asleep loses it and is refused when it wakes, and a drained one "
-              "gives up its tabs before it counts as drained"),
+              "gives up its tabs before it counts as drained; a client that reconnects in the middle of a turn, to the "
+              "device the tab runs on now, gets every event once or one resync, also after that device was lost"),
         suite("suite-cluster-services", ["ClusterServicesXCTests"],
               "where a service may run, on the macOS kernel: the same 200 choices, reasons and 11 registries as the "
               "Windows host's fixture, and 20,000 random clusters in which simulator, signing and private work never "

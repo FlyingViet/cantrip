@@ -160,8 +160,8 @@ final class VerificationTraceXCTests: XCTestCase {
                     XCTAssertFalse(seqs.contains(0))
                     let index = Dictionary(uniqueKeysWithValues: seqs.enumerated().map { ($1, $0 + 1) })
                     let base = (seqs.first ?? 1) - 1
-                    for cursor in 0...published {
-                        let afterSeq = cursor == 0 ? base : seqs[cursor - 1]
+                    for cursor in 0...published + 2 {
+                        let afterSeq = cursor == 0 ? base : cursor > published ? (seqs.last ?? base) + UInt64(cursor - published) : seqs[cursor - 1]
                         for budget in [Int.max, 3] {
                             let preview = broker.catchUpPreview(sessionID: session, afterSeq: afterSeq, frameBudget: budget)
                             var row: [String: Any] = ["ringCap": ringCap, "maxGap": gap, "published": published, "cursor": cursor]
@@ -173,7 +173,7 @@ final class VerificationTraceXCTests: XCTestCase {
                             case .resync(let reason, let latest):
                                 row["kind"] = "resync"
                                 row["reason"] = reason
-                                row["latest"] = index[latest] ?? -1
+                                row["latest"] = index[latest] ?? (published == 0 ? 0 : -1)
                             }
                             cases.append(row)
                         }

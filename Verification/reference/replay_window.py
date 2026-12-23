@@ -2,7 +2,8 @@
 
 Frames are numbered 1..published in publish order; the in-memory ring keeps the newest
 `ring_cap` of them. A reconnect at `cursor` (the last frame the client has) gets either the
-exact contiguous frames after the cursor or a resync, never a gapped replay. Durable SQLite
+exact contiguous frames after the cursor or a resync, never a gapped replay. A cursor past the
+last frame was given out by a device the tab no longer runs on: a resync too. Durable SQLite
 replay is outside this reference (the session has no stored rows here).
 """
 
@@ -10,7 +11,9 @@ from __future__ import annotations
 
 
 def select(published: int, ring_cap: int, max_gap: int, cursor: int, frame_budget=None) -> dict:
-    if cursor >= published:
+    if cursor > published:
+        return {"kind": "resync", "reason": "ahead", "latest": published}
+    if cursor == published:
         return {"kind": "replay", "frames": []}
     if published - cursor > max_gap:
         return {"kind": "resync", "reason": "gap", "latest": published}
