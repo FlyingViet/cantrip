@@ -211,6 +211,23 @@
    ]
   },
   {
+   "id": "voice-relay-tests-read-speech-too-early",
+   "title": "Two voice relay tests read what was spoken as soon as the client had the same words as text; the speech goes over its own connection and could arrive later (test only)",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "unresolved",
+   "install": {
+    "host": "n/a",
+    "clients": "n/a",
+    "evidence": "2026-12-23: testNearMeByVoiceWithoutALocationAsksAndNeverUsesTheMacsCity failed once in Cantrip CI (run 51214644744). Negative control seen: with the mock worker's speech held 0.3 s, the old tests fail on that line and in the food test, and the new ones pass."
+   },
+   "obligations": [
+    "suite-voice-displays"
+   ]
+  },
+  {
    "id": "small-host-suites-missed-a-source",
    "title": "Three of Cantrip CI's small host suites stopped compiling: TabDefaults.swift came to need ClaudeCostLedger.swift, which their source lists lacked, and the gate didn't run them",
    "refs": {
@@ -1002,6 +1019,14 @@
    "summary": "Nothing the stamp requires runs the Familiar client: the swipe and the chat's stand-ins run only in FamiliarChatOpensTests and FamiliarLiveVoiceUITests on a simulator. In no installed build yet.",
    "evidence": "The gate compiles no iOS code. Negative control seen on the simulator: all four tests that existed then failed before the fix.",
    "closes_when": "A real-code obligation runs the Familiar tests in the gate, and the owner's installed build no longer opens Chat blank."
+  },
+  {
+   "id": "voice-relay-slow-speech-control-by-hand",
+   "entry": "voice-relay-tests-read-speech-too-early",
+   "kind": "missing proof",
+   "summary": "The delayed-speech control was run by hand; the gate runs the suite only at normal speed.",
+   "evidence": "2026-12-23: old tests 2 failures of 9, new tests 0 of 9, with the same 0.3 s delay.",
+   "closes_when": "The mock worker can hold speech back and the suite runs once that way in the gate."
   },
   {
    "id": "hosted-swift-compiler-outside-stamp",
