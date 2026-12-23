@@ -420,6 +420,11 @@ class DuoPose:
         self.tool = os.environ.get("CANTRIP_SERVE_SIM") or (str(found[-1]) if found else shutil.which(self.HELPER) or "")
         self.process: subprocess.Popen[bytes] | None = None
 
+    def _stop_helper(self) -> None:
+        # It hands the simulator to a detached child that outlives it and keeps the port, so a later run
+        # would talk to a simulator that has since shut down.
+        self.runner([self.tool, "--kill", self.udid], capture_output=True, text=True)
+
     def _hinge(self, *args: str) -> Any:
         return self.runner([self.tool, "hinge", *args, "--device", self.udid], capture_output=True, text=True)
 
@@ -427,21 +432,32 @@ class DuoPose:
         if not self.tool:
             raise RuntimeError("Folding the Duo simulator needs @expo/serve-sim (or CANTRIP_SERVE_SIM).")
         self.runner(["xcrun", "simctl", "bootstatus", self.udid, "-b"], capture_output=True, text=True)
-        self.process = subprocess.Popen(
-            [self.tool, "--host", "127.0.0.1", "--no-preview", "--quiet", self.udid],
-            cwd=tempfile.gettempdir(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        deadline = time.monotonic() + 90
-        while self._hinge().returncode != 0:
-            if time.monotonic() > deadline or self.process.poll() is not None:
-                self.__exit__(None, None, None)
-                raise RuntimeError("The Duo simulator's hinge helper never became ready.")
-            time.sleep(2)
-        moved = self._hinge("unfold" if self.pose == "unfolded" else "fold")
-        if moved.returncode != 0:
-            self.__exit__(None, None, None)
-            raise RuntimeError(f"Could not move the Duo to {self.pose}: {(moved.stdout or '') + (moved.stderr or '')}")
-        time.sleep(4)
-        return self
+        self._stop_helper()
+        log = Path(tempfile.mkdtemp(prefix="cantrip-hinge-")) / "helper.log"
+        try:
+            deadline = time.monotonic() + 120
+            while self.process is None or self._hinge().returncode != 0:
+                if time.monotonic() > deadline:
+                    self.__exit__(None, None, None)
+                    raise RuntimeError(f"The Duo simulator's hinge helper never became ready: {log.read_text(errors='replace')[-600:]}")
+                # It can give up while a simulator is still starting or the port is only just free.
+                if self.process is None or self.process.poll() is not None:
+                    with log.open("ab") as out:
+                        self.process = subprocess.Popen(
+                            [self.tool, "--host", "127.0.0.1", "--no-preview", self.udid],
+                            cwd=tempfile.gettempdir(), stdout=out, stderr=subprocess.STDOUT)
+                time.sleep(2)
+        finally:
+            shutil.rmtree(log.parent, ignore_errors=True)
+        angle, moved = (180 if self.pose == "unfolded" else 0), None
+        # A simulator that is still starting up can accept the move and then settle back, so read it again.
+        for _ in range(5):
+            moved = self._hinge("unfold" if self.pose == "unfolded" else "fold")
+            time.sleep(4)
+            if moved.returncode == 0 and f'"hingeAngle":{angle}' in (self._hinge().stdout or "").replace(" ", ""):
+                return self
+        self.__exit__(None, None, None)
+        raise RuntimeError(f"Could not move the Duo to {self.pose}: {(moved.stdout or '') + (moved.stderr or '')}")
 
     def __exit__(self, _exc_type: Any, _exc: Any, _tb: Any) -> None:
         if self.pose == "unfolded":
@@ -449,6 +465,7 @@ class DuoPose:
         self.runner([self.tool, "rotate", "portrait", "--device", self.udid], capture_output=True, text=True)
         if self.process and self.process.poll() is None:
             self.process.terminate()
+        self._stop_helper()
 
 
 def _export_attachments(result: Path, out_dir: Path, feature_id: str, runner: Any) -> list[dict[str, Any]]:

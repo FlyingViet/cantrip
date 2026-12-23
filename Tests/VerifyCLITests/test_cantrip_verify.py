@@ -202,6 +202,45 @@ class CantripVerifyCLITests(unittest.TestCase):
             self.assertTrue(self._pose_map(Path(tmp), simDevice="iPhone"))
             self.assertTrue(self._pose_map(Path(tmp), pose="tented"))
 
+    def test_the_hinge_helpers_detached_child_is_stopped_before_and_after_a_run(self) -> None:
+        calls: list[list[str]] = []
+
+        def fake_runner(cmd, **_):
+            calls.append(cmd[1:])
+            return types.SimpleNamespace(returncode=0, stdout='{"hingeAngle": 180}', stderr="")
+
+        process = mock.Mock(**{"poll.return_value": None})
+        with mock.patch.dict(cv.os.environ, {"CANTRIP_SERVE_SIM": "serve-sim"}), \
+                mock.patch.object(cv.subprocess, "Popen", side_effect=lambda *_a, **_k: calls.append(["start"]) or process), \
+                mock.patch.object(cv.time, "sleep"):
+            with cv.DuoPose("UDID", "unfolded", fake_runner):
+                self.assertLess(calls.index(["--kill", "UDID"]), calls.index(["start"]))
+        self.assertEqual(calls[-1], ["--kill", "UDID"])
+        process.terminate.assert_called_once()
+
+    def test_a_hinge_helper_that_gives_up_is_started_again(self) -> None:
+        started: list[int] = []
+
+        def fake_runner(cmd, **_):
+            ready = len(started) > 1
+            return types.SimpleNamespace(returncode=0 if ready else 1, stdout='{"hingeAngle": 0}', stderr="")
+
+        with mock.patch.dict(cv.os.environ, {"CANTRIP_SERVE_SIM": "serve-sim"}), \
+                mock.patch.object(cv.subprocess, "Popen", side_effect=lambda *_a, **_k: started.append(1) or mock.Mock(**{"poll.return_value": 1})), \
+                mock.patch.object(cv.time, "sleep"):
+            with cv.DuoPose("UDID", "folded", fake_runner):
+                self.assertEqual(len(started), 2)
+
+    def test_a_pose_that_never_takes_is_an_error(self) -> None:
+        def stuck(cmd, **_):
+            return types.SimpleNamespace(returncode=0, stdout='{"hingeAngle": 0}', stderr="")
+
+        with mock.patch.dict(cv.os.environ, {"CANTRIP_SERVE_SIM": "serve-sim"}), \
+                mock.patch.object(cv.subprocess, "Popen", return_value=mock.Mock(**{"poll.return_value": None})), \
+                mock.patch.object(cv.time, "sleep"):
+            with self.assertRaisesRegex(RuntimeError, "Could not move the Duo to unfolded"):
+                cv.DuoPose("UDID", "unfolded", stuck).__enter__()
+
     def test_a_launch_run_holds_the_duos_pose_from_install_to_screenshot(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
