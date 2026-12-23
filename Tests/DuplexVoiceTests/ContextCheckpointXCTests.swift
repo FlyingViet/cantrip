@@ -537,6 +537,7 @@ final class ContextCheckpointXCTests: XCTestCase {
     @MainActor
     func testACheckpointWrittenUnderALeaseKeepsTheSession() async throws {
         let backend = LongTurnBackend(totalSteps: 20)
+        backend.holdsForRequestAfterStep = 18
         let tab = makeTab(backend)
         defer { tab.cancel() }
         var leased = false

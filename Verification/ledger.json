@@ -228,6 +228,23 @@
    ]
   },
   {
+   "id": "lease-checkpoint-test-outrun-by-its-agent",
+   "title": "The test of a checkpoint written under a lease failed on a busy machine: its scripted agent finished before the checkpoint was asked for (test only)",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "unresolved",
+   "install": {
+    "host": "n/a",
+    "clients": "n/a",
+    "evidence": "2026-12-23: testACheckpointWrittenUnderALeaseKeepsTheSession failed once in the gate under heavy load. Negative control seen: with the lease lookup held 0.3 s, the old test fails on the same two lines and the new one passes."
+   },
+   "obligations": [
+    "suite-context-checkpoints"
+   ]
+  },
+  {
    "id": "voice-relay-tests-read-speech-too-early",
    "title": "Two voice relay tests read what was spoken as soon as the client had the same words as text; the speech goes over its own connection and could arrive later (test only)",
    "refs": {
@@ -1044,6 +1061,14 @@
    "summary": "No installed build has the fix, and the old code was run against the test by hand, not in the gate.",
    "evidence": "2026-12-23: old code 5 failures in the new test, fixed code 0.",
    "closes_when": "The Mac that runs the cluster has a build with the fix, and the gate runs a control in which a move is accepted without being claimed."
+  },
+  {
+   "id": "lease-checkpoint-slow-lookup-control-by-hand",
+   "entry": "lease-checkpoint-test-outrun-by-its-agent",
+   "kind": "missing proof",
+   "summary": "The slow-lookup control was run by hand; the gate runs the suite only at normal speed.",
+   "evidence": "2026-12-23: old test 2 failures, new test 0, with the same 0.3 s delay.",
+   "closes_when": "The suite runs once in the gate with the lease lookup held back."
   },
   {
    "id": "voice-relay-slow-speech-control-by-hand",
