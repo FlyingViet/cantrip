@@ -396,6 +396,37 @@ final class ClusterTwoDevicesXCTests: XCTestCase {
         XCTAssertEqual(last["previousTurns"] as? Int, 2, "both earlier turns, one of them made at home")
     }
 
+    /// A move that can't start says so at once. Accepted and then failed, the tab would show a failed move for minutes.
+    func testAMoveThatCannotStartYetIsRefusedAndNeverShownAsFailed() async throws {
+        let tab = try device.tab(in: try repository("settling")), id = tab.id
+        func failed() async throws -> Bool { (try await self.row(id)?["device"] as? [String: Any])?["state"] as? String == "failed" }
+        TabMoves.shared.settleSeconds = 2
+        defer { TabMoves.shared.settleSeconds = 60; try? lose(nil) }
+        // The other device reports a copy it should have let go, and is slow to hear so.
+        try lose("retire")
+        ClusterRelay.shared.onReport?(other, [id.uuidString: 0], [:])
+        try await Task.sleep(for: .milliseconds(100)) // check:allow-timer: the report is handled in its own main-thread turn
+        let early = try await request("POST", "sessions/\(id.uuidString)/placement", ["deviceID": other])
+        XCTAssertEqual(early.status, 409, "\(early.json)")
+        XCTAssertEqual(early.json["error"] as? String, "This tab is already moving.")
+        let shown = try await failed()
+        XCTAssertFalse(shown)
+        try lose(nil)
+        try await move(id, to: other) // Control: the same request is taken once that is over.
+
+        // Asked twice in one turn: the second is refused, and the first goes on.
+        try await wait("the way back") {
+            do { try TabMoves.shared.start(id, to: self.me); return true } catch let e as ClusterError where e.code == "moving" { return false }
+        }
+        XCTAssertThrowsError(try TabMoves.shared.start(id, to: me)) { XCTAssertEqual(($0 as? ClusterError)?.code, "moving") }
+        try await wait("it to be back") {
+            let bad = try await failed()
+            XCTAssertFalse(bad, "a second request must not mark the first one failed")
+            if bad { throw TimedOut(what: "the first move") }
+            return self.device.manager.sessions.contains { $0.id == id }
+        }
+    }
+
     private func change(_ id: UUID, _ what: [String: Any]) async throws {
         let file = there.appendingPathComponent("change")
         try JSONSerialization.data(withJSONObject: what.merging(["id": id.uuidString]) { $1 }).write(to: file, options: .atomic)

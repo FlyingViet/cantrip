@@ -203,11 +203,11 @@ final class TabMoves {
     /// Starts a move and returns; the tab's entry shows how it goes.
     func start(_ id: UUID, to target: String) throws {
         if let m = ClusterSettings.membership { throw ClusterError(code: "member", message: "Choose this on \(m.coordinatorName).", status: 409) }
-        guard !moving.contains(id) else { throw ClusterError(code: "moving", message: "This tab is already moving.", status: 409) }
         guard let name = host.withKernel({ $0.device(target)?.name }) ?? nil else { throw ClusterError(code: "no-device", message: "That device isn't in the cluster.", status: 404) }
+        try claim(id)
         note(id, "moving", name)
         Task {
-            do { try await move(id, to: target) } catch {
+            do { try await moveClaimed(id, to: target) } catch {
                 note(id, "failed", name, (error as? ClusterError)?.message ?? error.localizedDescription)
                 try? await Task.sleep(for: .seconds(300)) // check:allow-timer: the row says so for a while, then what it always says
                 if !moving.contains(id), TabPlacements.device(id)?["state"] as? String == "failed" { TabPlacements.setNote(id, nil); publish(id) }
@@ -223,10 +223,19 @@ final class TabMoves {
         return try await relay.step(device, op, arguments, seconds: seconds)
     }
 
-    func move(_ id: UUID, to target: String) async throws {
+    /// Taken before a move is accepted: one that is refused later shows on the tab as a failed move.
+    private func claim(_ id: UUID) throws {
         guard ClusterSettings.isCoordinatorSharing(), !settling.contains(id), moving.insert(id).inserted else {
             throw ClusterError(code: "moving", message: "This tab is already moving.", status: 409)
         }
+    }
+
+    func move(_ id: UUID, to target: String) async throws {
+        try claim(id)
+        try await moveClaimed(id, to: target)
+    }
+
+    private func moveClaimed(_ id: UUID, to target: String) async throws {
         let key = id.uuidString, began = Date()
         guard let (at, me, names) = host.withKernel({ k in (k.session(key), k.coordinatorId ?? "", Dictionary(uniqueKeysWithValues: k.devices().map { ($0.id, $0.name) })) }) else {
             moving.remove(id)
