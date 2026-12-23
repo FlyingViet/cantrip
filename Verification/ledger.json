@@ -52,6 +52,7 @@
   "contract-maintenance-gates-build": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "paired-device rebuild and update run make verify-gate before make app (the order make test-maintenance runs for real)"},
 
   "suite-make-check": {"tier": "EXISTING SUITE", "exercises": "suite", "summary": "make check (linters, parity, guards, privacy scan)"},
+  "suite-host-fast": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "make test-host-fast: the ten small host suites Cantrip CI runs, each compiled from its own list of sources"},
   "suite-fuzz-child-tab-merge": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ChildTabMergeFuzzXCTests (seeded state-machine fuzz with shrinking)"},
   "suite-sse-regressions": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "RemoteSSECatchUpPlanXCTests and RemoteSSEResyncXCTests"},
   "suite-relay-identity-regressions": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "MCPRelayBackendIdentityXCTests"},
@@ -202,6 +203,23 @@
    },
    "obligations": [
     "contract-familiar-chat-returns-after-swipe"
+   ]
+  },
+  {
+   "id": "small-host-suites-missed-a-source",
+   "title": "Three of Cantrip CI's small host suites stopped compiling: TabDefaults.swift came to need ClaudeCostLedger.swift, which their source lists lacked, and the gate didn't run them",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "n/a",
+    "clients": "n/a",
+    "evidence": "2026-12-22: test-cantrip-paths failed in Cantrip CI (run 51201918032); it, test-copilot-parser and test-message-routing failed the same way here. Negative control seen: with the old lists the gate's new suite fails."
+   },
+   "obligations": [
+    "suite-host-fast"
    ]
   },
   {

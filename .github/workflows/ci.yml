@@ -61,10 +61,7 @@ jobs:
       - name: Run SwiftPM host XCTests (DuplexVoice, MascotLibrary, WatchRoute)
         run: swift test
       - name: Run fast deterministic host suites
-        run: |
-          make test-iso-date test-cantrip-paths test-process-runner test-context \
-               test-copilot-parser test-agent-policy test-message-routing \
-               test-rich-cards test-mcp-on-demand test-web-slash
+        run: make test-host-fast
 
   host-child-merge:
     name: macOS Child-Tab Merge Verification

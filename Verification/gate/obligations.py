@@ -926,7 +926,8 @@ def swift_inputs_complete() -> Result:
 
 # --- EXISTING SUITES --------------------------------------------------------------------------
 
-def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[Result]:
+def existing_suites(swift: Optional[dict], make_check: Optional[dict],
+                    host_fast: Optional[dict] = None) -> List[Result]:
     classes = ((swift or {}).get("artifacts") or {}).get("classes") or {}
 
     def suite(oid: str, names: List[str], what: str) -> Result:
@@ -941,6 +942,11 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict]) -> List[R
     return [
         Result("suite-make-check", "EXISTING SUITE", bool(make_check and make_check.get("passed")),
                (make_check or {}).get("detail", "make check did not run"), suite="make-check"),
+        Result("suite-host-fast", "EXISTING SUITE", bool(host_fast and host_fast.get("passed")),
+               (host_fast or {}).get("detail", "make test-host-fast did not run"),
+               Control("the source lists without ClaudeCostLedger.swift, as they were on 2026-12-22",
+                       bool(((host_fast or {}).get("artifacts") or {}).get("missing_source_caught")),
+                       "test-cantrip-paths does not compile"), suite="host-fast"),
         suite("suite-fuzz-child-tab-merge", ["ChildTabMergeFuzzXCTests"], "seeded child-tab merge fuzz"),
         suite("suite-sse-regressions", ["RemoteSSECatchUpPlanXCTests", "RemoteSSEResyncXCTests"], "SSE catch-up and resync regressions"),
         suite("suite-relay-identity-regressions", ["MCPRelayBackendIdentityXCTests"], "MCP relay identity regressions"),

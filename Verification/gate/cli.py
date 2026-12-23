@@ -45,7 +45,7 @@ def evaluate(root: Path, payloads: Dict[str, dict]) -> Tuple[List[Result], dict]
     results.append(obligations.release_build_vouched(root))
     results += obligations.replay_fixtures(swift)
     results += contracts.run_all(root)
-    results += obligations.existing_suites(swift, check)
+    results += obligations.existing_suites(swift, check, payloads.get("host-fast"))
     results.append(obligations.fixtures_current())
     results.append(obligations.swift_inputs_complete())
     try:

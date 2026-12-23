@@ -380,7 +380,7 @@ class FailClosedEvaluationTests(unittest.TestCase):
         results, _ = cli.evaluate(ROOT, {})
         by_id = {r.id: r for r in results}
         for oid in ("tlc-SSEResyncReplay", "exec-spec-SSEResyncReplay", "trace-sse-broker", "diff-replay-window",
-                    "diff-limit-classification", "diff-model-scoped-limits", "diff-relay-decisions", "suite-make-check",
+                    "diff-limit-classification", "diff-model-scoped-limits", "diff-relay-decisions", "suite-make-check", "suite-host-fast",
                     "suite-fuzz-child-tab-merge", "ledger-coverage"):
             self.assertFalse(by_id[oid].ok, oid)
 

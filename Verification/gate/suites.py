@@ -141,6 +141,21 @@ def run_make_check(root: Path, work: Path) -> dict:
             "artifacts": {}, "log_tail": "" if code == 0 else _tail(log, 40)}
 
 
+def run_host_fast(root: Path, work: Path) -> dict:
+    log = work / "host-fast.log"
+    code = _run(["make", "-k", "-j", "3", "test-host-fast"], root, log, timeout=1800)
+    # Negative control: the source lists as they were on 2026-12-22, without the file TabDefaults needs.
+    makefile = (root / "Makefile").read_text()
+    broken, control_log = work / "Makefile.missing-source", work / "host-fast-control.log"
+    broken.write_text(makefile.replace(" Sources/Cantrip/Backends/ClaudeCostLedger.swift", ""))
+    caught = (broken.read_text() != makefile
+              and _run(["make", "-f", str(broken), "test-cantrip-paths"], root, control_log, timeout=600) != 0
+              and "cannot find 'ClaudeCostLedger' in scope" in control_log.read_text(errors="replace"))
+    return {"passed": code == 0, "exit": code,
+            "detail": "Cantrip CI's small host suites " + ("passed" if code == 0 else f"exit {code}"),
+            "artifacts": {"missing_source_caught": caught}, "log_tail": "" if code == 0 else _tail(log, 40)}
+
+
 def _shell_suite(command: str, timeout: int = 5400):
     def run(root: Path, work: Path) -> dict:
         log = work / "referenced.log"
@@ -170,6 +185,7 @@ SUITES = [
            RUNNER),  # which suites run: a pass from before one was added doesn't cover it
           run_swift_host),
     Suite("make-check", "make check", None, run_make_check),
+    Suite("host-fast", "Cantrip CI's small host suites (make test-host-fast)", None, run_host_fast),
     # Referenced suites: simulators and full builds. `--full` runs them; the stamp doesn't need them.
     # Both go through Scripts/cantrip-verify, which leases and releases the simulator.
     Suite("ios-fuzz-and-transcript",
