@@ -181,6 +181,24 @@
 
   "gate-fixtures-current": {"tier": "GOVERNANCE", "exercises": "fixture", "summary": "the committed fixtures and phrase corpus are exactly what their generators write"},
   "gate-swift-inputs-complete": {"tier": "GOVERNANCE", "exercises": "source-text", "summary": "the cached Swift suite is keyed by every target folder in Package.swift, and by the list of suites to run, so a change in any of them runs it again; negative control: the inputs without the cluster targets, and without the list, are reported"},
+  "recorded-reply-checkpoint-rows": {"tier": "RECORDED SUITE", "exercises": "real-code", "summary": "the iPhone and Windows splitters give the shared recorded rows: a finished pass of ios-tests and windows-tests for these very client sources"},
+  "recorded-tab-checks-running": {"tier": "RECORDED SUITE", "exercises": "real-code", "summary": "every client groups a tab whose checks run under Active: a finished pass of ios-tests and mac-home-tests and windows-tests for these very client sources"},
+  "recorded-transcript-row-layout": {"tier": "RECORDED SUITE", "exercises": "real-code", "summary": "real recycled transcript cells fit their new row on the first pass: a finished pass of ios-tests for these very client sources"},
+  "recorded-prompt-client-refresh": {"tier": "RECORDED SUITE", "exercises": "real-code", "summary": "the real client shows a question on the open tab from the event stream: a finished pass of ios-tests for these very client sources"},
+  "recorded-stream-append-views": {"tier": "RECORDED SUITE", "exercises": "real-code", "summary": "real text views fed a growing reply match one given it whole: a finished pass of ios-tests and mac-home-tests for these very client sources"},
+  "recorded-small-redraw-and-launch-costs": {"tier": "RECORDED SUITE", "exercises": "real-code", "summary": "the sweep pauses, thumbnails are bounded, the window sets nothing unchanged, saved tabs decode off the main thread: a finished pass of ios-tests and mac-home-tests for these very client sources"},
+  "recorded-tab-list-poll": {"tier": "RECORDED SUITE", "exercises": "real-code", "summary": "an unchanged tab list poll answers 304 and announces nothing: a finished pass of ios-tests and mac-home-tests for these very client sources"},
+  "recorded-client-redraws": {"tier": "RECORDED SUITE", "exercises": "real-code", "summary": "typing, back swipes and unchanged values don't rebuild transcript or rows: a finished pass of ios-tests and mac-home-tests for these very client sources"},
+  "recorded-windows-turn-contract": {"tier": "RECORDED SUITE", "exercises": "real-code", "summary": "the Windows host replays the shared turn fixtures and checkpoints scripted turns: a finished pass of windows-tests for these very client sources"},
+  "recorded-windows-hook-tests": {"tier": "RECORDED SUITE", "exercises": "real-code", "summary": "the Windows hook engine and helper tests: a finished pass of windows-tests for these very client sources"},
+  "recorded-cluster-clients": {"tier": "RECORDED SUITE", "exercises": "real-code", "summary": "the Windows host's cluster suites and the Apple clients' approvals: a finished pass of ios-tests and mac-home-tests and windows-tests for these very client sources"},
+  "recorded-familiar-chat-opens": {"tier": "RECORDED SUITE", "exercises": "real-code", "summary": "Familiar's chat opens on screen after a swipe away: a finished pass of familiar-tests for these very client sources"},
+  "recorded-familiar-mascot": {"tier": "RECORDED SUITE", "exercises": "real-code", "summary": "Familiar's mascot moves with the voice and holds still with Reduce Motion: a finished pass of familiar-tests for these very client sources"},
+  "recorded-familiar-places-map": {"tier": "RECORDED SUITE", "exercises": "real-code", "summary": "a real map frames its pins after its size changes: a finished pass of familiar-tests for these very client sources"},
+  "recorded-familiar-companion": {"tier": "RECORDED SUITE", "exercises": "real-code", "summary": "approval outcomes, redaction, dashboard tiles and the Home status line: a finished pass of familiar-tests for these very client sources"},
+  "recorded-familiar-week-ahead": {"tier": "RECORDED SUITE", "exercises": "real-code", "summary": "Coming up keeps only one-off tasks and the week places its reminders: a finished pass of familiar-tests for these very client sources"},
+  "recorded-familiar-root-stack": {"tier": "RECORDED SUITE", "exercises": "real-code", "summary": "no Familiar view body in a Release archive has an oversized stack frame: a finished pass of familiar-stack-audit for these very client sources"},
+  "gate-client-inputs-complete": {"tier": "GOVERNANCE", "exercises": "ledger", "summary": "a client result is keyed by everything its suite compiles and reads, and the stamp's fingerprint covers all of it"},
   "ledger-coverage": {"tier": "GOVERNANCE", "exercises": "ledger", "summary": "every ledger obligation ran and passed, fixed entries keep real-code coverage, nothing was dropped since the last commit"},
   "suite-deploy-holds": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "DeployHoldXCTests: only a wait that declares it, a held lease the fleet names exclusive and a saved hold are deploy holds, each ending with its wait, lease or time (a saved hold with no end after a day); under a hold the engine's update watcher counts no idle check (nor while the fleet check has not answered), the real restart coordinator refuses --now with 409 and keeps --when-idle armed until the hold clears, a staged build stays staged at launch, and cantrip deploy-hold adds, lists and releases holds in a file store"},
   "suite-release-train": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ReleaseTrainXCTests: on a real repository with an origin and the real gate engine, three child branches board one train in finish order; the two good ones land on origin/main in one fast-forward push after one combined check and one build invocation, each gate whose inputs did not change in combination keeps its stamp, and the child whose test fails only on top of another is taken off at its gate with the failing test named and its branch untouched; a failure only the combined check sees is traced by halving to the child that brought it in and the rest ship after a re-check; a target that fails by itself blames no child and gets no push; a conflict with a child ahead returns the later child; the config is read from the target branch and used only once trusted, and a shell is not a train command; the install step runs only with no wait, lease, saved or fleet hold and not on a stale fleet answer"},
@@ -360,7 +378,8 @@
     "evidence": "2026-12-22: FamiliarChatOpensTests on the pool iPhone simulator. Without the fix the transcript reopens at x = 417 on a 393 pt screen with the composer beside it, the loading and failed chats draw one flat shade, and the chat keeps its own swipe under a call (4 of 4 fail); with it 5 of 5 pass. FamiliarLiveVoiceUITests swipes away with real touches twice and finds the composer each time."
    },
    "obligations": [
-    "contract-familiar-chat-returns-after-swipe"
+    "contract-familiar-chat-returns-after-swipe",
+    "recorded-familiar-chat-opens"
    ]
   },
   {
@@ -548,7 +567,8 @@
     "evidence": "2026-12-22: FamiliarVoiceMascotTests on the pool iPhone simulator compares real frames: every state moves over time and with the voice, and with Reduce Motion no pixel changes. FamiliarLiveVoiceUITests shows each state on the iPhone and the folded and unfolded Duo, clear of the controls and the display."
    },
    "obligations": [
-    "contract-call-mascot-follows-the-voice"
+    "contract-call-mascot-follows-the-voice",
+    "recorded-familiar-mascot"
    ]
   },
   {
@@ -565,7 +585,8 @@
     "evidence": "2026-12-22: FamiliarVoiceDisplayTests.testAPlacesMapFramesItsPinsAfterItsSizeChanges reads the region the real MKMapView shows. Before the fix a map that went from 60 to 370 pt showed 6.17 times the width of one opened at 370 pt, 200 to 370 pt 1.85 times and 370 to 900 pt 2.43 times; after it all are within 10%."
    },
    "obligations": [
-    "contract-places-map-fits-its-new-size"
+    "contract-places-map-fits-its-new-size",
+    "recorded-familiar-places-map"
    ]
   },
   {
@@ -582,7 +603,8 @@
     "evidence": "2026-12-22: FamiliarVoiceMascotTests compares real frames of the home screen and the chat header on the pool iPhone simulator: the mascot moves while visible, and no pixel changes with Reduce Motion, under a call or under another page. FamiliarLiveVoiceUITests.testMascotOnHomeAndChat takes both screens, light and dark, on the iPhone and the folded and unfolded Duo."
    },
    "obligations": [
-    "contract-familiar-mascot-on-home-and-chat"
+    "contract-familiar-mascot-on-home-and-chat",
+    "recorded-familiar-mascot"
    ]
   },
   {
@@ -590,8 +612,8 @@
    "title": "A question or approval from an agent did not appear until the tab was reopened",
    "refs": {"handoffs": ["26919398"], "commits": ["2215e829", "6df5b728"]},
    "status": "fixed",
-   "install": {"host": "installed", "clients": "installed on the iPhone (TestFlight)", "evidence": "2026-12-19: the maintainer's host build v1.1.36-45-gb5576787 contains both commits by subject. Whether the iPhone/iPad build on devices contains 2215e829 cannot be read from the repository. Closed client-builds-on-devices-unknown, 2026-12-23: the owner's iPhone enrolled, adopted a Mac and approved with App Attest on 2026-12-22, code that first shipped in ebb556cb. git merge-base --is-ancestor finds 2215e829 and d675b3a6 in ebb556cb, and the hosts accept that proof only from a TestFlight or App Store build; the app ships only through TestFlight. This says nothing about an iPad."},
-   "obligations": ["tlc-InputPromptDelivery", "exec-spec-InputPromptDelivery", "trace-prompt-host", "fixture-prompt-hidden-until-reopen", "contract-open-ended-prompt-no-timer", "contract-open-tab-prompt-refresh"]
+   "install": {"host": "installed", "clients": "installed on the iPhone (TestFlight)", "evidence": "2026-12-19: the maintainer's host build v1.1.36-45-gb5576787 contains both commits by subject. Whether the iPhone/iPad build on devices contains 2215e829 cannot be read from the repository. Closed client-builds-on-devices-unknown, 2026-12-23: the owner's iPhone enrolled, adopted a Mac and approved with App Attest on 2026-12-22, code that first shipped in ebb556cb. git merge-base --is-ancestor finds 2215e829 and d675b3a6 in ebb556cb, and the hosts accept that proof only from a TestFlight or App Store build; the app ships only through TestFlight. This says nothing about an iPad. Closed prompt-client-refresh-unproven-in-stamp, 2026-12-23: recorded-prompt-client-refresh is in the stamp."},
+   "obligations": ["tlc-InputPromptDelivery", "exec-spec-InputPromptDelivery", "trace-prompt-host", "fixture-prompt-hidden-until-reopen", "contract-open-ended-prompt-no-timer", "contract-open-tab-prompt-refresh", "recorded-prompt-client-refresh"]
   },
   {
    "id": "silent-empty-backend-turn",
@@ -631,7 +653,7 @@
    "refs": {"handoffs": [], "commits": ["d675b3a6"]},
    "status": "unresolved",
    "install": {"host": "n/a", "clients": "unknown", "evidence": "The fix is client code. Whether the build on devices contains d675b3a6 cannot be read from the repository."},
-   "obligations": ["fixture-transcript-row-frames", "contract-transcript-recycled-row-reset"]
+   "obligations": ["fixture-transcript-row-frames", "contract-transcript-recycled-row-reset", "recorded-transcript-row-layout"]
   },
   {
    "id": "log-write-aborts-host",
@@ -670,8 +692,8 @@
    "title": "Familiar's root view body must stay under the Release arm64 stack audit (27 allocas against a limit of 24 after the island's tab observers were added; kept off the body in the redesign)",
    "refs": {"handoffs": [], "commits": []},
    "status": "unresolved",
-   "install": {"host": "n/a", "clients": "pending install", "evidence": "2026-12-20: ios-release-launch-check.py --audit-archive on the 0dcdb32b archive failed: allocas=27 (max 24) in FamiliarRootView.body. The change observers moved into FamiliarRootObservers; the same audit on the rebuilt archive is the proof. 2026-12-20 redesign: the island shell is gone; the new root keeps its observers and sheets in FamiliarRootObservers and FamiliarSheets, and its Release archive audit is the proof again."},
-   "obligations": ["contract-familiar-root-observers-off-body"]
+   "install": {"host": "n/a", "clients": "pending install", "evidence": "2026-12-20: ios-release-launch-check.py --audit-archive on the 0dcdb32b archive failed: allocas=27 (max 24) in FamiliarRootView.body. The change observers moved into FamiliarRootObservers; the same audit on the rebuilt archive is the proof. 2026-12-20 redesign: the island shell is gone; the new root keeps its observers and sheets in FamiliarRootObservers and FamiliarSheets, and its Release archive audit is the proof again. Closed familiar-root-stack-audit-outside-stamp, 2026-12-23: recorded-familiar-root-stack is in the stamp. What is left is familiar-root-stack-pending-install."},
+   "obligations": ["contract-familiar-root-observers-off-body", "recorded-familiar-root-stack"]
   },
   {
    "id": "home-search-stalls-main-thread",
@@ -725,33 +747,33 @@
    "id": "streamed-text-replaced-whole",
    "title": "On the Mac, a reply being revealed replaced the text view's whole contents up to 30 times a second and was laid out from its first line again to be measured",
    "refs": {"handoffs": [], "commits": []},
-   "status": "unresolved",
-   "install": {"host": "pending install", "clients": "pending install", "evidence": "2026-12-20: read in the code, on a perf branch, in no installed build. CantripSelectableText (UIKit and AppKit) set its whole text for every frame of CantripStreamReveal and every growth of a code fence. The Mac view now appends what the new text adds when the new text is the shown one with more after it (same characters and attributes, never inside a composed character) and sets the whole text otherwise, as when a reply is parsed again; its off-screen measuring keeps up to four TextKit stacks and appends to them too. Measured on a 7,295-unit reply, 200 frames, on the Mac: the text view's own work goes from 3.88 to 0.42 ms a frame and measuring from 3.83 to 0.39 ms. The iPhone view is unchanged: appending was tried there and taken out. Its micro-benchmark barely moved (6.05 to 5.39 ms a frame, because sizeThatFits on a TextKit 2 text view lays the whole text out again whatever was edited), and the smoothness probe on the simulator, back to back under the same load, read 17.15, 13.75, 10.08 and 7.47 ms/s of streaming hitches with the append against 6.07 and 6.63 without it and 7.29 and 8.40 on the base commit. CantripStreamAppendTests hosts the real view on the Mac target and the iPhone simulator: height and pixels equal a view given the same text whole at every frame compared, and on the Mac every frame edits only the end of the storage. Negative controls seen: never appending (168 failures), and comparing characters without attributes. Not done as the audit wrote it: code fences are not split into several text views. On the Mac a fence of any length now appends only its new lines, which is what splitting was for, and splitting would stop a selection at each join, which prose chunks already do but a fence does not today. A fence's attributed text is kept by its view (it is one NSAttributedString init, no parsing; a cache keyed by content would cost more to look up than to build)."},
-   "obligations": ["suite-stream-append", "contract-stream-append"]
+   "status": "fixed",
+   "install": {"host": "installed: v1.1.45-14-g1b839918 (2026-12-22)", "clients": "installed on the iPhone (TestFlight) and as the Mac's Home window", "evidence": "2026-12-20: read in the code, on a perf branch, in no installed build. CantripSelectableText (UIKit and AppKit) set its whole text for every frame of CantripStreamReveal and every growth of a code fence. The Mac view now appends what the new text adds when the new text is the shown one with more after it (same characters and attributes, never inside a composed character) and sets the whole text otherwise, as when a reply is parsed again; its off-screen measuring keeps up to four TextKit stacks and appends to them too. Measured on a 7,295-unit reply, 200 frames, on the Mac: the text view's own work goes from 3.88 to 0.42 ms a frame and measuring from 3.83 to 0.39 ms. The iPhone view is unchanged: appending was tried there and taken out. Its micro-benchmark barely moved (6.05 to 5.39 ms a frame, because sizeThatFits on a TextKit 2 text view lays the whole text out again whatever was edited), and the smoothness probe on the simulator, back to back under the same load, read 17.15, 13.75, 10.08 and 7.47 ms/s of streaming hitches with the append against 6.07 and 6.63 without it and 7.29 and 8.40 on the base commit. CantripStreamAppendTests hosts the real view on the Mac target and the iPhone simulator: height and pixels equal a view given the same text whole at every frame compared, and on the Mac every frame edits only the end of the storage. Negative controls seen: never appending (168 failures), and comparing characters without attributes. Not done as the audit wrote it: code fences are not split into several text views. On the Mac a fence of any length now appends only its new lines, which is what splitting was for, and splitting would stop a selection at each join, which prose chunks already do but a fence does not today. A fence's attributed text is kept by its view (it is one NSAttributedString init, no parsing; a cache keyed by content would cost more to look up than to build). Closed stream-append-views-unproven-in-stamp, 2026-12-23: recorded-stream-append-views is in the stamp. git merge-base --is-ancestor finds 76c3d25e in ebb556cb, which the owner's iPhone runs (see prompt-hidden-until-reopen), and in the installed host 1b839918, which carries the Home window."},
+   "obligations": ["suite-stream-append", "contract-stream-append", "recorded-stream-append-views"]
   },
   {
    "id": "small-redraw-and-launch-costs",
    "title": "Five small costs: a 60 fps progress sweep that never paused, an unbounded thumbnail cache, the Home window background set on every root pass, the browser page compressed again per request, and every saved tab decoded on the main thread at cold launch",
    "refs": {"handoffs": [], "commits": []},
-   "status": "unresolved",
-   "install": {"host": "pending install", "clients": "pending install", "evidence": "2026-12-20: read in the code, on a perf branch, in no installed build. (1) Progress sweep: 60 fps with no pause, now 30 fps and paused between onDisappear and onAppear (CantripCardTests reads the schedule's frames: 1/30 s apart, none when off screen). A row in a stack that is not lazy never disappears, so there the sweep still runs while mounted. (2) Thumbnails: count limit 200 and no byte limit, now also 96 MB by decoded size (CantripArtifactThumbnailTests, iOS suite). (3) Home window: updateNSView set the window background on every root pass; with the same title, appearance and colour on the same window it now sets nothing and still corrects what something else changed (MacHomeWindowChromeTests: 40 unchanged passes set the background 40 times before, 0 after). (4) Browser page: the audit said it was built and sent uncompressed on the main thread each time. Wrong in two parts: the HTML string was already built once and was already gzipped off the main thread for clients that accept gzip, and the copy into bytes on the main thread measures 0.01 ms. True: 797 KB was compressed again for every request (16 ms each, measured) and had no entity tag. Now the bytes, gzip (207 KB) and tag are made once at server start, and If-None-Match gets 304 (RemoteStaticPageXCTests on a running server). Responses stay Cache-Control: no-store, so a browser does not keep the page and will not send If-None-Match; changing that is a caching decision left to the user. (5) Cold launch: opening the saved copy decoded up to 16 tabs with their transcripts on the main thread; now only the tab list, Home and Familiar, with the tabs decoded off the main thread and a tab opened first decoded at once (CantripSavedTabsTests: 16 tabs of 400 messages, 744 KB, cost 29.7 ms on the main thread before and are not decoded there now). The saved files are still read synchronously. Negative controls seen: sweep back at .animation, background always set, tabs decoded up front, page sent the old way; the tests named above fail."},
-   "obligations": ["suite-static-page-prepared", "contract-small-redraw-and-launch-costs"]
+   "status": "fixed",
+   "install": {"host": "installed: v1.1.45-14-g1b839918 (2026-12-22)", "clients": "installed on the iPhone (TestFlight) and as the Mac's Home window", "evidence": "2026-12-20: read in the code, on a perf branch, in no installed build. (1) Progress sweep: 60 fps with no pause, now 30 fps and paused between onDisappear and onAppear (CantripCardTests reads the schedule's frames: 1/30 s apart, none when off screen). A row in a stack that is not lazy never disappears, so there the sweep still runs while mounted. (2) Thumbnails: count limit 200 and no byte limit, now also 96 MB by decoded size (CantripArtifactThumbnailTests, iOS suite). (3) Home window: updateNSView set the window background on every root pass; with the same title, appearance and colour on the same window it now sets nothing and still corrects what something else changed (MacHomeWindowChromeTests: 40 unchanged passes set the background 40 times before, 0 after). (4) Browser page: the audit said it was built and sent uncompressed on the main thread each time. Wrong in two parts: the HTML string was already built once and was already gzipped off the main thread for clients that accept gzip, and the copy into bytes on the main thread measures 0.01 ms. True: 797 KB was compressed again for every request (16 ms each, measured) and had no entity tag. Now the bytes, gzip (207 KB) and tag are made once at server start, and If-None-Match gets 304 (RemoteStaticPageXCTests on a running server). Responses stay Cache-Control: no-store, so a browser does not keep the page and will not send If-None-Match; changing that is a caching decision left to the user. (5) Cold launch: opening the saved copy decoded up to 16 tabs with their transcripts on the main thread; now only the tab list, Home and Familiar, with the tabs decoded off the main thread and a tab opened first decoded at once (CantripSavedTabsTests: 16 tabs of 400 messages, 744 KB, cost 29.7 ms on the main thread before and are not decoded there now). The saved files are still read synchronously. Negative controls seen: sweep back at .animation, background always set, tabs decoded up front, page sent the old way; the tests named above fail. Closed small-costs-unproven-in-stamp, 2026-12-23: recorded-small-redraw-and-launch-costs is in the stamp. git merge-base --is-ancestor finds 8abdff2f in ebb556cb, which the owner's iPhone runs (see prompt-hidden-until-reopen), and in the installed host 1b839918, which carries the Home window."},
+   "obligations": ["suite-static-page-prepared", "contract-small-redraw-and-launch-costs", "recorded-small-redraw-and-launch-costs"]
   },
   {
    "id": "tab-list-polled-in-full",
    "title": "Every poll on the local network fetched and decoded the whole tab list, and sequence-only status events republished it",
    "refs": {"handoffs": [], "commits": []},
-   "status": "unresolved",
-   "install": {"host": "n/a", "clients": "pending install", "evidence": "2026-12-20: client code on a perf branch, in no TestFlight or Home window build yet. The audit measured 84 to 100 KB tab lists sent in full on about 95% of polls; confirmed in the code that the local-network route sent no If-None-Match and that a 304 on the other routes handed the kept body back to the decoder. CantripListPollingTests (shared Mac suite): an unchanged poll answers 304, reuses the decoded list and compares nothing; 36 sequence-only status events announced the model 72 times before and 0 times after, with the rows still holding the new sequence numbers. Negative controls seen: with a 304 always decoded, the comparison never skipped, sequence changes counted as visible and the local-network tag dropped, all five tests fail. The local-network route itself was not exercised against a host: its request header and answer parsing are tested, the route's use of them is pinned by the contract only."},
-   "obligations": ["contract-tab-list-poll-revalidates"]
+   "status": "fixed",
+   "install": {"host": "n/a", "clients": "installed on the iPhone (TestFlight) and as the Mac's Home window", "evidence": "2026-12-20: client code on a perf branch, in no TestFlight or Home window build yet. The audit measured 84 to 100 KB tab lists sent in full on about 95% of polls; confirmed in the code that the local-network route sent no If-None-Match and that a 304 on the other routes handed the kept body back to the decoder. CantripListPollingTests (shared Mac suite): an unchanged poll answers 304, reuses the decoded list and compares nothing; 36 sequence-only status events announced the model 72 times before and 0 times after, with the rows still holding the new sequence numbers. Negative controls seen: with a 304 always decoded, the comparison never skipped, sequence changes counted as visible and the local-network tag dropped, all five tests fail. The local-network route itself was not exercised against a host: its request header and answer parsing are tested, the route's use of them is pinned by the contract only. Closed tab-list-poll-unproven-on-a-host, 2026-12-23: recorded-tab-list-poll is in the stamp. git merge-base --is-ancestor finds f4c1310c in ebb556cb, which the owner's iPhone runs (see prompt-hidden-until-reopen), and in the installed host 1b839918, which carries the Home window. No poll over the local network has been watched on a real host."},
+   "obligations": ["contract-tab-list-poll-revalidates", "recorded-tab-list-poll"]
   },
   {
    "id": "client-chat-redraws-on-every-model-change",
    "title": "The chat did far more work than it showed: views inside transcript rows observed the whole remote model, and every transcript build scanned the whole transcript once per turn",
    "refs": {"handoffs": [], "commits": []},
-   "status": "unresolved",
-   "install": {"host": "n/a", "clients": "pending install", "evidence": "2026-12-20: client code on a perf branch, in no TestFlight or Home window build yet. CantripPublishedValueTests passes in the shared Mac suite (make test in Clients/CantripGatewayMac); with the box's changed-value guard removed its first test fails. ChatTranscriptCachesTests compares the index with a scan through 40 seeded runs of edits, appends, removals, duplicates, reorders and filter changes; with the storage check reduced to a count check all three of its tests fail. MacTranscriptIslandTests hosts the island in a window: 12 keystrokes rebuild the transcript 0 times, and 12 times with the island's equality forced false. MacBackSwipeHolderTests drags the real transition under the real swipe modifier 20 times: a view holding it as ChatView now does re-runs 0 times, one observing it as ChatView did re-runs on the moves. CantripTabRowContentTests compares the shared formatters with a new formatter per call over three calendars, each row's neighbours with firstIndex over 200 seeded orders, and row content across every field a row shows; with formatWaitDeadline building its own formatter again the reuse test fails. On the iPhone simulator against the fixture host, in a 150-exchange tab (CantripTypingSmoothnessUITests through Scripts/ios-ui-smoothness-gate.py): 61 keystrokes rebuilt the transcript rows 63 times (293 ms) on 6aae8295, where the test fails, and 0 times with the change; hitch time while typing 14.4 ms/s before, 11.2 ms/s after. The streaming gate on its 20-exchange fixture showed no difference beyond run-to-run noise (active hitch 5.8 and 6.3 ms/s before, 5.3 and 8.5 ms/s after). The affected iOS unit suites pass on the simulator (126 tests, 3 skipped) apart from CantripHistoryTests.testMappedTranscriptAutomaticallyLoadsAndPreservesReadingPosition, which fails the same way on 6aae8295."},
-   "obligations": ["contract-transcript-rows-hold-model", "contract-transcript-index-checked-per-read", "contract-transcript-island-around-builders", "contract-back-swipe-held-not-observed", "contract-sidebar-rows-cheap-per-pass"]
+   "status": "fixed",
+   "install": {"host": "n/a", "clients": "installed on the iPhone (TestFlight) and as the Mac's Home window", "evidence": "2026-12-20: client code on a perf branch, in no TestFlight or Home window build yet. CantripPublishedValueTests passes in the shared Mac suite (make test in Clients/CantripGatewayMac); with the box's changed-value guard removed its first test fails. ChatTranscriptCachesTests compares the index with a scan through 40 seeded runs of edits, appends, removals, duplicates, reorders and filter changes; with the storage check reduced to a count check all three of its tests fail. MacTranscriptIslandTests hosts the island in a window: 12 keystrokes rebuild the transcript 0 times, and 12 times with the island's equality forced false. MacBackSwipeHolderTests drags the real transition under the real swipe modifier 20 times: a view holding it as ChatView now does re-runs 0 times, one observing it as ChatView did re-runs on the moves. CantripTabRowContentTests compares the shared formatters with a new formatter per call over three calendars, each row's neighbours with firstIndex over 200 seeded orders, and row content across every field a row shows; with formatWaitDeadline building its own formatter again the reuse test fails. On the iPhone simulator against the fixture host, in a 150-exchange tab (CantripTypingSmoothnessUITests through Scripts/ios-ui-smoothness-gate.py): 61 keystrokes rebuilt the transcript rows 63 times (293 ms) on 6aae8295, where the test fails, and 0 times with the change; hitch time while typing 14.4 ms/s before, 11.2 ms/s after. The streaming gate on its 20-exchange fixture showed no difference beyond run-to-run noise (active hitch 5.8 and 6.3 ms/s before, 5.3 and 8.5 ms/s after). The affected iOS unit suites pass on the simulator (126 tests, 3 skipped) apart from CantripHistoryTests.testMappedTranscriptAutomaticallyLoadsAndPreservesReadingPosition, which fails the same way on 6aae8295. Closed client-redraw-fixes-unproven-in-stamp, 2026-12-23: recorded-client-redraws is in the stamp. git merge-base --is-ancestor finds 765cce3d, 21adefc5, f04f5ebb, 0b7f6c21 and 43ba00e2 in ebb556cb, which the owner's iPhone runs (see prompt-hidden-until-reopen), and in the installed host 1b839918, which carries the Home window. Not profiled on a device."},
+   "obligations": ["contract-transcript-rows-hold-model", "contract-transcript-index-checked-per-read", "contract-transcript-island-around-builders", "contract-back-swipe-held-not-observed", "contract-sidebar-rows-cheap-per-pass", "recorded-client-redraws"]
   },
   {
    "id": "tabs-publish-spaces",
@@ -838,7 +860,7 @@
    "refs": {"handoffs": [], "commits": []},
    "status": "unresolved",
    "install": {"host": "n/a", "clients": "pending install", "evidence": "2026-12-20: client code on feature/familiar-companion. CantripFamiliarTests 33/33 pass on the pool iPhone simulator (FamiliarCompanionTests: outcome resolver, redaction incl. hyphenated and labelled numbers, dashboard tiles, Home status line). Negative control seen: with redaction needing 40+ digits and run matching taking any past run, 5 assertions in 3 FamiliarCompanionTests fail. FamiliarSectionsUITests drove Home, Suggestions, Dashboard and Companion against the paired Mac on loopback. In no installed Familiar build yet."},
-   "obligations": ["contract-familiar-edit-needs-host-support"]
+   "obligations": ["contract-familiar-edit-needs-host-support", "recorded-familiar-companion"]
   },
   {
    "id": "familiar-hands-off-to-cantrip",
@@ -854,7 +876,7 @@
    "refs": {"handoffs": [], "commits": []},
    "status": "unresolved",
    "install": {"host": "n/a", "clients": "pending install", "evidence": "2026-12-20: FamiliarWeekAheadTests pass in familiar-suite on the pool iPhone simulator: comingUp keeps only the one-off task among once, daily and paused tasks and macJob, step and reminder items; the week places reminders by day, drops one past 7 days and puts the now line after this morning's. Negative control seen: without the one-off filter, testComingUpKeepsOnlyOneOffHomeTasks fails (the daily task is listed). FamiliarSectionsUITests.testDashboardWeekAndComingUp (now testHomeWeekAndDashboardComingUp) drove both cards against the paired Mac on loopback without tapping Pause or Cancel. The client proof runs on a simulator, outside the stamp. Later the same day, at the user's request, the Dashboard's Live from your Mac section was removed (Familiar no longer fetches Home views); testDashboardWeekAndComingUp checks the heading is gone below Coming up and passes against the paired Mac. Later still, This week moved to the iPhone home screen (the Dashboard page leaves it out; the unfolded Duo keeps it in its left pane), the companion took the mascot name set in Cantrip (Talk to <name>), and the companion got the edge swipe back; testHomeWeekAndDashboardComingUp and testCompanionSwipesBack pass against the paired Mac, and testCompanionSwipesBack fails with the swipe-back removed."},
-   "obligations": ["contract-familiar-coming-up-one-off-home-tasks"]
+   "obligations": ["contract-familiar-coming-up-one-off-home-tasks", "recorded-familiar-week-ahead"]
   },
   {
    "id": "handoff-proved-later",
@@ -869,8 +891,8 @@
    "title": "A context checkpoint an agent wrote during a long turn showed as about 80 lines of raw monospaced text in the reply or its progress notes: every client now shows one collapsed 'Checkpoint, part N' row that opens to the whole text",
    "refs": {"handoffs": [], "commits": []},
    "status": "fixed",
-   "install": {"host": "pending install", "clients": "pending install", "evidence": "2026-12-21: on a child branch, in no installed host or client build yet. Seen on an iPhone in a turn that had reached part 7. All splitters run Specs/turn-events/reply-checkpoints.v1.json: Swift and browser in ReplyCheckpointsXCTests, Windows in tests/reply-checkpoints.test.ts, the iPhone app in CantripReplyCheckpointsTests. Negative controls: showing the raw block, and folding it only once closed, both disagree with the recorded splits."},
-   "obligations": ["diff-reply-checkpoint-rows", "suite-reply-checkpoints", "suite-context-checkpoints", "suite-make-check"]
+   "install": {"host": "pending install", "clients": "pending install", "evidence": "2026-12-21: on a child branch, in no installed host or client build yet. Seen on an iPhone in a turn that had reached part 7. All splitters run Specs/turn-events/reply-checkpoints.v1.json: Swift and browser in ReplyCheckpointsXCTests, Windows in tests/reply-checkpoints.test.ts, the iPhone app in CantripReplyCheckpointsTests. Negative controls: showing the raw block, and folding it only once closed, both disagree with the recorded splits. Closed reply-checkpoint-client-suites-outside-stamp, 2026-12-23: recorded-reply-checkpoint-rows is in the stamp."},
+   "obligations": ["diff-reply-checkpoint-rows", "suite-reply-checkpoints", "suite-context-checkpoints", "suite-make-check", "recorded-reply-checkpoint-rows"]
   },
   {
    "id": "long-turn-context-checkpoints",
@@ -1108,9 +1130,9 @@
    "id": "windows-hook-test-follows-machine-load",
    "title": "Three Windows client tests (the agy hook, the hook engine, the checkpointed turns) started several Node processes one after another inside one 5 s limit, so a busy Mac failed them and the child-tab merges they gated",
    "refs": {"handoffs": [], "commits": []},
-   "status": "unresolved",
-   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-21: with every Node start delayed 1.2 s the old test failed (Test timed out in 5000ms) and the new one passed; ten runs in a row passed 5 of 5. Later that day the hook engine and Claude Code checkpoint tests (0.5 s when quiet) timed out beside the other merge gates: with every start delayed 2 s the old ones fail the same way and the new ones pass, and ten runs in a row passed 9 of 9."},
-   "obligations": ["contract-windows-hook-test-no-clock", "suite-make-check"]
+   "status": "fixed",
+   "install": {"host": "n/a", "clients": "n/a", "evidence": "2026-12-21: with every Node start delayed 1.2 s the old test failed (Test timed out in 5000ms) and the new one passed; ten runs in a row passed 5 of 5. Later that day the hook engine and Claude Code checkpoint tests (0.5 s when quiet) timed out beside the other merge gates: with every start delayed 2 s the old ones fail the same way and the new ones pass, and ten runs in a row passed 9 of 9. Closed windows-hook-test-suite-outside-stamp, 2026-12-23: recorded-windows-hook-tests is in the stamp. Only tests changed, so nothing is installed."},
+   "obligations": ["contract-windows-hook-test-no-clock", "suite-make-check", "recorded-windows-hook-tests"]
   },
   {
    "id": "snapshot-publish-encodes-home-list-on-main-thread",
@@ -1125,8 +1147,8 @@
    "title": "Context checkpoints were Claude Code only and macOS only: a shared normalized turn-event contract (Specs/turn-events/) and per-backend capability declaration now drive both the macOS Swift and Windows TypeScript checkpoint engines, with MCP-relay and host-terminal tool-result fallbacks where a backend takes no mid-turn input and transcript context estimation where it reports no per-call usage (behaviour change)",
    "refs": {"handoffs": ["E8FAF1B7"], "commits": ["ca04eb28", "2f244758", "eb3e037d", "fd6a1f42"]},
    "status": "unresolved",
-   "install": {"host": "pending install", "clients": "pending install", "evidence": "2026-12-20: on branch feature/checkpoint-contract-1220, in no installed macOS or Windows host build yet (deploy hold wait:B630FECB). Specs/turn-events/turn-events.v1.json and capabilities.v1.json are validated by make check (turn-contract rule 12). TurnContractConformanceXCTests (5/5) and Windows tests/checkpoint-contract.test.ts (4/4) replay all 23 shared fixtures with identical decisions, segments and checkpoint counts. BackendCheckpointConformanceXCTests (5/5) exercises Claude Code (native), Codex (real CodexAppServer turn/steer + thread/tokenUsage/updated + new thread on reset), Copilot (real CopilotBackend + bridge immediate message + assistant.usage + background shell tracking), Antigravity (real MCPRelay + cantrip-mcp shim toolResult fallback + PLANNER_RESPONSE per-call usage) and ACP (real ACPBackend terminal/output toolResult fallback + estimated context marked estimated:true in telemetry), while ContextCheckpointXCTests (12/12) passes unchanged. Windows tests/checkpoint-host.test.ts (4/4) checkpoints long Claude Code (stdin stream-json) and Codex (app-server turn/steer) turns, and leaves Copilot and Antigravity turns on one context where the Windows host has no mid-turn or tool-result channel. Negative controls seen: deliberately broken schema field fails make check; disabling Codex turn/steer, Copilot per-call usage normalization, MCPRelay tool-result delivery or ACP terminal note delivery fails the Codex, Copilot, Antigravity and ACP conformance tests (16 failures, Claude's still passes); disabling the Windows Claude stdin steer and Codex per-call usage fails both Windows long-turn tests. A security review found that a Home status-preview reply left its call in the relay's note slots (256 per connection), so after 256 previews no note was delivered; every reply now settles its slot, and the Antigravity test makes 300 previews and still gets the note (3 failures on the old code)."},
-   "obligations": ["diff-turn-contract-fixtures", "suite-turn-contract-conformance", "suite-context-checkpoints", "contract-context-checkpoint-wired-into-turn", "suite-make-check"]
+   "install": {"host": "pending install", "clients": "pending install", "evidence": "2026-12-20: on branch feature/checkpoint-contract-1220, in no installed macOS or Windows host build yet (deploy hold wait:B630FECB). Specs/turn-events/turn-events.v1.json and capabilities.v1.json are validated by make check (turn-contract rule 12). TurnContractConformanceXCTests (5/5) and Windows tests/checkpoint-contract.test.ts (4/4) replay all 23 shared fixtures with identical decisions, segments and checkpoint counts. BackendCheckpointConformanceXCTests (5/5) exercises Claude Code (native), Codex (real CodexAppServer turn/steer + thread/tokenUsage/updated + new thread on reset), Copilot (real CopilotBackend + bridge immediate message + assistant.usage + background shell tracking), Antigravity (real MCPRelay + cantrip-mcp shim toolResult fallback + PLANNER_RESPONSE per-call usage) and ACP (real ACPBackend terminal/output toolResult fallback + estimated context marked estimated:true in telemetry), while ContextCheckpointXCTests (12/12) passes unchanged. Windows tests/checkpoint-host.test.ts (4/4) checkpoints long Claude Code (stdin stream-json) and Codex (app-server turn/steer) turns, and leaves Copilot and Antigravity turns on one context where the Windows host has no mid-turn or tool-result channel. Negative controls seen: deliberately broken schema field fails make check; disabling Codex turn/steer, Copilot per-call usage normalization, MCPRelay tool-result delivery or ACP terminal note delivery fails the Codex, Copilot, Antigravity and ACP conformance tests (16 failures, Claude's still passes); disabling the Windows Claude stdin steer and Codex per-call usage fails both Windows long-turn tests. A security review found that a Home status-preview reply left its call in the relay's note slots (256 per connection), so after 256 previews no note was delivered; every reply now settles its slot, and the Antigravity test makes 300 previews and still gets the note (3 failures on the old code). Closed turn-contract-windows-suite-outside-stamp, 2026-12-23: recorded-windows-turn-contract is in the stamp."},
+   "obligations": ["diff-turn-contract-fixtures", "suite-turn-contract-conformance", "suite-context-checkpoints", "contract-context-checkpoint-wired-into-turn", "suite-make-check", "recorded-windows-turn-contract"]
   },
   {
    "id": "model-limit-blocked-whole-backend",
@@ -1149,8 +1171,8 @@
    "title": "A tab whose child merges, or a child whose pre-merge gates run (merge checks, iOS launch gate, build slots, Simulator), showed Idle, and a retry kept showing the failure it replaced: a host Checks running state (additive checksRunning/checksDetail in the session list) now lists those tabs under Active on every client, and a retry shows its running state at once",
    "refs": {"handoffs": ["5BA0921E"], "commits": []},
    "status": "unresolved",
-   "install": {"host": "pending install", "clients": "pending install", "evidence": "2026-12-21: on branch feature/tab-checks-running-1221, in no installed macOS host or client build yet (a queued handoff installs main after the measurement deploy hold). Bug seen 2026-12-19: the parent tab showed Idle while a child's merge held its queue, and the child kept 'Waiting: pre-merge check failed' while its retry ran xcodebuild. TabChecksXCTests (3/3) drive the real ChildTabCoordinator on a real git repository with the gate held open: start (child and parent report Checks running, the parent names the child), fail (cleared, failure shown), retry (the card reads 'Merging \u00b7 running checks (\u2026)' with no note and only Open until it ends), pass (merged, cleared). Clients: CantripTabChecksStateTests (3/3, macOS Home window suite; shared with iOS/Duo/iPad), Tests/WebSlashCommandTests (web), Windows tests/sections.test.ts and tests/host-checks-running.test.ts. Negative controls seen: removing the statusLine override for a running retry fails TabChecksXCTests (5 failures); removing the Windows host's running card on retry fails host-checks-running.test.ts."},
-   "obligations": ["suite-tab-checks-running", "suite-make-check"]
+   "install": {"host": "pending install", "clients": "pending install", "evidence": "2026-12-21: on branch feature/tab-checks-running-1221, in no installed macOS host or client build yet (a queued handoff installs main after the measurement deploy hold). Bug seen 2026-12-19: the parent tab showed Idle while a child's merge held its queue, and the child kept 'Waiting: pre-merge check failed' while its retry ran xcodebuild. TabChecksXCTests (3/3) drive the real ChildTabCoordinator on a real git repository with the gate held open: start (child and parent report Checks running, the parent names the child), fail (cleared, failure shown), retry (the card reads 'Merging · running checks (…)' with no note and only Open until it ends), pass (merged, cleared). Clients: CantripTabChecksStateTests (3/3, macOS Home window suite; shared with iOS/Duo/iPad), Tests/WebSlashCommandTests (web), Windows tests/sections.test.ts and tests/host-checks-running.test.ts. Negative controls seen: removing the statusLine override for a running retry fails TabChecksXCTests (5 failures); removing the Windows host's running card on retry fails host-checks-running.test.ts. Closed tab-checks-running-client-suites-outside-stamp, 2026-12-23: recorded-tab-checks-running is in the stamp."},
+   "obligations": ["suite-tab-checks-running", "suite-make-check", "recorded-tab-checks-running"]
   },
   {
    "id": "windows-cli-turn-ends-before-exit",
@@ -1173,8 +1195,8 @@
    "title": "Distributed control plane phase 1 (docs/distributed-control-plane.md section 16): a SQLite coordination kernel on both hosts, device keys, one-tap join with signed approvals, capability probe and placement, leases with generations and deploy-hold scopes, the sealed secret store with signed versions and an audit chain, protocol version in /health, the config migration, and an optional Linux member (cantrip-member) for a NAS with executor and storage roles only, Settings scopes with signed changes and ?device=, the Devices page on every client, and approval from a paired phone; nothing changes on a single device",
    "refs": {"handoffs": [], "commits": []},
    "status": "unresolved",
-   "install": {"host": "installed: v1.1.45-14-g1b839918 (2026-12-22)", "clients": "installed on the iPhone (TestFlight); Windows pending install", "evidence": "2026-12-21: swift test ClusterParityXCTests (5), ClusterKernelXCTests (6), ClusterHostXCTests (5) pass; Windows tests/cluster-kernel, cluster-secrets, cluster-member and cluster-fixtures pass. Negative controls inside the suites: each join refusal has an accepted twin; a sidecar listener is caught by the single-device listener check; a planted canary is caught by the secret-leak gate and a masked one is not; an edited audit copy is rejected. A live check on a Docker NAS: the cantrip-member container joined a throwaway coordinator with a wrong code refused, was listed as executor storage (linux member), received only its own secret, was never placed private, signing, simulator or AI-session work, drained, and erased its key on removal. Settings slice, 2026-12-21: ClusterHostTests and ClusterKernelTests pass, including the web client drawing the shared Devices page with approvals locked (ClusterWebSettingsXCTests) and a value with a line break refused in a signed text; Windows cluster-settings, cluster-client, cluster-devices-page and single-device-settings-parity pass; HermesTests ClusterApprovalTests (7) pass. CantripClusterDevicesUITests drives the page against tests/clusterDemoHost.ts on iPhone, iPhone Duo (folded and unfolded) and iPad: the approval stays locked until the phone is trusted, a wrong code is refused, the right one lets the device in. Its first run failed on a real bug, the enrol button locked by the host's own readOnly, which ClusterApprovalTests now pins. The parity gate fails on an added Cluster name field and on the real Devices page, on both hosts. Closed cluster-phone-approval-on-device-unproven, 2026-12-23: Cantrip.log '[02:40:14.468] cluster: client:... approved nas as linux-member', and cantrip cluster status lists the NAS as ready. That client is the owner's iPhone, enrolled on 2026-12-22 in the same 4 ms the cluster was founded, which only the App Attest path does: it refuses a developer build, and the app ships only through TestFlight. On a real iPhone the signing key is a Secure Enclave key that needs Face ID or Touch ID."},
-   "obligations": ["suite-cluster-parity", "suite-cluster-kernel", "suite-cluster-host", "suite-cluster-devices-page", "suite-cluster-settings", "single-device-settings-parity"]
+   "install": {"host": "installed: v1.1.45-14-g1b839918 (2026-12-22)", "clients": "installed on the iPhone (TestFlight); Windows pending install", "evidence": "2026-12-21: swift test ClusterParityXCTests (5), ClusterKernelXCTests (6), ClusterHostXCTests (5) pass; Windows tests/cluster-kernel, cluster-secrets, cluster-member and cluster-fixtures pass. Negative controls inside the suites: each join refusal has an accepted twin; a sidecar listener is caught by the single-device listener check; a planted canary is caught by the secret-leak gate and a masked one is not; an edited audit copy is rejected. A live check on a Docker NAS: the cantrip-member container joined a throwaway coordinator with a wrong code refused, was listed as executor storage (linux member), received only its own secret, was never placed private, signing, simulator or AI-session work, drained, and erased its key on removal. Settings slice, 2026-12-21: ClusterHostTests and ClusterKernelTests pass, including the web client drawing the shared Devices page with approvals locked (ClusterWebSettingsXCTests) and a value with a line break refused in a signed text; Windows cluster-settings, cluster-client, cluster-devices-page and single-device-settings-parity pass; HermesTests ClusterApprovalTests (7) pass. CantripClusterDevicesUITests drives the page against tests/clusterDemoHost.ts on iPhone, iPhone Duo (folded and unfolded) and iPad: the approval stays locked until the phone is trusted, a wrong code is refused, the right one lets the device in. Its first run failed on a real bug, the enrol button locked by the host's own readOnly, which ClusterApprovalTests now pins. The parity gate fails on an added Cluster name field and on the real Devices page, on both hosts. Closed cluster-phone-approval-on-device-unproven, 2026-12-23: Cantrip.log '[02:40:14.468] cluster: client:... approved nas as linux-member', and cantrip cluster status lists the NAS as ready. That client is the owner's iPhone, enrolled on 2026-12-22 in the same 4 ms the cluster was founded, which only the App Attest path does: it refuses a developer build, and the app ships only through TestFlight. On a real iPhone the signing key is a Secure Enclave key that needs Face ID or Touch ID. Closed cluster-phase1-suites-outside-stamp, 2026-12-23: recorded-cluster-clients is in the stamp. The cantrip-member image workflow passed on 461fa5ddf (run 51262444585) and nothing it builds from has changed since; the stamp doesn't require that run."},
+   "obligations": ["suite-cluster-parity", "suite-cluster-kernel", "suite-cluster-host", "suite-cluster-devices-page", "suite-cluster-settings", "single-device-settings-parity", "recorded-cluster-clients"]
   },
   {
    "id": "cluster-local-adoption",
@@ -2041,10 +2063,10 @@
   {
    "id": "familiar-chat-opened-blank-outside-stamp",
    "entry": "familiar-chat-opened-blank",
-   "kind": "missing proof",
-   "summary": "Nothing the stamp requires runs the Familiar client: the swipe and the chat's stand-ins run only in FamiliarChatOpensTests and FamiliarLiveVoiceUITests on a simulator. In no installed build yet.",
-   "evidence": "The gate compiles no iOS code. Negative control seen on the simulator: all four tests that existed then failed before the fix.",
-   "closes_when": "A real-code obligation runs the Familiar tests in the gate, and the owner's installed build no longer opens Chat blank."
+   "kind": "external wait",
+   "summary": "Not seen yet on the owner's phone.",
+   "evidence": "2026-12-23: recorded-familiar-chat-opens is in the stamp. FamiliarLiveVoiceUITests, which swipes with real touches, isn't recorded.",
+   "closes_when": "The owner's installed build no longer opens Chat blank."
   },
   {
    "id": "sideways-launch-black-unexplained",
@@ -2121,33 +2143,31 @@
   {
    "id": "call-mascot-outside-stamp",
    "entry": "call-screen-showed-a-gradient-circle",
-   "kind": "missing proof",
-   "summary": "The mascot's frames are compared only on a simulator, with scripted levels; it hasn't been seen in a real call on a device.",
-   "evidence": "FamiliarVoiceMascotTests and FamiliarLiveVoiceUITests; both run outside the stamp.",
-   "closes_when": "A real-code obligation runs the Familiar tests in the gate, and the owner sees the mascot move in a real call."
+   "kind": "external wait",
+   "summary": "The mascot is proven with scripted levels; it hasn't been seen in a real call on a device.",
+   "evidence": "2026-12-23: recorded-familiar-mascot is in the stamp. FamiliarLiveVoiceUITests isn't recorded.",
+   "closes_when": "The owner sees the mascot move in a real call."
   },
   {
    "id": "places-map-zoom-outside-stamp",
    "entry": "places-map-kept-an-old-sizes-zoom",
-   "kind": "missing proof",
-   "summary": "The map's zoom is measured only on a simulator, and no installed build has the fix yet.",
-   "evidence": "FamiliarVoiceDisplayTests; it runs outside the stamp.",
-   "closes_when": "A real-code obligation runs the Familiar tests in the gate, and the owner's installed build shows a chat's map zoomed to its places."
+   "kind": "external wait",
+   "summary": "Not seen yet on the owner's phone.",
+   "evidence": "2026-12-23: recorded-familiar-places-map is in the stamp. The test reads the region a real MKMapView shows on the simulator.",
+   "closes_when": "The owner's installed build shows a chat's map zoomed to its places."
   },
   {
    "id": "familiar-mascot-outside-stamp",
    "entry": "familiar-home-and-chat-showed-a-gradient-circle",
-   "kind": "missing proof",
-   "summary": "The home screen's and chat's mascot is compared only on a simulator, and no installed build has it yet.",
-   "evidence": "FamiliarVoiceMascotTests and FamiliarLiveVoiceUITests; both run outside the stamp.",
-   "closes_when": "A real-code obligation runs the Familiar tests in the gate, and the owner's installed build shows the mascot on both screens."
+   "kind": "external wait",
+   "summary": "Not seen yet on the owner's phone.",
+   "evidence": "2026-12-23: recorded-familiar-mascot is in the stamp. FamiliarLiveVoiceUITests isn't recorded.",
+   "closes_when": "The owner's installed build shows the mascot on both screens."
   },
   {"id": "gate-package-clones-pending-install", "entry": "cleanup-removed-packages-gate-snapshots-use", "kind": "external wait", "summary": "The running host still has the old cleanup and gate code.", "evidence": "2026-12-22: proven in tests and with xcodebuild on copies of the real folder only.", "closes_when": "After an install, a nightly cleanup leaves Clients/CantripGatewayMac/.spm in place while a gate snapshot uses it, and gateway-mac-ship passes on a child merge."},
   {"id": "reply-checkpoint-rows-pending-install", "entry": "raw-context-checkpoint-in-reply", "kind": "external wait", "summary": "No installed client shows the rows yet.", "evidence": "2026-12-21: proven in tests and on the iPhone simulator only.", "closes_when": "On an installed iPhone build, a long turn that passed a checkpoint shows one collapsed Checkpoint row."},
-  {"id": "reply-checkpoint-client-suites-outside-stamp", "entry": "raw-context-checkpoint-in-reply", "kind": "missing proof", "summary": "The stamp runs the Swift and browser splitters; the iPhone row (cantrip-verify ios-reply-checkpoints*) and the Windows one (vitest) are tested outside it.", "evidence": "2026-12-21: the gate leaves out the Windows clients and needs no simulator.", "closes_when": "The gate runs the client suites, or their results are recorded for the stamp."},
   {"id": "windows-cli-turn-exit-pending-install", "entry": "windows-cli-turn-ends-before-exit", "kind": "external wait", "summary": "No installed Windows host build has the change yet.", "evidence": "2026-12-21: on main only; no windows-v release cut.", "closes_when": "A Windows host build with the change runs a long Claude Code turn on the Windows PC and its tab can be removed right after it finishes."},
   {"id": "tab-checks-running-pending-install", "entry": "tab-checks-running-state", "kind": "external wait", "summary": "No installed host or client build has the Checks running state yet; a child's real gate run has not been seen on the iPhone or the Mac Home window.", "evidence": "2026-12-21: TabChecksXCTests (3/3) on the real coordinator and a real repository; CantripTabChecksStateTests (3/3) in the macOS Home window suite. Pending install (a queued handoff installs main after the measurement deploy hold).", "closes_when": "After the install, a child tab's pre-merge gate run shows that tab and its parent under Active with Checks running on the iPhone and the Mac Home window, and a Try Again no longer shows the previous failure while it runs."},
-  {"id": "tab-checks-running-client-suites-outside-stamp", "entry": "tab-checks-running-state", "kind": "missing proof", "summary": "The stamp runs the host suite; the client grouping tests (Swift CantripTabChecksStateTests, web Tests/WebSlashCommandTests, Windows sections.test.ts and host-checks-running.test.ts) run outside it, and the iOS/Duo simulator suite was not run for this change (the same shared code ran in the macOS Home window suite).", "evidence": "2026-12-21: CantripTabChecksStateTests 3/3 via xcodebuild test (macOS), web tests 302 passed, Windows npm test 668/668 on rerun.", "closes_when": "The gate runs the client suites, or the Hermes iOS tests including CantripTabChecksStateTests pass on a leased simulator."},
   {
    "id": "model-scoped-limits-pending-install",
    "entry": "model-limit-blocked-whole-backend",
@@ -2157,12 +2177,12 @@
    "closes_when": "After install, the next model-named refusal logs '(fable models) limited' (or that model's scope) and turns on the backend's other models keep running."
   },
   {
-   "id": "familiar-root-stack-audit-outside-stamp",
+   "id": "familiar-root-stack-pending-install",
    "entry": "familiar-root-body-stack-frame",
-   "kind": "missing proof",
-   "summary": "The arm64 stack audit runs only on a Release archive (ios-release-launch-check.py --audit-archive), not in the stamp; the source contract only pins where the observers live.",
-   "evidence": "Negative control: the 0dcdb32b archive, with the observers inline, failed the audit at 27 allocas.",
-   "closes_when": "The gate runs the Release archive audit for Familiar, or a later audit of an installed build is recorded."
+   "kind": "external wait",
+   "summary": "No record shows a Familiar build with the lighter root view on the owner's phone.",
+   "evidence": "2026-12-23: build 53 (bfa74091), published on the private install page on 2026-12-22, contains it; the page doesn't record what was installed.",
+   "closes_when": "Familiar build 53 or later is seen open on the owner's phone."
   },
   {
    "id": "familiar-autonomy-ui-unproven-in-stamp",
@@ -2183,18 +2203,10 @@
   {
    "id": "transcript-overlap-unproven-in-stamp",
    "entry": "ios-transcript-rows-overlap",
-   "kind": "missing proof",
-   "summary": "Nothing the stamp requires lays out real transcript rows.",
-   "evidence": "The stamp covers this bug with a synthetic frame fixture and a source contract only. Real cells are measured by CantripCollectionTranscriptTests, which needs an iPhone simulator and runs with `Scripts/verify-gate --full` (suite ios-fuzz-and-transcript). No report since d675b3a6 says whether the overlap is gone on a device.",
-   "closes_when": "A real-code obligation for row layout is part of the stamp, and a build containing d675b3a6 is confirmed on a device."
-  },
-  {
-   "id": "prompt-client-refresh-unproven-in-stamp",
-   "entry": "prompt-hidden-until-reopen",
-   "kind": "missing proof",
-   "summary": "The client half of the fix (fetch the open tab when its pending count changes) is model-checked and pinned by a source contract, not executed by the stamp.",
-   "evidence": "The real client path runs in CantripSSETests.testPromptOnOpenTabShowsFromSSEWithoutSwitchingTabs, which needs an iPhone simulator and runs with `Scripts/verify-gate --full`. The host half is executed by trace-prompt-host.",
-   "closes_when": "The client reconcile path is executed by an obligation the stamp requires."
+   "kind": "external wait",
+   "summary": "No report since d675b3a6 says whether the overlap is gone on a device.",
+   "evidence": "2026-12-23: recorded-transcript-row-layout is in the stamp. The owner's iPhone runs a build that contains d675b3a6 (see prompt-hidden-until-reopen).",
+   "closes_when": "The owner reports no overlapping rows on a build that contains d675b3a6."
   },
   {
    "id": "relay-backend-without-registry-backing",
@@ -2215,14 +2227,6 @@
    "closes_when": "authenticatePeer rejects those claims (the probe passes; the gate then fails until this item is removed), or the label is shown not to gate anything and the maintainer accepts it."
   },
   {
-   "id": "stream-append-views-unproven-in-stamp",
-   "entry": "streamed-text-replaced-whole",
-   "kind": "missing proof",
-   "summary": "The stamp runs the appending and measuring code in the host's copy, and pins the views' source text. The real text views (pixels and heights against a view given the text whole) are only exercised by CantripStreamAppendTests in the Mac and iOS suites, outside the stamp, and no stream was profiled on a device.",
-   "evidence": "2026-12-20: CantripStreamAppendTests passes on the Mac target (7 tests) and on the iPhone simulator (7 tests); ios-streaming-replies passes. The iPhone view is unchanged, so only the Mac window and the Mac panel need a profile.",
-   "closes_when": "The gate runs the client suites, or a build with the change is installed and a streaming reply is profiled on a device and on the Mac."
-  },
-  {
    "id": "engine-main-thread-callers-unranked",
    "entry": "engine-main-thread-waits-over-a-second",
    "kind": "external wait",
@@ -2231,44 +2235,20 @@
    "closes_when": "An instrumented build runs for a day on a host, the callers are ranked by blocked time from main-block, main-stall and the samples, each ranked fix lands, and a further day shows no remote-request with main_wait_ms over 1000 and no main-stall."
   },
   {
-   "id": "small-costs-unproven-in-stamp",
-   "entry": "small-redraw-and-launch-costs",
-   "kind": "missing proof",
-   "summary": "Four of the five parts are client code: the stamp only pins their source text, and their tests (CantripCardTests, CantripArtifactThumbnailTests, MacHomeWindowChromeTests, CantripSavedTabsTests) run in the Mac and iOS suites outside the stamp. None was timed on a device.",
-   "evidence": "2026-12-20: the shared Mac suite and the iOS unit classes pass with the change; the host part runs in the gate (suite-static-page-prepared).",
-   "closes_when": "The gate runs the client suites, or a build with the change is installed and a cold launch with saved tabs and a streaming card are profiled on a device."
-  },
-  {
-   "id": "tab-list-poll-unproven-on-a-host",
-   "entry": "tab-list-polled-in-full",
-   "kind": "missing proof",
-   "summary": "The stamp only pins the source text. CantripListPollingTests runs in the Mac and iOS suites outside the stamp, and no poll over the local-network route has been watched against a real host.",
-   "evidence": "2026-12-20: the shared Mac suite passes with the change. The host already tags every JSON read and answers 304 on every listener (HTTPEntityTag), so no host change is needed.",
-   "closes_when": "A build with the change is installed and the host's request log shows 304 answers to the tab list poll from a device on the local network, or the gate runs the client suites."
-  },
-  {
-   "id": "client-redraw-fixes-unproven-in-stamp",
-   "entry": "client-chat-redraws-on-every-model-change",
-   "kind": "missing proof",
-   "summary": "The stamp only pins the source text. The client unit tests and the typing smoothness UI test run in the Mac and iOS suites outside the stamp, and nothing has been measured on a device.",
-   "evidence": "2026-12-20: the shared Mac suite (614 tests) passes with the change; the simulator numbers are in the entry. No device profile exists.",
-   "closes_when": "A build with the change is installed and a profile of the Home window or the smoothness probe on a device is recorded, or the gate runs the client suites."
-  },
-  {
    "id": "familiar-redesign-client-outside-stamp",
    "entry": "familiar-redesign-client",
-   "kind": "missing proof",
-   "summary": "Nothing the stamp requires runs the Familiar client: the approval outcome resolver, redaction, dashboard tiles and layouts run only in FamiliarTests and the iOS launch check on a simulator.",
-   "evidence": "CantripFamiliarTests 33/33 on the pool iPhone simulator, and FamiliarSectionsUITests against the paired Mac on loopback; both run outside the stamp.",
-   "closes_when": "A real-code obligation runs the Familiar tests in the gate, and an installed build shows an approved suggestion's outcome on a device."
+   "kind": "external wait",
+   "summary": "No approved suggestion's outcome has been seen on a device.",
+   "evidence": "2026-12-23: recorded-familiar-companion is in the stamp. The outcome resolver, redaction, dashboard tiles and status line are proven; layouts are checked only by FamiliarSectionsUITests, which isn't recorded.",
+   "closes_when": "An installed build shows an approved suggestion's outcome on a device."
   },
   {
    "id": "familiar-week-and-coming-up-outside-stamp",
    "entry": "familiar-week-and-coming-up",
-   "kind": "missing proof",
-   "summary": "Nothing the stamp requires runs Familiar's Coming up filter or week placement: they run only in FamiliarWeekAheadTests and FamiliarSectionsUITests on a simulator; the stamp holds just the source contract.",
-   "evidence": "familiar-suite and familiar-sections-ui pass on the pool iPhone simulator, the latter against the paired Mac on loopback; both run outside the stamp.",
-   "closes_when": "A real-code obligation runs the Familiar tests in the gate, and an installed build shows a one-off Home task in Coming up on a device."
+   "kind": "external wait",
+   "summary": "A one-off Home task hasn't been seen in Coming up on a device.",
+   "evidence": "2026-12-23: recorded-familiar-week-ahead is in the stamp. FamiliarSectionsUITests isn't recorded.",
+   "closes_when": "An installed build shows a one-off Home task in Coming up on a device."
   },
   {
    "id": "handoff-proved-later-live-check-pending-install",
@@ -2359,14 +2339,6 @@
    "closes_when": "After the host with these commits is installed, cantrip telemetry turns --days 2 --json shows smartRouted=true on routed turns."
   },
   {
-   "id": "turn-contract-windows-suite-outside-stamp",
-   "entry": "shared-turn-event-checkpoint-contract",
-   "kind": "missing proof",
-   "summary": "The macOS verification stamp runs make check (which validates turnEvents.ts, checkpointEngine.ts, capabilities.v1.json and npm run typecheck) and the Swift conformance suites, while the Windows vitest replay and host turn-loop tests (checkpoint-contract.test.ts, checkpoint-host.test.ts) run in npm test outside the stamp.",
-   "evidence": "2026-12-20: npx vitest run tests/checkpoint-contract.test.ts tests/checkpoint-host.test.ts passes (8/8), replaying all 23 shared fixtures and checkpointing scripted Claude Code and Codex turns.",
-   "closes_when": "The gate runs the Windows vitest checkpoint suites, or a Windows-hosted long turn checkpoints live and is recorded in Windows telemetry."
-  },
-  {
    "id": "turn-contract-non-claude-and-windows-pending-install",
    "entry": "shared-turn-event-checkpoint-contract",
    "kind": "external wait",
@@ -2423,14 +2395,6 @@
    "closes_when": "On an installed host the next change of gates.json on main raises one card, and no child tab ends at Waiting: pre-merge check (.cantrip/gates.json) failed."
   },
   {
-   "id": "windows-hook-test-suite-outside-stamp",
-   "entry": "windows-hook-test-follows-machine-load",
-   "kind": "missing proof",
-   "summary": "The proof that a slow machine doesn't fail it is a vitest run, which is outside the stamp.",
-   "evidence": "2026-12-21: with every Node start delayed 1.2 s the old test failed (Test timed out in 5000ms) and the new one passed; ten runs in a row passed 5 of 5.",
-   "closes_when": "The gate runs the Windows vitest suite."
-  },
-  {
    "id": "snapshot-publish-unproven-on-host",
    "entry": "snapshot-publish-encodes-home-list-on-main-thread",
    "kind": "external wait",
@@ -2453,14 +2417,6 @@
    "summary": "A coordinator keeps answering pending for a join request past its five-minute lifetime, while its device list no longer shows the request. The Linux member now stops waiting by its own clock and asks again; the coordinators and cantrip cluster join on a Mac still behave the old way.",
    "evidence": "2026-12-22: on a live cluster the request left joinRequests after five minutes and its status route still said pending, so the member never asked again. tests/cluster-settings.test.ts (a Linux member stops waiting on a request that is past its lifetime) fails without the member's lifetime check and passes with it.",
    "closes_when": "Both coordinators answer expired for a request past its lifetime, with a test over the real route on each host."
-  },
-  {
-   "id": "cluster-phase1-suites-outside-stamp",
-   "entry": "cluster-phase1",
-   "kind": "missing proof",
-   "summary": "The stamp runs the macOS cluster suites. The Windows vitest suites (npm test, Gateway Windows app workflow), the iOS ClusterApprovalTests (Hermes scheme, also in CantripGatewayMacTests) and the cantrip-member image workflow run outside it.",
-   "evidence": "2026-12-21: run by hand on the slice's sources.",
-   "closes_when": "The gate runs these suites, or their CI runs on the landed commit are recorded here."
   },
   {
    "id": "cluster-local-adoption-windows-unproven",
@@ -2562,7 +2518,8 @@
   "The SSE and prompt traces drive the real host code against the spec's model of a client, not the iPhone app.",
   "TLC explores bounded models (3 backends, 5 SSE frames, 3 prompt events, 2 tabs and 3 backends for the relay).",
   "The limit-phrase corpus is synthetic. A provider wording outside it is not covered until it is added.",
-  "The stamp and its cache are a process control, not a security boundary: whoever can write the cache folder can write a stamp."
+  "The stamp and its cache are a process control, not a security boundary: whoever can write the cache folder can write a stamp.",
+  "A recorded client result is trusted as written: anyone who can commit can write one. Its key leaves out the Xcode version and the package versions Xcode resolved."
  ],
  "retired": [
   {

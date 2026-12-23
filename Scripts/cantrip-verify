@@ -59,6 +59,9 @@ class VerificationReport:
     assertions: list[dict[str, Any]] | None = None
     error: str | None = None
     dryRunCommands: list[list[str]] | None = None
+    # {"classes": {name: {"passed", "failed", "skipped"}}, "passed": ["Class/test"]}: what ran, for
+    # Scripts/verify-gate --record-client. None when the output names no test.
+    tests: dict[str, Any] | None = None
 
 
 def default_repo_root() -> Path:
@@ -178,6 +181,39 @@ def validate_feature_map(repo_root: Path, map_path: Path) -> list[str]:
     return errors
 
 
+_ANSI = re.compile(r"(?:\x1b|\^\[)\[[0-9;]*m")  # `gh run view --log` writes the escape as ^[
+_XCTEST = re.compile(r"Test [Cc]ase '(?:-\[(?:\w+\.)?(\w+) (\w+)\]|(?:\w+\.)?(\w+)\.(\w+)\(\))' (passed|failed|skipped)")
+_VITEST = re.compile(r"[✓❯×↓] (?:\|[^|]*\| )?(tests/[\w./-]+\.test\.tsx?) \((\d+) tests?((?: \| \d+ \w+)*)\)")
+_STACK_AUDIT = re.compile(r"PASS: Release arm64 stack audit \((\d+) SwiftUI view functions clean\)")
+
+
+def parse_test_counts(output: str) -> dict[str, Any]:
+    """Tests passed, failed and skipped per class (XCTest) or file (vitest) in a run's output."""
+    text = _ANSI.sub("", output)
+    classes: dict[str, dict[str, int]] = {}
+    passed: list[str] = []
+
+    def add(name: str, **counts: int) -> None:
+        entry = classes.setdefault(name, {"passed": 0, "failed": 0, "skipped": 0})
+        for key, value in counts.items():
+            entry[key] += value
+
+    for m in _XCTEST.finditer(text):
+        name, test = m.group(1) or m.group(3), m.group(2) or m.group(4)
+        add(name, **{m.group(5): 1})
+        if m.group(5) == "passed":
+            passed.append(f"{name}/{test}")
+    for m in _VITEST.finditer(text):
+        notes = {word: int(n) for n, word in re.findall(r"(\d+) (\w+)", m.group(3))}
+        failed, skipped = notes.get("failed", 0), notes.get("skipped", 0) + notes.get("todo", 0)
+        add(m.group(1), passed=int(m.group(2)) - failed - skipped, failed=failed, skipped=skipped)
+    for m in _STACK_AUDIT.finditer(text):
+        add("release-stack-audit", passed=int(m.group(1)))
+    if "negative control caught: release stack audit" in text:
+        add("release-stack-audit-control", passed=1)
+    return {"classes": classes, "passed": sorted(set(passed))}
+
+
 def parse_sim_acquire_udid(output: str) -> str | None:
     """Extracts the leased simulator UDID from `Cantrip sim acquire` stdout."""
     lines = [line.strip() for line in output.splitlines() if line.strip()]
@@ -271,8 +307,8 @@ def _guard_simctl_cmd(cmd: list[str]) -> None:
 
 
 def _ensure_xcodeproj(project_dir: Path, project_name: str, dry_run: bool, commands: list[list[str]], runner: Any) -> None:
-    if (project_dir / project_name).exists():
-        return
+    """Regenerated on every run: a project left from before a test file was added passes without running it,
+    and a folder can exist with only its Package.resolved in it."""
     if not (project_dir / "project.yml").exists():
         return
     cmd = ["xcodegen", "generate"]
@@ -351,7 +387,8 @@ def _run_shell_test(
     proc = runner(cmd, cwd=str(repo_root), env=env, capture_output=True, text=True)
     ok = proc.returncode == 0
     tail = "\n".join(((proc.stdout or "") + "\n" + (proc.stderr or "")).strip().splitlines()[-12:])
-    assertions = [{"check": "command", "command": cmd, "returncode": proc.returncode, "ok": ok}]
+    assertions = [{"check": "command", "command": cmd, "returncode": proc.returncode, "ok": ok,
+                   "tests": parse_test_counts((proc.stdout or "") + "\n" + (proc.stderr or ""))}]
     return ok, assertions, [cmd], (None if ok else tail or f"exited with {proc.returncode}")
 
 
@@ -555,7 +592,8 @@ def _run_xcuitest(
                 ln for ln in output.splitlines()
                 if any(tok in ln for tok in ("Executed ", "TEST SUCCEEDED", "TEST FAILED", "error:"))
             ][-10:]
-            assertions = [{"check": "xcodebuild_test", "scheme": spec["scheme"], "ok": ok, "summary": summary_lines}]
+            assertions = [{"check": "xcodebuild_test", "scheme": spec["scheme"], "ok": ok, "summary": summary_lines,
+                           "tests": parse_test_counts(output)}]
             err = None if ok else "\n".join(summary_lines) or f"exit {proc.returncode}"
             if spec.get("screenshots"):
                 shots = _export_attachments(result, out_dir, feat["id"], runner)
@@ -788,6 +826,7 @@ def run_feature(
         ok = False
         error = str(exc)
 
+    tests = next((a.pop("tests") for a in assertions if "tests" in a), None)
     report = VerificationReport(
         featureId=feature_id,
         platform=match["platform"],
@@ -800,6 +839,7 @@ def run_feature(
         assertions=assertions,
         error=error,
         dryRunCommands=commands if dry_run else None,
+        tests=tests if tests and tests["classes"] else None,
     )
     if not dry_run:
         out_dir.mkdir(parents=True, exist_ok=True)

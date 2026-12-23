@@ -1960,6 +1960,70 @@
       }
     },
     {
+      "id": "ios-client-gate",
+      "platform": "ios",
+      "title": "Verification Gate: iPhone Client Tests the Ledger Requires",
+      "ownerPaths": [
+        "Clients/CantripIOS/Sources",
+        "Clients/CantripIOS/Tests",
+        "Verification/gate/clients.py"
+      ],
+      "navigation": "Run `Scripts/verify-gate --record-client ios-tests`: the classes the ledger's client bugs name, recorded for the stamp.",
+      "driver": "xcuitest",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "Hermes",
+        "onlyTesting": [
+          "HermesTests/CantripReplyCheckpointsTests",
+          "HermesTests/CantripWorkNotesTests",
+          "HermesTests/CantripTabChecksStateTests",
+          "HermesTests/CantripCollectionTranscriptTests/testRecycledCellFitsCompletedAnswerAndThreadQuoteOnFirstPass",
+          "HermesTests/CantripCollectionTranscriptTests/testReturningToChangedReplyDoesNotReuseOldHeightAboveStatusCard",
+          "HermesTests/CantripSSETests",
+          "HermesTests/CantripStreamAppendTests",
+          "HermesTests/CantripCardTests",
+          "HermesTests/CantripArtifactThumbnailTests",
+          "HermesTests/CantripSavedTabsTests",
+          "HermesTests/CantripListPollingTests",
+          "HermesTests/CantripPublishedValueTests",
+          "HermesTests/ChatTranscriptCachesTests",
+          "HermesTests/CantripTabRowContentTests",
+          "HermesTests/ClusterApprovalTests"
+        ]
+      },
+      "proof": {
+        "assertions": [
+          "Every class a RECORDED SUITE obligation names for ios-tests passes on a leased iPhone simulator"
+        ]
+      }
+    },
+    {
+      "id": "familiar-stack-audit",
+      "platform": "familiar",
+      "title": "Verification Gate: Familiar Release Archive Stack Audit",
+      "ownerPaths": [
+        "Clients/CantripFamiliar/Sources/FamiliarRootView.swift",
+        "Scripts/familiar-stack-audit.py",
+        "Scripts/ios-release-launch-check.py"
+      ],
+      "navigation": "Run `Scripts/verify-gate --record-client familiar-stack-audit`: an unsigned Release archive, audited and deleted.",
+      "driver": "shell-test",
+      "spec": {
+        "command": [
+          "python3",
+          "Scripts/familiar-stack-audit.py"
+        ]
+      },
+      "proof": {
+        "assertions": [
+          "No arm64 view body in the archive exceeds the 1 MB main-thread stack limits",
+          "The same audit with nothing allowed reports view bodies"
+        ]
+      }
+    },
+    {
       "id": "ios-verification-gate-suites",
       "platform": "ios",
       "title": "Verification Gate: Duplex Voice Fuzz, Open-Tab Prompt & Recycled Transcript Rows",

@@ -10,6 +10,8 @@ Scripts/verify-gate            # run everything, or reuse the stamp when the sou
 Scripts/verify-gate --ledger   # the same, and print every bug with its obligations and what is open
 Scripts/verify-gate --no-cache # cold run
 Scripts/verify-gate --full     # also the simulator suites and `make test`
+Scripts/verify-gate --record-client missing        # run the client suites that have no result for these sources
+Scripts/verify-gate --record-ci windows-tests=RUN  # or take a finished GitHub Actions run
 ```
 
 The last line is the verdict:
@@ -38,13 +40,64 @@ whose control is not caught fails.
 | REPLAY FIXTURE | A recorded bug, reduced to a sanitized sequence, is rejected; the corrected sequence is accepted. | [`fixtures/traces/`](fixtures/traces/) |
 | SOURCE CONTRACT | A line the stronger tiers rely on is still in the source, in order. The control breaks that line in a copy. The weakest tier: never a bug's only coverage. | [`gate/contracts.py`](gate/contracts.py) |
 
-Two support categories hold what the gate folds in or keeps for itself: EXISTING SUITE
-(`make check`, the seeded `ChildTabMergeFuzzXCTests`, the SSE and relay regression suites) and
-GOVERNANCE (fixtures match their generators, the ledger is consistent). `make check-formal` is
+Three support categories hold what the gate folds in or keeps for itself: EXISTING SUITE
+(`make check`, the seeded `ChildTabMergeFuzzXCTests`, the SSE and relay regression suites),
+RECORDED SUITE (a client suite that ran outside the gate, [below](#how-client-suite-results-enter-the-stamp))
+and GOVERNANCE (fixtures match their generators, the ledger is consistent). `make check-formal` is
 the MODEL CHECKED tier's engine, so its two older specs are checked on every run too. The
 simulator fuzz suites (`DuplexVoiceFuzzTests`, `WatchDuplexFuzzTests`), `make test` and the
 feature map run through `Scripts/cantrip-verify` with `--full`; they are referenced, not required
 for the stamp, because they need simulators.
+
+## How client suite results enter the stamp
+
+The gate never runs a client suite: it requires a finished result, recorded for exactly the client sources being stamped.
+
+An iPhone suite needs a simulator and minutes of building, too much for every gate run. So it runs
+once per version of the client code, and the gate reads what it said.
+
+| Suite | What runs | Recorded from |
+|---|---|---|
+| `ios-tests` | the Hermes unit tests the ledger's client bugs name | `cantrip-verify run ios-client-gate` |
+| `familiar-tests` | `CantripFamiliarTests` | `cantrip-verify run familiar-suite` |
+| `familiar-stack-audit` | the arm64 stack audit of a Release archive of Familiar | `cantrip-verify run familiar-stack-audit` |
+| `mac-home-tests` | `CantripGatewayMacTests` | `cantrip-verify run macos-gateway-home` |
+| `windows-tests` | the Windows vitest suite | `cantrip-verify run windows-unified-host-client`, or a Gateway Windows app run |
+
+1. **Record.** `Scripts/verify-gate --record-client NAME` hashes the suite's inputs (the folders and
+   files it compiles or reads, plus its command in `docs/feature-map.json`), runs it through
+   `Scripts/cantrip-verify`, which leases and releases the simulator, and hashes the inputs again. If
+   they moved, nothing is recorded. `missing` stands for every suite without a pass for these sources.
+   `--record-ci NAME=RUN` takes a finished GitHub Actions run instead: it must be the suite's
+   workflow, have succeeded, and have run on a commit whose inputs are byte for byte the ones here.
+2. **Keep.** A pass is one line in [`client-results.jsonl`](client-results.jsonl): suite, input hash,
+   verdict, tests passed per class, and where it ran. Commit it with the change, so another Mac or a
+   fresh clone can stamp the same sources. It is also kept in the gate's cache folder, for other
+   checkouts here. The file merges by keeping both sides' lines (`.gitattributes`).
+3. **Require.** Each RECORDED SUITE obligation names the test classes that prove its bug
+   ([`gate/clients.py`](gate/clients.py)). It passes only if the newest result for the current
+   inputs passed and every named class ran with no failure.
+
+What fails the gate: no result, a result for other inputs (any edit to the client's code makes it
+stale), a failed result, or a named class or test that didn't run. The message names the suite and the
+command that records it. A failure is kept in the cache folder only, outranks an older pass, and also
+voids a stamp already given to those sources. `--no-cache` doesn't re-run client suites.
+
+Every one of these obligations has its negative control on each run: the same check is given a
+missing, a stale and a failed result, and one without a named class, and must refuse all four.
+`gate-client-inputs-complete` checks that a suite's inputs hold every source its project compiles and
+every file its tests read outside their folder.
+
+What that means day to day:
+
+- A change to the host alone needs no client run: the inputs are the same, so the result still counts.
+- A change to client code needs `--record-client missing` before the gate passes. The shared
+  code in `Clients/CantripIOS/Sources` is in every Apple client, so editing it makes four results stale.
+- Two client changes that were each recorded still need a new result once merged: nothing has run
+  the combination.
+- Not in the hash: the Xcode version (it is written in the line), and the package versions Xcode
+  resolved, which this repository doesn't track. UI tests and device checks aren't recorded; what still
+  needs one stays in `unresolved_failures`.
 
 ## The ledger
 
@@ -79,7 +132,7 @@ the old id under `retired` with the reason.
 
 A pass writes a stamp keyed by the SHA-256 fingerprint of every file git tracks or would track,
 read from the working tree, so uncommitted edits and new files count. Documentation, generated
-charts, CI configuration and the Windows clients are left out. Suites cache their own results
+charts and CI configuration are left out. Suites cache their own results
 under a hash of just their inputs, so an edit to a Python file does not re-run TLC.
 
 | Path | What it checks |
@@ -113,6 +166,7 @@ Requirements: Python 3, Java for TLC (`tla2tools.jar` is fetched once into
 ```
 Verification/
   ledger.json           bugs, obligations, unresolved failures, assumptions
+  client-results.jsonl  finished client suite runs, one line each, keyed by the sources they ran on
   specs/                executable forms of the TLA+ specs, and the trace checker
   reference/            independent reference implementations and the phrase corpus generator
   fixtures/             generated, sanitized replay fixtures and the limit-phrase corpus

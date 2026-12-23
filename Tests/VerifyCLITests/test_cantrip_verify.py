@@ -36,6 +36,28 @@ def _make_png(width: int = 390, height: int = 844, pad: int = 2048) -> bytes:
     return header + ihdr_len + b"IHDR" + ihdr_data + ihdr_crc + (b"\x00" * pad)
 
 
+class TestCountTests(unittest.TestCase):
+    def test_counts_xctest_and_vitest_output(self) -> None:
+        counts = cv.parse_test_counts("\n".join([
+            "Test Case '-[HermesTests.CantripSSETests testA]' passed (0.1 seconds).",
+            "Test case 'CantripSSETests.testB()' failed on 'iPhone' (0.1 seconds)",
+            "Test Case '-[HermesTests.CantripSSETests testC]' skipped (0.0 seconds).",
+            "build\tstep\t2026Z  \x1b[32m✓\x1b[39m tests/mdns.test.ts \x1b[2m(\x1b[22m\x1b[2m23 tests\x1b[22m\x1b[2m | \x1b[22m\x1b[33m1 skipped\x1b[39m\x1b[2m)\x1b[22m 18ms",
+            "build\tstep\t2026Z  ^[[32m✓^[[39m tests/qr.test.ts ^[[2m(^[[22m^[[2m3 tests^[[22m^[[2m)^[[22m^[[32m 3^[[2mms^[[22m^[[39m",
+            " ❯ tests/bad.test.ts (4 tests | 1 failed) 5ms",
+            "     ✓ a test inside tests/other.test.ts",
+            "[launch-check] PASS: Release arm64 stack audit (14 SwiftUI view functions clean)",
+        ]))
+        self.assertEqual(counts["classes"], {
+            "CantripSSETests": {"passed": 1, "failed": 1, "skipped": 1},
+            "tests/mdns.test.ts": {"passed": 22, "failed": 0, "skipped": 1},
+            "tests/qr.test.ts": {"passed": 3, "failed": 0, "skipped": 0},
+            "tests/bad.test.ts": {"passed": 3, "failed": 1, "skipped": 0},
+            "release-stack-audit": {"passed": 14, "failed": 0, "skipped": 0}})
+        self.assertEqual(counts["passed"], ["CantripSSETests/testA"])
+        self.assertEqual(cv.parse_test_counts("** TEST SUCCEEDED **"), {"classes": {}, "passed": []})
+
+
 class CantripVerifyCLITests(unittest.TestCase):
     def test_real_feature_map_is_valid_and_covers_all_platforms(self) -> None:
         map_path = REPO_ROOT / "docs/feature-map.json"
@@ -107,6 +129,20 @@ class CantripVerifyCLITests(unittest.TestCase):
         self.assertTrue(decoded["faceMode"])
         self.assertEqual(decoded["phase"], "speaking")
         self.assertEqual(len(base64.b64decode(decoded["privateKeyRaw"])), 32)
+
+    def test_the_xcode_project_is_regenerated_even_when_its_folder_exists(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            (project / "App.xcodeproj").mkdir()
+            (project / "project.yml").write_text("name: App\n", encoding="utf-8")
+            ran: list[list[str]] = []
+
+            def runner(cmd, **kwargs):
+                ran.append(cmd)
+                return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            cv._ensure_xcodeproj(project, "App.xcodeproj", False, [], runner)
+            self.assertEqual(ran, [["xcodegen", "generate"]])
 
     def test_sim_launch_driver_leases_captures_and_releases(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -71,7 +71,7 @@ def validate(ledger: dict, results: Dict[str, Result], previous: Optional[dict] 
             problems.append(f"{oid}: FAILED: {result.detail}")
         elif result.control is not None and not result.control.caught:
             problems.append(f"{oid}: negative control not caught ({result.control.description}): {result.control.detail}")
-        if result.control is None and spec.get("tier") in TIERS and not spec.get("folded"):
+        if result.control is None and spec.get("tier") in TIERS + ("RECORDED SUITE",) and not spec.get("folded"):
             problems.append(f"{oid}: a {spec.get('tier')} obligation needs a negative control")
     for oid in results:
         if oid not in registry:

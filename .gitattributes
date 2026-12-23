@@ -1,1 +1,3 @@
 Scripts/cluster-contract-replay text eol=lf
+# Finished client suite results (Verification/README.md): a merge keeps both sides' lines.
+Verification/client-results.jsonl merge=union

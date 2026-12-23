@@ -6,6 +6,8 @@
     Scripts/verify-gate --no-cache   cold run
     Scripts/verify-gate --full       also run the simulator suites and `make test`
     Scripts/verify-gate --suite ios-fuzz-and-transcript    also run one of them
+    Scripts/verify-gate --record-client missing            run client suites with no result for these sources
+    Scripts/verify-gate --record-ci windows-tests=RUN      record a finished GitHub Actions run instead
     Scripts/verify-gate --check-stamp --action "make app"
     Scripts/verify-gate --check-app Cantrip.app
 """

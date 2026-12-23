@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from . import SCHEMA, SUPPORT_TIERS, TIERS, contracts, fingerprint, ledger as ledger_module, obligations, store, suites
+from . import SCHEMA, SUPPORT_TIERS, TIERS, clients, contracts, fingerprint, ledger as ledger_module, obligations, store, suites
 from .model import Result
 
 TAG = "[verify-gate]"
@@ -32,8 +32,9 @@ def say(text: str = "", err: bool = False) -> None:
 
 # --- evaluation -------------------------------------------------------------------------------
 
-def evaluate(root: Path, payloads: Dict[str, dict]) -> Tuple[List[Result], dict]:
-    """Every obligation, from the suites' artifacts, the fixtures and the live sources."""
+def evaluate(root: Path, payloads: Dict[str, dict], manifest: Optional[Dict[str, str]] = None) -> Tuple[List[Result], dict]:
+    """Every obligation, from the suites' artifacts, the recorded client results, the fixtures and the live sources."""
+    manifest = fingerprint.manifest(root) if manifest is None else manifest
     tlc, swift, check = payloads.get("tlc"), payloads.get("swift-host"), payloads.get("make-check")
     results: List[Result] = []
     results += obligations.model_checked(tlc)
@@ -48,6 +49,8 @@ def evaluate(root: Path, payloads: Dict[str, dict]) -> Tuple[List[Result], dict]
     results += obligations.replay_fixtures(swift)
     results += contracts.run_all(root)
     results += obligations.existing_suites(swift, check, payloads.get("host-fast"), payloads.get("witness"))
+    results += clients.recorded_suites(root, manifest)
+    results.append(clients.inputs_complete(root, manifest))
     results.append(obligations.fixtures_current())
     results.append(obligations.swift_inputs_complete())
     try:
@@ -65,9 +68,18 @@ def counted(results: List[Result]) -> List[Result]:
     return [r for r in results if not r.probe]
 
 
+def passing_stamp(root: Path, fp: dict) -> Optional[dict]:
+    """The stamp for these sources, unless a client suite has failed on them since."""
+    stamp = store.read_stamp(fp["sha256"])
+    return None if stamp and clients.failing(root, fp["manifest"]) else stamp
+
+
 def describe_stale(root: Path, fp: dict) -> List[str]:
     """Why there is no stamp for these sources, naming what changed since the last pass here."""
     lines = [f"No passing stamp for source fingerprint {short(fp['sha256'])} ({fp['files']} files)."]
+    failed = clients.failing(root, fp["manifest"])
+    if failed:
+        lines.append(f"Client suites that failed on these sources: {', '.join(failed)}.")
     last = store.latest_stamp(root)
     if not last or not last.get("source", {}).get("manifest"):
         lines.append("The gate has not passed in this checkout yet.")
@@ -105,7 +117,7 @@ def run(args) -> int:
     started = time.perf_counter()
     root = repo_root()
     fp = fingerprint.source_fingerprint(root)
-    stamp = None if args.no_cache else store.read_stamp(fp["sha256"])
+    stamp = None if args.no_cache else passing_stamp(root, fp)
     full_failures: List[str] = []
 
     if stamp is None:
@@ -117,7 +129,7 @@ def run(args) -> int:
             state = "cached" if payloads[suite.name].get("cache_hit") else f"{payloads[suite.name].get('elapsed_s', 0)}s"
             say(f"{TAG} {suite.name}: {'ok' if payloads[suite.name]['passed'] else 'FAILED'} "
                 f"({payloads[suite.name].get('detail', '')}; {state})")
-        results, ledger = evaluate(root, payloads)
+        results, ledger = evaluate(root, payloads, fp["manifest"])
         after = fingerprint.source_fingerprint(root)
         failed = [r for r in counted(results) if not r.ok]
         suite_failed = [n for n, p in payloads.items() if not p["passed"]]
@@ -225,6 +237,10 @@ def _print_failure(record, results, payloads, suite_failed, moved, fp, after, el
         diff = fingerprint.changes(fp["manifest"], after["manifest"])
         names = diff["changed"] + diff["added"] + diff["removed"]
         say(f"{TAG} sources changed while the gate ran ({', '.join(names[:8])}); run it again")
+    behind = clients.not_passing(repo_root(), fp["manifest"])
+    if behind:
+        say(f"{TAG} client suites without a pass for these sources: {', '.join(behind)}. "
+            "Run: Scripts/verify-gate --record-client missing")
     counts = record["obligations"]
     say(f"{TAG} FAIL obligations={counts['passed']}/{counts['count']} source={short(fp['sha256'])} "
         f"time={elapsed:.1f}s (no stamp written)")
@@ -252,7 +268,7 @@ def blocked(action: str, why: List[str], root: Path, sha: str) -> int:
 def check_stamp(args) -> int:
     root = repo_root()
     fp = fingerprint.source_fingerprint(root)
-    stamp = store.read_stamp(fp["sha256"])
+    stamp = passing_stamp(root, fp)
     if stamp:
         counts = stamp["obligations"]
         say(f"{TAG} stamp ok: source={short(fp['sha256'])} obligations={counts['passed']}/{counts['count']} "
@@ -275,7 +291,7 @@ def embed_stamp(args) -> int:
     """Writes the stamp into a freshly assembled app, before it is signed."""
     root, app = repo_root(), Path(args.embed_stamp)
     fp = fingerprint.source_fingerprint(root)
-    stamp = store.read_stamp(fp["sha256"])
+    stamp = passing_stamp(root, fp)
     slim = {"schema": SCHEMA, "source": {"sha256": fp["sha256"], "files": fp["files"]}, "embedded_at": store.now_iso()}
     if stamp:
         slim.update(passed=True, obligations={k: stamp["obligations"][k] for k in ("count", "passed")},
@@ -375,6 +391,12 @@ def main(argv=None) -> int:
                         choices=[s.name for s in suites.SUITES if s.referenced],
                         help="also run one referenced suite (repeatable): " + ", ".join(
                             s.name for s in suites.SUITES if s.referenced))
+    parser.add_argument("--record-client", action="append", default=[], metavar="NAME",
+                        choices=["missing"] + list(clients.BY_NAME),
+                        help="run a client suite and record its result for these sources (repeatable): missing, "
+                             + ", ".join(clients.BY_NAME))
+    parser.add_argument("--record-ci", action="append", default=[], metavar="NAME=RUN",
+                        help="record a finished GitHub Actions run of a client suite instead")
     parser.add_argument("--ledger", action="store_true", help="print the ledger with every obligation's result")
     parser.add_argument("--json", action="store_true", help="machine-readable result")
     parser.add_argument("--quiet", action="store_true", help="print only the PASS or FAIL line")
@@ -385,6 +407,8 @@ def main(argv=None) -> int:
     parser.add_argument("--record-build", metavar="APP", help="record a signed app's binary against its stamp")
     parser.add_argument("--check-app", metavar="APP", help="is this app's binary one the gate vouched for?")
     args = parser.parse_args(argv)
+    if args.record_client or args.record_ci:
+        return clients.record(repo_root(), args.record_client, args.record_ci, say)
     if args.check_stamp:
         return check_stamp(args)
     if args.embed_stamp:

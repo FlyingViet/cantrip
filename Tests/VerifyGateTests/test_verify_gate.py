@@ -23,7 +23,7 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "Verification"))
 
-from gate import SCHEMA, cli, contracts, fingerprint, ledger, obligations, store, suites  # noqa: E402
+from gate import SCHEMA, cli, clients, contracts, fingerprint, ledger, obligations, store, suites  # noqa: E402
 from gate.model import Control, Result  # noqa: E402
 from reference import duo_sdk_settings, engine_recovery, limit_phrases, replay_window  # noqa: E402
 from specs import engine  # noqa: E402
@@ -419,6 +419,156 @@ class ReferencedSuiteTests(Sandbox):
             self.assertTrue(cli.referenced_states(manifest)[0]["state"].startswith("passed"))
             self.assertTrue(suites.ensure(suite, self.repo, manifest, True, lambda *_: None)["cache_hit"])
             self.assertEqual(len(runs), 2)
+
+
+class ClientResultTests(Sandbox):
+    """A client suite's result counts only for the sources it ran on, and only when it passed."""
+
+    SUITE = clients.ClientSuite("demo-tests", "demo", ("App/",), workflow="Demo CI")
+    NEED = clients.Requirement("recorded-demo", "demo", {"demo-tests": ("DemoTests", "DemoTests/testOne")})
+    COUNTS = {"classes": {"DemoTests": {"passed": 2, "failed": 0, "skipped": 0}}, "passed": ["DemoTests/testOne", "DemoTests/testTwo"]}
+
+    def setUp(self):
+        super().setUp()
+        (self.repo / "App").mkdir()
+        (self.repo / "App" / "view.swift").write_text("let v = 1\n")
+        (self.repo / "Verification").mkdir()
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "app")
+        for patch in (mock.patch.object(clients, "SUITES", [self.SUITE]),
+                      mock.patch.object(clients, "BY_NAME", {"demo-tests": self.SUITE}),
+                      mock.patch.object(clients, "REQUIREMENTS", [self.NEED])):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.said = []
+
+    def obligation(self) -> Result:
+        return clients.recorded_suites(self.repo, fingerprint.manifest(self.repo))[0]
+
+    def ran(self, ok=True, counts=None, edit=None) -> bool:
+        def run(command, **_):
+            out = Path(command[command.index("--out") + 1])
+            (out / "demo-report.json").write_text(json.dumps(
+                {"ok": ok, "tests": self.COUNTS if counts is None else counts, "elapsedSeconds": 1}))
+            if edit:
+                edit()
+        return clients.record_run("demo-tests", self.repo, self.said.append, run)
+
+    def test_missing_then_recorded_then_stale(self):
+        self.assertIn("MISSING", self.obligation().detail)
+        self.assertFalse(self.obligation().ok)
+        self.assertTrue(self.ran())
+        self.assertTrue(self.obligation().ok, self.obligation().detail)
+        self.assertEqual(clients.not_passing(self.repo, fingerprint.manifest(self.repo)), [])
+        (self.repo / "Sources" / "a.swift").write_text("let a = 2\n")
+        self.assertTrue(self.obligation().ok, "a host edit leaves the client's result standing")
+        (self.repo / "App" / "view.swift").write_text("let v = 2\n")
+        self.assertIn("STALE", self.obligation().detail)
+        self.assertFalse(self.obligation().ok)
+        self.assertIn("--record-client demo-tests", self.obligation().detail)
+
+    def test_a_pass_travels_with_the_repository_and_a_failure_does_not(self):
+        self.ran()
+        with mock.patch.dict(os.environ, {"CANTRIP_VERIFY_CACHE": str(self.cache / "another-mac")}):
+            self.assertTrue(self.obligation().ok)
+        self.ran(ok=False)
+        self.assertIn("FAILED", self.obligation().detail)
+        self.assertEqual(len((self.repo / clients.RESULTS).read_text().splitlines()), 1)
+
+    def test_a_failure_voids_a_stamp_given_before_it(self):
+        self.ran()
+        self.stamp_current_sources()
+        self.assertEqual(self.call("--check-stamp")[0], 0)
+        with mock.patch.object(store, "now_iso", lambda: "2999-01-01T00:00:00Z"):
+            self.assertFalse(self.ran(ok=False))
+        code, _, err = self.call("--check-stamp")
+        self.assertEqual(code, 1)
+        self.assertIn("demo-tests", err)
+
+    def test_nothing_ran_a_failed_test_or_moved_sources_is_no_pass(self):
+        self.assertFalse(self.ran(counts={"classes": {}, "passed": []}))
+        self.assertFalse(self.ran(counts={"classes": {"DemoTests": {"passed": 1, "failed": 1}}, "passed": []}))
+        self.assertFalse(self.obligation().ok)
+        before = (self.repo / clients.RESULTS).exists()
+        self.assertFalse(self.ran(edit=lambda: (self.repo / "App" / "view.swift").write_text("let v = 3\n")))
+        self.assertEqual((before, (self.repo / clients.RESULTS).exists()), (False, False))
+        self.assertIn("nothing recorded", self.said[-1])
+
+    def test_a_named_test_that_did_not_run_is_noticed(self):
+        self.ran(counts=dict(self.COUNTS, passed=["DemoTests/testTwo"]))
+        self.assertIn("DemoTests/testOne", self.obligation().detail)
+
+    def test_the_control_is_caught_and_notices_a_check_that_accepts_stale_results(self):
+        self.assertTrue(self.obligation().control.caught, self.obligation().control.detail)
+        manifest = fingerprint.manifest(self.repo)
+
+        def any_pass_counts(name, names, rows, sha):
+            return None if rows and rows[-1].get("passed") else "refused"
+
+        control = clients._control(self.NEED, self.repo, manifest, any_pass_counts)
+        self.assertFalse(control.caught)
+        self.assertIn("stale", control.detail)
+
+    def test_two_branches_results_merge_without_a_conflict(self):
+        (self.repo / ".gitattributes").write_text((ROOT / ".gitattributes").read_text())
+        self.ran()
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "base")
+        git(self.repo, "branch", "-M", "one")
+        git(self.repo, "checkout", "-q", "-b", "two")
+        for branch, name in (("two", "b.swift"), ("one", "c.swift")):
+            git(self.repo, "checkout", "-q", branch)
+            (self.repo / "App" / name).write_text("let x = 1\n")
+            self.ran()
+            git(self.repo, "add", "-A")
+            git(self.repo, "commit", "-q", "-m", branch)
+        git(self.repo, "rebase", "-q", "two")
+        self.assertEqual(len(clients.committed_results(self.repo)), 3)
+        self.assertIn("STALE", self.obligation().detail, "nothing has run the combination")
+
+    def ci(self, log="✓ tests/demo.test.ts (3 tests) 5ms", **changed) -> bool:
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.repo, capture_output=True, text=True).stdout.strip()
+        info = dict({"workflowName": "Demo CI", "headSha": head, "status": "completed", "conclusion": "success", "event": "push"}, **changed)
+
+        def gh(_root, *argv):
+            return log if "--log" in argv else json.dumps(info)
+        driver = clients.cantrip_verify(ROOT)
+        with mock.patch.object(clients, "cantrip_verify", lambda _: driver):
+            return clients.record_ci("demo-tests", "123", self.repo, self.said.append, gh)
+
+    def test_a_ci_run_counts_only_for_its_own_workflow_verdict_and_sources(self):
+        for wrong in ({"workflowName": "Other"}, {"conclusion": "failure"}, {"status": "in_progress", "conclusion": ""},
+                      {"event": "pull_request"}, {"log": "no tests"}, {"log": "❯ tests/demo.test.ts (3 tests | 1 failed) 5ms"}):
+            self.assertFalse(self.ci(**wrong), wrong)
+        self.assertTrue(self.ci(), self.said)
+        (self.repo / "App" / "view.swift").write_text("let v = 9\n")
+        self.assertFalse(self.ci())
+        self.assertIn("STALE", self.said[-1])
+
+
+class RealClientSuiteTests(unittest.TestCase):
+    def test_every_input_is_keyed_and_the_control_is_caught(self):
+        result = clients.inputs_complete(ROOT, fingerprint.manifest(ROOT))
+        self.assertTrue(result.passed, result.detail)
+        self.assertTrue(result.control.caught, result.control.detail)
+
+    def test_every_suite_has_a_feature_and_every_named_class_exists(self):
+        features = {f["id"]: f for f in json.loads((ROOT / clients.FEATURE_MAP).read_text())["features"]}
+        for suite in clients.SUITES:
+            self.assertIn(suite.feature, features)
+            self.assertTrue(clients._command_of(suite, ROOT))
+        only = [t.split("/", 1)[1] for t in features["ios-client-gate"]["spec"]["onlyTesting"]]
+        for requirement in clients.REQUIREMENTS:
+            for name in requirement.needs.get("ios-tests", ()):
+                self.assertTrue(name in only or name.split("/")[0] in only, name)
+
+    def test_without_results_every_client_obligation_fails_and_every_control_is_caught(self):
+        with tempfile.TemporaryDirectory() as empty, \
+                mock.patch.dict(os.environ, {"CANTRIP_VERIFY_CACHE": empty}), \
+                mock.patch.object(clients, "committed_results", lambda _root: []):
+            for result in clients.recorded_suites(ROOT, fingerprint.manifest(ROOT)):
+                self.assertFalse(result.ok, result.id)
+                self.assertTrue(result.control.caught, f"{result.id}: {result.control.detail}")
 
 
 class FailClosedEvaluationTests(unittest.TestCase):

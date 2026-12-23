@@ -1,8 +1,8 @@
 """SHA-256 fingerprint of the sources a stamp vouches for.
 
 Covers every file git tracks or would track (so uncommitted and new files count), read from
-the working tree. Documentation, generated charts and the Windows clients are left out: they
-are not built into the macOS app; the few files of them an obligation reads are covered.
+the working tree. Documentation, generated charts and CI configuration are left out. The clients
+are covered: a stamp also vouches for their recorded suite results (clients.py).
 """
 
 from __future__ import annotations
@@ -14,17 +14,12 @@ from pathlib import Path
 from typing import Dict, Iterable, Optional
 
 EXCLUDED_PREFIXES = (
-    "Specs/tla/charts/", ".github/", "Casks/", "windows/", "Clients/CantripGatewayMac/windows/",
+    "Specs/tla/charts/", ".github/", "Casks/", "windows/",
 )
 EXCLUDED_SUFFIXES = (".md",)
-# Read by an obligation, so a stamp vouches for them although their folder is left out.
-READ_BY_OBLIGATIONS = ("Clients/CantripGatewayMac/windows/tests/host-policy-hooks.test.ts",
-                       "Clients/CantripGatewayMac/windows/tests/checkpoint-host.test.ts")
 
 
 def included(path: str) -> bool:
-    if path in READ_BY_OBLIGATIONS:
-        return True
     return not path.startswith(EXCLUDED_PREFIXES) and not path.endswith(EXCLUDED_SUFFIXES)
 
 
