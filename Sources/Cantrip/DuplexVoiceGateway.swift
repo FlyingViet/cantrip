@@ -98,214 +98,6 @@ struct DuplexVoiceStatus: Codable, Equatable, Sendable {
     var brainChoices: [DuplexVoiceModelChoice]? = nil
 }
 
-// MARK: - Async Cantrip Home Delegation Bridge
-
-/// Dispatches `delegate.request` events emitted by the duplex voice worker into Cantrip Home
-/// asynchronously without blocking live audio frames, streaming `delegate.progress` and
-/// `delegate.result` back to both the worker and the connected iOS client.
-@MainActor
-final class DuplexHomeDelegationBridge {
-    static let maximumConcurrentDelegations = 3
-    static let maximumPromptLength = 4_000
-
-    struct Request: Sendable {
-        let callID: String
-        let prompt: String
-        let kind: String
-        let clientLocation: RemoteClientLocation?
-
-        init(callID: String, prompt: String, kind: String, clientLocation: RemoteClientLocation? = nil) {
-            self.callID = callID
-            self.prompt = prompt
-            self.kind = kind
-            self.clientLocation = clientLocation
-        }
-    }
-
-    struct ResultPayload: Equatable, Sendable {
-        let callID: String
-        let ok: Bool
-        let spoken: String
-        let summary: String
-        let error: String?
-    }
-
-    typealias Executor = @MainActor (
-        _ request: Request,
-        _ onProgress: @escaping @MainActor (String, String) -> Void
-    ) async -> ResultPayload
-
-    private var inFlight: [String: Task<Void, Never>] = [:]
-    private let executor: Executor
-
-    init(executor: Executor? = nil) {
-        self.executor = executor ?? Self.defaultHomeExecutor
-    }
-
-    func handle(
-        _ request: Request,
-        emit: @escaping @Sendable ([String: Any]) -> Void
-    ) {
-        let trimmedCallID = request.callID.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedPrompt = request.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedCallID.isEmpty, !trimmedPrompt.isEmpty, trimmedPrompt.count <= Self.maximumPromptLength else {
-            emit([
-                "type": "delegate.result",
-                "callId": trimmedCallID,
-                "ok": false,
-                "spoken": "I couldn't send that request to Home.",
-                "summary": "",
-                "error": "Invalid delegation request.",
-            ])
-            return
-        }
-        guard inFlight[trimmedCallID] == nil else { return }
-        guard inFlight.count < Self.maximumConcurrentDelegations else {
-            emit([
-                "type": "delegate.result",
-                "callId": trimmedCallID,
-                "ok": false,
-                "spoken": "Home is already handling a few tasks right now. Try again in a moment.",
-                "summary": "",
-                "error": "Too many concurrent delegations.",
-            ])
-            return
-        }
-
-        let targetDisplay: String
-        switch request.kind {
-        case "watch": targetDisplay = "Watch Voice"
-        case "familiar": targetDisplay = "Familiar"
-        default: targetDisplay = "Cantrip Home"
-        }
-
-        emit([
-            "type": "delegate.progress",
-            "callId": trimmedCallID,
-            "status": "queued",
-            "detail": "Sent to \(targetDisplay)…",
-        ])
-
-        let normalized = Request(
-            callID: trimmedCallID,
-            prompt: trimmedPrompt,
-            kind: request.kind,
-            clientLocation: request.clientLocation
-        )
-        let exec = executor
-        inFlight[trimmedCallID] = Task { @MainActor [weak self] in
-            defer { self?.inFlight.removeValue(forKey: trimmedCallID) }
-            let result = await exec(normalized) { status, detail in
-                emit([
-                    "type": "delegate.progress",
-                    "callId": trimmedCallID,
-                    "status": status,
-                    "detail": detail,
-                ])
-            }
-            guard !Task.isCancelled else { return }
-            var payload: [String: Any] = [
-                "type": "delegate.result",
-                "callId": result.callID,
-                "ok": result.ok,
-                "spoken": result.spoken,
-                "summary": result.summary,
-            ]
-            if let error = result.error { payload["error"] = error }
-            emit(payload)
-        }
-    }
-
-    func cancelAll() {
-        for task in inFlight.values { task.cancel() }
-        inFlight.removeAll()
-    }
-
-    /// Runs the prompt through Cantrip Home, Familiar, or the dedicated Watch Voice tab via
-    /// `VoiceTurns` without blocking audio.
-    static func defaultHomeExecutor(
-        _ request: Request,
-        _ onProgress: @escaping @MainActor (String, String) -> Void
-    ) async -> ResultPayload {
-        let targetName: String
-        switch request.kind {
-        case "watch": targetName = "Watch Voice"
-        case "familiar": targetName = "Familiar"
-        default: targetName = "Cantrip Home"
-        }
-        let turns = VoiceTurns()
-        turns.home = {
-            if let provided = DuplexVoiceGateway.shared.sessionProvider?(request.kind) {
-                return provided
-            }
-            return request.kind == "home" ? VoiceTurns.shared.home() : nil
-        }
-        let turn: VoiceTurn
-        do {
-            let namedLocation = await request.clientLocation?.named()
-            turn = try turns.start(request.prompt, client: RemoteClientMessage(location: namedLocation))
-        } catch {
-            return ResultPayload(
-                callID: request.callID,
-                ok: false,
-                spoken: error.localizedDescription,
-                summary: "",
-                error: error.localizedDescription
-            )
-        }
-        onProgress("thinking", "Working in \(targetName)…")
-        var lastStatus = turn.status
-        var lastReplyLength = 0
-        let deadline = Date().addingTimeInterval(min(VoiceTurns.replyLimit, 180))
-        while !Task.isCancelled, Date() < deadline {
-            try? await Task.sleep(for: .milliseconds(350))
-            guard let current = turns.refresh(turn.id) else {
-                return ResultPayload(
-                    callID: request.callID,
-                    ok: false,
-                    spoken: "The \(targetName) request was lost.",
-                    summary: "",
-                    error: "Voice turn disappeared."
-                )
-            }
-            if current.status == .done {
-                let spoken = VoiceSpeech.spokenText(current.reply, limit: 800)
-                return ResultPayload(
-                    callID: request.callID,
-                    ok: true,
-                    spoken: spoken.isEmpty ? "Done." : spoken,
-                    summary: String(current.reply.prefix(1_200)),
-                    error: nil
-                )
-            }
-            if current.status == .failed {
-                let err = current.error ?? "\(targetName) couldn't complete that request."
-                return ResultPayload(
-                    callID: request.callID,
-                    ok: false,
-                    spoken: err,
-                    summary: "",
-                    error: err
-                )
-            }
-            if current.status != lastStatus || current.reply.count > lastReplyLength + 80 {
-                lastStatus = current.status
-                lastReplyLength = current.reply.count
-                let snippet = current.reply.trimmingCharacters(in: .whitespacesAndNewlines)
-                let detail = snippet.isEmpty ? "Working in \(targetName)…" : String(snippet.suffix(120))
-                onProgress(current.status.rawValue, detail)
-            }
-        }
-        return ResultPayload(
-            callID: request.callID,
-            ok: false,
-            spoken: "\(targetName) is still working on that—I'll leave the full reply in your chat.",
-            summary: "",
-            error: "Timed out waiting for \(targetName)."
-        )
-    }
-}
-
 // MARK: - Bidirectional WebSocket Relay Session
 
 /// Bridges one paired client `NWConnection` (upgraded from `/api/v1/voice/duplex`) to the
@@ -323,6 +115,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
         let ok: Bool
         let spoken: String
         let summary: String
+        var callID = ""
     }
 
     let id = UUID()
@@ -410,6 +203,9 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
     private var activeToolBannerID: String?
     private var delegationPrompts: [String: String] = [:]
     private var pendingAnnouncements: [PendingDelegationAnnouncement] = []
+    /// Finished answers waiting for their announcement, then the ones on screen, by request.
+    private var waitingAnswers: [String: DuplexHomeDelegationBridge.Answer] = [:]
+    private var announcementHasDisplay = false
     private var watchSurfaceSubscriptionID: UUID?
     /// What the client has on screen; nil for a client that doesn't draw displays (Watch, Cantrip Agent, older apps).
     private var displays: VoiceDisplaySession?
@@ -979,6 +775,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
     }
 
     private func startDelegationAnnouncementLocked(_ announcement: PendingDelegationAnnouncement, epoch: Int) {
+        announcementHasDisplay = showAnswerLocked(announcement.callID)
         guard let brain else {
             let fallback = announcement.spoken.isEmpty ? "Your Cantrip task finished." : announcement.spoken
             sendClientJSON([
@@ -1015,7 +812,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
             prompt: announcement.prompt,
             ok: announcement.ok,
             spoken: announcement.spoken,
-            summary: announcement.summary,
+            summary: announcementHasDisplay ? VoiceDisplayCatalog.answerIsShown + announcement.summary : announcement.summary,
             epoch: epoch
         ) { [weak self] event in
             self?.queue.async {
@@ -1319,16 +1116,19 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
             callID: callID,
             prompt: prompt,
             kind: kind,
-            clientLocation: clientLocation
+            clientLocation: clientLocation,
+            origin: delegationKind
         )
         Task { @MainActor [weak self] in
             guard let self else { return }
             if self.bridge == nil {
                 self.bridge = DuplexHomeDelegationBridge(executor: self.delegationExecutor)
             }
-            self.bridge?.handle(req) { [weak self] event in
+            self.bridge?.handle(req, onAnswer: { [weak self] answer in
+                self?.queue.async { [weak self] in self?.noteAnswerLocked(answer) }
+            }, emit: { [weak self] event in
                 self?.handleDelegationBridgeEvent(event)
-            }
+            })
         }
     }
 
@@ -1350,7 +1150,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
                         DuplexVoiceTurn(user: prompt, assistant: resultText, source: .delegation)
                     )
                     self.pendingAnnouncements.append(
-                        PendingDelegationAnnouncement(prompt: prompt, ok: ok, spoken: spoken, summary: summary)
+                        PendingDelegationAnnouncement(prompt: prompt, ok: ok, spoken: spoken, summary: summary, callID: callID)
                     )
                     self.maybeAnnouncePendingDelegationLocked()
                 }
@@ -1489,13 +1289,52 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
         // With tools behind the answer, its figures have to come from them (or from what was said).
         let sources = activeTurnToolOutputs.isEmpty ? [] : activeTurnToolOutputs.map(\.output)
             + [activeTurnUserUtterance ?? "", activeTurnParser.visibleTranscript, displays.contextNote() ?? ""]
-        let reply = displays.apply(parsed.displayEvents, sources: sources)
+        // An answer Cantrip already put up is not drawn a second time from its summary.
+        let reply = displays.apply(activeTurnIsDelegationAnnouncement && announcementHasDisplay ? [] : parsed.displayEvents, sources: sources)
         sendFramesLocked(reply.frames)
+        if let (id, proposal) = reply.places { findPlacesLocked(proposal, for: id) }
         guard let spoken = reply.spoken else { return }
         cancelSpokenAckLocked()
         activeTurnTTSSeq += 1
         assistantSpeaking = true
         sendUpstreamJSON(["type": "tts.speak", "text": spoken, "epoch": epoch, "seq": activeTurnTTSSeq, "final": false])
+    }
+
+    /// The answer to handed-over work, or its map a moment later. It waits for the words that go with it.
+    private func noteAnswerLocked(_ answer: DuplexHomeDelegationBridge.Answer) {
+        guard !closed, let displays else { return }
+        // The work may have been to build a Space: it can be opened by name now.
+        loadSpacesLocked()
+        if delegationPrompts[answer.callID] != nil || waitingAnswers[answer.callID] != nil {
+            waitingAnswers[answer.callID] = answer
+        } else if displays.has("answer-" + answer.callID) {
+            // Already announced: only its cards were missing.
+            sendFramesLocked(displays.attachCards(answer.cards, to: "answer-" + answer.callID))
+        } else {
+            // Too short to draw on its own, until its map came.
+            waitingAnswers[answer.callID] = answer
+            _ = showAnswerLocked(answer.callID)
+        }
+    }
+
+    private func showAnswerLocked(_ callID: String) -> Bool {
+        guard let answer = waitingAnswers.removeValue(forKey: callID), let displays,
+              let display = AnswerDisplay.compose(answer.reply, id: "answer-" + callID, cards: answer.cards) else { return false }
+        sendFramesLocked(displays.showAnswer(display))
+        return true
+    }
+
+    /// Pins for places the brain named, found by the Mac's own map search.
+    private func findPlacesLocked(_ proposal: PlaceBlockProposal, for id: String) {
+        var proposal = proposal
+        proposal.near = proposal.near ?? whereabouts.stated
+        Task { [weak self, proposal] in
+            guard let card = await PlaceCardResolver.shared.resolve(proposal), !card.places.isEmpty else { return }
+            self?.queue.async { [weak self] in
+                guard let self, !self.closed, let displays = self.displays else { return }
+                self.sendFramesLocked(displays.attachCards([card.document], to: id))
+            }
+        }
     }
 
     /// The forecast straight from the weather command's own resolver: shown and said without a model call.

@@ -262,6 +262,17 @@ final class VoiceDisplayXCTests: XCTestCase {
         XCTAssertTrue(blocks.dropLast().allSatisfy { !(($0["plain"] as? String) ?? "").isEmpty })
     }
 
+    /// No code names a comparison: it comes from the general table. Its first heading is blank by nature.
+    func testATwoOptionComparisonIsComposedFromGeneralBlocks() throws {
+        let session = VoiceDisplaySession()
+        _ = write(VoiceDisplaySimulatorHost.comparison, to: session)
+        let display = try XCTUnwrap(session.current)
+        XCTAssertEqual(display.kind, "compare")
+        XCTAssertEqual(display.blocks.map(\.type), ["table"])
+        XCTAssertEqual(display.blocks.first?.columns, ["", "Train", "Plane"])
+        XCTAssertEqual(display.blocks.first?.rows, [["Time", "3 h 30 min", "55 min"], ["Arrives", "Downtown", "Airport"]])
+    }
+
     func testFiguresThatAreNotInTheToolResultAreLeftOut() throws {
         let session = VoiceDisplaySession()
         _ = write("""

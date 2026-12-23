@@ -356,6 +356,45 @@ struct CardDocument: Codable, Equatable, Sendable, Identifiable {
         return lines.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.joined(separator: "\n")
     }
 
+    /// The card as Markdown, for a reply whose card couldn't be checked: the same groups, rows, tables
+    /// and links, formatted, instead of a card's look of having been checked.
+    var markdownText: String {
+        func bold(_ text: String?) -> String? { text.flatMap { $0.isEmpty ? nil : "**\($0)**" } }
+        func cell(_ text: String) -> String { text.replacingOccurrences(of: "|", with: "\\|").replacingOccurrences(of: "\n", with: " ") }
+        func joined(_ parts: [String?], _ separator: String = " · ") -> String { parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: separator) }
+        var parts: [String] = []
+        for block in blocks {
+            switch block.type {
+            case "header", "section":
+                parts.append(joined([bold(block.title), block.subtitle], "  \n"))
+                parts += block.lines ?? []
+                if let stat = block.stat { parts.append(joined([stat.value, stat.label], " ")) }
+            case "keyValue":
+                parts.append((block.rows ?? []).map { "- \($0.key): \($0.value)" }.joined(separator: "\n"))
+            case "list":
+                parts.append(joined([bold(block.title)]))
+                parts.append((block.items ?? []).map { item in
+                    let page = item.actions?.first { $0.url.lowercased().hasPrefix("http") }?.url
+                    let name = item.title ?? item.label ?? ""
+                    let title = page.map { "**[\(name)](\($0))**" } ?? bold(name)
+                    return "- " + joined([title, item.trailing, item.subtitle, item.detail])
+                }.joined(separator: "\n"))
+            case "table":
+                parts.append(joined([bold(block.title)]))
+                let width = max((block.columns ?? []).count, (block.tableRows ?? []).map(\.cells.count).max() ?? 0)
+                guard width > 0 else { continue }
+                func row(_ cells: [String]) -> String {
+                    "| " + (cells + Array(repeating: "", count: max(0, width - cells.count))).map(cell).joined(separator: " | ") + " |"
+                }
+                parts.append(([row((block.columns ?? []).map(\.title)), "|" + String(repeating: " --- |", count: width)]
+                    + (block.tableRows ?? []).map { row($0.cells.map(\.text)) }).joined(separator: "\n"))
+            case "tabs": break
+            default: parts.append(CardDocument(id: id, type: type, blocks: [block]).plainText)
+            }
+        }
+        return parts.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.joined(separator: "\n\n")
+    }
+
     /// "since 8:41 PM" while running, "in 3m 05s" once finished (a fallback can't tick).
     private static func progressTime(_ block: Block) -> String? {
         guard let started = CardProgress.date(block.startedAt) else { return nil }
@@ -1196,6 +1235,19 @@ enum ModelCards {
         return card.withFallbackText()
     }
 
+    /// `verified`, and for a card that names no tool (built from several, or from what was asked): every
+    /// value has to be in what this turn's tools returned or in the user's own message.
+    static func grounded(_ proposal: Proposal, activities: [ToolActivity], said: String, now: Date = Date()) -> CardDocument? {
+        if let cited = proposal.citedTool, !cited.trimmingCharacters(in: .whitespaces).isEmpty {
+            return verified(proposal, activities: activities, now: now)
+        }
+        let outputs = ToolCards.flattened(activities).filter { $0.state == .succeeded }.compactMap(\.output)
+        guard !outputs.isEmpty, CardVerifier.isVerified(proposal.card, against: (outputs + [said]).joined(separator: "\n")) else { return nil }
+        var card = enrichItemImages(proposal.card, fromToolOutputs: outputs)
+        card.source = .init(kind: "tool", updatedAt: now)
+        return card.withFallbackText()
+    }
+
     /// Matches list item titles in a verified model card against `items`/`restaurants` arrays in
     /// the cited tool's JSON output to populate verified `imageUrl`s automatically.
     private static func enrichItemImages(_ card: CardDocument, fromToolOutputs outputs: [String]) -> CardDocument {
@@ -1433,10 +1485,15 @@ enum CardComposer {
     {"title":"Order 1234","cite":{"tool":"<the tool's name>"},"blocks":[{"type":"keyValue","rows":[{"key":"Status","value":"Shipped"}]},{"type":"list","items":[{"title":"Item","subtitle":"Category","detail":"Description","trailing":"$12.99","imageUrl":"https://..."}]}]}
     ```
     Blocks: header {title, subtitle}, stat {value, label}, keyValue {rows: [{key, value}]}, list \
-    {items: [{title, subtitle, detail, trailing, imageUrl}]}, badges {badges: [{text}]}. Write \
-    the labels yourself, but copy every number, time, link, and imageUrl exactly as the tool \
-    returned it: Cantrip shows the card only when each one is in that tool's output, and \
-    otherwise shows its contents as plain text. Use a card only when the answer's core is \
-    structured data that's easier to see than read, never for prose.
+    {items: [{title, subtitle, detail, trailing, imageUrl, actions: [{kind: "open", label, url}]}]}, \
+    badges {badges: [{text}]}, table {columns: [{title}], tableRows: [{cells: [{text}]}]}, section \
+    {title, subtitle} to start a group, notice {title, text}. They combine into a layout for any \
+    request (a comparison is a table, a day plan is a section and a list per day): never say \
+    something can't be shown because no card exists for it. Write the labels yourself, but copy \
+    every number, time, link, and imageUrl exactly as the tool returned it: Cantrip shows the card \
+    only when each one is in that tool's output (leave `cite` out when the values come from several \
+    tools or from the user), and otherwise shows its contents as formatted text. With no tool \
+    behind the answer, write a Markdown table or list instead. Use a card only when the answer's \
+    core is structured data that's easier to see than read, never for prose.
     """
 }

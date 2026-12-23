@@ -101,6 +101,54 @@ final class FamiliarVoiceDisplayTests: XCTestCase {
         XCTAssertEqual(store.current, display)
     }
 
+    /// Recommendations: grouped rows with web pages, and the map under them. An address that isn't a web page is only text.
+    func testAnAnswersLinksAndMapDecode() throws {
+        let store = FamiliarVoiceDisplays(timers: Device().timers())
+        store.handle(try json(["type": "display.show", "display": [
+            "id": "answer-1", "kind": "answer", "title": "This weekend",
+            "blocks": [["type": "list", "title": "Saturday", "items": [["title": "Market", "link": "https://example.com/a"], ["title": "Call", "link": "tel:123"]]]],
+            "cards": [["id": "places-1", "type": "places", "blocks": [["type": "map", "latitude": 43.6, "longitude": -79.4,
+                      "pins": [["id": "p", "title": "Market", "latitude": 43.6, "longitude": -79.4]]]]]]]]))
+        let display = try XCTUnwrap(store.current)
+        XCTAssertEqual(display.blocks[0].items.map(\.link), [URL(string: "https://example.com/a"), nil])
+        XCTAssertEqual(display.cards.first?.blocks.first?.pins?.count, 1)
+        XCTAssertEqual(display.symbol, "map")
+    }
+
+    /// A kind of answer no code here names (two options side by side) draws from the general blocks: pixels, not just data.
+    func testATwoOptionComparisonDrawsFromGeneralBlocks() throws {
+        let store = FamiliarVoiceDisplays(timers: Device().timers())
+        func picture(_ ferry: String) throws -> UIImage {
+            store.handle(try json(["type": "display.show", "display": [
+                "id": "c", "kind": "ferry-or-bridge", "title": "Ferry or bridge",
+                "blocks": [["type": "table", "columns": ["", "Ferry", "Bridge"], "rows": [["Time", ferry, "20 min"], ["Cost", "$9.85", "$0"]]],
+                           ["type": "facts", "title": "Good to know", "items": [["title": "Last boat", "trailing": "11:15 PM"]]]]]]))
+            let display = try XCTUnwrap(store.current)
+            XCTAssertEqual(display.blocks.map(\.drawnType), ["table", "facts"])
+            let remote = CantripRemoteModel()
+            let view = VStack(spacing: 16) {
+                ForEach(Array(display.blocks.enumerated()), id: \.offset) { _, block in
+                    FamiliarBlockView(block: block, step: nil, isCompact: false, remote: remote, timers: store.timers, tapStep: { _ in }, say: { _ in })
+                }
+            }.frame(width: 380).background(.white)
+            return try XCTUnwrap(ImageRenderer(content: view).uiImage)
+        }
+        let first = try picture("35 min"), same = try picture("35 min"), other = try picture("50 min")
+        XCTAssertGreaterThan(first.size.height, 180, "the table and the facts take room")
+        XCTAssertEqual(first.pngData(), same.pngData())
+        XCTAssertNotEqual(first.pngData(), other.pngData(), "a cell's value is what is drawn")
+        let attachment = XCTAttachment(image: first)
+        attachment.name = "comparison"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    func testTimesAndPricesStandOutInARow() {
+        let text = FamiliarListRow.emphasized("Open from 10 AM. Entry is $16 after 4 PM; kids 9 and under are free, 5:30 PM, from about $32.")
+        let strong = text.runs.filter { $0.inlinePresentationIntent == .stronglyEmphasized }.map { String(text[$0.range].characters) }
+        XCTAssertEqual(strong, ["from 10 AM", "$16", "4 PM", "5:30 PM", "about $32"])
+    }
+
     func testWeatherDecodesTheToolsNumbers() throws {
         let store = FamiliarVoiceDisplays(timers: Device().timers())
         store.handle(try json(["type": "display.show", "display": ["id": "w", "kind": "weather", "title": "Portland", "complete": false]]))

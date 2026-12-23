@@ -25,6 +25,8 @@ struct VoiceDisplayBlock: Equatable, Sendable {
         /// What tapping the row says, and the word on its button.
         var say: String?
         var action: String?
+        /// A public web page the row opens.
+        var link: String?
 
         var json: [String: Any] {
             var object: [String: Any] = ["title": title]
@@ -36,6 +38,7 @@ struct VoiceDisplayBlock: Equatable, Sendable {
             object["imageId"] = imageID
             object["say"] = say
             object["action"] = action
+            object["link"] = link
             return object
         }
 
@@ -111,6 +114,9 @@ struct VoiceDisplay: Equatable, Sendable {
     var focus: String?
     /// A verified card (Uber Eats, …) drawn with the client's card renderer.
     var card: CardDocument?
+    /// Verified cards drawn after the blocks: the map for a list of places. An app that doesn't know
+    /// them still draws the blocks.
+    var cards: [CardDocument] = []
     /// A saved Cantrip Space, opened by the client's own Space screen (kind "space").
     var spaceID: String?
 
@@ -125,6 +131,7 @@ struct VoiceDisplay: Equatable, Sendable {
         object["focus"] = focus
         if let weather { object["weather"] = weather.snapshot }
         if let card { object["card"] = card.snapshot }
+        if !cards.isEmpty { object["cards"] = cards.map(\.snapshot) }
         object["spaceId"] = spaceID
         return object
     }
@@ -199,8 +206,26 @@ enum VoiceDisplayGrammar {
         return (kind.isEmpty ? "text" : kind, parts[1], parts.count > 2 ? value(parts, 2) : nil)
     }
 
+    /// A row's web page, written as its own last field. Kept only when a tool returned that address;
+    /// the row stays either way.
+    static func takeLink(from raw: String, sources: [String]) -> (line: String, link: String?) {
+        guard let match = raw.range(of: #"\s*\|\s*(https?://\S+)\s*$"#, options: .regularExpression) else { return (raw, nil) }
+        let url = raw[match].trimmingCharacters(in: CharacterSet(charactersIn: "| \t"))
+        let isKnown = sources.contains { source in
+            // The whole address: "example.com/a" isn't in "example.com/about".
+            var rest = source[...]
+            while let found = rest.range(of: url) {
+                let next = source[found.upperBound...].first
+                if next == nil || !(next!.isLetter || next!.isNumber || "/-_%?=&#~+".contains(next!)) { return true }
+                rest = source[found.upperBound...]
+            }
+            return false
+        }
+        return (String(raw[..<match.lowerBound]), isKnown ? AnswerDisplay.safeLink(url) : nil)
+    }
+
     /// Adds one line to `blocks`. An unknown key is kept as text rather than dropped.
-    static func apply(_ raw: String, to blocks: inout [VoiceDisplayBlock]) {
+    static func apply(_ raw: String, link: String? = nil, to blocks: inout [VoiceDisplayBlock]) {
         guard let colon = raw.firstIndex(of: ":") else {
             let text = clean(raw)
             if !text.isEmpty { blocks.append(VoiceDisplayBlock("text", text: text)) }
@@ -209,7 +234,9 @@ enum VoiceDisplayGrammar {
         let key = raw[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
         let rest = String(raw[raw.index(after: colon)...])
         let parts = fields(rest)
-        guard let first = parts.first, !first.isEmpty else { return }
+        // A comparison's first heading is usually blank: "columns: | Train | Plane".
+        let isTable = key == "columns" || (key == "row" && blocks.last?.type == "table")
+        guard let first = parts.first, !first.isEmpty || (isTable && parts.contains { !$0.isEmpty }) else { return }
 
         func addItem(_ item: VoiceDisplayBlock.Item, to type: String) {
             if let last = blocks.indices.last, blocks[last].type == type { blocks[last].items.append(item) } else {
@@ -225,7 +252,8 @@ enum VoiceDisplayGrammar {
         case "list", "checklist": blocks.append(VoiceDisplayBlock(key, title: first))
         case "facts": blocks.append(VoiceDisplayBlock("facts", title: first))
         case "item":
-            let item = VoiceDisplayBlock.Item(title: first, trailing: value(parts, 1), detail: value(parts, 2))
+            var item = VoiceDisplayBlock.Item(title: first, trailing: value(parts, 1), detail: value(parts, 2))
+            item.link = link
             addItem(item, to: blocks.last?.type == "checklist" ? "checklist" : "list")
         case "ingredient", "material":
             // The same block whatever came between, titled so the screen can say what it is.

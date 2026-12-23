@@ -15,6 +15,8 @@ struct FamiliarVoiceDisplay: Equatable, Identifiable {
         var badge: String?
         var say: String?
         var action: String?
+        /// A web page the row opens.
+        var link: URL?
     }
 
     struct Button: Equatable {
@@ -65,6 +67,8 @@ struct FamiliarVoiceDisplay: Equatable, Identifiable {
     var blocks: [Block] = []
     var weather: CantripWeatherCard?
     var card: CantripCard?
+    /// Checked cards under the blocks: the map for a list of places.
+    var cards: [CantripCard] = []
     /// A saved Cantrip Space to open here.
     var spaceID: String?
 
@@ -73,7 +77,7 @@ struct FamiliarVoiceDisplay: Equatable, Identifiable {
     var steps: [Item] { blocks.first { $0.type == "steps" }?.items ?? [] }
     var isTimers: Bool { kind == "timer" }
     /// Nothing to draw yet: only its title has arrived.
-    var isLoading: Bool { !complete && blocks.isEmpty && weather == nil && card == nil }
+    var isLoading: Bool { !complete && blocks.isEmpty && weather == nil && card == nil && cards.isEmpty }
 
     var symbol: String {
         switch kind {
@@ -87,6 +91,7 @@ struct FamiliarVoiceDisplay: Equatable, Identifiable {
         case "facts": return "info.circle"
         case "schedule": return "calendar"
         case "space": return "square.grid.2x2"
+        case "answer": return cards.contains { $0.type == "places" } ? "map" : "text.bubble"
         default: return card != nil ? "square.text.square" : "list.bullet"
         }
     }
@@ -110,6 +115,7 @@ struct FamiliarVoiceDisplay: Equatable, Identifiable {
         blocks = (object["blocks"] as? [[String: Any]] ?? []).map(Self.block)
         weather = Self.decode(object["weather"])
         card = Self.decode(object["card"])
+        cards = (object["cards"] as? [Any] ?? []).compactMap { Self.decode($0) }
         spaceID = Self.text(object["spaceId"])
     }
 
@@ -124,7 +130,8 @@ struct FamiliarVoiceDisplay: Equatable, Identifiable {
             return Item(title: title, trailing: text(item["trailing"]), detail: text(item["detail"]),
                         seconds: (item["seconds"] as? Int).flatMap { $0 > 0 ? $0 : nil },
                         timerName: text(item["timerName"]), imageID: text(item["imageId"]),
-                        badge: text(item["badge"]), say: text(item["say"]), action: text(item["action"]))
+                        badge: text(item["badge"]), say: text(item["say"]), action: text(item["action"]),
+                        link: text(item["link"]).flatMap(webPage))
         }
         block.columns = object["columns"] as? [String] ?? []
         block.rows = object["rows"] as? [[String]] ?? []
@@ -135,6 +142,12 @@ struct FamiliarVoiceDisplay: Equatable, Identifiable {
         }
         block.imageID = text(object["imageId"])
         return block
+    }
+
+    /// The Mac sends public pages only; anything else isn't opened here either.
+    private static func webPage(_ raw: String) -> URL? {
+        guard let url = URL(string: raw), ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else { return nil }
+        return url
     }
 
     private static func text(_ value: Any?) -> String? {

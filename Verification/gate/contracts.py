@@ -913,6 +913,15 @@ CONTRACTS = [
         (VOICE_GATEWAY, "+ place, kind: kind)", ", kind: kind)"),
     ),
     Contract(
+        "contract-call-answers-stay-out-of-private-chats",
+        "an answer handed back during a call goes on screen before it's announced and into Familiar's chat, never to or from a private one",
+        [(VOICE_GATEWAY, ["announcementHasDisplay = showAnswerLocked(announcement.callID)"]),
+         ("Sources/Cantrip/VoiceDisplay/FamiliarCallAnswers.swift",
+          ["![source, familiar].contains(where: { $0.isPrivate || $0.isLocalPrivate }) else { return false }"])],
+        ("Sources/Cantrip/VoiceDisplay/FamiliarCallAnswers.swift",
+         ", ![source, familiar].contains(where: { $0.isPrivate || $0.isLocalPrivate })", ""),
+    ),
+    Contract(
         "contract-voice-displays-asked-for",
         "displays go only to a client that says it draws them, and never to the Watch",
         [(VOICE_GATEWAY, ['if delegationKind != "watch", (obj["displays"] as? Int ?? 0) > 0 {',

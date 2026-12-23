@@ -10,15 +10,21 @@ final class VoiceDisplaySimulatorHost: XCTestCase {
         var modelLabel: String { "scripted" }
         func warmUp() {}
         func respond(utterance: String, epoch: Int, onEvent: @escaping @Sendable (DuplexVoiceBrainEvent) -> Void) {
-            let reply = utterance.contains("recipe") ? VoiceDisplaySimulatorHost.recipe
-                : utterance.contains("compare") ? VoiceDisplaySimulatorHost.comparison : "I only know a recipe and a comparison here."
+            // Only the user's own words: the prompt carries earlier turns before them and notes after.
+            let asked = (utterance.components(separatedBy: "User says: ").last ?? "").components(separatedBy: "\n")[0]
+            let reply = asked.contains("recipe") ? VoiceDisplaySimulatorHost.recipe
+                : asked.contains("Toronto") ? "Let me look that up. [[DELEGATE: Things to do in Toronto this weekend, with times and links]]"
+                : asked.contains("compare") ? VoiceDisplaySimulatorHost.comparison : "I only know a recipe and a comparison here."
             DispatchQueue.global().async {
                 for line in reply.split(separator: "\n", omittingEmptySubsequences: false) { onEvent(.delta(line + "\n")) }
                 onEvent(.finished)
             }
         }
         func summarizeDelegation(prompt: String, ok: Bool, spoken: String, summary: String, epoch: Int,
-                                 onEvent: @escaping @Sendable (DuplexVoiceBrainEvent) -> Void) { onEvent(.finished) }
+                                 onEvent: @escaping @Sendable (DuplexVoiceBrainEvent) -> Void) {
+            onEvent(.delta("The Distillery market is the big one on Saturday, and there's a skate on Sunday. The rest is on your screen."))
+            onEvent(.finished)
+        }
         func abortCurrentTurn() {}
         func stop() {}
     }
@@ -70,10 +76,21 @@ final class VoiceDisplaySimulatorHost: XCTestCase {
             try? await Task.sleep(for: .milliseconds(1_200)) // check:allow-timer: stands in for the site's own time
             return VoiceFoodSample.output(call)
         }, image: { await VoiceFoodSample.photo($0) })
+        // Cantrip Home's own part is scripted: the answer it once wrote, then its map a moment later.
+        gateway.delegationExecutor = { request, _ in
+            .init(callID: request.callID, ok: true, spoken: "Here are the best picks.", summary: "Here are the best picks.", error: nil,
+                  reply: AnswerDisplayXCTests.weekend, lateCards: .init {
+                      try? await Task.sleep(for: .milliseconds(800)) // check:allow-timer: stands in for the map search's own time
+                      return [AnswerDisplayXCTests.map.document]
+                  })
+        }
         // The script asks through buttons, whose words never say where the user is: the chat before the call did.
         let manager = SessionManager()
         AppSettings.shared.cantripHomeEnabled = true
-        manager.familiarSession.messages = [ChatMessage(role: .user, text: "I'm in San Jose"), ChatMessage(role: .assistant, text: "Noted.")]
+        var weekend = ChatMessage(role: .assistant, text: AnswerDisplayXCTests.weekend)
+        weekend.placeCard = AnswerDisplayXCTests.map
+        manager.familiarSession.messages = [ChatMessage(role: .user, text: "I'm in San Jose"), ChatMessage(role: .assistant, text: "Noted."),
+                                            ChatMessage(role: .user, text: "Find fun things to do this weekend, with times and where to go."), weekend]
         let server = RemoteControlServer(manager: manager)
         server.advertisesLANService = false
         server.start(port: port, token: key, servesLAN: false)

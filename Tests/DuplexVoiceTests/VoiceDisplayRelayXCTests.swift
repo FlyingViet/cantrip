@@ -9,6 +9,9 @@ final class VoiceDisplayRelayXCTests: XCTestCase {
         private let lock = NSLock()
         private var heard: [String] = []
         nonisolated(unsafe) var systemPrompt = ""
+        /// What it was told of a finished hand-over, and what it says about it.
+        nonisolated(unsafe) var summaries: [String] = []
+        nonisolated(unsafe) var announcement = ""
         var utterances: [String] { lock.withLock { heard } }
         var modelLabel: String { "scripted" }
         func warmUp() {}
@@ -21,6 +24,8 @@ final class VoiceDisplayRelayXCTests: XCTestCase {
                     }
                 } else if utterance.contains("User says: Track") || utterance.hasPrefix("Track") {
                     onEvent(.delta("Let me check. [[DELEGATE: Track the order]]"))
+                } else if utterance.contains("this weekend") {
+                    onEvent(.delta("Let me look. [[DELEGATE: Things to do in Toronto this weekend]]"))
                 } else {
                     onEvent(.delta("Sixteen ounces."))
                 }
@@ -28,7 +33,11 @@ final class VoiceDisplayRelayXCTests: XCTestCase {
             }
         }
         func summarizeDelegation(prompt: String, ok: Bool, spoken: String, summary: String, epoch: Int,
-                                 onEvent: @escaping @Sendable (DuplexVoiceBrainEvent) -> Void) { onEvent(.finished) }
+                                 onEvent: @escaping @Sendable (DuplexVoiceBrainEvent) -> Void) {
+            summaries.append(summary)
+            if !announcement.isEmpty { onEvent(.delta(announcement)) }
+            onEvent(.finished)
+        }
         func abortCurrentTurn() {}
         func stop() {}
     }
@@ -89,7 +98,10 @@ final class VoiceDisplayRelayXCTests: XCTestCase {
         let port = try DuplexVoiceHostXCTests.freePort()
         let token = "voice-display-relay-token-1234567890"
         server.start(port: port, token: token, servesLAN: false)
-        try await Task.sleep(for: .milliseconds(120)) // check:allow-timer: the test's listener needs a moment to open
+        // Any reply means the listener is open; a fixed wait was too short on a busy Mac.
+        for _ in 0..<100 where (try? await URLSession.shared.data(from: URL(string: "http://127.0.0.1:\(port)/")!)) == nil {
+            try await Task.sleep(for: .milliseconds(50)) // check:allow-timer: polls until the test's listener is open
+        }
         var request = URLRequest(url: URL(string: "ws://127.0.0.1:\(port)/api/v1/voice/duplex")!)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let ws = URLSession(configuration: .ephemeral).webSocketTask(with: request)
@@ -285,6 +297,49 @@ final class VoiceDisplayRelayXCTests: XCTestCase {
         XCTAssertTrue(said.contains(looking), "\(said)")
     }
 
+    /// Recommendations Cantrip Home found: the grouped list with its links is up before a word is said, the map
+    /// joins it, and the brain's own SHOW of the same thing isn't drawn over it.
+    @MainActor
+    func testAnAnswerFromCantripIsDrawnWholeWithItsMap() async throws {
+        let brain = ScriptedBrain()
+        brain.announcement = "Start with the Distillery market. [[SHOW: list | Short version\nitem: Market\n]]"
+        let (ws, worker) = try await connect(displays: true, brain: brain) { request, _ in
+            .init(callID: request.callID, ok: true, spoken: "Here are the best picks.", summary: "Here are the best picks.", error: nil,
+                  reply: AnswerDisplayXCTests.weekend, lateCards: .init { [AnswerDisplayXCTests.map.document] })
+        }
+        try await say(ws, "What's on in Toronto this weekend")
+        let seen = try await events(ws) { (self.display($0.last)?["cards"] as? [Any])?.isEmpty == false }
+        let shown = seen.compactMap(display)
+        XCTAssertEqual(Set(shown.compactMap { $0["id"] as? String }).count, 1, "One display, filled in")
+        let last = try XCTUnwrap(shown.last)
+        XCTAssertEqual(last["title"] as? String, "Best picks for Toronto this weekend")
+        let blocks = try XCTUnwrap(last["blocks"] as? [[String: Any]])
+        XCTAssertEqual(blocks.compactMap { $0["title"] as? String }, ["Saturday, December 26", "Sunday, December 27", "Either day"])
+        XCTAssertEqual((blocks[1]["items"] as? [[String: Any]])?.first?["link"] as? String, "https://www.thedistillerywintervillage.com")
+        _ = try await events(ws, until: isListening)
+        XCTAssertTrue(spoken(worker).contains("Start with the Distillery market."), "\(spoken(worker))")
+        XCTAssertTrue(try XCTUnwrap(brain.summaries.first).hasPrefix(VoiceDisplayCatalog.answerIsShown))
+        XCTAssertFalse(seen.contains { $0["reply"] != nil })
+        try await say(ws, "What's on in Toronto this weekend, again")
+        let again = try await events(ws) { self.display($0.last) != nil }
+        XCTAssertFalse((seen + again).compactMap(display).contains { $0["title"] as? String == "Short version" })
+    }
+
+    /// The same answer for a client that draws no displays: words only, as before.
+    @MainActor
+    func testAnAnswerFromCantripIsOnlySaidToAClientWithoutDisplays() async throws {
+        let brain = ScriptedBrain()
+        brain.announcement = "Start with the market."
+        let (ws, _) = try await connect(displays: false, brain: brain) { request, _ in
+            .init(callID: request.callID, ok: true, spoken: "Picks.", summary: "Picks.", error: nil,
+                  reply: AnswerDisplayXCTests.weekend, cards: [AnswerDisplayXCTests.map.document])
+        }
+        try await say(ws, "What's on in Toronto this weekend")
+        let seen = try await events(ws) { ($0.last?["text"] as? String)?.hasPrefix("Start with the market") == true }
+        XCTAssertFalse(seen.contains { ($0["type"] as? String)?.hasPrefix("display.") == true })
+        XCTAssertEqual(brain.summaries, ["Picks."])
+    }
+
     /// Voice, no phone location: the call asks where, and nothing is searched for the Mac's city.
     @MainActor
     func testNearMeByVoiceWithoutALocationAsksAndNeverUsesTheMacsCity() async throws {
@@ -292,6 +347,7 @@ final class VoiceDisplayRelayXCTests: XCTestCase {
         let (ws, worker) = try await connect(displays: true, brain: brain, location: nil)
         try await say(ws, "Find thai food near me on uber eats")
         _ = try await events(ws) { ($0.last?["text"] as? String)?.hasPrefix("Where should it be delivered?") == true }
+        _ = try await events(ws, until: isListening)
         XCTAssertEqual(log.calls, [])
         let ask = "Where should it be delivered? Say the city or address, or turn on Share location in Settings."
         let said = try await heard(worker) { $0.contains(ask) }

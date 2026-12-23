@@ -346,7 +346,7 @@ extension SessionTabTests {
         let history = RemoteHistory.message(reply)
         precondition((history["cards"] as? [[String: Any]])?.count == 2 && history["placeCard"] == nil && history["weatherCard"] == nil)
 
-        // An unverifiable model card: no card, its contents stay as plain text.
+        // An unverifiable model card: no card, its contents stay as formatted text.
         chat.submit("Where's my package?")
         try await waitForJournalTest { backend.requests.count == 2 }
         backend.sink?(.textDelta("""
@@ -358,7 +358,7 @@ extension SessionTabTests {
         backend.sink?(.done)
         try await waitForJournalTest { !chat.isStreaming && chat.messages.last?.text.contains("ETA: Nov 9") == true }
         let fallback = chat.messages.last!
-        precondition(fallback.cards.isEmpty && fallback.text == "It shipped.\n\nPackage\nETA: Nov 9" && !fallback.text.contains("```"),
+        precondition(fallback.cards.isEmpty && fallback.text == "It shipped.\n\n**Package**\n\n- ETA: Nov 9" && !fallback.text.contains("```"),
                      fallback.text)
 
         // Replies saved before generic cards still draw: a stored places reply becomes a map card.

@@ -73,6 +73,8 @@
   "diff-familiar-reapproval-refused": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real HomeSuggestions refuses (409) to approve a card again after it was approved or dismissed, as the reference does, so a suggestion's work can't start twice"},
   "diff-familiar-approval-decisions": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real HomeSuggestions, through 21 recorded approvals (edited, refused, plain), 2 repeat approvals, a dismiss and the Scout prompt, decides as the reference does: an edited prompt is what runs, only for ask/createSpace; a dismissed topic stays out for a week; the Scout may suggest anything and works only after approval"},
   "suite-voice-displays": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "VoiceDisplayXCTests and VoiceDisplayRelayXCTests: recipe steps move by next/go back, weather shows and says only the tool's numbers, timers start/pause/add/finish, a client that didn't ask gets no displays"},
+  "contract-call-answers-stay-out-of-private-chats": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "An answer handed back during a call is shown before it is announced and added to Familiar's chat, never to or from a private one"},
+  "suite-answer-displays": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "AnswerDisplayXCTests and VoiceDisplayRelayXCTests: an answer handed back from Cantrip is drawn whole with its groups, links and map, adds no word or number the answer lacks, a two-option comparison needs no code of its own, a link or card value no tool returned isn't kept as one, and the answer reaches Familiar's chat but never to or from a private one"},
   "suite-voice-food": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "VoiceFoodXCTests: dishes, fees and total as the Uber Eats tools returned them, only what was asked for is added, a tap on a restaurant's wording is that dish and never something the user said, and nothing can place an order; it searches only at the place said in the call or the phone's, asks when it knows neither, and shows no restaurants when the address didn't take"},
   "suite-near-me-place": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "NearMeTextXCTests and UberEatsCardAddressXCTests: a typed near-me ask from a phone that shares no location tells the model to ask or offer sharing and doesn't contain the Mac's city, a stated place is told to win over the phone's, and an Uber Eats card names its delivery address or isn't shown"},
   "contract-said-place-reaches-delegated-work": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the place said in a voice call goes with the brain's turn and with work handed to Cantrip"},
@@ -930,6 +932,25 @@
    ]
   },
   {
+   "id": "familiar-lost-the-answers-list-and-map",
+   "title": "Asked in a Familiar call for things to do, Cantrip wrote a grouped list with links and a map, and Familiar showed none of it: only the spoken summary came back, and the answer stayed in Cantrip Home's chat",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "pending install",
+    "clients": "pending install",
+    "evidence": "2026-12-22 negative control, six faults at once: a link kept without a tool source, a minus sign dropped, a table's blank corner dropped, a private chat posted to, the answer not shown and late cards not attached failed testARowsLinkMustComeFromATool, testAMinusSignIsNotASeparator, testATwoOptionComparisonIsComposedFromGeneralBlocks, testACallsAnswerIsPostedWholeAndNeverToOrFromAPrivateChat, testAnAnswerFromCantripIsDrawnWholeWithItsMap and testAHandedOverQuestionComesBackWithItsWordsThenItsMapAndReachesTheChat. With the faults out, all 37 tests of the three classes pass."
+   },
+   "obligations": [
+    "suite-answer-displays",
+    "suite-voice-displays",
+    "contract-call-answers-stay-out-of-private-chats"
+   ]
+  },
+  {
    "id": "near-me-used-the-macs-city",
    "title": "Uber Eats near me showed restaurants for another city: with no phone location the model was told to use the Mac's, no search carried a delivery address, and a corrected city went in as search words",
    "refs": {
@@ -1544,6 +1565,14 @@
    "summary": "Not seen on real devices: a display in a live call, the unfolded Duo's real hinge (the simulator reports none, so its test sets it by launch argument), and a timer's sound while a call holds the audio session or the phone is locked. No dish has been added to a real cart by voice.",
    "evidence": "2026-12-22: simulators only. The live Uber Eats search, menu and (empty) cart were read; nothing was added or ordered.",
    "closes_when": "With the host installed, the owner asks for a recipe and the weather in a call on the iPhone and the unfolded Duo, and hears a timer finish with the phone locked."
+  },
+  {
+   "id": "answer-displays-pending-install",
+   "entry": "familiar-lost-the-answers-list-and-map",
+   "kind": "external wait",
+   "summary": "Not installed or seen on a real phone. The gate can't run iPhone code: how Familiar draws the list, links and map is proven by its simulator tests only. Whether the voice model writes a fitting display of its own is instructed, not proven for every ask.",
+   "evidence": "2026-12-22: FamiliarVoiceDisplayTests and FamiliarLiveVoiceUITests in the simulator, with the model and Cantrip's answer scripted.",
+   "closes_when": "With the host and Familiar 1.0 (53) installed, the owner asks in a call for things to do and sees the list and the map."
   },
   {
    "id": "near-me-place-pending-install",

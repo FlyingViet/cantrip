@@ -1195,9 +1195,12 @@
         "Sources/Cantrip/VoiceDisplay/VoiceDisplaySession.swift",
         "Sources/Cantrip/VoiceDisplay/VoiceDisplayCatalog.swift",
         "Sources/Cantrip/VoiceDisplay/VoiceFood.swift",
+        "Sources/Cantrip/VoiceDisplay/AnswerDisplay.swift",
+        "Sources/Cantrip/VoiceDisplay/DuplexHomeDelegationBridge.swift",
+        "Sources/Cantrip/VoiceDisplay/FamiliarCallAnswers.swift",
         "Tests/DuplexVoiceTests/VoiceDisplaySimulatorHost.swift"
       ],
-      "navigation": "Open Familiar -> the voice button in the top bar -> ask for a recipe, the weather, a timer or food from Uber Eats. The display fills the screen above one dock with a single caption line; unfolded, the display is left of the fold and the voice, captions, timers and controls are right of it. \"Next\", \"go back\", \"repeat\" or a tap move the step; back (top-left) or a swipe from the left edge leaves the call.",
+      "navigation": "Open Familiar -> the voice button in the top bar -> ask for a recipe, the weather, a timer, things to do or food from Uber Eats. The display fills the screen above one dock with a single caption line; unfolded, the display is left of the fold and the voice, captions, timers and controls are right of it. \"Next\", \"go back\", \"repeat\" or a tap move the step; back (top-left) or a swipe from the left edge leaves the call.",
       "driver": "xcuitest",
       "simDevice": "iPhone",
       "spec": {
@@ -1212,8 +1215,8 @@
       },
       "proof": {
         "assertions": [
-          "FamiliarLiveVoiceUITests passes against the real gateway with live weather (speech and model scripted): the recipe's current step moves by voice and tap, the weather and the timer draw, the timer pauses and takes a minute, a menu's dish goes into the cart (scripted Uber Eats tools), the mascot shows each state of the call clear of the controls and the display and stands on the home screen and above the chat, and the chat is there again after swiping away from it",
-          "Its screenshots of recipe, weather, timer, menu, cart and the mascot are saved as familiar-voice-display-*.png"
+          "FamiliarLiveVoiceUITests passes against the real gateway with live weather (speech and model scripted): the recipe's current step moves by voice and tap, the weather and the timer draw, the timer pauses and takes a minute, a menu's dish goes into the cart (scripted Uber Eats tools), an answer with places draws as a grouped list with links and a map beside the call and in chat, two options compare in a table, the mascot shows each state of the call clear of the controls and the display and stands on the home screen and above the chat, and the chat is there again after swiping away from it",
+          "Its screenshots of recipe, weather, timer, menu, cart, recommendations, comparison and the mascot are saved as familiar-voice-display-*.png"
         ]
       }
     },
@@ -1233,9 +1236,12 @@
         "Sources/Cantrip/VoiceDisplay/VoiceDisplaySession.swift",
         "Sources/Cantrip/VoiceDisplay/VoiceDisplayCatalog.swift",
         "Sources/Cantrip/VoiceDisplay/VoiceFood.swift",
+        "Sources/Cantrip/VoiceDisplay/AnswerDisplay.swift",
+        "Sources/Cantrip/VoiceDisplay/DuplexHomeDelegationBridge.swift",
+        "Sources/Cantrip/VoiceDisplay/FamiliarCallAnswers.swift",
         "Tests/DuplexVoiceTests/VoiceDisplaySimulatorHost.swift"
       ],
-      "navigation": "Open Familiar -> the voice button in the top bar -> ask for a recipe, the weather, a timer or food from Uber Eats. The display fills the screen above one dock with a single caption line; unfolded, the display is left of the fold and the voice, captions, timers and controls are right of it. \"Next\", \"go back\", \"repeat\" or a tap move the step; back (top-left) or a swipe from the left edge leaves the call.",
+      "navigation": "Open Familiar -> the voice button in the top bar -> ask for a recipe, the weather, a timer, things to do or food from Uber Eats. The display fills the screen above one dock with a single caption line; unfolded, the display is left of the fold and the voice, captions, timers and controls are right of it. \"Next\", \"go back\", \"repeat\" or a tap move the step; back (top-left) or a swipe from the left edge leaves the call.",
       "driver": "xcuitest",
       "simDevice": "iPhone Duo",
       "simOS": "27.2",
@@ -1253,6 +1259,9 @@
           "CantripFamiliarUITests/FamiliarLiveVoiceUITests/testTimerStartsPausesAndTakesTime",
           "CantripFamiliarUITests/FamiliarLiveVoiceUITests/testRecipeWithItsTimerAndRecentDisplays",
           "CantripFamiliarUITests/FamiliarLiveVoiceUITests/testUberEatsMenuAndCart",
+          "CantripFamiliarUITests/FamiliarLiveVoiceUITests/testRecommendationsBesideACall",
+          "CantripFamiliarUITests/FamiliarLiveVoiceUITests/testRecommendationsInChat",
+          "CantripFamiliarUITests/FamiliarLiveVoiceUITests/testComparison",
           "CantripFamiliarUITests/FamiliarLiveVoiceUITests/testIdleOffersThingsToAsk"
         ],
         "hostFixture": "VoiceDisplaySimulatorHost",
@@ -1261,8 +1270,8 @@
       },
       "proof": {
         "assertions": [
-          "FamiliarLiveVoiceUITests passes against the real gateway with live weather (speech and model scripted): the recipe's current step moves by voice and tap, the weather and the timer draw, the timer pauses and takes a minute, a menu's dish goes into the cart (scripted Uber Eats tools), the mascot shows each state of the call clear of the controls and the display and stands on the home screen and above the chat, and the chat is there again after swiping away from it",
-          "Its screenshots of recipe, weather, timer, menu, cart and the mascot are saved as familiar-voice-display-folded-*.png"
+          "FamiliarLiveVoiceUITests passes against the real gateway with live weather (speech and model scripted): the recipe's current step moves by voice and tap, the weather and the timer draw, the timer pauses and takes a minute, a menu's dish goes into the cart (scripted Uber Eats tools), an answer with places draws as a grouped list with links and a map beside the call and in chat, two options compare in a table, the mascot shows each state of the call clear of the controls and the display and stands on the home screen and above the chat, and the chat is there again after swiping away from it",
+          "Its screenshots of recipe, weather, timer, menu, cart, recommendations, comparison and the mascot are saved as familiar-voice-display-folded-*.png"
         ]
       }
     },
@@ -1282,9 +1291,12 @@
         "Sources/Cantrip/VoiceDisplay/VoiceDisplaySession.swift",
         "Sources/Cantrip/VoiceDisplay/VoiceDisplayCatalog.swift",
         "Sources/Cantrip/VoiceDisplay/VoiceFood.swift",
+        "Sources/Cantrip/VoiceDisplay/AnswerDisplay.swift",
+        "Sources/Cantrip/VoiceDisplay/DuplexHomeDelegationBridge.swift",
+        "Sources/Cantrip/VoiceDisplay/FamiliarCallAnswers.swift",
         "Tests/DuplexVoiceTests/VoiceDisplaySimulatorHost.swift"
       ],
-      "navigation": "Open Familiar -> the voice button in the top bar -> ask for a recipe, the weather, a timer or food from Uber Eats. The display fills the screen above one dock with a single caption line; unfolded, the display is left of the fold and the voice, captions, timers and controls are right of it. \"Next\", \"go back\", \"repeat\" or a tap move the step; back (top-left) or a swipe from the left edge leaves the call.",
+      "navigation": "Open Familiar -> the voice button in the top bar -> ask for a recipe, the weather, a timer, things to do or food from Uber Eats. The display fills the screen above one dock with a single caption line; unfolded, the display is left of the fold and the voice, captions, timers and controls are right of it. \"Next\", \"go back\", \"repeat\" or a tap move the step; back (top-left) or a swipe from the left edge leaves the call.",
       "driver": "xcuitest",
       "simDevice": "iPhone Duo",
       "simOS": "27.2",
@@ -1301,8 +1313,8 @@
       },
       "proof": {
         "assertions": [
-          "FamiliarLiveVoiceUITests passes against the real gateway with live weather (speech and model scripted): the recipe's current step moves by voice and tap, the weather and the timer draw, the timer pauses and takes a minute, a menu's dish goes into the cart (scripted Uber Eats tools), the mascot shows each state of the call clear of the controls and the display and stands on the home screen and above the chat, and the chat is there again after swiping away from it",
-          "Its screenshots of recipe, weather, timer, menu, cart and the mascot are saved as familiar-voice-display-unfolded-*.png"
+          "FamiliarLiveVoiceUITests passes against the real gateway with live weather (speech and model scripted): the recipe's current step moves by voice and tap, the weather and the timer draw, the timer pauses and takes a minute, a menu's dish goes into the cart (scripted Uber Eats tools), an answer with places draws as a grouped list with links and a map beside the call and in chat, two options compare in a table, the mascot shows each state of the call clear of the controls and the display and stands on the home screen and above the chat, and the chat is there again after swiping away from it",
+          "Its screenshots of recipe, weather, timer, menu, cart, recommendations, comparison and the mascot are saved as familiar-voice-display-unfolded-*.png"
         ]
       }
     },

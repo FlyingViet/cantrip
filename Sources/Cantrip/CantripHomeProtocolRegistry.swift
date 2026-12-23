@@ -222,7 +222,7 @@ enum CantripHomeProtocolRegistry {
                 key: "card",
                 tag: "card",
                 aliases: ["cards", "rich-card"],
-                summary: "`card` — structured tool-cited card (`header`, `stat`, `keyValue`, `list`, `badges`; every number/time/URL copied verbatim from the cited tool).",
+                summary: "`card` — structured card for any kind of answer (`header`, `section`, `stat`, `keyValue`, `list`, `table`, `badges`, `notice`; every number/time/URL copied verbatim from a tool result).",
                 availableInHome: true,
                 availableInFamiliar: true,
                 fullGuidance: { CardComposer.richCardGuidance(command: TabInsight.command) }

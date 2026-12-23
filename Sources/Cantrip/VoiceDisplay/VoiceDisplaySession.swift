@@ -8,6 +8,8 @@ final class VoiceDisplaySession {
         var frames: [[String: Any]] = []
         /// Kept in the call's history (a forecast, a timer), or too small to matter (the next step).
         var isRecorded = false
+        /// Places the brain put on a display's map, to be looked up.
+        var places: (id: String, proposal: PlaceBlockProposal)?
     }
 
     enum Outcome {
@@ -49,6 +51,7 @@ final class VoiceDisplaySession {
     private var draftLines = 0
     private var spokeFirstStep = false
     private var previousID: String?
+    private var draftPlaces = PlaceBlockProposal(places: [])
 
     // MARK: What the user said
 
@@ -365,11 +368,13 @@ final class VoiceDisplaySession {
             case .line(let raw):
                 guard isDrafting, var display = current, draftLines < VoiceDisplayGrammar.maximumLines else { continue }
                 draftLines += 1
-                guard sources.isEmpty || VoiceDisplayGrounding.isGrounded(raw, sources: sources) else {
+                if takePlace(raw) { continue }
+                let (line, link) = VoiceDisplayGrammar.takeLink(from: raw, sources: sources)
+                guard sources.isEmpty || VoiceDisplayGrounding.isGrounded(line, sources: sources) else {
                     Log.write("voice-display: left out a line whose numbers aren't in the answer's sources")
                     continue
                 }
-                VoiceDisplayGrammar.apply(raw, to: &display.blocks)
+                VoiceDisplayGrammar.apply(line, link: link, to: &display.blocks)
                 if display.step == nil, !display.steps.isEmpty { display.step = 0 }
                 current = display
                 changed = true
@@ -380,6 +385,7 @@ final class VoiceDisplaySession {
             case .close:
                 let steps = current?.steps.count ?? 0
                 let offersNext = isDrafting && !draftIsUpdate && steps > 1 && !offeredStepTimer
+                if isDrafting, let id = listDraftPlaces() { reply.places = (id, draftPlaces) }
                 changed = finishDraft() || changed
                 if offersNext { spoken.append("Say next when you're ready.") }
             }
@@ -391,8 +397,34 @@ final class VoiceDisplaySession {
         return reply
     }
 
+    /// `map: Toronto, ON` and `place: The Bentway | The Bentway Toronto | park`: pins, found by the Mac.
+    private func takePlace(_ raw: String) -> Bool {
+        guard let colon = raw.firstIndex(of: ":") else { return false }
+        let parts = VoiceDisplayGrammar.fields(String(raw[raw.index(after: colon)...])).map { $0.isEmpty ? nil : $0 }
+        switch raw[..<colon].trimmingCharacters(in: .whitespaces).lowercased() {
+        case "map": draftPlaces.near = parts[0]
+        case "place":
+            guard let name = parts[0], draftPlaces.places.count < 8 else { return true }
+            draftPlaces.places.append(.init(name: name, query: parts.count > 1 ? parts[1] : nil, category: parts.count > 2 ? parts[2] : nil))
+        default: return false
+        }
+        return true
+    }
+
+    /// A place no row names gets a row, so nothing is lost if the map can't find it.
+    private func listDraftPlaces() -> String? {
+        guard var display = current, !draftPlaces.places.isEmpty else { return nil }
+        let named = display.blocks.map(\.plain).joined(separator: "\n").lowercased()
+        var list = VoiceDisplayBlock("list")
+        list.items = draftPlaces.places.filter { !named.contains($0.name.lowercased()) }.map { .init(title: $0.name, detail: $0.category) }
+        if !list.items.isEmpty { display.blocks.append(list) }
+        current = display
+        return display.id
+    }
+
     private func open(kind: String, title: String, subtitle: String?) {
         _ = finishDraft()
+        draftPlaces = PlaceBlockProposal(places: [])
         previousID = current?.id
         isDrafting = true
         draftLines = 0
@@ -402,6 +434,7 @@ final class VoiceDisplaySession {
             draftIsUpdate = true
             display.subtitle = subtitle ?? display.subtitle
             display.blocks = []
+            display.cards = []
             display.complete = false
             current = display
             return
@@ -457,6 +490,28 @@ final class VoiceDisplaySession {
         display.complete = true
         display.blocks = Self.weatherBlocks(card)
         if current?.id == display.id { current = display } else { show(display) }
+        return [showFrame(display)]
+    }
+
+    // MARK: Answers
+
+    /// A finished answer from Cantrip, whole.
+    func showAnswer(_ display: VoiceDisplay) -> [[String: Any]] {
+        recent.removeAll { $0.id == display.id }
+        if current?.id == display.id { current = display } else { show(display) }
+        return [showFrame(display)]
+    }
+
+    func has(_ id: String) -> Bool { current?.id == id || recent.contains { $0.id == id } }
+
+    /// Cards found after their display was shown (a map takes a moment). A display the user has left
+    /// keeps them for when it comes back.
+    func attachCards(_ cards: [CardDocument], to id: String) -> [[String: Any]] {
+        guard !cards.isEmpty else { return [] }
+        if let index = recent.firstIndex(where: { $0.id == id }) { recent[index].cards = cards }
+        guard var display = current, display.id == id, display.cards != cards else { return [] }
+        display.cards = cards
+        current = display
         return [showFrame(display)]
     }
 

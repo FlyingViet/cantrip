@@ -808,6 +808,7 @@ extension ChatSession {
         let weather = WeatherBlock.extract(from: &text)
         let watchProposals = WatchSurfaceBlock.extract(from: &text)
         let inlineCanvases = InlineCanvasBlock.extract(from: &text)
+        let userPrompt = messages[..<idx].last(where: { $0.role == .user })?.text ?? ""
         let widgetResult = FamiliarWidgetBlock.extractAndVerify(from: &text, activities: messages[idx].activities)
         // One main card: a places or weather block, else a verified widget or model card,
         // else a card Cantrip builds from a tool result. Anything else stays as text.
@@ -815,12 +816,11 @@ extension ChatSession {
         var toolCard: CardDocument? = (proposal == nil && weather == nil) ? widgetResult.card : nil
         if proposal == nil, weather == nil, toolCard == nil {
             if let last = proposals.popLast() {
-                toolCard = ModelCards.verified(last, activities: messages[idx].activities)
+                toolCard = ModelCards.grounded(last, activities: messages[idx].activities, said: userPrompt)
                 if toolCard == nil { proposals.append(last) }
             }
             if toolCard == nil { toolCard = ToolCards.card(from: messages[idx].activities, replyText: text) }
         }
-        let userPrompt = messages[..<idx].last(where: { $0.role == .user })?.text ?? ""
         var verifiedWatchSurface: WatchSurface?
         if let lastWatch = watchProposals.last {
             verifiedWatchSurface = WatchSurfaceValidator.verified(
@@ -829,7 +829,7 @@ extension ChatSession {
                 userPrompt: userPrompt
             )
         }
-        let unshown = (widgetResult.unshown + proposals.map(\.card.plainText)).filter { !$0.isEmpty }
+        let unshown = (widgetResult.unshown + proposals.map(\.card.markdownText)).filter { !$0.isEmpty }
         if !unshown.isEmpty { text = ([text] + unshown).filter { !$0.isEmpty }.joined(separator: "\n\n") }
         if text != messages[idx].text {
             messages[idx].text = text

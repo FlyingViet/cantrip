@@ -91,7 +91,8 @@ In full-duplex voice, Familiar's screen shows what you asked for while the voice
 | "Start a 10 minute pasta timer" | A live countdown. Pause, resume, add or remove time, restart and cancel by voice or tap. It keeps counting and alerts with the app in the background. |
 | Uber Eats | Restaurants, a menu with photos, and the cart with every fee, the tip and the total as Uber Eats returns them. Results are for the city or address you say, or else where your phone is with Share location on, and name it; with neither, it asks. Placing an order always asks you first. |
 | "Open my workout Space" | The saved Space. |
-| Anything with several items or figures | A list, checklist, comparison, facts or schedule. |
+| Things to do, places to go | A list grouped the way the answer is, with times, prices and links to tap, then a map with a pin for each place. |
+| Anything else with several items or figures | A list, checklist, comparison, facts or schedule, composed for that answer. |
 
 The mascot set in Cantrip stands for the call: it listens, thinks and speaks, moving with your voice and then its own. It
 dozes while the microphone is muted and holds still with Reduce Motion or Low Power Mode. Beside a display it sits small in the
@@ -107,6 +108,16 @@ The layouts are made of general blocks, and what the voice model is told about t
 (`Sources/Cantrip/VoiceDisplay/VoiceDisplayCatalog.swift`). A new kind made of those blocks needs no app update: an app
 that doesn't know a kind draws its blocks. The app says it draws displays with `"displays": 1` in `session.start`; other
 clients, and the Watch, get none.
+
+When the call hands a question to Cantrip, the Mac composes the display from the answer's own Markdown
+(`AnswerDisplay.swift`): headings name groups, bullets become rows with their link, tables stay tables, "label: value"
+bullets become facts and everything else is text. Nothing is added, so an answer of a kind nobody planned for still gets a
+fitting display. It appears just before the voice sums it up, and the map joins it once its places are found. The whole answer
+is also added to Familiar's chat, even when the call has ended by then; private chats never give or get one.
+
+What the voice model draws itself follows the same rules: a row's link stays a link only if a tool returned that exact
+address, and the map's pins, addresses and hours come from MapKit and OpenStreetMap, never from the model. What blocks can't express (a
+calculator, a game, a chart to play with) becomes a Space, in its usual sandbox.
 
 ## Spaces (`cantrip-space`)
 

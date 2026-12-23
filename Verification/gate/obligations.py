@@ -996,6 +996,10 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "a recipe ask shows steps and next/go back move the current one, a weather ask shows and says only the "
               "weather tool's numbers, timers start, pause, take time and finish, and a client that didn't ask for "
               "displays gets none"),
+        suite("suite-answer-displays", ["AnswerDisplayXCTests", "VoiceDisplayRelayXCTests"],
+              "an answer handed back from Cantrip is drawn whole with its groups, links and map, says nothing the "
+              "answer didn't, keeps only links and card values a tool returned, needs no code for a new kind of "
+              "answer, and reaches Familiar's chat but never to or from a private one"),
         suite("suite-voice-food", ["VoiceFoodXCTests"],
               "Uber Eats by voice shows the tools' dishes, fees and total as returned, adds only what was asked for, "
               "and has no way to place an order; it searches only at the place said in the call or the phone's, asks "

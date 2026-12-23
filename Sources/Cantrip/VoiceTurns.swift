@@ -79,19 +79,24 @@ enum VoiceTurnTracker {
         var surfaces: [WatchSurface] = []
     }
 
+    /// The messages that answer `prompt`; nil until it is in the chat.
+    static func answer(to prompt: String, in messages: [ChatMessage], baseline: Int) -> (messages: ArraySlice<ChatMessage>, isFollowed: Bool)? {
+        let wanted = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let start = min(max(baseline, 0), messages.count)
+        guard let asked = messages[start...].firstIndex(where: { $0.role == .user && $0.text.contains(wanted) }) else { return nil }
+        let after = messages[(asked + 1)...]
+        let next = after.firstIndex { $0.role == .user || $0.role == .freshStart }
+        return (next.map { messages[(asked + 1)..<$0] } ?? after, next != nil)
+    }
+
     /// `baseline` is the message count when the turn was sent; `stillQueued` says the message is
     /// waiting in Home's queue.
     static func progress(messages: [ChatMessage], baseline: Int, prompt: String,
                          isStreaming: Bool, stillQueued: Bool,
                          pendingInputs: [(sessionID: UUID, sessionTitle: String?, request: InputRequestSnapshot)] = []) -> Progress {
-        let wanted = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        let start = min(max(baseline, 0), messages.count)
-        guard let asked = messages[start...].firstIndex(where: { $0.role == .user && $0.text.contains(wanted) }) else {
+        guard let (answer, isFollowed) = answer(to: prompt, in: messages, baseline: baseline) else {
             return Progress(status: .queued, reply: "")
         }
-        let after = messages[(asked + 1)...]
-        let next = after.firstIndex { $0.role == .user || $0.role == .freshStart }
-        let answer = next.map { messages[(asked + 1)..<$0] } ?? after
         let replyMessages = answer.filter { $0.role == .assistant || $0.role == .handoff }
         let reply = replyMessages
             .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
@@ -124,7 +129,7 @@ enum VoiceTurnTracker {
         }
 
         // Ours is over when the next message started or Home stopped working.
-        let finished = next != nil || (!isStreaming && !stillQueued)
+        let finished = isFollowed || (!isStreaming && !stillQueued)
         guard finished else { return Progress(status: .thinking, reply: reply, surfaces: surfaces) }
         if reply.isEmpty, surfaces.isEmpty, let failure { return Progress(status: .failed, reply: "", error: failure) }
         return Progress(status: .done, reply: reply, surfaces: surfaces)
@@ -251,6 +256,29 @@ final class VoiceTurns {
             }
         }
         return refresh(id)
+    }
+
+    /// The messages that answered a turn, as they stand now.
+    func answer(for id: UUID) -> [ChatMessage] {
+        guard let turn = turns[id], let session = home(),
+              let answer = VoiceTurnTracker.answer(to: turn.transcript, in: session.messages, baseline: turn.baseline) else { return [] }
+        return answer.messages.filter { $0.role == .assistant || $0.role == .handoff }
+    }
+
+    /// The main card under a turn's answer: its map, forecast or checked card.
+    func cards(for id: UUID) -> [CardDocument] {
+        answer(for: id).compactMap(\.mainCard)
+    }
+
+    /// Waits for a card the chat is still looking up; empty when the answer has none.
+    func waitForCards(_ id: UUID, seconds: TimeInterval) async -> [CardDocument] {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !Task.isCancelled, Date() < deadline {
+            let found = cards(for: id)
+            if !found.isEmpty { return found }
+            try? await Task.sleep(for: .milliseconds(400)) // check:allow-timer: a chat posts no event when a card resolves
+        }
+        return []
     }
 
     private func prune() {

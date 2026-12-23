@@ -25,8 +25,8 @@ can resolve or check the data, so a wrong block shows nothing:
 | Build cards | Automatic when an agent runs a build, test run, upload or data transfer (see [Build cards](#build-cards)) | The command itself and this Mac's earlier runs of it |
 
 A reply has at most one **main card**: a places card, else a weather card, else a checked
-`card` block, else a tool card. Other `card` blocks, and any `card` block whose values aren't
-all found in the cited tool's output, stay in the reply as plain text. Link cards for links the
+`card` block, else a tool card. Other `card` blocks, and any `card` block whose values can't be
+checked, stay in the reply as formatted text (headings, lists and tables) instead of being dropped. Link cards for links the
 main card already covers are dropped: a place's website or a link named for a place, weather
 sites under a forecast, and pages on the same site as one of the card's actions.
 
@@ -46,7 +46,8 @@ before its main card and link cards. A reply has one build card however many bui
 
 `title` and `subtitle` become a header. Models may use `header`, `stat`, `keyValue`, `list`,
 `strip`, `chart`, `badges` and `notice` blocks (no maps or images). Every number, time and link
-in the card must appear in the cited tool's output; words are labels and pass.
+in the card must appear in the cited tool's output; words are labels and pass. A card that
+cites no tool is checked against everything the turn's tools returned and what the user wrote.
 
 ### Build cards
 

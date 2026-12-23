@@ -85,6 +85,11 @@ struct FamiliarVoiceDisplayView: View {
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("familiar.voice.block.\(index)")
             }
+            ForEach(Array(display.cards.enumerated()), id: \.offset) { index, card in
+                CantripCardPanel(card: card, remote: remote, maxWidth: 760)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("familiar.voice.card.\(index)")
+            }
         }
     }
 }
@@ -406,7 +411,7 @@ private struct FamiliarTableBlock: View {
 
 /// One thing in a list: its photo when it has one, its price or value, and its button. The button says
 /// its words in the call, so it does exactly what asking for it would.
-private struct FamiliarListRow: View {
+struct FamiliarListRow: View {
     let item: FamiliarVoiceDisplay.Item
     let hasPhotos: Bool
     let remote: CantripRemoteModel
@@ -415,6 +420,29 @@ private struct FamiliarListRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        if let link = item.link, item.say == nil {
+            Link(destination: link) { row.contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens \(link.host() ?? "the web page")")
+                .accessibilityIdentifier("familiar.voice.link")
+        } else {
+            row
+        }
+    }
+
+    /// Times and prices stand out in a sentence, where the eye looks for them.
+    static func emphasized(_ detail: String) -> AttributedString {
+        var text = AttributedString(detail)
+        let figure = /(?:about |around |from )?(?:[$€£]\d[\d,]*(?:\.\d+)?|\d{1,2}(?::\d{2})? ?[AP](?:\.M\.|M\b))/.ignoresCase()
+        for match in detail.matches(of: figure) {
+            guard let start = AttributedString.Index(match.range.lowerBound, within: text),
+                  let end = AttributedString.Index(match.range.upperBound, within: text) else { continue }
+            text[start..<end].inlinePresentationIntent = .stronglyEmphasized
+        }
+        return text
+    }
+
+    @ViewBuilder private var row: some View {
         let p = FamiliarPalette.of(scheme)
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
             : AnyLayout(HStackLayout(alignment: hasPhotos || item.say != nil ? .center : .firstTextBaseline, spacing: 12))
@@ -422,12 +450,16 @@ private struct FamiliarListRow: View {
             HStack(alignment: hasPhotos ? .center : .firstTextBaseline, spacing: 12) {
                 if hasPhotos { FamiliarThumbnail(imageID: item.imageID, remote: remote) }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title).familiarFont(17, .medium).foregroundStyle(p.ink)
+                    (item.link == nil ? Text(item.title)
+                        : Text("\(item.title) \(Text(Image(systemName: "arrow.up.right")).font(.system(size: 12, weight: .semibold)))"))
+                        .familiarFont(17, .medium).foregroundStyle(item.link == nil ? p.ink : p.accent)
+                        .multilineTextAlignment(.leading)
                     if let badge = item.badge {
                         Text(badge).familiarFont(13, .semibold).foregroundStyle(p.accent)
                     }
                     if let detail = item.detail {
-                        Text(detail).familiarFont(14).foregroundStyle(p.secondary).lineLimit(item.say == nil ? nil : 2)
+                        Text(Self.emphasized(detail)).familiarFont(item.say == nil ? 15 : 14).foregroundStyle(p.secondary)
+                            .multilineTextAlignment(.leading).lineLimit(item.say == nil ? nil : 2)
                     }
                 }
             }
@@ -453,6 +485,7 @@ private struct FamiliarListRow: View {
             .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: false)
         }
         .padding(.vertical, item.say == nil ? 10 : 8)
+        .frame(minHeight: 44)
     }
 }
 
