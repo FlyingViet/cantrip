@@ -107,7 +107,7 @@ final class ClusterRelay: @unchecked Sendable {
         let due = calls.values.filter { $0.device == device && $0.number > seen && $0.next == 0 && !$0.stopped }.sorted { $0.number < $1.number }
         guard !due.isEmpty else { return nil }
         devices[device]?.waiter = nil
-        devices[device]?.timer?.cancel()
+        expectLocked(device)
         let bodies = due.map(\.body)
         return { waiter(["calls": bodies]) }
     }
@@ -195,18 +195,24 @@ final class ClusterRelay: @unchecked Sendable {
         let waiter = lock.withLock { () -> (([String: Any]) -> Void)? in
             guard let waiter = devices[device]?.waiter else { return nil }
             devices[device]?.waiter = nil
-            devices[device]?.seen = Date()
-            let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
-            timer.schedule(deadline: .now() + graceSeconds + 0.1)
-            timer.setEventHandler { [weak self] in
-                guard let self, !isOnline(device) else { return }
-                lostDevice(device)
-            }
-            devices[device]?.timer = timer
-            timer.resume()
+            expectLocked(device)
             return waiter
         }
         waiter?(["calls": [[String: Any]]()])
+    }
+
+    /// It was answered, with calls or without, and asks again at once. One that doesn't is lost, with every call it has.
+    private func expectLocked(_ device: String) {
+        devices[device]?.timer?.cancel()
+        devices[device]?.seen = Date()
+        let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+        timer.schedule(deadline: .now() + graceSeconds + 0.1)
+        timer.setEventHandler { [weak self] in
+            guard let self, !isOnline(device) else { return }
+            lostDevice(device)
+        }
+        devices[device]?.timer = timer
+        timer.resume()
     }
 
     private func lostDevice(_ device: String) {
