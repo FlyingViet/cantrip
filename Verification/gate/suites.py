@@ -40,7 +40,7 @@ SWIFT_FILTER = "|".join([
     "ClusterPAKEXCTests", "ClusterAdoptionXCTests", "ClusterAdoptionHostXCTests", "AppAttestXCTests", "ActionCardFromAnywhereXCTests",
     "OpenApprovalsXCTests",
     "ClusterTwoDevicesXCTests", "ClusterWorkspaceXCTests", "ClusterTabRulesXCTests",
-    "AntigravityCachedTokensXCTests",
+    "AntigravityCachedTokensXCTests", "AnswerOnlyCommandsXCTests",
     "ClaudeTurnCostXCTests",
     "ClaudeHomeBackgroundXCTests",
 ])

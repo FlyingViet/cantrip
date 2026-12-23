@@ -35,10 +35,17 @@ enum TabAskPolicy {
         if ShellCommandText.redirectTargets(text.code).contains(where: { $0 != "/dev/null" }) { return false }
         let segments = ShellCommandText.scopedSegments(of: text.code)
         guard !segments.isEmpty else { return false }
-        return segments.allSatisfy { isReadOnly(ShellCommandText.commandWords($0.text)) }
+        return segments.allSatisfy { $0.text.range(of: startsAnother, options: .regularExpression) == nil && isReadOnly(ShellCommandText.commandWords($0.text)) }
     }
 
-    /// Programs that only read, whatever their arguments.
+    /// Variables set in front of a command that name a program or settings file it would run or load.
+    private static let startsAnother = #"^\s*(?:env\s+(?:-\S+\s+)*)?(?:[A-Za-z_]\w*=\S*\s+)*(?:GIT_\w+|\w*PAGER|RIPGREP_CONFIG_PATH|PATH|DYLD_\w+|EDITOR|VISUAL)="#
+    /// Options with which a program that otherwise only reads starts another one or writes a file.
+    private static let actingOptions: [String: String] = [
+        "rg": #"^--(pre|hostname-bin)(=|$)"#, "ag": "^--pag", "tree": "^-[A-Za-z]*o", "file": "^(-[A-Za-z]*C|--comp)", "sort": "^--comp",
+    ]
+
+    /// Programs that only read, whatever their other arguments.
     private static let readers: Set<String> = [
         "ls", "cat", "head", "wc", "stat", "file", "du", "df", "pwd", "echo", "printf", "date", "cal", "which",
         "whereis", "type", "ps", "pgrep", "uptime", "sw_vers", "uname", "whoami", "id", "hostname", "groups",
@@ -54,6 +61,7 @@ enum TabAskPolicy {
         guard let first = words.first else { return true }
         let name = ShellCommandText.baseName(first)
         let args = Array(words.dropFirst())
+        if let acting = actingOptions[name], args.contains(where: { $0.range(of: acting, options: .regularExpression) != nil }) { return false }
         if readers.contains(name) { return true }
         func flag(matching pattern: String) -> Bool {
             args.contains { $0.range(of: pattern, options: .regularExpression) != nil }

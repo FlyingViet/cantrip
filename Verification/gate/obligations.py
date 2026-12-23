@@ -1028,6 +1028,9 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
         suite("suite-familiar-hands-off-to-cantrip", ["SpecialistAgentsXCTests"],
               "Familiar hands work to Cantrip: it runs in Cantrip Home and only Cantrip's answer reports back to "
               "Familiar; Familiar still can't hand work to a project tab or a coding agent directly"),
+        suite("suite-answer-only-commands", ["AnswerOnlyCommandsXCTests"],
+              "an answer-only question may run rg, tree, file, sort and git, but not with an option or variable "
+              "that starts another program or writes a file; each refused command has an allowed twin"),
         suite("suite-voice-displays", ["VoiceDisplayXCTests", "VoiceDisplayRelayXCTests"],
               "a recipe ask shows steps and next/go back move the current one, a weather ask shows and says only the "
               "weather tool's numbers, timers start, pause, take time and finish, and a client that didn't ask for "

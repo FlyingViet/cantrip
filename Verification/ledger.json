@@ -67,6 +67,7 @@
   "contract-familiar-mascot-on-home-and-chat": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Familiar's home screen and chat show the mascot set in Cantrip, still while their page is covered"},
   "contract-familiar-root-observers-off-body": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "FamiliarRootView.body keeps its change observers in FamiliarRootObservers, off the body's own arm64 frame"},
   "contract-familiar-coming-up-one-off-home-tasks": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Familiar's Coming up keeps only one-off Home tasks and changes them through Home's own confirmed cancel and resume"},
+  "suite-answer-only-commands": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "AnswerOnlyCommandsXCTests: a reading command with an option or variable that starts another program or writes a file is refused, and the same command without it is allowed"},
   "suite-familiar-hands-off-to-cantrip": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SpecialistAgentsXCTests: a Familiar cantrip-delegate to Cantrip runs as a Cantrip Home turn and its answer comes back only to Familiar as a card; Familiar to a project tab or coding agent stays 403"},
   "contract-familiar-delegate-to-cantrip": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Familiar's handoff to Cantrip's ID goes to dispatchToCantrip as an agent-style handoff; other non-agent targets from Familiar stay refused"},
   "diff-familiar-roundup-decisions": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real HomeSuggestions push budget and FamiliarRoundUps, driven through three days of ticks and seeded notes from bots of each autonomy, decide as the reference does: 3 notifications a day, none 22-8, held notes in the 8 AM round-up"},
@@ -287,6 +288,23 @@
    },
    "obligations": [
     "suite-cluster-two-devices"
+   ]
+  },
+  {
+   "id": "answer-only-question-could-start-a-program",
+   "title": "A tab ask question's read-only copy could start another program or write a file through an option or variable of a reading command (rg --pre, GIT_EXTERNAL_DIFF, tree -o)",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "unresolved",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-23: AnswerOnlyCommandsXCTests. Negative control seen: without the new rules every refused command in the test is accepted."
+   },
+   "obligations": [
+    "suite-answer-only-commands"
    ]
   },
   {
@@ -1258,6 +1276,14 @@
    "summary": "No installed build has the fix, and the old code was run against the test by hand, not in the gate.",
    "evidence": "2026-12-23: old code 5 failures in the new test, fixed code 0.",
    "closes_when": "The Mac that runs the cluster has a build with the fix, and the gate runs a control in which a move is accepted without being claimed."
+  },
+  {
+   "id": "answer-only-question-could-start-a-program-pending-install",
+   "entry": "answer-only-question-could-start-a-program",
+   "kind": "external wait",
+   "summary": "No installed build has the fix.",
+   "evidence": "2026-12-23: found by a security review of the source; fixed and tested the same day.",
+   "closes_when": "The Mac's installed build contains the fix."
   },
   {
    "id": "away-tabs-missing-from-surfaces-pending-install",
