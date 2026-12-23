@@ -26,7 +26,7 @@ SWIFT_FILTER = "|".join([
     "FamiliarRoundUpXCTests", "StateReadConnectionXCTests", "StreamedDeltaXCTests",
     "LogKeptFileXCTests", "EngineStartXCTests", "UpcomingMachineReadsXCTests",
     "RemoteStaticPageXCTests", "StreamAppendXCTests",
-    "FamiliarApprovalXCTests", "HandoffProvedLaterXCTests", "SpecialistAgentsXCTests",
+    "FamiliarApprovalXCTests", "HomeSpacePublishingXCTests", "HandoffProvedLaterXCTests", "SpecialistAgentsXCTests",
     "HomeFTS5RetrievalXCTests", "ContextCheckpointXCTests", "DeployHoldXCTests",
     "ReleaseTrainXCTests", "ChildTabTrainXCTests", "DoneWhenGradingXCTests", "DoneWhenEvidenceXCTests", "DoneWhenLandingXCTests", "ChildTabWaitQueueXCTests",
     "SmartTierRoutingXCTests", "HomeRunBlobCleanupXCTests", "StorageUpkeepMainThreadXCTests",
@@ -47,7 +47,7 @@ SWIFT_FILTER = "|".join([
 TRACE_FILES = ("limit_classification.json", "replay_window.json", "sse_traces.json", "failover_traces.json",
                "prompt_traces.json", "relay_decisions.json", "relay_traces.json", "log_write_failures.json",
                "engine_recovery.json", "familiar_roundups.json",
-               "familiar_approvals.json", "handoff_proved_later.json", "context_checkpoints.json",
+               "familiar_approvals.json", "space_publishing.json", "handoff_proved_later.json", "context_checkpoints.json",
                "turn_contract.json", "model_scoped_limits.json", "reply_checkpoints.json")
 
 

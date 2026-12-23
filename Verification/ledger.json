@@ -123,6 +123,10 @@
   "contract-familiar-approved-card-keeps-whole-result": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "an approved card stores the whole reply and folds a long one behind Show all"},
   "contract-familiar-approve-route-takes-long-edits": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the approve route takes a body as long as the longest edited request; the other card actions stay at 4 KB"},
   "diff-familiar-suggestion-request-whole": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real HomeSuggestions, given requests of 1,200 to 6,001 characters, approves each whole with its ending or refuses it unsaved over 6,000, as the reference does; it never cuts one"},
+  "diff-space-publishing-needs-permission": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real host, given 15 kinds of publish from 6 callers (allowed tab, another tab, closed tab, terminal, unknown process, Home), publishes only for the tab the owner allowed and changes nothing on a refusal, as the reference does"},
+  "diff-space-publishing-tab-is-not-home": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the same recording: an allowed tab is refused a delete, a pin change and an owner change, alone or with a page, as the reference decides"},
+  "diff-space-publishing-confined": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the same recording: an allowed tab's bundlePath is refused for an outside absolute path, a traversal, a linked file and a linked folder, as the reference decides"},
+  "suite-space-publishing": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "HomeSpacePublishingXCTests: the built `cantrip space publish`, run as a tab's own process over the real socket, is refused until the owner allows the tab, then changes the stored page revision and names the tab in the history; a claimed caller is ignored; the pairing token alone never allows a tab: only a yes on the Mac's screen does, and a no saves nothing; an unreadable permission file allows nobody"},
   "contract-familiar-approve-route-passes-edit": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the suggestions route passes the request's edited prompt to HomeSuggestions.accept and starts the work from the suggestion it returns"},
   "contract-familiar-edit-needs-host-support": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Familiar approves an edit in place only when the Mac reports supportsEditedApproval; otherwise Edit hands the text to the companion"},
   "suite-state-read-connection": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "StateReadConnectionXCTests: a long read on the read connection blocks neither sessionUpdatedAt nor a write, cached row counts and cached session times follow every write and rollback, retrieval returns before the blob cleanup"},
@@ -517,6 +521,26 @@
    "status": "unresolved",
    "install": {"host": "n/a", "clients": "pending install", "evidence": "2026-12-20: client code on a perf branch, in no TestFlight or Home window build yet. CantripPublishedValueTests passes in the shared Mac suite (make test in Clients/CantripGatewayMac); with the box's changed-value guard removed its first test fails. ChatTranscriptCachesTests compares the index with a scan through 40 seeded runs of edits, appends, removals, duplicates, reorders and filter changes; with the storage check reduced to a count check all three of its tests fail. MacTranscriptIslandTests hosts the island in a window: 12 keystrokes rebuild the transcript 0 times, and 12 times with the island's equality forced false. MacBackSwipeHolderTests drags the real transition under the real swipe modifier 20 times: a view holding it as ChatView now does re-runs 0 times, one observing it as ChatView did re-runs on the moves. CantripTabRowContentTests compares the shared formatters with a new formatter per call over three calendars, each row's neighbours with firstIndex over 200 seeded orders, and row content across every field a row shows; with formatWaitDeadline building its own formatter again the reuse test fails. On the iPhone simulator against the fixture host, in a 150-exchange tab (CantripTypingSmoothnessUITests through Scripts/ios-ui-smoothness-gate.py): 61 keystrokes rebuilt the transcript rows 63 times (293 ms) on 6aae8295, where the test fails, and 0 times with the change; hitch time while typing 14.4 ms/s before, 11.2 ms/s after. The streaming gate on its 20-exchange fixture showed no difference beyond run-to-run noise (active hitch 5.8 and 6.3 ms/s before, 5.3 and 8.5 ms/s after). The affected iOS unit suites pass on the simulator (126 tests, 3 skipped) apart from CantripHistoryTests.testMappedTranscriptAutomaticallyLoadsAndPreservesReadingPosition, which fails the same way on 6aae8295."},
    "obligations": ["contract-transcript-rows-hold-model", "contract-transcript-index-checked-per-read", "contract-transcript-island-around-builders", "contract-back-swipe-held-not-observed", "contract-sidebar-rows-cheap-per-pass"]
+  },
+  {
+   "id": "tabs-publish-spaces",
+   "title": "A project tab the owner allows publishes Spaces itself (behaviour change: only Home's block could, and finished Spaces waited for a relay that kept being dropped)",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "pending install",
+    "clients": "pending install",
+    "evidence": "2026-12-22: `cantrip space publish` run by the built binary as an allowed tab changes the stored page revision; the same call from another tab, a delete, a pin change and a page outside the folder are refused. Negative control seen: with the permission check, the tab's own limits and the link check removed, 4 of 7 HomeSpacePublishingXCTests fail and 16 of 90 recorded decisions disagree with the reference. Second negative control: with the permission route allowing a tab on the pairing token alone, testAllowingATabTakesAYesOnTheMacsScreenAndRemovingDoesNot fails. In no installed build yet."
+   },
+   "obligations": [
+    "diff-space-publishing-needs-permission",
+    "diff-space-publishing-tab-is-not-home",
+    "diff-space-publishing-confined",
+    "suite-space-publishing"
+   ]
   },
   {
    "id": "familiar-suggestion-request-cut",
@@ -1616,7 +1640,8 @@
   },
   {"id": "antigravity-cached-tokens-pending-install", "entry": "antigravity-cached-above-input", "kind": "external wait", "summary": "No installed host counts Antigravity's cached tokens as input yet.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "After an install, no new turn record has cached tokens above input."},
   {"id": "claude-turn-cost-pending-install", "entry": "claude-running-total-as-turn-cost", "kind": "external wait", "summary": "No installed host records Claude's own turn costs yet.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "After an install, new turn records on Claude show costs of single turns and costBasis turn."},
-  {"id": "claude-home-background-pending-install", "entry": "claude-home-resends-background", "kind": "external wait", "summary": "No installed host trims Home's background on Claude yet.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "After an install, a normal follow-up Home message on Claude is much smaller than the 33,000 characters before."}
+  {"id": "claude-home-background-pending-install", "entry": "claude-home-resends-background", "kind": "external wait", "summary": "No installed host trims Home's background on Claude yet.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "After an install, a normal follow-up Home message on Claude is much smaller than the 33,000 characters before."},
+  {"id": "tabs-publish-spaces-pending-install", "entry": "tabs-publish-spaces", "kind": "external wait", "summary": "No installed host lets an allowed tab publish a Space yet, and no installed app shows which tabs may.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "After an install, an allowed tab updates a Space with `cantrip space publish` and the phone reloads it without a block from Home."}
  ],
  "referenced_suites": ["ios-fuzz-and-transcript", "watch-fuzz", "make-test", "feature-map"],
  "assumptions": [

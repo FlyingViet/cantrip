@@ -81,8 +81,15 @@ final class MacHomeSpacesTests: XCTestCase {
             ] as [String: Any],
         ])
 
+        Self.allowedTabs = [Self.pagesTab]
+        Self.publisherBodies = []
+        Self.isAsking = false
+        func tab(_ id: String, _ title: String) -> [String: Any] {
+            ["id": id, "title": title, "workdir": "/tmp", "isStreaming": false, "canResume": false,
+             "councilMode": false, "queuedCount": 0]
+        }
         let sessionsPayload = try JSONSerialization.data(withJSONObject: [
-            "sessions": [],
+            "sessions": [tab(Self.pagesTab, "Pages"), tab(Self.appTab, "Sample App")],
             "home": [
                 "id": homeID,
                 "title": "Cantrip Home",
@@ -119,6 +126,7 @@ final class MacHomeSpacesTests: XCTestCase {
 
         let spacesPayload = try JSONSerialization.data(withJSONObject: [
             "revision": "sp1",
+            "publisherCount": 1,
             "spaces": [
                 spaceSummary,
                 billsSummary,
@@ -164,6 +172,8 @@ final class MacHomeSpacesTests: XCTestCase {
             case "/api/v1/home": return (200, homePayload)
             case "/api/v1/sessions": return (200, sessionsPayload)
             case "/api/v1/home/spaces": return (200, spacesPayload)
+            case "/api/v1/home/spaces/publishers": return (200, try Self.publishers(after: request))
+            case "/api/v1/home/spaces/trip/history": return (200, Data(Self.historyPayload.utf8))
             case "/api/v1/home/spaces/trip": return (200, spaceDetailPayload)
             case "/api/v1/home/spaces/bills": return (200, billsDetailPayload)
             case "/api/v1/home/upcoming": return (200, Data(#"{"items":[],"revision":"u1"}"#.utf8))
@@ -187,6 +197,110 @@ final class MacHomeSpacesTests: XCTestCase {
         await remote.refresh()
         await remote.refreshHomeSpaces()
         return (remote, env, defaults)
+    }
+
+    // MARK: Tabs that can publish
+
+    private static let pagesTab = "11111111-1111-4111-8111-111111111111"
+    private static let appTab = "22222222-2222-4222-8222-222222222222"
+    private static var allowedTabs: [String] = []
+    private static var publisherBodies: [[String: Any]] = []
+    /// Whether the Mac is asking about the Sample App tab on its screen.
+    private static var isAsking = false
+    private static let historyPayload = """
+    {"id":"trip","name":"Toronto Trip","history":[
+     {"bundleRevision":"B2222222-0000-4000-8000-000000000000","stateRevision":"s1","at":"2026-12-20T18:00:00Z",
+      "by":{"kind":"tab","name":"Pages","tabID":"\(pagesTab)"},"changes":["page","actions"]},
+     {"bundleRevision":"B1111111-0000-4000-8000-000000000000","stateRevision":"s1","at":"2026-12-19T18:00:00Z",
+      "by":{"kind":"home","name":"Cantrip Home"},"changes":["created"]}]}
+    """
+
+    /// The Mac's list, after the change a POST asks for.
+    private static func publishers(after request: URLRequest) throws -> Data {
+        if request.httpMethod == "POST" {
+            var body = request.httpBody ?? Data()
+            if body.isEmpty, let stream = request.httpBodyStream {
+                stream.open()
+                defer { stream.close() }
+                var buffer = [UInt8](repeating: 0, count: 4_096)
+                while case let count = stream.read(&buffer, maxLength: buffer.count), count > 0 { body.append(contentsOf: buffer[..<count]) }
+            }
+            let json = try JSONSerialization.jsonObject(with: body) as? [String: Any] ?? [:]
+            publisherBodies.append(json)
+            let id = json["tabID"] as? String ?? ""
+            allowedTabs.removeAll { $0 == id }
+            if json["allowed"] as? Bool == true { allowedTabs.append(id) }
+        }
+        var reply: [String: Any] = ["publishers": allowedTabs.map { id -> [String: Any] in
+            ["tabID": id, "title": id == pagesTab ? "Pages" : "Sample App", "open": true, "grantedAt": "2026-12-19T18:00:00Z"]
+        }]
+        if isAsking { reply["asking"] = ["tabID": appTab, "title": "Sample App", "on": "Test Mac"] }
+        return try JSONSerialization.data(withJSONObject: reply)
+    }
+
+    private func snapshot(_ view: NSView, _ name: String) throws {
+        let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        let shot = XCTAttachment(data: data, uniformTypeIdentifier: "public.png")
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+        if let folder = ProcessInfo.processInfo.environment["SPACE_PUBLISHING_SHOTS"], !folder.isEmpty {
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            try data.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".png"))
+        }
+    }
+
+    func testTheOwnerSeesAllowsAndRemovesTabsThatCanPublish() async throws {
+        let (remote, _, _) = try await fixtureModel()
+        XCTAssertEqual(remote.homeSpacePublisherCount, 1)
+        XCTAssertEqual(remote.spacePublisherCandidates.map(\.id), [Self.pagesTab, Self.appTab], "Home isn't offered")
+        let listed = try await remote.fetchSpacePublishers()
+        XCTAssertEqual(listed.publishers.map(\.title), ["Pages"])
+        XCTAssertNotNil(listed.publishers.first?.grantedAt)
+
+        let removed = try await remote.setSpacePublisher(tabID: Self.pagesTab, allowed: false)
+        XCTAssertTrue(removed.publishers.isEmpty)
+        XCTAssertEqual(remote.homeSpacePublisherCount, 0)
+        _ = try await remote.setSpacePublisher(tabID: Self.appTab, allowed: true)
+        XCTAssertEqual(remote.homeSpacePublisherCount, 1)
+        XCTAssertEqual(Self.publisherBodies.compactMap { $0["tabID"] as? String }, [Self.pagesTab, Self.appTab])
+        XCTAssertEqual(Self.publisherBodies.compactMap { $0["allowed"] as? Bool }, [false, true])
+
+        let history = try await remote.fetchSpaceHistory(id: "trip").history
+        XCTAssertEqual(history.map(\.summary), ["Page and actions updated", "Created"])
+        XCTAssertEqual(history.map(\.publisherLine), ["Tab “Pages”", "Cantrip Home"])
+    }
+
+    func testTabsThatCanPublishAndHistoryRender() async throws {
+        let (remote, env, defaults) = try await fixtureModel()
+        let navigation = MacHomeNavigation()
+        navigation.showingInspector = false
+        let window = makeHostedWindow(env: env, remote: remote, navigation: navigation, defaults: defaults)
+        defer { window.close() }
+        navigation.showHome(.spaces)
+        _ = try await pumpAndMeasureCPU(window: window, ticks: 8)
+        try snapshot(try XCTUnwrap(window.contentView), "spaces")
+
+        let summary = try XCTUnwrap(remote.homeSpaces.first { $0.id == "trip" })
+        let sheets: [(String, AnyView)] = [
+            ("publishers", AnyView(CantripSpacePublishersSheet(remote: remote))),
+            ("publishers-asking", AnyView(CantripSpacePublishersSheet(remote: remote))),
+            ("history", AnyView(CantripSpaceHistorySheet(remote: remote, space: summary))),
+        ]
+        for (name, sheet) in sheets {
+            Self.isAsking = name == "publishers-asking"
+            let host = NSWindow(contentViewController: NSHostingController(rootView: sheet.preferredColorScheme(.dark)))
+            host.appearance = NSAppearance(named: .darkAqua)
+            host.setContentSize(NSSize(width: 520, height: 460))
+            host.isReleasedWhenClosed = false
+            host.makeKeyAndOrderFront(nil)
+            let stats = try await pumpAndMeasureCPU(window: host, ticks: 8)
+            XCTAssertLessThan(stats.cpu / max(0.1, stats.wall), 0.75, "\(name) must not spin the main thread")
+            try snapshot(try XCTUnwrap(host.contentView), name)
+            host.close()
+        }
     }
 
     private func makeHostedWindow(

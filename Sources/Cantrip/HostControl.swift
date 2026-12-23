@@ -59,6 +59,8 @@ final class HostControl {
             return RunMetricLedger.shared.handleCLI(request)
         case "schedule":
             return HomeUpcoming.shared.handle(request)
+        case "space":
+            return HomeSpaces.shared.handleCLI(request, manager: manager)
         case "lease":
             return ResourceLeaseManager.shared.handleCLI(request)
         case "handoffs":

@@ -34,6 +34,9 @@ struct CantripHomeSpacesView: View {
     @State private var showingNewSpaceSheet = false
     @State private var deletingSpace: CantripSpaceSummary?
     @State private var notice: String?
+    @State private var publisherCount: Int?
+    @State private var showingPublishers = false
+    @State private var historySpace: CantripSpaceSummary?
 
     private let columns = [
         GridItem(.adaptive(minimum: 158, maximum: 300), spacing: 12, alignment: .top)
@@ -68,6 +71,7 @@ struct CantripHomeSpacesView: View {
         _spacesSupported = State(initialValue: remote.homeSpacesSupported)
         _spacesError = State(initialValue: remote.homeSpacesError)
         _isLoading = State(initialValue: remote.isLoadingHomeSpaces)
+        _publisherCount = State(initialValue: remote.homeSpacePublisherCount)
         _homeAvailable = State(initialValue: remote.selectedSession?.isCantripHome == true)
         _detailError = State(initialValue: remote.detailError)
         _isConfigured = State(initialValue: remote.isConfigured)
@@ -89,6 +93,8 @@ struct CantripHomeSpacesView: View {
                     sendToChat(CantripSpaceKit.createPrompt(description: description))
                 }
             }
+            .sheet(isPresented: $showingPublishers) { CantripSpacePublishersSheet(remote: remote) }
+            .sheet(item: $historySpace) { CantripSpaceHistorySheet(remote: remote, space: $0) }
             .confirmationDialog(
                 deletingSpace.map { "Delete \($0.name)?" } ?? "",
                 isPresented: Binding(get: { deletingSpace != nil }, set: { if !$0 { deletingSpace = nil } }),
@@ -140,6 +146,7 @@ struct CantripHomeSpacesView: View {
             .onReceive(remote.$homeSpacesSupported.removeDuplicates()) { spacesSupported = $0 }
             .onReceive(remote.$homeSpacesError.removeDuplicates()) { spacesError = $0 }
             .onReceive(remote.$isLoadingHomeSpaces.removeDuplicates()) { isLoading = $0 }
+            .onReceive(remote.$homeSpacePublisherCount.removeDuplicates()) { publisherCount = $0 }
             .onReceive(
                 remote.$selectedSession
                     .map { $0?.isCantripHome == true }
@@ -351,6 +358,7 @@ struct CantripHomeSpacesView: View {
                     }
                     .accessibilityIdentifier("home.spaces.grid")
                 }
+                publishersRow
             }
             .padding()
         }
@@ -420,10 +428,19 @@ struct CantripHomeSpacesView: View {
                     }
                 }
                 .padding(.top, 8)
+                publishersRow
             }
             .frame(maxWidth: 680)
             .frame(maxWidth: .infinity)
             .padding()
+        }
+    }
+
+    /// Which tabs may publish: below the Spaces, and absent on a Mac that doesn't have it.
+    @ViewBuilder
+    private var publishersRow: some View {
+        if let publisherCount {
+            CantripSpacePublishersRow(count: publisherCount) { showingPublishers = true }
         }
     }
 
@@ -525,6 +542,14 @@ struct CantripHomeSpacesView: View {
                     openChat("Update my Space “\(space.name)” (\(space.id)): ")
                 } label: {
                     Label("Edit with Cantrip", systemImage: "wand.and.stars")
+                }
+
+                if publisherCount != nil {
+                    Button {
+                        historySpace = space
+                    } label: {
+                        Label("History", systemImage: "clock.arrow.circlepath")
+                    }
                 }
 
                 Divider()

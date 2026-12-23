@@ -2786,9 +2786,8 @@ extension ChatSession {
         case .space:
             let proposal = try CantripHomeProtocol.decode(HomeSpaceProposal.self, from: block.payload)
             let saved = try HomeSpaces.shared.apply(
-                proposal,
-                activities: messages[messageIndex].activities,
-                allowCodeEdit: isAttendedHomeOrFamiliar
+                proposal, activities: messages[messageIndex].activities,
+                allowCodeEdit: isAttendedHomeOrFamiliar, by: .chat(self)
             )
             return saved.notice
         case .suggestion:

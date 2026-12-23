@@ -208,7 +208,8 @@ extension ChatSession {
         }
         var proposal = input
         proposal.ownerAgentID = owner
-        return try pages.apply(proposal, activities: [], allowCodeEdit: input.id == nil && !isCantripHomeRun).notice
+        return try pages.apply(proposal, activities: [], allowCodeEdit: input.id == nil && !isCantripHomeRun,
+                               by: .chat(self)).notice
     }
 
     func deliverBotResult(jobID: UUID, title: String, status: String, summary: String) {

@@ -315,6 +315,8 @@ struct CantripSpacesSnapshot: Equatable, Sendable {
     var spaces: [CantripSpaceSummary]
     var revision: String
     var supportsActions: Bool
+    /// How many tabs may publish Spaces; nil from Macs without that permission.
+    var publisherCount: Int? = nil
 }
 
 struct CantripSpaceStateResponse: Decodable, Equatable, Sendable {
@@ -334,6 +336,7 @@ private struct CantripSpacesListResponse: Decodable {
     var revision: String
     var spaces: [CantripLossy<CantripSpaceSummary>]?
     var supportsSpaceActions: Bool?
+    var publisherCount: Int?
 }
 
 // MARK: - Proactive Suggestions Models
@@ -530,7 +533,8 @@ extension CantripRemoteAPI {
         return CantripSpacesSnapshot(
             spaces: spaces.compactMap(\.value),
             revision: response.revision,
-            supportsActions: response.supportsSpaceActions == true
+            supportsActions: response.supportsSpaceActions == true,
+            publisherCount: response.publisherCount
         )
     }
 

@@ -160,6 +160,22 @@ extension RemoteControlServer {
                 sendJSON(spaces.payload(created, compactData: compactSpaceData), status: 201, on: connection)
                 return
             }
+            // Which tabs may publish. Allowing one waits for a yes on this Mac's screen; the token alone doesn't.
+            if parts.count == 5, parts[4] == "publishers" {
+                let publishers = HomeSpacePublishers.shared
+                var isAsking = false
+                if request.method == "POST" {
+                    guard request.body.count <= 4_096, let allowed = json?["allowed"] as? Bool,
+                          let tabID = (json?["tabID"] as? String).flatMap(UUID.init(uuidString:)) else {
+                        throw CantripHomeError(400, "Send {\"tabID\": \"…\", \"allowed\": true or false}.")
+                    }
+                    if allowed { isAsking = try publishers.requestAllow(tabID, manager: manager) } else { try publishers.revoke(tabID) }
+                } else if request.method != "GET" {
+                    throw CantripHomeError(405, "method not allowed")
+                }
+                sendJSON(publishers.payload(manager: manager), status: isAsking ? 202 : 200, on: connection)
+                return
+            }
             guard let id = UUID(uuidString: String(parts[4])), spaces.find(id) != nil else {
                 throw CantripHomeError(404, "space not found")
             }
@@ -198,6 +214,8 @@ extension RemoteControlServer {
                     "stateRevision": updated.stateRevision.uuidString,
                     "updatedAt": ISO8601DateFormatter().string(from: updated.updatedAt),
                 ], on: connection)
+            case "history" where parts.count == 6 && request.method == "GET":
+                sendJSON(try spaces.historyPayload(id), on: connection)
             case "data" where parts.count == 6:
                 guard request.method == "GET", let space = spaces.find(id) else {
                     throw CantripHomeError(405, "method not allowed")

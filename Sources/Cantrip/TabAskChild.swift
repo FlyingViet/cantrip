@@ -131,6 +131,7 @@ enum TabAskPolicy {
             // Reading tabs is fine; asking one (or anything else Cantrip does) isn't.
             if args.first == "tab" { return ["list", "read"].contains(args.dropFirst().first ?? "list") }
             if args.first == "env" { return ["list", "show"].contains(args.dropFirst().first ?? "list") }
+            if args.first == "space" { return ["list", "history"].contains(args.dropFirst().first ?? "") }
             return args.first == "handoffs"
         default:
             return false

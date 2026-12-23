@@ -183,6 +183,8 @@ final class CantripRemoteModel: ObservableObject {
     @Published var homeSpaces: [CantripSpaceSummary] = []
     @Published var homeSpacesSupported = true
     @Published var homeSpacesError: String?
+    /// Tabs the Mac lets publish Spaces; nil hides that setting (an older Mac).
+    @Published var homeSpacePublisherCount: Int?
     @Published var isLoadingHomeSpaces = false
     /// In-memory cache of the last loaded Space HTML/CSS/JS bundle per Space ID so re-opens and
     /// data-only refreshes skip re-downloading unchanged bundles when `bundleRevision` matches.
@@ -1211,6 +1213,7 @@ final class CantripRemoteModel: ObservableObject {
             homeSpaces = []
             homeSpacesSupported = true
             homeSpacesError = nil
+            homeSpacePublisherCount = nil
             homeSpacesFetched = nil
             cachedHomeSpaceBundles = [:]
             isLoadingHomeSpaces = false
@@ -1361,6 +1364,7 @@ final class CantripRemoteModel: ObservableObject {
             homeSpaces = []
             homeSpacesSupported = true
             homeSpacesError = nil
+            homeSpacePublisherCount = nil
             homeSpacesFetched = nil
             cachedHomeSpaceBundles = [:]
             isLoadingHomeSpaces = false

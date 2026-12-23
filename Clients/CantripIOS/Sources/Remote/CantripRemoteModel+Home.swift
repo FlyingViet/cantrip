@@ -396,6 +396,7 @@ extension CantripRemoteModel {
             let ordered = snapshot.spaces.filter(\.pinned) + snapshot.spaces.filter { !$0.pinned }
             if homeSpaces != ordered { homeSpaces = ordered }
             homeSpacesFetched = (snapshot.revision, ordered)
+            if homeSpacePublisherCount != snapshot.publisherCount { homeSpacePublisherCount = snapshot.publisherCount }
         } catch is CancellationError {
             return
         } catch CantripRemoteError.http(404, _) {

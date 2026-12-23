@@ -684,6 +684,7 @@ extension ChatSession {
                 promptMaterials.specialistCharacters = specialists.count
                 backendPrompt += "\n\n" + specialists
             }
+            if HomeSpacePublishers.shared.isAllowed(id) { backendPrompt += "\n\n" + HomeSpaceTabPublishing.guidance() }
         }
         if isFamiliarBot { return backendPrompt }
         let ambientStart = backendPrompt.utf8.count

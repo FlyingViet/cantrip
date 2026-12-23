@@ -132,8 +132,9 @@ boards) that run inside a hardened offline `WKWebView`.
   away; explicit user taps on safe `http(s)`, `mailto:`, or `tel:` `<a href>` links open externally
   in the OS browser or handler while keeping the Space sandboxed.
 - **Code edits are attended-only:** Only attended Home chat can create, edit, pin, or delete a
-  Space's HTML/CSS/JS. Unattended background runs can only send `statePatch` updates to keep an
-  existing Space's data fresh while you sleep.
+  Space's HTML/CSS/JS, plus the project tabs you allow (below), which can't delete, pin or unpin.
+  Unattended background runs can only send `statePatch` updates to keep an existing Space's data
+  fresh while you sleep.
 - **Read-only data bindings:** `data` uses the same verified `HomeViewSource` rules as Views
   (read-only MCP tools, agent policy checks, private-server tagging).
 - **Confirmation-gated actions:** Calling `cantrip.action.run(id)` or `cantrip.chat.ask(prompt)`
@@ -167,6 +168,34 @@ boards) that run inside a hardened offline `WKWebView`.
 - Updating state only: `{"id": "<space UUID>", "statePatch": {"key": "value"}}` (null removes a key).
 - Stored in `~/.cache/Cantrip/home/spaces.json` (`0600`).
 
+### Publishing from a project tab
+
+A project tab you allow publishes its own Spaces, so finished work doesn't wait for Home. It's off
+for every tab. Turn it on, or off again, in **Home, Spaces, Tabs That Can Publish** (iPhone, iPad and
+the Mac's Home window). Allowing a tab also takes **Allow** in a dialog on the Mac's own screen (from
+away, answer it with View Mac), because an agent on the Mac can read the pairing token; removing one
+takes effect at once. Agents still run as your macOS user, so this stops a tab from using Cantrip to
+allow itself, not a program that rewrites Cantrip's files or clicks the dialog.
+
+```sh
+cantrip space publish '{"id":"<space UUID>","bundlePath":"board.html","css":"","js":""}'
+cantrip space publish board.json      # or - for stdin; --json prints the result as JSON
+cantrip space list
+cantrip space history <space UUID>    # who published each revision, newest first
+```
+
+- It takes the JSON of the `cantrip-space` block and makes the same checks: schema, data sources,
+  actions (which still ask before they run), and `bundlePath` inside
+  `~/Library/Application Support/Cantrip/home/spaces/` with no `..`, outside path or link that leads out.
+- It prints the page and state revisions before and after.
+- An allowed tab can't delete, pin or unpin a Space, or change the agent that owns it.
+- Cantrip finds which tab is calling from the process that connects, never from the request.
+- Allowed tabs are told how to publish with each message. Home sees which tabs they are.
+- Each Space keeps who published its last 30 revisions, when, and what changed: **History** in the
+  Space's … menu. Repeated state updates by one publisher count as one.
+- The permission is kept in `~/Library/Application Support/Cantrip/home/space-publishers.json`
+  (`0600`). If that file can't be read, no tab may publish.
+
 ### Client bridge (`window.cantrip`)
 
 Every Space loads Cantrip's bundled iOS & iPhone Duo UI kit CSS (`.stack`, `.row`, `.grid`,
@@ -199,6 +228,10 @@ Every Space loads Cantrip's bundled iOS & iPhone Duo UI kit CSS (`.stack`, `.row
 - `POST /api/v1/home/spaces/<id>/pin` (`{"pinned": true|false}`)
 - `POST /api/v1/home/spaces/<id>/actions/<actionID>` (`{"confirmed": true, "input": "..."}`)
 - `DELETE /api/v1/home/spaces/<id>`
+- `GET /api/v1/home/spaces/<id>/history` — who published each revision
+- `GET /api/v1/home/spaces/publishers` — the tabs that may publish; `POST` with
+  `{"tabID": "...", "allowed": false}` removes one; `true` asks on the Mac's screen and answers 202 with
+  `asking` until someone answers (the Spaces list reports `publisherCount`)
 
 ## Proactive Suggestions & Scout (`cantrip-suggestion`)
 

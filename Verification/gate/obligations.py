@@ -23,7 +23,7 @@ if str(VERIFICATION) not in sys.path:
 
 from reference import (context_checkpoints, duo_sdk_settings, engine_recovery, familiar_approvals,  # noqa: E402
                        familiar_roundups, handoff_proved_later, limit_phrases, model_scoped_limits, replay_window,
-                       reply_checkpoints, turn_contract)
+                       reply_checkpoints, space_publishing, turn_contract)
 from specs import engine  # noqa: E402
 from specs.backend_failover import BackendFailoverLifecycle  # noqa: E402
 from specs.prompt_delivery import InputPromptDelivery  # noqa: E402
@@ -378,6 +378,27 @@ def differential(swift: Optional[dict]) -> List[Result]:
         Control("the behaviour before the status check (any card could be approved again)", bool(caught),
                 f"{len(caught)} decisions disagree with the reference" if caught else "no disagreement"),
         json.dumps(bad[0], sort_keys=True) if bad else "", "swift-host"))
+
+    space_rows = (artifacts.get("space_publishing.json") or {}).get("rows") or []
+    space_bad = space_publishing.mismatches(space_rows)
+    space_kinds = [
+        ("diff-space-publishing-needs-permission", "only the tab the owner allowed publishes, and a refusal changes nothing",
+         {"check_permission": False}, "any open tab may publish"),
+        ("diff-space-publishing-tab-is-not-home", "an allowed tab can't delete, pin, unpin or give away a Space",
+         {"like_home": True}, "an allowed tab may do all that Home's block can"),
+        ("diff-space-publishing-confined", "an allowed tab's page comes only from inside the spaces folder (no outside "
+         "path, traversal or link)", {"confine": False}, "`bundlePath` is read from wherever it leads"),
+    ]
+    for ident, claim, variant, broken in space_kinds:
+        caught = space_publishing.mismatches(space_rows, **variant)
+        results.append(Result(
+            ident, "DIFFERENTIAL", bool(space_rows) and not space_bad,
+            f"{len(space_rows)} publishes (6 callers, 15 kinds) through the real host: {claim}, as the reference decides"
+            if space_rows and not space_bad else (f"{len(space_bad)} of {len(space_rows)} decisions disagree" if space_rows else "no recording"),
+            Control(broken, bool(caught),
+                    f"{len(caught)} decisions disagree with the reference, first: {json.dumps(caught[0]['event'], sort_keys=True)}"
+                    if caught else "no disagreement"),
+            json.dumps(space_bad[0], sort_keys=True) if space_bad else "", "swift-host"))
 
     later_rows = (artifacts.get("handoff_proved_later.json") or {}).get("rows") or []
 
@@ -1010,6 +1031,10 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "names its delivery address or isn't shown"),
         suite("suite-familiar-approvals", ["FamiliarApprovalXCTests"],
               "Familiar's Approve with an edit, long requests kept whole or refused, refused edits, Dismiss suppression and the Scout's open scope"),
+        suite("suite-space-publishing", ["HomeSpacePublishingXCTests"],
+              "`cantrip space publish` from the built binary, run as a tab's own process: refused until the paired owner "
+              "allows the tab, then the stored page revision changes and the history names the tab; delete, unpin and "
+              "pages outside the folder are refused; a claimed caller is ignored"),
         suite("suite-context-checkpoints", ["ContextCheckpointXCTests"],
               "a long turn on the real ChatSession continues in a fresh backend session from its checkpoint as one run "
               "and one telemetry turn with its segments; a held lease, background work, an unsupported backend and the "
