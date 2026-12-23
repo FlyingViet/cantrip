@@ -184,6 +184,14 @@ enum ClusterWorkspace {
         return Export(work: work, root: root, hasBundle: hasBundle, stayed: stayed)
     }
 
+    /// Keeps what a tab did in this folder after another device took it over: a commit only this device has.
+    static func keepOrphan(_ folder: String, id: UUID, epoch: Int) throws -> String? {
+        guard let root = root(of: folder), let head = line(root, ["rev-parse", "--verify", "HEAD^{commit}"]) else { return nil }
+        let tree = try snapshot(root).tree, ref = "refs/cantrip/orphan/\(id.uuidString.lowercased())-\(epoch)"
+        try git(root, ["update-ref", ref, try git(root, ["commit-tree", tree, "-p", head, "-m", "Work of a tab that another device took over"]).text])
+        return ref
+    }
+
     // MARK: The device that takes the tab
 
     struct Place: Equatable { var root: String; var have: [String]; var cloned: Bool }
@@ -240,9 +248,9 @@ enum ClusterWorkspace {
     private static func ref(_ id: UUID) -> String { "refs/cantrip/moved/\(id.uuidString.lowercased())" }
 
     /// Brings the bundle in and gives the tab a folder. The folder it left is only checked here:
-    /// nothing in it changes until the move is final.
+    /// nothing in it changes until the move is final. `trusted`: the coordinator sent it.
     static func receive(_ work: Work, id: UUID, bundle: URL?, repository: String, left: Left?, epoch: Int, worktrees: URL = CantripPaths.cache("worktrees"),
-                        keepRef: Bool = false) throws -> Restored {
+                        keepRef: Bool = false, trusted: Bool = true) throws -> Restored {
         if keepRef {
             // Brought in earlier by the same move.
         } else if let bundle {
@@ -263,7 +271,8 @@ enum ClusterWorkspace {
             let free = (try? git(repository, ["worktree", "list", "--porcelain"]).text.split(separator: "\n").contains("branch refs/heads/\(branch)")) == false
             let old = line(repository, ["rev-parse", "--verify", "-q", "refs/heads/\(branch)"])
             let forwards = old == nil || (try? git(repository, ["merge-base", "--is-ancestor", old!, work.head])) != nil
-            let name = free && forwards ? branch : "cantrip/moved/\(branch)-\(id.uuidString.lowercased().prefix(8))"
+            // Only this device's own word moves a branch it already had.
+            let name = free && forwards && (trusted || old == nil || old == work.head) ? branch : "cantrip/moved/\(branch)-\(id.uuidString.lowercased().prefix(8))"
             try git(repository, ["branch", "-f", "--no-track", name, work.head])
             try git(repository, ["worktree", "add", "-q", "--no-checkout", root, name], timeout: 300)
             actual = name
@@ -279,7 +288,10 @@ enum ClusterWorkspace {
 
     private static func join(_ root: String, _ sub: String) -> String {
         let folder = sub.isEmpty ? root : (root as NSString).appendingPathComponent(sub)
-        return FileManager.default.fileExists(atPath: folder) ? folder : root
+        // What arrived may hold a link that leads out of the project.
+        guard let real = realpath(folder, nil), let top = realpath(root, nil) else { return root }
+        defer { free(real); free(top) }
+        return (String(cString: real) + "/").hasPrefix(String(cString: top) + "/") ? folder : root
     }
 
     /// The folder is as the tab left it, so its newer state can go back in without losing anything.

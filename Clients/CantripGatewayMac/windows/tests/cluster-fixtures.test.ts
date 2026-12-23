@@ -10,7 +10,7 @@ import { cryptoReady, generateDeviceKey, hashHex, sign } from "../src/main/host/
 import { ClusterKernel, type SecretEnvelope } from "../src/main/host/cluster/kernel";
 import { approvalText, auditText, checkProtocol, removalText, requestAuthText, sanitizeCapabilities, settingText } from "../src/main/host/cluster/protocol";
 import { mulberry32, place, randomScenario } from "../src/main/host/cluster/placement";
-import { beginIntent, checkSession, finishIntent, intents, moveSession, placedSessions, recoverSession, repositoryRemote, setSessionClosed, session } from "../src/main/host/cluster/sessions";
+import { beginIntent, checkSession, finishIntent, intents, moveSession, placedSessions, recoverSession, repositoryRemote, returnSessions, setSessionClosed, session } from "../src/main/host/cluster/sessions";
 import { migrateWorkers } from "../src/main/host/cluster/migration";
 
 const FIXTURE = join(__dirname, "..", "..", "..", "..", "Tests", "Fixtures", "cluster", "parity.json");
@@ -123,6 +123,23 @@ function sessionScript() {
     { op: "begin", id: "tab-1", device: "desk-a", epoch: 4, intent: "i-8", key: KEY("message"), at: 252 },
     { op: "begin", id: "tab-1", device: "desk-a", epoch: 4, intent: "i-9", key: KEY("deploy"), at: 3_000_000_000 },
     { op: "begin", id: "tab-9", device: "desk-a", epoch: 0, intent: "i-9", key: KEY("deploy"), at: 3_000_000_001 },
+    // One whose turn ended before its result was seen may have happened too.
+    { op: "move", id: "tab-1", from: "desk-a", to: "desk-b", epoch: 4 },
+    { op: "begin", id: "tab-1", device: "desk-b", epoch: 5, intent: "i-10", key: KEY("ten"), at: 3_000_000_010 },
+    { op: "finish", id: "tab-1", device: "desk-b", intent: "i-10", state: "done", at: 3_000_000_011 },
+    { op: "begin", id: "tab-1", device: "desk-b", epoch: 5, intent: "i-11", key: KEY("eleven"), at: 3_000_000_012 },
+    { op: "finish", id: "tab-1", device: "desk-b", intent: "i-11", state: "ended", at: 3_000_000_013 },
+    { op: "recover", id: "tab-1", from: "desk-b", to: "desk-a", epoch: 5, at: 3_000_000_005 },
+    // A removed device: its tab is what it was when it left.
+    { op: "move", id: "tab-1", from: "desk-a", to: "desk-b", epoch: 6 },
+    { op: "begin", id: "tab-1", device: "desk-b", epoch: 7, intent: "i-12", key: KEY("twelve"), at: 3_000_000_020 },
+    { op: "finish", id: "tab-1", device: "desk-b", intent: "i-12", state: "done", at: 3_000_000_021 },
+    { op: "begin", id: "tab-1", device: "desk-b", epoch: 7, intent: "i-13", key: KEY("thirteen"), at: 3_000_000_022 },
+    { op: "finish", id: "tab-1", device: "desk-b", intent: "i-13", state: "ended", at: 3_000_000_023 },
+    { op: "begin", id: "tab-1", device: "desk-b", epoch: 7, intent: "i-14", key: KEY("fourteen"), at: 3_000_000_024 },
+    { op: "return", id: "tab-1", device: "desk-b" },
+    { op: "begin", id: "tab-1", device: "desk-a", epoch: 8, intent: "i-15", key: KEY("twelve"), at: 3_000_000_030 },
+    { op: "begin", id: "tab-1", device: "desk-a", epoch: 8, intent: "i-16", key: KEY("thirteen"), at: 3_000_000_031 },
   ];
   return steps.map((s) => {
     let result = "ok";
@@ -132,6 +149,7 @@ function sessionScript() {
       else if (s.op === "recover") recoverSession(k, s.id, s.from!, s.to!, s.epoch!, s.at!);
       else if (s.op === "begin") result = beginIntent(k, s.intent!, s.id, s.device!, s.epoch!, "deploy", s.key!, s.at!) ?? "ok";
       else if (s.op === "finish") finishIntent(k, s.intent!, s.id, s.device!, s.state!, s.at!);
+      else if (s.op === "return") returnSessions(k, s.device!);
       else setSessionClosed(k, s.id, true);
     } catch (e) {
       result = (e as { code: string }).code;

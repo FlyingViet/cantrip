@@ -760,6 +760,36 @@ stops the turn, cannot push to the session ref, and keeps its local work as an
 orphan ref for manual recovery. External actions with no recorded result are
 surfaced, never repeated.
 
+### 9.7 As built in phase 2
+
+Where the build is more exact than, or differs from, 9.1 to 9.6:
+
+- **Copies go out more often than checkpoints.** A runner sends one when the tab
+  arrives, when a turn starts and ends, and after a finished step at most once a
+  minute (a tenth of the time for a project that takes long to pack). A backend
+  writes a context checkpoint too rarely to bound the loss. The coordinator keeps
+  one whole copy per tab and no peer does.
+- **A recovery lands on the coordinator**, where the copy is. From there the tab
+  moves on like any other. The grace period is three minutes, and this device's own
+  sleep doesn't count towards it.
+- **Only a tab that was working is recovered by itself.** An idle one waits for its
+  device; choosing the main device brings it home from its copy.
+- **A runner that restarts starts nothing** until the coordinator's signed answer
+  says that the tab is still its own. The answer and the take-over hold the same
+  kernel lock, so one of them comes first.
+- **A tab that turns private takes its copy back**, and there is nothing to go on
+  from afterwards. It still asks the coordinator before it acts outside its device,
+  without saying what it does, so it can't act beside a tab that went on.
+- **Event numbers jump by 100,000 on a recovery.** A client may have seen numbers
+  the lost device gave out after its last copy.
+- **A device that is removed or leaves** stops the tabs it runs and keeps them as
+  its own. The coordinator reopens each as it was when it left, and asks before
+  anything the device did since is done again.
+- A member is a device the owner approved, and what its agents wrote becomes part of
+  a tab's context when it comes home. What it sends can't widen the tab's
+  permissions, open another project, leave the project's folder through a link or
+  move a branch the main device already had.
+
 ---
 
 ## 10. Device onboarding and offboarding

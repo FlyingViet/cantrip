@@ -48,8 +48,20 @@ struct TabBundle: Codable {
         }
     }
 
-    /// Reads the tab off the main thread. Refuses a tab that read private data, whoever asks.
     static func make(_ head: Head, device: String, work: ClusterWorkspace.Work?, stayed: [String], store: StateStore = .shared, now: Date = Date()) throws -> Data {
+        var bundle = try collect(head, device: device, store: store, now: now)
+        (bundle.work, bundle.stayed) = (work, stayed)
+        return try bundle.sealed()
+    }
+
+    func sealed() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        return SecretRedaction.redact(try encoder.encode(self))
+    }
+
+    /// Reads the tab off the main thread; its files are added afterwards. Refuses a tab that read private data, whoever asks.
+    static func collect(_ head: Head, device: String, store: StateStore = .shared, now: Date = Date()) throws -> TabBundle {
         if let reason = TabPin.scan(head.id, store: store) { throw ClusterError(code: "pinned", message: reason, status: 409) }
         guard SecretRedaction.isLoaded else { throw ClusterError(code: "secrets", message: "Cantrip hasn't loaded your saved secrets yet, so it can't keep them out of the move. Try again in a moment.", status: 409) }
         let d = UserDefaults.standard, id = head.id
@@ -72,15 +84,12 @@ struct TabBundle: Codable {
         }
         let messages = try store.loadMessages(sessionID: id)
         guard messages.count == store.countMessages(sessionID: id) else { throw ClusterError(code: "pinned", message: TabPin.unreadable, status: 409) }
-        let bundle = TabBundle(id: id, fromDevice: device, fromPath: head.workdir, fromCache: CantripPaths.cache.path,
-                               settings: try PropertyListSerialization.data(fromPropertyList: settings, format: .xml, options: 0),
-                               messages: messages, events: events, lastSeq: store.latestSeq(for: id), queuePaused: head.queuePaused,
-                               outcome: d.data(forKey: TabDefaults.lastRunOutcome(id)), deleted: d.stringArray(forKey: TabDefaults.deletedMessages(id)) ?? [],
-                               work: work, stayed: stayed, backend: head.backend.rawValue, backendInherited: head.inherited, attachments: attachments,
-                               checkedAt: now.timeIntervalSince1970)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.withoutEscapingSlashes]
-        return SecretRedaction.redact(try encoder.encode(bundle))
+        return TabBundle(id: id, fromDevice: device, fromPath: head.workdir, fromCache: CantripPaths.cache.path,
+                         settings: try PropertyListSerialization.data(fromPropertyList: settings, format: .xml, options: 0),
+                         messages: messages, events: events, lastSeq: store.latestSeq(for: id), queuePaused: head.queuePaused,
+                         outcome: d.data(forKey: TabDefaults.lastRunOutcome(id)), deleted: d.stringArray(forKey: TabDefaults.deletedMessages(id)) ?? [],
+                         work: nil, stayed: [], backend: head.backend.rawValue, backendInherited: head.inherited, attachments: attachments,
+                         checkedAt: now.timeIntervalSince1970)
     }
 
     static func read(_ data: Data, id: UUID, cache: String = CantripPaths.cache.path) throws -> TabBundle {
@@ -103,6 +112,20 @@ struct TabBundle: Codable {
     func startsByItself() -> (run: String?, queue: [String]) {
         let state = RunJournal.recoveryState(from: events.compactMap { TabPin.decode(Data($0.payload.utf8)) })
         return (state?.activeRun.flatMap { $0.stoppedOnFailure ? nil : $0.prompt }, state?.queued.map(\.text) ?? [])
+    }
+
+    /// A client may have seen numbers the lost device gave out after this copy, so the tab goes on well
+    /// past them and the client asks for the tab anew.
+    static let seqLeap: UInt64 = 100_000
+
+    /// This copy is all there is of the tab: its device was lost. The open run says so.
+    mutating func recovered(seq: UInt64, reason: String, now: Date = Date()) throws {
+        lastSeq = max(lastSeq, seq) + Self.seqLeap
+        guard let run = events.last(where: { $0.kind == RunJournal.EventKind.turnStarted.rawValue })?.run, startsByItself().run != nil else { return }
+        var event = RunJournal.Event(sessionID: id, runID: run, kind: .interruption)
+        event.reason = reason
+        events.append(Event(seq: lastSeq, at: now.timeIntervalSince1970, run: run, kind: event.kind.rawValue, message: nil,
+                            payload: String(decoding: try RunJournal.encoder.encode(event), as: UTF8.self)))
     }
 
     /// How the coordinator remembers a request it knew of, without keeping its text.

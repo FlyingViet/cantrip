@@ -30,6 +30,7 @@ from specs.backend_failover import BackendFailoverLifecycle  # noqa: E402
 from specs.prompt_delivery import InputPromptDelivery  # noqa: E402
 from specs.relay_identity import MCPRelayIdentity  # noqa: E402
 from specs.session_move import SessionMove  # noqa: E402
+from specs.session_ownership import SessionOwnership  # noqa: E402
 from specs.sse_resync import SSEResyncReplay  # noqa: E402
 from specs.steering_note_delivery import SteeringNoteDelivery  # noqa: E402
 
@@ -46,6 +47,7 @@ SPECS: Dict[str, Callable] = {
                                                         c.get("Backends", ("ClaudeCode", "Codex", "Copilot")), **v),
     "SessionMove": lambda c, **v: SessionMove(c.get("MaxEpoch", 7), **v),
     "SteeringNoteDelivery": lambda c, **v: SteeringNoteDelivery(c.get("Notes", ("n1", "n2")), **v),
+    "SessionOwnership": lambda c, **v: SessionOwnership(c.get("MaxEpoch", 4), c.get("MaxStep", 3), **v),
 }
 BROKEN_INVARIANT = {
     "BackendFailoverLifecycle": "NoSilentEmptySuccess",
@@ -54,10 +56,11 @@ BROKEN_INVARIANT = {
     "MCPRelayIdentity": "EveryLegitimateSpawnAccepted",
     "SessionMove": "OnlyTheOwnerWorks",
     "SteeringNoteDelivery": "NoNoteLost",
+    "SessionOwnership": "NoStaleAppend",
 }
 FOLDED_SPECS = ("DuplexVoiceLifecycle", "ChildTabMergeRollout")
 # Checked by TLC with a broken variant; no executable form until the code they describe exists.
-DESIGN_SPECS = ("CoordinatorLease", "StandbyPromotion", "SessionOwnership")
+DESIGN_SPECS = ("CoordinatorLease", "StandbyPromotion")
 
 
 # --- MODEL CHECKED ----------------------------------------------------------------------------
@@ -1169,7 +1172,10 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "failed move, a message sent on the way or a restart the tab runs on exactly one device; a working tab "
               "moves at its next step and does each of its six steps once, goes on where it was when the move comes to "
               "nothing, and a run only the other device knows of waits instead of starting by itself; what each step "
-              "did outside its device is recorded once, under the device that did it, with its result"),
+              "did outside its device is recorded once, under the device that did it, with its result; a device killed in "
+              "the middle of a turn has its task go on here from its last copy, and started again it does nothing until "
+              "told, is refused and keeps its work apart; what it did outside asks before it happens again, an idle tab "
+              "waits, a private one leaves no copy, and a removed device stops its tabs"),
         suite("suite-cluster-services", ["ClusterServicesXCTests"],
               "where a service may run, on the macOS kernel: the same 200 choices, reasons and 11 registries as the "
               "Windows host's fixture, and 20,000 random clusters in which simulator, signing and private work never "
@@ -1196,13 +1202,15 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "what this build says; CI and the release script replay it against the previous release, both ways"),
         suite("suite-cluster-workspace", ["ClusterWorkspaceXCTests"],
               "a project between real repositories: uncommitted work arrives, ignored files, large files and "
-              "credentials don't, nothing is pushed, a changed folder isn't overwritten and unsafe remotes are refused"),
+              "credentials don't, nothing is pushed, a changed folder isn't overwritten, unsafe remotes are refused, a "
+              "member's tree can't lead out of its project or move a branch, and a lost device's work is kept in a commit"),
         suite("suite-cluster-tab-rules", ["ClusterTabRulesXCTests"],
               "private tools pin a tab and ordinary ones don't, a benchmark's script counts under another program's "
               "name and an unreadable process list counts as one, a tool server's paths become this Mac's, a run this "
               "Mac never saw waits when its tab comes home, the relay takes each result once, only from the device "
               "it asked, a push, deploy, message or changing tool is recorded and local work isn't, and a device that "
-              "lost a tab can't say it acts for it while the new one hears that an action may repeat"),
+              "lost a tab can't say it acts for it while the new one hears that an action may repeat; a copy is kept only "
+              "whole and only from the device that runs the tab, and a private tab on a member still asks before it acts"),
         suite("suite-cluster-pake", ["ClusterPAKEXCTests"],
               "the code exchange for adopting a device reproduces the CPace draft's vectors, and the same proofs and "
               "sealed messages as the Windows host; a wrong code, another context, swapped labels, a reflected or "

@@ -22,27 +22,41 @@ enum OutsideActions {
     nonisolated(unsafe) private static var role: Role?
     nonisolated(unsafe) private static var open: [UUID: [Open]] = [:]
 
+    /// Tabs stopped because this device left its cluster: nothing their last turn still tries gets out.
+    nonisolated(unsafe) private static var fenced: Set<UUID> = []
+
+    static func fence(_ tabs: Set<UUID>) { lock.withLock { fenced.formUnion(tabs) } }
+    static func turnStarted(_ tab: UUID) { lock.withLock { if !fenced.isEmpty { fenced.remove(tab) } } }
+
     static func setRole(_ new: Role?) { lock.withLock { role = new; if new == nil { open = [:] } } }
 
     static func key(_ tab: UUID, _ text: String) -> String { ClusterCrypto.hashHex("\(tab.uuidString)\n\(text)") }
 
     /// Called last for every tool call that may run, from any thread but never while a kernel is held.
     static func gate(_ request: CantripHomeActionRequest, tab: UUID?, label: String, workdir: String, _ outcome: AgentPolicyOutcome) -> AgentPolicyOutcome {
-        guard let tab, let role = lock.withLock({ role }) else { return outcome }
+        guard let tab else { return outcome }
         if case .deny = outcome { return outcome }
-        // Its tab can't be picked up elsewhere, and what it does stays here.
-        if case .member(_, let runner) = role, runner.state.hosted[tab.uuidString] == nil { return outcome }
-        if TabPin.reason(tab) != nil { return outcome }
+        let (current, stopped) = lock.withLock { (role, fenced.contains(tab)) }
+        if stopped, CantripHomeActionPolicy.outsideAction(request, workdir: workdir) != nil {
+            return .deny(reason: "This device left its cluster, and this task was stopped. Stop.", by: "Cantrip cluster")
+        }
+        guard let role = current else { return outcome }
+        let own = TabPin.reason(tab) != nil || StateStore.shared.isRevoked(tab)
+        if case .member(_, let runner) = role {
+            if runner.state.hosted[tab.uuidString] == nil { return outcome }
+        } else if own { return outcome } // Its tab can't be picked up elsewhere, and what it does stays here.
         guard let action = CantripHomeActionPolicy.outsideAction(request, workdir: workdir) else { return outcome }
-        let key = key(tab, action.text)
+        // A member's private tab still asks first, or it could act after the tab went on from an older copy.
+        // Not even a hash of what it does leaves the device.
+        let key = key(tab, own ? UUID().uuidString : action.text)
         let (id, new) = lock.withLock { () -> (String, Bool) in
-            if let same = open[tab]?.first(where: { $0.key == key }) { return (same.id, false) }
+            if let same = open[tab]?.first(where: { $0.key == key || own && $0.kind == action.kind && $0.match == action.match }) { return (same.id, false) }
             let id = UUID().uuidString
             open[tab, default: []].append(Open(id: id, kind: action.kind, key: key, match: action.match))
             return (id, true)
         }
         do {
-            guard let earlier = try begin(role, id: id, tab: tab, kind: action.kind, key: key) else { return outcome }
+            guard let earlier = try begin(role, id: id, tab: tab, kind: action.kind, key: key, own: own) else { return outcome }
             let known = earlier == "known"
             Log.write("cluster-intent: \(tab.uuidString.prefix(8)) \(action.kind) may repeat one that is \(earlier); asking")
             var detail = known ? "This tab's earlier device did this after its last saved step, before it was lost." : "This tab's earlier device was lost while it did this, so it may have happened already."
@@ -84,13 +98,13 @@ enum OutsideActions {
 
     private static func now() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 
-    private static func begin(_ role: Role, id: String, tab: UUID, kind: String, key: String) throws -> String? {
+    private static func begin(_ role: Role, id: String, tab: UUID, kind: String, key: String, own: Bool) throws -> String? {
         switch role {
         case .coordinator(let host):
             return try host.withKernel { k in try k.beginIntent(id, session: tab.uuidString, deviceId: k.coordinatorId ?? "", epoch: k.session(tab.uuidString).epoch, kind: kind, key: key, now: now()) } ?? nil
         case .member(let member, let runner):
             guard let epoch = runner.state.hosted[tab.uuidString]?.epoch else { throw ClusterError(code: "stale-session", message: "This tab no longer runs on this device.", status: 409) }
-            let answer = try wait { try await send(member, ["op": "begin", "id": id, "session": tab.uuidString, "epoch": epoch, "kind": kind, "key": key], timeout: 10) }
+            let answer = try wait { try await send(member, ["op": "begin", "id": id, "session": tab.uuidString, "epoch": epoch, "kind": kind, "key": key, "private": own], timeout: 10) }
             return answer["earlier"] as? String
         }
     }
@@ -146,6 +160,7 @@ enum OutsideActions {
 enum OutsideActions {
     static func gate(_ request: CantripHomeActionRequest, tab: UUID?, label: String, workdir: String, _ outcome: AgentPolicyOutcome) -> AgentPolicyOutcome { outcome }
     static func note(_ activity: ToolActivity, tab: UUID) {}
+    static func turnStarted(_ tab: UUID) {}
     static func turnEnded(_ tab: UUID) {}
 }
 #endif

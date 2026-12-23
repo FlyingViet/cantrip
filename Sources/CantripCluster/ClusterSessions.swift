@@ -97,7 +97,7 @@ extension ClusterKernel {
     }
 
     /// Gives a tab whose device is lost to another one, which starts from the copy sent at `shippedAt`.
-    /// What the lost device began and never reported is `unknown`; what it finished after that copy is `known`.
+    /// What the lost device began and never reported, or saw no result of, is `unknown`; what it finished after that copy is `known`.
     @discardableResult
     public func recoverSession(_ id: String, from: String, to: String, epoch: Int, shippedAt: Int64) throws -> Int {
         try moveSession(id, from: from, to: to, epoch: epoch, lostSince: shippedAt)
@@ -119,7 +119,7 @@ extension ClusterKernel {
                        [.text(id), .text(to), .int(Int64(epoch + 1))])
             if let lostSince {
                 try db.run("UPDATE intents SET state = 'known' WHERE session_id = ? AND state = 'done' AND at >= ?", [.text(id), .int(lostSince)])
-                try db.run("UPDATE intents SET state = 'unknown' WHERE session_id = ? AND state = 'open'", [.text(id)])
+                try db.run("UPDATE intents SET state = 'unknown' WHERE session_id = ? AND (state = 'open' OR state = 'ended' AND at >= ?)", [.text(id), .int(lostSince)])
             }
             try db.exec("COMMIT")
             return epoch + 1
@@ -143,6 +143,10 @@ extension ClusterKernel {
 
     /// A removed device's tabs go back to the coordinator, one epoch on: it keeps what it had when they left.
     func returnSessions(of deviceId: String) throws {
+        // Nothing it did since is in that.
+        let since = "device_id = ? AND epoch = (SELECT epoch FROM sessions WHERE sessions.id = session_id AND sessions.device_id = intents.device_id)"
+        try db.run("UPDATE intents SET state = 'known' WHERE state = 'done' AND \(since)", [.text(deviceId)])
+        try db.run("UPDATE intents SET state = 'unknown' WHERE state = 'ended' AND \(since)", [.text(deviceId)])
         try db.run("UPDATE intents SET state = 'unknown' WHERE state = 'open' AND device_id = ?", [.text(deviceId)])
         try db.run("UPDATE sessions SET device_id = ?, epoch = epoch + 1 WHERE device_id = ?", [.text(coordinatorId ?? ""), .text(deviceId)])
         try db.run("DELETE FROM repository_paths WHERE device_id = ?", [.text(deviceId)])
@@ -182,6 +186,11 @@ extension ClusterKernel {
         try db.run("UPDATE intents SET state = ?, at = ? WHERE id = ?", [.text(state), .int(now), .text(id)])
         // The owner let it happen again: the earlier one is settled.
         if state == "done" { try db.run("UPDATE intents SET state = 'ended' WHERE session_id = ? AND key = ? AND state IN ('unknown', 'known')", [.text(session), .text(row.key)]) }
+    }
+
+    /// Whether something a lost or removed device did may still be done a second time.
+    public func hasUnsettledIntents() -> Bool {
+        ((try? db.rows("SELECT 1 AS one FROM intents WHERE state IN ('unknown', 'known') LIMIT 1", [])) ?? []).isEmpty == false
     }
 
     public func intents(_ session: String) -> [SessionIntent] {

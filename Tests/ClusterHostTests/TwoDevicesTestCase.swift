@@ -11,7 +11,8 @@ class TwoDevicesTestCase: XCTestCase {
     final class Cluster {
         let dir = URL(fileURLWithPath: String(cString: realpath(NSTemporaryDirectory(), nil))).appendingPathComponent("two-devices-\(UUID().uuidString)")
         let device: TestDevice
-        let second = Process()
+        private(set) var second = Process()
+        private let address: (port: Int, coordinator: String)
         let defaults = "cantrip-two-devices-\(UUID().uuidString)"
         private let restore: () -> Void
 
@@ -33,19 +34,26 @@ class TwoDevicesTestCase: XCTestCase {
             let port = Int.random(in: 22_000...43_000)
             device = try TestDevice(folder: dir.appendingPathComponent("a"), name: "desk-a", port: port, token: UUID().uuidString) { nil }
             ClusterSettings.start()
-            try start(port: port + 1, coordinator: "http://127.0.0.1:\(port)")
+            address = (port + 1, "http://127.0.0.1:\(port)")
+            try start()
         }
 
-        private func start(port: Int, coordinator: String) throws {
-            let there = dir.appendingPathComponent("b").path
+        /// Power off, not a quit: nothing on it gets to say goodbye.
+        func kill() { Darwin.kill(second.processIdentifier, SIGKILL); second.waitUntilExit() }
+
+        /// Also starts it again after `kill`, with the same home.
+        func start() throws {
+            let there = dir.appendingPathComponent("b").path, (port, coordinator) = address
+            if second.processIdentifier != 0 { second = Process() }
             second.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
             second.arguments = ["xctest", "-XCTest", "ClusterHostTests.ClusterSecondDevice", Bundle(for: TwoDevicesTestCase.self).bundlePath]
             second.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("XCTest") }
                 .merging(["HOME": there, "CFFIXED_USER_HOME": there, "CANTRIP_TWO_DEVICES_FOLDER": there,
-                          "CANTRIP_TWO_DEVICES_PORT": "\(port)", "CANTRIP_TWO_DEVICES_DEFAULTS": defaults, "CANTRIP_TWO_DEVICES_COORDINATOR": coordinator]) { $1 }
+                          "CANTRIP_TWO_DEVICES_PORT": "\(port)", "CANTRIP_TWO_DEVICES_DEFAULTS": defaults, "CANTRIP_TWO_DEVICES_COORDINATOR": coordinator, "CANTRIP_XCTEST_HOME_NAME": "b"]) { $1 }
             let log = dir.appendingPathComponent("b.log")
-            FileManager.default.createFile(atPath: log.path, contents: nil)
+            if !FileManager.default.fileExists(atPath: log.path) { FileManager.default.createFile(atPath: log.path, contents: nil) }
             let out = try FileHandle(forWritingTo: log)
+            try out.seekToEnd()
             (second.standardOutput, second.standardError) = (out, out)
             try second.run()
         }
@@ -86,7 +94,7 @@ class TwoDevicesTestCase: XCTestCase {
     }
 
     override func tearDown() async throws {
-        if let run = testRun, run.totalFailureCount > 0 { print("SECOND DEVICE:", (try? String(contentsOf: dir.appendingPathComponent("b.log"), encoding: .utf8))?.suffix(6_000) ?? "") }
+        if let run = testRun, run.totalFailureCount > 0, Self.shared != nil { print("SECOND DEVICE:", (try? String(contentsOf: dir.appendingPathComponent("b.log"), encoding: .utf8))?.suffix(6_000) ?? "") }
     }
 
     override class func tearDown() {

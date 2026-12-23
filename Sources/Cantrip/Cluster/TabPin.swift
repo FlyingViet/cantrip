@@ -43,6 +43,9 @@ enum TabPin {
         reason(tool: a.toolName, input: [a.input, a.terminalCommand].compactMap { $0 }.joined(separator: "\n")) ?? a.children.lazy.compactMap { reason($0) }.first
     }
 
+    /// A step that still runs isn't noted yet, and may have written what it read to a file.
+    static func readsPrivateNow(_ a: ToolActivity) -> Bool { a.state == .running && reason(a) != nil }
+
     private static func reason(_ a: RunJournal.Activity) -> String? {
         reason(tool: a.toolName, input: [a.input, a.terminalCommand].compactMap { $0 }.joined(separator: "\n")) ?? a.children.lazy.compactMap { reason($0) }.first
     }

@@ -24,12 +24,13 @@ final class ScriptedBackend: Backend, @unchecked Sendable {
     }
 
     /// Six steps, each a line in `steps.txt`. It goes on after the lines that are there, as an agent does that checks what is done.
-    private func longTask(_ workdir: String, _ onEvent: @escaping (BackendEvent) -> Void) {
+    /// `inside`: none of them does anything outside the device.
+    private func longTask(_ workdir: String, inside: Bool, _ onEvent: @escaping (BackendEvent) -> Void) {
         lock.withLock { (live, asked) = (true, false) }
         let file = URL(fileURLWithPath: workdir).appendingPathComponent("steps.txt")
         let done = ((try? String(contentsOf: file, encoding: .utf8)) ?? "").split(separator: "\n").count
         for step in (done + 1)...max(done + 1, 6) where step <= 6 {
-            let command = Self.command(step), verdict = mayRun(command, workdir)
+            let command = inside ? "echo step \(step)" : Self.command(step), verdict = mayRun(command, workdir)
             guard case .allow = verdict else {
                 try? "\(verdict)".write(to: file.deletingLastPathComponent().appendingPathComponent("refused.txt"), atomically: true, encoding: .utf8)
                 lock.withLock { live = false }
@@ -59,7 +60,7 @@ final class ScriptedBackend: Backend, @unchecked Sendable {
             let line = (try? JSONSerialization.data(withJSONObject: ["prompt": request.prompt, "user": request.userMessage, "workdir": workdir, "previousTurns": turns])) ?? Data()
             let old = (try? Data(contentsOf: log)) ?? Data()
             try? (old + line + Data("\n".utf8)).write(to: log)
-            if (request.prompt + request.userMessage).contains("six steps") { return longTask(workdir, onEvent) }
+            if (request.prompt + request.userMessage).contains("six steps") { return longTask(workdir, inside: request.prompt.contains("inside") || request.userMessage.contains("inside"), onEvent) }
             let step = { Thread.sleep(forTimeInterval: 0.12) } // A real turn takes time, so its frames aren't one burst.
             onEvent(.status("Thinking")); step()
             onEvent(.thinkingDelta("Looking at the folder.")); step()
@@ -184,7 +185,11 @@ final class ClusterSecondDevice: XCTestCase {
         let standard = try XCTUnwrap(class_getClassMethod(UserDefaults.self, #selector(getter: UserDefaults.standard)))
         method_exchangeImplementations(standard, try XCTUnwrap(class_getClassMethod(UserDefaults.self, #selector(UserDefaults.cantripSecondDevice))))
         XCTAssertTrue(UserDefaults.standard === Self.ownDefaults)
+        // "copies": seconds between two copies for the main device.
+        TabShipper.shared.everySeconds = (try? String(contentsOf: folder.appendingPathComponent("copies"), encoding: .utf8)).flatMap(Double.init) ?? 60
         func exists(_ name: String) -> Bool { FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path) }
+        // Its tabs come back through the cluster, with the scripted backend.
+        CantripPaths.defaults.set([String](), forKey: "openSessionIDs")
         let device = try TestDevice(folder: folder, name: "desk-b", port: port, token: UUID().uuidString) {
             FileManager.default.fileExists(atPath: folder.appendingPathComponent("benchmark").path) ? "example-bench" : nil
         }
@@ -200,16 +205,19 @@ final class ClusterSecondDevice: XCTestCase {
             return (try? String(contentsOf: folder.appendingPathComponent("lose"), encoding: .utf8)) == op + (done ? "!" : "")
         }
         ClusterSettings.start()
-        let code = try await ClusterSettings.member.requestJoin(address, name: "desk-b")
-        try (code ?? "").write(to: folder.appendingPathComponent("code"), atomically: true, encoding: .utf8)
         let deadline = Date().addingTimeInterval(600)
         var state = "pending"
+        if ClusterSettings.member.membership != nil { state = "admitted" } else { // Started again: it is a member already.
+            let code = try await ClusterSettings.member.requestJoin(address, name: "desk-b")
+            try (code ?? "").write(to: folder.appendingPathComponent("code"), atomically: true, encoding: .utf8)
+        }
         while state == "pending", Date() < deadline {
             try await Task.sleep(for: .milliseconds(100)) // check:allow-timer: asks the coordinator until the test approves
             state = try await ClusterSettings.member.pollJoin()
         }
         XCTAssertEqual(state, "admitted")
         ClusterSettings.refresh()
+        device.manager.continueRestoredWork(after: 0.2, spacing: 0.1) // As the app does after a launch.
         while !exists("finish"), Date() < deadline {
             try change(folder.appendingPathComponent("change"), device)
             try await Task.sleep(for: .milliseconds(100)) // check:allow-timer: waits for the driver's stop file
@@ -222,9 +230,12 @@ final class ClusterSecondDevice: XCTestCase {
     private func change(_ file: URL, _ device: TestDevice) throws {
         guard let data = try? Data(contentsOf: file), let what = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
         let session = try XCTUnwrap(device.manager.sessions.first { $0.id.uuidString == what["id"] as? String }), key = "sessionTab-\(session.id.uuidString)"
+        if let seconds = what["copies"] as? Double { TabShipper.shared.everySeconds = seconds }
         if let folder = what["workdir"] as? String { session.workdir = folder }
         if let settings = what["settings"] as? [String: Any] { UserDefaults.standard.set((UserDefaults.standard.dictionary(forKey: key) ?? [:]).merging(settings) { $1 }, forKey: key) }
         if let text = what["send"] as? String { session.submit(text) }
+        if let on = what["private"] as? Bool { session.isPrivate = on }
+        if what["continue"] != nil { session.resumeInterrupted() }
         if let reason = what["pin"] as? String { TabPin.pin(session.id, reason) }
         if let title = what["card"] as? String {
             _ = try ActionBroker.shared.propose(ActionBrokerProposal(kind: .reminderCreate, title: nil, payload: ActionBrokerPayload(title: title), expiresInMinutes: nil), attachTo: session)

@@ -79,6 +79,36 @@ final class ClusterWorkspaceXCTests: XCTestCase {
         XCTAssertEqual(try git(a, "symbolic-ref", "--short", "HEAD"), "main")
     }
 
+    /// What a lost device did after its last copy stays findable there, and its folder isn't touched.
+    func testWorkOfATabThatWasTakenOverIsKeptInACommit() throws {
+        try write(a, "app/main.txt", "after the copy\n"); try write(a, "new.txt", "new\n")
+        let before = try git(a, "status", "--porcelain"), head = try git(a, "rev-parse", "HEAD")
+        let ref = try XCTUnwrap(try ClusterWorkspace.keepOrphan(a + "/app", id: id, epoch: 3))
+        XCTAssertEqual(try git(a, "show", "\(ref):app/main.txt"), "after the copy")
+        XCTAssertEqual(try git(a, "show", "\(ref):new.txt"), "new")
+        XCTAssertEqual(try git(a, "status", "--porcelain"), before)
+        XCTAssertEqual(try git(a, "rev-parse", "HEAD"), head)
+        XCTAssertNil(try ClusterWorkspace.keepOrphan(dir.path, id: id, epoch: 3), "control: no repository")
+    }
+
+    /// A member's tab can't open a folder outside the project through a link, or move a branch this device has.
+    func testAMembersTreeStaysInItsProject() throws {
+        try git(b, "branch", "spare"); let spare = try git(b, "rev-parse", "spare")
+        try git(a, "checkout", "-qb", "spare")
+        try FileManager.default.createSymbolicLink(atPath: a + "/out", withDestinationPath: "/usr")
+        try git(a, "add", "."); try git(a, "commit", "-qm", "a link")
+        var work = try ClusterWorkspace.export(a, id: id, have: ClusterWorkspace.commits(b), to: bundle).work
+        work.folder = "out"
+        let there = try ClusterWorkspace.receive(work, id: id, bundle: bundle, repository: b, left: nil, epoch: 1, worktrees: trees, trusted: false)
+        XCTAssertEqual(there.folder, there.root)
+        XCTAssertTrue(there.actualBranch?.hasPrefix("cantrip/moved/spare-") == true, "\(there.actualBranch ?? "")")
+        XCTAssertEqual(try git(b, "rev-parse", "spare"), spare)
+        work.folder = "app"
+        let own = try ClusterWorkspace.receive(work, id: id, bundle: bundle, repository: b, left: nil, epoch: 2, worktrees: trees)
+        XCTAssertEqual(own.folder, own.root + "/app", "control")
+        XCTAssertEqual(own.actualBranch, "spare", "control: the coordinator's word moves it")
+    }
+
     func testAFolderThatChangedMeanwhileIsNeverOverwritten() throws {
         let out = try ClusterWorkspace.export(a, id: id, have: ClusterWorkspace.commits(b), to: bundle)
         XCTAssertFalse(out.hasBundle, "b has it all")

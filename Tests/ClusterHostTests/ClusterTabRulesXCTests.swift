@@ -229,6 +229,8 @@ final class ClusterTabRulesXCTests: XCTestCase {
         let mine = try await ask(b, relay, "transfer/\(move)/tab/0", data), other = try await ask(c, relay, "transfer/\(move)/tab/0", data)
         XCTAssertEqual(mine.status, 200, "\(mine.json)")
         XCTAssertEqual(other.status, 404)
+        let far = try await ask(b, relay, "transfer/\(move)/tab/9000000000000000", data)
+        XCTAssertEqual(far.status, 404, "a number that would overflow")
     }
 
     /// Only the device that runs a tab now, under its newest epoch, may say it is about to act for it.
@@ -253,5 +255,94 @@ final class ClusterTabRulesXCTests: XCTestCase {
         let again = try await begin(c, "four", second)
         XCTAssertEqual(again.json["earlier"] as? String, "unknown", "the new device is told it may repeat one")
         XCTAssertEqual(cluster.host.withKernel { $0.intents(tab.uuidString).map(\.id).sorted() }, ["four", "one"])
+    }
+
+    /// The main device's copy of a tab is the newest whole one, and only from the device that runs the tab now.
+    func testACopyIsKeptOnlyWholeAndOnlyFromTheDeviceThatRunsTheTab() async throws {
+        let cluster = TestCluster()
+        defer { cluster.tearDown() }
+        let b = try await cluster.join("desk-b").agent.membership!.deviceId, c = try await cluster.join("desk-c").agent.membership!.deviceId
+        let relay = ClusterRelay(), id = UUID(), host = cluster.host
+        relay.host = host
+        let first = try XCTUnwrap(host.withKernel { try $0.moveSession(id.uuidString, from: $0.coordinatorId!, to: b, epoch: 0) })
+        /// Sends a copy; says how it was refused.
+        func ship(_ text: String, hash: String? = nil, from: String, epoch: Int, at: Int64, between: () throws -> Void = {}) throws -> String? {
+            do {
+                let place = try TabShips.handle(host, relay: relay, device: from, ["op": "begin", "id": id.uuidString, "epoch": epoch], now: at)
+                let move = try XCTUnwrap(place["move"] as? String), file = ClusterRunner.file(move, "tab")
+                defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+                try PrivateFile.write(Data(text.utf8), to: file)
+                try between()
+                _ = try TabShips.handle(host, relay: relay, device: from, ["op": "commit", "id": id.uuidString, "epoch": epoch, "move": move, "tab": try hash ?? ClusterRunner.hash(file), "running": true], now: at)
+                return nil
+            } catch let e as ClusterError { return e.code }
+        }
+        XCTAssertNil(try ship("one", from: b, epoch: first, at: 10))
+        let one = try XCTUnwrap(TabShips.load(id, host: host))
+        XCTAssertEqual([one.epoch, Int(one.at)], [first, 10])
+        XCTAssertEqual(try ship("half", hash: one.tab, from: b, epoch: first, at: 20), "damaged")
+        XCTAssertEqual(try ship("other", from: c, epoch: first, at: 30), "stale-session")
+        XCTAssertEqual(TabShips.load(id, host: host), one, "the last whole one stays")
+        // Taken over while a copy is on its way: the one the tab goes on from stays.
+        var second = 0
+        XCTAssertEqual(try ship("late", from: b, epoch: first, at: 40) { second = try XCTUnwrap(host.withKernel { try $0.recoverSession(id.uuidString, from: b, to: c, epoch: first, shippedAt: 10) }) }, "stale-session")
+        XCTAssertEqual(TabShips.load(id, host: host), one)
+        XCTAssertNil(try ship("two", from: c, epoch: second, at: 50), "control: the new device sends its own")
+        XCTAssertEqual(TabShips.load(id, host: host)?.epoch, second)
+        TabShips.remove(id, host: host, relay: relay)
+        XCTAssertNil(TabShips.load(id, host: host))
+    }
+
+    /// A step that still reads Mail isn't in the conversation yet; no copy is made while it runs.
+    func testARunningPrivateStepHoldsBackACopy() {
+        func step(_ tool: String, _ state: ToolActivityState) -> ToolActivity { ToolActivity(id: "t", title: "Step", toolName: tool, state: state, input: "{}", output: nil, fileChanges: [], terminalCommand: nil) }
+        XCTAssertTrue(TabPin.readsPrivateNow(step("mcp__personal__mail_search", .running)))
+        XCTAssertFalse(TabPin.readsPrivateNow(step("mcp__xcode__BuildProject", .running)))
+        XCTAssertFalse(TabPin.readsPrivateNow(step("mcp__personal__mail_search", .succeeded)), "control: a finished one pins the tab instead")
+    }
+
+    /// A member says that it acts, with no word of what, even for a tab that read private data: from then on nobody has a copy to go on from.
+    func testAPrivateTabOnAMemberStillAsksBeforeItActs() async throws {
+        let cluster = TestCluster()
+        defer { cluster.tearDown() }
+        let b = try await cluster.join("desk-b"), relay = ClusterRelay(), id = UUID(), device = b.agent.membership!.deviceId, host = cluster.host
+        relay.host = host
+        let epoch = try XCTUnwrap(host.withKernel { try $0.moveSession(id.uuidString, from: $0.coordinatorId!, to: device, epoch: 0) })
+        func copy() throws {
+            let move = try XCTUnwrap(try TabShips.handle(host, relay: relay, device: device, ["op": "begin", "id": id.uuidString, "epoch": epoch], now: 1)["move"] as? String), file = ClusterRunner.file(move, "tab")
+            try PrivateFile.write(Data("x".utf8), to: file)
+            _ = try TabShips.handle(host, relay: relay, device: device, ["op": "commit", "id": id.uuidString, "epoch": epoch, "move": move, "tab": ClusterRunner.hash(file)], now: 1)
+        }
+        try copy()
+        func begin(_ intent: String, _ more: [String: Any]) async throws -> Int {
+            try await ask(b, relay, "relay/intent", ["op": "begin", "id": intent, "session": id.uuidString, "epoch": epoch, "kind": "github", "key": OutsideActions.key(id, intent)].merging(more) { $1 }).status
+        }
+        let open = try await begin("one", [:])
+        XCTAssertEqual(open, 200)
+        XCTAssertNotNil(TabShips.load(id, host: host), "control: an ordinary action leaves the copy")
+        let own = try await begin("two", ["private": true])
+        XCTAssertEqual(own, 200)
+        XCTAssertNil(TabShips.load(id, host: host))
+
+        // The member's side: with no main device to ask, neither tab acts.
+        let runner = ClusterRunner(), call = CantripHomeActionRequest(claudeTool: "Bash", input: ["command": "gh workflow run x"])
+        runner.folder = { host.folder }
+        try runner.change { $0.hosted[id.uuidString] = .init(epoch: epoch) }
+        OutsideActions.setRole(.member(b.agent, runner))
+        defer { OutsideActions.setRole(nil); TabPin.forget(id); TabDefaults.removeAll(for: id) }
+        b.agent.erase()
+        func denied() async -> Bool { await Task.detached { if case .deny = OutsideActions.gate(call, tab: id, label: "T", workdir: "/tmp", .allow(by: "test")) { return true }; return false }.value }
+        let before = await denied()
+        TabPin.pin(id, "It used Calendar.")
+        let after = await denied()
+        XCTAssertEqual([before, after], [true, true])
+        // Stopped because the device left: denied until the user starts something new.
+        OutsideActions.setRole(nil)
+        let free = await denied()
+        OutsideActions.fence([id])
+        let fenced = await denied()
+        OutsideActions.turnStarted(id)
+        let again = await denied()
+        XCTAssertEqual([free, fenced, again], [false, true, false])
     }
 }

@@ -76,8 +76,9 @@ extension ChatSession {
     }
 
     /// On the device that took the tab. `mayStart` is false when nobody here asked for this run.
-    func continueAfterMove(mayStart: Bool) {
-        guard !mayStart else { return continueAfterLaunch(moved: true) }
+    /// A run whose device was lost goes on as one that was cut off: its last steps may be missing.
+    func continueAfterMove(mayStart: Bool, lost: Bool = false) {
+        guard !mayStart else { return continueAfterLaunch(moved: !lost) }
         guard restoredRun?.stoppedOnFailure == false else { return }
         recordMoveInterruption(RunJournal.moveHoldReason)
         restoredRun?.stoppedOnFailure = true

@@ -38,8 +38,9 @@ enum CantripPaths {
         let parent = ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"]
             .flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
             ?? FileManager.default.temporaryDirectory
-        let root = parent
-            .appendingPathComponent("cantrip-xctest-home-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+        // A test that starts its second device again gives it the same home.
+        let name = ProcessInfo.processInfo.environment["CANTRIP_XCTEST_HOME_NAME"] ?? "\(ProcessInfo.processInfo.processIdentifier)"
+        let root = parent.appendingPathComponent("cantrip-xctest-home-\(name)", isDirectory: true)
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         return root
     }()

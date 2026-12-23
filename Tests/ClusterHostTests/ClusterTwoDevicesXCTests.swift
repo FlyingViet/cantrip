@@ -233,7 +233,7 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
 
     private func lose(_ step: String?) throws {
         let file = there.appendingPathComponent("lose")
-        if let step { try step.write(to: file, atomically: true, encoding: .utf8) } else { try? FileManager.default.removeItem(at: file) }
+        if let step { try step.write(to: file, atomically: true, encoding: .utf8) } else if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
     }
 
     private func onlyThere(_ id: UUID, _ text: String) async throws {
@@ -370,7 +370,7 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
         XCTAssertLessThan(here.count, 6, "it stopped at a step, not at the end")
         try await wait("the run to go on there") { !self.sent("b", name).isEmpty }
         let ran = try XCTUnwrap(sent("b", name).first), workdir = try XCTUnwrap(ran["workdir"] as? String), prompt = ran["prompt"] as? String ?? ""
-        XCTAssertTrue(prompt.contains("\(here.count) steps are done") && prompt.contains("Do the six steps"), prompt)
+        XCTAssertTrue(prompt.contains("\(here.count) steps are done") && prompt.contains("Do the six steps") && prompt.contains("Its folder is \(workdir) here"), prompt)
         XCTAssertFalse(prompt.contains("interrupted mid-run"), prompt)
         try await wait("the end of the task") { steps(workdir) == all }
         try await wait("the turn's end") { try await self.row(id)?["isStreaming"] as? Bool == false }
@@ -394,6 +394,185 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
         try await wait("the end of the task at home") { steps(folder.path) == all }
         XCTAssertEqual(sent("b", again).count, 1); XCTAssertEqual(sent("a", again).count, 1)
         print(String(format: "TWO-DEVICES working tab: moved in %.2f s after step \(here.count), six steps once each, and home again", seconds))
+    }
+
+    private func lines(_ folder: String, _ file: String = "steps.txt") -> [String] { ((try? String(contentsOfFile: folder + "/\(file)", encoding: .utf8)) ?? "").split(separator: "\n").map(String.init) }
+    private func ship(_ id: UUID) -> TabShips.Ship? { TabShips.load(id, host: .shared) }
+    private func hostedThere(_ id: UUID) -> Bool {
+        let file = there.appendingPathComponent("cantrip-xctest-home-b/Library/Application Support/Cantrip/cluster/sessions.json")
+        return (try? PrivateFile.read(ClusterRunner.Saved.self, from: file))?.hosted[id.uuidString] != nil
+    }
+    /// A turn is running there and its copy has at least one of its steps. Returns its folder there.
+    private func working(_ id: UUID, _ name: String, _ text: String, copies: Double) async throws -> String {
+        try await move(id, to: other)
+        try await change(id, ["copies": copies])
+        try await post(id, text)
+        try await wait("the turn there") { !self.sent("b", name).isEmpty }
+        return try XCTUnwrap(sent("b", name).first?["workdir"] as? String)
+    }
+
+    /// Design section 16, phase 2, item 4: the device dies in the middle of a turn. The task goes on here from its
+    /// last copy within the grace period and a minute; the old device, started again, is refused and keeps its work apart.
+    func testAKilledDevicesTaskGoesOnHereAndTheOldDeviceIsRefused() async throws {
+        (TabMoves.shared.graceSeconds, TabMoves.shared.settleSeconds) = (2, 1)
+        defer { (TabMoves.shared.graceSeconds, TabMoves.shared.settleSeconds) = (180, 60) }
+        let name = "killed-\(UUID().uuidString.prefix(6))", folder = try repository(name), tab = try device.tab(in: folder), id = tab.id
+        let epoch = ClusterHost.shared.withKernel { $0.session(id.uuidString).epoch } ?? 0
+        let workdir = try await working(id, name, "Do the six steps inside for \(name)", copies: 0.2)
+        try await wait("a copy with a step in it") { self.lines(workdir).count >= 3 && self.ship(id)?.running == true }
+        let before = try await XCTUnwrapAsync(try await self.row(id)), cursor = (before["latestSeq"] as? NSNumber)?.uint64Value ?? 0
+        Self.shared!.kill()
+        let died = Date(), there = lines(workdir)
+        XCTAssertLessThan(there.count, 6, "control: it died in the middle")
+        try await wait("the task to go on here", seconds: 62) { !self.sent("a", name).isEmpty }
+        let took = Date().timeIntervalSince(died)
+        XCTAssertLessThan(took, TabMoves.shared.graceSeconds + 60)
+        let ran = try XCTUnwrap(sent("a", name).first), prompt = ran["prompt"] as? String ?? ""
+        XCTAssertEqual(ran["workdir"] as? String, folder.path)
+        XCTAssertTrue(prompt.contains("interrupted mid-run") && prompt.contains("desk-b went offline"), prompt)
+        try await wait("the end of the task") { self.lines(folder.path) == (1...6).map { "step \($0)" } }
+        let back = try XCTUnwrap(device.manager.sessions.first { $0.id == id })
+        try await wait("the turn's end") { !back.isStreaming }
+        XCTAssertTrue(back.messages.contains { $0.role == .error && $0.text.hasPrefix(RunJournal.lostReason) }, "the user is told")
+        XCTAssertEqual(ClusterHost.shared.withKernel { $0.session(id.uuidString).epoch }, epoch + 2)
+        XCTAssertGreaterThan(StateStore.shared.latestSeq(for: id), cursor + 1_000, "no client's cursor is ahead of the tab")
+        XCTAssertNil(ship(id), "its copy is gone once it is home")
+
+        XCTAssertTrue(hostedThere(id), "control: the old device thinks it has the tab")
+        let asked = sent("b", name).count
+        try lose("retire") // It isn't told that the tab left, only that the tab isn't its own: it must wait by itself.
+        defer { try? lose(nil) }
+        try Self.shared!.start()
+        try await wait("the old device") { ClusterRelay.shared.isOnline(self.other) }
+        try await change(id, ["continue": true]) // Not even Continue starts it.
+        try await Task.sleep(for: .seconds(2)) // check:allow-timer: gives a run that must not start the time to
+        XCTAssertTrue(hostedThere(id), "control: it still thinks the tab is there")
+        XCTAssertEqual(sent("b", name).count, asked, "nothing went on there")
+        try lose(nil)
+        try await wait("the old device to let go") { !self.hostedThere(id) }
+        try await wait("its work kept apart") { (try? ClusterWorkspace.git(workdir, ["for-each-ref", "refs/cantrip/orphan"]).text.contains(id.uuidString.lowercased())) == true }
+        let kept = try ClusterWorkspace.git(workdir, ["show", "refs/cantrip/orphan/\(id.uuidString.lowercased())-\(epoch + 1):steps.txt"]).text
+        XCTAssertEqual(kept.split(separator: "\n").map(String.init), there)
+        try await Task.sleep(for: .milliseconds(800)) // check:allow-timer: gives a run that must not start the time to
+        XCTAssertEqual(sent("b", name).count, asked, "nothing went on there")
+        XCTAssertEqual(lines(workdir), there)
+        XCTAssertTrue(device.manager.sessions.contains { $0.id == id })
+        print(String(format: "TWO-DEVICES killed: went on here %.1f s after the kill (grace %.0f s) from %d of %d steps; the old device was refused and kept its tree", took, TabMoves.shared.graceSeconds, (prompt.contains("step") ? 1 : 0), there.count))
+    }
+
+    /// What the lost device did outside after its last copy isn't done twice: the same action asks first.
+    func testWhatALostDeviceDidOutsideAsksBeforeItHappensAgain() async throws {
+        TabMoves.shared.graceSeconds = 1
+        defer { TabMoves.shared.graceSeconds = 180 }
+        let name = "outside-\(UUID().uuidString.prefix(6))", folder = try repository(name), tab = try device.tab(in: folder), id = tab.id
+        let workdir = try await working(id, name, "Do the six steps for \(name)", copies: 60)
+        let record = { ClusterHost.shared.withKernel { $0.intents(id.uuidString) } ?? [] }
+        try await wait("two actions") { record().filter { $0.state == "done" }.count >= 2 && self.ship(id)?.running == true }
+        Self.shared!.kill()
+        XCTAssertLessThan(lines(workdir).count, 6)
+        try await wait("the task to go on here", seconds: 62) { !self.sent("a", name).isEmpty }
+        try await wait("its first step to be asked about") { !self.lines(folder.path, "refused.txt").isEmpty }
+        XCTAssertEqual(lines(folder.path), [], "the step that already happened wasn't done again")
+        XCTAssertTrue(lines(folder.path, "refused.txt").joined().contains("again"), "\(lines(folder.path, "refused.txt"))")
+        XCTAssertTrue(record().contains { $0.state == "known" }, "\(record().map(\.state))")
+        XCTAssertTrue((sent("a", name).first?["prompt"] as? String)?.contains("changed something on GitHub") == true)
+        XCTAssertEqual(Set(record().filter { ["known", "unknown"].contains($0.state) }.map(\.deviceId)), [other])
+        try Self.shared!.start()
+        try await wait("the old device to let go") { !self.hostedThere(id) }
+        print("TWO-DEVICES lost action: \(record().map(\.state)); asked before it ran again")
+    }
+
+    /// A device that only restarted goes on with its tab once the main device says it is still its own; an idle tab waits.
+    func testADeviceThatRestartsInTimeKeepsItsTabs() async throws {
+        let name = "again-\(UUID().uuidString.prefix(6))", tab = try device.tab(in: try repository(name)), id = tab.id
+        let idle = try device.tab(in: try repository("idle-\(name)"))
+        try await move(idle.id, to: other)
+        let workdir = try await working(id, name, "Do the six steps inside for \(name)", copies: 0.2)
+        try await wait("a step") { self.lines(workdir).count >= 1 }
+        Self.shared!.kill()
+        XCTAssertLessThan(lines(workdir).count, 6)
+        try Self.shared!.start()
+        try await wait("the end of the task there", seconds: 60) { self.lines(workdir) == (1...6).map { "step \($0)" } }
+        XCTAssertTrue(sent("a", name).isEmpty)
+        XCTAssertTrue(hostedThere(id) && hostedThere(idle.id))
+        XCTAssertEqual(ClusterHost.shared.withKernel { $0.session(idle.id.uuidString).deviceId }, other)
+    }
+
+    /// An idle tab waits for its device. Choosing this one brings it here from its last copy; a tab without one says so.
+    func testAnIdleTabOfALostDeviceComesHomeOnlyWhenAsked() async throws {
+        TabMoves.shared.graceSeconds = 0.5
+        defer { TabMoves.shared.graceSeconds = 180 }
+        let name = "idle-\(UUID().uuidString.prefix(6))", tab = try device.tab(in: try repository(name)), id = tab.id, none = try device.tab(in: try repository("none-\(name)"))
+        try await move(id, to: other); try await move(none.id, to: other)
+        _ = try await turn(id, "What do the notes say, \(name)?")
+        try await wait("a copy after the turn") { self.ship(id)?.running == false && self.ship(none.id) != nil }
+        TabShips.remove(none.id, host: .shared)
+        Self.shared!.kill()
+        try await wait("the device to be missed") { !ClusterRelay.shared.isOnline(self.other) }
+        try await Task.sleep(for: .seconds(2)) // check:allow-timer: well past the grace period
+        XCTAssertEqual(ClusterHost.shared.withKernel { $0.session(id.uuidString).deviceId }, other, "it waits")
+        try await move(id, to: me)
+        let back = try XCTUnwrap(device.manager.sessions.first { $0.id == id })
+        XCTAssertTrue(back.messages.contains { $0.role == .assistant && $0.text.contains("All done") }, "with its conversation")
+        do { try await TabMoves.shared.move(none.id, to: me); XCTFail("it came from nothing") } catch { XCTAssertEqual((error as? ClusterError)?.code, "no-copy", "\(error)") }
+        try Self.shared!.start()
+        try await wait("the device") { ClusterRelay.shared.isOnline(self.other) && !self.hostedThere(id) }
+        XCTAssertTrue(hostedThere(none.id))
+        try await move(none.id, to: me)
+    }
+
+    /// A tab that turns private leaves no copy anywhere else.
+    func testATabThatTurnsPrivateTakesItsCopyBack() async throws {
+        let name = "secret-\(UUID().uuidString.prefix(6))", tab = try device.tab(in: try repository(name)), id = tab.id
+        try await move(id, to: other)
+        try await wait("its copy") { self.ship(id) != nil }
+        try await change(id, ["copies": 0.1, "pin": "It read Mail, which stays on this device."])
+        try await post(id, "What do the notes say, \(name)?")
+        try await wait("the copy to go") { self.ship(id) == nil }
+        try await Task.sleep(for: .seconds(1)) // check:allow-timer: gives a copy that must not come the time to
+        XCTAssertNil(ship(id))
+        let epoch = ClusterHost.shared.withKernel { $0.session(id.uuidString).epoch } ?? 0
+        let stale: [String: Any] = ["op": "begin", "id": id.uuidString, "epoch": epoch - 1]
+        XCTAssertThrowsError(try TabShips.handle(.shared, relay: .shared, device: other, stale, now: 0)) { XCTAssertEqual(($0 as? ClusterError)?.code, "stale-session") }
+        XCTAssertThrowsError(try TabShips.handle(.shared, relay: .shared, device: me, stale.merging(["epoch": epoch]) { $1 }, now: 0)) { XCTAssertEqual(($0 as? ClusterError)?.code, "stale-session") }
+    }
+
+    /// The Private switch alone, on an idle tab, takes the copy back; so does the second time.
+    func testPrivateModeTakesTheCopyBackEachTime() async throws {
+        let name = "switch-\(UUID().uuidString.prefix(6))", tab = try device.tab(in: try repository(name)), id = tab.id
+        try await move(id, to: other)
+        try await change(id, ["copies": 0.1])
+        for round in 1...2 {
+            try await wait("its copy, round \(round)") { self.ship(id) != nil }
+            try await change(id, ["private": true])
+            try await wait("the copy to go, round \(round)") { self.ship(id) == nil }
+            try await change(id, ["private": false])
+        }
+        try await wait("its copy again") { self.ship(id) != nil }
+    }
+
+    /// A device taken out of the cluster stops the tab it runs, which is this device's again.
+    func testARemovedDeviceStopsItsTabs() async throws {
+        let name = "removed-\(UUID().uuidString.prefix(6))", folder = try repository(name), tab = try device.tab(in: folder), id = tab.id
+        defer { Self.shared?.end(); Self.shared = nil } // The next test needs a cluster with two devices.
+        let workdir = try await working(id, name, "Do the six steps for \(name)", copies: 60)
+        try await wait("a step") { self.lines(workdir).count >= 1 }
+        _ = try await SettingsManifest.handle(["action": "cluster.remove.desk-b"], local: true)
+        try await wait("the device to hear it") { !FileManager.default.fileExists(atPath: self.there.appendingPathComponent("cantrip-xctest-home-b/Library/Application Support/Cantrip/cluster/membership.json").path) }
+        try await wait("its tab to be its own") { !self.hostedThere(id) }
+        let done = lines(workdir)
+        try await Task.sleep(for: .seconds(1)) // check:allow-timer: gives a step that must not run the time to
+        XCTAssertLessThan(lines(workdir).count, 6)
+        XCTAssertLessThanOrEqual(lines(workdir).count, done.count + 1, "at most the step that ran ends")
+        try await wait("the tab here") { self.device.manager.sessions.contains { $0.id == id } }
+        XCTAssertNil(TabPlacements.away(id))
+        // It was the only other device, and its record still counts.
+        let first = CantripHomeActionRequest(claudeTool: "Bash", input: ["command": ScriptedBackend.command(1)])
+        let asks = await Task.detached { if case .ask = OutsideActions.gate(first, tab: id, label: "T", workdir: folder.path, .allow(by: "test")) { return true }; return false }.value
+        XCTAssertTrue(asks)
+        let record = (ClusterHost.shared.withKernel { $0.intents(id.uuidString) } ?? []).filter { $0.deviceId == other }
+        XCTAssertFalse(record.isEmpty)
+        XCTAssertTrue(record.allSatisfy { ["known", "unknown"].contains($0.state) }, "this device asks before any of it happens again: \(record.map(\.state))")
     }
 
     /// A member can't start work here: a run nobody asked for through this device waits for Continue.

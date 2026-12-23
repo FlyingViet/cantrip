@@ -447,6 +447,7 @@ final class ChatSession: ObservableObject {
                 }
                 persistTranscript()
             }
+            if oldValue != isPrivate { TabShipper.progressed(id, now: true) } // Takes its copy back, or makes one again.
         }
     }
     /// Auto-cancel if the backend goes silent for this long. Generous so

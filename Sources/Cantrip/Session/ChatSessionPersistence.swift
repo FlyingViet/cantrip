@@ -784,6 +784,8 @@ extension ChatSession {
         event.queueItemIDs = additionalQueueItemIDs.isEmpty ? nil : additionalQueueItemIDs
         appendRunEvent(event, durable: true)
         for item in [queueItemID].compactMap({ $0 }) + additionalQueueItemIDs { setSteeringNote(item, .delivered) }
+        OutsideActions.turnStarted(id)
+        TabShipper.progressed(id, now: true)
         return runID
     }
 
@@ -908,6 +910,7 @@ extension ChatSession {
             event.durationMS = max(0, Int(now.timeIntervalSince(started) * 1_000))
         }
         appendRunEvent(event, durable: activity.state != .running)
+        if activity.state != .running { TabShipper.progressed(id) }
 
         for change in activity.fileChanges {
             let key = "\(messageID.uuidString)|\(activity.id)|\(change.id)"
@@ -1330,9 +1333,10 @@ extension ChatSession {
             messages.append(recoveredPrompt)
         }
 
-        var interruptionMessage = run.lastInterruptionReason == RunJournal.gracefulRestartReason
+        let lost = run.lastInterruptionReason.flatMap { $0.hasPrefix(RunJournal.lostReason) ? $0 : nil }
+        var interruptionMessage = lost ?? (run.lastInterruptionReason == RunJournal.gracefulRestartReason
             ? "Run paused for Cantrip graceful restart. Its partial output, completed steps, and queue were restored."
-            : "Run interrupted when Cantrip exited. Its partial output, completed steps, and queue were restored."
+            : "Run interrupted when Cantrip exited. Its partial output, completed steps, and queue were restored.")
         if let missing = run.missingHistory {
             interruptionMessage += " " + missing + " Check what already happened before repeating anything."
         }
@@ -1342,7 +1346,7 @@ extension ChatSession {
             }
         }
         let moved = run.lastInterruptionReason == RunJournal.moveReason
-        if run.lastInterruptionReason != RunJournal.gracefulRestartReason, !moved {
+        if run.lastInterruptionReason != RunJournal.gracefulRestartReason, !moved, lost == nil {
             recordInterruption(RunJournal.exitInterruptionReason)
         }
         if !moved || run.missingHistory != nil, !messages.contains(where: { $0.runID == run.id && $0.text == interruptionMessage }) {

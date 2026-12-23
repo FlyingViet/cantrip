@@ -540,7 +540,7 @@ extension ChatSession {
     /// The tab shows the pending resume at once; the work itself starts after `delay`.
     /// `moved`: another device ran it until now, so it isn't one more relaunch.
     func continueAfterLaunch(after delay: TimeInterval = 0, moved: Bool = false) {
-        guard hasRestoredWork, !isStreaming, !autoResumePending else { return }
+        guard hasRestoredWork, !isStreaming, !autoResumePending, !ClusterRunner.mustWait(id) else { return }
         if let run = restoredRun, canResume, currentRunID == run.id {
             // A run that had failed was waiting for Continue; relaunching doesn't retry it.
             guard !run.stoppedOnFailure || runsUnattended else {
@@ -628,6 +628,7 @@ extension ChatSession {
     @discardableResult
     func continueFailedRun(from messageID: UUID, includesAmbientContext: Bool) -> String? {
         guard !isStreaming else { return "Wait for the current task to finish, then tap Continue." }
+        guard !ClusterRunner.mustWait(id) else { return "This tab waits for the main device to say that it still runs here. Tap Continue again in a moment." }
         guard continuableMessageIDs.contains(messageID),
               let run = messages.first(where: { $0.id == messageID })?.runID else {
             return "That task can't be continued anymore."
@@ -690,10 +691,12 @@ extension ChatSession {
     }
 
     func performResume(auto: Bool, reason: String? = nil) {
-        guard !isStreaming, let original = currentRunPrompt else { return }
+        guard !isStreaming, !ClusterRunner.mustWait(id), let original = currentRunPrompt else { return }
         canResume = false
         interruptionAwaitsResume = false
-        let preamble = resumePreamble(original: original, runs: currentRunID.map(runChain(endingAt:)) ?? [], moved: reason == RunJournal.moveResumeReason)
+        var preamble = resumePreamble(original: original, runs: currentRunID.map(runChain(endingAt:)) ?? [], moved: reason == RunJournal.moveResumeReason)
+        // A resumed run gets no other tab notes, but its folder may be new and its last steps missing.
+        if let note = ClusterRunner.contextNote(for: id) { preamble = "\(note)\n\n\(preamble)" }
         Log.write("resume: \(auto ? "auto" : "manual") resume of interrupted run")
         recordResumeAttempt(reason: reason ?? (auto ? "automatic-resume" : "manual-resume"))
         send(
@@ -1094,6 +1097,7 @@ extension ChatSession {
             GracefulRestartCoordinator.shared.homeTurnFinished()
         }
         moveStopTurnEnded()
+        TabShipper.progressed(id, now: true)
         // Auto-run pending multi-agent consolidations, then the next queued message.
         if dequeue, !pendingAgentConsolidations.isEmpty, pendingInputs.isEmpty, !autoResumePending,
            journalError == nil {

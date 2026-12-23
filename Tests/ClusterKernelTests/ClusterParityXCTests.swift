@@ -94,7 +94,7 @@ final class ClusterParityXCTests: XCTestCase {
                                       probeJSON: "{}", signins: [:], proto: 1, joinedAt: Int64(n), lastSeen: 0))
         }
         let steps = try Self.fixture().sessions
-        XCTAssertEqual(steps.count, 36)
+        XCTAssertEqual(steps.count, 51)
         for (i, s) in steps.enumerated() {
             var result = "ok"
             do {
@@ -105,6 +105,7 @@ final class ClusterParityXCTests: XCTestCase {
                 case "begin": result = try k.beginIntent(s.intent!, session: s.id, deviceId: s.device!, epoch: s.epoch!, kind: "deploy", key: s.key!, now: s.at!) ?? "ok"
                 case "finish": try k.finishIntent(s.intent!, session: s.id, deviceId: s.device!, state: s.state!, now: s.at!)
                 case "close": try k.setSessionClosed(s.id, true)
+                case "return": try k.returnSessions(of: s.device!)
                 default: XCTFail("unknown step \(s.op)")
                 }
             } catch let e as ClusterError { result = e.code }
@@ -114,11 +115,11 @@ final class ClusterParityXCTests: XCTestCase {
             XCTAssertEqual(k.placedSessions().map(\.id), s.placed, "step \(i)")
             XCTAssertEqual(k.intents(s.id).map { "\($0.id) \($0.state)" }, s.intents, "step \(i)")
         }
-        try k.moveSession("tab-1", from: "desk-a", to: "desk-b", epoch: 4)
-        _ = try k.beginIntent("i-10", session: "tab-1", deviceId: "desk-b", epoch: 5, kind: "deploy", key: String(repeating: "a", count: 64), now: 3_000_000_001)
+        try k.moveSession("tab-1", from: "desk-a", to: "desk-b", epoch: 8)
+        _ = try k.beginIntent("i-20", session: "tab-1", deviceId: "desk-b", epoch: 9, kind: "deploy", key: String(repeating: "a", count: 64), now: 3_000_000_040)
         // A removed device's tabs come back under a newer epoch, so an old copy there never counts again.
         try k.returnSessions(of: "desk-b")
-        XCTAssertEqual(k.session("tab-1"), SessionPlacement(id: "tab-1", deviceId: "desk-a", epoch: 6, closed: false))
+        XCTAssertEqual(k.session("tab-1"), SessionPlacement(id: "tab-1", deviceId: "desk-a", epoch: 10, closed: false))
         XCTAssertEqual(k.intents("tab-1").last?.state, "unknown", "what a removed device began and never reported")
         XCTAssertEqual(k.placedSessions(), [])
     }

@@ -149,7 +149,19 @@ final class ClusterRelay: @unchecked Sendable {
                 reply(.init(status: 200, body: [:]))
             case ("POST", "relay", 3) where parts[1] == "result": result(device.id, parts[2], json) { more in reply(.init(status: 200, body: ["stop": !more])) }
             case ("POST", "relay", 2) where parts[1] == "intent":
-                reply(.init(status: 200, body: try host.withKernel { try OutsideActions.handle($0, device: device.id, json, now: now) } ?? [:]))
+                let answer = try host.withKernel { try OutsideActions.handle($0, device: device.id, json, now: now) } ?? [:]
+                // It read private data, so it never goes on elsewhere, and what it does now can't happen twice.
+                if json["op"] as? String == "begin", json["private"] as? Bool == true, let tab = (json["session"] as? String).flatMap(UUID.init(uuidString:)) { TabShips.remove(tab, host: host, relay: self) }
+                reply(.init(status: 200, body: answer))
+            case ("POST", "relay", 2) where parts[1] == "ship":
+                let host = host
+                // It reads this device's copy of the project and checks files: not on the connection's queue.
+                DispatchQueue.global(qos: .utility).async {
+                    do { reply(.init(status: 200, body: try TabShips.handle(host, relay: self, device: device.id, json, now: now))) } catch {
+                        let e = error as? ClusterError
+                        reply(.init(status: e?.status ?? 500, body: ["error": e?.message ?? "The copy couldn't be kept.", "code": e?.code ?? "failed"]))
+                    }
+                }
             case (_, "transfer", 4): reply(.init(status: 200, body: try transfer(method, device.id, parts, json)))
             default: throw ClusterError(code: "not-found", message: "Unknown cluster route.", status: 404)
             }
@@ -167,8 +179,11 @@ final class ClusterRelay: @unchecked Sendable {
     private func poll(_ device: String, _ json: [String: Any], _ reply: @escaping (ClusterHost.Reply) -> Void) throws {
         guard let nonce = json["nonce"] as? String, nonce.count <= 128 else { throw ClusterError(code: "bad-request", message: "Malformed poll.") }
         let key = try host.deviceKey().secretKey, names = protected(), session = session
+        let hosted = json["hosted"] as? [String: Int] ?? [:], host = host
         let send: ([String: Any]) -> Void = { body in
-            let full = body.merging(["session": session, "protected": names]) { $1 }
+            // Which of its tabs are still its own, as of this answer: one that restarted waits for that.
+            let current = host.withKernel { k in hosted.filter { (try? k.checkSession($0.key, deviceId: device, epoch: $0.value)) != nil }.keys.sorted() } ?? []
+            let full = body.merging(["session": session, "protected": names, "current": current]) { $1 }
             guard let data = try? JSONSerialization.data(withJSONObject: full, options: [.sortedKeys, .withoutEscapingSlashes]) else { return }
             let payload = String(decoding: data, as: UTF8.self)
             guard let text = try? Self.signedText(device, nonce, payload) else { return }
@@ -259,7 +274,7 @@ final class ClusterRelay: @unchecked Sendable {
 
     private func transfer(_ method: String, _ device: String, _ parts: [String], _ json: [String: Any]) throws -> [String: Any] {
         let move = parts[1], part = parts[2]
-        guard ClusterRunner.isMove(move), ClusterRunner.parts.contains(part), let index = Int(parts[3]), index >= 0,
+        guard ClusterRunner.isMove(move), ClusterRunner.parts.contains(part), let index = Int(parts[3]), (0..<100_000).contains(index),
               let t = lock.withLock({ transfers[move] }), device == (method == "POST" ? t.writer : t.reader) else {
             throw ClusterError(code: "no-transfer", message: "No such file.", status: 404)
         }
@@ -334,7 +349,7 @@ final class ClusterLink: @unchecked Sendable {
         }
     }
 
-    private func post(_ path: String, _ body: [String: Any], timeout: TimeInterval = 30) async throws -> (json: [String: Any], status: Int) {
+    func post(_ path: String, _ body: [String: Any], timeout: TimeInterval = 30) async throws -> (json: [String: Any], status: Int) {
         guard let m = member.membership else { throw ClusterError(code: "not-member", message: "This device left the cluster.") }
         return try await member.request(m.address, "POST", "/cluster/v1/\(path)", body: try JSONSerialization.data(withJSONObject: body), signedAs: m.deviceId, timeout: timeout)
     }
@@ -365,6 +380,9 @@ final class ClusterLink: @unchecked Sendable {
             seen = max(seen, new.compactMap { $0["n"] as? Int }.max() ?? 0)
             return new
         }
+        // An older coordinator doesn't say, and takes no tab over either.
+        runner.confirm(json["current"].map { Set(($0 as? [String] ?? []).compactMap(UUID.init(uuidString:))) })
+        TabShipper.shared.pump()
         flushRowsSoon() // Also what an earlier report couldn't deliver.
         for call in new {
             guard let id = call["call"] as? String else { continue }
@@ -515,7 +533,7 @@ final class ClusterLink: @unchecked Sendable {
 
     // MARK: Files of a move
 
-    private var files: ClusterRunner.Files {
+    var files: ClusterRunner.Files {
         .init(get: { [self] move, part, hash in
             let file = ClusterRunner.file(move, part)
             guard let m = member.membership else { throw ClusterError(code: "not-member", message: "This device left the cluster.") }

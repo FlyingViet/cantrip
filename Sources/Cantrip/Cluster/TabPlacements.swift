@@ -22,6 +22,8 @@ enum TabPlacements {
     nonisolated(unsafe) private static var notes: [UUID: [String: Any]] = [:]
     /// Tabs on their way: no request may change them.
     nonisolated(unsafe) private static var moving: [UUID: String] = [:]
+    /// Tabs of another device's list that wait, after a launch here, to hear that they are still this device's.
+    nonisolated(unsafe) private static var unconfirmed: Set<UUID> = []
     nonisolated(unsafe) private static var devices: [[String: Any]] = []
 
     private static func read<T>(_ empty: T, _ body: () -> T) -> T { active ? lock.withLock(body) : empty }
@@ -45,8 +47,11 @@ enum TabPlacements {
 
     /// Why `childMergeHold` keeps a message waiting.
     static func holdReason(_ id: UUID) -> String {
-        movingTo(id).map { "This tab is moving to \($0)." } ?? "A child tab's work is merging into this tab's checkout."
+        movingTo(id).map { "This tab is moving to \($0)." } ?? (isUnconfirmed(id) ? "This tab waits for the main device to say that it still runs here." : nil) ?? "A child tab's work is merging into this tab's checkout."
     }
+
+    static func setUnconfirmed(_ all: Set<UUID>) { change { unconfirmed = all } }
+    static func isUnconfirmed(_ id: UUID) -> Bool { read(false) { unconfirmed.contains(id) } }
 
     static func away(_ id: UUID) -> Away? { read(nil) { away[id] } }
     static func isGuest(_ id: UUID) -> Bool { read(false) { guests[id] != nil } }

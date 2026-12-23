@@ -93,7 +93,7 @@ export function moveSession(k: ClusterKernel, id: string, from: string, to: stri
       .run(id, to, epoch + 1);
     if (lostSince !== undefined) {
       k.db.prepare("UPDATE intents SET state = 'known' WHERE session_id = ? AND state = 'done' AND at >= ?").run(id, lostSince);
-      k.db.prepare("UPDATE intents SET state = 'unknown' WHERE session_id = ? AND state = 'open'").run(id);
+      k.db.prepare("UPDATE intents SET state = 'unknown' WHERE session_id = ? AND (state = 'open' OR state = 'ended' AND at >= ?)").run(id, lostSince);
     }
     k.db.exec("COMMIT");
     return epoch + 1;
@@ -165,6 +165,10 @@ export function setSessionClosed(k: ClusterKernel, id: string, closed: boolean):
 
 /** A removed device's tabs go back to the coordinator, one epoch on. */
 export function returnSessions(k: ClusterKernel, deviceId: string): void {
+  // Nothing it did since they left is in what this device kept of them.
+  const since = "device_id = ? AND epoch = (SELECT epoch FROM sessions WHERE sessions.id = session_id AND sessions.device_id = intents.device_id)";
+  k.db.prepare(`UPDATE intents SET state = 'known' WHERE state = 'done' AND ${since}`).run(deviceId);
+  k.db.prepare(`UPDATE intents SET state = 'unknown' WHERE state = 'ended' AND ${since}`).run(deviceId);
   k.db.prepare("UPDATE intents SET state = 'unknown' WHERE state = 'open' AND device_id = ?").run(deviceId);
   k.db.prepare("UPDATE sessions SET device_id = ?, epoch = epoch + 1 WHERE device_id = ?").run(k.coordinatorId ?? "", deviceId);
   k.db.prepare("DELETE FROM repository_paths WHERE device_id = ?").run(deviceId);

@@ -183,7 +183,8 @@ device never saw doesn't start by itself when the tab comes home: it waits for y
 **What a tab does outside its device is written down first**: a push, a change on GitHub, a deploy, a message, or
 a tool that sends or changes something. The main device keeps a hash of it, never the text, and how it ended.
 Only the device that runs the tab now may do it. If the main device can't be reached, such an action waits and
-the agent is told; reading, building and committing go on. Cantrip's checks before each tool call do this, so
+the agent is told; reading, building and committing go on. A tab that read private data asks too, and tells
+only that it acts. Cantrip's checks before each tool call do this, so
 turning the agent policy off also turns it off for backends that then run without those checks.
 
 **A device running a benchmark takes no tab.** Cantrip looks for the processes and leases the fleet's
@@ -192,8 +193,16 @@ turning the agent policy off also turns it off for backends that then run withou
 one that started a moment ago counts. A benchmark on the main device also keeps tabs from coming home.
 
 If the connection drops during a move, the tab runs on exactly one device: before the hand-over the old
-one, after it the new one, which settles when it reconnects. While a tab's device is offline its row says
-so and the tab waits; it isn't started elsewhere. Closing a tab that runs elsewhere brings its history home first.
+one, after it the new one, which settles when it reconnects. Closing a tab that runs elsewhere brings its history home first.
+
+**If a device is lost, its working tabs go on here.** While a device runs a tab, it sends the main device a copy:
+when a turn starts and ends, and between steps at most once a minute. When it has been away for three minutes in
+the middle of a turn, the tab opens on the main device from the last copy and goes on with the task. The tab says so. Steps the
+copy doesn't have are lost here. If the device had pushed, deployed or sent something after the copy, the same action
+asks you first. The device itself stops when it is back: it starts nothing until the main device says that a tab is
+still its own, and keeps what it did in the project at `refs/cantrip/orphan/`. An idle tab waits for its device; choose the main device to
+bring it home from its copy. A tab that read private data has no copy and waits. Remove a device
+and its tabs reopen as they were when they left; the device stops them.
 
 On the main device such a tab shows wherever its own tabs do: the quick panel, mentions, live status,
 `/api/v1/ready`, and `cantrip tab list`, each with the device's name. `cantrip tab read`, `notes`, `ask`, `reply`, `pause`,
@@ -224,8 +233,7 @@ credential, and stops while a benchmark runs. Sign-ins stay yours to do on each 
 
 ### Not yet
 
-Picking a run up after its device died or a lid closed, and
-choosing a device automatically come later. A project folder made for a moved tab stays on that device
+Handing tabs over before a lid closes, and choosing a device automatically come later. A project folder made for a moved tab stays on that device
 for a quick return; delete it from `~/.cache/Cantrip/worktrees` when you no longer need it. A Windows host takes no tabs.
 
 Home's handoffs and its tab blocks don't reach a tab on another device: they are told which command to use instead.

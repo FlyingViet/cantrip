@@ -224,11 +224,13 @@ final class RunJournal {
     /// and the attempt recorded when it goes on.
     static let moveReason = "The tab moved to another device."
     static let moveResumeReason = "move-resume"
+    /// Begins what the tab says when the device that ran it was lost.
+    static let lostReason = "The device that ran this task was lost."
     /// Nobody asked for the run on the device that has the tab now.
     static let moveHoldReason = "This task was running on another device. Continue it when you're ready."
 
     static func isRestartInterruptionReason(_ reason: String?) -> Bool {
-        reason == exitInterruptionReason || reason == gracefulRestartReason || reason == moveReason
+        reason == exitInterruptionReason || reason == gracefulRestartReason || reason == moveReason || reason?.hasPrefix(lostReason) == true
     }
 
     static var defaultDirectory: URL {
