@@ -551,6 +551,77 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
         try await wait("its copy again") { self.ship(id) != nil }
     }
 
+    /// Design section 16, phase 2, item 5, the clean way: the lid closes, and macOS sleeps only after the working tab went home at its next step. Nothing is lost.
+    func testAClosingLidHandsTheTaskOverFirst() async throws {
+        let name = "lid-\(UUID().uuidString.prefix(6))", folder = try repository(name), tab = try device.tab(in: folder), id = tab.id, all = (1...6).map { "step \($0)" }
+        let idle = try device.tab(in: try repository("idle-\(name)"))
+        try await move(idle.id, to: other)
+        let workdir = try await working(id, name, "Do the six steps for \(name)", copies: 60)
+        try await wait("a step") { self.lines(workdir).count >= 1 }
+        let slept = there.appendingPathComponent("slept"), began = Date()
+        try? FileManager.default.removeItem(at: slept)
+        try await change(id, ["sleep": DeviceSleep.seconds])
+        try await wait("its leave to sleep") { FileManager.default.fileExists(atPath: slept.path) }
+        let took = Date().timeIntervalSince(began)
+        Self.shared!.sleep()
+        defer { Self.shared!.wake() }
+        XCTAssertEqual(try String(contentsOf: slept, encoding: .utf8), "0", "no working tab was left there")
+        XCTAssertLessThan(took, 30, "macOS doesn't wait longer")
+        let there = lines(workdir)
+        XCTAssertLessThan(there.count, 6, "control: it was in the middle")
+        try await wait("the end of the task here") { self.lines(folder.path) == all }
+        XCTAssertTrue((sent("a", name).first?["prompt"] as? String)?.contains("\(there.count) steps are done") == true, "from its checkpoint, not from an older copy")
+        let record = { ClusterHost.shared.withKernel { $0.intents(id.uuidString) } ?? [] }
+        try await wait("the last result") { record().filter { $0.state == "done" }.count == 6 }
+        XCTAssertEqual(Set(record().map(\.key)).count, 6, "each once")
+        XCTAssertEqual(ClusterHost.shared.withKernel { $0.session(idle.id.uuidString).deviceId }, other, "an idle tab waits for its device")
+        Self.shared!.wake()
+        try await wait("the device") { ClusterRelay.shared.isOnline(self.other) }
+        XCTAssertEqual(lines(workdir), there)
+        print(String(format: "TWO-DEVICES lid closed: handed over in %.1f s after step %d of 6; the rest ran here, each step once", took, there.count))
+    }
+
+    /// The forced way: the device sleeps in the middle of a step without a word. Its task goes on here from the last copy; awake again, it can't act for the tab.
+    func testADeviceThatFallsAsleepLosesItsTask() async throws {
+        (TabMoves.shared.graceSeconds, TabMoves.shared.settleSeconds) = (1, 1)
+        defer { (TabMoves.shared.graceSeconds, TabMoves.shared.settleSeconds) = (180, 60) }
+        let name = "asleep-\(UUID().uuidString.prefix(6))", folder = try repository(name), tab = try device.tab(in: folder), id = tab.id
+        let workdir = try await working(id, name, "Do the six steps for \(name)", copies: 0.2)
+        try await wait("a copy with a step in it") { self.lines(workdir).count >= 2 && self.ship(id)?.running == true }
+        Self.shared!.sleep()
+        defer { Self.shared!.wake() }
+        let slept = Date(), there = lines(workdir)
+        XCTAssertLessThan(there.count, 6)
+        try await wait("the task to go on here", seconds: 62) { !self.sent("a", name).isEmpty }
+        let took = Date().timeIntervalSince(slept)
+        XCTAssertLessThan(took, TabMoves.shared.graceSeconds + 60)
+        XCTAssertTrue(hostedThere(id), "control: it knows nothing yet")
+        Self.shared!.wake()
+        try await wait("its next action to be refused") { self.lines(workdir, "refused.txt").joined().contains("runs on another device now") }
+        XCTAssertLessThanOrEqual(lines(workdir).count, there.count + 1, "at most the step it slept in")
+        try await wait("the old device to let go") { !self.hostedThere(id) }
+        let record = ClusterHost.shared.withKernel { $0.intents(id.uuidString) } ?? []
+        XCTAssertEqual(record.filter { $0.deviceId == other }.count, Set(record.filter { $0.deviceId == other }.map(\.key)).count)
+        XCTAssertLessThanOrEqual(record.filter { $0.deviceId == other }.count, there.count + 1, "nothing it tried after it woke is written down")
+        print(String(format: "TWO-DEVICES asleep: went on here after %.1f s (grace %.0f s); awake again, its next action was refused", took, TabMoves.shared.graceSeconds))
+    }
+
+    /// Draining a device brings its tabs home, the working one at its next step, before it counts as drained.
+    func testADrainedDeviceGivesUpItsTabs() async throws {
+        let name = "drain-\(UUID().uuidString.prefix(6))", folder = try repository(name), tab = try device.tab(in: folder), idle = try device.tab(in: try repository("idle-\(name)")), id = tab.id
+        try await move(idle.id, to: other)
+        _ = try await working(id, name, "Do the six steps for \(name)", copies: 60)
+        _ = try await SettingsManifest.handle(["action": "cluster.drain.desk-b"], local: true)
+        func state() -> String { (ClusterHost.shared.withKernel { $0.device(self.other)?.state.rawValue } ?? nil) ?? "" }
+        XCTAssertEqual(state(), "draining")
+        try await wait("both tabs here") { [id, idle.id].allSatisfy { i in self.device.manager.sessions.contains { $0.id == i } } }
+        try await wait("the end of the task here") { self.lines(folder.path) == (1...6).map { "step \($0)" } }
+        XCTAssertEqual(sent("b", name).count, 1); XCTAssertEqual(sent("a", name).count, 1)
+        try await wait("the device to be drained") { ClusterHost.shared.withKernel { try? $0.tick(Int64(Date().timeIntervalSince1970 * 1000)) }; return state() == "drained" }
+        _ = try await SettingsManifest.handle(["action": "cluster.uncordon.desk-b"], local: true)
+        XCTAssertEqual(state(), "ready")
+    }
+
     /// A device taken out of the cluster stops the tab it runs, which is this device's again.
     func testARemovedDeviceStopsItsTabs() async throws {
         let name = "removed-\(UUID().uuidString.prefix(6))", folder = try repository(name), tab = try device.tab(in: folder), id = tab.id

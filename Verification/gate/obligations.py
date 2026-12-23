@@ -1175,7 +1175,9 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "did outside its device is recorded once, under the device that did it, with its result; a device killed in "
               "the middle of a turn has its task go on here from its last copy, and started again it does nothing until "
               "told, is refused and keeps its work apart; what it did outside asks before it happens again, an idle tab "
-              "waits, a private one leaves no copy, and a removed device stops its tabs"),
+              "waits, a private one leaves no copy, and a removed device stops its tabs; a device about to sleep hands its "
+              "working tab over first, one that falls asleep loses it and is refused when it wakes, and a drained one "
+              "gives up its tabs before it counts as drained"),
         suite("suite-cluster-services", ["ClusterServicesXCTests"],
               "where a service may run, on the macOS kernel: the same 200 choices, reasons and 11 registries as the "
               "Windows host's fixture, and 20,000 random clusters in which simulator, signing and private work never "

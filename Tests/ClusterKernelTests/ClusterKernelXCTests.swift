@@ -159,6 +159,23 @@ final class ClusterKernelXCTests: XCTestCase {
 
     // MARK: items 5 and 6
 
+    /// A drained device has no tab left, unless one couldn't leave in time.
+    func testADeviceIsDrainedOnceItsTabsLeft() throws {
+        let (k, owner) = try rig(), r = try request(k, key(2), id: "desk-b", tier: .member, roles: [.executor], tailnet: "n")
+        try k.admit(try approve(k, r, code: "", key: owner), now: t0)
+        try k.moveSession("tab-1", from: "desk-a", to: "desk-b", epoch: 0)
+        try k.drain("desk-b", deadline: t0 + 60_000, now: t0)
+        XCTAssertEqual(k.device("desk-b")?.state, .draining)
+        try k.moveSession("tab-1", from: "desk-b", to: "desk-a", epoch: 1)
+        try k.tick(t0 + 1)
+        XCTAssertEqual(k.device("desk-b")?.state, .drained)
+        try k.uncordon("desk-b")
+        try k.moveSession("tab-1", from: "desk-a", to: "desk-b", epoch: 2)
+        try k.drain("desk-b", deadline: t0 + 60_000, now: t0)
+        try k.tick(t0 + 60_000)
+        XCTAssertEqual(k.device("desk-b")?.state, .drained, "one that can't leave stays there")
+    }
+
     func testDrainRemoveLeasesAndHolds() throws {
         let (k, owner) = try rig()
         let pk = key(2)

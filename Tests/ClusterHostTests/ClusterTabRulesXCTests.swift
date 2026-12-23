@@ -336,6 +336,13 @@ final class ClusterTabRulesXCTests: XCTestCase {
         TabPin.pin(id, "It used Calendar.")
         let after = await denied()
         XCTAssertEqual([before, after], [true, true])
+        // Handed over mid-turn: what the turn left behind still tries is refused; a tab that never came here is not ours to stop.
+        TabPin.forget(id)
+        try runner.change { $0.hosted[id.uuidString] = nil; $0.left[id.uuidString] = .init(epoch: epoch + 1, device: "main", index: 0, sectionID: nil, files: nil) }
+        let leftHere = await denied()
+        try runner.change { $0.left[id.uuidString] = nil }
+        let stranger = await denied()
+        XCTAssertEqual([leftHere, stranger], [true, false])
         // Stopped because the device left: denied until the user starts something new.
         OutsideActions.setRole(nil)
         let free = await denied()

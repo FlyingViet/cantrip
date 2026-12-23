@@ -139,7 +139,7 @@ policies, because their rules can't express each other; each says so in a "Needs
 | Command | What it does |
 |---|---|
 | `cantrip cluster cordon ID` / `uncordon ID` | Stop or resume new work on a device |
-| `cantrip cluster drain ID` | Cordon and wait for its work to finish |
+| `cantrip cluster drain ID` | Cordon, bring the tabs that run there home (a working one at its next step), and wait for the rest of its work |
 | `cantrip cluster remove ID [--lost]` | Revoke its key, raise the membership epoch, reseal secrets without it |
 | `cantrip cluster recovery-key --out FILE` | Make the offline recovery key (store it off the machine) |
 | `cantrip cluster hold add --scope ... --reason R` / `hold lift ID` | Deploy holds for the cluster, one device or the coordinator role |
@@ -204,6 +204,11 @@ still its own, and keeps what it did in the project at `refs/cantrip/orphan/`. A
 bring it home from its copy. A tab that read private data has no copy and waits. Remove a device
 and its tabs reopen as they were when they left; the device stops them.
 
+**Closing a laptop's lid hands its working tabs over first.** When macOS says that a device is about to sleep, it
+asks the main device to take the tabs that are working there; each goes on here from its next step. macOS waits
+about 24 seconds for that. A tab that doesn't get there in time, or a lid closed without a network, is treated like a
+lost device: it goes on from its last copy after three minutes. Idle tabs stay and wait for the device.
+
 On the main device such a tab shows wherever its own tabs do: the quick panel, mentions, live status,
 `/api/v1/ready`, and `cantrip tab list`, each with the device's name. `cantrip tab read`, `notes`, `ask`, `reply`, `pause`,
 `resume`, `model` and `steer` are passed on to it and answered there. The usual rules about who may ask are checked here first,
@@ -233,7 +238,7 @@ credential, and stops while a benchmark runs. Sign-ins stay yours to do on each 
 
 ### Not yet
 
-Handing tabs over before a lid closes, and choosing a device automatically come later. A project folder made for a moved tab stays on that device
+Choosing a device automatically comes later. A project folder made for a moved tab stays on that device
 for a quick return; delete it from `~/.cache/Cantrip/worktrees` when you no longer need it. A Windows host takes no tabs.
 
 Home's handoffs and its tab blocks don't reach a tab on another device: they are told which command to use instead.

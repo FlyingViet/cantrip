@@ -235,6 +235,10 @@ final class ClusterSecondDevice: XCTestCase {
         if let settings = what["settings"] as? [String: Any] { UserDefaults.standard.set((UserDefaults.standard.dictionary(forKey: key) ?? [:]).merging(settings) { $1 }, forKey: key) }
         if let text = what["send"] as? String { session.submit(text) }
         if let on = what["private"] as? Bool { session.isPrivate = on }
+        if let seconds = what["sleep"] as? Double {
+            let slept = file.deletingLastPathComponent().appendingPathComponent("slept")
+            Task { try? "\(await ClusterLink.shared.handOver(seconds: seconds))".write(to: slept, atomically: true, encoding: .utf8) }
+        }
         if what["continue"] != nil { session.resumeInterrupted() }
         if let reason = what["pin"] as? String { TabPin.pin(session.id, reason) }
         if let title = what["card"] as? String {

@@ -616,6 +616,22 @@ final class ClusterLink: @unchecked Sendable {
         }
     }
 
+    /// This device is about to sleep: asks the main device to take its working tabs, and waits until it has, or `seconds`.
+    @discardableResult
+    func handOver(seconds: Double) async -> Int {
+        @Sendable @MainActor func working() -> Int { runner.manager()?.sessions.filter { TabPlacements.isGuest($0.id) && $0.isStreaming && TabPin.quick($0) == nil }.count ?? 0 }
+        let before = await working(), end = Date().addingTimeInterval(seconds)
+        guard before > 0 else { return 0 }
+        guard let reply = try? await post("relay/notice", ["kind": "sleep", "seconds": seconds], timeout: min(8, seconds)), reply.status == 200 else {
+            Log.write("cluster-sleep: the main device didn't answer; \(before) tab(s) go on there from their last copy")
+            return before
+        }
+        while Date() < end, await working() > 0 { try? await Task.sleep(for: .milliseconds(100)) } // check:allow-timer: macOS sleeps when this returns
+        let left = await working()
+        Log.write("cluster-sleep: \(before - left) of \(before) working tab(s) went on elsewhere before this device sleeps")
+        return left
+    }
+
     func closed(_ id: UUID) { notice(["kind": "closed", "id": id.uuidString]) }
 }
 #endif

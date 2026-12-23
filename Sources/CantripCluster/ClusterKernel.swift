@@ -345,8 +345,9 @@ public final class ClusterKernel {
                 try db.run("UPDATE jobs SET state = 'cancelled' WHERE device_id = ? AND state = 'running'", [.text(id)])
                 try releaseServices(of: id, now: now, detail: "")
             }
-            // Its services leave first; the coordinator moves them (`ServiceKeeper`).
-            if runningJobs(id).isEmpty, !hasServices(id) { try setState(id, .drained) }
+            // Its services and its tabs leave first; the coordinator moves them (`ServiceKeeper`, `TabMoves`). A tab that can't leave in time stays there.
+            let tabsLeft = now < row["deadline"]!.int && placedSessions().contains { $0.deviceId == id }
+            if runningJobs(id).isEmpty, !hasServices(id), !tabsLeft { try setState(id, .drained) }
         }
         try db.run("DELETE FROM leases WHERE expires_at <= ?", [.int(now)])
     }

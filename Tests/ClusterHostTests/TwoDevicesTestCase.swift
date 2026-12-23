@@ -41,6 +41,10 @@ class TwoDevicesTestCase: XCTestCase {
         /// Power off, not a quit: nothing on it gets to say goodbye.
         func kill() { Darwin.kill(second.processIdentifier, SIGKILL); second.waitUntilExit() }
 
+        /// Asleep: nothing on it runs, and nothing on it knows.
+        func sleep() { Darwin.kill(second.processIdentifier, SIGSTOP) }
+        func wake() { Darwin.kill(second.processIdentifier, SIGCONT) }
+
         /// Also starts it again after `kill`, with the same home.
         func start() throws {
             let there = dir.appendingPathComponent("b").path, (port, coordinator) = address

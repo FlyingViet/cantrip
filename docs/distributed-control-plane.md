@@ -785,6 +785,12 @@ Where the build is more exact than, or differs from, 9.1 to 9.6:
 - **A device that is removed or leaves** stops the tabs it runs and keeps them as
   its own. The coordinator reopens each as it was when it left, and asks before
   anything the device did since is done again.
+- **Sleep hands over working tabs only.** The device holds macOS's sleep notice
+  for up to 24 seconds (macOS allows 30) and tells the coordinator, which moves each
+  working tab home at its next step. Idle tabs stay: they lose nothing by waiting.
+  What misses the 24 seconds is recovered like a lost device's.
+- **Drain brings every tab home**, idle ones too, and a device counts as drained only
+  when none is left there, or at the drain's deadline.
 - A member is a device the owner approved, and what its agents wrote becomes part of
   a tab's context when it comes home. What it sends can't widen the tab's
   permissions, open another project, leave the project's folder through a link or

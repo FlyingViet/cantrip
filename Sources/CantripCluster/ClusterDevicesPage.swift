@@ -354,7 +354,7 @@ public enum ClusterDevicesPage {
             if d.state == "ready" || d.state == "canary" { f.append(action("cluster.cordon.\(id)", "Cordon", help: "No new work goes to it. Running work continues.")) }
             if d.state == "cordoned" || d.state == "drained" { f.append(action("cluster.uncordon.\(id)", "Uncordon", help: "Takes new work again.")) }
             if d.state != "draining", d.state != "drained" {
-                f.append(action("cluster.drain.\(id)", "Drain", help: "Stops new work and lets running work finish.",
+                f.append(action("cluster.drain.\(id)", "Drain", help: "Stops new work, lets running work finish and brings its tabs home.",
                                 confirmation: "Work still running on \(d.name) after 10 minutes is cancelled."))
             }
             if !isCoordinator {

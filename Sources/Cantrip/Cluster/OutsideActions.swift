@@ -43,7 +43,9 @@ enum OutsideActions {
         guard let role = current else { return outcome }
         let own = TabPin.reason(tab) != nil || StateStore.shared.isRevoked(tab)
         if case .member(_, let runner) = role {
-            if runner.state.hosted[tab.uuidString] == nil { return outcome }
+            let state = runner.state
+            // What a turn still does after its tab left stops at `begin`, which finds no epoch for it.
+            if state.hosted[tab.uuidString] == nil, state.left[tab.uuidString] == nil { return outcome }
         } else if own { return outcome } // Its tab can't be picked up elsewhere, and what it does stays here.
         guard let action = CantripHomeActionPolicy.outsideAction(request, workdir: workdir) else { return outcome }
         // A member's private tab still asks first, or it could act after the tab went on from an older copy.

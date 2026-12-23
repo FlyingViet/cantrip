@@ -40,7 +40,7 @@ import {
 } from "./crypto";
 import type { DeviceState, PlacementDevice } from "./placement";
 import { envelopeText, openEnvelope, type SecretEnvelope } from "./secrets";
-import { returnSessions, SESSION_TABLES } from "./sessions";
+import { placedSessions, returnSessions, SESSION_TABLES } from "./sessions";
 import { hasServices, releaseServices, SERVICE_TABLES } from "./services";
 export { envelopeText, openEnvelope, type SecretEnvelope } from "./secrets";
 
@@ -419,8 +419,9 @@ export class ClusterKernel {
         this.db.prepare("UPDATE jobs SET state = 'cancelled' WHERE device_id = ? AND state = 'running'").run(id);
         releaseServices(this, id, now);
       }
-      // Its services leave first; the coordinator moves them.
-      if (this.runningJobs(id).length === 0 && !hasServices(this, id)) this.setState(id, "drained");
+      // Its services and its tabs leave first; the coordinator moves them. A tab that can't leave in time stays there.
+      const tabsLeft = now < Number(row.deadline) && placedSessions(this).some((s) => s.deviceId === id);
+      if (this.runningJobs(id).length === 0 && !hasServices(this, id) && !tabsLeft) this.setState(id, "drained");
     }
     this.db.prepare("DELETE FROM leases WHERE expires_at <= ?").run(now);
   }

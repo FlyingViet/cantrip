@@ -35,6 +35,8 @@ final class TabMoves {
     var known: [UUID: [String]] = [:]
     /// How long a device may be away before its working tabs go on here, and between tries when they can't.
     var graceSeconds = 180.0, retrySeconds = 60.0
+    /// When a tab was last asked to leave a device that is drained.
+    private var asked: [UUID: Date] = [:]
     /// Devices that are away: each waits out its grace period.
     var lost: [String: Task<Void, Never>] = [:]
 
@@ -49,11 +51,13 @@ final class TabMoves {
             ClusterLink.shared.member = ClusterSettings.member
             OutsideActions.setRole(.member(ClusterSettings.member, runner))
             ClusterLink.shared.start()
+            DeviceSleep.shared.start()
             runner.folder = { [host = ClusterSettings.host] in host.folder }
             reopenHosted()
             return
         }
         ClusterLink.shared.stop()
+        DeviceSleep.shared.stop()
         runner.leaveCluster() // While its outside actions are still refused.
         guard ClusterSettings.isCoordinatorSharing() else {
             // The last other device is gone. What it did for the tabs that are back still asks before it happens again.
@@ -277,12 +281,13 @@ final class TabMoves {
     }
 
     /// `onlyIfLost`: nobody chose this, so a device that is back meanwhile keeps its tab.
-    func move(_ id: UUID, to target: String, onlyIfLost: Bool = false) async throws {
+    /// `within`: how long its turn may take to reach a step.
+    func move(_ id: UUID, to target: String, onlyIfLost: Bool = false, within: Double? = nil) async throws {
         try claim(id)
-        try await moveClaimed(id, to: target, onlyIfLost: onlyIfLost)
+        try await moveClaimed(id, to: target, onlyIfLost: onlyIfLost, within: within)
     }
 
-    private func moveClaimed(_ id: UUID, to target: String, onlyIfLost: Bool = false) async throws {
+    private func moveClaimed(_ id: UUID, to target: String, onlyIfLost: Bool = false, within: Double? = nil) async throws {
         let key = id.uuidString, began = Date()
         guard let (at, me, names) = host.withKernel({ k in (k.session(key), k.coordinatorId ?? "", Dictionary(uniqueKeysWithValues: k.devices().map { ($0.id, $0.name) })) }) else {
             moving.remove(id)
@@ -310,7 +315,8 @@ final class TabMoves {
         if source == me ? runner.manager()?.sessions.first(where: { $0.id == id })?.isStreaming == true : TabPlacements.away(id)?.row["isStreaming"] as? Bool == true {
             note(id, "moving", name, "Finishing the current step")
         }
-        do { _ = try await perform(source, me, "checkpoint", ["id": key, "device": name, "seconds": checkpointSeconds], seconds: checkpointSeconds + 30) } catch let e as ClusterError where e.code == "bad-request" {
+        let within = within ?? checkpointSeconds
+        do { _ = try await perform(source, me, "checkpoint", ["id": key, "device": name, "seconds": within], seconds: within + 30) } catch let e as ClusterError where e.code == "bad-request" {
             // A device with an older Cantrip moves idle tabs only.
         }
         stopping[id] = nil
@@ -495,6 +501,8 @@ final class TabMoves {
     }
 
     private func notice(_ device: String, _ n: [String: Any]) {
+        // Its lid closed: what works there comes home at its next step, if that comes in time.
+        if n["kind"] as? String == "sleep" { return bringHome(from: device, idle: false, within: max(1, min(n["seconds"] as? Double ?? 20, 30) - 4)) }
         guard let id = (n["id"] as? String).flatMap(UUID.init(uuidString:)), host.withKernel({ $0.session(id.uuidString).deviceId }) == device else { return }
         let request = (n["request"] as? String).flatMap(UUID.init(uuidString:))
         switch n["kind"] as? String {
@@ -531,6 +539,21 @@ final class TabMoves {
         }
     }
 
+    /// A device that sleeps or is drained gives up its tabs. One that can't come now is asked for again a minute later.
+    private func bringHome(from device: String, idle: Bool, within: Double? = nil) {
+        guard let me = host.withKernel({ $0.coordinatorId }) ?? nil else { return }
+        for (id, away) in TabPlacements.allAway where away.deviceID == device && !moving.contains(id) && !settling.contains(id) {
+            guard idle || away.row["isStreaming"] as? Bool == true, away.row["devicePin"] as? String == nil, within != nil || asked[id].map({ $0.timeIntervalSinceNow < -60 }) ?? true else { continue }
+            asked[id] = Date()
+            Task {
+                do { try await move(id, to: me, within: within); asked[id] = nil } catch {
+                    let e = error as? ClusterError
+                    Log.write("cluster-move: \(id.uuidString.prefix(8)) stays on \(device): \(e?.code ?? error.localizedDescription)")
+                    if !moving.contains(id) { TabPlacements.setNote(id, nil); publish(id) }
+                }
+            }
+        }
+    }
     // MARK: After a lost connection
 
     /// What a member runs against what the kernel says: finishes what a lost answer left half done.
@@ -540,6 +563,7 @@ final class TabMoves {
             let mine = s.deviceId == device && s.epoch == epoch && !s.closed
             settle(id) { _ = try await ClusterRelay.shared.step(device, mine ? "activate" : "discard", ["id": key, "epoch": epoch], seconds: 300) }
         }
+        if ["draining", "drained"].contains(host.withKernel { $0.device(device)?.state.rawValue } ?? nil) { bringHome(from: device, idle: true) }
         for (key, epoch) in hosted {
             guard let id = UUID(uuidString: key), let s = host.withKernel({ $0.session(key) }) else { continue }
             guard s.deviceId != device || s.epoch != epoch || s.closed else { continue }

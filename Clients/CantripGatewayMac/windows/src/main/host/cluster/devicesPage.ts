@@ -250,7 +250,7 @@ export function devicesSections(v: DevicesView): Json[] {
     if (d.state === "ready" || d.state === "canary") fields.push({ key: `cluster.cordon.${d.id}`, type: "action", label: "Cordon", help: "No new work goes to it. Running work continues." });
     if (d.state === "cordoned" || d.state === "drained") fields.push({ key: `cluster.uncordon.${d.id}`, type: "action", label: "Uncordon", help: "Takes new work again." });
     if (d.state !== "draining" && d.state !== "drained") {
-      fields.push({ key: `cluster.drain.${d.id}`, type: "action", label: "Drain", help: "Stops new work and lets running work finish.", confirmation: `Work still running on ${d.name} after 10 minutes is cancelled.` });
+      fields.push({ key: `cluster.drain.${d.id}`, type: "action", label: "Drain", help: "Stops new work, lets running work finish and brings its tabs home.", confirmation: `Work still running on ${d.name} after 10 minutes is cancelled.` });
     }
     if (!isCoordinator) {
       const base = { kind: "remove", deviceId: d.id, name: d.name, publicKey: d.publicKey, epoch: v.epoch };

@@ -265,6 +265,24 @@ describe("item 5: drain and remove", () => {
     expect(r.k.device("desk-b")!.state).toBe("drained");
   });
 
+  it("a device is drained once its tabs left, or at the deadline", () => {
+    const r = rig();
+    const { req, code } = request(r, generateDeviceKey(seed(2)), { tier: "member", id: "desk-b", roles: ["executor"] });
+    r.k.admit(approve(r, req, code), r.now);
+    const me = r.k.coordinatorId!;
+    moveSession(r.k, "tab-1", me, "desk-b", 0);
+    r.k.drain("desk-b", r.now + 60_000, r.now);
+    expect(r.k.device("desk-b")!.state).toBe("draining");
+    moveSession(r.k, "tab-1", "desk-b", me, 1);
+    r.k.tick(r.now + 1);
+    expect(r.k.device("desk-b")!.state).toBe("drained");
+    r.k.uncordon("desk-b");
+    moveSession(r.k, "tab-1", me, "desk-b", 2);
+    r.k.drain("desk-b", r.now + 60_000, r.now);
+    r.k.tick(r.now + 60_000);
+    expect(r.k.device("desk-b")!.state).toBe("drained");
+  });
+
   it("after remove the key is refused at once, and every member's cache refuses it within 5 s", async () => {
     const r = rig();
     const keys = [2, 3, 4].map((n) => generateDeviceKey(seed(n)));
