@@ -11,6 +11,11 @@ public struct SessionPlacement: Equatable, Sendable {
     public var closed: Bool
 }
 
+/// One action outside a tab's device (a push, a deploy, a message). `key` is a hash; the text stays on the device.
+public struct SessionIntent: Equatable, Sendable {
+    public var id: String, deviceId: String, epoch: Int, kind: String, key: String, state: String, at: Int64
+}
+
 public struct RepositoryRemote: Codable, Equatable, Sendable {
     /// The same for every address of one repository: `host/owner/name`.
     public var key: String
@@ -65,6 +70,8 @@ extension ClusterKernel {
     CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, epoch INTEGER NOT NULL, state TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS repositories (key TEXT PRIMARY KEY, remote TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS repository_paths (key TEXT NOT NULL, device_id TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY (key, device_id));
+    CREATE TABLE IF NOT EXISTS intents (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, device_id TEXT NOT NULL, epoch INTEGER NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, state TEXT NOT NULL, at INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS intents_by_session ON intents (session_id, state);
     """
 
     func sessionPlacement(from r: [String: ClusterSQLite.Value]) -> SessionPlacement {
@@ -86,6 +93,17 @@ extension ClusterKernel {
     /// The epoch rises, and what the old device still sends under the old one is refused.
     @discardableResult
     public func moveSession(_ id: String, from: String, to: String, epoch: Int) throws -> Int {
+        try moveSession(id, from: from, to: to, epoch: epoch, lostSince: nil)
+    }
+
+    /// Gives a tab whose device is lost to another one, which starts from the copy sent at `shippedAt`.
+    /// What the lost device began and never reported is `unknown`; what it finished after that copy is `known`.
+    @discardableResult
+    public func recoverSession(_ id: String, from: String, to: String, epoch: Int, shippedAt: Int64) throws -> Int {
+        try moveSession(id, from: from, to: to, epoch: epoch, lostSince: shippedAt)
+    }
+
+    private func moveSession(_ id: String, from: String, to: String, epoch: Int, lostSince: Int64?) throws -> Int {
         guard id.range(of: "^[A-Za-z0-9-]{1,64}$", options: .regularExpression) != nil else { throw ClusterError(code: "bad-session", message: "Malformed tab ID.") }
         try db.exec("BEGIN IMMEDIATE")
         do {
@@ -99,6 +117,10 @@ extension ClusterKernel {
             guard target.speaks else { throw ClusterError(code: "not-placeable", message: "Update Cantrip on \(target.name) first.", status: 409) }
             try db.run("INSERT INTO sessions (id, device_id, epoch, state) VALUES (?, ?, ?, 'open') ON CONFLICT(id) DO UPDATE SET device_id = excluded.device_id, epoch = excluded.epoch",
                        [.text(id), .text(to), .int(Int64(epoch + 1))])
+            if let lostSince {
+                try db.run("UPDATE intents SET state = 'known' WHERE session_id = ? AND state = 'done' AND at >= ?", [.text(id), .int(lostSince)])
+                try db.run("UPDATE intents SET state = 'unknown' WHERE session_id = ? AND state = 'open'", [.text(id)])
+            }
             try db.exec("COMMIT")
             return epoch + 1
         } catch {
@@ -121,6 +143,7 @@ extension ClusterKernel {
 
     /// A removed device's tabs go back to the coordinator, one epoch on: it keeps what it had when they left.
     func returnSessions(of deviceId: String) throws {
+        try db.run("UPDATE intents SET state = 'unknown' WHERE state = 'open' AND device_id = ?", [.text(deviceId)])
         try db.run("UPDATE sessions SET device_id = ?, epoch = epoch + 1 WHERE device_id = ?", [.text(coordinatorId ?? ""), .text(deviceId)])
         try db.run("DELETE FROM repository_paths WHERE device_id = ?", [.text(deviceId)])
     }
@@ -129,6 +152,42 @@ extension ClusterKernel {
     public func exclusiveDevices(now: Int64) -> Set<String> {
         let prefix = "fleet-exclusive:"
         return Set(leases(now: now).filter { $0.resource.hasPrefix(prefix) }.map { String($0.resource.dropFirst(prefix.count)) })
+    }
+
+    // MARK: intents
+
+    /// Says that a tab is about to act outside its device, before it does. Only from the device that
+    /// runs the tab under its newest epoch: a lost runner gets no intent, so it doesn't act. Asked for
+    /// twice with one ID, it is one. Returns the state of an earlier one that looks the same and may
+    /// have happened already: `unknown` or `known`.
+    public func beginIntent(_ id: String, session: String, deviceId: String, epoch: Int, kind: String, key: String, now: Int64) throws -> String? {
+        guard id.range(of: "^[A-Za-z0-9-]{1,64}$", options: .regularExpression) != nil, key.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil,
+              kind.range(of: "^[a-z-]{1,32}$", options: .regularExpression) != nil else { throw ClusterError(code: "bad-intent", message: "Malformed action record.") }
+        try checkSession(session, deviceId: deviceId, epoch: epoch)
+        try db.run("DELETE FROM intents WHERE at < ? AND state NOT IN ('open', 'unknown', 'known')", [.int(now - 30 * 86_400_000)])
+        try db.run("INSERT INTO intents (id, session_id, device_id, epoch, kind, key, state, at) VALUES (?, ?, ?, ?, ?, ?, 'open', ?) ON CONFLICT(id) DO NOTHING",
+                   [.text(id), .text(session), .text(deviceId), .int(Int64(epoch)), .text(kind), .text(key), .int(now)])
+        guard try db.rows("SELECT session_id FROM intents WHERE id = ?", [.text(id)]).first?["session_id"]?.string == session else {
+            throw ClusterError(code: "bad-intent", message: "Malformed action record.") // Another tab's record.
+        }
+        return ((try? db.rows("SELECT state FROM intents WHERE session_id = ? AND key = ? AND state IN ('unknown', 'known') ORDER BY state DESC LIMIT 1", [.text(session), .text(key)])) ?? []).first?["state"]?.string
+    }
+
+    /// How it went: `done`, `failed`, or `ended` when its turn ended without a result. Only from the device it was written for.
+    public func finishIntent(_ id: String, session: String, deviceId: String, state: String, now: Int64) throws {
+        guard ["done", "failed", "ended"].contains(state) else { throw ClusterError(code: "bad-intent", message: "Malformed action record.") }
+        guard let row = intents(session).first(where: { $0.id == id }), row.deviceId == deviceId, row.state == "open" else {
+            throw ClusterError(code: "no-intent", message: "No open action with that ID.", status: 409)
+        }
+        try db.run("UPDATE intents SET state = ?, at = ? WHERE id = ?", [.text(state), .int(now), .text(id)])
+        // The owner let it happen again: the earlier one is settled.
+        if state == "done" { try db.run("UPDATE intents SET state = 'ended' WHERE session_id = ? AND key = ? AND state IN ('unknown', 'known')", [.text(session), .text(row.key)]) }
+    }
+
+    public func intents(_ session: String) -> [SessionIntent] {
+        ((try? db.rows("SELECT * FROM intents WHERE session_id = ? ORDER BY at, id", [.text(session)])) ?? []).map {
+            SessionIntent(id: $0["id"]!.string, deviceId: $0["device_id"]!.string, epoch: Int($0["epoch"]!.int), kind: $0["kind"]!.string, key: $0["key"]!.string, state: $0["state"]!.string, at: $0["at"]!.int)
+        }
     }
 
     // MARK: repositories

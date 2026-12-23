@@ -1138,8 +1138,9 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
         suite("suite-cluster-parity", ["ClusterParityXCTests"],
               "the macOS cluster kernel against the Windows host's committed fixture: the same keys, canonical "
               "texts and Ed25519 signatures byte for byte, the same BLAKE2b digests, protocol table, capability "
-              "sanitising and PRNG, all 300 placements, a sealed envelope from the other host opened, and an "
-              "audit chain verified with an edited copy rejected"),
+              "sanitising and PRNG, all 300 placements, a sealed envelope from the other host opened, an audit "
+              "chain verified with an edited copy rejected, and 36 steps of moves, recoveries and actions outside "
+              "a tab's device: a lost device gets no new action, and what it may have done is known as such"),
         suite("suite-cluster-devices-page", ["ClusterDevicesPageXCTests"],
               "the Devices page and its approvals on the macOS kernel: the same sections as the Windows host's "
               "fixture, a P-256 phone key that approves, removes and signs a setting, and each refusal beside its "

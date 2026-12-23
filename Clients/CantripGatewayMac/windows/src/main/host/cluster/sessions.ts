@@ -10,6 +10,8 @@ export const SESSION_TABLES = `
   CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, epoch INTEGER NOT NULL, state TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS repositories (key TEXT PRIMARY KEY, remote TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS repository_paths (key TEXT NOT NULL, device_id TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY (key, device_id));
+  CREATE TABLE IF NOT EXISTS intents (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, device_id TEXT NOT NULL, epoch INTEGER NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, state TEXT NOT NULL, at INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS intents_by_session ON intents (session_id, state);
 `;
 
 export interface SessionPlacement {
@@ -75,7 +77,7 @@ export function placedSessions(k: ClusterKernel): SessionPlacement[] {
 }
 
 /** Only from the device and epoch the caller saw, so of two moves one wins. */
-export function moveSession(k: ClusterKernel, id: string, from: string, to: string, epoch: number): number {
+export function moveSession(k: ClusterKernel, id: string, from: string, to: string, epoch: number, lostSince?: number): number {
   if (!/^[A-Za-z0-9-]{1,64}$/.test(id)) throw new ClusterError("bad-session", "Malformed tab ID.");
   k.db.exec("BEGIN IMMEDIATE");
   try {
@@ -89,12 +91,66 @@ export function moveSession(k: ClusterKernel, id: string, from: string, to: stri
     k.db
       .prepare("INSERT INTO sessions (id, device_id, epoch, state) VALUES (?, ?, ?, 'open') ON CONFLICT(id) DO UPDATE SET device_id = excluded.device_id, epoch = excluded.epoch")
       .run(id, to, epoch + 1);
+    if (lostSince !== undefined) {
+      k.db.prepare("UPDATE intents SET state = 'known' WHERE session_id = ? AND state = 'done' AND at >= ?").run(id, lostSince);
+      k.db.prepare("UPDATE intents SET state = 'unknown' WHERE session_id = ? AND state = 'open'").run(id);
+    }
     k.db.exec("COMMIT");
     return epoch + 1;
   } catch (e) {
     k.db.exec("ROLLBACK");
     throw e;
   }
+}
+
+/** Gives a tab whose device is lost to another one, which starts from the copy sent at `shippedAt`. */
+export function recoverSession(k: ClusterKernel, id: string, from: string, to: string, epoch: number, shippedAt: number): number {
+  return moveSession(k, id, from, to, epoch, shippedAt);
+}
+
+/** One action outside a tab's device. `key` is a hash; the text stays on the device. */
+export interface SessionIntent {
+  id: string;
+  deviceId: string;
+  epoch: number;
+  kind: string;
+  key: string;
+  state: string;
+  at: number;
+}
+
+export function intents(k: ClusterKernel, sessionId: string): SessionIntent[] {
+  return (k.db.prepare("SELECT * FROM intents WHERE session_id = ? ORDER BY at, id").all(sessionId) as Row[]).map((r) => ({
+    id: String(r.id),
+    deviceId: String(r.device_id),
+    epoch: Number(r.epoch),
+    kind: String(r.kind),
+    key: String(r.key),
+    state: String(r.state),
+    at: Number(r.at),
+  }));
+}
+
+/** Before a tab acts outside its device; refused to a device that no longer runs it. Returns `unknown` or `known` when the same may have happened already. */
+export function beginIntent(k: ClusterKernel, id: string, sessionId: string, deviceId: string, epoch: number, kind: string, key: string, now: number): string | null {
+  if (!/^[A-Za-z0-9-]{1,64}$/.test(id) || !/^[0-9a-f]{64}$/.test(key) || !/^[a-z-]{1,32}$/.test(kind)) throw new ClusterError("bad-intent", "Malformed action record.");
+  checkSession(k, sessionId, deviceId, epoch);
+  k.db.prepare("DELETE FROM intents WHERE at < ? AND state NOT IN ('open', 'unknown', 'known')").run(now - 30 * 86_400_000);
+  k.db
+    .prepare("INSERT INTO intents (id, session_id, device_id, epoch, kind, key, state, at) VALUES (?, ?, ?, ?, ?, ?, 'open', ?) ON CONFLICT(id) DO NOTHING")
+    .run(id, sessionId, deviceId, epoch, kind, key, now);
+  const owner = k.db.prepare("SELECT session_id FROM intents WHERE id = ?").get(id) as Row | undefined;
+  if (owner?.session_id !== sessionId) throw new ClusterError("bad-intent", "Malformed action record."); // Another tab's record.
+  const row = k.db.prepare("SELECT state FROM intents WHERE session_id = ? AND key = ? AND state IN ('unknown', 'known') ORDER BY state DESC LIMIT 1").get(sessionId, key) as Row | undefined;
+  return row ? String(row.state) : null;
+}
+
+export function finishIntent(k: ClusterKernel, id: string, sessionId: string, deviceId: string, state: string, now: number): void {
+  if (!["done", "failed", "ended"].includes(state)) throw new ClusterError("bad-intent", "Malformed action record.");
+  const row = intents(k, sessionId).find((i) => i.id === id);
+  if (!row || row.deviceId !== deviceId || row.state !== "open") throw new ClusterError("no-intent", "No open action with that ID.", 409);
+  k.db.prepare("UPDATE intents SET state = ?, at = ? WHERE id = ?").run(state, now, id);
+  if (state === "done") k.db.prepare("UPDATE intents SET state = 'ended' WHERE session_id = ? AND key = ? AND state IN ('unknown', 'known')").run(sessionId, row.key);
 }
 
 /** Whoever acts for a tab must be the device that runs it now, under the newest epoch. */
@@ -109,6 +165,7 @@ export function setSessionClosed(k: ClusterKernel, id: string, closed: boolean):
 
 /** A removed device's tabs go back to the coordinator, one epoch on. */
 export function returnSessions(k: ClusterKernel, deviceId: string): void {
+  k.db.prepare("UPDATE intents SET state = 'unknown' WHERE state = 'open' AND device_id = ?").run(deviceId);
   k.db.prepare("UPDATE sessions SET device_id = ?, epoch = epoch + 1 WHERE device_id = ?").run(k.coordinatorId ?? "", deviceId);
   k.db.prepare("DELETE FROM repository_paths WHERE device_id = ?").run(deviceId);
 }

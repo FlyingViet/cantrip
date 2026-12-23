@@ -2,6 +2,7 @@
 // Tests/Fixtures/cluster/parity.json with CANTRIP_WRITE_CLUSTER_FIXTURES=1; every run
 // re-derives the deterministic parts and fails if the checked-in file has drifted.
 // The macOS host's ClusterParityXCTests reads the same file.
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -9,7 +10,7 @@ import { cryptoReady, generateDeviceKey, hashHex, sign } from "../src/main/host/
 import { ClusterKernel, type SecretEnvelope } from "../src/main/host/cluster/kernel";
 import { approvalText, auditText, checkProtocol, removalText, requestAuthText, sanitizeCapabilities, settingText } from "../src/main/host/cluster/protocol";
 import { mulberry32, place, randomScenario } from "../src/main/host/cluster/placement";
-import { checkSession, moveSession, placedSessions, repositoryRemote, setSessionClosed, session } from "../src/main/host/cluster/sessions";
+import { beginIntent, checkSession, finishIntent, intents, moveSession, placedSessions, recoverSession, repositoryRemote, setSessionClosed, session } from "../src/main/host/cluster/sessions";
 import { migrateWorkers } from "../src/main/host/cluster/migration";
 
 const FIXTURE = join(__dirname, "..", "..", "..", "..", "Tests", "Fixtures", "cluster", "parity.json");
@@ -72,6 +73,8 @@ function deterministic() {
   };
 }
 
+const KEY = (text: string) => createHash("sha256").update(text).digest("hex");
+
 /** One script of moves with what each step gives; the macOS kernel replays it. */
 function sessionScript() {
   const k = ClusterKernel.open(":memory:");
@@ -82,7 +85,7 @@ function sessionScript() {
   k.found({ clusterName: "f", device: { id: "desk-a", name: "desk-a", publicKey: generateDeviceKey(Buffer.from(seedHex(1), "hex")).publicKey, tier: "member", capabilities: [], probe: {}, signins: {} } }, T0);
   add("desk-b", 2, "ready");
   add("desk-c", 3, "cordoned");
-  const steps: Array<{ op: string; id: string; from?: string; to?: string; device?: string; epoch?: number }> = [
+  const steps: Array<{ op: string; id: string; from?: string; to?: string; device?: string; epoch?: number; intent?: string; key?: string; state?: string; at?: number }> = [
     { op: "move", id: "tab-1", from: "desk-a", to: "desk-b", epoch: 0 },
     { op: "move", id: "tab-1", from: "desk-a", to: "desk-b", epoch: 0 },
     { op: "check", id: "tab-1", device: "desk-b", epoch: 1 },
@@ -98,18 +101,43 @@ function sessionScript() {
     { op: "move", id: "tab-1", from: "desk-b", to: "desk-a", epoch: 1 },
     { op: "check", id: "tab-1", device: "desk-b", epoch: 1 },
     { op: "move", id: "tab-1", from: "desk-a", to: "desk-b", epoch: 2 },
+    // Actions outside the device: one done before the last copy went out, one after it, one never reported.
+    { op: "begin", id: "tab-1", device: "desk-a", epoch: 2, intent: "i-0", key: KEY("push"), at: 100 },
+    { op: "begin", id: "tab-1", device: "desk-b", epoch: 3, intent: "i-0", key: "not a hash", at: 100 },
+    { op: "begin", id: "tab-1", device: "desk-b", epoch: 3, intent: "i-1", key: KEY("push"), at: 100 },
+    { op: "begin", id: "tab-1", device: "desk-b", epoch: 3, intent: "i-1", key: KEY("push"), at: 101 },
+    { op: "finish", id: "tab-1", device: "desk-a", intent: "i-1", state: "done", at: 110 },
+    { op: "finish", id: "tab-1", device: "desk-b", intent: "i-1", state: "done", at: 110 },
+    { op: "finish", id: "tab-1", device: "desk-b", intent: "i-1", state: "failed", at: 111 },
+    { op: "begin", id: "tab-1", device: "desk-b", epoch: 3, intent: "i-2", key: KEY("deploy"), at: 200 },
+    { op: "finish", id: "tab-1", device: "desk-b", intent: "i-2", state: "done", at: 210 },
+    { op: "begin", id: "tab-1", device: "desk-b", epoch: 3, intent: "i-3", key: KEY("message"), at: 220 },
+    { op: "recover", id: "tab-1", from: "desk-b", to: "desk-a", epoch: 3, at: 150 },
+    { op: "begin", id: "tab-1", device: "desk-b", epoch: 3, intent: "i-4", key: KEY("other"), at: 230 },
+    { op: "finish", id: "tab-1", device: "desk-b", intent: "i-3", state: "done", at: 231 },
+    { op: "begin", id: "tab-1", device: "desk-a", epoch: 4, intent: "i-5", key: KEY("push"), at: 240 },
+    { op: "begin", id: "tab-1", device: "desk-a", epoch: 4, intent: "i-6", key: KEY("deploy"), at: 241 },
+    { op: "begin", id: "tab-1", device: "desk-a", epoch: 4, intent: "i-7", key: KEY("message"), at: 242 },
+    { op: "finish", id: "tab-1", device: "desk-a", intent: "i-7", state: "done", at: 250 },
+    { op: "finish", id: "tab-1", device: "desk-a", intent: "i-6", state: "ended", at: 251 },
+    { op: "begin", id: "tab-1", device: "desk-a", epoch: 4, intent: "i-8", key: KEY("message"), at: 252 },
+    { op: "begin", id: "tab-1", device: "desk-a", epoch: 4, intent: "i-9", key: KEY("deploy"), at: 3_000_000_000 },
+    { op: "begin", id: "tab-9", device: "desk-a", epoch: 0, intent: "i-9", key: KEY("deploy"), at: 3_000_000_001 },
   ];
   return steps.map((s) => {
     let result = "ok";
     try {
       if (s.op === "move") moveSession(k, s.id, s.from!, s.to!, s.epoch!);
       else if (s.op === "check") checkSession(k, s.id, s.device!, s.epoch!);
+      else if (s.op === "recover") recoverSession(k, s.id, s.from!, s.to!, s.epoch!, s.at!);
+      else if (s.op === "begin") result = beginIntent(k, s.intent!, s.id, s.device!, s.epoch!, "deploy", s.key!, s.at!) ?? "ok";
+      else if (s.op === "finish") finishIntent(k, s.intent!, s.id, s.device!, s.state!, s.at!);
       else setSessionClosed(k, s.id, true);
     } catch (e) {
       result = (e as { code: string }).code;
     }
     const after = session(k, s.id);
-    return { ...s, result, after: `${after.deviceId}@${after.epoch}${after.closed ? " closed" : ""}`, placed: placedSessions(k).map((p) => p.id) };
+    return { ...s, result, after: `${after.deviceId}@${after.epoch}${after.closed ? " closed" : ""}`, placed: placedSessions(k).map((p) => p.id), intents: intents(k, s.id).map((i) => `${i.id} ${i.state}`) };
   });
 }
 

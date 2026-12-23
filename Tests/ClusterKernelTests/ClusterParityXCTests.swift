@@ -12,7 +12,7 @@ final class ClusterParityXCTests: XCTestCase {
         struct Proto: Decodable { let local, remote: Int; let ok: Bool }
         struct PlacementCase: Decodable { let devices: [PlacementDevice]; let work: WorkUnit; let expected: String? }
         struct Sealed: Decodable { let envelope: SecretEnvelope; let plaintext: String; let audit: [AuditEntry] }
-        struct SessionStep: Decodable { let op, id: String; let from, to, device: String?; let epoch: Int?; let result, after: String; let placed: [String] }
+        struct SessionStep: Decodable { let op, id: String; let from, to, device: String?; let epoch: Int?; let intent, key, state: String?; let at: Int64?; let result, after: String; let placed, intents: [String] }
         struct Remote: Decodable { let text: String; let expected: RepositoryRemote? }
         struct Migration: Decodable { let input: String }
         let keys: Keys
@@ -94,24 +94,32 @@ final class ClusterParityXCTests: XCTestCase {
                                       probeJSON: "{}", signins: [:], proto: 1, joinedAt: Int64(n), lastSeen: 0))
         }
         let steps = try Self.fixture().sessions
-        XCTAssertEqual(steps.count, 15)
+        XCTAssertEqual(steps.count, 36)
         for (i, s) in steps.enumerated() {
             var result = "ok"
             do {
                 switch s.op {
                 case "move": try k.moveSession(s.id, from: s.from!, to: s.to!, epoch: s.epoch!)
                 case "check": try k.checkSession(s.id, deviceId: s.device!, epoch: s.epoch!)
-                default: try k.setSessionClosed(s.id, true)
+                case "recover": try k.recoverSession(s.id, from: s.from!, to: s.to!, epoch: s.epoch!, shippedAt: s.at!)
+                case "begin": result = try k.beginIntent(s.intent!, session: s.id, deviceId: s.device!, epoch: s.epoch!, kind: "deploy", key: s.key!, now: s.at!) ?? "ok"
+                case "finish": try k.finishIntent(s.intent!, session: s.id, deviceId: s.device!, state: s.state!, now: s.at!)
+                case "close": try k.setSessionClosed(s.id, true)
+                default: XCTFail("unknown step \(s.op)")
                 }
             } catch let e as ClusterError { result = e.code }
             let after = k.session(s.id)
             XCTAssertEqual(result, s.result, "step \(i)")
             XCTAssertEqual("\(after.deviceId)@\(after.epoch)\(after.closed ? " closed" : "")", s.after, "step \(i)")
             XCTAssertEqual(k.placedSessions().map(\.id), s.placed, "step \(i)")
+            XCTAssertEqual(k.intents(s.id).map { "\($0.id) \($0.state)" }, s.intents, "step \(i)")
         }
+        try k.moveSession("tab-1", from: "desk-a", to: "desk-b", epoch: 4)
+        _ = try k.beginIntent("i-10", session: "tab-1", deviceId: "desk-b", epoch: 5, kind: "deploy", key: String(repeating: "a", count: 64), now: 3_000_000_001)
         // A removed device's tabs come back under a newer epoch, so an old copy there never counts again.
         try k.returnSessions(of: "desk-b")
-        XCTAssertEqual(k.session("tab-1"), SessionPlacement(id: "tab-1", deviceId: "desk-a", epoch: 4, closed: false))
+        XCTAssertEqual(k.session("tab-1"), SessionPlacement(id: "tab-1", deviceId: "desk-a", epoch: 6, closed: false))
+        XCTAssertEqual(k.intents("tab-1").last?.state, "unknown", "what a removed device began and never reported")
         XCTAssertEqual(k.placedSessions(), [])
     }
 
