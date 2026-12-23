@@ -1166,7 +1166,9 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "run streams (each lost frame would show), an idle tab moves both ways in under 30 seconds with its "
               "uncommitted work, a tab that read Mail is refused by the menu, the move, the export and the bundle, a "
               "device running a benchmark takes no tab by process, lease or its own check, and after a lost answer, a "
-              "failed move, a message sent on the way or a restart the tab runs on exactly one device"),
+              "failed move, a message sent on the way or a restart the tab runs on exactly one device; a working tab "
+              "moves at its next step and does each of its six steps once, goes on where it was when the move comes to "
+              "nothing, and a run only the other device knows of waits instead of starting by itself"),
         suite("suite-cluster-services", ["ClusterServicesXCTests"],
               "where a service may run, on the macOS kernel: the same 200 choices, reasons and 11 registries as the "
               "Windows host's fixture, and 20,000 random clusters in which simulator, signing and private work never "
@@ -1196,8 +1198,9 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "credentials don't, nothing is pushed, a changed folder isn't overwritten and unsafe remotes are refused"),
         suite("suite-cluster-tab-rules", ["ClusterTabRulesXCTests"],
               "private tools pin a tab and ordinary ones don't, a benchmark's script counts under another program's "
-              "name and an unreadable process list counts as one, a tool server's paths become this Mac's, and the "
-              "relay takes each result once, only from the device it asked"),
+              "name and an unreadable process list counts as one, a tool server's paths become this Mac's, a run this "
+              "Mac never saw waits when its tab comes home, and the relay takes each result once, only from the device "
+              "it asked"),
         suite("suite-cluster-pake", ["ClusterPAKEXCTests"],
               "the code exchange for adopting a device reproduces the CPace draft's vectors, and the same proofs and "
               "sealed messages as the Windows host; a wrong code, another context, swapped labels, a reflected or "

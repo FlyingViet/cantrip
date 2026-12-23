@@ -35,6 +35,8 @@ final class ClusterRelay: @unchecked Sendable {
     var protected: () -> [String] = { [] }
     /// A member told what it runs, which tabs changed, or that one was closed there.
     var onReport: ((_ device: String, _ hosted: [String: Int], _ staged: [String: Int]) -> Void)?
+    /// Tabs it keeps from working, for a move.
+    var onHeld: ((_ device: String, _ held: [String]) -> Void)?
     var onRows: ((_ device: String, _ rows: [(id: UUID, epoch: Int, row: [String: Any])]) -> Void)?
     var onCards: ((_ device: String, _ cards: [[String: Any]]) -> Void)?
     var onNotice: ((_ device: String, _ notice: [String: Any]) -> Void)?
@@ -188,6 +190,7 @@ final class ClusterRelay: @unchecked Sendable {
         }
         old?(["calls": [[String: Any]]()])
         onReport?(device, json["hosted"] as? [String: Int] ?? [:], json["staged"] as? [String: Int] ?? [:])
+        if let held = json["held"] as? [String], !held.isEmpty { onHeld?(device, held) }
         answer?()
         if !wasOnline || changed { onOnline?() }
     }
@@ -340,7 +343,7 @@ final class ClusterLink: @unchecked Sendable {
         let state = runner.state, nonce = ClusterCrypto.randomNonceText()
         let (known, last, names) = lock.withLock { (session, seen, self.names) }
         var body: [String: Any] = ["nonce": nonce, "session": known, "seen": last,
-                                   "hosted": state.hosted.mapValues(\.epoch), "staged": state.staged.mapValues(\.epoch)]
+                                   "hosted": state.hosted.mapValues(\.epoch), "staged": state.staged.mapValues(\.epoch), "held": runner.held.map(\.uuidString)]
         body["busy"] = runner.runningProcess(names)
         guard let reply = try? await post("relay/poll", body, timeout: 45) else { return 0 }
         guard reply.status == 200 else { return reply.status }

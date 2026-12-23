@@ -130,7 +130,7 @@ extension SessionManager {
         let session = sessions[index], selected = active.id, section = session.tabMetadata.sectionID
         RemoteMVCCSnapshotHub.revokeSessionAcrossAllHubs(id)
         RemoteSSEBroker.shared.disconnectAndClear(sessionID: id)
-        session.cancel(keepQueue: true)
+        session.isParkedForMove ? session.leaveParkedRun() : session.cancel(keepQueue: true)
         StateStore.shared.waitForTranscriptSaves(of: id)
         StateStore.shared.revokeSession(id)
         sessions.remove(at: index)

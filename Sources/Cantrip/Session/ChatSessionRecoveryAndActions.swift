@@ -538,7 +538,8 @@ extension ChatSession {
     /// After a relaunch, continues the run Cantrip quit in the middle of, then the queue behind
     /// it, instead of leaving both waiting for the user. Waits for the network when offline.
     /// The tab shows the pending resume at once; the work itself starts after `delay`.
-    func continueAfterLaunch(after delay: TimeInterval = 0) {
+    /// `moved`: another device ran it until now, so it isn't one more relaunch.
+    func continueAfterLaunch(after delay: TimeInterval = 0, moved: Bool = false) {
         guard hasRestoredWork, !isStreaming, !autoResumePending else { return }
         if let run = restoredRun, canResume, currentRunID == run.id {
             // A run that had failed was waiting for Continue; relaunching doesn't retry it.
@@ -547,7 +548,8 @@ extension ChatSession {
                 interruptionAwaitsResume = true
                 return
             }
-            guard run.launchResumes < Self.launchResumeLimit else {
+            let moved = moved || run.lastInterruptionReason == RunJournal.moveReason
+            guard moved || run.launchResumes < Self.launchResumeLimit else {
                 Log.write("resume: run \(run.id.uuidString.prefix(8)) already resumed after"
                           + " \(run.launchResumes) relaunches; waiting for Resume")
                 return
@@ -555,11 +557,11 @@ extension ChatSession {
             restoredRun = nil
             canResume = false
             autoResumePending = true
-            deliveryStatus = "Continuing the task that was running when Cantrip quit…"
-            Log.write("resume: continuing run \(run.id.uuidString.prefix(8)) after relaunch")
+            deliveryStatus = moved ? "Continuing the task on this device…" : "Continuing the task that was running when Cantrip quit…"
+            Log.write("resume: continuing run \(run.id.uuidString.prefix(8)) after \(moved ? "a move" : "relaunch")")
             let localModel = isLocalPrivate || currentRunBackend == .localModel
             resumeWhenOnline(generation: streamGeneration, after: delay,
-                             reason: RunJournal.launchResumeReason, waitsForNetwork: !localModel)
+                             reason: moved ? RunJournal.moveResumeReason : RunJournal.launchResumeReason, waitsForNetwork: !localModel)
         } else if !canResume, restoredRun == nil, !queued.isEmpty {
             let generation = streamGeneration
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
@@ -668,11 +670,12 @@ extension ChatSession {
         return first.text
     }
 
-    func resumePreamble(original: String, runs: [UUID]) -> String {
+    func resumePreamble(original: String, runs: [UUID], moved: Bool = false) -> String {
         let steps = interruptedStepSummary(runs: runs)
         // A handoff's constraints and acceptance checks can follow a long context section.
-        let limit = steps == nil || Self.extractHandoffHeader(from: original) != nil ? 16_000 : 2_000
-        var preamble = "(My previous request was interrupted mid-run and cancelled."
+        let limit = moved || steps == nil || Self.extractHandoffHeader(from: original) != nil ? 16_000 : 2_000
+        var preamble = (moved ? "(This tab moved to another device while you worked on my request."
+            : "(My previous request was interrupted mid-run and cancelled.")
             + " Original request: \"\(original.prefix(limit))\""
         if let steps {
             preamble += "\nSteps already taken before the interruption:\n\(steps)"
@@ -690,7 +693,7 @@ extension ChatSession {
         guard !isStreaming, let original = currentRunPrompt else { return }
         canResume = false
         interruptionAwaitsResume = false
-        let preamble = resumePreamble(original: original, runs: currentRunID.map(runChain(endingAt:)) ?? [])
+        let preamble = resumePreamble(original: original, runs: currentRunID.map(runChain(endingAt:)) ?? [], moved: reason == RunJournal.moveResumeReason)
         Log.write("resume: \(auto ? "auto" : "manual") resume of interrupted run")
         recordResumeAttempt(reason: reason ?? (auto ? "automatic-resume" : "manual-resume"))
         send(
@@ -1089,6 +1092,7 @@ extension ChatSession {
         if isCantripHome, GracefulRestartCoordinator.shared.hasPendingAfterHomeTurn {
             GracefulRestartCoordinator.shared.homeTurnFinished()
         }
+        moveStopTurnEnded()
         // Auto-run pending multi-agent consolidations, then the next queued message.
         if dequeue, !pendingAgentConsolidations.isEmpty, pendingInputs.isEmpty, !autoResumePending,
            journalError == nil {
@@ -1372,6 +1376,7 @@ extension ChatSession {
     }
 
     func cancel(keepQueue: Bool) {
+        if isParkedForMove { moveStop = nil } // Stopped on its way: `ClusterRunner.retire` passes that on.
         homeRepeated.reset(keepingConversation: true)
         deviceLogin.cancel()
         invalidateRouting()

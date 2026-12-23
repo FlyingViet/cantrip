@@ -62,13 +62,17 @@ final class ClusterTabRulesXCTests: XCTestCase {
             try PrivateFile.write(try JSONEncoder().encode(b), to: file)
             do {
                 _ = try await ClusterRunner.shared.perform("stage", ["id": id.uuidString, "move": move, "epoch": 2, "tab": try ClusterRunner.hash(file)].merging(more) { $1 })
+                let goesOn = ClusterRunner.shared.state.staged[id.uuidString]?.runKnown
                 _ = try await ClusterRunner.shared.perform("discard", ["id": id.uuidString])
-                return nil
+                return goesOn == true ? nil : "waits"
             } catch { return (error as? ClusterError)?.code ?? "\(error)" }
         }
         let open = try bundle([.turnStarted]), failed = try bundle([.turnStarted, .interruption]), done = try bundle([.turnStarted, .result])
+        // Its open run goes on here only when the coordinator knows who asked for it.
+        let known = try await stage(open, ["known": [TabBundle.fingerprint("Do it ")]]), another = try await stage(open, ["known": [TabBundle.fingerprint("Do that")]])
+        XCTAssertEqual([known, another], [nil, "waits"])
         let codes = [try await stage(open, [:]), try await stage(open, ["trusted": true]), try await stage(failed, [:]), try await stage(done, [:]), try await stage(done, ["key": "github.com/a/b"])]
-        XCTAssertEqual(codes, ["busy", nil, nil, nil, "other-project"])
+        XCTAssertEqual(codes, ["waits", nil, nil, nil, "other-project"])
 
         d.set(["sandboxMode": "workspaceWrite"], forKey: "sessionTab-\(id.uuidString)")
         try failed.save(folder: "/here", keepsBackend: false, sectionID: nil, trusted: false)

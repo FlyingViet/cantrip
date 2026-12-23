@@ -1341,10 +1341,11 @@ extension ChatSession {
                 recordActivity(activity, messageID: message.id)
             }
         }
-        if run.lastInterruptionReason != RunJournal.gracefulRestartReason {
+        let moved = run.lastInterruptionReason == RunJournal.moveReason
+        if run.lastInterruptionReason != RunJournal.gracefulRestartReason, !moved {
             recordInterruption(RunJournal.exitInterruptionReason)
         }
-        if !messages.contains(where: { $0.runID == run.id && $0.text == interruptionMessage }) {
+        if !moved || run.missingHistory != nil, !messages.contains(where: { $0.runID == run.id && $0.text == interruptionMessage }) {
             appendRunMessage(ChatMessage(
                 role: .error,
                 text: interruptionMessage,

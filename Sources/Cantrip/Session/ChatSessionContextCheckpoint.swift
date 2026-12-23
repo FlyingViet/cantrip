@@ -19,7 +19,13 @@ extension ChatSession {
     @discardableResult
     private func feedContextCheckpoint(_ event: TurnEvent, capabilities: BackendTurnCapabilities) -> [CheckpointDecision] {
         if contextCheckpoint == nil { contextCheckpoint = ContextCheckpointMonitor() }
-        return contextCheckpoint?.handle(event, policy: .standard(), capabilities: capabilities) ?? []
+        let moving = moveStop != nil
+        func policy() -> ContextCheckpointPolicy {
+            var policy = ContextCheckpointPolicy.standard()
+            if moving { (policy.moving, policy.retrySpacing) = (true, 3) }
+            return policy
+        }
+        return contextCheckpoint?.handle(event, policy: policy(), capabilities: capabilities) ?? []
     }
 
     /// One model call of the running turn, with the context it carried.
@@ -217,7 +223,11 @@ extension ChatSession {
                     self.sendInContextCheckpoint(ContextCheckpoint.carryOnPrompt(.lease), on: backend, status: "Thinking…")
                     return
                 }
-                self.switchContext(at: index, reason: reason, block: block, facts: facts, backend: backend)
+                let goOnHere = { [weak self] in
+                    guard let self, let index = self.messages.lastIndex(where: { $0.role == .assistant }) else { return }
+                    self.switchContext(at: index, reason: reason, block: block, facts: facts, backend: backend)
+                }
+                self.moveStop == nil ? goOnHere() : self.parkForMove(at: index, reason: reason, block: block, goOnHere: goOnHere)
             }
             return true
         default:

@@ -348,6 +348,88 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
         XCTAssertFalse(device.manager.sessions.contains { $0.id == wanders.id })
     }
 
+    private func post(_ id: UUID, _ text: String) async throws {
+        let answer = try await request("POST", "sessions/\(id.uuidString)/messages", ["text": text, "clientMessageID": UUID().uuidString])
+        XCTAssertTrue((200..<300).contains(answer.status), "\(answer)")
+    }
+
+    private func sent(_ side: String, _ id: String) -> [[String: Any]] {
+        ScriptedBackend.prompts(dir.appendingPathComponent("\(side)/prompts.jsonl")).filter { "\($0["prompt"] ?? "")\($0["user"] ?? "")".contains(id) }
+    }
+
+    /// Design section 16, phase 2: a working tab moves at its next step and finishes the task there, each step done once; then the same way home.
+    func testAWorkingTabMovesAtItsNextStepAndFinishesThere() async throws {
+        let name = "steps-\(UUID().uuidString.prefix(6))", folder = try repository(name), tab = try device.tab(in: folder), id = tab.id
+        func steps(_ folder: String) -> [String] { ((try? String(contentsOfFile: folder + "/steps.txt", encoding: .utf8)) ?? "").split(separator: "\n").map(String.init) }
+        let all = (1...6).map { "step \($0)" }
+        try await post(id, "Do the six steps for \(name)")
+        try await wait("its first step") { steps(folder.path).count >= 1 }
+        XCTAssertTrue(tab.isStreaming, "control: it is in the middle of a turn")
+        let seconds = try await move(id, to: other)
+        let here = steps(folder.path)
+        XCTAssertLessThan(here.count, 6, "it stopped at a step, not at the end")
+        try await wait("the run to go on there") { !self.sent("b", name).isEmpty }
+        let ran = try XCTUnwrap(sent("b", name).first), workdir = try XCTUnwrap(ran["workdir"] as? String), prompt = ran["prompt"] as? String ?? ""
+        XCTAssertTrue(prompt.contains("\(here.count) steps are done") && prompt.contains("Do the six steps"), prompt)
+        XCTAssertFalse(prompt.contains("interrupted mid-run"), prompt)
+        try await wait("the end of the task") { steps(workdir) == all }
+        try await wait("the turn's end") { try await self.row(id)?["isStreaming"] as? Bool == false }
+        XCTAssertEqual(steps(folder.path), here, "nothing more ran here")
+        XCTAssertEqual(sent("a", name).count, 1)
+        XCTAssertEqual(sent("b", name).count, 1)
+
+        // Asked for from a client while it runs there: the main device knows the request, so it goes on by itself at home.
+        let again = "again-\(name)"
+        try FileManager.default.removeItem(atPath: workdir + "/steps.txt")
+        try await post(id, "Do the six steps, \(again)")
+        try await wait("its first step there") { steps(workdir).count >= 1 }
+        try await move(id, to: me)
+        try await wait("the end of the task at home") { steps(folder.path) == all }
+        XCTAssertEqual(sent("b", again).count, 1); XCTAssertEqual(sent("a", again).count, 1)
+        print(String(format: "TWO-DEVICES working tab: moved in %.2f s after step \(here.count), six steps once each, and home again", seconds))
+    }
+
+    /// A member can't start work here: a run nobody asked for through this device waits for Continue.
+    func testARunOnlyTheMemberKnowsWaitsAtHome() async throws {
+        let name = "own-\(UUID().uuidString.prefix(6))", tab = try device.tab(in: try repository(name)), id = tab.id
+        try await move(id, to: other)
+        try await change(id, ["send": "Do the six steps for \(name)"])
+        try await wait("its first step there") { try await self.row(id)?["isStreaming"] as? Bool == true }
+        try await move(id, to: me)
+        let back = try XCTUnwrap(device.manager.sessions.first { $0.id == id })
+        try await Task.sleep(for: .milliseconds(800)) // check:allow-timer: gives a run that must not start the time to
+        XCTAssertFalse(back.isStreaming)
+        XCTAssertTrue(sent("a", name).isEmpty)
+        XCTAssertFalse(back.continuableMessageIDs.isEmpty, "the user can continue it")
+        back.resumeInterrupted()
+        try await wait("Continue") { !self.sent("a", name).isEmpty }
+    }
+
+    /// A move that fails after the tab stopped, and one called off before: the task goes on here.
+    func testAWorkingTabGoesOnHereWhenItsMoveComesToNothing() async throws {
+        let name = "stays-\(UUID().uuidString.prefix(6))", folder = try repository(name), tab = try device.tab(in: folder), id = tab.id
+        func steps() -> [String] { ((try? String(contentsOf: folder.appendingPathComponent("steps.txt"), encoding: .utf8)) ?? "").split(separator: "\n").map(String.init) }
+        let all = (1...6).map { "step \($0)" }
+        try ("token = \"" + "ghp_" + String(repeating: "aB3dE5", count: 6) + "\"\n").write(to: folder.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        try await post(id, "Do the six steps for \(name)")
+        try await wait("its first step") { steps().count >= 1 }
+        do { try await TabMoves.shared.move(id, to: other); XCTFail("it moved") } catch { XCTAssertEqual((error as? ClusterError)?.code, "secret", "\(error)") }
+        try await wait("the end of the task") { steps() == all }
+        XCTAssertEqual(sent("a", name).count, 2, "it stopped, and went on from its checkpoint")
+        try await wait("the turn's end") { !tab.isStreaming }
+
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("steps.txt"))
+        try await post(id, "Do the six steps, off-\(name)")
+        try await wait("its first step") { steps().count >= 1 }
+        try TabMoves.shared.start(id, to: other)
+        try await wait("the wait for its next step") { tab.moveStop != nil }
+        try TabMoves.shared.start(id, to: me)
+        try await wait("the end of the task") { steps() == all }
+        XCTAssertTrue(device.manager.sessions.contains { $0.id == id })
+        XCTAssertFalse(tab.childMergeHold)
+        try await wait("no word of a move") { try await self.row(id)?["device"] == nil }
+    }
+
     /// What someone sends on this Mac while the tab is on its way arrives there, once.
     func testAMessageSentDuringTheMoveGoesWithTheTab() async throws {
         let tab = try device.tab(in: try repository("late"))

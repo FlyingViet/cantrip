@@ -220,8 +220,15 @@ final class RunJournal {
     /// The interruption recorded when a graceful restart checkpoints an active run before exiting.
     static let gracefulRestartReason = "Cantrip restarted gracefully before the run reached a terminal state."
 
+    /// The interruption recorded when a run stops at a checkpoint because its tab moves to another device,
+    /// and the attempt recorded when it goes on.
+    static let moveReason = "The tab moved to another device."
+    static let moveResumeReason = "move-resume"
+    /// Nobody asked for the run on the device that has the tab now.
+    static let moveHoldReason = "This task was running on another device. Continue it when you're ready."
+
     static func isRestartInterruptionReason(_ reason: String?) -> Bool {
-        reason == exitInterruptionReason || reason == gracefulRestartReason
+        reason == exitInterruptionReason || reason == gracefulRestartReason || reason == moveReason
     }
 
     static var defaultDirectory: URL {
@@ -1039,6 +1046,7 @@ final class RunJournal {
                 if let backend = event.backend, !backend.isEmpty { recovered.backend = backend }
                 if event.reason == Self.launchResumeReason { recovered.launchResumes += 1 }
                 recovered.stoppedOnFailure = false
+                if recovered.lastInterruptionReason == Self.moveReason { recovered.lastInterruptionReason = nil }
             case .backendSwitched:
                 if let backend = event.backend, !backend.isEmpty { recovered.backend = backend }
             case .interruption:

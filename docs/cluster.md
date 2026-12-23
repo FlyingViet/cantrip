@@ -173,7 +173,12 @@ What stays:
   tell what a tab read, it stays. A calendar event, a file excerpt, a screenshot or text selected in one of
   those apps counts, and so does reading a tab that is private itself. This is checked again while the tab is packed, so no path makes a bundle.
 - A tab in a folder that isn't a Git project, unless that is Cantrip's default folder.
-- A tab that is working, has questions open or a queue that isn't paused.
+- A tab with questions open, a wait, a background agent or open child tabs.
+
+**A tab that is working moves at its next step.** Its turn writes a checkpoint, the same kind it writes when its
+context is full, and goes on from it on the other device; nothing it did is run again. If it takes longer than
+15 minutes to reach a step, or the move fails, the turn goes on where it was. A run or waiting message that this
+device never saw doesn't start by itself when the tab comes home: it waits for you.
 
 **A device running a benchmark takes no tab.** Cantrip looks for the processes and leases the fleet's
 `workers.json` protects (`neverInterruptProcesses`, `gateOffload.protectedProcesses`,
@@ -213,7 +218,7 @@ credential, and stops while a benchmark runs. Sign-ins stay yours to do on each 
 
 ### Not yet
 
-Moving a tab in the middle of a reply, picking a run up after its device died or a lid closed, and
+Picking a run up after its device died or a lid closed, and
 choosing a device automatically come later. A project folder made for a moved tab stays on that device
 for a quick return; delete it from `~/.cache/Cantrip/worktrees` when you no longer need it. A Windows host takes no tabs.
 

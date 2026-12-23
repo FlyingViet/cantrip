@@ -106,6 +106,7 @@ extension RemoteControlServer {
         guard ClusterRelay.shared.isOnline(away.deviceID) else {
             return sendError(503, "\(away.deviceName) is offline. This tab runs there.", on: connection)
         }
+        if request.method != "GET", let text = request.json?["text"] as? String { Task { @MainActor in TabMoves.shared.remember(id, [text]) } }
         connection.trace.waitsOnPurpose()
         final class Answer: @unchecked Sendable {
             var body = Data()

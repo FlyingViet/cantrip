@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 #if canImport(CantripCluster)
 import CantripCluster
@@ -98,17 +99,22 @@ struct TabBundle: Codable {
         return moved
     }
 
-    /// Its last run would go on by itself once the tab opens. A device never sends such a tab.
-    var startsByItself: Bool {
-        guard let run = RunJournal.recoveryState(from: events.compactMap { TabPin.decode(Data($0.payload.utf8)) })?.activeRun else { return false }
-        return !run.stoppedOnFailure
+    /// What in it could start work: the run that is open, and the queue.
+    func startsByItself() -> (run: String?, queue: [String]) {
+        let state = RunJournal.recoveryState(from: events.compactMap { TabPin.decode(Data($0.payload.utf8)) })
+        return (state?.activeRun.flatMap { $0.stoppedOnFailure ? nil : $0.prompt }, state?.queued.map(\.text) ?? [])
+    }
+
+    /// How the coordinator remembers a request it knew of, without keeping its text.
+    static func fingerprint(_ text: String) -> String {
+        SHA256.hash(data: Data(text.trimmingCharacters(in: .whitespacesAndNewlines).utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     /// Settings that decide what may run on a device without asking: a member's tab keeps those it had here.
     static let ownRules = ["sandboxMode", "postTurnGateEnabled", "postTurnGateAutoFix"]
 
     /// Replaces this device's saved copy of the tab. Only for a tab that isn't open here.
-    func save(folder: String, keepsBackend: Bool, sectionID: UUID?, trusted: Bool, store: StateStore = .shared) throws {
+    func save(folder: String, keepsBackend: Bool, sectionID: UUID?, trusted: Bool, queueMayRun: Bool? = nil, store: StateStore = .shared) throws {
         for file in attachments {
             try PrivateFile.write(file.data, to: CantripPaths.cache(file.folder).appendingPathComponent(id.uuidString).appendingPathComponent(file.path))
         }
@@ -137,7 +143,7 @@ struct TabBundle: Codable {
         TabPin.forget(id)
         d.set(values, forKey: Self.settingsKey(id))
         d.set(folder, forKey: TabDefaults.workdir(id))
-        d.set(queuePaused || !trusted, forKey: TabDefaults.queuePaused(id))
+        d.set(queuePaused || !(queueMayRun ?? trusted), forKey: TabDefaults.queuePaused(id))
         d.set(deleted, forKey: TabDefaults.deletedMessages(id))
         if let outcome { d.set(outcome, forKey: TabDefaults.lastRunOutcome(id)) }
         TabPin.setChecked(id, Date(timeIntervalSince1970: checkedAt))

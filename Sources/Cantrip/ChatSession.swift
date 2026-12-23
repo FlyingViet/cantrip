@@ -227,6 +227,8 @@ final class ChatSession: ObservableObject {
     /// Characters the backend session holds, counted only for a backend whose context size
     /// Cantrip estimates (`BackendTurnCapabilities.ContextUsage.estimated`).
     var contextCheckpointCharacters: Int?
+    /// Set while the tab waits to move to another device (`ChatSessionMove.swift`).
+    var moveStop: TabMoveStop?
     var currentRunStart: Date? { currentRunStartedAt }
     var lastRunOutcome: LiveStatusRunOutcome?
     var currentRunMode: RunJournal.Mode?

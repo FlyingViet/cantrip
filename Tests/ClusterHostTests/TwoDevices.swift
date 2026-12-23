@@ -8,12 +8,44 @@ final class ScriptedBackend: Backend, @unchecked Sendable {
     private let queue = DispatchQueue(label: "scripted-backend")
     init(log: URL) { self.log = log }
 
+    /// Steps of a long task already done by this backend's session; a note lands between two of them.
+    private let lock = NSLock()
+    private var live = false, asked = false
+    var turnCapabilities: BackendTurnCapabilities { .init(noteDelivery: .midTurn, contextUsage: .estimated, sessionReset: .native, backgroundWork: .tracked) }
+    var supportsMidTurnInjection: Bool { lock.withLock { live } }
+    func injectMidTurn(_ text: String) -> Bool { lock.withLock { if live, text.contains("```cantrip-checkpoint") { asked = true }; return live } }
+    func injectMidTurn(_ text: String, completion: @escaping (MidTurnDelivery) -> Void) { completion(injectMidTurn(text) ? .accepted(messageID: nil) : .notSent) }
+
+    /// Six steps, each a line in `steps.txt`. It goes on after the lines that are there, as an agent does that checks what is done.
+    private func longTask(_ workdir: String, _ onEvent: @escaping (BackendEvent) -> Void) {
+        lock.withLock { (live, asked) = (true, false) }
+        let file = URL(fileURLWithPath: workdir).appendingPathComponent("steps.txt")
+        let done = ((try? String(contentsOf: file, encoding: .utf8)) ?? "").split(separator: "\n").count
+        for step in (done + 1)...max(done + 1, 6) where step <= 6 {
+            var tool = ToolActivity(id: "step-\(step)-\(UUID().uuidString)", title: "Step \(step)", toolName: "Bash", state: .running, input: "step \(step)", output: nil, fileChanges: [], terminalCommand: "step \(step)")
+            onEvent(.activity(tool)); Thread.sleep(forTimeInterval: 0.5)
+            let old = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+            try? (old + "step \(step)\n").write(to: file, atomically: true, encoding: .utf8)
+            (tool.state, tool.output, tool.finishedAt) = (.succeeded, "ok", Date())
+            onEvent(.activity(tool)); Thread.sleep(forTimeInterval: 0.1)
+            if lock.withLock({ asked }) {
+                lock.withLock { live = false }
+                onEvent(.textDelta("Stopping here.\n\n```cantrip-checkpoint\nGoal: six steps, each once\nState: \(step) steps are done\nOpen waits: none\nNext steps: go on with step \(step + 1)\nEvidence: steps.txt\nWorkspace: the tab's folder\nUnresolved: none\n```"))
+                return onEvent(.done)
+            }
+        }
+        lock.withLock { live = false }
+        onEvent(.textDelta("All six steps are done."))
+        onEvent(.done)
+    }
+
     func send(_ request: BackendRequest, workdir: String, onEvent: @escaping (BackendEvent) -> Void) {
         queue.async { [self] in
             let turns = request.previousTurns.count
             let line = (try? JSONSerialization.data(withJSONObject: ["prompt": request.prompt, "user": request.userMessage, "workdir": workdir, "previousTurns": turns])) ?? Data()
             let old = (try? Data(contentsOf: log)) ?? Data()
             try? (old + line + Data("\n".utf8)).write(to: log)
+            if (request.prompt + request.userMessage).contains("six steps") { return longTask(workdir, onEvent) }
             let step = { Thread.sleep(forTimeInterval: 0.12) } // A real turn takes time, so its frames aren't one burst.
             onEvent(.status("Thinking")); step()
             onEvent(.thinkingDelta("Looking at the folder.")); step()
@@ -178,6 +210,7 @@ final class ClusterSecondDevice: XCTestCase {
         let session = try XCTUnwrap(device.manager.sessions.first { $0.id.uuidString == what["id"] as? String }), key = "sessionTab-\(session.id.uuidString)"
         if let folder = what["workdir"] as? String { session.workdir = folder }
         if let settings = what["settings"] as? [String: Any] { UserDefaults.standard.set((UserDefaults.standard.dictionary(forKey: key) ?? [:]).merging(settings) { $1 }, forKey: key) }
+        if let text = what["send"] as? String { session.submit(text) }
         if let reason = what["pin"] as? String { TabPin.pin(session.id, reason) }
         if let title = what["card"] as? String {
             _ = try ActionBroker.shared.propose(ActionBrokerProposal(kind: .reminderCreate, title: nil, payload: ActionBrokerPayload(title: title), expiresInMinutes: nil), attachTo: session)

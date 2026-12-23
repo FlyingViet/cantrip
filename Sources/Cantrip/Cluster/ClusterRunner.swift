@@ -25,6 +25,8 @@ final class ClusterRunner: @unchecked Sendable {
         var stayed: [String]
         /// It comes from the coordinator. A member's word doesn't loosen this device's rules or start work here.
         var trusted: Bool
+        /// Its open run and its queue were asked for on the coordinator, so they go on by themselves.
+        var runKnown: Bool?, queueKnown: Bool?
     }
     /// A tab that left. What it had here stays, to be brought up to date when it comes back.
     struct Left: Codable {
@@ -72,11 +74,17 @@ final class ClusterRunner: @unchecked Sendable {
     /// The coordinator's list changes in the same main-thread turn as the tab goes or comes.
     @MainActor var onDetach: (UUID, _ index: Int, UUID?) -> Void = { _, _, _ in }
     @MainActor var onAttach: (UUID) -> Void = { _ in }
+    /// Nothing runs in the tab any more, and nothing starts until its move is over.
+    @MainActor var onHeld: (UUID, _ device: String) -> Void = { _, _ in }
 
     private let lock = NSLock()
     private var saved = Saved()
     private var loaded = false
-    private var exports: [UUID: (queue: Set<UUID>, files: ClusterWorkspace.Left?)] = [:]
+    private var exports: [UUID: (queue: Set<UUID>, files: ClusterWorkspace.Left?, parked: Bool)] = [:]
+    /// Tabs stopped, or about to stop, for a move.
+    private var stopping: Set<UUID> = []
+    /// The same for the coordinator: one it no longer moves goes on here.
+    var held: [UUID] { lock.withLock { Array(stopping) } }
 
     static func file(_ move: String, _ part: String) -> URL { CantripPaths.cache("moves/\(move)/\(part)") }
     static func isMove(_ text: String) -> Bool { UUID(uuidString: text) != nil }
@@ -149,6 +157,7 @@ final class ClusterRunner: @unchecked Sendable {
         do {
             guard let id = (a["id"] as? String).flatMap(UUID.init(uuidString:)) else { throw Self.error("bad-request", "Malformed tab ID.") }
             switch op {
+            case "checkpoint": return try await stop(id, a)
             case "describe": return try await describe(id)
             case "prepare": return try await prepare(id, a)
             case "export": return try await export(id, a, files)
@@ -157,6 +166,9 @@ final class ClusterRunner: @unchecked Sendable {
             case "release": await release(id); return [:]
             case "discard": try discard(id); return [:]
             case "retire": return try await retire(id, a)
+            case "stop":
+                try await MainActor.run { try open(id).cancel(keepQueue: true) }
+                return [:]
             case "enqueue": try await enqueue(id, a); return [:]
             case "close": try await close(id); return [:]
             case "tab":
@@ -178,16 +190,58 @@ final class ClusterRunner: @unchecked Sendable {
 
     /// Why the tab can't leave right now, though it may later.
     @MainActor
-    static func busyReason(_ s: ChatSession) -> String? {
-        if s.isStreaming || !s.pendingInputs.isEmpty { return "This tab is working. Move it when it's done." }
-        if s.shell.isRunning || s.shell.hasAgentCommandRunning { return "A command is still running in this tab. Move it when that's done." }
+    static func busyReason(_ s: ChatSession, stopping: Bool) -> String? {
+        if !s.pendingInputs.isEmpty { return "This tab waits for your answer. Answer it, then move the tab." }
+        if s.isStreaming, !stopping { return "This tab is working. Move it when it's done." }
+        if s.shell.isRunning || (!stopping && s.shell.hasAgentCommandRunning) { return "A command is still running in this tab. Move it when that's done." }
         if !s.activeWaits.isEmpty { return "This tab waits for something on this device. Move it when that's done." }
         if s.hasActiveBackgroundWatcher { return "A background agent still works for this tab. Move it when that's done." }
         if s.hasRestoredInterruptedRun || s.autoResumePending || s.awaitsLaunchResume { return "This tab has an interrupted task. Let it finish, then move the tab." }
-        if s.childMergeHold { return "This tab is waiting for a merge. Move it when that's done." }
+        if s.childMergeHold, !stopping { return "This tab is waiting for a merge. Move it when that's done." }
         if ChildTabStore.shared.children(of: s.id).contains(where: { !$0.state.isSettled }) { return "This tab has open child tabs. Finish them, then move the tab." }
-        if !s.queued.isEmpty, !s.queuePaused { return "This tab has queued messages. Move it when they're done, or pause the queue." }
+        if !s.queued.isEmpty, !s.queuePaused, !stopping { return "This tab has queued messages. Move it when they're done, or pause the queue." }
         return nil
+    }
+
+    /// Before a move: the running turn writes a checkpoint at its next step and waits (`ChatSessionMove`).
+    /// One that can't, or a shell command, ends first. Nothing starts here afterwards until `retire` or `release`.
+    private func stop(_ id: UUID, _ a: [String: Any]) async throws -> [String: Any] {
+        let device = a["device"] as? String ?? "another device", seconds = a["seconds"] as? Double ?? 900
+        final class Once: @unchecked Sendable { var continuation: CheckedContinuation<TabMoveStop.Reached?, Never>? }
+        let reached = try await MainActor.run { () throws -> Task<TabMoveStop.Reached?, Never> in
+            let s = try open(id)
+            if let reason = TabPin.quick(s) { throw Self.error("pinned", reason) }
+            if let busy = Self.busyReason(s, stopping: !s.childMergeHold) { throw Self.error("busy", busy) }
+            guard lock.withLock({ stopping.insert(id).inserted }) else { throw Self.error("moving", "This tab is already moving.") }
+            let once = Once()
+            func finish(_ reached: TabMoveStop.Reached?) { once.continuation?.resume(returning: reached); once.continuation = nil }
+            return Task { @MainActor in
+                await withCheckedContinuation { c in
+                    once.continuation = c
+                    s.stopForMove(to: device) { [weak self] reached in
+                        // Released meanwhile: what it was stopped for is over.
+                        guard let self, lock.withLock({ self.stopping.contains(id) }) else { return finish(nil) }
+                        s.childMergeHold = true
+                        onHeld(id, device)
+                        finish(reached)
+                    }
+                    guard once.continuation != nil else { return }
+                    let end = Date().addingTimeInterval(seconds)
+                    Task { @MainActor in
+                        while once.continuation != nil, Date() < end, self.lock.withLock({ self.stopping.contains(id) }) {
+                            try? await Task.sleep(for: .milliseconds(200)) // check:allow-timer: bounds the wait for a turn's next step
+                        }
+                        finish(nil)
+                    }
+                }
+            }
+        }.value
+        guard let reached else {
+            let off = lock.withLock { !stopping.contains(id) }
+            await release(id)
+            throw off ? Self.error("cancelled", "The move was cancelled.") : Self.error("busy", "This tab is still working. Try again when it's done.")
+        }
+        return ["parked": reached == .parked]
     }
 
     private static func repository(_ folder: String, default standard: String) throws -> (root: String, key: String, remote: String?)? {
@@ -202,7 +256,7 @@ final class ClusterRunner: @unchecked Sendable {
         let (head, standard, busy) = try await MainActor.run {
             let s = try open(id)
             if let reason = TabPin.quick(s) { throw Self.error("pinned", reason) }
-            return (TabBundle.Head(s), AppSettings.shared.claudeWorkdir, Self.busyReason(s))
+            return (TabBundle.Head(s), AppSettings.shared.claudeWorkdir, Self.busyReason(s, stopping: held.contains(id) && (!s.isStreaming || s.isParkedForMove)))
         }
         if let reason = TabPin.scan(id) { throw Self.error("pinned", reason) }
         if let busy { throw Self.error("busy", busy) }
@@ -234,14 +288,14 @@ final class ClusterRunner: @unchecked Sendable {
     private func export(_ id: UUID, _ a: [String: Any], _ files: Files) async throws -> [String: Any] {
         guard let move = a["move"] as? String, Self.isMove(move) else { throw Self.error("bad-request", "Malformed move.") }
         let hosted = state.hosted[id.uuidString]
-        let (session, head, standard, queue) = try await MainActor.run {
+        let (session, head, standard, queue, parked) = try await MainActor.run {
             let s = try open(id)
             if let reason = TabPin.quick(s) { throw Self.error("pinned", reason) }
-            if let busy = Self.busyReason(s) { throw Self.error("busy", busy) }
+            if let busy = Self.busyReason(s, stopping: held.contains(id) && (!s.isStreaming || s.isParkedForMove)) { throw Self.error("busy", busy) }
             s.childMergeHold = true // Nothing starts here until the move is over, either way.
             var head = TabBundle.Head(s)
             if hosted?.inheritedBackend == head.backend.rawValue { head.inherited = true }
-            return (s, head, AppSettings.shared.claudeWorkdir, Set(s.queued.map(\.id)))
+            return (s, head, AppSettings.shared.claudeWorkdir, Set(s.queued.map(\.id)), s.isParkedForMove)
         }
         do {
             try await session.flushJournal()
@@ -264,7 +318,7 @@ final class ClusterRunner: @unchecked Sendable {
             try PrivateFile.write(try TabBundle.make(head, device: name, work: work, stayed: stayed), to: Self.file(move, "tab"))
             out["tab"] = try Self.hash(Self.file(move, "tab"))
             try await files.put(move, "tab", Self.file(move, "tab"))
-            lock.withLock { exports[id] = (queue, left) }
+            lock.withLock { exports[id] = (queue, left, parked); stopping.insert(id) }
             return out
         } catch {
             await release(id)
@@ -274,9 +328,10 @@ final class ClusterRunner: @unchecked Sendable {
 
     @MainActor
     private func release(_ id: UUID) {
-        lock.withLock { exports[id] = nil }
-        guard let s = manager()?.sessions.first(where: { $0.id == id }), s.childMergeHold else { return }
+        let held = lock.withLock { exports[id] = nil; return stopping.remove(id) != nil }
+        guard let s = manager()?.sessions.first(where: { $0.id == id }), held || s.childMergeHold else { return }
         s.childMergeHold = false
+        s.dropMoveStop()
         s.resumeQueueAfterChildMerge()
     }
 
@@ -289,7 +344,9 @@ final class ClusterRunner: @unchecked Sendable {
         let trusted = a["trusted"] as? Bool == true
         let bundle = try TabBundle.read(try Data(contentsOf: tab, options: .mappedIfSafe), id: id)
         guard bundle.work?.key == a["key"] as? String else { throw Self.error("other-project", "The tab's files are from another project. Nothing was changed.") }
-        if !trusted, bundle.startsByItself { throw Self.error("busy", "This tab has an interrupted task. Let it finish, then move the tab.") }
+        // A member can't start work here: what goes on by itself was asked for through this cluster's coordinator.
+        let starts = bundle.startsByItself(), known = Set(a["known"] as? [String] ?? [])
+        func asked(_ text: String) -> Bool { trusted || known.contains(TabBundle.fingerprint(text)) }
         // The tab ran elsewhere until now, so a copy still open here is one that never heard it left.
         if await MainActor.run(body: { manager()?.sessions.contains { $0.id == id } == true }) {
             Log.write("cluster-move: \(id.uuidString.prefix(8)) returns before its old copy was told it left")
@@ -302,7 +359,8 @@ final class ClusterRunner: @unchecked Sendable {
             restored = try ClusterWorkspace.receive(work, id: id, bundle: file, repository: repository, left: state.left[id.uuidString]?.files, epoch: epoch)
         }
         do {
-            try change { $0.staged[id.uuidString] = Staged(epoch: epoch, move: move, restored: restored, stayed: bundle.stayed, trusted: trusted) }
+            try change { $0.staged[id.uuidString] = Staged(epoch: epoch, move: move, restored: restored, stayed: bundle.stayed, trusted: trusted,
+                                                               runKnown: starts.run.map(asked) ?? true, queueKnown: starts.queue.allSatisfy(asked)) }
         } catch {
             if let restored, restored.created { ClusterWorkspace.discard(restored.root) }
             throw error
@@ -337,7 +395,7 @@ final class ClusterRunner: @unchecked Sendable {
         }
         let standard = await MainActor.run { (AppSettings.shared.claudeWorkdir, AppSettings.shared.backend.rawValue) }
         let folder = restored?.folder ?? standard.0
-        try bundle.save(folder: folder, keepsBackend: bundle.backendInherited && bundle.backend != standard.1, sectionID: home ? before?.sectionID : nil, trusted: staged.trusted)
+        try bundle.save(folder: folder, keepsBackend: bundle.backendInherited && bundle.backend != standard.1, sectionID: home ? before?.sectionID : nil, trusted: staged.trusted, queueMayRun: staged.queueKnown ?? staged.trusted)
         let me = await MainActor.run { ClusterHost.shared.ownName }
         try change { s in
             s.staged[key] = nil
@@ -349,7 +407,9 @@ final class ClusterRunner: @unchecked Sendable {
             guard let manager = manager() else { throw Self.error("not-ready", "Cantrip is shutting down on that device.") }
             guard !manager.sessions.contains(where: { $0.id == id }) else { return }
             onAttach(id)
-            manager.attach(makeSession(id), at: home ? before?.index : nil)
+            let session = makeSession(id)
+            manager.attach(session, at: home ? before?.index : nil)
+            session.continueAfterMove(mayStart: staged.runKnown ?? staged.trusted)
         }
         try? FileManager.default.removeItem(at: Self.file(staged.move, "tab").deletingLastPathComponent())
         Log.write("cluster-move: \(id.uuidString.prefix(8)) runs here now (epoch \(epoch))")
@@ -368,7 +428,7 @@ final class ClusterRunner: @unchecked Sendable {
 
     private func retire(_ id: UUID, _ a: [String: Any]) async throws -> [String: Any] {
         guard let epoch = a["epoch"] as? Int, let device = a["device"] as? String else { throw Self.error("bad-request", "Malformed move.") }
-        let exported = lock.withLock { exports.removeValue(forKey: id) }
+        let exported = lock.withLock { stopping.remove(id); return exports.removeValue(forKey: id) }
         return try await MainActor.run {
             guard let manager = manager() else { throw Self.error("not-ready", "Cantrip is shutting down on that device.") }
             guard let session = manager.sessions.first(where: { $0.id == id }) else {
@@ -384,10 +444,12 @@ final class ClusterRunner: @unchecked Sendable {
                 s.notes[id.uuidString] = nil
                 s.left[id.uuidString] = Left(epoch: epoch, device: device, index: index, sectionID: section, files: exported?.files)
             }
+            // The user pressed Stop on the way: the copy that goes on over there stops too.
+            let stopped = exported?.parked == true && !session.isParkedForMove
             _ = manager.detach(id)
             onDetach(id, index, section)
             Log.write("cluster-move: \(id.uuidString.prefix(8)) left (epoch \(epoch))")
-            return ["late": late.map { item in
+            return ["stopped": stopped, "late": late.map { item in
                 var out: [String: Any] = ["text": item.text]
                 if let reply = item.replyTo, let data = try? JSONEncoder().encode(reply) { out["replyTo"] = String(decoding: data, as: UTF8.self) }
                 return out
