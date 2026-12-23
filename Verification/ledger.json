@@ -126,6 +126,7 @@
   "diff-space-publishing-needs-permission": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real host, given 15 kinds of publish from 6 callers (allowed tab, another tab, closed tab, terminal, unknown process, Home), publishes only for the tab the owner allowed and changes nothing on a refusal, as the reference does"},
   "diff-space-publishing-tab-is-not-home": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the same recording: an allowed tab is refused a delete, a pin change and an owner change, alone or with a page, as the reference decides"},
   "diff-space-publishing-confined": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the same recording: an allowed tab's bundlePath is refused for an outside absolute path, a traversal, a linked file and a linked folder, as the reference decides"},
+  "diff-host-command-caller": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real CLIServer.resolveVerifiedCaller, given 666 process trees up to four deep, never takes a tab ID from below a command the host runs for itself, and otherwise takes the ID closest to the host, as the reference does"},
   "suite-space-publishing": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "HomeSpacePublishingXCTests: the built `cantrip space publish`, run as a tab's own process over the real socket, is refused until the owner allows the tab, then changes the stored page revision and names the tab in the history; a claimed caller is ignored; the pairing token alone never allows a tab: only a yes on the Mac's screen does, and a no saves nothing; an unreadable permission file allows nobody"},
   "contract-familiar-approve-route-passes-edit": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the suggestions route passes the request's edited prompt to HomeSuggestions.accept and starts the work from the suggestion it returns"},
   "contract-familiar-edit-needs-host-support": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Familiar approves an edit in place only when the Mac reports supportsEditedApproval; otherwise Edit hands the text to the companion"},
@@ -539,6 +540,24 @@
     "diff-space-publishing-needs-permission",
     "diff-space-publishing-tab-is-not-home",
     "diff-space-publishing-confined",
+    "suite-space-publishing"
+   ]
+  },
+  {
+   "id": "host-command-forged-tab",
+   "title": "A command Cantrip runs for itself (a goal check, gate or hook) could name any tab in its own environment and pass for it",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-22: a makefile run by a real goal check and by ProcessRunner starts the built binary with the allowed tab's ID; the host refuses both and the Space is unchanged. Negative control seen: without the HostCommands check in CLIServer.resolveVerifiedCaller, the goal check's publish went through and the page revision changed."
+   },
+   "obligations": [
+    "diff-host-command-caller",
     "suite-space-publishing"
    ]
   },
@@ -1641,7 +1660,8 @@
   {"id": "antigravity-cached-tokens-pending-install", "entry": "antigravity-cached-above-input", "kind": "external wait", "summary": "No installed host counts Antigravity's cached tokens as input yet.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "After an install, no new turn record has cached tokens above input."},
   {"id": "claude-turn-cost-pending-install", "entry": "claude-running-total-as-turn-cost", "kind": "external wait", "summary": "No installed host records Claude's own turn costs yet.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "After an install, new turn records on Claude show costs of single turns and costBasis turn."},
   {"id": "claude-home-background-pending-install", "entry": "claude-home-resends-background", "kind": "external wait", "summary": "No installed host trims Home's background on Claude yet.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "After an install, a normal follow-up Home message on Claude is much smaller than the 33,000 characters before."},
-  {"id": "tabs-publish-spaces-pending-install", "entry": "tabs-publish-spaces", "kind": "external wait", "summary": "No installed host lets an allowed tab publish a Space yet, and no installed app shows which tabs may.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "After an install, an allowed tab updates a Space with `cantrip space publish` and the phone reloads it without a block from Home."}
+  {"id": "tabs-publish-spaces-pending-install", "entry": "tabs-publish-spaces", "kind": "external wait", "summary": "No installed host lets an allowed tab publish a Space yet, and no installed app shows which tabs may.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "After an install, an allowed tab updates a Space with `cantrip space publish` and the phone reloads it without a block from Home."},
+  {"id": "host-command-forged-tab-pending-install", "entry": "host-command-forged-tab", "kind": "external wait", "summary": "No installed host refuses a tab ID forged below a command Cantrip runs for itself yet.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "A host with this change is installed."}
  ],
  "referenced_suites": ["ios-fuzz-and-transcript", "watch-fuzz", "make-test", "feature-map"],
  "assumptions": [

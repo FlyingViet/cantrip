@@ -685,6 +685,8 @@ enum GoalPredicateEvaluator {
                     ))
                     return
                 }
+                HostCommands.started(process)
+                defer { HostCommands.ended(process) }
                 timer.resume()
 
                 var stdoutData = Data()

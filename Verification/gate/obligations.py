@@ -22,7 +22,7 @@ if str(VERIFICATION) not in sys.path:
     sys.path.insert(0, str(VERIFICATION))
 
 from reference import (context_checkpoints, duo_sdk_settings, engine_recovery, familiar_approvals,  # noqa: E402
-                       familiar_roundups, handoff_proved_later, limit_phrases, model_scoped_limits, replay_window,
+                       familiar_roundups, handoff_proved_later, host_command_caller, limit_phrases, model_scoped_limits, replay_window,
                        reply_checkpoints, space_publishing, turn_contract)
 from specs import engine  # noqa: E402
 from specs.backend_failover import BackendFailoverLifecycle  # noqa: E402
@@ -399,6 +399,19 @@ def differential(swift: Optional[dict]) -> List[Result]:
                     f"{len(caught)} decisions disagree with the reference, first: {json.dumps(caught[0]['event'], sort_keys=True)}"
                     if caught else "no disagreement"),
             json.dumps(space_bad[0], sort_keys=True) if space_bad else "", "swift-host"))
+
+    caller_rows = (artifacts.get("host_command_caller.json") or {}).get("rows") or []
+    caller_bad = host_command_caller.mismatches(caller_rows)
+    caught = host_command_caller.mismatches(caller_rows, know_host_commands=False)
+    results.append(Result(
+        "diff-host-command-caller", "DIFFERENTIAL", bool(caller_rows) and not caller_bad,
+        f"{len(caller_rows)} process trees through the real caller check: an ID below a command the host runs for "
+        "itself never passes for a tab, and otherwise the ID closest to the host decides, as in the reference"
+        if caller_rows and not caller_bad else (f"{len(caller_bad)} of {len(caller_rows)} decisions disagree" if caller_rows else "no recording"),
+        Control("the host's own commands aren't known", bool(caught),
+                f"{len(caught)} decisions disagree with the reference, first: {json.dumps(caught[0]['event'], sort_keys=True)}"
+                if caught else "no disagreement"),
+        json.dumps(caller_bad[0], sort_keys=True) if caller_bad else "", "swift-host"))
 
     later_rows = (artifacts.get("handoff_proved_later.json") or {}).get("rows") or []
 

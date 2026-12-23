@@ -122,6 +122,8 @@ enum ProcessRunner {
             errors?.cancel()
             throw error
         }
+        HostCommands.started(process)
+        defer { HostCommands.ended(process) }
         launched?(process)
 
         if let input, let writer = inputPipe?.fileHandleForWriting {
@@ -210,6 +212,32 @@ enum ProcessRunner {
             handle.readabilityHandler = nil
         }
     }
+}
+
+/// Commands Cantrip runs for itself (goal checks, gates, hooks), not as a tab's agent.
+///
+/// A tab can choose what such a command runs, and its descendants can put any `CANTRIP_TAB_ID` in
+/// their own environment. The command itself carries none, so the forged one would be the closest to
+/// the host and pass for the real caller: `CLIServer.resolveVerifiedCaller` asks here first. It goes
+/// by process ID because macOS hides the environment of system programs such as `/usr/bin/make`.
+enum HostCommands {
+    private static let running = OSAllocatedUnfairLock<Set<pid_t>>(initialState: [])
+
+    /// Call right after `run()`. A command started with a tab's ID belongs to that tab, so it isn't listed.
+    static func started(_ process: Process) {
+        let environment = process.environment ?? ProcessInfo.processInfo.environment
+        if let tab = environment["CANTRIP_TAB_ID"], UUID(uuidString: tab) != nil { return }
+        let pid = process.processIdentifier
+        guard pid > 0 else { return }
+        running.withLock { _ = $0.insert(pid) }
+    }
+
+    static func ended(_ process: Process) {
+        let pid = process.processIdentifier
+        running.withLock { _ = $0.remove(pid) }
+    }
+
+    static func contains(_ pid: pid_t) -> Bool { running.withLock { $0.contains(pid) } }
 }
 
 extension String {

@@ -1010,6 +1010,8 @@ final class CantripHookEngine: @unchecked Sendable {
         } catch {
             return ProcessExecResult(launchError: error.localizedDescription)
         }
+        HostCommands.started(process)
+        defer { HostCommands.ended(process) }
 
         // Write stdin asynchronously and close EOF so short scripts never deadlock on pipe buffers.
         DispatchQueue.global(qos: .utility).async {

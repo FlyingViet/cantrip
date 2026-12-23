@@ -341,12 +341,14 @@ final class CLIServer {
 
     /// Resolves the caller's true identity from the kernel peer PID by walking the process tree
     /// up toward the Cantrip host and reading the outermost (closest-to-host) `CANTRIP_TAB_ID`.
-    /// Immune to child-shell `CANTRIP_TAB_ID` spoofing or `env -u CANTRIP_TAB_ID`.
+    /// Immune to child-shell `CANTRIP_TAB_ID` spoofing or `env -u CANTRIP_TAB_ID`. A command the host
+    /// runs for itself belongs to no tab, so an ID found below one is forged (`HostCommands`).
     static func resolveVerifiedCaller(
         peerPID: pid_t,
         hostPID: pid_t = getpid(),
         parentPID: (pid_t) -> pid_t? = CLIServer.parentProcessID,
-        tabIDForPID: (pid_t) -> String? = { MachineJobs.environmentValue(TabInsight.tabIDVariable, pid: $0) }
+        tabIDForPID: (pid_t) -> String? = { MachineJobs.environmentValue(TabInsight.tabIDVariable, pid: $0) },
+        isHostCommand: (pid_t) -> Bool = HostCommands.contains
     ) -> VerifiedCaller {
         guard peerPID > 0 else { return .unverified }
         if peerPID == hostPID { return .terminal }
@@ -358,6 +360,7 @@ final class CLIServer {
                 descendsFromHost = true
                 break
             }
+            if isHostCommand(current) { return .unverified }
             if let raw = tabIDForPID(current), let uuid = UUID(uuidString: raw) {
                 outermostTabID = uuid
             }

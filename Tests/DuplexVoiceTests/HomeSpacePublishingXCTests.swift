@@ -256,6 +256,41 @@ final class HomeSpacePublishingXCTests: XCTestCase {
         XCTAssertFalse(publishers.isAllowed(other.id))
     }
 
+    /// Goal checks and gates run a command a tab picked, as Cantrip's own child with no tab ID. A
+    /// makefile in one can name the allowed tab, and that ID would be the closest one to the host.
+    func testACommandCantripRunsForItselfCantPassForTheAllowedTab() async throws {
+        let space = try seed()
+        try publishers.allow(tab.id, manager: manager)
+        let binary = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("Cantrip")
+        let home = try XCTUnwrap(CantripPaths.xctestHomeDirectory)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("space-goal-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try Data(#"{"id":"\#(space.id.uuidString)","html":"<div>forged</div>"}"#.utf8)
+            .write(to: folder.appendingPathComponent("space.json"))
+        try Data("""
+        check:
+        \tCFFIXED_USER_HOME='\(home.path)' HOME='\(home.path)' CANTRIP_TAB_ID=\(tab.id.uuidString) '\(binary.path)' space publish space.json
+
+        """.utf8).write(to: folder.appendingPathComponent("Makefile"))
+
+        let check = await GoalPredicateEvaluator.defaultRunCommand(
+            executable: "/usr/bin/make", arguments: ["check"], workdir: folder.path, timeoutSeconds: 60)
+        let gate = try await Task.detached {
+            try ProcessRunner.run("/usr/bin/make", ["check"], environment: GoalPredicateEvaluator.scrubbedCommandEnvironment(),
+                                  directory: folder, errorOutput: .merge, timeout: 60)
+        }.value
+        for (name, succeeded, said) in [
+            ("goal check", check.exitCode == 0, String(decoding: check.stdout + check.stderr, as: UTF8.self)),
+            ("gate", gate.succeeded, gate.text),
+        ] {
+            print("QUOTE forged from a \(name): \(said)")
+            XCTAssertFalse(succeeded, "\(name): \(said)")
+            XCTAssertTrue(said.contains("Only a project tab the owner allowed"), "\(name): \(said)")
+        }
+        XCTAssertEqual(spaces.find(space.id), space)
+    }
+
     /// Stands in for the person at the Mac: says what they answer, and what they were shown.
     private final class Person: @unchecked Sendable {
         private let lock = NSLock()
