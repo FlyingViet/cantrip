@@ -44,9 +44,9 @@ enum AgentPolicyGate {
         label: String, workdir: String, policy: AgentPolicyDocument? = nil, context: AgentPolicyContext? = nil,
         homeEnvironment: CantripHomeActionPolicy.Environment? = nil, privacy: PrivacyCloudRestriction? = nil,
         agentPolicy: AgentCompiledPolicy? = nil, consultScope: AgentConsultScope? = nil,
-        hookContext: CantripHookContext? = nil, evaluateHooks: Bool = true
+        hookContext: CantripHookContext? = nil, evaluateHooks: Bool = true, tab: UUID? = nil
     ) -> AgentPolicyOutcome {
-        decideWithHooks(
+        let outcome = decideWithHooks(
             request,
             guardrail: guardrail,
             approval: approval,
@@ -62,9 +62,28 @@ enum AgentPolicyGate {
             rawArgs: nil,
             evaluateHooks: evaluateHooks
         ).outcome
+        return OutsideActions.gate(request, tab: tab, label: label, workdir: workdir, outcome)
     }
 
+    /// The verdict, once what acts outside this device is written down for the cluster (`OutsideActions`).
     static func decideWithHooks(
+        _ request: CantripHomeActionRequest, guardrail: CantripHomeGuardrail?, approval: CantripHomeApproval,
+        label: String, workdir: String, policy: AgentPolicyDocument? = nil, context: AgentPolicyContext? = nil,
+        homeEnvironment: CantripHomeActionPolicy.Environment? = nil, privacy: PrivacyCloudRestriction? = nil,
+        agentPolicy: AgentCompiledPolicy? = nil, consultScope: AgentConsultScope? = nil,
+        hookContext: CantripHookContext? = nil, rawArgs: [String: String]? = nil,
+        evaluateHooks: Bool = true, engine: CantripHookEngine? = nil
+    ) -> AgentPolicyEvaluation {
+        let verdict = judge(request, guardrail: guardrail, approval: approval, label: label, workdir: workdir, policy: policy, context: context,
+                            homeEnvironment: homeEnvironment, privacy: privacy, agentPolicy: agentPolicy, consultScope: consultScope,
+                            hookContext: hookContext, rawArgs: rawArgs, evaluateHooks: evaluateHooks, engine: engine)
+        guard let tab = hookContext.flatMap({ UUID(uuidString: $0.tabID) }) else { return verdict }
+        let runs = applyingHookRewrite(to: request, updatedCommand: verdict.updatedCommand, updatedInput: verdict.updatedInput)
+        return AgentPolicyEvaluation(outcome: OutsideActions.gate(runs, tab: tab, label: label, workdir: workdir, verdict.outcome),
+                                     updatedCommand: verdict.updatedCommand, updatedInput: verdict.updatedInput, additionalContext: verdict.additionalContext)
+    }
+
+    private static func judge(
         _ request: CantripHomeActionRequest, guardrail: CantripHomeGuardrail?, approval: CantripHomeApproval,
         label: String, workdir: String, policy: AgentPolicyDocument? = nil, context: AgentPolicyContext? = nil,
         homeEnvironment: CantripHomeActionPolicy.Environment? = nil, privacy: PrivacyCloudRestriction? = nil,

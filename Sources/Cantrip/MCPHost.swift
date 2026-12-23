@@ -225,7 +225,8 @@ final class MCPHost {
             workdir: workdir,
             policy: policy,
             context: context,
-            evaluateHooks: false
+            evaluateHooks: false,
+            tab: tabID
         )
         switch outcome {
         case .allow:

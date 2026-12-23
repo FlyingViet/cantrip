@@ -180,6 +180,12 @@ context is full, and goes on from it on the other device; nothing it did is run 
 15 minutes to reach a step, or the move fails, the turn goes on where it was. A run or waiting message that this
 device never saw doesn't start by itself when the tab comes home: it waits for you.
 
+**What a tab does outside its device is written down first**: a push, a change on GitHub, a deploy, a message, or
+a tool that sends or changes something. The main device keeps a hash of it, never the text, and how it ended.
+Only the device that runs the tab now may do it. If the main device can't be reached, such an action waits and
+the agent is told; reading, building and committing go on. Cantrip's checks before each tool call do this, so
+turning the agent policy off also turns it off for backends that then run without those checks.
+
 **A device running a benchmark takes no tab.** Cantrip looks for the processes and leases the fleet's
 `workers.json` protects (`neverInterruptProcesses`, `gateOffload.protectedProcesses`,
 `gateOffload.exclusiveLeases`) and for exclusive cluster leases. The device checks once more itself, so

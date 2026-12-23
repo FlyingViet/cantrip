@@ -170,7 +170,7 @@ struct ConnectorAccess {
             }
             return AgentPolicyGate.decide(input, guardrail: policy.guardrail, approval: policy.approval, label: policy.label,
                 workdir: policy.workdir, privacy: policy.privacy, agentPolicy: agent, consultScope: policy.consultScope,
-                evaluateHooks: !preview && !service)
+                evaluateHooks: !preview && !service, tab: preview || service ? nil : caller.hello.tab.flatMap(UUID.init(uuidString:)))
         }
         let account = check(request, service: false)
         if case .deny = account { return account }

@@ -615,6 +615,25 @@ enum CantripHomeActionPolicy {
         return asked
     }
 
+    /// What a call does outside this device that can't be taken back: a push, a change on GitHub, a
+    /// deploy, a message, or a tool that sends or changes something. `text` is the whole action;
+    /// `match` is what its finished step shows.
+    static func outsideAction(_ request: CantripHomeActionRequest, workdir: String) -> (kind: String, what: String, text: String, match: String)? {
+        switch request.kind {
+        case .shell:
+            let environment = Environment.current(workdir: workdir), folder = request.cwd.map { resolve($0, environment) ?? $0 } ?? workdir
+            let outside: Set<String> = ["git-push", "github", "deploy", "message", "email"]
+            guard let found = shellFindings(request.command, mode: .unattended, environment: environment.running(in: folder), depth: 0)
+                .first(where: { $0.verdict == .ask && outside.contains($0.scope) }) else { return nil }
+            return (found.scope, found.action, request.command, request.command)
+        case .mcp:
+            guard let tool = request.tool, !request.readOnly, tool.lowercased().range(of: mutatingToolPattern, options: .regularExpression) != nil,
+                  !DuplexVoiceToolPolicy.isKnownReadOnlyMCPTool(server: request.server, tool: tool) else { return nil }
+            return ("tool", "use \(request.server ?? "a tool server") \(tool)", "\(request.server ?? "") \(tool)\n\(request.mcpArguments ?? "")", tool)
+        case .read, .write, .url, .other: return nil
+        }
+    }
+
     // MARK: - Findings
 
     private static let protectedWrite = deny(

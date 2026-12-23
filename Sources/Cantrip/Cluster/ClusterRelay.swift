@@ -148,6 +148,8 @@ final class ClusterRelay: @unchecked Sendable {
                 onNotice?(device.id, json)
                 reply(.init(status: 200, body: [:]))
             case ("POST", "relay", 3) where parts[1] == "result": result(device.id, parts[2], json) { more in reply(.init(status: 200, body: ["stop": !more])) }
+            case ("POST", "relay", 2) where parts[1] == "intent":
+                reply(.init(status: 200, body: try host.withKernel { try OutsideActions.handle($0, device: device.id, json, now: now) } ?? [:]))
             case (_, "transfer", 4): reply(.init(status: 200, body: try transfer(method, device.id, parts, json)))
             default: throw ClusterError(code: "not-found", message: "Unknown cluster route.", status: 404)
             }

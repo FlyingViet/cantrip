@@ -961,6 +961,7 @@ extension ChatSession {
 
     func finishStream(dequeue: Bool = true, notify: Bool = true,
                               waitForJournal: Bool = true, then: (() -> Void)? = nil) {
+        OutsideActions.turnEnded(id)
         watchdog?.invalidate()
         watchdog = nil
         streamGeneration += 1
@@ -1899,6 +1900,7 @@ extension ChatSession {
     }
 
     func updateActivity(_ activity: ToolActivity) {
+        OutsideActions.note(activity, tab: id)
         guard let messageIndex = messages.lastIndex(where: {
             $0.activities.contains { $0.id == activity.id }
         }) ?? messages.lastIndex(where: { $0.role == .assistant }) else {

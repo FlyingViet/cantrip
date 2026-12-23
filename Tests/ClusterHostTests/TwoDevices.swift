@@ -4,9 +4,9 @@ import XCTest
 
 /// A backend that plays the same turn everywhere: it thinks, runs a command in the tab's folder, and answers.
 final class ScriptedBackend: Backend, @unchecked Sendable {
-    let log: URL
+    let log: URL, tab: UUID
     private let queue = DispatchQueue(label: "scripted-backend")
-    init(log: URL) { self.log = log }
+    init(log: URL, tab: UUID) { (self.log, self.tab) = (log, tab) }
 
     /// Steps of a long task already done by this backend's session; a note lands between two of them.
     private let lock = NSLock()
@@ -16,13 +16,27 @@ final class ScriptedBackend: Backend, @unchecked Sendable {
     func injectMidTurn(_ text: String) -> Bool { lock.withLock { if live, text.contains("```cantrip-checkpoint") { asked = true }; return live } }
     func injectMidTurn(_ text: String, completion: @escaping (MidTurnDelivery) -> Void) { completion(injectMidTurn(text) ? .accepted(messageID: nil) : .notSent) }
 
+    /// What a step does outside its device, asked for as every backend asks before a tool call.
+    static func command(_ step: Int) -> String { "gh workflow run step-\(step)" }
+    private func mayRun(_ command: String, _ workdir: String) -> AgentPolicyOutcome {
+        AgentPolicyGate.decideWithHooks(CantripHomeActionRequest(claudeTool: "Bash", input: ["command": command]), guardrail: nil, approval: .automatic, label: "The tab", workdir: workdir,
+                                        policy: AgentPolicyDocument(), hookContext: CantripHookContext(tabID: tab, workdir: workdir, backend: "claude"), evaluateHooks: false).outcome
+    }
+
     /// Six steps, each a line in `steps.txt`. It goes on after the lines that are there, as an agent does that checks what is done.
     private func longTask(_ workdir: String, _ onEvent: @escaping (BackendEvent) -> Void) {
         lock.withLock { (live, asked) = (true, false) }
         let file = URL(fileURLWithPath: workdir).appendingPathComponent("steps.txt")
         let done = ((try? String(contentsOf: file, encoding: .utf8)) ?? "").split(separator: "\n").count
         for step in (done + 1)...max(done + 1, 6) where step <= 6 {
-            var tool = ToolActivity(id: "step-\(step)-\(UUID().uuidString)", title: "Step \(step)", toolName: "Bash", state: .running, input: "step \(step)", output: nil, fileChanges: [], terminalCommand: "step \(step)")
+            let command = Self.command(step), verdict = mayRun(command, workdir)
+            guard case .allow = verdict else {
+                try? "\(verdict)".write(to: file.deletingLastPathComponent().appendingPathComponent("refused.txt"), atomically: true, encoding: .utf8)
+                lock.withLock { live = false }
+                onEvent(.textDelta("Step \(step) wasn't allowed."))
+                return onEvent(.done)
+            }
+            var tool = ToolActivity(id: "step-\(step)-\(UUID().uuidString)", title: "Step \(step)", toolName: "Bash", state: .running, input: command, output: nil, fileChanges: [], terminalCommand: command)
             onEvent(.activity(tool)); Thread.sleep(forTimeInterval: 0.5)
             let old = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
             try? (old + "step \(step)\n").write(to: file, atomically: true, encoding: .utf8)
@@ -115,7 +129,7 @@ final class TestDevice {
         (s.backend, s.memoryEnabled, s.voiceMode, s.attachScreen, s.childTabsAutoFork, s.claudeWorkdir) = (.claudeCode, false, false, false, false, projects.path)
         let log = folder.appendingPathComponent("prompts.jsonl")
         let make: @MainActor (UUID) -> ChatSession = { id in
-            let backend = ScriptedBackend(log: log)
+            let backend = ScriptedBackend(log: log, tab: id)
             return ChatSession(id: id, backendOverrides: Dictionary(uniqueKeysWithValues: BackendKind.allCases.map { ($0, backend as Backend) }))
         }
         manager = SessionManager(homeSession: make(ChatSession.cantripHomeID), familiarSession: make(ChatSession.familiarID), homeBackgroundSession: make(ChatSession.cantripHomeBackgroundID))

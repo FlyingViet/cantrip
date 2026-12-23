@@ -5,6 +5,33 @@ import XCTest
 /// What keeps a tab on its Mac, what a tool server's definition becomes on another one, and what the relay believes.
 @MainActor
 final class ClusterTabRulesXCTests: XCTestCase {
+    /// What a staged tab leaves in the cluster's folder would read as a cluster to the next suite.
+    override func tearDown() async throws { ClusterHost.shared.eraseForTests() }
+
+    // MARK: Actions outside the device
+
+    /// What leaves the device and can't be taken back is written down for the cluster; the rest isn't.
+    func testOnlyActionsOutsideTheDeviceAreRecorded() {
+        func kind(_ command: String) -> String? { CantripHomeActionPolicy.outsideAction(.init(claudeTool: "Bash", input: ["command": command]), workdir: "/tmp")?.kind }
+        let send = "push"
+        XCTAssertEqual(kind("git \(send) origin main"), "git-push")
+        XCTAssertEqual(kind("cd /tmp && make test && git -C repo \(send)"), "git-push")
+        XCTAssertEqual(kind("bash -c 'gh workflow run x'"), "github")
+        XCTAssertEqual(kind("kubectl apply -f x.yaml"), "deploy")
+        XCTAssertEqual(kind("messages-send someone hi"), "message")
+        for local in ["git commit -m 'git \(send) later'", "rm -rf build", "swift test", "gh pr view 3", "defaults write a b c", "echo gh workflow run x"] { XCTAssertNil(kind(local), local) }
+        func tool(_ name: String) -> String? { CantripHomeActionPolicy.outsideAction(.init(claudeTool: name, input: ["title": "x"]), workdir: "/tmp")?.kind }
+        XCTAssertEqual(tool("mcp__tracker__create_issue"), "tool")
+        XCTAssertNil(tool("mcp__tracker__get_issue"))
+    }
+
+    /// One device: the gate's own word stands.
+    func testWithoutAClusterNothingIsRecordedOrRefused() {
+        OutsideActions.setRole(nil)
+        let call = CantripHomeActionRequest(claudeTool: "Bash", input: ["command": "gh workflow run x"])
+        XCTAssertEqual(OutsideActions.gate(call, tab: UUID(), label: "T", workdir: "/tmp", .prompt), .prompt)
+    }
+
     // MARK: Pins
 
     func testToolsThatReadPrivateDataPinATabAndOrdinaryOnesDoNot() {
@@ -202,5 +229,29 @@ final class ClusterTabRulesXCTests: XCTestCase {
         let mine = try await ask(b, relay, "transfer/\(move)/tab/0", data), other = try await ask(c, relay, "transfer/\(move)/tab/0", data)
         XCTAssertEqual(mine.status, 200, "\(mine.json)")
         XCTAssertEqual(other.status, 404)
+    }
+
+    /// Only the device that runs a tab now, under its newest epoch, may say it is about to act for it.
+    func testADeviceThatLostATabCannotActForIt() async throws {
+        let cluster = TestCluster()
+        defer { cluster.tearDown() }
+        let b = try await cluster.join("desk-b"), c = try await cluster.join("desk-c")
+        let relay = ClusterRelay()
+        relay.host = cluster.host
+        let tab = UUID(), bID = b.agent.membership!.deviceId, cID = c.agent.membership!.deviceId, key = OutsideActions.key(tab, "gh workflow run x")
+        let first = try XCTUnwrap(cluster.host.withKernel { try $0.moveSession(tab.uuidString, from: $0.coordinatorId!, to: bID, epoch: 0) })
+        func begin(_ from: TestCluster.Member, _ id: String, _ epoch: Int) async throws -> (status: Int, json: [String: Any]) {
+            try await ask(from, relay, "relay/intent", ["op": "begin", "id": id, "session": tab.uuidString, "epoch": epoch, "kind": "github", "key": key])
+        }
+        let allowed = try await begin(b, "one", first)
+        XCTAssertEqual(allowed.status, 200, "\(allowed.json)")
+        XCTAssertNil(allowed.json["earlier"])
+        // The device is lost; the tab goes on elsewhere from a copy made before that action.
+        let second = try XCTUnwrap(cluster.host.withKernel { try $0.recoverSession(tab.uuidString, from: bID, to: cID, epoch: first, shippedAt: 0) })
+        let late = try await begin(b, "two", first), forged = try await begin(b, "three", second)
+        XCTAssertEqual([late.json["code"] as? String, forged.json["code"] as? String], ["stale-session", "stale-session"])
+        let again = try await begin(c, "four", second)
+        XCTAssertEqual(again.json["earlier"] as? String, "unknown", "the new device is told it may repeat one")
+        XCTAssertEqual(cluster.host.withKernel { $0.intents(tab.uuidString).map(\.id).sorted() }, ["four", "one"])
     }
 }

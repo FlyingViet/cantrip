@@ -43,6 +43,7 @@ extension ChatSession {
                                   toolName: ContextCheckpoint.toolName, state: .succeeded, input: reason.rawValue, output: block.text, fileChanges: [])
         updateActivity(marker)
         recordActivity(marker, messageID: messages[index].id)
+        OutsideActions.turnEnded(id)
         watchdog?.invalidate()
         watchdog = nil
         statusText = "Moving to \(stop.device)…"

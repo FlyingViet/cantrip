@@ -43,6 +43,7 @@ final class TabMoves {
     func refresh() {
         if ClusterSettings.membership != nil {
             ClusterLink.shared.member = ClusterSettings.member
+            OutsideActions.setRole(.member(ClusterSettings.member, runner))
             ClusterLink.shared.start()
             runner.folder = { [host = ClusterSettings.host] in host.folder }
             reopenHosted()
@@ -50,9 +51,11 @@ final class TabMoves {
         }
         ClusterLink.shared.stop()
         guard ClusterSettings.isCoordinatorSharing() else {
+            OutsideActions.setRole(nil)
             if started != nil { showDevices() }
             return
         }
+        OutsideActions.setRole(.coordinator(host))
         if started !== host {
             started = host
             relay.host = host

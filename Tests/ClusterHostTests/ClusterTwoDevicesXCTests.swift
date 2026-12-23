@@ -378,6 +378,13 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
         XCTAssertEqual(sent("a", name).count, 1)
         XCTAssertEqual(sent("b", name).count, 1)
 
+        // What the steps did outside their device is written down once each, under the device that did it.
+        let record = { ClusterHost.shared.withKernel { $0.intents(id.uuidString) } ?? [] }
+        try await wait("the last step's result") { record().filter { $0.state == "done" }.count == 6 }
+        XCTAssertEqual(record().map(\.key), (1...6).map { OutsideActions.key(id, ScriptedBackend.command($0)) })
+        XCTAssertEqual(record().map(\.deviceId), Array(repeating: me, count: here.count) + Array(repeating: other, count: 6 - here.count))
+        XCTAssertEqual(Set(record().map(\.kind)), ["github"])
+
         // Asked for from a client while it runs there: the main device knows the request, so it goes on by itself at home.
         let again = "again-\(name)"
         try FileManager.default.removeItem(atPath: workdir + "/steps.txt")
