@@ -108,6 +108,24 @@ def scenarios():
              "checkpoint, the session is replaced and the turn finishes in a second segment.",
              s, ["request:context:midTurn", "switch:context:1", "checkpointWritten:context:1", "finish"], checkpoints=1)
 
+    moving = {**SMALL, "enabled": False, "moving": True}
+    s = Stream().step(None).sent().end_tool().text(GOOD).end().reset().text("Finished.").end()
+    scenario("move-asks-at-the-first-step",
+             "The tab waits to move: it is asked at the first step, on a small context of unknown size and with "
+             "checkpoints for long turns switched off.",
+             s, ["request:move:midTurn", "switch:move:1", "checkpointWritten:move:1", "finish"],
+             policy=moving, checkpoints=1)
+
+    s = Stream()
+    for _ in range(3):                             # more often than maxRequestsPerSegment
+        s.step(300, safe={"backgroundWork": True}).end_tool().steps_at(300, 2)
+    s.step(300).sent().end_tool().text("All done.").end()
+    scenario("move-is-asked-until-it-can-be",
+             "Background work puts a move off; it is asked again every `retrySpacing` calls, and a turn that ends "
+             "instead just ends.",
+             s, ["defer:move:backgroundWork", "defer:move:backgroundWork", "defer:move:backgroundWork",
+                 "request:move:midTurn", "finish"], policy=moving)
+
     s = Stream().steps_at(5000, 3).text("Done.").end()
     scenario("short-turn-is-never-cut",
              "A large context on a short turn: fewer tool calls than the minimum, so nothing is asked.",

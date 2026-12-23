@@ -78,14 +78,14 @@
     "request": {
       "about": "Deliver the checkpoint request over `channel`, then report `noteDelivery` or `hold`.",
       "fields": {
-        "reason": {"type": "string", "required": true, "values": ["context", "toolCalls", "inputTokens", "wallTime"]},
+        "reason": {"type": "string", "required": true, "values": ["context", "toolCalls", "inputTokens", "wallTime", "move"]},
         "channel": {"type": "string", "required": true, "values": ["midTurn", "toolResult"]}
       }
     },
     "defer": {
       "about": "A checkpoint is due but is put off; the engine asks again some tool calls later.",
       "fields": {
-        "reason": {"type": "string", "required": true, "values": ["context", "toolCalls", "inputTokens", "wallTime"]},
+        "reason": {"type": "string", "required": true, "values": ["context", "toolCalls", "inputTokens", "wallTime", "move"]},
         "why": {"type": "string", "required": true, "values": ["lease", "backgroundWork", "pendingInput"]}
       }
     },
@@ -108,14 +108,14 @@
     "switch": {
       "about": "A complete checkpoint was written: check the tab's leases, replace the session and report `sessionReset`, or report `hold`.",
       "fields": {
-        "reason": {"type": "string", "required": true, "values": ["context", "toolCalls", "inputTokens", "wallTime"]},
+        "reason": {"type": "string", "required": true, "values": ["context", "toolCalls", "inputTokens", "wallTime", "move"]},
         "segment": {"type": "integer", "required": true}
       }
     },
     "checkpointWritten": {
       "about": "The segment is closed and the next one has begun: record the checkpoint and send the continuation prompt to the new session.",
       "fields": {
-        "reason": {"type": "string", "required": true, "values": ["context", "toolCalls", "inputTokens", "wallTime"]},
+        "reason": {"type": "string", "required": true, "values": ["context", "toolCalls", "inputTokens", "wallTime", "move"]},
         "segment": {"type": "integer", "required": true}
       }
     },
@@ -167,7 +167,8 @@
     "wallSeconds": 3600,
     "floorTokens": 100000,
     "retrySpacing": 20,
-    "maxRequestsPerSegment": 3
+    "maxRequestsPerSegment": 3,
+    "moving": false
   },
   "estimate": {
     "about": "contextUsage `estimated`: overheadTokens for the system prompt and tool definitions, plus one token per charactersPerToken characters the session was sent or produced, rounded up.",
@@ -182,7 +183,8 @@
       "context": "its context has grown large",
       "toolCalls": "it has run many steps on one context",
       "inputTokens": "it has re-sent its context many times",
-      "wallTime": "it has run a long time on one context"
+      "wallTime": "it has run a long time on one context",
+      "move": "this tab is about to move to another device"
     },
     "carryOnPhrases": {
       "incomplete": "the checkpoint was incomplete",

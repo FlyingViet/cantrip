@@ -27,6 +27,7 @@ final class TurnContractConformanceXCTests: XCTestCase {
         if let value = overrides["floorTokens"] as? Int { policy.floorTokens = value }
         if let value = overrides["retrySpacing"] as? Int { policy.retrySpacing = value }
         if let value = overrides["maxRequestsPerSegment"] as? Int { policy.maxRequestsPerSegment = value }
+        if let value = overrides["moving"] as? Bool { policy.moving = value }
         return policy
     }
 
@@ -71,7 +72,7 @@ final class TurnContractConformanceXCTests: XCTestCase {
         XCTAssertEqual(values(events, "hold", "why"), TurnEvent.HoldReason.allCases.map(\.rawValue))
         XCTAssertEqual(values(events, "noteDelivery", "state"), TurnEvent.NoteDeliveryState.allCases.map(\.rawValue))
         XCTAssertEqual(values(decisions, "carryOn", "why"), CheckpointDecision.CarryOnReason.allCases.map(\.rawValue))
-        let reasons: [ContextCheckpointPolicy.Reason] = [.context, .toolCalls, .inputTokens, .wallTime]
+        let reasons: [ContextCheckpointPolicy.Reason] = [.context, .toolCalls, .inputTokens, .wallTime, .move]
         XCTAssertEqual(values(decisions, "request", "reason"), reasons.map(\.rawValue))
 
         let fields = try XCTUnwrap((contract["capabilities"] as? [String: Any])?["fields"] as? [String: [String: Any]])
@@ -85,7 +86,7 @@ final class TurnContractConformanceXCTests: XCTestCase {
         let policy = try XCTUnwrap(contract["policy"] as? [String: Any])
         XCTAssertEqual(Self.policy(policy), ContextCheckpointPolicy(), "the contract's policy is the Swift default")
         XCTAssertEqual(Set(policy.keys), ["enabled", "contextTokens", "minToolCalls", "toolCalls", "inputTokens", "wallSeconds",
-                                          "floorTokens", "retrySpacing", "maxRequestsPerSegment"])
+                                          "floorTokens", "retrySpacing", "maxRequestsPerSegment", "moving"])
         let estimate = try XCTUnwrap(contract["estimate"] as? [String: Any])
         XCTAssertEqual(estimate["overheadTokens"] as? Int, ContextEstimate.overheadTokens)
         XCTAssertEqual(estimate["charactersPerToken"] as? Int, ContextEstimate.charactersPerToken)

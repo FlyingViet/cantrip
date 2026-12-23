@@ -88,8 +88,9 @@ def contract_problems(contract: dict) -> List[str]:
                 "retrySpacing", "maxRequestsPerSegment"):
         if not _type_ok(policy.get(key), "integer") or policy.get(key, 0) < 0:
             out.append(f"policy.{key} is not a non-negative integer")
-    if not _type_ok(policy.get("enabled"), "boolean"):
-        out.append("policy.enabled is not a boolean")
+    for key in ("enabled", "moving"):
+        if not _type_ok(policy.get(key), "boolean"):
+            out.append(f"policy.{key} is not a boolean")
     estimate = contract.get("estimate") or {}
     for key in ("overheadTokens", "charactersPerToken"):
         if not _type_ok(estimate.get(key), "integer") or estimate.get(key, 0) <= 0:
@@ -285,11 +286,14 @@ class Engine:
         self.estimated = False
         self.requests = 0
         self.next_request_at = 0
+        self.move_asked = False
 
     # -- the rule ---------------------------------------------------------------------------
 
     def due(self, at: float) -> Optional[str]:
         p = self.policy
+        if p["moving"]:   # someone waits for it: neither size nor the off switch matters
+            return "move" if self.tools else None
         if not p["enabled"] or len(self.tools) < p["minToolCalls"] or self.context is None:
             return None
         if self.context >= p["contextTokens"]:
@@ -363,7 +367,12 @@ class Engine:
         if kind == "safePoint":
             if self.phase != "watching" or self.pending is not None:
                 return []
-            if self.requests >= self.policy["maxRequestsPerSegment"] or len(self.tools) < self.next_request_at:
+            # The first request for a move waits for no spacing an earlier request left behind.
+            if self.policy["moving"]:
+                blocked = self.move_asked and len(self.tools) < self.next_request_at
+            else:
+                blocked = self.requests >= self.policy["maxRequestsPerSegment"] or len(self.tools) < self.next_request_at
+            if blocked:
                 return []
             reason = self.due(at)
             channel = self._channel()
@@ -371,6 +380,7 @@ class Engine:
                 return []
             # Put off, not dropped: asked again some tool calls later.
             self.next_request_at = len(self.tools) + self.policy["retrySpacing"]
+            self.move_asked = reason == "move"
             if event.get("backgroundWork"):
                 return [{"type": "defer", "reason": reason, "why": "backgroundWork"}]
             if event.get("pendingInput"):

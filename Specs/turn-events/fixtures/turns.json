@@ -252,6 +252,457 @@
    "checkpoints": 1
   },
   {
+   "name": "move-asks-at-the-first-step",
+   "about": "The tab waits to move: it is asked at the first step, on a small context of unknown size and with checkpoints for long turns switched off.",
+   "contract": 1,
+   "capabilities": {
+    "noteDelivery": "midTurn",
+    "contextUsage": "reported",
+    "sessionReset": "native",
+    "backgroundWork": "tracked"
+   },
+   "policy": {
+    "contextTokens": 1000,
+    "minToolCalls": 4,
+    "toolCalls": 12,
+    "inputTokens": 100000,
+    "wallSeconds": 600,
+    "floorTokens": 500,
+    "retrySpacing": 3,
+    "maxRequestsPerSegment": 2,
+    "enabled": false,
+    "moving": true
+   },
+   "steps": [
+    {
+     "event": {
+      "type": "modelCall",
+      "inputTokens": null
+     }
+    },
+    {
+     "event": {
+      "type": "toolStarted",
+      "id": "t1"
+     }
+    },
+    {
+     "event": {
+      "type": "safePoint"
+     },
+     "decisions": [
+      {
+       "type": "request",
+       "reason": "move",
+       "channel": "midTurn"
+      }
+     ]
+    },
+    {
+     "event": {
+      "type": "noteDelivery",
+      "state": "sent"
+     }
+    },
+    {
+     "event": {
+      "type": "toolEnded",
+      "id": "t1",
+      "state": "succeeded"
+     }
+    },
+    {
+     "event": {
+      "type": "text",
+      "text": "Stopping here.\n\n```cantrip-checkpoint\nGoal: run every step and report\nState: the first steps are done\nOpen waits: none\nNext steps: run the next step\nEvidence: each step printed ok\nWorkspace: the tab's folder\nUnresolved: none\n```\n"
+     }
+    },
+    {
+     "event": {
+      "type": "turnEnded"
+     },
+     "decisions": [
+      {
+       "type": "switch",
+       "reason": "move",
+       "segment": 1
+      }
+     ]
+    },
+    {
+     "event": {
+      "type": "sessionReset"
+     },
+     "decisions": [
+      {
+       "type": "checkpointWritten",
+       "reason": "move",
+       "segment": 1
+      }
+     ]
+    },
+    {
+     "event": {
+      "type": "text",
+      "text": "Finished."
+     }
+    },
+    {
+     "event": {
+      "type": "turnEnded"
+     },
+     "decisions": [
+      {
+       "type": "finish"
+      }
+     ]
+    }
+   ],
+   "segments": [
+    {
+     "index": 0,
+     "toolCalls": 1,
+     "modelCalls": 1,
+     "inputTokens": 0,
+     "firstContextTokens": null,
+     "peakContextTokens": null,
+     "wallMS": 0,
+     "endedBy": "move"
+    },
+    {
+     "index": 1,
+     "toolCalls": 0,
+     "modelCalls": 0,
+     "inputTokens": 0,
+     "firstContextTokens": null,
+     "peakContextTokens": null,
+     "wallMS": 0,
+     "endedBy": null
+    }
+   ],
+   "checkpoints": 1
+  },
+  {
+   "name": "move-is-asked-until-it-can-be",
+   "about": "Background work puts a move off; it is asked again every `retrySpacing` calls, and a turn that ends instead just ends.",
+   "contract": 1,
+   "capabilities": {
+    "noteDelivery": "midTurn",
+    "contextUsage": "reported",
+    "sessionReset": "native",
+    "backgroundWork": "tracked"
+   },
+   "policy": {
+    "contextTokens": 1000,
+    "minToolCalls": 4,
+    "toolCalls": 12,
+    "inputTokens": 100000,
+    "wallSeconds": 600,
+    "floorTokens": 500,
+    "retrySpacing": 3,
+    "maxRequestsPerSegment": 2,
+    "enabled": false,
+    "moving": true
+   },
+   "steps": [
+    {
+     "event": {
+      "type": "modelCall",
+      "inputTokens": 300
+     }
+    },
+    {
+     "event": {
+      "type": "toolStarted",
+      "id": "t1"
+     }
+    },
+    {
+     "event": {
+      "type": "safePoint",
+      "backgroundWork": true
+     },
+     "decisions": [
+      {
+       "type": "defer",
+       "reason": "move",
+       "why": "backgroundWork"
+      }
+     ]
+    },
+    {
+     "event": {
+      "type": "toolEnded",
+      "id": "t1",
+      "state": "succeeded"
+     }
+    },
+    {
+     "event": {
+      "type": "modelCall",
+      "inputTokens": 300
+     }
+    },
+    {
+     "event": {
+      "type": "toolStarted",
+      "id": "t2"
+     }
+    },
+    {
+     "event": {
+      "type": "safePoint"
+     }
+    },
+    {
+     "event": {
+      "type": "toolEnded",
+      "id": "t2",
+      "state": "succeeded"
+     }
+    },
+    {
+     "event": {
+      "type": "modelCall",
+      "inputTokens": 300
+     }
+    },
+    {
+     "event": {
+      "type": "toolStarted",
+      "id": "t3"
+     }
+    },
+    {
+     "event": {
+      "type": "safePoint"
+     }
+    },
+    {
+     "event": {
+      "type": "toolEnded",
+      "id": "t3",
+      "state": "succeeded"
+     }
+    },
+    {
+     "event": {
+      "type": "modelCall",
+      "inputTokens": 300
+     }
+    },
+    {
+     "event": {
+      "type": "toolStarted",
+      "id": "t4"
+     }
+    },
+    {
+     "event": {
+      "type": "safePoint",
+      "backgroundWork": true
+     },
+     "decisions": [
+      {
+       "type": "defer",
+       "reason": "move",
+       "why": "backgroundWork"
+      }
+     ]
+    },
+    {
+     "event": {
+      "type": "toolEnded",
+      "id": "t4",
+      "state": "succeeded"
+     }
+    },
+    {
+     "event": {
+      "type": "modelCall",
+      "inputTokens": 300
+     }
+    },
+    {
+     "event": {
+      "type": "toolStarted",
+      "id": "t5"
+     }
+    },
+    {
+     "event": {
+      "type": "safePoint"
+     }
+    },
+    {
+     "event": {
+      "type": "toolEnded",
+      "id": "t5",
+      "state": "succeeded"
+     }
+    },
+    {
+     "event": {
+      "type": "modelCall",
+      "inputTokens": 300
+     }
+    },
+    {
+     "event": {
+      "type": "toolStarted",
+      "id": "t6"
+     }
+    },
+    {
+     "event": {
+      "type": "safePoint"
+     }
+    },
+    {
+     "event": {
+      "type": "toolEnded",
+      "id": "t6",
+      "state": "succeeded"
+     }
+    },
+    {
+     "event": {
+      "type": "modelCall",
+      "inputTokens": 300
+     }
+    },
+    {
+     "event": {
+      "type": "toolStarted",
+      "id": "t7"
+     }
+    },
+    {
+     "event": {
+      "type": "safePoint",
+      "backgroundWork": true
+     },
+     "decisions": [
+      {
+       "type": "defer",
+       "reason": "move",
+       "why": "backgroundWork"
+      }
+     ]
+    },
+    {
+     "event": {
+      "type": "toolEnded",
+      "id": "t7",
+      "state": "succeeded"
+     }
+    },
+    {
+     "event": {
+      "type": "modelCall",
+      "inputTokens": 300
+     }
+    },
+    {
+     "event": {
+      "type": "toolStarted",
+      "id": "t8"
+     }
+    },
+    {
+     "event": {
+      "type": "safePoint"
+     }
+    },
+    {
+     "event": {
+      "type": "toolEnded",
+      "id": "t8",
+      "state": "succeeded"
+     }
+    },
+    {
+     "event": {
+      "type": "modelCall",
+      "inputTokens": 300
+     }
+    },
+    {
+     "event": {
+      "type": "toolStarted",
+      "id": "t9"
+     }
+    },
+    {
+     "event": {
+      "type": "safePoint"
+     }
+    },
+    {
+     "event": {
+      "type": "toolEnded",
+      "id": "t9",
+      "state": "succeeded"
+     }
+    },
+    {
+     "event": {
+      "type": "modelCall",
+      "inputTokens": 300
+     }
+    },
+    {
+     "event": {
+      "type": "toolStarted",
+      "id": "t10"
+     }
+    },
+    {
+     "event": {
+      "type": "safePoint"
+     },
+     "decisions": [
+      {
+       "type": "request",
+       "reason": "move",
+       "channel": "midTurn"
+      }
+     ]
+    },
+    {
+     "event": {
+      "type": "noteDelivery",
+      "state": "sent"
+     }
+    },
+    {
+     "event": {
+      "type": "toolEnded",
+      "id": "t10",
+      "state": "succeeded"
+     }
+    },
+    {
+     "event": {
+      "type": "text",
+      "text": "All done."
+     }
+    },
+    {
+     "event": {
+      "type": "turnEnded"
+     },
+     "decisions": [
+      {
+       "type": "finish"
+      }
+     ]
+    }
+   ],
+   "segments": null,
+   "checkpoints": 0
+  },
+  {
    "name": "short-turn-is-never-cut",
    "about": "A large context on a short turn: fewer tool calls than the minimum, so nothing is asked.",
    "contract": 1,

@@ -27,6 +27,8 @@ export interface CheckpointPolicy {
   /** Tool calls between two requests in one segment. */
   retrySpacing: number;
   maxRequestsPerSegment: number;
+  /** The tab waits to move to another device: asked at the next step, whatever the context holds. */
+  moving: boolean;
 }
 
 export const DEFAULT_CHECKPOINT_POLICY: CheckpointPolicy = {
@@ -39,6 +41,7 @@ export const DEFAULT_CHECKPOINT_POLICY: CheckpointPolicy = {
   floorTokens: 100_000,
   retrySpacing: 20,
   maxRequestsPerSegment: 3,
+  moving: false,
 };
 
 /**
@@ -90,6 +93,7 @@ export const CHECKPOINT_REASON_PHRASES: Record<CheckpointReason, string> = {
   toolCalls: "it has run many steps on one context",
   inputTokens: "it has re-sent its context many times",
   wallTime: "it has run a long time on one context",
+  move: "this tab is about to move to another device",
 };
 
 export const CHECKPOINT_CARRY_ON_PHRASES: Record<CarryOnReason, string> = {
@@ -275,6 +279,7 @@ export class CheckpointEngine {
   private estimated = false;
   private requests = 0;
   private nextRequestAtTools = 0;
+  private moveAsked = false;
 
   constructor(public capabilities: BackendTurnCapabilities, policy: Partial<CheckpointPolicy> = {}, at = 0) {
     this.policy = { ...DEFAULT_CHECKPOINT_POLICY, ...policy };
@@ -309,6 +314,7 @@ export class CheckpointEngine {
 
   private due(at: number): CheckpointReason | null {
     const p = this.policy;
+    if (p.moving) return this.tools.size ? "move" : null;
     if (!p.enabled || this.tools.size < p.minToolCalls || this.contextTokens === null) return null;
     if (this.contextTokens >= p.contextTokens) return "context";
     if (this.contextTokens < p.floorTokens) return null;
@@ -374,11 +380,14 @@ export class CheckpointEngine {
         return [];
       case "safePoint": {
         if (this.phase !== "watching" || this.pending !== null) return [];
-        if (this.requests >= this.policy.maxRequestsPerSegment || this.tools.size < this.nextRequestAtTools) return [];
+        // The first request for a move waits for no spacing an earlier request left behind.
+        if (this.policy.moving ? this.moveAsked && this.tools.size < this.nextRequestAtTools
+          : this.requests >= this.policy.maxRequestsPerSegment || this.tools.size < this.nextRequestAtTools) return [];
         const reason = this.due(at);
         if (reason === null || !supportsCheckpoints(this.capabilities) || event.deliverable === false) return [];
         // Put off, not dropped: asked again some tool calls later.
         this.nextRequestAtTools = this.tools.size + this.policy.retrySpacing;
+        this.moveAsked = reason === "move";
         if (event.backgroundWork) return [{ type: "defer", reason, why: "backgroundWork" }];
         if (event.pendingInput) return [{ type: "defer", reason, why: "pendingInput" }];
         this.pending = reason;
@@ -459,6 +468,7 @@ export class CheckpointEngine {
         this.estimated = false;
         this.requests = 0;
         this.nextRequestAtTools = 0;
+        this.moveAsked = false;
         this.tail = "";
         this.phase = "watching";
         this.reason = null;

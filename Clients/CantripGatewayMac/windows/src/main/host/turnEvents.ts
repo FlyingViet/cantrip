@@ -7,7 +7,7 @@
  */
 export const TURN_EVENT_CONTRACT_VERSION = 1;
 
-export type CheckpointReason = "context" | "toolCalls" | "inputTokens" | "wallTime";
+export type CheckpointReason = "context" | "toolCalls" | "inputTokens" | "wallTime" | "move";
 export type HoldReason = "lease" | "backgroundWork" | "pendingInput";
 export type CarryOnReason = "incomplete" | "lease" | "backgroundWork";
 

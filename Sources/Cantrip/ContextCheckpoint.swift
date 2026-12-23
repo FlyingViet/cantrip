@@ -25,6 +25,8 @@ struct ContextCheckpointPolicy: Equatable, Sendable {
     /// Tool calls between two requests in one segment (a held lease, an ignored request).
     var retrySpacing = 20
     var maxRequestsPerSegment = 3
+    /// The tab waits to move to another device: asked at the next step, whatever the context holds.
+    var moving = false
 
     enum Key {
         static let enabled = "contextCheckpointsEnabled"
@@ -59,7 +61,7 @@ struct ContextCheckpointPolicy: Equatable, Sendable {
 
     /// Why a segment is checkpointed. Fixed words: they go to telemetry.
     enum Reason: String, Codable, Sendable {
-        case context, toolCalls, inputTokens, wallTime
+        case context, toolCalls, inputTokens, wallTime, move
 
         var phrase: String {
             switch self {
@@ -67,6 +69,7 @@ struct ContextCheckpointPolicy: Equatable, Sendable {
             case .toolCalls: "it has run many steps on one context"
             case .inputTokens: "it has re-sent its context many times"
             case .wallTime: "it has run a long time on one context"
+            case .move: "this tab is about to move to another device"
             }
         }
     }
@@ -82,6 +85,7 @@ struct ContextCheckpointPolicy: Equatable, Sendable {
     }
 
     func due(_ segment: Segment) -> Reason? {
+        if moving { return segment.toolCalls > 0 ? .move : nil }
         guard enabled, segment.toolCalls >= minToolCalls, let context = segment.contextTokens else { return nil }
         if context >= contextTokens { return .context }
         guard context >= floorTokens else { return nil }
@@ -142,6 +146,7 @@ struct ContextCheckpointMonitor {
     private var estimated = false
     private var requests = 0
     private var nextRequestAtTools = 0
+    private var moveAsked = false
     /// A `request` decision the host has not answered yet.
     private var pending: ContextCheckpointPolicy.Reason?
     /// What the agent wrote since the request and its last tool call.
@@ -197,10 +202,13 @@ struct ContextCheckpointMonitor {
         case .safePoint(let backgroundWork, let pendingInput, let deliverable):
             guard phase == .watching, pending == nil else { return [] }
             let policy = policy()
-            guard requests < policy.maxRequestsPerSegment, tools.count >= nextRequestAtTools,
+            // The first request for a move waits for no spacing an earlier request left behind.
+            guard policy.moving ? !moveAsked || tools.count >= nextRequestAtTools
+                    : requests < policy.maxRequestsPerSegment && tools.count >= nextRequestAtTools,
                   let reason = policy.due(segment(now: now)), capabilities.supportsCheckpoints, deliverable else { return [] }
             // Put off, not dropped: asked again some tool calls later.
             nextRequestAtTools = tools.count + policy.retrySpacing
+            moveAsked = reason == .move
             if backgroundWork { return [.defer(reason, why: .backgroundWork)] }
             if pendingInput { return [.defer(reason, why: .pendingInput)] }
             pending = reason
@@ -273,6 +281,7 @@ struct ContextCheckpointMonitor {
             estimated = false
             requests = 0
             nextRequestAtTools = 0
+            moveAsked = false
             tail = ""
             phase = .watching
             return [.checkpointWritten(reason, segment: index)]
