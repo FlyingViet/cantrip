@@ -797,6 +797,12 @@ Where the build is more exact than, or differs from, 9.1 to 9.6:
   count as taken), plus a tenth of the scale for a device that has the repository. Warm
   build caches, the last owner and slow links are not weighed: the probe doesn't report
   them. The other device has a minute to get ready; then the message runs here.
+- **Item 8 is measured per working tab.** Every five minutes the coordinator notes the
+  footprint of the agent programs it started (compressed and swapped memory count), its
+  swap, and the tabs working here and elsewhere. `cantrip cluster memory` divides by all
+  working tabs, so a quiet day isn't a saving, and compares with the samples taken while no
+  tab worked elsewhere. It gives a verdict only after 24 measured hours. A single device
+  measures nothing.
 - **Drain brings every tab home**, idle ones too, and a device counts as drained only
   when none is left there, or at the drain's deadline.
 - A member is a device the owner approved, and what its agents wrote becomes part of

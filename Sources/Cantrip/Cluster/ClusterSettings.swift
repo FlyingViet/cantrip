@@ -121,6 +121,7 @@ enum ClusterSettings {
             statusWatch = nil
         }
         settle(s)
+        AgentMemory.run(isCoordinatorSharing())
         TabMoves.shared.refresh()
         WatchInternetRoute.shared.clusterChanged()
         RemoteControlServer.activeServer?.publishMVCCSnapshot()

@@ -17,6 +17,7 @@ enum ClusterCLI {
       cordon | uncordon <device>              Stop or resume new placements
       drain <device> [--deadline 10m]         No new work; running work finishes or is cancelled by the deadline
       auto-place [on|off]                     Start new tabs on the device with the most room (off by default)
+      memory [--json]                         What agent programs take on this Mac, against the time before tabs moved away
       remove <device> [--lost]                Revoke the device's key (owner, at a console)
       recovery-key --out <file>               Create the offline recovery key (never printed)
       hold add --scope cluster|device:<id>|role:coordinator --reason R [--for 2h] | hold lift <id> | hold
@@ -188,6 +189,15 @@ enum ClusterCLI {
                 try k.setAutoPlace(word == "on")
             }
             print(k.autoPlace ? "On: a new tab in a Git project starts on the device with the most room." : "Off: new tabs start on this device.")
+        case "memory":
+            let r = AgentMemory.report(AgentMemory.samples(), now: Int(now / 1_000))
+            if json {
+                var body: [String: Any] = ["swapPeakBytes": r.swapPeak, "hours": r.hours, "placed": r.placed]
+                (body["beforeBytesPerTab"], body["bytesPerTab"], body["savedPercent"], body["holds"]) = (r.before, r.now, r.saved, r.holds)
+                print(String(decoding: try JSONSerialization.data(withJSONObject: body, options: [.prettyPrinted, .sortedKeys]), as: UTF8.self))
+            } else {
+                print(AgentMemory.describe(r))
+            }
         case "drain":
             let deadline = now + (try duration(flag(rest, "--deadline"), 10 * 60_000))
             let d = try k.drain(positional.first ?? "", deadline: deadline, now: now)

@@ -89,6 +89,28 @@ enum TabPlacements {
 
     static func device(_ id: UUID) -> [String: Any]? { read(nil) { notes[id] } }
 
+    /// What this device adds to a tab another one runs.
+    private static func mark(_ row: inout [String: Any], _ tab: Away, _ note: [String: Any]?) {
+        row["sectionID"] = tab.sectionID
+        // Tab order, child tabs and merges are this device's; the other one only runs the tab.
+        row["supportsTabReordering"] = false
+        row["supportsChildTabs"] = false
+        row["supportsTabSections"] = false
+        var device: [String: Any] = ["id": tab.deviceID, "name": tab.deviceName, "online": tab.online]
+        device.merge(note ?? [:]) { $1 }
+        row["device"] = device
+    }
+
+    /// An answer about the tab itself. A client shows its row from it too, so it says the same as the list.
+    static func marked(_ id: UUID, _ body: Data) -> Data {
+        let (tab, note) = lock.withLock { (away[id], notes[id]) }
+        guard let tab, var json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], var session = json["session"] as? [String: Any],
+              (session["id"] as? String).flatMap(UUID.init(uuidString:)) == id else { return body }
+        mark(&session, tab, note)
+        json["session"] = session
+        return (try? JSONSerialization.data(withJSONObject: json, options: [.withoutEscapingSlashes])) ?? body
+    }
+
     /// The coordinator's tab list with the tabs other devices run, each where it was.
     static func merge(into rows: [[String: Any]]) -> [[String: Any]] {
         guard active else { return rows }
@@ -98,14 +120,7 @@ enum TabPlacements {
         for (id, tab) in tabs.sorted(by: { ($0.value.index, $0.key.uuidString) < ($1.value.index, $1.key.uuidString) }) {
             var row = tab.row
             row["id"] = id.uuidString
-            row["sectionID"] = tab.sectionID
-            // Tab order, child tabs and merges are this device's; the other one only runs the tab.
-            row["supportsTabReordering"] = false
-            row["supportsChildTabs"] = false
-            row["supportsTabSections"] = false
-            var device: [String: Any] = ["id": tab.deviceID, "name": tab.deviceName, "online": tab.online]
-            device.merge(said[id] ?? [:]) { $1 }
-            row["device"] = device
+            mark(&row, tab, said[id])
             if !tab.online {
                 row["isStreaming"] = false
                 row["status"] = "\(tab.deviceName) is offline"

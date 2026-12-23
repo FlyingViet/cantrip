@@ -1,0 +1,470 @@
+{
+  "local" : {
+    "after" : {
+      "backgroundTaskIDs" : [
+
+      ],
+      "canResume" : false,
+      "councilMode" : false,
+      "historyRevision" : "fa1f96e3630280f8159ded05fa172c363a29ab674fed4acebfdf805298713c62",
+      "id" : "00000000-0000-4000-8000-000000000004",
+      "isStreaming" : false,
+      "latestSeq" : 19,
+      "messages" : [
+        {
+          "activities" : [
+
+          ],
+          "createdAt" : 1798066512.216507,
+          "id" : "00000000-0000-4000-8000-000000000006",
+          "isLocalPrivate" : false,
+          "promptUsage" : {
+            "cachedInputTokens" : 0,
+            "inputTokens" : 120,
+            "modelCalls" : 1,
+            "outputTokens" : 12
+          },
+          "role" : "user",
+          "text" : "What do the notes say?",
+          "thinking" : "",
+          "threadID" : "00000000-0000-4000-8000-000000000006"
+        },
+        {
+          "activities" : [
+            {
+              "finishedAt" : 1798066512.7472839,
+              "id" : "tool-1",
+              "input" : "cat notes.txt && echo done >> log.txt",
+              "output" : "remember app",
+              "startedAt" : 1798066512.6072609,
+              "state" : "succeeded",
+              "title" : "Read the notes",
+              "toolName" : "Bash"
+            }
+          ],
+          "activityTimeline" : [
+            {
+              "finishedAt" : 1798066512.4772129,
+              "id" : "reasoning:1",
+              "kind" : "reasoning",
+              "sequence" : 1,
+              "startedAt" : 1798066512.4772129,
+              "state" : "completed",
+              "stepNumber" : 1,
+              "timelineAt" : 1798066512.4772129,
+              "title" : "Looking at the folder"
+            },
+            {
+              "activityID" : "tool-1",
+              "detail" : "cat notes.txt && echo done >> log.txt",
+              "durationSeconds" : 0.14002311229705811,
+              "finishedAt" : 1798066512.7472839,
+              "id" : "step:tool-1",
+              "kind" : "step",
+              "logText" : "remember app",
+              "sequence" : 3,
+              "startedAt" : 1798066512.6072609,
+              "state" : "succeeded",
+              "timelineAt" : 1798066512.7472839,
+              "title" : "Read the notes",
+              "toolName" : "Bash"
+            }
+          ],
+          "completedAt" : 1798066513.26721,
+          "createdAt" : 1798066512.217169,
+          "id" : "00000000-0000-4000-8000-000000000005",
+          "isLocalPrivate" : false,
+          "reasoning" : [
+            {
+              "number" : 1,
+              "text" : "",
+              "timestamp" : 1798066512.4772129,
+              "title" : "Looking at the folder"
+            }
+          ],
+          "role" : "assistant",
+          "text" : "The notes say: remember app. All done.",
+          "thinking" : "Looking at the folder.",
+          "threadID" : "00000000-0000-4000-8000-000000000006"
+        }
+      ],
+      "queuedCount" : 0,
+      "supportsPagedHistory" : true,
+      "supportsSeqSync" : true,
+      "supportsSSE" : true,
+      "title" : "What do the notes say?",
+      "workdir" : "/work/app"
+    },
+    "before" : {
+      "backgroundTaskIDs" : [
+
+      ],
+      "canResume" : false,
+      "councilMode" : false,
+      "historyRevision" : "06b6d521d5525f1d7513ce5381aa5d5ef0ac23a739816566c494881cf59030fa",
+      "id" : "00000000-0000-4000-8000-000000000004",
+      "isStreaming" : false,
+      "latestSeq" : 0,
+      "messages" : [
+
+      ],
+      "queuedCount" : 0,
+      "supportsPagedHistory" : true,
+      "supportsSeqSync" : true,
+      "supportsSSE" : true,
+      "title" : "New chat",
+      "workdir" : "/work/app"
+    },
+    "frames" : [
+      {
+        "data" : {
+          "historyRevision" : "06b6d521d5525f1d7513ce5381aa5d5ef0ac23a739816566c494881cf59030fa",
+          "isStreaming" : false,
+          "latestSeq" : 0,
+          "queuedCount" : 0,
+          "sessionID" : "00000000-0000-4000-8000-000000000004"
+        },
+        "event" : "status",
+        "id" : "1"
+      },
+      {
+        "data" : {
+          "isStreaming" : true,
+          "latestSeq" : 5,
+          "queuedCount" : 0,
+          "seq" : 5,
+          "sessionID" : "00000000-0000-4000-8000-000000000004",
+          "status" : "Thinking"
+        },
+        "event" : "status",
+        "id" : "5"
+      },
+      {
+        "data" : {
+          "messageID" : "00000000-0000-4000-8000-000000000005",
+          "reasoningBytes" : 22,
+          "seq" : 6,
+          "sessionID" : "00000000-0000-4000-8000-000000000004",
+          "stepNumber" : 1,
+          "timestamp" : 1798066512.4773679,
+          "title" : "Looking at the folder"
+        },
+        "event" : "thinkingSummary",
+        "id" : "6"
+      },
+      {
+        "data" : {
+          "id" : "tool-1",
+          "messageID" : "00000000-0000-4000-8000-000000000005",
+          "seq" : 7,
+          "sessionID" : "00000000-0000-4000-8000-000000000004",
+          "state" : "running",
+          "timestamp" : 1798066512.6104679,
+          "title" : "Read the notes",
+          "toolName" : "Bash"
+        },
+        "event" : "stepDelta",
+        "id" : "7"
+      },
+      {
+        "data" : {
+          "id" : "tool-1",
+          "messageID" : "00000000-0000-4000-8000-000000000005",
+          "seq" : 9,
+          "sessionID" : "00000000-0000-4000-8000-000000000004",
+          "state" : "succeeded",
+          "timestamp" : 1798066512.750571,
+          "title" : "Read the notes",
+          "toolName" : "Bash"
+        },
+        "event" : "stepDelta",
+        "id" : "9"
+      },
+      {
+        "data" : {
+          "delta" : "The notes say: ",
+          "messageID" : "00000000-0000-4000-8000-000000000005",
+          "offset" : 0,
+          "seq" : 11,
+          "sessionID" : "00000000-0000-4000-8000-000000000004"
+        },
+        "event" : "textDelta",
+        "id" : "11"
+      },
+      {
+        "data" : {
+          "delta" : "remember app",
+          "messageID" : "00000000-0000-4000-8000-000000000005",
+          "offset" : 15,
+          "seq" : 12,
+          "sessionID" : "00000000-0000-4000-8000-000000000004"
+        },
+        "event" : "textDelta",
+        "id" : "12"
+      },
+      {
+        "data" : {
+          "delta" : ". All done.",
+          "messageID" : "00000000-0000-4000-8000-000000000005",
+          "offset" : 27,
+          "seq" : 13,
+          "sessionID" : "00000000-0000-4000-8000-000000000004"
+        },
+        "event" : "textDelta",
+        "id" : "13"
+      },
+      {
+        "data" : {
+          "isStreaming" : false,
+          "latestSeq" : 18,
+          "messageID" : "00000000-0000-4000-8000-000000000005",
+          "outcome" : "completed",
+          "queuedCount" : 0,
+          "seq" : 18,
+          "sessionID" : "00000000-0000-4000-8000-000000000004"
+        },
+        "event" : "turnComplete",
+        "id" : "18"
+      }
+    ]
+  },
+  "remote" : {
+    "after" : {
+      "backgroundTaskIDs" : [
+
+      ],
+      "canResume" : false,
+      "councilMode" : false,
+      "device" : {
+        "id" : "desk-b",
+        "name" : "desk-b",
+        "online" : true
+      },
+      "historyRevision" : "079240d8bbc1525e641a8e870a6c6489f2483302093d72a871b48600c7363e4a",
+      "id" : "00000000-0000-4000-8000-000000000001",
+      "isStreaming" : false,
+      "latestSeq" : 19,
+      "messages" : [
+        {
+          "activities" : [
+
+          ],
+          "createdAt" : 1798066514.3991849,
+          "id" : "00000000-0000-4000-8000-000000000003",
+          "isLocalPrivate" : false,
+          "promptUsage" : {
+            "cachedInputTokens" : 0,
+            "inputTokens" : 120,
+            "modelCalls" : 1,
+            "outputTokens" : 12
+          },
+          "role" : "user",
+          "text" : "What do the notes say?",
+          "thinking" : "",
+          "threadID" : "00000000-0000-4000-8000-000000000003"
+        },
+        {
+          "activities" : [
+            {
+              "finishedAt" : 1798066514.8267059,
+              "id" : "tool-1",
+              "input" : "cat notes.txt && echo done >> log.txt",
+              "output" : "remember app",
+              "startedAt" : 1798066514.6915069,
+              "state" : "succeeded",
+              "title" : "Read the notes",
+              "toolName" : "Bash"
+            }
+          ],
+          "activityTimeline" : [
+            {
+              "finishedAt" : 1798066514.561532,
+              "id" : "reasoning:1",
+              "kind" : "reasoning",
+              "sequence" : 1,
+              "startedAt" : 1798066514.561532,
+              "state" : "completed",
+              "stepNumber" : 1,
+              "timelineAt" : 1798066514.561532,
+              "title" : "Looking at the folder"
+            },
+            {
+              "activityID" : "tool-1",
+              "detail" : "cat notes.txt && echo done >> log.txt",
+              "durationSeconds" : 0.13519906997680664,
+              "finishedAt" : 1798066514.8267059,
+              "id" : "step:tool-1",
+              "kind" : "step",
+              "logText" : "remember app",
+              "sequence" : 3,
+              "startedAt" : 1798066514.6915069,
+              "state" : "succeeded",
+              "timelineAt" : 1798066514.8267059,
+              "title" : "Read the notes",
+              "toolName" : "Bash"
+            }
+          ],
+          "completedAt" : 1798066515.327945,
+          "createdAt" : 1798066514.400562,
+          "id" : "00000000-0000-4000-8000-000000000002",
+          "isLocalPrivate" : false,
+          "reasoning" : [
+            {
+              "number" : 1,
+              "text" : "",
+              "timestamp" : 1798066514.561532,
+              "title" : "Looking at the folder"
+            }
+          ],
+          "role" : "assistant",
+          "text" : "The notes say: remember app. All done.",
+          "thinking" : "Looking at the folder.",
+          "threadID" : "00000000-0000-4000-8000-000000000003"
+        }
+      ],
+      "queuedCount" : 0,
+      "supportsPagedHistory" : true,
+      "supportsSeqSync" : true,
+      "supportsSSE" : true,
+      "title" : "What do the notes say?",
+      "workdir" : "/work/app"
+    },
+    "before" : {
+      "backgroundTaskIDs" : [
+
+      ],
+      "canResume" : false,
+      "councilMode" : false,
+      "device" : {
+        "id" : "desk-b",
+        "name" : "desk-b",
+        "online" : true
+      },
+      "historyRevision" : "87e61b181a51061603759fa1c2945c8b8d5703b0477d218144d9b5d2c4a38b76",
+      "id" : "00000000-0000-4000-8000-000000000001",
+      "isStreaming" : false,
+      "latestSeq" : 0,
+      "messages" : [
+
+      ],
+      "queuedCount" : 0,
+      "supportsPagedHistory" : true,
+      "supportsSeqSync" : true,
+      "supportsSSE" : true,
+      "title" : "New chat",
+      "workdir" : "/work/app"
+    },
+    "frames" : [
+      {
+        "data" : {
+          "historyRevision" : "87e61b181a51061603759fa1c2945c8b8d5703b0477d218144d9b5d2c4a38b76",
+          "isStreaming" : false,
+          "latestSeq" : 0,
+          "queuedCount" : 0,
+          "sessionID" : "00000000-0000-4000-8000-000000000001"
+        },
+        "event" : "status",
+        "id" : "1"
+      },
+      {
+        "data" : {
+          "isStreaming" : true,
+          "latestSeq" : 5,
+          "queuedCount" : 0,
+          "seq" : 5,
+          "sessionID" : "00000000-0000-4000-8000-000000000001",
+          "status" : "Thinking"
+        },
+        "event" : "status",
+        "id" : "5"
+      },
+      {
+        "data" : {
+          "messageID" : "00000000-0000-4000-8000-000000000002",
+          "reasoningBytes" : 22,
+          "seq" : 6,
+          "sessionID" : "00000000-0000-4000-8000-000000000001",
+          "stepNumber" : 1,
+          "timestamp" : 1798066514.561655,
+          "title" : "Looking at the folder"
+        },
+        "event" : "thinkingSummary",
+        "id" : "6"
+      },
+      {
+        "data" : {
+          "id" : "tool-1",
+          "messageID" : "00000000-0000-4000-8000-000000000002",
+          "seq" : 7,
+          "sessionID" : "00000000-0000-4000-8000-000000000001",
+          "state" : "running",
+          "timestamp" : 1798066514.693917,
+          "title" : "Read the notes",
+          "toolName" : "Bash"
+        },
+        "event" : "stepDelta",
+        "id" : "7"
+      },
+      {
+        "data" : {
+          "id" : "tool-1",
+          "messageID" : "00000000-0000-4000-8000-000000000002",
+          "seq" : 9,
+          "sessionID" : "00000000-0000-4000-8000-000000000001",
+          "state" : "succeeded",
+          "timestamp" : 1798066514.8285961,
+          "title" : "Read the notes",
+          "toolName" : "Bash"
+        },
+        "event" : "stepDelta",
+        "id" : "9"
+      },
+      {
+        "data" : {
+          "delta" : "The notes say: ",
+          "messageID" : "00000000-0000-4000-8000-000000000002",
+          "offset" : 0,
+          "seq" : 11,
+          "sessionID" : "00000000-0000-4000-8000-000000000001"
+        },
+        "event" : "textDelta",
+        "id" : "11"
+      },
+      {
+        "data" : {
+          "delta" : "remember app",
+          "messageID" : "00000000-0000-4000-8000-000000000002",
+          "offset" : 15,
+          "seq" : 12,
+          "sessionID" : "00000000-0000-4000-8000-000000000001"
+        },
+        "event" : "textDelta",
+        "id" : "12"
+      },
+      {
+        "data" : {
+          "delta" : ". All done.",
+          "messageID" : "00000000-0000-4000-8000-000000000002",
+          "offset" : 27,
+          "seq" : 13,
+          "sessionID" : "00000000-0000-4000-8000-000000000001"
+        },
+        "event" : "textDelta",
+        "id" : "13"
+      },
+      {
+        "data" : {
+          "isStreaming" : false,
+          "latestSeq" : 18,
+          "messageID" : "00000000-0000-4000-8000-000000000002",
+          "outcome" : "completed",
+          "queuedCount" : 0,
+          "seq" : 18,
+          "sessionID" : "00000000-0000-4000-8000-000000000001"
+        },
+        "event" : "turnComplete",
+        "id" : "18"
+      }
+    ]
+  }
+}

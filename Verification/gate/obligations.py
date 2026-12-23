@@ -1183,12 +1183,13 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "waits, a private one leaves no copy, and a removed device stops its tabs; a device about to sleep hands its "
               "working tab over first, one that falls asleep loses it and is refused when it wakes, and a drained one "
               "gives up its tabs before it counts as drained; a client that reconnects in the middle of a turn, to the "
-              "device the tab runs on now, gets every event once or one resync, also after that device was lost; a new tab starts on the device with the most room only if that is on, "
+              "device the tab runs on now, gets every event once or one resync, also after that device was lost; a client's recording of the same turn here and there, which the iPhone, Home window "
+              "and Windows suites replay, is still what the host sends; a new tab starts on the device with the most room only if that is on, "
               "and private, pinned, later and unanswered ones, a benchmark or a cordon keep it here"),
-        suite("suite-cluster-services", ["ClusterServicesXCTests"],
-              "where a service may run, on the macOS kernel: the same 200 choices, reasons and 11 registries as the "
-              "Windows host's fixture, and 20,000 random clusters in which simulator, signing and private work never "
-              "lands where it can't be, while a chooser that forgets the requirements is caught thousands of times"),
+        suite("suite-cluster-memory", ["ClusterMemoryXCTests"],
+              "what the agents' programs take on the main device is measured by footprint, only for programs Cantrip started, "
+              "and compared per working tab: fewer busy tabs, a gap, a part of a day or any swap is never a goal met; one "
+              "device measures nothing"),
         suite("suite-cluster-services-two-devices", ["ClusterServicesTwoDevicesXCTests"],
               "services on two hosts as two processes: draining their device moves a builds page, a board and the "
               "model API within 60 seconds, each at its old address with the same data and never two copies at once; a "

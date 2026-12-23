@@ -141,6 +141,7 @@ policies, because their rules can't express each other; each says so in a "Needs
 | `cantrip cluster cordon ID` / `uncordon ID` | Stop or resume new work on a device |
 | `cantrip cluster auto-place [on\|off]` | Start new tabs on the device with the most room, or say whether that is on. Off by default |
 | `cantrip cluster drain ID` | Cordon, bring the tabs that run there home (a working one at its next step), and wait for the rest of its work |
+| `cantrip cluster memory [--json]` | What the agents' programs take on this Mac per working tab and its peak swap over 24 hours, against the time when every tab ran here |
 | `cantrip cluster remove ID [--lost]` | Revoke its key, raise the membership epoch, reseal secrets without it |
 | `cantrip cluster recovery-key --out FILE` | Make the offline recovery key (store it off the machine) |
 | `cantrip cluster hold add --scope ... --reason R` / `hold lift ID` | Deploy holds for the cluster, one device or the coordinator role |
@@ -232,6 +233,9 @@ the Inspector's **Live** pane as "<tab> on <device>", and your approval is check
 A tab that comes home brings no new rights: it keeps this device's sandbox and check settings, its waiting
 messages stay paused until you resume them, and what the other device says about its files is checked
 first. One that switched to another project there can't come home, but can be closed.
+
+While it shares its tabs, the main device notes every five minutes how much memory the agents' programs take there, its
+swap, and how many tabs work here and elsewhere: numbers only, kept for 30 days on that Mac. `cantrip cluster memory` sums them up.
 
 The devices talk over one waiting request from the member to the main device, so the member opens no new
 port. Each request is signed by the member and each piece of work by the main device.

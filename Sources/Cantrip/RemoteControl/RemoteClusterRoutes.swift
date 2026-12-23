@@ -124,7 +124,10 @@ extension RemoteControlServer {
             guard chunk.contentType.hasPrefix("text/event-stream") else {
                 answer.body.append(chunk.data)
                 if let stream = answer.stream { stream.close(); return false } // The device went away mid-stream.
-                if chunk.end { self.send(status: chunk.status, contentType: chunk.contentType, body: answer.body, on: connection) }
+                if chunk.end {
+                    let body = chunk.status == 200 && chunk.contentType.hasPrefix("application/json") ? TabPlacements.marked(id, answer.body) : answer.body
+                    self.send(status: chunk.status, contentType: chunk.contentType, body: body, on: connection)
+                }
                 return true
             }
             if answer.stream == nil {

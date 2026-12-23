@@ -1,0 +1,1497 @@
+{
+  "after" : {
+    "backgroundTaskIDs" : [
+
+    ],
+    "canResume" : false,
+    "councilMode" : false,
+    "historyRevision" : "ba8ee6d7ffebc1f612397270d3d1ad00870f86fbe0587a09a47569050de0a1bd",
+    "id" : "00000000-0000-4000-8000-000000000001",
+    "isStreaming" : false,
+    "latestSeq" : 100092,
+    "messages" : [
+      {
+        "activities" : [
+
+        ],
+        "createdAt" : 1798066512.7623711,
+        "id" : "00000000-0000-4000-8000-000000000007",
+        "isLocalPrivate" : false,
+        "role" : "user",
+        "text" : "Do the six steps inside for stream-694066",
+        "thinking" : "",
+        "threadID" : "00000000-0000-4000-8000-000000000007"
+      },
+      {
+        "activities" : [
+
+        ],
+        "activityTimeline" : [
+          {
+            "activityID" : "step-1-00000000-0000-4000-8000-000000000013",
+            "detail" : "echo step 1",
+            "durationSeconds" : 0.50444197654724121,
+            "finishedAt" : 1798066513.309052,
+            "id" : "step:step-1-00000000-0000-4000-8000-000000000013",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 2,
+            "startedAt" : 1798066512.80461,
+            "state" : "succeeded",
+            "timelineAt" : 1798066513.309052,
+            "title" : "Step 1",
+            "toolName" : "Bash"
+          },
+          {
+            "activityID" : "step-2-00000000-0000-4000-8000-000000000012",
+            "detail" : "echo step 2",
+            "durationSeconds" : 0.51041495800018311,
+            "finishedAt" : 1798066513.9299011,
+            "id" : "step:step-2-00000000-0000-4000-8000-000000000012",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 4,
+            "startedAt" : 1798066513.419486,
+            "state" : "succeeded",
+            "timelineAt" : 1798066513.9299011,
+            "title" : "Step 2",
+            "toolName" : "Bash"
+          },
+          {
+            "activityID" : "step-3-00000000-0000-4000-8000-000000000011",
+            "detail" : "echo step 3",
+            "durationSeconds" : 0.507315993309021,
+            "finishedAt" : 1798066514.545954,
+            "id" : "step:step-3-00000000-0000-4000-8000-000000000011",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 6,
+            "startedAt" : 1798066514.0386381,
+            "state" : "succeeded",
+            "timelineAt" : 1798066514.545954,
+            "title" : "Step 3",
+            "toolName" : "Bash"
+          },
+          {
+            "activityID" : "step-4-00000000-0000-4000-8000-000000000010",
+            "detail" : "echo step 4",
+            "durationSeconds" : 0.50582706928253174,
+            "finishedAt" : 1798066515.1621699,
+            "id" : "step:step-4-00000000-0000-4000-8000-000000000010",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 8,
+            "startedAt" : 1798066514.656343,
+            "state" : "succeeded",
+            "timelineAt" : 1798066515.1621699,
+            "title" : "Step 4",
+            "toolName" : "Bash"
+          },
+          {
+            "activityID" : "step-5-00000000-0000-4000-8000-000000000009",
+            "detail" : "echo step 5",
+            "durationSeconds" : 0.50085210800170898,
+            "finishedAt" : 1798066515.7722139,
+            "id" : "step:step-5-00000000-0000-4000-8000-000000000009",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 10,
+            "startedAt" : 1798066515.2713618,
+            "state" : "succeeded",
+            "timelineAt" : 1798066515.7722139,
+            "title" : "Step 5",
+            "toolName" : "Bash"
+          },
+          {
+            "activityID" : "step-6-00000000-0000-4000-8000-000000000008",
+            "detail" : "echo step 6",
+            "durationSeconds" : 0.51186096668243408,
+            "finishedAt" : 1798066516.3915591,
+            "id" : "step:step-6-00000000-0000-4000-8000-000000000008",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 12,
+            "startedAt" : 1798066515.879698,
+            "state" : "succeeded",
+            "timelineAt" : 1798066516.3915591,
+            "title" : "Step 6",
+            "toolName" : "Bash"
+          }
+        ],
+        "completedAt" : 1798066516.4993629,
+        "createdAt" : 1798066512.763406,
+        "id" : "00000000-0000-4000-8000-000000000005",
+        "isLocalPrivate" : false,
+        "role" : "assistant",
+        "text" : "All six steps are done.",
+        "thinking" : "",
+        "threadID" : "00000000-0000-4000-8000-000000000007"
+      },
+      {
+        "activities" : [
+
+        ],
+        "createdAt" : 1798066530.3840251,
+        "id" : "00000000-0000-4000-8000-000000000006",
+        "isLocalPrivate" : false,
+        "role" : "user",
+        "text" : "Do the six steps inside again for stream-694066",
+        "thinking" : "",
+        "threadID" : "00000000-0000-4000-8000-000000000006"
+      },
+      {
+        "activities" : [
+          {
+            "id" : "step-1-00000000-0000-4000-8000-000000000004",
+            "input" : "echo step 1",
+            "startedAt" : 1798066530.3845201,
+            "state" : "failed",
+            "title" : "Step 1",
+            "toolName" : "Bash"
+          }
+        ],
+        "activityTimeline" : [
+          {
+            "activityID" : "step-1-00000000-0000-4000-8000-000000000004",
+            "detail" : "echo step 1",
+            "durationSeconds" : 3.8384959697723389,
+            "finishedAt" : 1798066534.223016,
+            "id" : "step:step-1-00000000-0000-4000-8000-000000000004",
+            "kind" : "step",
+            "sequence" : 1,
+            "startedAt" : 1798066530.3845201,
+            "state" : "failed",
+            "timelineAt" : 1798066534.223016,
+            "title" : "Step 1",
+            "toolName" : "Bash"
+          }
+        ],
+        "completedAt" : 1798066534.223016,
+        "createdAt" : 1798066530.3845301,
+        "id" : "00000000-0000-4000-8000-000000000002",
+        "isLocalPrivate" : false,
+        "role" : "assistant",
+        "text" : "",
+        "thinking" : "",
+        "threadID" : "00000000-0000-4000-8000-000000000006"
+      },
+      {
+        "activities" : [
+
+        ],
+        "createdAt" : 1798066530.3852658,
+        "id" : "00000000-0000-4000-8000-000000000022",
+        "isLocalPrivate" : false,
+        "role" : "error",
+        "text" : "The device that ran this task was lost. desk-b went offline, so it goes on from the copy that device sent at 2:55 PM. What it did after that isn't here.",
+        "thinking" : "",
+        "threadID" : "00000000-0000-4000-8000-000000000006"
+      },
+      {
+        "activities" : [
+
+        ],
+        "createdAt" : 1798066530.3950391,
+        "id" : "00000000-0000-4000-8000-000000000014",
+        "isLocalPrivate" : false,
+        "role" : "user",
+        "text" : "Continue from where you left off.",
+        "thinking" : "",
+        "threadID" : "00000000-0000-4000-8000-000000000014"
+      },
+      {
+        "activities" : [
+          {
+            "finishedAt" : 1798066531.033113,
+            "id" : "step-1-00000000-0000-4000-8000-000000000021",
+            "input" : "echo step 1",
+            "output" : "ok",
+            "startedAt" : 1798066530.523854,
+            "state" : "succeeded",
+            "title" : "Step 1",
+            "toolName" : "Bash"
+          },
+          {
+            "finishedAt" : 1798066531.6540051,
+            "id" : "step-2-00000000-0000-4000-8000-000000000020",
+            "input" : "echo step 2",
+            "output" : "ok",
+            "startedAt" : 1798066531.143573,
+            "state" : "succeeded",
+            "title" : "Step 2",
+            "toolName" : "Bash"
+          },
+          {
+            "finishedAt" : 1798066532.2675209,
+            "id" : "step-3-00000000-0000-4000-8000-000000000019",
+            "input" : "echo step 3",
+            "output" : "ok",
+            "startedAt" : 1798066531.764498,
+            "state" : "succeeded",
+            "title" : "Step 3",
+            "toolName" : "Bash"
+          },
+          {
+            "finishedAt" : 1798066532.880451,
+            "id" : "step-4-00000000-0000-4000-8000-000000000018",
+            "input" : "echo step 4",
+            "output" : "ok",
+            "startedAt" : 1798066532.377975,
+            "state" : "succeeded",
+            "title" : "Step 4",
+            "toolName" : "Bash"
+          },
+          {
+            "finishedAt" : 1798066533.49721,
+            "id" : "step-5-00000000-0000-4000-8000-000000000017",
+            "input" : "echo step 5",
+            "output" : "ok",
+            "startedAt" : 1798066532.9878979,
+            "state" : "succeeded",
+            "title" : "Step 5",
+            "toolName" : "Bash"
+          },
+          {
+            "finishedAt" : 1798066534.1127059,
+            "id" : "step-6-00000000-0000-4000-8000-000000000016",
+            "input" : "echo step 6",
+            "output" : "ok",
+            "startedAt" : 1798066533.6044111,
+            "state" : "succeeded",
+            "title" : "Step 6",
+            "toolName" : "Bash"
+          }
+        ],
+        "activityTimeline" : [
+          {
+            "activityID" : "step-1-00000000-0000-4000-8000-000000000021",
+            "detail" : "echo step 1",
+            "durationSeconds" : 0.50925898551940918,
+            "finishedAt" : 1798066531.033113,
+            "id" : "step:step-1-00000000-0000-4000-8000-000000000021",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 2,
+            "startedAt" : 1798066530.523854,
+            "state" : "succeeded",
+            "timelineAt" : 1798066531.033113,
+            "title" : "Step 1",
+            "toolName" : "Bash"
+          },
+          {
+            "activityID" : "step-2-00000000-0000-4000-8000-000000000020",
+            "detail" : "echo step 2",
+            "durationSeconds" : 0.51043200492858887,
+            "finishedAt" : 1798066531.6540051,
+            "id" : "step:step-2-00000000-0000-4000-8000-000000000020",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 4,
+            "startedAt" : 1798066531.143573,
+            "state" : "succeeded",
+            "timelineAt" : 1798066531.6540051,
+            "title" : "Step 2",
+            "toolName" : "Bash"
+          },
+          {
+            "activityID" : "step-3-00000000-0000-4000-8000-000000000019",
+            "detail" : "echo step 3",
+            "durationSeconds" : 0.50302302837371826,
+            "finishedAt" : 1798066532.2675209,
+            "id" : "step:step-3-00000000-0000-4000-8000-000000000019",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 6,
+            "startedAt" : 1798066531.764498,
+            "state" : "succeeded",
+            "timelineAt" : 1798066532.2675209,
+            "title" : "Step 3",
+            "toolName" : "Bash"
+          },
+          {
+            "activityID" : "step-4-00000000-0000-4000-8000-000000000018",
+            "detail" : "echo step 4",
+            "durationSeconds" : 0.50247597694396973,
+            "finishedAt" : 1798066532.880451,
+            "id" : "step:step-4-00000000-0000-4000-8000-000000000018",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 8,
+            "startedAt" : 1798066532.377975,
+            "state" : "succeeded",
+            "timelineAt" : 1798066532.880451,
+            "title" : "Step 4",
+            "toolName" : "Bash"
+          },
+          {
+            "activityID" : "step-5-00000000-0000-4000-8000-000000000017",
+            "detail" : "echo step 5",
+            "durationSeconds" : 0.50931203365325928,
+            "finishedAt" : 1798066533.49721,
+            "id" : "step:step-5-00000000-0000-4000-8000-000000000017",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 10,
+            "startedAt" : 1798066532.9878979,
+            "state" : "succeeded",
+            "timelineAt" : 1798066533.49721,
+            "title" : "Step 5",
+            "toolName" : "Bash"
+          },
+          {
+            "activityID" : "step-6-00000000-0000-4000-8000-000000000016",
+            "detail" : "echo step 6",
+            "durationSeconds" : 0.50829493999481201,
+            "finishedAt" : 1798066534.1127059,
+            "id" : "step:step-6-00000000-0000-4000-8000-000000000016",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 12,
+            "startedAt" : 1798066533.6044111,
+            "state" : "succeeded",
+            "timelineAt" : 1798066534.1127059,
+            "title" : "Step 6",
+            "toolName" : "Bash"
+          }
+        ],
+        "completedAt" : 1798066534.223016,
+        "createdAt" : 1798066530.3955779,
+        "id" : "00000000-0000-4000-8000-000000000015",
+        "isLocalPrivate" : false,
+        "role" : "assistant",
+        "text" : "All six steps are done.",
+        "thinking" : "",
+        "threadID" : "00000000-0000-4000-8000-000000000014"
+      }
+    ],
+    "queuedCount" : 0,
+    "supportsPagedHistory" : true,
+    "supportsSeqSync" : true,
+    "supportsSSE" : true,
+    "title" : "Do the six steps inside for stream",
+    "workdir" : "/work/app"
+  },
+  "afterLoss" : [
+    {
+      "data" : {
+        "historyRevision" : "187ccb129220f3b166c063be72bff4c190b312e329b1ca3eb98198b7b675252e",
+        "isStreaming" : true,
+        "latestMessageID" : "00000000-0000-4000-8000-000000000015",
+        "latestSeq" : 100058,
+        "latestTextLength" : 0,
+        "queuedCount" : 0,
+        "sessionID" : "00000000-0000-4000-8000-000000000001",
+        "status" : "Step 1"
+      },
+      "event" : "status",
+      "id" : "50"
+    },
+    {
+      "data" : {
+        "isStreaming" : true,
+        "latestSeq" : 100058,
+        "reason" : "gap",
+        "sessionID" : "00000000-0000-4000-8000-000000000001",
+        "streamingMessageID" : "00000000-0000-4000-8000-000000000015"
+      },
+      "event" : "resync"
+    },
+    {
+      "data" : {
+        "id" : "step-1-00000000-0000-4000-8000-000000000021",
+        "messageID" : "00000000-0000-4000-8000-000000000015",
+        "seq" : 100059,
+        "sessionID" : "00000000-0000-4000-8000-000000000001",
+        "state" : "succeeded",
+        "timestamp" : 1798066531.0347691,
+        "title" : "Step 1",
+        "toolName" : "Bash"
+      },
+      "event" : "stepDelta",
+      "id" : "100059"
+    },
+    {
+      "data" : {
+        "id" : "step-2-00000000-0000-4000-8000-000000000020",
+        "messageID" : "00000000-0000-4000-8000-000000000015",
+        "seq" : 100061,
+        "sessionID" : "00000000-0000-4000-8000-000000000001",
+        "state" : "running",
+        "timestamp" : 1798066531.1458659,
+        "title" : "Step 2",
+        "toolName" : "Bash"
+      },
+      "event" : "stepDelta",
+      "id" : "100061"
+    },
+    {
+      "data" : {
+        "id" : "step-2-00000000-0000-4000-8000-000000000020",
+        "messageID" : "00000000-0000-4000-8000-000000000015",
+        "seq" : 100063,
+        "sessionID" : "00000000-0000-4000-8000-000000000001",
+        "state" : "succeeded",
+        "timestamp" : 1798066531.6554141,
+        "title" : "Step 2",
+        "toolName" : "Bash"
+      },
+      "event" : "stepDelta",
+      "id" : "100063"
+    },
+    {
+      "data" : {
+        "id" : "step-3-00000000-0000-4000-8000-000000000019",
+        "messageID" : "00000000-0000-4000-8000-000000000015",
+        "seq" : 100065,
+        "sessionID" : "00000000-0000-4000-8000-000000000001",
+        "state" : "running",
+        "timestamp" : 1798066531.766799,
+        "title" : "Step 3",
+        "toolName" : "Bash"
+      },
+      "event" : "stepDelta",
+      "id" : "100065"
+    },
+    {
+      "data" : {
+        "id" : "step-3-00000000-0000-4000-8000-000000000019",
+        "messageID" : "00000000-0000-4000-8000-000000000015",
+        "seq" : 100067,
+        "sessionID" : "00000000-0000-4000-8000-000000000001",
+        "state" : "succeeded",
+        "timestamp" : 1798066532.2689428,
+        "title" : "Step 3",
+        "toolName" : "Bash"
+      },
+      "event" : "stepDelta",
+      "id" : "100067"
+    },
+    {
+      "data" : {
+        "id" : "step-4-00000000-0000-4000-8000-000000000018",
+        "messageID" : "00000000-0000-4000-8000-000000000015",
+        "seq" : 100069,
+        "sessionID" : "00000000-0000-4000-8000-000000000001",
+        "state" : "running",
+        "timestamp" : 1798066532.3803391,
+        "title" : "Step 4",
+        "toolName" : "Bash"
+      },
+      "event" : "stepDelta",
+      "id" : "100069"
+    },
+    {
+      "data" : {
+        "id" : "step-4-00000000-0000-4000-8000-000000000018",
+        "messageID" : "00000000-0000-4000-8000-000000000015",
+        "seq" : 100071,
+        "sessionID" : "00000000-0000-4000-8000-000000000001",
+        "state" : "succeeded",
+        "timestamp" : 1798066532.8818541,
+        "title" : "Step 4",
+        "toolName" : "Bash"
+      },
+      "event" : "stepDelta",
+      "id" : "100071"
+    },
+    {
+      "data" : {
+        "id" : "step-5-00000000-0000-4000-8000-000000000017",
+        "messageID" : "00000000-0000-4000-8000-000000000015",
+        "seq" : 100073,
+        "sessionID" : "00000000-0000-4000-8000-000000000001",
+        "state" : "running",
+        "timestamp" : 1798066532.9901872,
+        "title" : "Step 5",
+        "toolName" : "Bash"
+      },
+      "event" : "stepDelta",
+      "id" : "100073"
+    },
+    {
+      "data" : {
+        "id" : "step-5-00000000-0000-4000-8000-000000000017",
+        "messageID" : "00000000-0000-4000-8000-000000000015",
+        "seq" : 100075,
+        "sessionID" : "00000000-0000-4000-8000-000000000001",
+        "state" : "succeeded",
+        "timestamp" : 1798066533.4986269,
+        "title" : "Step 5",
+        "toolName" : "Bash"
+      },
+      "event" : "stepDelta",
+      "id" : "100075"
+    },
+    {
+      "data" : {
+        "id" : "step-6-00000000-0000-4000-8000-000000000016",
+        "messageID" : "00000000-0000-4000-8000-000000000015",
+        "seq" : 100077,
+        "sessionID" : "00000000-0000-4000-8000-000000000001",
+        "state" : "running",
+        "timestamp" : 1798066533.60674,
+        "title" : "Step 6",
+        "toolName" : "Bash"
+      },
+      "event" : "stepDelta",
+      "id" : "100077"
+    },
+    {
+      "data" : {
+        "id" : "step-6-00000000-0000-4000-8000-000000000016",
+        "messageID" : "00000000-0000-4000-8000-000000000015",
+        "seq" : 100079,
+        "sessionID" : "00000000-0000-4000-8000-000000000001",
+        "state" : "succeeded",
+        "timestamp" : 1798066534.1141,
+        "title" : "Step 6",
+        "toolName" : "Bash"
+      },
+      "event" : "stepDelta",
+      "id" : "100079"
+    },
+    {
+      "data" : {
+        "delta" : "All six steps are done.",
+        "messageID" : "00000000-0000-4000-8000-000000000015",
+        "offset" : 0,
+        "seq" : 100081,
+        "sessionID" : "00000000-0000-4000-8000-000000000001"
+      },
+      "event" : "textDelta",
+      "id" : "100081"
+    },
+    {
+      "data" : {
+        "isStreaming" : false,
+        "latestSeq" : 100092,
+        "messageID" : "00000000-0000-4000-8000-000000000015",
+        "outcome" : "completed",
+        "queuedCount" : 0,
+        "seq" : 100092,
+        "sessionID" : "00000000-0000-4000-8000-000000000001"
+      },
+      "event" : "turnComplete",
+      "id" : "100092"
+    }
+  ],
+  "answer" : {
+    "backgroundTaskIDs" : [
+
+    ],
+    "canResume" : false,
+    "councilMode" : false,
+    "historyRevision" : "ba8ee6d7ffebc1f612397270d3d1ad00870f86fbe0587a09a47569050de0a1bd",
+    "id" : "00000000-0000-4000-8000-000000000001",
+    "isStreaming" : false,
+    "latestSeq" : 100092,
+    "messages" : [
+      {
+        "activities" : [
+
+        ],
+        "createdAt" : 1798066512.7623711,
+        "id" : "00000000-0000-4000-8000-000000000007",
+        "isLocalPrivate" : false,
+        "role" : "user",
+        "text" : "Do the six steps inside for stream-694066",
+        "thinking" : "",
+        "threadID" : "00000000-0000-4000-8000-000000000007"
+      },
+      {
+        "activities" : [
+
+        ],
+        "activityTimeline" : [
+          {
+            "activityID" : "step-1-00000000-0000-4000-8000-000000000013",
+            "detail" : "echo step 1",
+            "durationSeconds" : 0.50444197654724121,
+            "finishedAt" : 1798066513.309052,
+            "id" : "step:step-1-00000000-0000-4000-8000-000000000013",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 2,
+            "startedAt" : 1798066512.80461,
+            "state" : "succeeded",
+            "timelineAt" : 1798066513.309052,
+            "title" : "Step 1",
+            "toolName" : "Bash"
+          },
+          {
+            "activityID" : "step-2-00000000-0000-4000-8000-000000000012",
+            "detail" : "echo step 2",
+            "durationSeconds" : 0.51041495800018311,
+            "finishedAt" : 1798066513.9299011,
+            "id" : "step:step-2-00000000-0000-4000-8000-000000000012",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 4,
+            "startedAt" : 1798066513.419486,
+            "state" : "succeeded",
+            "timelineAt" : 1798066513.9299011,
+            "title" : "Step 2",
+            "toolName" : "Bash"
+          },
+          {
+            "activityID" : "step-3-00000000-0000-4000-8000-000000000011",
+            "detail" : "echo step 3",
+            "durationSeconds" : 0.507315993309021,
+            "finishedAt" : 1798066514.545954,
+            "id" : "step:step-3-00000000-0000-4000-8000-000000000011",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 6,
+            "startedAt" : 1798066514.0386381,
+            "state" : "succeeded",
+            "timelineAt" : 1798066514.545954,
+            "title" : "Step 3",
+            "toolName" : "Bash"
+          },
+          {
+            "activityID" : "step-4-00000000-0000-4000-8000-000000000010",
+            "detail" : "echo step 4",
+            "durationSeconds" : 0.50582706928253174,
+            "finishedAt" : 1798066515.1621699,
+            "id" : "step:step-4-00000000-0000-4000-8000-000000000010",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 8,
+            "startedAt" : 1798066514.656343,
+            "state" : "succeeded",
+            "timelineAt" : 1798066515.1621699,
+            "title" : "Step 4",
+            "toolName" : "Bash"
+          },
+          {
+            "activityID" : "step-5-00000000-0000-4000-8000-000000000009",
+            "detail" : "echo step 5",
+            "durationSeconds" : 0.50085210800170898,
+            "finishedAt" : 1798066515.7722139,
+            "id" : "step:step-5-00000000-0000-4000-8000-000000000009",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 10,
+            "startedAt" : 1798066515.2713618,
+            "state" : "succeeded",
+            "timelineAt" : 1798066515.7722139,
+            "title" : "Step 5",
+            "toolName" : "Bash"
+          },
+          {
+            "activityID" : "step-6-00000000-0000-4000-8000-000000000008",
+            "detail" : "echo step 6",
+            "durationSeconds" : 0.51186096668243408,
+            "finishedAt" : 1798066516.3915591,
+            "id" : "step:step-6-00000000-0000-4000-8000-000000000008",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 12,
+            "startedAt" : 1798066515.879698,
+            "state" : "succeeded",
+            "timelineAt" : 1798066516.3915591,
+            "title" : "Step 6",
+            "toolName" : "Bash"
+          }
+        ],
+        "completedAt" : 1798066516.4993629,
+        "createdAt" : 1798066512.763406,
+        "id" : "00000000-0000-4000-8000-000000000005",
+        "isLocalPrivate" : false,
+        "role" : "assistant",
+        "text" : "All six steps are done.",
+        "thinking" : "",
+        "threadID" : "00000000-0000-4000-8000-000000000007"
+      },
+      {
+        "activities" : [
+
+        ],
+        "createdAt" : 1798066530.3840251,
+        "id" : "00000000-0000-4000-8000-000000000006",
+        "isLocalPrivate" : false,
+        "role" : "user",
+        "text" : "Do the six steps inside again for stream-694066",
+        "thinking" : "",
+        "threadID" : "00000000-0000-4000-8000-000000000006"
+      },
+      {
+        "activities" : [
+          {
+            "id" : "step-1-00000000-0000-4000-8000-000000000004",
+            "input" : "echo step 1",
+            "startedAt" : 1798066530.3845201,
+            "state" : "failed",
+            "title" : "Step 1",
+            "toolName" : "Bash"
+          }
+        ],
+        "activityTimeline" : [
+          {
+            "activityID" : "step-1-00000000-0000-4000-8000-000000000004",
+            "detail" : "echo step 1",
+            "durationSeconds" : 3.8384959697723389,
+            "finishedAt" : 1798066534.223016,
+            "id" : "step:step-1-00000000-0000-4000-8000-000000000004",
+            "kind" : "step",
+            "sequence" : 1,
+            "startedAt" : 1798066530.3845201,
+            "state" : "failed",
+            "timelineAt" : 1798066534.223016,
+            "title" : "Step 1",
+            "toolName" : "Bash"
+          }
+        ],
+        "completedAt" : 1798066534.223016,
+        "createdAt" : 1798066530.3845301,
+        "id" : "00000000-0000-4000-8000-000000000002",
+        "isLocalPrivate" : false,
+        "role" : "assistant",
+        "text" : "",
+        "thinking" : "",
+        "threadID" : "00000000-0000-4000-8000-000000000006"
+      },
+      {
+        "activities" : [
+
+        ],
+        "createdAt" : 1798066530.3852658,
+        "id" : "00000000-0000-4000-8000-000000000022",
+        "isLocalPrivate" : false,
+        "role" : "error",
+        "text" : "The device that ran this task was lost. desk-b went offline, so it goes on from the copy that device sent at 2:55 PM. What it did after that isn't here.",
+        "thinking" : "",
+        "threadID" : "00000000-0000-4000-8000-000000000006"
+      },
+      {
+        "activities" : [
+
+        ],
+        "createdAt" : 1798066530.3950391,
+        "id" : "00000000-0000-4000-8000-000000000014",
+        "isLocalPrivate" : false,
+        "role" : "user",
+        "text" : "Continue from where you left off.",
+        "thinking" : "",
+        "threadID" : "00000000-0000-4000-8000-000000000014"
+      },
+      {
+        "activities" : [
+          {
+            "finishedAt" : 1798066531.033113,
+            "id" : "step-1-00000000-0000-4000-8000-000000000021",
+            "input" : "echo step 1",
+            "output" : "ok",
+            "startedAt" : 1798066530.523854,
+            "state" : "succeeded",
+            "title" : "Step 1",
+            "toolName" : "Bash"
+          },
+          {
+            "finishedAt" : 1798066531.6540051,
+            "id" : "step-2-00000000-0000-4000-8000-000000000020",
+            "input" : "echo step 2",
+            "output" : "ok",
+            "startedAt" : 1798066531.143573,
+            "state" : "succeeded",
+            "title" : "Step 2",
+            "toolName" : "Bash"
+          },
+          {
+            "finishedAt" : 1798066532.2675209,
+            "id" : "step-3-00000000-0000-4000-8000-000000000019",
+            "input" : "echo step 3",
+            "output" : "ok",
+            "startedAt" : 1798066531.764498,
+            "state" : "succeeded",
+            "title" : "Step 3",
+            "toolName" : "Bash"
+          },
+          {
+            "finishedAt" : 1798066532.880451,
+            "id" : "step-4-00000000-0000-4000-8000-000000000018",
+            "input" : "echo step 4",
+            "output" : "ok",
+            "startedAt" : 1798066532.377975,
+            "state" : "succeeded",
+            "title" : "Step 4",
+            "toolName" : "Bash"
+          },
+          {
+            "finishedAt" : 1798066533.49721,
+            "id" : "step-5-00000000-0000-4000-8000-000000000017",
+            "input" : "echo step 5",
+            "output" : "ok",
+            "startedAt" : 1798066532.9878979,
+            "state" : "succeeded",
+            "title" : "Step 5",
+            "toolName" : "Bash"
+          },
+          {
+            "finishedAt" : 1798066534.1127059,
+            "id" : "step-6-00000000-0000-4000-8000-000000000016",
+            "input" : "echo step 6",
+            "output" : "ok",
+            "startedAt" : 1798066533.6044111,
+            "state" : "succeeded",
+            "title" : "Step 6",
+            "toolName" : "Bash"
+          }
+        ],
+        "activityTimeline" : [
+          {
+            "activityID" : "step-1-00000000-0000-4000-8000-000000000021",
+            "detail" : "echo step 1",
+            "durationSeconds" : 0.50925898551940918,
+            "finishedAt" : 1798066531.033113,
+            "id" : "step:step-1-00000000-0000-4000-8000-000000000021",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 2,
+            "startedAt" : 1798066530.523854,
+            "state" : "succeeded",
+            "timelineAt" : 1798066531.033113,
+            "title" : "Step 1",
+            "toolName" : "Bash"
+          },
+          {
+            "activityID" : "step-2-00000000-0000-4000-8000-000000000020",
+            "detail" : "echo step 2",
+            "durationSeconds" : 0.51043200492858887,
+            "finishedAt" : 1798066531.6540051,
+            "id" : "step:step-2-00000000-0000-4000-8000-000000000020",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 4,
+            "startedAt" : 1798066531.143573,
+            "state" : "succeeded",
+            "timelineAt" : 1798066531.6540051,
+            "title" : "Step 2",
+            "toolName" : "Bash"
+          },
+          {
+            "activityID" : "step-3-00000000-0000-4000-8000-000000000019",
+            "detail" : "echo step 3",
+            "durationSeconds" : 0.50302302837371826,
+            "finishedAt" : 1798066532.2675209,
+            "id" : "step:step-3-00000000-0000-4000-8000-000000000019",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 6,
+            "startedAt" : 1798066531.764498,
+            "state" : "succeeded",
+            "timelineAt" : 1798066532.2675209,
+            "title" : "Step 3",
+            "toolName" : "Bash"
+          },
+          {
+            "activityID" : "step-4-00000000-0000-4000-8000-000000000018",
+            "detail" : "echo step 4",
+            "durationSeconds" : 0.50247597694396973,
+            "finishedAt" : 1798066532.880451,
+            "id" : "step:step-4-00000000-0000-4000-8000-000000000018",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 8,
+            "startedAt" : 1798066532.377975,
+            "state" : "succeeded",
+            "timelineAt" : 1798066532.880451,
+            "title" : "Step 4",
+            "toolName" : "Bash"
+          },
+          {
+            "activityID" : "step-5-00000000-0000-4000-8000-000000000017",
+            "detail" : "echo step 5",
+            "durationSeconds" : 0.50931203365325928,
+            "finishedAt" : 1798066533.49721,
+            "id" : "step:step-5-00000000-0000-4000-8000-000000000017",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 10,
+            "startedAt" : 1798066532.9878979,
+            "state" : "succeeded",
+            "timelineAt" : 1798066533.49721,
+            "title" : "Step 5",
+            "toolName" : "Bash"
+          },
+          {
+            "activityID" : "step-6-00000000-0000-4000-8000-000000000016",
+            "detail" : "echo step 6",
+            "durationSeconds" : 0.50829493999481201,
+            "finishedAt" : 1798066534.1127059,
+            "id" : "step:step-6-00000000-0000-4000-8000-000000000016",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 12,
+            "startedAt" : 1798066533.6044111,
+            "state" : "succeeded",
+            "timelineAt" : 1798066534.1127059,
+            "title" : "Step 6",
+            "toolName" : "Bash"
+          }
+        ],
+        "completedAt" : 1798066534.223016,
+        "createdAt" : 1798066530.3955779,
+        "id" : "00000000-0000-4000-8000-000000000015",
+        "isLocalPrivate" : false,
+        "role" : "assistant",
+        "text" : "All six steps are done.",
+        "thinking" : "",
+        "threadID" : "00000000-0000-4000-8000-000000000014"
+      }
+    ],
+    "queuedCount" : 0,
+    "supportsPagedHistory" : true,
+    "supportsSeqSync" : true,
+    "supportsSSE" : true,
+    "title" : "Do the six steps inside for stream",
+    "workdir" : "/work/app"
+  },
+  "before" : {
+    "backgroundTaskIDs" : [
+
+    ],
+    "canResume" : false,
+    "councilMode" : false,
+    "device" : {
+      "id" : "desk-b",
+      "name" : "desk-b",
+      "online" : true
+    },
+    "historyRevision" : "756f246b08bd2e9c9c11d55dfcf8767215293ed6fc8daa85f4c0267d5d9fa851",
+    "id" : "00000000-0000-4000-8000-000000000001",
+    "isStreaming" : false,
+    "latestSeq" : 40,
+    "messages" : [
+      {
+        "activities" : [
+
+        ],
+        "createdAt" : 1798066512.7623711,
+        "id" : "00000000-0000-4000-8000-000000000007",
+        "isLocalPrivate" : false,
+        "role" : "user",
+        "text" : "Do the six steps inside for stream-694066",
+        "thinking" : "",
+        "threadID" : "00000000-0000-4000-8000-000000000007"
+      },
+      {
+        "activities" : [
+          {
+            "finishedAt" : 1798066513.309052,
+            "id" : "step-1-00000000-0000-4000-8000-000000000013",
+            "input" : "echo step 1",
+            "output" : "ok",
+            "startedAt" : 1798066512.80461,
+            "state" : "succeeded",
+            "title" : "Step 1",
+            "toolName" : "Bash"
+          },
+          {
+            "finishedAt" : 1798066513.9299011,
+            "id" : "step-2-00000000-0000-4000-8000-000000000012",
+            "input" : "echo step 2",
+            "output" : "ok",
+            "startedAt" : 1798066513.419486,
+            "state" : "succeeded",
+            "title" : "Step 2",
+            "toolName" : "Bash"
+          },
+          {
+            "finishedAt" : 1798066514.545954,
+            "id" : "step-3-00000000-0000-4000-8000-000000000011",
+            "input" : "echo step 3",
+            "output" : "ok",
+            "startedAt" : 1798066514.0386381,
+            "state" : "succeeded",
+            "title" : "Step 3",
+            "toolName" : "Bash"
+          },
+          {
+            "finishedAt" : 1798066515.1621699,
+            "id" : "step-4-00000000-0000-4000-8000-000000000010",
+            "input" : "echo step 4",
+            "output" : "ok",
+            "startedAt" : 1798066514.656343,
+            "state" : "succeeded",
+            "title" : "Step 4",
+            "toolName" : "Bash"
+          },
+          {
+            "finishedAt" : 1798066515.7722139,
+            "id" : "step-5-00000000-0000-4000-8000-000000000009",
+            "input" : "echo step 5",
+            "output" : "ok",
+            "startedAt" : 1798066515.2713618,
+            "state" : "succeeded",
+            "title" : "Step 5",
+            "toolName" : "Bash"
+          },
+          {
+            "finishedAt" : 1798066516.3915591,
+            "id" : "step-6-00000000-0000-4000-8000-000000000008",
+            "input" : "echo step 6",
+            "output" : "ok",
+            "startedAt" : 1798066515.879698,
+            "state" : "succeeded",
+            "title" : "Step 6",
+            "toolName" : "Bash"
+          }
+        ],
+        "activityTimeline" : [
+          {
+            "activityID" : "step-1-00000000-0000-4000-8000-000000000013",
+            "detail" : "echo step 1",
+            "durationSeconds" : 0.50444197654724121,
+            "finishedAt" : 1798066513.309052,
+            "id" : "step:step-1-00000000-0000-4000-8000-000000000013",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 2,
+            "startedAt" : 1798066512.80461,
+            "state" : "succeeded",
+            "timelineAt" : 1798066513.309052,
+            "title" : "Step 1",
+            "toolName" : "Bash"
+          },
+          {
+            "activityID" : "step-2-00000000-0000-4000-8000-000000000012",
+            "detail" : "echo step 2",
+            "durationSeconds" : 0.51041495800018311,
+            "finishedAt" : 1798066513.9299011,
+            "id" : "step:step-2-00000000-0000-4000-8000-000000000012",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 4,
+            "startedAt" : 1798066513.419486,
+            "state" : "succeeded",
+            "timelineAt" : 1798066513.9299011,
+            "title" : "Step 2",
+            "toolName" : "Bash"
+          },
+          {
+            "activityID" : "step-3-00000000-0000-4000-8000-000000000011",
+            "detail" : "echo step 3",
+            "durationSeconds" : 0.507315993309021,
+            "finishedAt" : 1798066514.545954,
+            "id" : "step:step-3-00000000-0000-4000-8000-000000000011",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 6,
+            "startedAt" : 1798066514.0386381,
+            "state" : "succeeded",
+            "timelineAt" : 1798066514.545954,
+            "title" : "Step 3",
+            "toolName" : "Bash"
+          },
+          {
+            "activityID" : "step-4-00000000-0000-4000-8000-000000000010",
+            "detail" : "echo step 4",
+            "durationSeconds" : 0.50582706928253174,
+            "finishedAt" : 1798066515.1621699,
+            "id" : "step:step-4-00000000-0000-4000-8000-000000000010",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 8,
+            "startedAt" : 1798066514.656343,
+            "state" : "succeeded",
+            "timelineAt" : 1798066515.1621699,
+            "title" : "Step 4",
+            "toolName" : "Bash"
+          },
+          {
+            "activityID" : "step-5-00000000-0000-4000-8000-000000000009",
+            "detail" : "echo step 5",
+            "durationSeconds" : 0.50085210800170898,
+            "finishedAt" : 1798066515.7722139,
+            "id" : "step:step-5-00000000-0000-4000-8000-000000000009",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 10,
+            "startedAt" : 1798066515.2713618,
+            "state" : "succeeded",
+            "timelineAt" : 1798066515.7722139,
+            "title" : "Step 5",
+            "toolName" : "Bash"
+          },
+          {
+            "activityID" : "step-6-00000000-0000-4000-8000-000000000008",
+            "detail" : "echo step 6",
+            "durationSeconds" : 0.51186096668243408,
+            "finishedAt" : 1798066516.3915591,
+            "id" : "step:step-6-00000000-0000-4000-8000-000000000008",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 12,
+            "startedAt" : 1798066515.879698,
+            "state" : "succeeded",
+            "timelineAt" : 1798066516.3915591,
+            "title" : "Step 6",
+            "toolName" : "Bash"
+          }
+        ],
+        "completedAt" : 1798066516.4993629,
+        "createdAt" : 1798066512.763406,
+        "id" : "00000000-0000-4000-8000-000000000005",
+        "isLocalPrivate" : false,
+        "role" : "assistant",
+        "text" : "All six steps are done.",
+        "thinking" : "",
+        "threadID" : "00000000-0000-4000-8000-000000000007"
+      }
+    ],
+    "queuedCount" : 0,
+    "supportsPagedHistory" : true,
+    "supportsSeqSync" : true,
+    "supportsSSE" : true,
+    "title" : "Do the six steps inside for stream",
+    "workdir" : "/work/app"
+  },
+  "during" : {
+    "backgroundTaskIDs" : [
+
+    ],
+    "canResume" : false,
+    "councilMode" : false,
+    "device" : {
+      "id" : "desk-b",
+      "name" : "desk-b",
+      "online" : true
+    },
+    "historyRevision" : "c869fc0fdba469d887facb62495df1bd4c0c9ae0c28743a5f56c09c5df8b8ca4",
+    "id" : "00000000-0000-4000-8000-000000000001",
+    "isStreaming" : true,
+    "latestSeq" : 51,
+    "messages" : [
+      {
+        "activities" : [
+
+        ],
+        "createdAt" : 1798066512.7623711,
+        "id" : "00000000-0000-4000-8000-000000000007",
+        "isLocalPrivate" : false,
+        "role" : "user",
+        "text" : "Do the six steps inside for stream-694066",
+        "thinking" : "",
+        "threadID" : "00000000-0000-4000-8000-000000000007"
+      },
+      {
+        "activities" : [
+          {
+            "finishedAt" : 1798066513.309052,
+            "id" : "step-1-00000000-0000-4000-8000-000000000013",
+            "input" : "echo step 1",
+            "output" : "ok",
+            "startedAt" : 1798066512.80461,
+            "state" : "succeeded",
+            "title" : "Step 1",
+            "toolName" : "Bash"
+          },
+          {
+            "finishedAt" : 1798066513.9299011,
+            "id" : "step-2-00000000-0000-4000-8000-000000000012",
+            "input" : "echo step 2",
+            "output" : "ok",
+            "startedAt" : 1798066513.419486,
+            "state" : "succeeded",
+            "title" : "Step 2",
+            "toolName" : "Bash"
+          },
+          {
+            "finishedAt" : 1798066514.545954,
+            "id" : "step-3-00000000-0000-4000-8000-000000000011",
+            "input" : "echo step 3",
+            "output" : "ok",
+            "startedAt" : 1798066514.0386381,
+            "state" : "succeeded",
+            "title" : "Step 3",
+            "toolName" : "Bash"
+          },
+          {
+            "finishedAt" : 1798066515.1621699,
+            "id" : "step-4-00000000-0000-4000-8000-000000000010",
+            "input" : "echo step 4",
+            "output" : "ok",
+            "startedAt" : 1798066514.656343,
+            "state" : "succeeded",
+            "title" : "Step 4",
+            "toolName" : "Bash"
+          },
+          {
+            "finishedAt" : 1798066515.7722139,
+            "id" : "step-5-00000000-0000-4000-8000-000000000009",
+            "input" : "echo step 5",
+            "output" : "ok",
+            "startedAt" : 1798066515.2713618,
+            "state" : "succeeded",
+            "title" : "Step 5",
+            "toolName" : "Bash"
+          },
+          {
+            "finishedAt" : 1798066516.3915591,
+            "id" : "step-6-00000000-0000-4000-8000-000000000008",
+            "input" : "echo step 6",
+            "output" : "ok",
+            "startedAt" : 1798066515.879698,
+            "state" : "succeeded",
+            "title" : "Step 6",
+            "toolName" : "Bash"
+          }
+        ],
+        "activityTimeline" : [
+          {
+            "activityID" : "step-1-00000000-0000-4000-8000-000000000013",
+            "detail" : "echo step 1",
+            "durationSeconds" : 0.50444197654724121,
+            "finishedAt" : 1798066513.309052,
+            "id" : "step:step-1-00000000-0000-4000-8000-000000000013",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 2,
+            "startedAt" : 1798066512.80461,
+            "state" : "succeeded",
+            "timelineAt" : 1798066513.309052,
+            "title" : "Step 1",
+            "toolName" : "Bash"
+          },
+          {
+            "activityID" : "step-2-00000000-0000-4000-8000-000000000012",
+            "detail" : "echo step 2",
+            "durationSeconds" : 0.51041495800018311,
+            "finishedAt" : 1798066513.9299011,
+            "id" : "step:step-2-00000000-0000-4000-8000-000000000012",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 4,
+            "startedAt" : 1798066513.419486,
+            "state" : "succeeded",
+            "timelineAt" : 1798066513.9299011,
+            "title" : "Step 2",
+            "toolName" : "Bash"
+          },
+          {
+            "activityID" : "step-3-00000000-0000-4000-8000-000000000011",
+            "detail" : "echo step 3",
+            "durationSeconds" : 0.507315993309021,
+            "finishedAt" : 1798066514.545954,
+            "id" : "step:step-3-00000000-0000-4000-8000-000000000011",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 6,
+            "startedAt" : 1798066514.0386381,
+            "state" : "succeeded",
+            "timelineAt" : 1798066514.545954,
+            "title" : "Step 3",
+            "toolName" : "Bash"
+          },
+          {
+            "activityID" : "step-4-00000000-0000-4000-8000-000000000010",
+            "detail" : "echo step 4",
+            "durationSeconds" : 0.50582706928253174,
+            "finishedAt" : 1798066515.1621699,
+            "id" : "step:step-4-00000000-0000-4000-8000-000000000010",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 8,
+            "startedAt" : 1798066514.656343,
+            "state" : "succeeded",
+            "timelineAt" : 1798066515.1621699,
+            "title" : "Step 4",
+            "toolName" : "Bash"
+          },
+          {
+            "activityID" : "step-5-00000000-0000-4000-8000-000000000009",
+            "detail" : "echo step 5",
+            "durationSeconds" : 0.50085210800170898,
+            "finishedAt" : 1798066515.7722139,
+            "id" : "step:step-5-00000000-0000-4000-8000-000000000009",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 10,
+            "startedAt" : 1798066515.2713618,
+            "state" : "succeeded",
+            "timelineAt" : 1798066515.7722139,
+            "title" : "Step 5",
+            "toolName" : "Bash"
+          },
+          {
+            "activityID" : "step-6-00000000-0000-4000-8000-000000000008",
+            "detail" : "echo step 6",
+            "durationSeconds" : 0.51186096668243408,
+            "finishedAt" : 1798066516.3915591,
+            "id" : "step:step-6-00000000-0000-4000-8000-000000000008",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 12,
+            "startedAt" : 1798066515.879698,
+            "state" : "succeeded",
+            "timelineAt" : 1798066516.3915591,
+            "title" : "Step 6",
+            "toolName" : "Bash"
+          }
+        ],
+        "completedAt" : 1798066516.4993629,
+        "createdAt" : 1798066512.763406,
+        "id" : "00000000-0000-4000-8000-000000000005",
+        "isLocalPrivate" : false,
+        "role" : "assistant",
+        "text" : "All six steps are done.",
+        "thinking" : "",
+        "threadID" : "00000000-0000-4000-8000-000000000007"
+      },
+      {
+        "activities" : [
+
+        ],
+        "createdAt" : 1798066516.9640908,
+        "id" : "00000000-0000-4000-8000-000000000006",
+        "isLocalPrivate" : false,
+        "role" : "user",
+        "text" : "Do the six steps inside again for stream-694066",
+        "thinking" : "",
+        "threadID" : "00000000-0000-4000-8000-000000000006"
+      },
+      {
+        "activities" : [
+          {
+            "finishedAt" : 1798066517.491426,
+            "id" : "step-1-00000000-0000-4000-8000-000000000004",
+            "input" : "echo step 1",
+            "output" : "ok",
+            "startedAt" : 1798066516.98107,
+            "state" : "succeeded",
+            "title" : "Step 1",
+            "toolName" : "Bash"
+          },
+          {
+            "finishedAt" : 1798066518.1042461,
+            "id" : "step-2-00000000-0000-4000-8000-000000000003",
+            "input" : "echo step 2",
+            "output" : "ok",
+            "startedAt" : 1798066517.5918789,
+            "state" : "succeeded",
+            "title" : "Step 2",
+            "toolName" : "Bash"
+          }
+        ],
+        "activityTimeline" : [
+          {
+            "activityID" : "step-1-00000000-0000-4000-8000-000000000004",
+            "detail" : "echo step 1",
+            "durationSeconds" : 0.51035594940185547,
+            "finishedAt" : 1798066517.491426,
+            "id" : "step:step-1-00000000-0000-4000-8000-000000000004",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 2,
+            "startedAt" : 1798066516.98107,
+            "state" : "succeeded",
+            "timelineAt" : 1798066517.491426,
+            "title" : "Step 1",
+            "toolName" : "Bash"
+          },
+          {
+            "activityID" : "step-2-00000000-0000-4000-8000-000000000003",
+            "detail" : "echo step 2",
+            "durationSeconds" : 0.51236701011657715,
+            "finishedAt" : 1798066518.1042461,
+            "id" : "step:step-2-00000000-0000-4000-8000-000000000003",
+            "kind" : "step",
+            "logText" : "ok",
+            "sequence" : 4,
+            "startedAt" : 1798066517.5918789,
+            "state" : "succeeded",
+            "timelineAt" : 1798066518.1042461,
+            "title" : "Step 2",
+            "toolName" : "Bash"
+          }
+        ],
+        "createdAt" : 1798066516.964973,
+        "id" : "00000000-0000-4000-8000-000000000002",
+        "isLocalPrivate" : false,
+        "role" : "assistant",
+        "text" : "",
+        "thinking" : "",
+        "threadID" : "00000000-0000-4000-8000-000000000006"
+      }
+    ],
+    "queuedCount" : 0,
+    "status" : "Thinking…",
+    "supportsPagedHistory" : true,
+    "supportsSeqSync" : true,
+    "supportsSSE" : true,
+    "title" : "Do the six steps inside for stream",
+    "workdir" : "/work/app"
+  },
+  "frames" : [
+    {
+      "data" : {
+        "historyRevision" : "756f246b08bd2e9c9c11d55dfcf8767215293ed6fc8daa85f4c0267d5d9fa851",
+        "isStreaming" : false,
+        "latestMessageID" : "00000000-0000-4000-8000-000000000005",
+        "latestSeq" : 40,
+        "latestTextLength" : 23,
+        "queuedCount" : 0,
+        "sessionID" : "00000000-0000-4000-8000-000000000001"
+      },
+      "event" : "status",
+      "id" : "40"
+    },
+    {
+      "data" : {
+        "id" : "step-1-00000000-0000-4000-8000-000000000004",
+        "messageID" : "00000000-0000-4000-8000-000000000002",
+        "seq" : 44,
+        "sessionID" : "00000000-0000-4000-8000-000000000001",
+        "state" : "running",
+        "timestamp" : 1798066516.9888511,
+        "title" : "Step 1",
+        "toolName" : "Bash"
+      },
+      "event" : "stepDelta",
+      "id" : "44"
+    },
+    {
+      "data" : {
+        "id" : "step-1-00000000-0000-4000-8000-000000000004",
+        "messageID" : "00000000-0000-4000-8000-000000000002",
+        "seq" : 46,
+        "sessionID" : "00000000-0000-4000-8000-000000000001",
+        "state" : "succeeded",
+        "timestamp" : 1798066517.4929671,
+        "title" : "Step 1",
+        "toolName" : "Bash"
+      },
+      "event" : "stepDelta",
+      "id" : "46"
+    },
+    {
+      "data" : {
+        "id" : "step-2-00000000-0000-4000-8000-000000000003",
+        "messageID" : "00000000-0000-4000-8000-000000000002",
+        "seq" : 48,
+        "sessionID" : "00000000-0000-4000-8000-000000000001",
+        "state" : "running",
+        "timestamp" : 1798066517.5961518,
+        "title" : "Step 2",
+        "toolName" : "Bash"
+      },
+      "event" : "stepDelta",
+      "id" : "48"
+    },
+    {
+      "data" : {
+        "id" : "step-2-00000000-0000-4000-8000-000000000003",
+        "messageID" : "00000000-0000-4000-8000-000000000002",
+        "seq" : 50,
+        "sessionID" : "00000000-0000-4000-8000-000000000001",
+        "state" : "succeeded",
+        "timestamp" : 1798066518.1119771,
+        "title" : "Step 2",
+        "toolName" : "Bash"
+      },
+      "event" : "stepDelta",
+      "id" : "50"
+    }
+  ]
+}

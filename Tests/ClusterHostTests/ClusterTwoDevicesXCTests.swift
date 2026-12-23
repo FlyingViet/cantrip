@@ -421,6 +421,9 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
         let workdir = try await working(id, name, "Do the six steps inside for \(name)", copies: 0.2)
         try await wait("a copy with a step in it") { self.lines(workdir).count >= 3 && self.ship(id)?.running == true }
         let before = try await XCTUnwrapAsync(try await self.row(id)), cursor = (before["latestSeq"] as? NSNumber)?.uint64Value ?? 0
+        await AgentMemory.sample()
+        XCTAssertTrue(AgentMemory.isMeasuring, "a device that shares its tabs measures what they take here")
+        XCTAssertEqual(AgentMemory.samples().last.map { [$0.here, $0.away] }, [0, 1], "one tab works, on the other device")
         Self.shared!.kill()
         let died = Date(), there = lines(workdir)
         XCTAssertLessThan(there.count, 6, "control: it died in the middle")
@@ -484,6 +487,77 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
     /// The tab's own events: what a client counts by.
     nonisolated private func events(_ frames: [Frame]) -> [Frame] { frames.filter { $0.id != nil && $0.name != "status" } }
 
+    // MARK: What the clients' own suites replay
+
+    /// Writes what a client got to `Tests/Fixtures/cluster/<name>.json` (`CANTRIP_WRITE_CLUSTER_FIXTURES=1`), without IDs, places
+    /// and names from this Mac, and returns what is recorded there. The iPhone, Home window and Windows clients replay it.
+    private func recording(_ name: String, _ live: [String: Any], folders: [String]) throws -> [String: Any] {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Fixtures/cluster/\(name).json")
+        if ProcessInfo.processInfo.environment["CANTRIP_WRITE_CLUSTER_FIXTURES"] != nil {
+            var text = String(decoding: try JSONSerialization.data(withJSONObject: live, options: [.sortedKeys, .withoutEscapingSlashes, .prettyPrinted]), as: UTF8.self)
+            for f in folders { text = text.replacingOccurrences(of: f, with: "/work/app") }
+            let me = me, mine: String = (ClusterHost.shared.withKernel { k -> String in k.device(me)?.name ?? "" }) ?? ""
+            for name in [me, mine] where !name.isEmpty { text = text.replacingOccurrences(of: name, with: "desk-a") }
+            var seen: [String: String] = [:]
+            let uuid = try NSRegularExpression(pattern: "[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}")
+            for match in uuid.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
+                let range = Range(match.range, in: text)!, id = String(text[range]).uppercased()
+                seen[id] = seen[id] ?? String(format: "00000000-0000-4000-8000-%012d", seen.count + 1)
+                text.replaceSubrange(range, with: seen[id]!)
+            }
+            for word in [NSUserName(), NSHomeDirectory(), dir.path, there.path, "/Users/", "/var/folders", device.token] + [Host.current().localizedName].compactMap({ $0 }) {
+                guard !text.contains(word) else { throw TimedOut(what: "a recording without \(word.prefix(3))…") }
+            }
+            try Data((text + "\n").utf8).write(to: file, options: .atomic)
+        }
+        return try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+    }
+    /// A tab as the clients read it, with the parts they show it by.
+    private func snapshot(_ id: UUID, _ query: String = "") async throws -> [String: Any] {
+        let answer = try await request("GET", "sessions/\(id.uuidString)\(query)").json, session = try XCTUnwrap(answer["session"] as? [String: Any], "\(answer)")
+        let shown = ["id", "title", "workdir", "isStreaming", "canResume", "councilMode", "queuedCount", "status", "messages", "device", "deletedMessageIDs", "supportsPagedHistory", "supportsSSE",
+                     "supportsSeqSync", "latestSeq", "historyRevision", "historyStartID", "hasOlderMessages", "previousMessageID", "isDelta", "deltaAnchorID", "afterSeq", "backgroundTaskIDs"]
+        return session.filter { shown.contains($0.key) }
+    }
+    private func recorded(_ frames: [Frame]) -> [[String: Any]] {
+        frames.filter { !["sessionsStatus", "homeRevisions"].contains($0.name) }.map { f in
+            var out: [String: Any] = ["event": f.name, "data": f.json]
+            out["id"] = f.id.map(String.init)
+            return out
+        }
+    }
+    private func frames(_ recorded: Any?) -> [(name: String, json: [String: Any])] {
+        (recorded as? [[String: Any]] ?? []).map { ($0["event"] as? String ?? "", $0["data"] as? [String: Any] ?? [:]) }
+    }
+
+    /// Design section 16, phase 2, item 1, on every client: they replay this recording of the same turn here and there.
+    func testTheTurnTheClientsReplayIsWhatTheHostSends() async throws {
+        let question = "What do the notes say?"
+        var live: [String: Any] = [:], folders: [String] = []
+        for side in ["local", "remote"] {
+            let name = "replay-\(side)-\(UUID().uuidString.prefix(6))", tab = try device.tab(in: try repository(name)), id = tab.id
+            try "remember app\n".write(to: dir.appendingPathComponent("a/projects/\(name)/notes.txt"), atomically: true, encoding: .utf8)
+            folders.append(tab.workdir)
+            if side == "remote" { try await move(id, to: other) }
+            let before = try await snapshot(id)
+            async let watched = stream(id) { $0.last?.name == "turnComplete" }
+            try await Task.sleep(for: .milliseconds(400)) // check:allow-timer: the client connects first
+            try await post(id, question)
+            let got = try await watched
+            if side == "remote" { folders.append(try XCTUnwrap(sent("b", question).last?["workdir"] as? String)) }
+            let after = try await snapshot(id)
+            live[side] = ["before": before, "frames": recorded(got), "after": after]
+        }
+        let noted = ["local", "remote"].map { ((live[$0] as? [String: Any])?["after"] as? [String: Any])?["device"] as? [String: Any] }
+        XCTAssertNil(noted[0])
+        XCTAssertEqual(noted[1]?["id"] as? String, other, "an open tab says where it runs, as its row does")
+        let kept = try recording("client-turn", live, folders: folders)
+        for side in ["local", "remote"] {
+            let now = frames((live[side] as? [String: Any])?["frames"]), then = frames((kept[side] as? [String: Any])?["frames"])
+            XCTAssertEqual(try normalised(now, folders: folders), try normalised(then, folders: ["/work/app"]), "\(side): record it again")
+        }
+    }
+
     /// Design section 16, phase 2, item 7: a client that reconnects in the middle of a turn to a tab another device runs
     /// gets every event once, or one resync; also when that device was lost meanwhile and the tab went on here.
     func testAClientThatReconnectsMissesNothingWhicheverDeviceRunsTheTab() async throws {
@@ -513,16 +587,23 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
         // The next turn's device is lost while the client watches. What it saw last isn't in the copy.
         try FileManager.default.removeItem(atPath: try XCTUnwrap(sent("b", name).first?["workdir"] as? String) + "/steps.txt")
         try await change(id, ["copies": 60.0])
+        let shown = try await snapshot(id)
         async let watched = stream(id, after: last) { self.events($0).filter { $0.name == "stepDelta" }.count >= 4 }
         try await Task.sleep(for: .milliseconds(300)) // check:allow-timer: the client connects first
         try await post(id, "Do the six steps inside again for \(name)")
-        let before = events(try await watched), seen = try XCTUnwrap(before.last?.id)
+        let watching = try await watched, before = events(watching), seen = try XCTUnwrap(before.last?.id), during = try await snapshot(id)
         Self.shared!.kill()
         try await wait("the task to go on here", seconds: 62) { !self.sent("a", name).isEmpty }
         let after = try await stream(id, after: seen) { $0.last?.name == "turnComplete" }
         XCTAssertEqual(after.filter { $0.name == "resync" }.count, 1, "\(after.map(\.name))")
         let resync = try XCTUnwrap((after.first { $0.name == "resync" }?.json["latestSeq"] as? NSNumber)?.uint64Value)
         XCTAssertGreaterThan(resync, seen)
+        // For the clients' suites: what they had, saw and are told, and the answer when they ask from what they saw last.
+        let final = try await snapshot(id), tail = (during["messages"] as? [[String: Any]])?.last?["id"] as? String ?? ""
+        let answer = try await snapshot(id, "?afterMessageID=\(tail)&afterSeq=\((during["latestSeq"] as? NSNumber)?.intValue ?? 0)")
+        let kept = try recording("client-lost", ["before": shown, "frames": recorded(watching), "during": during, "afterLoss": recorded(after), "answer": answer, "after": final],
+                                 folders: [folder.path, try XCTUnwrap(sent("b", name).first?["workdir"] as? String)])
+        XCTAssertEqual(frames(kept["afterLoss"]).first { $0.name == "resync" }?.json["reason"] as? String, after.first { $0.name == "resync" }?.json["reason"] as? String, "record it again")
         let live = events(after).compactMap(\.id)
         XCTAssertFalse(live.isEmpty)
         XCTAssertEqual(live, Array(Set(live)).sorted(), "each once, in order")
