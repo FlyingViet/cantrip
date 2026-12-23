@@ -375,8 +375,10 @@ extension RemoteControlServer {
             guard parts.count == 6, let id = UUID(uuidString: String(parts[4])) else {
                 throw CantripHomeError(404, "suggestion not found")
             }
-            guard request.method == "POST", request.body.count <= 4_096 else {
-                throw CantripHomeError(405, "Use POST.")
+            guard request.method == "POST" else { throw CantripHomeError(405, "Use POST.") }
+            // Approve may carry a whole edited request; the other actions are a few fields.
+            guard request.body.count <= (parts[5] == "accept" ? HomeSuggestions.maximumAcceptBodyBytes : 4_096) else {
+                throw CantripHomeError(413, "That request is too long.")
             }
             switch String(parts[5]) {
             case "accept":

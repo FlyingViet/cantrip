@@ -355,6 +355,18 @@ def differential(swift: Optional[dict]) -> List[Result]:
         Control("the behaviour before private-by-default (only the Scout's flag counts)", bool(caught),
                 f"{len(caught)} decisions disagree with the reference" if caught else "no disagreement"),
         json.dumps(bad[0], sort_keys=True) if bad else "", "swift-host"))
+    request_rows = [r for r in approval_rows if r["event"].get("kind") == "request"]
+    bad = familiar_approvals.mismatches(request_rows)
+    caught = familiar_approvals.mismatches(request_rows, keep_whole=False)
+    results.append(Result(
+        "diff-familiar-suggestion-request-whole", "DIFFERENTIAL", bool(request_rows) and not bad,
+        f"{len(request_rows)} suggested requests of 1,200 to 6,001 characters: the real HomeSuggestions approves "
+        f"each whole with its ending, or refuses it unsaved over 6,000, as the reference does"
+        if request_rows and not bad else (f"{len(bad)} of {len(request_rows)} decisions disagree" if request_rows else "no recording"),
+        Control("the behaviour before (a suggested request was cut at 1,200 characters)", bool(caught),
+                f"{len(caught)} decisions disagree with the reference, first: {json.dumps(caught[0]['event'], sort_keys=True)}"
+                if caught else "no disagreement"),
+        json.dumps(bad[0], sort_keys=True) if bad else "", "swift-host"))
     again_rows = [r for r in approval_rows if r["event"].get("kind") == "again"]
     bad = familiar_approvals.mismatches(again_rows)
     caught = familiar_approvals.mismatches(again_rows, refuse_handled=False)
@@ -993,7 +1005,7 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "doesn't contain the Mac's city, a stated place is told to win over the phone's, and an Uber Eats card "
               "names its delivery address or isn't shown"),
         suite("suite-familiar-approvals", ["FamiliarApprovalXCTests"],
-              "Familiar's Approve with an edit, refused edits, Dismiss suppression and the Scout's open scope"),
+              "Familiar's Approve with an edit, long requests kept whole or refused, refused edits, Dismiss suppression and the Scout's open scope"),
         suite("suite-context-checkpoints", ["ContextCheckpointXCTests"],
               "a long turn on the real ChatSession continues in a fresh backend session from its checkpoint as one run "
               "and one telemetry turn with its segments; a held lease, background work, an unsupported backend and the "

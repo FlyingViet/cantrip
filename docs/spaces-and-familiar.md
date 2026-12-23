@@ -208,6 +208,10 @@ suggestion to Familiar's **Suggestions** via a fenced `cantrip-suggestion` block
 }
 ```
 
+- **Requests stay whole:** `action.prompt` is all the approved work gets to see, so it is saved and
+  sent whole, up to 6,000 characters (the same as a handoff). A longer one is refused and the model is
+  asked once to shorten it; it is never cut. Over their limits, the title (80), summary (360),
+  `whyNow` (200) and button label (60) end after a whole word with "…".
 - **No nagging:** Deduplicates active/snoozed items by `topicKey`. Dismissing sets a 7-day topic
   cooldown; choosing *Don't suggest this topic* permanently mutes it until unmuted in Settings.
 - **Privacy & push budgets:** Proactive Scout runs through Cantrip Home's background runner, so the
@@ -227,7 +231,7 @@ suggestion to Familiar's **Suggestions** via a fenced `cantrip-suggestion` block
 
 - `GET /api/v1/home/suggestions[?revision=]`
 - `POST /api/v1/home/suggestions/<id>/accept` (optional `{"prompt": "..."}` replaces an `ask` or
-  `createSpace` prompt, up to 2,000 characters; the list reports `supportsEditedApproval: true`)
+  `createSpace` prompt, up to 6,000 characters; the list reports `supportsEditedApproval: true`)
 - `POST /api/v1/home/suggestions/<id>/dismiss` (`{"muteTopic": false, "cooldownDays": 7}`)
 - `POST /api/v1/home/suggestions/<id>/snooze` (`{"hours": 3}` or `{"until": "..."}`)
 - `POST /api/v1/home/suggestions/unmute` (`{"topicKey": "..."}`)

@@ -2721,7 +2721,7 @@ extension ChatSession {
             do {
                 let maxCount = block.kind == .muse ? 2 : (block.kind == .view || block.kind == .space) ? 3 : 8
                 let maxBytes = block.kind == .space ? HomeSpaceValidation.maximumBundleBytes + 16_384
-                    : block.kind == .view ? 32_768 : CantripHomeProtocol.payloadLimit
+                    : block.kind == .view || block.kind == .suggestion ? 32_768 : CantripHomeProtocol.payloadLimit
                 guard processed[block.kind, default: 0] < maxCount,
                       block.payload.utf8.count <= maxBytes else {
                     throw CantripHomeError(413, "Too many or oversized Home items in one reply.")

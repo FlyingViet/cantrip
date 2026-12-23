@@ -511,13 +511,20 @@ enum CantripHomeProtocol {
     }
 
     /// The hidden follow-up Cantrip sends when blocks fail checks a corrected block could pass.
+    /// The refused block as the model sent it, so its correction keeps the whole request. Says so
+    /// when even this has to stop early.
+    static func sentBlock(_ payload: String, limit: Int = 10_000) -> String {
+        guard payload.count > limit else { return payload }
+        return payload.prefix(limit) + "\n[Cantrip shows only the first \(limit) characters here; correct the whole block you sent.]"
+    }
+
     static func correctionPrompt(_ failures: [CantripHomeBlockFailure]) -> String {
         let items = failures.prefix(6).enumerated().map { offset, failure in
             """
             \(offset + 1). `\(failure.kind.rawValue)`: \(failure.message)
             You sent:
             ~~~
-            \(failure.payload.prefix(3_000))
+            \(sentBlock(failure.payload))
             ~~~
             Expected shape: \(schema(for: failure.kind))
             """

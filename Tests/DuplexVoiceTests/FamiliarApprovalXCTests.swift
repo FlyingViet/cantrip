@@ -3,7 +3,7 @@ import XCTest
 @preconcurrency @testable import Cantrip
 
 /// Familiar's suggestion cards on the real HomeSuggestions: Approve may carry an edited prompt
-/// (only for `ask`/`createSpace`, 1–2,000 characters) and the approved suggestion carries it;
+/// (only for `ask`/`createSpace`, 1–6,000 characters) and the approved suggestion carries it;
 /// Dismiss keeps the topic out of the list and out of new proposals; the Scout may suggest
 /// anything when no focus goals are set and never does the work before approval.
 @MainActor
@@ -39,13 +39,16 @@ final class FamiliarApprovalXCTests: XCTestCase {
         }
         let proposal = HomeSuggestionProposal(topicKey: key, category: "idea", title: "Card \(key)", summary: "About \(key).",
                                               whyNow: nil, urgency: "normal", expiresInHours: 48, private: false, action: action)
-        return try XCTUnwrap(try HomeSuggestions.shared.apply(proposal, now: now, calendar: calendar).suggestion)
+        // Applied first: XCTUnwrap reports a thrown refusal as a failure.
+        let applied = try HomeSuggestions.shared.apply(proposal, now: now, calendar: calendar)
+        return try XCTUnwrap(applied.suggestion)
     }
 
     func testRecordedApprovalDecisions() throws {
         let store = HomeSuggestions.shared
-        let long = String(repeating: "a", count: 2_001)
-        let edits: [String?] = [nil, "Do it my way", "  trimmed  ", "", "   ", long]
+        let long = String(repeating: "a", count: 6_001)
+        let full = String(repeating: "b", count: 6_000)
+        let edits: [String?] = [nil, "Do it my way", "  trimmed  ", "", "   ", long, full]
         var rows: [[String: Any]] = []
         var count = 0
         for kind in ["ask", "createSpace", "openURL"] {
@@ -58,11 +61,26 @@ final class FamiliarApprovalXCTests: XCTestCase {
                 do {
                     let accepted = try store.accept(item.id, editedPrompt: edit, now: now)
                     rows.append(["event": event, "result": ["outcome": "accepted", "status": accepted.status.rawValue,
-                                                             "prompt": accepted.action.prompt ?? NSNull()]])
+                                                             "prompt": accepted.action.prompt.map { $0.count > 100 ? "<\($0.count) chars>" : $0 } ?? NSNull()]])
                 } catch let error as CantripHomeError {
                     let still = store.activeSuggestions(now: now).contains { $0.id == item.id }
                     rows.append(["event": event, "result": ["outcome": "refused", "status": error.status, "stillActive": still]])
                 }
+            }
+        }
+        // A suggested request is saved and approved whole, or refused: never cut.
+        for length in [1_200, 1_201, 2_500, 6_000, 6_001] {
+            let ending = " Done when: it is written down."
+            let request = String(repeating: "x", count: length - ending.count) + ending
+            let event: [String: Any] = ["kind": "request", "length": length]
+            do {
+                let item = try propose("request-\(length)", kind: "ask", prompt: request)
+                let accepted = try store.accept(item.id, now: now)
+                rows.append(["event": event, "result": ["outcome": "accepted", "length": accepted.action.prompt?.count ?? 0,
+                                                         "keepsEnding": accepted.action.prompt?.hasSuffix(ending) == true]])
+            } catch let error as CantripHomeError {
+                let saved = store.activeSuggestions(now: now).contains { $0.topicKey == "request-\(length)" }
+                rows.append(["event": event, "result": ["outcome": "refused", "status": error.status, "saved": saved]])
             }
         }
         // Approving a card that was already approved or dismissed is refused.
@@ -112,7 +130,7 @@ final class FamiliarApprovalXCTests: XCTestCase {
             "supportsEditedApproval": store.listPayload(now: now)["supportsEditedApproval"] as? Bool ?? false,
         ]])
 
-        XCTAssertEqual(rows.count, 27)
+        XCTAssertEqual(rows.count, 35)
         let url: URL = {
             let env = ProcessInfo.processInfo.environment["CANTRIP_VERIFY_TRACE_DIR"] ?? ""
             return env.isEmpty ? directory : URL(fileURLWithPath: env)
@@ -128,6 +146,84 @@ final class FamiliarApprovalXCTests: XCTestCase {
         XCTAssertEqual(accepted.status, .accepted)
         XCTAssertEqual(accepted.action.prompt, "Draft a short, polite reply")
         XCTAssertFalse(HomeSuggestions.shared.activeSuggestions(now: now).contains { $0.id == item.id })
+    }
+
+    func testALongRequestIsRefusedWithItsLengthSoItCanBeShortened() throws {
+        let request = String(repeating: "word ", count: 1_400) + "Done when: it is sent."
+        XCTAssertThrowsError(try propose("too-long", kind: "ask", prompt: request)) { error in
+            let problem = error as? CantripHomeError
+            XCTAssertEqual(problem?.status, 422)
+            XCTAssertTrue(problem?.message.contains("\(request.count) characters") == true)
+            XCTAssertTrue(CantripHomeProtocol.isCorrectable(error), "The model is asked once to shorten it")
+        }
+        // What it is asked to shorten is the whole request, ending included.
+        let correction = CantripHomeProtocol.correctionPrompt([.init(kind: .suggestion, payload: request, message: "too long", notice: "")])
+        XCTAssertTrue(correction.contains("Done when: it is sent."))
+        XCTAssertTrue(CantripHomeProtocol.sentBlock(String(repeating: "a", count: 10_001)).contains("only the first 10000 characters"))
+    }
+
+    /// Approve on the phone, over HTTP: a long request reaches Familiar's chat whole, ending
+    /// included, both as suggested and as edited (the old cut was 1,200 characters, the old body 4 KB).
+    func testALongRequestReachesFamiliarsChatWholeOverHTTP() async throws {
+        let savedHome = AppSettings.shared.cantripHomeEnabled
+        AppSettings.shared.cantripHomeEnabled = true
+        defer { AppSettings.shared.cantripHomeEnabled = savedHome }
+        let manager = SessionManager()
+        // Busy, so the approved request queues instead of starting a CLI.
+        manager.familiarSession.isStreaming = true
+        let server = RemoteControlServer(manager: manager)
+        server.advertisesLANService = false
+        let token = UUID().uuidString, port = Int.random(in: 24_000...45_000)
+        server.start(port: port, token: token, servesLAN: false)
+        defer { server.stop() }
+        let deadline = Date().addingTimeInterval(10)
+        while !server.isHTTPListenerReady {
+            guard Date() < deadline else { return XCTFail("the server didn't start") }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        for edited in [false, true] {
+            let ending = "Never install or restart it. Done when: the \(edited ? "edited" : "suggested") plan is written down."
+            let long = String(repeating: "Look at the ☔️ plan again. ", count: 200) + ending
+            XCTAssertGreaterThan(long.count, 5_000)
+            let card = try propose("whole-\(edited)", kind: "ask", prompt: edited ? "Short" : long)
+            _ = try HomeSuggestions.shared.snooze(card.id, until: Date().addingTimeInterval(3_600), now: now)
+            var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/api/v1/home/suggestions/\(card.id.uuidString)/accept")!)
+            request.httpMethod = "POST"
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: edited ? ["prompt": long] : [:])
+            let (_, response) = try await URLSession.shared.data(for: request)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+            XCTAssertTrue(manager.familiarSession.queued.contains { $0.text == long },
+                          "\(edited ? "Edited" : "Suggested") request arrived cut")
+        }
+    }
+
+    func testTheScoutIsToldTheLimits() {
+        for text in [HomeSuggestions.shared.scoutPrompt(now: now), HomeSuggestions.protocolGuidance] {
+            XCTAssertTrue(text.contains("6000 characters"))
+            XCTAssertTrue(text.contains("Done when"))
+        }
+    }
+
+    func testCardTextEndsOnAWholeWord() throws {
+        let sentence = "The order window closes Friday at noon and the price goes up after that"
+        XCTAssertEqual(HomeSuggestionValidation.displayText(sentence, limit: 30), "The order window closes…")
+        XCTAssertEqual(HomeSuggestionValidation.displayText("Closes Friday, then more", limit: 15), "Closes Friday…")
+        XCTAssertEqual(HomeSuggestionValidation.displayText("  Closes Friday  ", limit: 13), "Closes Friday")
+        XCTAssertEqual(HomeSuggestionValidation.displayText(String(repeating: "a", count: 12), limit: 5), "aaaa…")
+        XCTAssertNil(HomeSuggestionValidation.displayText("  ", limit: 5))
+        for limit in 2...sentence.count {
+            XCTAssertLessThanOrEqual(HomeSuggestionValidation.displayText(sentence, limit: limit)?.count ?? 0, limit)
+        }
+    }
+
+    func testALinkThatIsTooLongIsRefusedNotCut() throws {
+        let url = "https://example.com/" + String(repeating: "a", count: 500)
+        let proposal = HomeSuggestionProposal(topicKey: "long-link", category: "idea", title: "Link", summary: "A link.",
+                                              whyNow: nil, urgency: "normal", expiresInHours: 48, private: false,
+                                              action: .init(kind: "openURL", label: "Open", url: url))
+        XCTAssertThrowsError(try HomeSuggestions.shared.apply(proposal, now: now, calendar: calendar))
     }
 
     func testAnApprovedOrDismissedCardCannotBeApprovedAgain() throws {

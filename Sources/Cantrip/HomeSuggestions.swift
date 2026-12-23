@@ -114,9 +114,33 @@ enum HomeSuggestionValidation {
 
     static func fail(_ message: String) -> CantripHomeError { CantripHomeError(422, message) }
 
-    static func trimmed(_ value: String?, limit: Int) -> String? {
+    /// The longest request a card may carry: the same as a handoff, so what Familiar can pass on,
+    /// a card can hold. Longer ones are refused, never cut: the end of a request is where its
+    /// limits and "Done when" are.
+    static let maximumPromptCharacters = CantripHomeDelegations.promptLimit
+    static let maximumURLCharacters = 500
+    static let maximumTitleCharacters = 80
+    static let maximumSummaryCharacters = 360
+    static let maximumWhyNowCharacters = 200
+    static let maximumLabelCharacters = 60
+
+    static func trimmed(_ value: String?) -> String? {
         guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
-        return String(value.prefix(limit))
+        return value
+    }
+
+    /// Text that is only read on the card: over `limit` it ends after a whole word with "…".
+    static func displayText(_ value: String?, limit: Int) -> String? {
+        guard let value = trimmed(value) else { return nil }
+        guard value.count > limit else { return value }
+        let head = value.prefix(limit - 1)
+        let endsOnWord = value[head.endIndex].isWhitespace
+        // A single very long word has no earlier break: cut inside it rather than show nothing.
+        let cut = endsOnWord ? head : (head.lastIndex(where: \.isWhitespace).map { head[..<$0] } ?? head)
+        let trailing = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ",;:-"))
+        var text = String(cut)
+        while let last = text.unicodeScalars.last, trailing.contains(last) { text.unicodeScalars.removeLast() }
+        return text + "…"
     }
 
     static func normalizeTopicKey(_ raw: String?, fallbackTitle: String) -> String {
@@ -142,13 +166,13 @@ enum HomeSuggestionValidation {
     static func validated(_ proposal: HomeSuggestionProposal,
                           tasks: [CantripHomeTask], spaces: [HomeSpace],
                           now: Date = Date()) throws -> Validated {
-        guard let title = trimmed(proposal.title, limit: 80) else {
+        guard let title = displayText(proposal.title, limit: maximumTitleCharacters) else {
             throw fail("`title` is required (1 to 80 characters).")
         }
-        guard let summary = trimmed(proposal.summary, limit: 360) else {
+        guard let summary = displayText(proposal.summary, limit: maximumSummaryCharacters) else {
             throw fail("`summary` is required (1 to 360 characters).")
         }
-        let whyNow = trimmed(proposal.whyNow, limit: 200)
+        let whyNow = displayText(proposal.whyNow, limit: maximumWhyNowCharacters)
         let category = proposal.category?.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) ?? "idea"
         guard categories.contains(category) else {
             throw fail("`category` must be one of \(categories.sorted().joined(separator: ", ")).")
@@ -165,14 +189,17 @@ enum HomeSuggestionValidation {
         guard actionKinds.contains(action.kind) else {
             throw fail("`action.kind` must be one of \(actionKinds.sorted().joined(separator: ", ")).")
         }
-        guard let label = trimmed(action.label, limit: 60) else {
+        guard let label = displayText(action.label, limit: maximumLabelCharacters) else {
             throw fail("`action.label` is required.")
         }
         action.label = label
         switch action.kind {
         case "ask", "createSpace":
-            guard let prompt = trimmed(action.prompt, limit: 1_200) else {
+            guard let prompt = trimmed(action.prompt) else {
                 throw fail("`action.prompt` is required for \(action.kind).")
+            }
+            guard prompt.count <= maximumPromptCharacters else {
+                throw fail("`action.prompt` is \(prompt.count) characters; the limit is \(maximumPromptCharacters). Shorten it and keep its limits and \"Done when\".")
             }
             action.prompt = prompt
         case "runTask":
@@ -186,13 +213,13 @@ enum HomeSuggestionValidation {
                 throw fail("`action.spaceID` must be an existing Space.")
             }
         case "openURL":
-            guard let url = trimmed(action.url, limit: 500),
+            guard let url = trimmed(action.url), url.count <= maximumURLCharacters,
                   let parsed = URL(string: url),
                   let scheme = parsed.scheme?.lowercased(),
                   ["https", "http"].contains(scheme),
                   let host = parsed.host?.lowercased(), host.contains("."),
                   host != "localhost", !host.hasSuffix(".local"), !host.hasPrefix("127."), !host.hasPrefix("192.168."), !host.hasPrefix("10.") else {
-                throw fail("`action.url` must be a public https or http URL.")
+                throw fail("`action.url` must be a public https or http URL of at most \(maximumURLCharacters) characters.")
             }
             action.url = url
         default:
@@ -444,7 +471,9 @@ final class HomeSuggestions {
 
     /// Kinds whose prompt the user may change before approving (Familiar's Edit).
     nonisolated static let editableActionKinds: Set<String> = ["ask", "createSpace"]
-    nonisolated static let maximumEditedPromptCharacters = 2_000
+    nonisolated static let maximumEditedPromptCharacters = HomeSuggestionValidation.maximumPromptCharacters
+    /// Room for that many characters in any script, JSON-escaped.
+    nonisolated static let maximumAcceptBodyBytes = 96 * 1_024
 
     /// Approves a suggestion. `editedPrompt` (Familiar's Edit) replaces an `ask` suggestion's
     /// prompt, so the approved work is the user's version; other kinds refuse an edit.
@@ -664,6 +693,11 @@ final class HomeSuggestions {
         - Never do the work now and never take external write actions (no sending emails/messages, \
         no purchases, no edits): propose it as a one-tap `cantrip-suggestion` card. The work starts \
         only when the user approves the card.
+        - `action.prompt` is all the approved work gets to see, so write it whole: the goal, the \
+        facts it needs, the user's limits and "Done when", in at most \
+        \(HomeSuggestionValidation.maximumPromptCharacters) characters. Keep `summary` under \
+        \(HomeSuggestionValidation.maximumSummaryCharacters) characters and `whyNow` under \
+        \(HomeSuggestionValidation.maximumWhyNowCharacters).
         - Use `urgency: "high"` only for time-sensitive items (today's schedule clash, urgent bill, \
         imminent travel disruption). Mark `"private": true` if derived from mail, messages, finances, \
         contacts, or personal docs.
@@ -731,6 +765,10 @@ final class HomeSuggestions {
     "urgency":"normal|high","expiresInHours":48,"private":false,
     "action":{"kind":"ask|createSpace|runTask|openSpace|openURL","label":"One-tap button label",
     "prompt":"standalone prompt for ask/createSpace","spaceID":null,"taskID":null,"url":null}}
+    `action.prompt` is all the approved work gets to see: write it whole (goal, facts, limits, \
+    "Done when"), at most \(HomeSuggestionValidation.maximumPromptCharacters) characters. Keep \
+    `summary` under \(HomeSuggestionValidation.maximumSummaryCharacters) characters and `whyNow` \
+    under \(HomeSuggestionValidation.maximumWhyNowCharacters).
     Only emit suggestions that are genuinely useful and grounded in real facts. Never nag on \
     muted topics; use `urgency: "high"` only for time-sensitive issues.
     """

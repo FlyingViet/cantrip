@@ -271,6 +271,15 @@ CONTRACTS = [
          "let suggestion = try store.accept(id)"),
     ),
     Contract(
+        "contract-familiar-approve-route-takes-long-edits",
+        "the suggestions route takes an approval as long as the longest edited request; the other card actions stay at 4 KB",
+        [("Sources/Cantrip/RemoteControl/RemoteHomeRoutes.swift",
+          ['request.body.count <= (parts[5] == "accept" ? HomeSuggestions.maximumAcceptBodyBytes : 4_096)'])],
+        ("Sources/Cantrip/RemoteControl/RemoteHomeRoutes.swift",
+         'request.body.count <= (parts[5] == "accept" ? HomeSuggestions.maximumAcceptBodyBytes : 4_096)',
+         "request.body.count <= 4_096"),
+    ),
+    Contract(
         "contract-familiar-edit-needs-host-support",
         "Familiar approves an edited prompt in place only when the Mac says it runs edits; otherwise Edit hands the text to the companion",
         [("Clients/CantripFamiliar/Sources/FamiliarSuggestionsView.swift",
