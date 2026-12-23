@@ -425,7 +425,8 @@ disables it in launchd and never edits or removes its plist. Cantrip for Windows
 window shows the list without these buttons.
 
 Tabs and Home don't keep hidden timers. A step for later goes through Cantrip, which queues its
-message in the tab that set it up when it's due (it reaches Home if that tab was closed):
+message in the tab that set it up when it's due. When a tab closes, its steps and running waits move: a
+child tab's to its parent tab, any other tab's to Home, with a line that names the tab they come from:
 
 ```sh
 cantrip schedule add --at 22:35 --title "Compare tonight's runs with last night's" -- "Run the report and post it to Home."
@@ -440,7 +441,7 @@ cantrip schedule list | cancel ID | resume ID
 wait Cantrip starts runs in its own session (a tab's runtime stopping when idle doesn't end it) with
 its output in `~/.cache/Cantrip/home/waits/` and its exit status beside it. A waiter only has to exit
 once what it waits for has happened: within 15 seconds Cantrip logs the end and queues a message in
-the tab that started it (Home if that tab was closed) with the exit status and the last lines of its
+the tab that started it (if that tab was closed, its parent tab or Home) with the exit status and the last lines of its
 output. A waiter that schedules its own follow-up with `cantrip schedule add` isn't followed by that
 message, a cancelled wait wakes nobody, and one still running five minutes past `--until` is
 stopped and its tab told. A wait that ended while Cantrip wasn't running is reported at the next

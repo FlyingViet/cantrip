@@ -223,7 +223,7 @@ final class HomeUpcoming {
             }
             if needsReap { reapWaits() }
         }
-        return records.waits.filter { $0.tabID == tabID && Self.isRunning($0) }
+        return records.waits.filter { $0.tabID == tabID && $0.movedFrom == nil && Self.isRunning($0) }
     }
 
     /// Returns the first active tab-owned wait armed by a handoff's span (matched by `runID`, or
@@ -272,6 +272,31 @@ final class HomeUpcoming {
         session.submitRemote(text, mode: .queue)
         Log.write("upcoming: delivered scheduled step \(step.id.uuidString.prefix(8)) to \(session.id == manager.homeSession.id ? "Home" : "its tab")")
         return true
+    }
+
+    /// A tab is closing: what it set to run later goes to `owner` (its parent tab, or Home), which
+    /// can finish the work, with a line saying where it comes from. Cantrip's own checks of a
+    /// handoff's later proof don't belong to the tab's work and stay as they are.
+    func rehome(tab: UUID, called name: String, to owner: UUID) {
+        var steps = 0, waits = 0
+        for index in records.steps.indices {
+            let step = records.steps[index]
+            guard step.tabID == tab, step.status == .scheduled, step.handoffCheck == nil else { continue }
+            records.steps[index].tabID = owner
+            records.steps[index].message += "\n\n(\(name) scheduled this and was closed before it was due, so it came to you. "
+                + "Read that tab with `cantrip tab read \(tab.uuidString)` if you need its context.)"
+            steps += 1
+        }
+        for index in records.waits.indices where records.waits[index].tabID == tab {
+            records.waits[index].tabID = owner
+            records.waits[index].movedFrom = "\(name) (\(tab.uuidString))"
+            waits += 1
+        }
+        guard steps + waits > 0 else { return }
+        persist()
+        Log.write("upcoming: tab \(Self.short(tab)) closed; \(steps) scheduled step(s) and \(waits) wait(s) went to "
+                  + (owner == manager?.homeSession.id ? "Home" : "tab \(Self.short(owner))"))
+        CantripHomeDelegations.shared.refresh(now: now())
     }
 
     // MARK: Ending waits
@@ -361,6 +386,7 @@ final class HomeUpcoming {
             text += "\n\nIts last output (\(output)):\n```\n\(tail)\n```"
         }
         text += "\n\nDo the step it was waiting for now, or say why not."
+        if let from = wait.movedFrom { text += "\n\n(\(from) started this wait and was closed, so it came to you. `cantrip tab read` shows that tab.)" }
         let session: ChatSession
         var notice: WaitNotice?
         if let tab = manager.managedSession(id: tabID), !manager.homeRuns.contains(where: { $0.id == tab.id }) {

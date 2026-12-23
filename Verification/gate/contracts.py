@@ -885,6 +885,15 @@ CONTRACTS = [
          "        case .open: return queuedAt.addingTimeInterval(Self.waitHoldLimit)\n"),
     ),
     Contract(
+        "contract-closed-tab-rehomes-upcoming",
+        "closing a tab hands its scheduled steps and waits on before the tab leaves the list, and a wait that moved "
+        "doesn't hold its new owner's queue",
+        [("Sources/Cantrip/SessionManager.swift",
+          ["session.upcomingSource.rehome(tab: session.id,", "sessions.remove(at: index)"]),
+         ("Sources/Cantrip/HomeUpcoming.swift", ["$0.tabID == tabID && $0.movedFrom == nil"])],
+        ("Sources/Cantrip/HomeUpcoming.swift", "$0.tabID == tabID && $0.movedFrom == nil", "$0.tabID == tabID"),
+    ),
+    Contract(
         "contract-done-when-approval-is-typed",
         "a Done when verdict that relies on an approval is refused unless the user typed it, and only messages marked "
         "as typed count",

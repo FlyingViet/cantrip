@@ -177,6 +177,8 @@
   "contract-done-when-check-failure-is-not-unproven-work": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a failed Done when check is saved as checkFailed and never as unverified work"},
   "contract-done-when-input-keeps-slashes": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the Done when input is written without escaped slashes, so a copied quote matches the reply"},
   "contract-release-train-blames-and-holds": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "ReleaseTrainDeploy.step installs only when clear, the train halves to find the child that brought a failure in and tests the target alone before blaming the first child, ChildTabTrain needs the config trusted and skips a returned child's unchanged branch"},
+  "suite-closed-tab-upcoming": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClosedTabUpcomingXCTests: closing a tab on the real SessionManager with a scheduled step or a running wait sends them to its open parent tab (a child tab, also after a restart) or to Home, naming the tab, its branch or that its work was discarded, and how to read it; a wait that moved wakes its new owner without holding that tab's queue"},
+  "contract-closed-tab-rehomes-upcoming": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "closing a tab hands its scheduled steps and waits on before it leaves the list, and a wait that moved holds no queue"},
   "contract-wait-hold-has-a-limit": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Upcoming's 15 s check offers every tab the work its waits held past the limit, and work that depends on a running wait has no limit"},
   "contract-wait-holds-only-dependent-work": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "ChildTabWaitQueue gives a dependsOn handoff a queue plan and an independent Home handoff a child-tab plan on a wait-parked tab, and considerAutoFork plans that queue first"},
   "contract-done-when-approval-is-typed": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "every Done when verdict passes refusedApproval before it is used, and the user's messages the checker gets are only those marked typedByUser"},
@@ -1275,9 +1277,28 @@
     "contract-wait-hold-has-a-limit",
     "contract-wait-holds-only-dependent-work"
    ]
+  },
+  {
+   "id": "closed-tab-orphans-its-steps",
+   "title": "A child tab was closed after its push while it still had a step scheduled: the step landed in Home without saying which tab it came from, and the work was orphaned",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-23: the first three tests on the old code: 3 of 3 fail (the step and the wait don't reach the parent tab; Home isn't told which tab it was); on the new code 4 of 4 pass. Broken implementation, caught: with a moved wait counted as the new owner's own, the parent's queue is held by it."
+   },
+   "obligations": [
+    "suite-closed-tab-upcoming",
+    "contract-closed-tab-rehomes-upcoming"
+   ]
   }
  ],
  "unresolved_failures": [
+  {"id": "closed-tab-steps-pending-install", "entry": "closed-tab-orphans-its-steps", "kind": "external wait", "summary": "The installed host still sends a closed child tab's scheduled steps to Home without its name.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "After an install, a step scheduled by a child tab that closed after its merge reaches the parent tab with the child's name and branch."},
   {"id": "queue-wait-limit-pending-install", "entry": "queue-starved-by-back-to-back-waits", "kind": "external wait", "summary": "The installed host still holds independent queued handoffs for as long as a tab has a wait running.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "After an install, a handoff that depends on no running wait leaves the queue of a tab with back-to-back waits within about half an hour (host log: 'was held by this tab's waits')."},
   {"id": "steering-notes-pending-install", "entry": "steering-notes-lost-at-checkpoint", "kind": "external wait", "summary": "The installed host still drops a steering note that arrives while a checkpoint is being written.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "After an install, a real steering note shows in cantrip tab read with whether it was read, and in the next checkpoint's context."},
   {"id": "cluster-coordinator-failover-not-built", "entry": "cluster-coordinator-failover", "kind": "open gap", "summary": "Phase 3 is specified and measured, not built: the three specs have no executable form and no real code is checked against them.", "evidence": "2026-12-23: see the entry.", "closes_when": "Real-code runs of the coordinator lease, standby promotion and session recovery stay inside the three specs in the gate."},

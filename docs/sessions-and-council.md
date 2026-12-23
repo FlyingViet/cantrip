@@ -789,6 +789,9 @@ seconds and leaves a minute between two of them, so later ones follow one by
 one. Whatever depends on a wait still running, or on something Cantrip can't
 check, stays queued. `cantrip queue list` shows the time an item goes in.
 
+A wait that came from a closed child tab wakes this tab but doesn't hold its
+queue.
+
 ### Background waiters
 
 After starting a long external build, TestFlight upload, download, or similar

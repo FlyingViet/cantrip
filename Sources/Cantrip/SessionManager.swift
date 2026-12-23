@@ -606,7 +606,13 @@ final class SessionManager: ObservableObject {
         RemoteMVCCSnapshotHub.revokeSessionAcrossAllHubs(session.id)
         RemoteSSEBroker.shared.disconnectAndClear(sessionID: session.id)
         session.cancel()
-        if session.isPrivate { session.deleteTranscript() }
+        if session.isPrivate { session.deleteTranscript() } else {
+            // A child tab's later steps go to the tab it worked for; any other tab's go to Home.
+            let child = ChildTabStore.shared.record(session.id)
+            let parent = child.flatMap { child in sessions.first { $0.id == child.parentID && $0.id != session.id } }
+            let name = child.map { "“\(session.title)”, a child tab" + ($0.state == .discarded ? " whose work was discarded," : $0.branch.map { " on branch \($0)," } ?? "") } ?? "The tab “\(session.title)”"
+            session.upcomingSource.rehome(tab: session.id, called: name, to: parent?.id ?? homeSession.id)
+        }
         sessions.remove(at: index)
         MainTabGateRuntimeStore.shared.clear(sessionID: session.id)
         // Its backends are stopped, so the MCP relay no longer accepts them for this tab.

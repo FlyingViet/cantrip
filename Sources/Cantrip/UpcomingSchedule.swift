@@ -69,6 +69,9 @@ struct RegisteredWait: Codable, Equatable, Identifiable {
     /// Started with `--hold-deploys`: while it's listed, Cantrip installs and restarts wait
     /// (`DeployHolds`). Optional: older records, and older builds reading newer ones, lack it.
     var holdsDeploys: Bool? = nil
+    /// The tab that started it, once that tab closed and the wait went to its parent tab or Home:
+    /// it wakes its new owner but doesn't hold that tab's queue.
+    var movedFrom: String? = nil
 }
 
 /// Plain-language words for a recurring Mac job, set with `cantrip schedule describe`.

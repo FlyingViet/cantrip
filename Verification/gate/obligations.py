@@ -1196,6 +1196,10 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "dependsOn that waiter, explicit user Queue messages, exclusive deploy waits and dirty-file overlaps "
               "stay queued; with waits that follow each other for hours, work that depends on none still running "
               "goes into the turn, or starts, after 30 minutes, and work that does depend stays held"),
+        suite("suite-closed-tab-upcoming", ["ClosedTabUpcomingXCTests"],
+              "closing a tab on the real SessionManager with a scheduled step or a running wait: a child tab's go to "
+              "its open parent, also after a restart, any other tab's to Home, each naming the tab, its branch and how "
+              "to read it; a wait that moved wakes its new owner and doesn't hold that tab's queue"),
         suite("suite-done-when-landing", ["DoneWhenLandingXCTests"],
               "a child tab's handoff graded not met only because its commit wasn't on origin/main is re-checked once, "
               "with git's word that it is there now, and ends met with nothing sent to any tab; nothing is re-checked "
