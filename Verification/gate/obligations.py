@@ -1154,7 +1154,8 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "accepted control"),
         suite("suite-cluster-kernel", ["ClusterKernelXCTests"],
               "join refusals (each with its accepted control), 10,000 seeded placements with no rule broken, a "
-              "Linux member that never gets private, signing, simulator or AI-session work, drain, remove, "
+              "Linux member that never gets private, signing, simulator or AI-session work, the project's device preferred unless another has "
+              "much more room, drain, remove, "
               "lease generations, deploy-hold scopes, secret scope and rollback, signed settings and the kernel "
               "file holding no plaintext"),
         suite("suite-cluster-host", ["ClusterHostXCTests"],
@@ -1182,7 +1183,8 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "waits, a private one leaves no copy, and a removed device stops its tabs; a device about to sleep hands its "
               "working tab over first, one that falls asleep loses it and is refused when it wakes, and a drained one "
               "gives up its tabs before it counts as drained; a client that reconnects in the middle of a turn, to the "
-              "device the tab runs on now, gets every event once or one resync, also after that device was lost"),
+              "device the tab runs on now, gets every event once or one resync, also after that device was lost; a new tab starts on the device with the most room only if that is on, "
+              "and private, pinned, later and unanswered ones, a benchmark or a cordon keep it here"),
         suite("suite-cluster-services", ["ClusterServicesXCTests"],
               "where a service may run, on the macOS kernel: the same 200 choices, reasons and 11 registries as the "
               "Windows host's fixture, and 20,000 random clusters in which simulator, signing and private work never "

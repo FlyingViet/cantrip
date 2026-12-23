@@ -532,6 +532,68 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
         try await wait("the old device") { ClusterRelay.shared.isOnline(self.other) && !self.hostedThere(id) }
     }
 
+    /// Automatic placement: a new tab's first message runs on the best eligible device; off, or for a tab that has to stay, here.
+    func testANewTabStartsOnTheBestDeviceAndAPrivateOneStays() async throws {
+        let host = ClusterHost.shared, benchmark = there.appendingPathComponent("benchmark")
+        func room(_ gb: Double) async { device.freeRamGB = gb; await ClusterSettings.probeSelf() }
+        /// Where a new tab's first message ran.
+        func first(_ what: String, _ prepare: (ChatSession) -> Void = { _ in }) async throws -> String {
+            let name = "new-\(what)-\(UUID().uuidString.prefix(6))", tab = try device.tab(in: try repository(name)), id = tab.id
+            prepare(tab)
+            if ["private", "pinned"].contains(what) { XCTAssertFalse(AutoPlacement.takes(tab, "Read \(name)", nil), "\(what): not even considered") }
+            if ["best", "benchmark", "cordoned", "again"].contains(what) {
+                let chosen = await TabMoves.shared.bestDevice(workdir: tab.workdir, backend: "claude")
+                XCTAssertEqual(chosen, what == "best" ? other : nil, "\(what): chosen, before any move is tried")
+            }
+            if tab.isPrivate { tab.submitRemote("Read \(name)", fromUser: true) } else { try await post(id, "Read \(name)") }
+            try await wait("the first message of \(name)") { self.sent("a", name).count + self.sent("b", name).count > 0 }
+            let side = sent("b", name).isEmpty ? "here" : "there"
+            try await wait("the end of the turn") { side == "here" ? !tab.isStreaming : TabPlacements.away(id)?.row["isStreaming"] as? Bool == false }
+            XCTAssertEqual(sent("a", name).count + sent("b", name).count, 1, "\(what): once")
+            XCTAssertEqual(TabPlacements.away(id) == nil, side == "here", what)
+            if side == "here" { XCTAssertFalse(tab.childMergeHold); XCTAssertTrue(tab.queued.isEmpty) }
+            let note = try await row(id)?["device"] as? [String: Any]
+            XCTAssertNotEqual(note?["state"] as? String, "failed", what)
+            if what == "again" { // Only the first message chooses.
+                await room(3)
+                try await post(id, "Read it again, \(name)")
+                try await wait("the second message") { self.sent("a", name).count == 2 }
+                XCTAssertNil(TabPlacements.away(id))
+            }
+            return side
+        }
+        await room(3)
+        defer { _ = host.withKernel { try? $0.setAutoPlace(false) } }
+        XCTAssertEqual(host.withKernel { $0.autoPlace }, false, "it ships off")
+        let off = try await first("off")
+        _ = try await SettingsManifest.handle(["action": "cluster.autoPlace.on"], local: true)
+        XCTAssertEqual(host.withKernel { $0.autoPlace }, true)
+        let best = try await first("best")
+        let isPrivate = try await first("private") { $0.isPrivate = true }
+        let pinned = try await first("pinned") { TabPin.pin($0.id, "It used Mail, which stays on this device.") }
+        try Data().write(to: benchmark)
+        try await wait("the benchmark") { ClusterRelay.shared.busy(self.other) != nil }
+        let measured = try await first("benchmark")
+        try FileManager.default.removeItem(at: benchmark)
+        try await wait("its end") { ClusterRelay.shared.busy(self.other) == nil }
+        _ = host.withKernel { try? $0.cordon(self.other) }
+        let cordoned = try await first("cordoned")
+        _ = host.withKernel { try? $0.uncordon(self.other) }
+        await room(8)
+        let equal = try await first("again")
+        XCTAssertEqual([off, best, isPrivate, pinned, measured, cordoned, equal], ["here", "there", "here", "here", "here", "here", "here"])
+        print("TWO-DEVICES placement: off \(off), 3 against 8 GB free \(best), private \(isPrivate), pinned \(pinned), benchmark \(measured), cordoned \(cordoned), equal room \(equal)")
+        // The chosen device doesn't answer: the message doesn't wait for it long, and runs here.
+        await room(3)
+        AutoPlacement.patienceSeconds = 3
+        defer { AutoPlacement.patienceSeconds = 60 }
+        try lose("prepare")
+        defer { try? lose(nil) }
+        let failed = try await first("failed")
+        XCTAssertEqual(failed, "here")
+        await room(8)
+    }
+
     /// What the lost device did outside after its last copy isn't done twice: the same action asks first.
     func testWhatALostDeviceDidOutsideAsksBeforeItHappensAgain() async throws {
         TabMoves.shared.graceSeconds = 1
@@ -753,7 +815,10 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
         try await wait("its first step") { steps().count >= 1 }
         try TabMoves.shared.start(id, to: other)
         try await wait("the wait for its next step") { tab.moveStop != nil }
-        try TabMoves.shared.start(id, to: me)
+        let offered = try await request("GET", "sessions/\(id.uuidString)/placement").json
+        XCTAssertEqual(offered["canStay"] as? Bool, true, "clients offer to keep it: \(offered)")
+        let stay = try await request("POST", "sessions/\(id.uuidString)/placement", ["deviceID": me])
+        XCTAssertEqual(stay.status, 202)
         try await wait("the end of the task") { steps() == all }
         XCTAssertTrue(device.manager.sessions.contains { $0.id == id })
         XCTAssertFalse(tab.childMergeHold)

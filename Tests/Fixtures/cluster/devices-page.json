@@ -233,6 +233,7 @@
       "revision": 5
      }
     ],
+    "autoPlace": true,
     "workers": [
      {
       "id": "w",
@@ -276,6 +277,17 @@
         ],
         "byHost": true
        }
+      },
+      {
+       "key": "cluster.autoPlace",
+       "type": "info",
+       "label": "New tabs",
+       "value": "Start on the device with the most room"
+      },
+      {
+       "key": "cluster.autoPlace.off",
+       "type": "action",
+       "label": "Start New Tabs on Desk A"
       }
      ],
      "scopeLabel": "All devices"
@@ -1117,6 +1129,7 @@
       "revision": 5
      }
     ],
+    "autoPlace": false,
     "workers": [
      {
       "id": "w",
@@ -1162,6 +1175,18 @@
          }
         ]
        }
+      },
+      {
+       "key": "cluster.autoPlace",
+       "type": "info",
+       "label": "New tabs",
+       "value": "Start on Desk A"
+      },
+      {
+       "key": "cluster.autoPlace.on",
+       "type": "action",
+       "label": "Choose a Device for New Tabs",
+       "help": "A new tab in a Git project starts on the device with the most free memory and room. Private tabs, Home and its tabs stay, and a device running a benchmark gets none."
       }
      ],
      "scopeLabel": "All devices"

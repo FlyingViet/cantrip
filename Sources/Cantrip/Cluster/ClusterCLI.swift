@@ -16,6 +16,7 @@ enum ClusterCLI {
       approve <request> [--code C] [--roles r,..]  Admit a device (owner, at an interactive console only)
       cordon | uncordon <device>              Stop or resume new placements
       drain <device> [--deadline 10m]         No new work; running work finishes or is cancelled by the deadline
+      auto-place [on|off]                     Start new tabs on the device with the most room (off by default)
       remove <device> [--lost]                Revoke the device's key (owner, at a console)
       recovery-key --out <file>               Create the offline recovery key (never printed)
       hold add --scope cluster|device:<id>|role:coordinator --reason R [--for 2h] | hold lift <id> | hold
@@ -181,6 +182,12 @@ enum ClusterCLI {
         case "cordon", "uncordon":
             let d = sub == "cordon" ? try k.cordon(positional.first ?? "") : try k.uncordon(positional.first ?? "")
             print("\(d.name): \(d.state.rawValue)")
+        case "auto-place":
+            if let word = positional.first {
+                guard ["on", "off"].contains(word) else { throw CantripCLI.Failure(message: "Use auto-place on or auto-place off.") }
+                try k.setAutoPlace(word == "on")
+            }
+            print(k.autoPlace ? "On: a new tab in a Git project starts on the device with the most room." : "Off: new tabs start on this device.")
         case "drain":
             let deadline = now + (try duration(flag(rest, "--deadline"), 10 * 60_000))
             let d = try k.drain(positional.first ?? "", deadline: deadline, now: now)

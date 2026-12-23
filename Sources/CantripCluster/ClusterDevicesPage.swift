@@ -105,6 +105,8 @@ public struct DevicesView: Codable {
     public var leases: [Lease]
     public var holds: [Hold]
     public var share: [ClusterShareItem]
+    /// Whether new tabs start on the best device; nil on a host that can't move tabs (Windows).
+    public var autoPlace: Bool?
     public var workers: [Worker]
     /// Nil on a host that has none.
     public var services: [Service]?
@@ -140,6 +142,7 @@ public struct DevicesView: Codable {
         self.share = share
         self.services = services.isEmpty ? nil : services
         self.upgrade = upgrade?.offer == nil && upgrade?.rollout == nil ? nil : upgrade
+        autoPlace = k.autoPlace
         workers = k.attachedWorkers().map { w in
             let offload = (w["gateOffload"] ?? (w["deviceSettings"] as? [String: Any])?["gateOffload"]) as? [String: Any]
             return Worker(id: w["id"] as? String ?? "", name: w["name"] as? String ?? "", state: w["state"] as? String ?? "", gateOffload: offload?["enabled"] as? Bool == true)
@@ -250,6 +253,11 @@ public enum ClusterDevicesPage {
         if !v.share.isEmpty, v.devices.contains(where: { $0.id != v.coordinator && $0.tier == "member" }) {
             cluster.append(signed("cluster.share", "Share Changes With All Devices", ["kind": "share", "also": also],
                                   help: "Changed on \(coordinator) and not shared yet: \(v.share.map(\.label).joined(separator: ", ")). Other devices keep the last approved version."))
+        }
+        if let on = v.autoPlace, v.devices.contains(where: { $0.id != v.coordinator && $0.tier == "member" }) {
+            cluster.append(info("cluster.autoPlace", "New tabs", on ? "Start on the device with the most room" : "Start on \(coordinator)"))
+            cluster.append(on ? action("cluster.autoPlace.off", "Start New Tabs on \(coordinator)")
+                : action("cluster.autoPlace.on", "Choose a Device for New Tabs", help: "A new tab in a Git project starts on the device with the most free memory and room. Private tabs, Home and its tabs stay, and a device running a benchmark gets none."))
         }
         section("cluster", v.name, cluster)
 

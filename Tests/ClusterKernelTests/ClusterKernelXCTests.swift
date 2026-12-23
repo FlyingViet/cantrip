@@ -160,6 +160,20 @@ final class ClusterKernelXCTests: XCTestCase {
     // MARK: items 5 and 6
 
     /// A drained device has no tab left, unless one couldn't leave in time.
+    func testADeviceThatHasTheProjectWinsUnlessAnotherHasMuchMoreRoom() {
+        func device(_ id: String, _ free: Double) -> PlacementDevice {
+            PlacementDevice(id: id, tier: .member, state: .ready, roles: [.runner], capabilities: [], signins: ["claude": .verified], freeRamGB: free, totalRamGB: 16, slotsFree: 1, slotsTotal: 1)
+        }
+        func place(_ a: Double, _ b: Double, near: [String]?) -> String? {
+            ClusterPlacement.place([device("a", a), device("b", b)], WorkUnit(kind: .session, requires: [], backend: "claude", minFreeRamGB: 2, near: near))
+        }
+        XCTAssertEqual(place(4, 6, near: nil), "b", "control")
+        XCTAssertEqual(place(4, 6, near: ["a"]), "a")
+        XCTAssertEqual(place(4, 12, near: ["a"]), "b")
+        XCTAssertEqual(place(1, 3, near: ["a"]), "b")
+        XCTAssertNil(place(1, 1, near: ["a"]))
+    }
+
     func testADeviceIsDrainedOnceItsTabsLeft() throws {
         let (k, owner) = try rig(), r = try request(k, key(2), id: "desk-b", tier: .member, roles: [.executor], tailnet: "n")
         try k.admit(try approve(k, r, code: "", key: owner), now: t0)

@@ -81,6 +81,7 @@ function sampleView(local: boolean): DevicesView {
     leases: [{ resource: "deploy", holder: "gate", deviceId: "desk-a", generation: 3, expiresAt: T0 + 5_400_000 }],
     holds: [{ id: "h1", scope: "device:desk-b", source: "person", reason: "measuring", until: T0 + 60_000 }, { id: "h2", scope: "cluster", source: "person", reason: "trip", until: null }],
     share: [{ key: "agentPolicy", label: "Agent policy", value: "ab12", revision: 5 }],
+    autoPlace: local,
     workers: [{ id: "w", name: "Worker", state: "cordoned", gateOffload: false }],
   };
 }

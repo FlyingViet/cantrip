@@ -791,6 +791,12 @@ Where the build is more exact than, or differs from, 9.1 to 9.6:
   for up to 24 seconds (macOS allows 30) and tells the coordinator, which moves each
   working tab home at its next step. Idle tabs stay: they lose nothing by waiting.
   What misses the 24 seconds is recovered like a lost device's.
+- **Automatic placement is a move before the first message** (section 7.2). It is off
+  until the owner turns it on, and only a new tab's first message from the user, in a
+  Git project, chooses. The score is half free memory and half free slots (working tabs
+  count as taken), plus a tenth of the scale for a device that has the repository. Warm
+  build caches, the last owner and slow links are not weighed: the probe doesn't report
+  them. The other device has a minute to get ready; then the message runs here.
 - **Drain brings every tab home**, idle ones too, and a device counts as drained only
   when none is left there, or at the drain's deadline.
 - A member is a device the owner approved, and what its agents wrote becomes part of

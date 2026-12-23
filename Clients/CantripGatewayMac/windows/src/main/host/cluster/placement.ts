@@ -25,6 +25,8 @@ export interface WorkUnit {
   /** Sessions name their backend; placement requires a verified sign-in for it. */
   backend?: string;
   minFreeRamGB?: number;
+  /** Devices that already have its project: worth a tenth of the scale, so a much freer device still wins. */
+  near?: string[];
 }
 
 export type Placement = { deviceId: string } | { deviceId: null; reason: string };
@@ -58,16 +60,16 @@ export function eligible(device: PlacementDevice, work: WorkUnit, exclusiveHeld:
   return null;
 }
 
-function score(d: PlacementDevice): number {
+function score(d: PlacementDevice, work: WorkUnit): number {
   const ram = d.totalRamGB > 0 ? d.freeRamGB / d.totalRamGB : 0;
   const slots = d.slotsTotal > 0 ? d.slotsFree / d.slotsTotal : 0;
-  return Math.round((ram * 0.5 + slots * 0.5) * 1_000_000);
+  return Math.round((ram * 0.5 + slots * 0.5) * 1_000_000) + (work.near?.includes(d.id) ? 100_000 : 0);
 }
 
 export function place(devices: PlacementDevice[], work: WorkUnit, exclusiveHeld: Set<string> = new Set()): Placement {
   const candidates = devices.filter((d) => eligible(d, work, exclusiveHeld) === null);
   if (candidates.length === 0) return { deviceId: null, reason: "no eligible device" };
-  candidates.sort((a, b) => score(b) - score(a) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  candidates.sort((a, b) => score(b, work) - score(a, work) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return { deviceId: candidates[0].id };
 }
 

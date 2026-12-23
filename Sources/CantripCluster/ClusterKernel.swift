@@ -198,6 +198,9 @@ public final class ClusterKernel {
     public var clusterId: String? { meta("cluster_id") }
     public var clusterName: String { meta("cluster_name") ?? "Cantrip" }
     public var coordinatorId: String? { meta("coordinator") }
+    /// New tabs may start on whichever device suits them best. Off until the owner turns it on.
+    public var autoPlace: Bool { meta("auto_place") == "1" }
+    public func setAutoPlace(_ on: Bool) throws { try setMeta("auto_place", on ? "1" : "0") }
     public var epoch: Int { Int(meta("membership_epoch") ?? "0") ?? 0 }
     public var settingsRevision: Int { Int(meta("settings_revision") ?? "0") ?? 0 }
 

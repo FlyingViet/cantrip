@@ -34,6 +34,8 @@ export interface DevicesView {
   leases: Array<{ resource: string; holder: string; deviceId: string; generation: number; expiresAt: number }>;
   holds: Array<{ id: string; scope: string; source: string; reason: string; until: number | null }>;
   share: ShareItem[];
+  /** Whether new tabs start on the best device; missing on a host that can't move tabs (Windows). */
+  autoPlace?: boolean;
   workers: Array<{ id: string; name: string; state: string; gateOffload: boolean }>;
   /** Missing on a host that has none. */
   services?: ServiceView[];
@@ -143,6 +145,14 @@ export function devicesSections(v: DevicesView): Json[] {
       signed("cluster.share", "Share Changes With All Devices", { kind: "share", also }, {
         help: `Changed on ${coordinator} and not shared yet: ${v.share.map((s) => s.label).join(", ")}. Other devices keep the last approved version.`,
       }),
+    );
+  }
+  if (v.autoPlace !== undefined && v.devices.some((d) => d.id !== v.coordinator && d.tier === "member")) {
+    cluster.push(info("cluster.autoPlace", "New tabs", v.autoPlace ? "Start on the device with the most room" : `Start on ${coordinator}`));
+    cluster.push(
+      v.autoPlace
+        ? { key: "cluster.autoPlace.off", type: "action", label: `Start New Tabs on ${coordinator}` }
+        : { key: "cluster.autoPlace.on", type: "action", label: "Choose a Device for New Tabs", help: "A new tab in a Git project starts on the device with the most free memory and room. Private tabs, Home and its tabs stay, and a device running a benchmark gets none." },
     );
   }
   sections.push({ id: "cluster", title: v.name, fields: cluster, scopeLabel: "All devices" });

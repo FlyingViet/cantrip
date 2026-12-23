@@ -44,8 +44,9 @@ function deterministic() {
   ].map(([local, remote]) => ({ local, remote, ok: checkProtocol(local, remote, "pc").ok }));
   const sanitize = sanitizeCapabilities("linux-member", ["linux", "signing", "backend:claude", "private:mail", "simulator", "docker", "arch:amd64", "xcode"]);
   const rand = mulberry32(42);
-  const placements = Array.from({ length: 300 }, () => {
+  const placements = Array.from({ length: 300 }, (_, i) => {
     const s = randomScenario(rand);
+    if (i % 2) s.work.near = [s.devices[i % s.devices.length].id];
     return { ...s, expected: place(s.devices, s.work).deviceId };
   });
   const prng = Array.from({ length: 5 }, ((r) => () => r())(mulberry32(7)));

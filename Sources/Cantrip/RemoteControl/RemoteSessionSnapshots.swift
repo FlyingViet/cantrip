@@ -383,7 +383,7 @@ extension RemoteControlServer {
                 result["isWaiting"] = true
             }
         }
-        if session.childMergeHold, TabPlacements.movingTo(session.id) == nil { result["childMergeHold"] = true }
+        if session.childMergeHold, TabPlacements.movingTo(session.id) == nil, !TabPlacements.isPlacing(session.id) { result["childMergeHold"] = true }
         // Additive: Cantrip's own work for this tab (a child's merge gates, the post-turn gate).
         if let checks = manager?.childTabs?.checksState(for: session.id, postTurnGate: session.postTurnGateActivity) {
             result.merge(checks.snapshot) { $1 }

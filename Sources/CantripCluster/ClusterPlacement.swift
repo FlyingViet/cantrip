@@ -33,11 +33,14 @@ public struct WorkUnit: Codable, Equatable, Sendable {
     public var requires: [String]
     public var backend: String?
     public var minFreeRamGB: Double?
-    public init(kind: Kind, requires: [String], backend: String? = nil, minFreeRamGB: Double? = nil) {
+    /// Devices that already have its project: worth a tenth of the scale, so a much freer device still wins.
+    public var near: [String]?
+    public init(kind: Kind, requires: [String], backend: String? = nil, minFreeRamGB: Double? = nil, near: [String]? = nil) {
         self.kind = kind
         self.requires = requires
         self.backend = backend
         self.minFreeRamGB = minFreeRamGB
+        self.near = near
     }
 }
 
@@ -62,17 +65,17 @@ public enum ClusterPlacement {
         return nil
     }
 
-    static func score(_ d: PlacementDevice) -> Int {
+    static func score(_ d: PlacementDevice, _ work: WorkUnit) -> Int {
         let ram = d.totalRamGB > 0 ? d.freeRamGB / d.totalRamGB : 0
         let slots = d.slotsTotal > 0 ? Double(d.slotsFree) / Double(d.slotsTotal) : 0
         // Math.round in JavaScript rounds half up.
-        return Int((ram * 0.5 + slots * 0.5) * 1_000_000 + 0.5)
+        return Int((ram * 0.5 + slots * 0.5) * 1_000_000 + 0.5) + (work.near?.contains(d.id) == true ? 100_000 : 0)
     }
 
     public static func place(_ devices: [PlacementDevice], _ work: WorkUnit, exclusive: Set<String> = []) -> String? {
         let candidates = devices.filter { ineligibility($0, work, exclusive: exclusive) == nil }
         return candidates.sorted { a, b in
-            let sa = score(a), sb = score(b)
+            let sa = score(a, work), sb = score(b, work)
             if sa != sb { return sa > sb }
             return a.id.utf8.lexicographicallyPrecedes(b.id.utf8)
         }.first?.id

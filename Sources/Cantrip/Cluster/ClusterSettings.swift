@@ -532,6 +532,10 @@ enum ClusterSettings {
             case "refuse":
                 try kernel { try $0.refuseRequest(target) }
                 return ["message": "Refused."]
+            case "autoPlace":
+                try kernel { try $0.setAutoPlace(target == "on") }
+                Log.write("cluster: automatic placement \(target == "on" ? "on" : "off")")
+                return ["message": target == "on" ? "New tabs start on the device with the most room." : "New tabs start on \(SettingsManifest.displayName)."]
             case "cordon":
                 let d = try kernel { try $0.cordon(target) }
                 return ["message": "\(d.name) takes no new work."]

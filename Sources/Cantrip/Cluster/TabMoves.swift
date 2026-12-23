@@ -227,7 +227,7 @@ final class TabMoves {
             }
             devices.append(item)
         }
-        var out: [String: Any] = ["current": at.deviceId, "devices": devices, "moving": moving.contains(id)]
+        var out: [String: Any] = ["current": at.deviceId, "devices": devices, "moving": moving.contains(id), "canStay": stopping[id] != nil]
         out["reason"] = pinned
         return out
     }
@@ -284,13 +284,13 @@ final class TabMoves {
     }
 
     /// `onlyIfLost`: nobody chose this, so a device that is back meanwhile keeps its tab.
-    /// `within`: how long its turn may take to reach a step.
-    func move(_ id: UUID, to target: String, onlyIfLost: Bool = false, within: Double? = nil) async throws {
+    /// `within`: how long its turn may take to reach a step. `patience`: how long the new device may take to get ready.
+    func move(_ id: UUID, to target: String, onlyIfLost: Bool = false, within: Double? = nil, patience: Double = 700) async throws {
         try claim(id)
-        try await moveClaimed(id, to: target, onlyIfLost: onlyIfLost, within: within)
+        try await moveClaimed(id, to: target, onlyIfLost: onlyIfLost, within: within, patience: patience)
     }
 
-    private func moveClaimed(_ id: UUID, to target: String, onlyIfLost: Bool = false, within: Double? = nil) async throws {
+    private func moveClaimed(_ id: UUID, to target: String, onlyIfLost: Bool = false, within: Double? = nil, patience: Double = 700) async throws {
         let key = id.uuidString, began = Date()
         guard let (at, me, names) = host.withKernel({ k in (k.session(key), k.coordinatorId ?? "", Dictionary(uniqueKeysWithValues: k.devices().map { ($0.id, $0.name) })) }) else {
             moving.remove(id)
@@ -325,14 +325,14 @@ final class TabMoves {
         stopping[id] = nil
         TabPlacements.setMoving(id, to: name)
         relay.beginTransfer(move, writer: source, reader: target)
-        do { try await carry(id, at, to: target, me: me, names: names, move: move, began: began) } catch {
+        do { try await carry(id, at, to: target, me: me, names: names, move: move, began: began, patience: patience) } catch {
             _ = try? await perform(source, me, "release", ["id": key])
             throw error
         }
     }
 
     /// The tab is still: from here the move is a matter of seconds.
-    private func carry(_ id: UUID, _ at: SessionPlacement, to target: String, me: String, names: [String: String], move: String, began: Date) async throws {
+    private func carry(_ id: UUID, _ at: SessionPlacement, to target: String, me: String, names: [String: String], move: String, began: Date, patience: Double) async throws {
         let key = id.uuidString, source = at.deviceId, name = names[target] ?? target
         note(id, "moving", name, "Checking")
         let facts = try await perform(source, me, "describe", ["id": key])
@@ -343,7 +343,7 @@ final class TabMoves {
         if source != me { try await checkProject(id, facts["key"] as? String, from: names[source] ?? source) }
         let remote = repository(facts["key"] as? String, facts["remote"] as? String, on: target, &arguments)
         note(id, "moving", name, "Getting the project ready")
-        let place = try await perform(target, me, "prepare", arguments, seconds: 700)
+        let place = try await perform(target, me, "prepare", arguments, seconds: patience)
         note(id, "moving", name, "Copying the tab")
         var staged = try await perform(source, me, "export", ["id": key, "move": move, "have": place["have"] ?? [String](), "device": names[source] ?? source], seconds: 400)
         let epoch: Int
@@ -354,7 +354,7 @@ final class TabMoves {
             staged["trusted"] = source == me
             if source == me { rememberRequests(id) }
             staged["known"] = known[id]
-            _ = try await perform(target, me, "stage", staged, seconds: 700)
+            _ = try await perform(target, me, "stage", staged, seconds: patience)
             // From here on the new device has the tab, whatever happens to a reply.
             epoch = try host.withKernel { try $0.moveSession(key, from: source, to: target, epoch: at.epoch) } ?? at.epoch + 1
         } catch {

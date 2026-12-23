@@ -22,6 +22,8 @@ enum TabPlacements {
     nonisolated(unsafe) private static var notes: [UUID: [String: Any]] = [:]
     /// Tabs on their way: no request may change them.
     nonisolated(unsafe) private static var moving: [UUID: String] = [:]
+    /// New tabs whose device is being chosen; their first message waits.
+    nonisolated(unsafe) private static var placing: Set<UUID> = []
     /// Tabs of another device's list that wait, after a launch here, to hear that they are still this device's.
     nonisolated(unsafe) private static var unconfirmed: Set<UUID> = []
     nonisolated(unsafe) private static var devices: [[String: Any]] = []
@@ -30,7 +32,7 @@ enum TabPlacements {
     private static func change(_ body: () -> Void) {
         lock.withLock {
             body()
-            active = !(away.isEmpty && guests.isEmpty && left.isEmpty && notes.isEmpty && devices.isEmpty && moving.isEmpty)
+            active = !(away.isEmpty && guests.isEmpty && left.isEmpty && notes.isEmpty && devices.isEmpty && moving.isEmpty && placing.isEmpty)
         }
     }
 
@@ -45,9 +47,13 @@ enum TabPlacements {
 
     static func movingTo(_ id: UUID) -> String? { read(nil) { moving[id] } }
 
+    static func setPlacing(_ id: UUID, _ on: Bool) { change { if on { placing.insert(id) } else { placing.remove(id) } } }
+    static func isPlacing(_ id: UUID) -> Bool { read(false) { placing.contains(id) } }
+
     /// Why `childMergeHold` keeps a message waiting.
     static func holdReason(_ id: UUID) -> String {
-        movingTo(id).map { "This tab is moving to \($0)." } ?? (isUnconfirmed(id) ? "This tab waits for the main device to say that it still runs here." : nil) ?? "A child tab's work is merging into this tab's checkout."
+        movingTo(id).map { "This tab is moving to \($0)." } ?? (isPlacing(id) ? "Cantrip is choosing a device for this tab." : nil)
+            ?? (isUnconfirmed(id) ? "This tab waits for the main device to say that it still runs here." : nil) ?? "A child tab's work is merging into this tab's checkout."
     }
 
     static func setUnconfirmed(_ all: Set<UUID>) { change { unconfirmed = all } }

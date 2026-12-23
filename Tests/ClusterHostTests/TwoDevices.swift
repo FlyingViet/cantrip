@@ -117,6 +117,7 @@ struct NamedModel: OneShotRunning {
 final class TestDevice {
     let manager: SessionManager, server: RemoteControlServer, port: Int, token: String
     var signins: [String: SigninState] = ["claude": .verified]
+    var freeRamGB = 8.0
 
     init(folder: URL, name: String, port: Int, token: String, protectedProcess: @escaping () -> String?) throws {
         (self.port, self.token) = (port, token)
@@ -149,7 +150,7 @@ final class TestDevice {
         }
         ClusterSettings.probe = { [weak self] in
             // Only the first device can sign and has simulators.
-            ClusterProbe(capabilities: ["macos", "backend:claude", TabMoves.capability] + (name == "desk-a" ? ["signing", "simulator"] : []) + ServiceRunner.shared.capabilities(), signins: self?.signins ?? [:], details: ["os": "macOS", "arch": "arm64", "totalRamGB": 16, "freeRamGB": 8])
+            ClusterProbe(capabilities: ["macos", "backend:claude", TabMoves.capability] + (name == "desk-a" ? ["signing", "simulator"] : []) + ServiceRunner.shared.capabilities(), signins: self?.signins ?? [:], details: ["os": "macOS", "arch": "arm64", "totalRamGB": 16, "freeRamGB": self?.freeRamGB ?? 8])
         }
     }
 

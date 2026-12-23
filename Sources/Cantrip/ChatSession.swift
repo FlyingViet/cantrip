@@ -930,6 +930,7 @@ final class ChatSession: ObservableObject {
             )
             return
         }
+        if fromUser, !wasBusy, AutoPlacement.takes(self, prompt, replyTo) { return }
         guard mode == .auto, isStreaming else {
             submit(prompt, interrupt: mode == .interrupt, inject: mode == .inject,
                    includesAmbientContext: includesAmbientContext,

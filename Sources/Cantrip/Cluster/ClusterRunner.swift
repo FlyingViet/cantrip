@@ -269,7 +269,7 @@ final class ClusterRunner: @unchecked Sendable {
         let reached = try await MainActor.run { () throws -> Task<TabMoveStop.Reached?, Never> in
             let s = try open(id)
             if let reason = TabPin.quick(s) { throw Self.error("pinned", reason) }
-            if let busy = Self.busyReason(s, stopping: !s.childMergeHold) { throw Self.error("busy", busy) }
+            if let busy = Self.busyReason(s, stopping: !s.childMergeHold || TabPlacements.isPlacing(id)) { throw Self.error("busy", busy) }
             guard lock.withLock({ stopping.insert(id).inserted }) else { throw Self.error("moving", "This tab is already moving.") }
             let once = Once()
             func finish(_ reached: TabMoveStop.Reached?) { once.continuation?.resume(returning: reached); once.continuation = nil }

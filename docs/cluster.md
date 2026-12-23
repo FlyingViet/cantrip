@@ -3,7 +3,7 @@
 Cantrip runs on one device by default, and nothing on this page changes that. A single device
 has no cluster file, no extra process and no extra port; `/health` only gains `"protocol": 1`.
 The design is [distributed-control-plane.md](distributed-control-plane.md); this page is what
-phase 1 and part 1 of phase 2 (tabs on another device) ship.
+phases 1 and 2 (tabs on another device) ship.
 
 ## See where you are
 
@@ -139,6 +139,7 @@ policies, because their rules can't express each other; each says so in a "Needs
 | Command | What it does |
 |---|---|
 | `cantrip cluster cordon ID` / `uncordon ID` | Stop or resume new work on a device |
+| `cantrip cluster auto-place [on\|off]` | Start new tabs on the device with the most room, or say whether that is on. Off by default |
 | `cantrip cluster drain ID` | Cordon, bring the tabs that run there home (a working one at its next step), and wait for the rest of its work |
 | `cantrip cluster remove ID [--lost]` | Revoke its key, raise the membership epoch, reseal secrets without it |
 | `cantrip cluster recovery-key --out FILE` | Make the offline recovery key (store it off the machine) |
@@ -156,7 +157,8 @@ Once a second Mac is a full member, a tab's menu has **Runs On <device>…** on 
 Home window, Windows and the web page. It lists the devices, and says why one can't take the tab.
 Pick one and the tab moves there: usually in a second or two when that device has the project, longer
 the first time, because the project is copied. The tab keeps its place in the list, its row says where
-it runs, and its next message runs there. Nothing moves by itself.
+it runs, and its next message runs there. Nobody else moves your tabs, except when a device is lost, sleeps or is
+drained (below), and new tabs if you turn that on:
 
 What travels: the conversation, the tab's own settings (name, lock, model, permissions, paused queue) and
 the Git project as it is now, including changes you haven't committed. The other device uses
@@ -186,6 +188,17 @@ Only the device that runs the tab now may do it. If the main device can't be rea
 the agent is told; reading, building and committing go on. A tab that read private data asks too, and tells
 only that it acts. Cantrip's checks before each tool call do this, so
 turning the agent policy off also turns it off for backends that then run without those checks.
+
+**New tabs can start on the best device by themselves.** This is off until you choose **Choose a Device for New Tabs**
+in Settings › Devices, or run `cantrip cluster auto-place on`. Then the first message you send in a new tab picks the
+device with the most free memory and the fewest working tabs; one that already has the project is preferred unless another has much
+more room. It needs 2 GB of free memory, a verified sign-in for the tab's backend and, like any move, no benchmark, no
+cordon and a connection. The tab says "Choosing a device" for that moment. If the device doesn't get ready within a
+minute or refuses, the message runs here as always. Later messages don't choose again; **Runs On** does.
+
+These start here: tabs outside a Git project, private and pinned tabs, a first message with a file, selected text,
+a screenshot or a question about where you are, Home, what Home hands off, and child tabs. A tab on another device
+can't read this device's private data; start one that needs it as a private tab.
 
 **A device running a benchmark takes no tab.** Cantrip looks for the processes and leases the fleet's
 `workers.json` protects (`neverInterruptProcesses`, `gateOffload.protectedProcesses`,
@@ -238,8 +251,9 @@ credential, and stops while a benchmark runs. Sign-ins stay yours to do on each 
 
 ### Not yet
 
-Choosing a device automatically comes later. A project folder made for a moved tab stays on that device
-for a quick return; delete it from `~/.cache/Cantrip/worktrees` when you no longer need it. A Windows host takes no tabs.
+A project folder made for a moved tab stays on that device
+for a quick return; delete it from `~/.cache/Cantrip/worktrees` when you no longer need it. A Windows host takes no tabs and
+gives none away, so it has no automatic choice either.
 
 Home's handoffs and its tab blocks don't reach a tab on another device: they are told which command to use instead.
 
