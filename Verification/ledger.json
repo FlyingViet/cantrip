@@ -60,6 +60,7 @@
   "suite-familiar-team-message-total": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "FamiliarTeamMessageTotalXCTests: the real FamiliarTeamStore keeps counting past the 120-message trim and the count survives a reload"},
   "contract-familiar-chat-returns-after-swipe": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a finished swipe back puts its page back once closed (Familiar's chat stays mounted), and an empty chat always has a stand-in"},
   "contract-call-mascot-follows-the-voice": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "calls show the Cantrip mascot, moved by the microphone and the playback, still with Reduce Motion or Low Power Mode"},
+  "contract-places-map-fits-its-new-size": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "A places map frames its pins once it has its new size, so a row that lays out in steps or an opening Duo doesn't leave them tiny"},
   "contract-familiar-mascot-on-home-and-chat": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Familiar's home screen and chat show the mascot set in Cantrip, still while their page is covered"},
   "contract-familiar-root-observers-off-body": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "FamiliarRootView.body keeps its change observers in FamiliarRootObservers, off the body's own arm64 frame"},
   "contract-familiar-coming-up-one-off-home-tasks": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Familiar's Coming up keeps only one-off Home tasks and changes them through Home's own confirmed cancel and resume"},
@@ -311,6 +312,23 @@
    },
    "obligations": [
     "contract-call-mascot-follows-the-voice"
+   ]
+  },
+  {
+   "id": "places-map-kept-an-old-sizes-zoom",
+   "title": "A places map that grew after its first layout (a chat row, a Duo opening) kept the zoom of its old size, so a city's places sat in one heap on a map of the region",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "unresolved",
+   "install": {
+    "host": "n/a",
+    "clients": "pending install",
+    "evidence": "2026-12-22: FamiliarVoiceDisplayTests.testAPlacesMapFramesItsPinsAfterItsSizeChanges reads the region the real MKMapView shows. Before the fix a map that went from 60 to 370 pt showed 6.17 times the width of one opened at 370 pt, 200 to 370 pt 1.85 times and 370 to 900 pt 2.43 times; after it all are within 10%."
+   },
+   "obligations": [
+    "contract-places-map-fits-its-new-size"
    ]
   },
   {
@@ -1093,6 +1111,14 @@
    "summary": "The mascot's frames are compared only on a simulator, with scripted levels; it hasn't been seen in a real call on a device.",
    "evidence": "FamiliarVoiceMascotTests and FamiliarLiveVoiceUITests; both run outside the stamp.",
    "closes_when": "A real-code obligation runs the Familiar tests in the gate, and the owner sees the mascot move in a real call."
+  },
+  {
+   "id": "places-map-zoom-outside-stamp",
+   "entry": "places-map-kept-an-old-sizes-zoom",
+   "kind": "missing proof",
+   "summary": "The map's zoom is measured only on a simulator, and no installed build has the fix yet.",
+   "evidence": "FamiliarVoiceDisplayTests; it runs outside the stamp.",
+   "closes_when": "A real-code obligation runs the Familiar tests in the gate, and the owner's installed build shows a chat's map zoomed to its places."
   },
   {
    "id": "familiar-mascot-outside-stamp",

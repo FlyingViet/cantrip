@@ -1674,8 +1674,11 @@ struct CantripCardMapView: View {
         .onMapCameraChange { context in
             currentRegion = context.region
         }
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
-            mapSize = size
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { mapSize = $0 }
+        // Not in the action above: the map still has its old size there, and it keeps the zoom it gets then
+        // when it grows (a chat row's first layout, a Duo opening), so the places would end up tiny.
+        .task(id: mapSize) {
+            guard (try? await Task.sleep(for: .milliseconds(50))) != nil else { return } // check:allow-timer: once per new size, after the map has it
             fit(pins)
         }
     }

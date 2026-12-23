@@ -1,3 +1,5 @@
+import MapKit
+import SwiftUI
 import XCTest
 @testable import Hermes
 
@@ -183,5 +185,33 @@ final class FamiliarVoiceDisplayTests: XCTestCase {
 
     func testTheChimeShipsInTheApp() {
         XCTAssertNotNil(Bundle.main.url(forResource: "FamiliarTimer", withExtension: "caf"))
+    }
+
+    /// The map frames its places at whatever size it ends up, also when its row first lays out narrower or shorter.
+    func testAPlacesMapFramesItsPinsAfterItsSizeChanges() async throws {
+        let places = [("Distillery", 43.6503, -79.3596), ("Bentway", 43.6379, -79.4060), ("Museum", 43.6677, -79.3948), ("Arena", 43.6435, -79.3791)]
+        let pins = places.map { ["id": $0.0, "title": $0.0, "latitude": $0.1, "longitude": $0.2] as [String: Any] }
+        let block = try JSONDecoder().decode(CantripCard.Block.self, from: JSONSerialization.data(withJSONObject: ["type": "map", "pins": pins]))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        func mapView(_ view: UIView) -> MKMapView? { (view as? MKMapView) ?? view.subviews.lazy.compactMap(mapView).first }
+        let points = places.map { MKMapPoint(CLLocationCoordinate2D(latitude: $0.1, longitude: $0.2)) }
+        var opened: [Double: Double] = [:]
+        for sizes in [[370.0], [900], [60, 370], [200, 370], [900, 370], [370, 900]] {
+            let window = UIWindow(windowScene: scene)
+            window.frame = CGRect(x: 0, y: 0, width: sizes[0], height: 300)
+            window.rootViewController = UIHostingController(rootView: CantripCardMapView(block: block, legend: nil))
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true; window.rootViewController = nil }
+            for size in sizes.dropFirst() {
+                window.layoutIfNeeded()
+                window.frame.size.width = size
+            }
+            try await Task.sleep(for: .seconds(2.5))
+            let map = try XCTUnwrap(mapView(window), "no map at \(sizes)")
+            let shown = map.visibleMapRect
+            XCTAssertTrue(points.allSatisfy(shown.contains), "a place is off the map at \(sizes)")
+            guard sizes.count > 1 else { opened[sizes[0]] = shown.width; continue }
+            XCTAssertEqual(shown.width / (try XCTUnwrap(opened[sizes[1]])), 1, accuracy: 0.1, "zoomed differently than a map opened at that size: \(sizes)")
+        }
     }
 }

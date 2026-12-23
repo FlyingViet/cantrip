@@ -221,6 +221,16 @@ CONTRACTS = [
          "frameTime: nil"),
     ),
     Contract(
+        "contract-places-map-fits-its-new-size",
+        "a places map frames its pins after it has taken a new size, not while it still has the old one",
+        [("Clients/CantripIOS/Sources/CantripCards.swift",
+          [".onGeometryChange(for: CGSize.self) { $0.size } action: { mapSize = $0 }",
+           ".task(id: mapSize) {", "Task.sleep(for: .milliseconds(50))) != nil else { return }"])],
+        ("Clients/CantripIOS/Sources/CantripCards.swift",
+         "action: { mapSize = $0 }",
+         "action: { mapSize = $0; fit(pins) }"),
+    ),
+    Contract(
         "contract-familiar-root-observers-off-body",
         "FamiliarRootView.body hands its change observers to FamiliarRootObservers so its Release arm64 frame stays under the stack audit's 24-alloca limit",
         [("Clients/CantripFamiliar/Sources/FamiliarRootView.swift",
