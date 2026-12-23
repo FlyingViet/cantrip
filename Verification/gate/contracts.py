@@ -778,6 +778,15 @@ CONTRACTS = [
         ("Sources/Cantrip/CantripHomeDoneWhen.swift", "guard !asked, let again", "guard let again"),
     ),
     Contract(
+        "contract-done-when-check-failure-is-not-unproven-work",
+        "a Done when check that failed is saved as checkFailed and gives the work no acceptance of its own",
+        [("Sources/Cantrip/CantripHomeDelegation.swift", ["checkFailed ? CantripHomeDoneWhen.checkFailedState"]),
+         ("Sources/Cantrip/HarnessHandoff.swift",
+          ["if checkFailed { return evidence.isEmpty ? nil : .partiallyVerified }"])],
+        ("Sources/Cantrip/HarnessHandoff.swift", "evidence.isEmpty ? nil : .partiallyVerified }",
+         "evidence.isEmpty ? .unverified : .partiallyVerified }"),
+    ),
+    Contract(
         "contract-release-train-blames-and-holds",
         "the train installs only on a clear readiness, finds a failing child by halving and tests the target "
         "itself before blaming the first child, needs trust, and doesn't re-run a returned child's unchanged branch",

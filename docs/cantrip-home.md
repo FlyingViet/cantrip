@@ -191,7 +191,11 @@ back for those.
 Every quote the checker gives as evidence has to be in the replies word for word;
 only formatting (backticks, bold, table bars, quote marks, dashes) may differ, so a
 changed number or commit ID never counts. A verdict with a quote that isn't there is
-asked for once more, naming that quote, at most once per check.
+asked for once more, naming that quote, at most once per check. A check that still
+fails, or can't run at all, says nothing about the work: the card reads "Done
+when not confirmed. The check itself failed…", the history entry is `checkFailed`, `cantrip handoffs
+--json` has `doneWhenCheckFailed`, and telemetry counts it as "check failed" with
+no acceptance, apart from handoffs whose proof is missing.
 
 When every cloud router in the fallback order fails (all at their quotas), a model
 on your own server grades instead, under the same evidence and approval rules, and

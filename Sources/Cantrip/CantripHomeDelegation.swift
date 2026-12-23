@@ -1232,13 +1232,16 @@ final class CantripHomeDelegations {
             let outcome: CantripHomeDoneWhen.Outcome
             var issue: CantripHomeDoneWhen.Verdict.Issue?
             var gradedBy: String?
+            var checkFailed = false
             switch verdict {
             case .success(let verdict):
                 issue = verdict.issue
                 gradedBy = verdict.gradedBy
                 let repeated = sendBacks > 0 && next.doneWhenNote == verdict.detail
                 outcome = CantripHomeDoneWhen.outcome(of: verdict, sendBacks: sendBacks, canSendBack: !repeated)
-            case .failure(let error): outcome = .unchecked("The check didn't run (\(error.localizedDescription)).")
+            case .failure(let error):
+                checkFailed = true
+                outcome = .unchecked("The check didn't run (\(error.localizedDescription)).")
             }
             func complete(_ state: CantripHomeDoneWhen.State, _ reason: String?, waiting: CantripHomeDoneWhen.Waiting? = nil) {
                 let note = CantripHomeDoneWhen.note(reason, gradedBy: gradedBy)
@@ -1249,7 +1252,8 @@ final class CantripHomeDelegations {
                 next.doneWhenNote = note
                 next.doneWhenWaiting = waiting
                 next.doneWhenHistory = CantripHomeDoneWhen.appending(
-                    .init(at: now, state: CantripHomeDoneWhen.label(state, waiting: waiting, issue: issue) ?? state.rawValue,
+                    .init(at: now, state: checkFailed ? CantripHomeDoneWhen.checkFailedState
+                              : CantripHomeDoneWhen.label(state, waiting: waiting, issue: issue) ?? state.rawValue,
                           note: note, recheck: false), to: next.doneWhenHistory)
                 recordFinalHandoff(next, now: now)
             }
@@ -1278,7 +1282,7 @@ final class CantripHomeDelegations {
                 Log.write("home: handoff \(next.id) sent back to its tab (Done when not met, \(sendBacks + 1) of \(CantripHomeDoneWhen.maximumSendBacks))")
             }
             if let label = CantripHomeDoneWhen.label(next.doneWhenState, waiting: next.doneWhenWaiting) {
-                Log.write("home: handoff \(next.id) Done when \(label)")
+                Log.write("home: handoff \(next.id) Done when \(checkFailed ? CantripHomeDoneWhen.checkFailedState : label)")
             }
             return next
         }
@@ -1694,6 +1698,8 @@ final class CantripHomeDelegations {
                 if let waiting = handoff.doneWhenWaiting, handoff.doneWhenState == .notMet {
                     outcome = "Done when waiting on \(waiting == .user ? "the user" : waiting == .install ? "an install" : "a scheduled run") "
                         + "(\(handoff.doneWhenNote ?? "")). " + outcome
+                } else if CantripHomeDoneWhen.checkFailed(handoff.doneWhenState, history: handoff.doneWhenHistory) {
+                    outcome = "Done when check failed to run, so the work is neither confirmed nor missing proof (\(handoff.doneWhenNote ?? "")). " + outcome
                 } else if handoff.doneWhenState == .notMet || handoff.doneWhenState == .unchecked {
                     outcome = "Done when NOT confirmed (\(handoff.doneWhenNote ?? "")). " + outcome
                 }

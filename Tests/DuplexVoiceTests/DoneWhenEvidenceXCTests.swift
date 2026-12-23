@@ -4,8 +4,9 @@ import XCTest
 
 /// Verdicts the Done when checker's quote check threw away on 2026-12-22, with names and IDs
 /// replaced: a quote copied without its backticks is evidence, a stitched or reworded one is asked
-/// for once more, and an altered or invented one never counts. Real input builder,
-/// router and parser; only the router CLI is a script.
+/// for once more, and an altered or invented one never counts. A check that fails is recorded as
+/// that, apart from work without proof. Real input builder, router, parser and handoff record;
+/// only the router CLI is a script.
 @MainActor
 final class DoneWhenEvidenceXCTests: XCTestCase {
     private typealias Check = CantripHomeDoneWhen
@@ -203,5 +204,107 @@ final class DoneWhenEvidenceXCTests: XCTestCase {
         ]
         for quote in altered { XCTAssertFalse(Check.grounded(quote, in: [reply]), quote) }
         XCTAssertTrue(altered.contains { Self.groundedBefore($0, in: [reply]) }, "the old match let some of these through")
+    }
+
+    // MARK: Recording
+
+    private final class TabBackend: Backend {
+        let kind: BackendKind = .copilot
+        var sink: ((BackendEvent) -> Void)?
+        func isAvailable() -> Bool { true }
+        func send(_ request: BackendRequest, workdir: String, onEvent: @escaping (BackendEvent) -> Void) { sink = onEvent }
+        func cancel() { sink = nil }
+        func reset() {}
+    }
+
+    /// A handoff whose tab finished with `reply`, checked by `provider` through the real turn-end path.
+    private func finished(reply: String, checkedBy provider: MessageRouter.Provider) async throws -> (CantripHomeDelegation, HarnessTelemetryRecord, String) {
+        func session(_ id: UUID = UUID(), _ backend: TabBackend = TabBackend()) -> ChatSession {
+            let made = ChatSession(id: id, copilotBackend: backend, backendOverrides:
+                Dictionary(uniqueKeysWithValues: BackendKind.allCases.map { ($0, backend as Backend) }))
+            made.messages = []
+            return made
+        }
+        let home = session(ChatSession.cantripHomeID), tab = session()
+        let manager = SessionManager(homeSession: home, familiarSession: session(ChatSession.familiarID),
+                                     homeBackgroundSession: session(ChatSession.cantripHomeBackgroundID))
+        manager.sessions = [tab]
+        let upcoming = HomeUpcoming()
+        upcoming.store = UpcomingStore(url: directory.appendingPathComponent("upcoming-\(UUID()).json"))
+        manager.upcoming = upcoming
+        let real = Check.check
+        Check.check = { input, _ in try await real(input, provider) }
+        defer {
+            Check.check = real
+            home.cancel()
+            tab.cancel()
+        }
+        var asked = ChatMessage(role: .user, text: "Goal: Fix the queue\n\nDone when: The change is proved.", runID: UUID())
+        asked.threadID = asked.id
+        var said = ChatMessage(role: .assistant, text: reply, runID: asked.runID)
+        said.threadID = asked.id
+        tab.messages = [asked, said]
+        var handoff = CantripHomeDelegation(tabID: tab.id, tabTitle: "Queue", summary: "Fix the queue", prompt: asked.text,
+                                            createdAt: Date(), anchorMessageID: nil)
+        handoff.tabMessageID = asked.id
+        handoff.status = .running
+        handoff.doneWhenSendBacks = Check.maximumSendBacks   // a miss is reported, not sent back
+        var card = ChatMessage(role: .assistant, text: "Handing off.")
+        card.delegations = [handoff]
+        home.messages = [card]
+        let delegations = CantripHomeDelegations.shared
+        delegations.attach(manager: manager)
+        delegations.refresh()
+        let store = HarnessTelemetryStore.shared
+        let key = store.anonymizedID(handoff.id.uuidString, prefix: "handoff")
+        let deadline = Date().addingTimeInterval(30)
+        while Date() < deadline {
+            if let now = home.messages.flatMap(\.delegations).first(where: { $0.id == handoff.id }), !now.isActive,
+               let row = store.loadRecords(since: handoff.createdAt.addingTimeInterval(-5)).last(where: { $0.handoffKey == key }) {
+                return (now, row, delegations.homeRecentHandoffsData)
+            }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        throw MessageRoutingError.timeout
+    }
+
+    func testAFailedCheckIsRecordedApartFromUnprovenWork() async throws {
+        let reply = Self.unformatted[0].reply
+        let (failed, failedRow, failedLine) = try await finished(reply: reply, checkedBy: router("fails", [answer(["Reached the title screen at 60 FPS"])]))
+        let (unproven, unprovenRow, unprovenLine) = try await finished(reply: "All done.", checkedBy: router("misses", [answer([], met: false)]))
+
+        // The handoff: a value older builds read, with the failure named beside it.
+        XCTAssertEqual(failed.doneWhenState, .unchecked)
+        XCTAssertEqual(failed.doneWhenHistory?.map(\.state), ["checkFailed"])
+        XCTAssertTrue(Check.checkFailed(failed.doneWhenState, history: failed.doneWhenHistory))
+        XCTAssertEqual(unproven.doneWhenState, .notMet)
+        XCTAssertEqual(unproven.doneWhenHistory?.map(\.state), ["missingEvidence"])
+        XCTAssertFalse(Check.checkFailed(unproven.doneWhenState, history: unproven.doneWhenHistory))
+
+        // Telemetry: no word on the work for one, unverified work for the other.
+        XCTAssertEqual(failedRow.doneWhenStanding, "checkFailed")
+        XCTAssertNil(failedRow.acceptance)
+        XCTAssertEqual(failedRow.doneWhenChecked, false)
+        XCTAssertEqual(unprovenRow.doneWhenStanding, "failed")
+        XCTAssertEqual(unprovenRow.acceptance, .unverified)
+        XCTAssertEqual(unprovenRow.doneWhenChecked, true)
+
+        // What Home and the card say.
+        XCTAssertTrue(failedLine.contains("Done when check failed to run"), failedLine)
+        XCTAssertFalse(failedLine.contains("Done when NOT confirmed"), failedLine)
+        XCTAssertTrue(unprovenLine.contains("Done when NOT confirmed"), unprovenLine)
+        let card = try XCTUnwrap(CantripHomeHandoffResult(failed, now: Date()))
+        XCTAssertTrue(card.detail.hasPrefix("Done when not confirmed. The check itself failed"), card.detail)
+
+        // Counted apart, and never graded. An undecided check keeps its own count.
+        var stats = CantripHomeProvedLater.Stats()
+        for (handoff, checkFailed) in [(failed, true), (unproven, false)] {
+            stats.add(handoff.doneWhenState, waiting: nil, later: nil, firstTry: false, checkFailed: checkFailed)
+        }
+        stats.add(.unchecked, waiting: nil, later: nil, firstTry: false)
+        XCTAssertEqual(stats.counts, [.checkFailed: 1, .failed: 1, .unchecked: 1])
+        XCTAssertEqual(stats.graded, 1)
+        XCTAssertEqual(CantripHomeProvedLater.Stats.line(stats.json),
+                       "0 met · 1 failed · 0 waiting · 1 unchecked · 1 check failed · first try 0 of 1 graded")
     }
 }

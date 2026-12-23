@@ -371,6 +371,7 @@ extension HarnessTelemetrySummary {
         var parts = ["\(counts["met"] ?? 0) met", "\(counts["failed"] ?? 0) failed",
                      "\(counts["waiting"] ?? 0) waiting" + (kinds.isEmpty ? "" : " (\(kinds.joined(separator: ", ")))"),
                      "\(counts["unchecked"] ?? 0) unchecked"]
+        if let failed = counts["checkFailed"], failed > 0 { parts.append("\(failed) check failed") }
         if let legacy = counts["legacy"], legacy > 0 { parts.append("\(legacy) recorded before the split") }
         parts.append("1st-pass \(doneWhenFirstPassCount)/\(doneWhenCheckedCount) graded")
         return "Done-When handoffs: " + parts.joined(separator: " · ")

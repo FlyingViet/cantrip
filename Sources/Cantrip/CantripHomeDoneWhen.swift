@@ -45,7 +45,7 @@ enum CantripHomeDoneWhen {
     /// One check's result, kept with the handoff (and in the handoff log) so it can be reviewed.
     struct HistoryEntry: Codable, Equatable {
         var at: Date
-        /// `met`, a specific issue or legacy `notMet`, `unchecked` or a waiting label.
+        /// `met`, a specific issue or legacy `notMet`, `unchecked`, `checkFailed` or a waiting label.
         var state: String
         var note: String?
         /// A re-check after a later turn of the tab, rather than the check when it finished.
@@ -56,6 +56,15 @@ enum CantripHomeDoneWhen {
     static func label(_ state: State?, waiting: Waiting?, issue: Verdict.Issue? = nil) -> String? {
         guard let state else { return nil }
         return state == .notMet ? waiting?.label ?? issue?.rawValue ?? state.rawValue : state.rawValue
+    }
+
+    /// The history state of a check that couldn't run or gave no usable verdict. It says nothing
+    /// about the tab's work; the stored `State` stays `unchecked`, which older builds read.
+    static let checkFailedState = "checkFailed"
+
+    /// Whether a handoff stands unchecked because its check failed, rather than being undecided.
+    static func checkFailed(_ state: State?, history: [HistoryEntry]?) -> Bool {
+        state == .unchecked && history?.last?.state == checkFailedState
     }
 
     struct Verdict: Decodable, Equatable {
@@ -387,7 +396,8 @@ enum CantripHomeDoneWhen {
     }
 
     /// The card's line about the check.
-    static func cardLine(state: State?, note: String?, waiting: Waiting? = nil, rechecked: Bool = false) -> String? {
+    static func cardLine(state: State?, note: String?, waiting: Waiting? = nil, rechecked: Bool = false,
+                         checkFailed: Bool = false) -> String? {
         func line(_ lead: String) -> String { "\(lead) \(note ?? "")".trimmingCharacters(in: .whitespaces) }
         switch state {
         case .met?: return line(rechecked ? "Checked against Done when: met after a later turn." : "Checked against Done when: met.")
@@ -398,7 +408,7 @@ enum CantripHomeDoneWhen {
             case .user?: return line("Done when waits for you.")
             case nil: return line("Done when not met.")
             }
-        case .unchecked?: return line("Done when not confirmed.")
+        case .unchecked?: return line("Done when not confirmed." + (checkFailed ? " The check itself failed, which says nothing about the work." : ""))
         case .checking?, nil: return nil
         }
     }

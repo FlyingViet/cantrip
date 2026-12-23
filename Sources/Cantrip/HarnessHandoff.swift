@@ -27,15 +27,18 @@ extension CantripHomeDelegations {
         guard target?.isPrivate != true, target?.isLocalPrivate != true else { return }
         let runs = target.flatMap { Self.measuredRuns(task, messages: $0.messages, others: allHandoffs) }
         let required = HarnessProof.required(for: task.prompt)
-        let checked = task.doneWhenState != nil && task.doneWhenState != .checking
+        // A check that couldn't run is the checker's failure: no verdict, and nothing about the work.
+        let checkFailed = CantripHomeDoneWhen.checkFailed(task.doneWhenState, history: task.doneWhenHistory)
+        let checked = task.doneWhenState != nil && task.doneWhenState != .checking && !checkFailed
         let first = task.doneWhenHistory?.first
         let firstPass = (task.doneWhenSendBacks ?? 0) == 0
             && (first.map { !$0.recheck && $0.state == "met" } ?? (task.doneWhenState == .met && task.doneWhenCheckedThrough == nil))
-        let attempts = (task.doneWhenSendBacks ?? 0) + (checked ? 1 : 0) + (task.doneWhenRechecks ?? 0)
+        let attempts = (task.doneWhenSendBacks ?? 0) + (checked || checkFailed ? 1 : 0) + (task.doneWhenRechecks ?? 0)
         let tabID = task.tabID, id = task.id, start = task.createdAt
         let met = task.doneWhenState == .met && task.status == .completed
         let deferred = task.doneWhenWaiting != nil
-        let standing = CantripHomeProvedLater.standing(task.doneWhenState, waiting: task.doneWhenWaiting, later: task.provedLater)
+        let standing = CantripHomeProvedLater.standing(task.doneWhenState, waiting: task.doneWhenWaiting, later: task.provedLater,
+                                                       checkFailed: checkFailed)
         let waitingFor = CantripHomeProvedLater.waitingKind(task.doneWhenState, waiting: task.doneWhenWaiting,
                                                            later: task.provedLater)
         // A later proof still open keeps the handoff from counting as verified.
@@ -51,8 +54,9 @@ extension CantripHomeDelegations {
             let rows = keys.isEmpty ? [] : HarnessTelemetryStore.latest(
                 store.loadRecords(since: start.addingTimeInterval(-1)), kind: .turn, key: \.runKey
             ).filter { $0.runKey.map(keys.contains) == true }
-            let outcome = Self.handoffAcceptance(required: required, turns: rows, met: met, deferred: deferred || open)
-            if let routeKind, outcome == .verified, let run = runs?.first, ScopedContext.enabled {
+            let outcome = Self.handoffAcceptance(required: required, turns: rows, met: met, deferred: deferred || open,
+                                                 checkFailed: checkFailed)
+            if let routeKind, let outcome, outcome == .verified, let run = runs?.first, ScopedContext.enabled {
                 do {
                     try ContextKnowledge(vault: vault, now: now).recordRoute(routeKind, witness:
                         .init(run: run, tab: owner, date: now, proof: Array(required)), acceptance: outcome)
@@ -67,8 +71,10 @@ extension CantripHomeDelegations {
     }
 
     nonisolated static func handoffAcceptance(required: Set<HarnessProof>, turns: [HarnessTelemetryRecord],
-                                              met: Bool, deferred: Bool) -> HarnessAcceptance {
+                                              met: Bool, deferred: Bool, checkFailed: Bool = false) -> HarnessAcceptance? {
         let evidence = Set(turns.filter { $0.succeeded == true }.flatMap { $0.profile?.observed ?? [] })
+        // Nil, not `unverified`: nobody judged the work. The standing says the check failed.
+        if checkFailed { return evidence.isEmpty ? nil : .partiallyVerified }
         guard met, !deferred else { return evidence.isEmpty ? .unverified : .partiallyVerified }
         if !required.isEmpty && required.isSubset(of: evidence) { return .verified }
         // A positive language-model verdict is not independent proof.

@@ -312,6 +312,8 @@ enum HandoffReport {
                      "note": note(item.note)]
                 },
                 "doneWhenNote": note(record.doneWhenNote),
+                // The check itself couldn't run or gave no usable verdict: nothing about the work.
+                "doneWhenCheckFailed": CantripHomeDoneWhen.checkFailed(record.doneWhen, history: record.doneWhenHistory),
                 "doneWhenRechecks": record.doneWhenRechecks ?? 0,
                 "doneWhenHistory": (record.doneWhenHistory ?? []).map { entry -> [String: Any] in
                     ["at": ISODate.string(from: entry.at), "state": entry.state,
@@ -325,7 +327,8 @@ enum HandoffReport {
             handoffs.append(entry)
             if !record.isActive {
                 stats.add(record.doneWhen, waiting: record.doneWhenWaiting, later: record.provedLater,
-                          firstTry: record.metOnFirstTry)
+                          firstTry: record.metOnFirstTry,
+                          checkFailed: CantripHomeDoneWhen.checkFailed(record.doneWhen, history: record.doneWhenHistory))
             }
         }
 
@@ -400,6 +403,7 @@ enum HandoffReport {
             if handoff["needsInput"] as? Bool == true { status += ", needs your answer" }
             if let position = handoff["queuePosition"] as? Int { status += ", #\(position) in the queue" }
             if let both = handoff["doneWhenSummary"] as? String { status += ", \(both)" }
+            else if handoff["doneWhenCheckFailed"] as? Bool == true { status += ", Done when check failed to run" }
             else if let check = handoff["doneWhen"] as? String { status += ", Done when \(check)" }
             // The status is the latest run's; what failed and was resumed before it is history.
             let earlier = (handoff["runHistory"] as? [[String: Any]] ?? []).compactMap { event -> String? in

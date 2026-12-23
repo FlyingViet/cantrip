@@ -122,7 +122,9 @@ struct CantripHomeHandoffResult: Codable, Equatable {
             // A missed finish line leads the card; a confirmed one follows the outcome.
             let check = CantripHomeDoneWhen.cardLine(state: delegation.doneWhenState, note: delegation.doneWhenNote,
                                                      waiting: delegation.doneWhenWaiting,
-                                                     rechecked: (delegation.doneWhenRechecks ?? 0) > 0)
+                                                     rechecked: (delegation.doneWhenRechecks ?? 0) > 0,
+                                                     checkFailed: CantripHomeDoneWhen.checkFailed(
+                                                         delegation.doneWhenState, history: delegation.doneWhenHistory))
             // Later proofs wait without being a miss ("Done now ✓ · waiting on an install"): their
             // lines stand in for a met check's, and follow a missed one's outcome.
             let later = CantripHomeProvedLater.cardLines(delegation.doneWhenState, waiting: delegation.doneWhenWaiting,

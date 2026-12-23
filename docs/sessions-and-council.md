@@ -676,13 +676,15 @@ tab-derived text out, and `--notes` adds the same lines to the text list.
   says what moved it there even for a Home handoff: `homeRequest` (Home asked),
   `autoFork` or `runInChildTab`.
 
-`doneWhenStats` (and the text list's last line) counts finished handoffs four
+`doneWhenStats` (and the text list's last line) counts finished handoffs five
 ways: **met**, **failed** (evidence missing or a failed check on what the tab
 could prove in its turn, or a later proof observed to fail), **waiting** (on an
-install, a scheduled run, you or time, counted per kind) and **unchecked**
-(no Done when, or the check didn't run). "First try" is out of the graded ones
+install, a scheduled run, you or time, counted per kind), **unchecked** (the
+check couldn't decide) and **checkFailed** (the check couldn't run or gave no
+usable verdict, which says nothing about the work; `doneWhenCheckFailed` on the
+handoff). "First try" is out of the graded ones
 only (met or failed), so a handoff that waits on an install doesn't lower it.
-`cantrip telemetry turns` ends with the same four counts for its window
+`cantrip telemetry turns` ends with the same counts for its window
 (`doneWhenStandingCounts` and `doneWhenWaitingCounts` in `--json`); rows
 recorded before the split are counted apart.
 

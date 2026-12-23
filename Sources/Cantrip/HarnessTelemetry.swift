@@ -75,7 +75,7 @@ struct HarnessTelemetryRecord: Codable, Equatable, Sendable {
     var doneWhenFirstPass: Bool?
     var doneWhenAttempts: Int?
     /// How the finish line stands (`CantripHomeProvedLater.Standing`: met, failed, waiting,
-    /// unchecked) and, when waiting, for what (install, schedule, user, time). Fixed words only.
+    /// unchecked, checkFailed) and, when waiting, for what (install, schedule, user, time). Fixed words only.
     var doneWhenStanding: String?
     var doneWhenWaitingFor: String?
 
@@ -225,7 +225,7 @@ struct HarnessTelemetrySummary: Codable, Equatable, Sendable {
     var trends: [HarnessProfileTrend]?
     var acceptanceCounts: [String: Int]?
     var handoffAcceptanceCounts: [String: Int]?
-    /// Handoffs by how their finish line stands (`met`, `failed`, `waiting`, `unchecked`; `legacy` for
+    /// Handoffs by how their finish line stands (`met`, `failed`, `waiting`, `unchecked`, `checkFailed`; `legacy` for
     /// rows recorded before the split), and the waiting ones by what they wait for.
     var doneWhenStandingCounts: [String: Int]?
     var doneWhenWaitingCounts: [String: Int]?
@@ -493,7 +493,7 @@ final class HarnessTelemetryStore: @unchecked Sendable {
         timestamp: Date = Date()
     ) {
         var rec = HarnessTelemetryRecord(
-            schemaVersion: acceptance == nil ? 1 : 2,
+            schemaVersion: acceptance == nil && standing == nil ? 1 : 2,
             kind: .handoff,
             timestamp: timestamp,
             tabKey: anonymizedID(tabID.uuidString, prefix: "tab"),

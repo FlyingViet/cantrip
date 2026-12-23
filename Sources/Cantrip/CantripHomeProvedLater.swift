@@ -231,18 +231,19 @@ enum CantripHomeProvedLater {
 
     /// A handoff's finish line as a whole, for counting: a miss on a done-now item is the only
     /// `failed` besides a later proof seen failing; waiting on an install, a scheduled run, the user
-    /// or time is its own count; `unchecked` is a check that couldn't decide.
+    /// or time is its own count; `unchecked` is a check that couldn't decide, and `checkFailed` one
+    /// that couldn't run or gave no usable verdict, which says nothing about the work.
     enum Standing: String, CaseIterable {
-        case met, failed, waiting, unchecked
+        case met, failed, waiting, unchecked, checkFailed
     }
 
     static func standing(_ state: CantripHomeDoneWhen.State?, waiting: CantripHomeDoneWhen.Waiting?,
-                         later: [Item]?) -> Standing? {
+                         later: [Item]?, checkFailed: Bool = false) -> Standing? {
         let later = later ?? []
         switch state {
         case .checking?: return nil
         case .notMet? where waiting == nil: return .failed
-        case .unchecked?: return .unchecked
+        case .unchecked?: return checkFailed ? .checkFailed : .unchecked
         case .notMet?: return .waiting
         case .met?, nil:
             if later.contains(where: { $0.state == .failed }) { return .failed }
@@ -321,8 +322,8 @@ enum CantripHomeProvedLater {
         var graded = 0
 
         mutating func add(_ state: CantripHomeDoneWhen.State?, waiting: CantripHomeDoneWhen.Waiting?, later: [Item]?,
-                          firstTry: Bool) {
-            guard let standing = CantripHomeProvedLater.standing(state, waiting: waiting, later: later) else { return }
+                          firstTry: Bool, checkFailed: Bool = false) {
+            guard let standing = CantripHomeProvedLater.standing(state, waiting: waiting, later: later, checkFailed: checkFailed) else { return }
             counts[standing, default: 0] += 1
             if let kind = waitingKind(state, waiting: waiting, later: later) { waitingBy[kind, default: 0] += 1 }
             // First-try acceptance is about the done-now check alone: met, or really missed.
@@ -347,7 +348,7 @@ enum CantripHomeProvedLater {
             let first = json["firstTry"] as? [String: Int] ?? [:]
             return "\(count("met")) met · \(count("failed")) failed · \(count("waiting")) waiting"
                 + (kinds.isEmpty ? "" : " (\(kinds.joined(separator: ", ")))")
-                + " · \(count("unchecked")) unchecked · first try \(first["passed"] ?? 0) of \(first["graded"] ?? 0) graded"
+                + " · \(count("unchecked")) unchecked\(count("checkFailed") > 0 ? " · \(count("checkFailed")) check failed" : "") · first try \(first["passed"] ?? 0) of \(first["graded"] ?? 0) graded"
         }
     }
 
