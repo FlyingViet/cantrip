@@ -6,7 +6,7 @@ import SwiftUI
 /// matching what you type, and the text you had selected and the screenshots Cantrip took as the
 /// panel opened. Cantrip.app answers the searches and supplies the context; a message to this Mac
 /// carries the context as `macContext`, to another Mac the selection goes as text.
-/// The Home window (and Gateway Mac) use `inactive`, which never shows anything.
+/// The Home window uses `inactive`, which never shows anything.
 @MainActor
 final class MacPanelLauncher: ObservableObject {
     static let inactive = MacPanelLauncher()

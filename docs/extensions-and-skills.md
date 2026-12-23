@@ -92,7 +92,7 @@ the AI action switch does not prevent an explicitly invoked skill from acting.
 ## Use your agent's own slash commands and skills
 
 Type `/` in any tab or Cantrip Home composer, on the Mac, in Cantrip Agent, the
-browser Remote, Gateway Mac or the Windows app. Cantrip lists the commands
+browser Remote, the Mac's Home window or the Windows app. Cantrip lists the commands
 that the tab's backend reports in the tab's folder, with a short description:
 
 | Backend | What Cantrip lists | How it asks |

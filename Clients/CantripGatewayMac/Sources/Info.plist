@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Cantrip Gateway Mac</string>
+	<string>Cantrip Home Test Host</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIconName</key>
@@ -20,17 +20,6 @@
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
 	<string>$(MARKETING_VERSION)</string>
-	<key>CFBundleURLTypes</key>
-	<array>
-		<dict>
-			<key>CFBundleURLName</key>
-			<string>com.itzhoang.cantripgateway.mac.links</string>
-			<key>CFBundleURLSchemes</key>
-			<array>
-				<string>cantripagent</string>
-			</array>
-		</dict>
-	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSApplicationCategoryType</key>
@@ -51,14 +40,14 @@
 	<key>NSHumanReadableCopyright</key>
 	<string></string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Cantrip Gateway discovers and connects securely to your paired Cantrip on the local network.</string>
+	<string>Cantrip discovers and connects securely to your paired Cantrip on the local network.</string>
 	<key>NSLocationUsageDescription</key>
-	<string>When you turn on Share location in Settings, Cantrip Gateway sends this Mac's approximate location with each message so answers about weather and places near you are for where you are.</string>
+	<string>When you turn on Share location in Settings, Cantrip sends this Mac's approximate location with each message so answers about weather and places near you are for where you are.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>When you turn on Share location in Settings, Cantrip Gateway sends this Mac's approximate location with each message so answers about weather and places near you are for where you are.</string>
+	<string>When you turn on Share location in Settings, Cantrip sends this Mac's approximate location with each message so answers about weather and places near you are for where you are.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Cantrip Gateway uses the microphone for voice conversations with Cantrip Home.</string>
+	<string>Cantrip uses the microphone for voice conversations with Cantrip Home.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Cantrip Gateway transcribes your speech so you can talk to Cantrip Home hands-free.</string>
+	<string>Cantrip transcribes your speech so you can talk to Cantrip Home hands-free.</string>
 </dict>
 </plist>

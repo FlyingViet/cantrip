@@ -8,7 +8,7 @@ import AppKit
 #endif
 
 // Hardened cross-platform offline runtime for agent-built interactive Spaces.
-// Shared across Cantrip Agent (iPhone / iPhone Duo / iPad), Cantrip Gateway Mac / Cantrip.app,
+// Shared across Cantrip Agent (iPhone / iPhone Duo / iPad), Cantrip.app's Home window,
 // and Familiar. Every Space runs under a unique `cantrip-space://` origin with a strict offline
 // CSP (no outbound fetch/XHR/websockets/subresources), preloaded with responsive UI kit CSS,
 // live viewport/Duo posture sync, anti-overflow auto-fit, and the typed `window.cantrip` bridge.

@@ -78,7 +78,7 @@ struct CantripPrivacyBadge: Decodable, Equatable {
 }
 
 /// The Privacy Gate's decision under a Home prompt: a quiet capsule with the route and why, and the
-/// full reason on tap. Shared by the iPhone and iPad chat and Gateway Mac's Home window.
+/// full reason on tap. Shared by the iPhone and iPad chat and the Mac's Home window.
 struct CantripPrivacyBadgeView: View {
     let badge: CantripPrivacyBadge
     @State private var showingDetail = false

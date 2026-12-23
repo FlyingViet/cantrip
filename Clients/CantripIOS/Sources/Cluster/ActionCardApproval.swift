@@ -85,7 +85,7 @@ extension CantripRemoteModel {
 
     private static func body(_ card: CantripRemoteActionCard) -> Body {
         #if os(macOS)
-        let executor = "Cantrip Gateway Mac"
+        let executor = "Cantrip Home window"
         #else
         let executor = "Cantrip iOS"
         #endif

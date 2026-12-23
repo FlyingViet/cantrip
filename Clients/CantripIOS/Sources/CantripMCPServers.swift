@@ -64,7 +64,7 @@ struct CantripMCPServersContainerView<Leading: View, Extra: View>: View {
     /// A page inside Settings, without its own navigation and Done: one row per server that
     /// opens its sign-in and switches.
     var embedded = false
-    /// More sections at the end (Gateway Mac's local model tools).
+    /// More sections at the end (the Mac Home window's local model tools).
     let extra: Extra
     /// Sections before the servers (Settings' GitHub sign-in).
     let leading: Leading
@@ -119,7 +119,7 @@ struct CantripMCPServersContainerView<Leading: View, Extra: View>: View {
                 if embedded {
                     if let servers = snapshot?.servers, !servers.isEmpty {
                         Section {
-                            // Not keyed by bare name: Gateway Mac's local tools below list the same names.
+                            // Not keyed by bare name: the Mac Home window's local tools below list the same names.
                             ForEach(servers, id: \.settingsRowID) { server in
                                 #if os(macOS)
                                 macRow(server)
@@ -208,7 +208,7 @@ struct CantripMCPServersContainerView<Leading: View, Extra: View>: View {
     }
 
     #if os(macOS)
-    /// Gateway Mac's row, as Cantrip's own Settings shows it: the server's switch, its state and
+    /// The Mac Home window's row, as Cantrip's own Settings shows it: the server's switch, its state and
     /// sign-in, and a switch per backend (and for the tab the sheet was opened from).
     private func macRow(_ server: CantripMCPServer) -> some View {
         VStack(alignment: .leading, spacing: 6) {

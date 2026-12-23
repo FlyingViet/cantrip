@@ -1,7 +1,7 @@
 import XCTest
 @testable import Hermes
 
-/// Task schedules from the Mac: shared by Cantrip Agent and Cantrip Gateway Mac.
+/// Task schedules from the Mac: shared by Cantrip Agent and the Mac's Home window.
 final class CantripHomeScheduleDecodingTests: XCTestCase {
     /// Macs send monthly schedules as `weekdays` plus `monthDay`; a kind this app doesn't know
     /// still decodes, and every task shows the Mac's summary.

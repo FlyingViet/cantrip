@@ -329,7 +329,7 @@ struct CantripBrowserContextAttachment: Identifiable, Equatable, Sendable {
     }
 }
 
-/// Pure presentation rules shared across Familiar, Cantrip iOS, Gateway Mac, and unit tests.
+/// Pure presentation rules shared across Familiar, Cantrip iOS, the Mac's Home window, and unit tests.
 enum CantripBrowserPreviewLogic {
     /// Show the live browser preview only while the assistant reply is actively streaming and has used browser tools.
     static func showsPreview(for activities: [CantripRemoteActivity], live: Bool) -> Bool {

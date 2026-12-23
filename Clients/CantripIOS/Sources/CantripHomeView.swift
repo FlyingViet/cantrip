@@ -28,7 +28,7 @@ enum CantripHomeSection: String, CaseIterable, Identifiable {
     case spaces
     case artifacts
     #if os(iOS)
-    /// The Mac's over-the-air install page; installing is iPhone-only, so Gateway Mac has no tab.
+    /// The Mac's over-the-air install page; installing is iPhone-only, so the Mac's Home window has no tab.
     case builds
     #endif
 

@@ -470,7 +470,7 @@ either matches or the gap goes in section 9.
   `tests/backendPolicy.test.ts`. Validate privileged IPC in the main process.
 - **Paired clients**: the host's Remote API carries backends, models, usage
   (`/api/v1/copilot/usage`) and fallback (`/api/v1/usage-fallback`). Keep new fields additive
-  and optional so older clients still decode them. Then update Cantrip Gateway Mac
+  and optional so older clients still decode them. Then update Cantrip's Home window
   (`Clients/CantripGatewayMac`), Cantrip Agent for iPhone/iPad (`Clients/CantripIOS`),
   Gateway Windows (`Clients/CantripGatewayMac/windows`) and the browser/Mac Remote, in the same
   commit when the change spans them. A host feature isn't
@@ -514,7 +514,7 @@ Then do a live check with the real, signed-in CLI. Record the CLI version and th
 9. About 20 Auto-routing tries; note the success rate.
 10. A Home task and a child tab on the backend.
 11. A background `watch-` agent, if supported: the run stays open and resumes when it ends.
-12. The same tab viewed from Cantrip Agent, Gateway Mac and the browser Remote.
+12. The same tab viewed from Cantrip Agent, the Mac's Home window and the browser Remote.
 
 Delete the test chats and scratch files afterwards, and point any global hook back at the
 installed Cantrip. After the CLI updates itself, repeat items 1, 3 and 11.
@@ -587,7 +587,7 @@ Last live check of Codex: 2026-10-31, `codex-cli 0.166.0`, ChatGPT free plan, th
 window, read without a model call), 10 (Home's policy blocked `sudo` without asking), and a
 shared local MCP server's tool after approval. Item 12 in the running app (build
 `v1.1.12-18`): a Codex tab ran a shell command and a tool from the shared MCP list, and showed the
-same in the browser Remote and Gateway Mac; it found the reply's messages running together (fixed
+same in the browser Remote and the Mac's Home window; it found the reply's messages running together (fixed
 in `6b128bf`). Not run: 6 (15-minute command), 9 (Auto routing is unavailable), 11 (no background
 agents), and item 12 in Cantrip Agent on iPhone.
 

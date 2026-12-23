@@ -280,7 +280,7 @@ model" for a backend that's already there), the arrows reorder them and
 **Remove** drops one. It is Mac-wide, so each change saves right away,
 separately from the tab's Save. A backup at its limit shows when it can be used
 again, the section names every limited backend and model, and **Try every
-backend again** clears them all. Cantrip Agent (iPhone, Duo) and Gateway Mac keep the same
+backend again** clears them all. Cantrip Agent (iPhone, Duo) and the Mac's Home window keep the same
 section in **Settings › Models**, since it's for every tab, not in a tab's Model Settings.
 
 `GET /api/v1/usage-fallback` returns `backends` (the chain's backends in the
@@ -342,7 +342,7 @@ The same **Model Settings** screen has a **Model tiers (all tabs)** section in
 the browser/Mac Remote: pick a backend, then for each tier the models it tries
 in order, each with its effort, with Copilot's token prices beside each model.
 Changes save right away, Mac-wide, separately from the tab's Save; **Reset**
-returns a tier to Cantrip's defaults. Cantrip Agent and Gateway Mac edit it in **Settings ›
+returns a tier to Cantrip's defaults. Cantrip Agent and the Mac's Home window edit it in **Settings ›
 Models › Model tiers**, and their tab Model Settings list Auto, then the tiers, then the
 models grouped by tier.
 
@@ -368,7 +368,7 @@ over 7 days.
 ## Mac settings
 
 Everything you can change about the Mac itself is one list the Mac serves, so
-Cantrip Agent (iPhone, Duo, Watch), Gateway Mac, Cantrip's own Settings window,
+Cantrip Agent (iPhone, Duo, Watch), the Mac's Home window, Cantrip's own Settings window,
 the browser Remote and Windows draw the same settings on the same pages: Macs
 (Remote control, ports, pairing token, Apple Watch route), Models (default
 backend, Act on my behalf, each backend's model, effort and permissions), Tools
@@ -766,8 +766,8 @@ answer. Answers go to the run's own session and the run continues.
 The app icon's badge counts tabs with an alert nobody has looked at yet: a
 finished run, or a question or approval still waiting. A tab counts once however
 many alerts it sends, and a tab that finished while on screen in the Mac panel
-doesn't count. Opening the tab anywhere (the Mac panel, Cantrip Agent, Cantrip
-Gateway Mac) or answering its question lowers the count on every paired device
+doesn't count. Opening the tab anywhere (the Mac panel, Cantrip Agent, the Mac's
+Home window) or answering its question lowers the count on every paired device
 with a silent badge-only push; Cantrip Agent also clears that tab's alerts from
 Notification Center. Clients report an open tab with
 `POST /api/v1/sessions/<id>/seen`, which returns `{"badge": <count>}`; `GET
@@ -862,7 +862,7 @@ above you. Only one page is requested at a time. There is no button to tap; a
 after it succeeds. Older history is not deleted, and expanded history stays open
 while you browse or switch cached tabs.
 Every loaded message includes its complete text. Tool steps come
-complete by default; clients that add `steps=summary` (Cantrip Agent, Gateway Mac
+complete by default; clients that add `steps=summary` (Cantrip Agent, the Mac's Home window
 and the browser remote) get each step whose title, input and output together exceed
 1 KB as a summary: its id, tool, state, a title of at most 512 bytes and
 `detailBytes` (their full size) instead of its input and output. A busy tab's last
@@ -873,7 +873,7 @@ such a step loads it from `GET /api/v1/sessions/{id}/messages/{messageID}/steps/
 content already downloaded. Clients that don't ask (Windows, older apps) keep
 receiving complete steps.
 Reasoning is likewise sent as a summary to clients that add `reasoning=summary`
-(Cantrip Agent, Gateway Mac, the browser remote and Gateway for Windows): a reply
+(Cantrip Agent, the Mac's Home window, the browser remote and Gateway for Windows): a reply
 whose reasoning exceeds 2 KB carries only its step titles, an empty `thinking` and
 `reasoningBytes` (the full size). One long-thinking reply could hold 350 KB of
 reasoning (sent twice, as `thinking` and as steps), so opening its tab took 20
@@ -960,7 +960,7 @@ cap used to discard a busy tab's history on a slow link before it finished, and 
 next poll started over, so the tab never loaded. LAN read deadlines remain 2 seconds
 for small reads and 20 seconds for conversations, and LAN connection establishment
 still times out after 2 seconds. While a tab's conversation is on its way, Cantrip
-Agent and Gateway Mac show the tab's name with **Loading this tab…** (or the error
+Agent and the Mac's Home window show the tab's name with **Loading this tab…** (or the error
 with **Retry**); polling retries a failed read on its own. Cantrip Agent history
 downloads, chat images and the personal mascot do not hold its polling/mutation
 gate, and tab polling continues during a slow download. Uncertain writes are never replayed.
@@ -1004,14 +1004,14 @@ share the entire log unredacted.
 
 Clients poll the Mac: every 1.5 seconds while the tab on screen (or Home) is
 working, and every 5 seconds otherwise, so status for other tabs updates within
-5 seconds. Cantrip Gateway Mac polls every 15 seconds while another app is
+5 seconds. The Mac's Home window polls every 15 seconds while another app is
 frontmost and catches up as soon as it's brought forward. The browser remote
 pauses while its page is hidden, and Cantrip Agent stops in the background.
 
 Responses of 4 KB or more are gzip-compressed (typically 3–4× smaller) for
 clients that send `Accept-Encoding: gzip`. Browsers and the Tailscale route
 ask for it automatically; the native local-network route asks for it with
-current Cantrip Agent, Cantrip Gateway Mac and Mac Remote builds. Older
+current Cantrip Agent, the Mac's Home window and Mac Remote builds. Older
 clients keep receiving uncompressed responses.
 
 `GET /api/v1/home/tasks`, `GET /api/v1/home/artifacts`, `GET /api/v1/home/upcoming`,
@@ -1035,14 +1035,14 @@ stale cards. A client shows a live card's current version and marks it
 "Updating…" while it's older than `staleAfter` (or not read yet) and its run
 finished less than `liveWindow` seconds ago, so an old forecast never reads as
 current. Clients that don't ask get the current cards in the list and a
-revision that includes the live cards'. Cantrip Agent, Gateway Mac, the web
+revision that includes the live cards'. Cantrip Agent, the Mac's Home window, the web
 page and Gateway for Windows ask.
 
 Successful JSON reads (`GET`) also carry a weak `ETag` of the response body
 (before compression). A client that sends it back as `If-None-Match` gets
 `304 Not Modified` with no body while the response is unchanged. Responses stay `Cache-Control: no-store`, so browsers
 keep nothing; only clients that keep their own copy send the header, and others
-always get the full response. Gateway Mac and Cantrip.app's Home window keep
+always get the full response. Cantrip.app's Home window keeps
 the latest answers in memory and revalidate them (on the Tailscale route; the
 local network skips it). The web page and Gateway for Windows keep up to 16
 tagged reads in memory and send their tags on the next read of the same URL.
@@ -1678,7 +1678,7 @@ waiting for an answer.
 - **File a tab:** **Move to Section** in its menu (the Mac panel's tab
   right-click, Cantrip Agent, Gateway, Windows), the **Section** picker in the
   browser's tab settings, or drag a tab onto a section's header (Mac panel,
-  Gateway Mac, Windows, browser). Dropping a tab beside another tab files it in
+  the Mac's Home window, Windows, browser). Dropping a tab beside another tab files it in
   that tab's section. A filed tab moves after the section's last tab.
 - **Manage a section:** its header's menu (**…**, right-click, or touch and
   hold) has Rename, New Tab Here, Move Up/Down (Left/Right in the Mac panel),
@@ -1687,7 +1687,7 @@ waiting for an answer.
   one with tabs asks first. Its tabs move back to Tabs: deleting a section never
   closes a tab or touches its history.
 - **Reorder sections:** drag a section's header onto another one (onto Tabs
-  moves it last) in the Mac panel, browser, Mac Remote, Gateway Mac and
+  moves it last) in the Mac panel, browser, Mac Remote, the Mac's Home window and
   Windows, or touch and hold it, then drag, in Cantrip Agent. No list shows drag
   handles: touch and hold (or click and drag) the row itself; a still hold
   still opens its menu, which has Move Up/Down. In the browser and Windows, a focused header also moves with
@@ -1714,7 +1714,7 @@ tab's queue under its conversation with each message's suggested plan, **Run in
 child tab** and **Send now**. Child tabs are indented under their parent with
 a line (the browser sidebar) or marked ↳ (the strip) and can't be dragged. The
 parent shows one card per child with an expandable thread and, on a conflict,
-the merge question. Cantrip Agent (iPhone, Duo), Cantrip Gateway Mac and
+the merge question. Cantrip Agent (iPhone, Duo), the Mac's Home window and
 Cantrip Gateway for Windows do the same: plans and **Run in child tab** in the
 queue sheet, indented child rows with a branch mark, the card and the child's
 banner. Older clients show children as ordinary tabs and the card as text.
@@ -1782,7 +1782,7 @@ works. Cantrip's own resume and Done when messages to the tab aren't shown.
 that reply. The thread refreshes while open as replies arrive. The Mac supplies
 the thread, so it opens even when the prompt is in older messages that haven't
 loaded, and a tab's side even after the tab closed (private tabs never show). The
-browser Remote, Cantrip Agent (iPhone, Duo), Cantrip Gateway Mac and Cantrip
+browser Remote, Cantrip Agent (iPhone, Duo), the Mac's Home window and Cantrip
 Gateway for Windows show them; VoiceOver reads the quote as a button, "Reply
 to: …", and the open thread as a modal with a **Close thread** button. There's
 no reply box in the thread: a new message goes to Home as usual.
@@ -1842,7 +1842,7 @@ characters). `state` is `working` while it waits or runs, `needsInput` when that
 tab waits for the user, then `completed`, `failed` or `cancelled`; the card
 updates in place. These cards can appear in any tab, not only Home. The
 browser Remote and the Mac panel label them *Asked …* / *Answer from …*;
-Cantrip Agent, Cantrip Gateway Mac and Cantrip Gateway for Windows show them
+Cantrip Agent, the Mac's Home window and Cantrip Gateway for Windows show them
 with their usual handoff-result labels (*Done in tab*) until they read `kind`.
 There's no Remote endpoint to ask or read a tab: both go through the Mac's
 local `cantrip tab` command.
@@ -1859,7 +1859,7 @@ after the handoff finishes until the merge outcome is final. Its result card's
 `handoffResult` carries `tabID`/`tabTitle` of the child, `parentTabTitle`, and
 `childStatus` once the child's branch has an outcome (it's also the last line
 of `detail`). The browser Remote labels these cards *Working in child tab* /
-*Done in child tab*; Cantrip Agent, Cantrip Gateway Mac and Cantrip Gateway for
+*Done in child tab*; Cantrip Agent, the Mac's Home window and Cantrip Gateway for
 Windows show the child's title and `detail` with their usual labels.
 
 When Home asked for the child tab (`"childTab": true` in its handoff, or
@@ -2303,7 +2303,7 @@ paragraphs, list items and headings, and copies as plain lines. Code blocks and
 images keep their own boxes. Tables are grids: each column is as wide as its
 cells on one line, narrowed to fit the reply by wrapping between words (never
 inside one), and a table too wide even then scrolls sideways. In Cantrip Agent,
-Gateway Mac and the Mac panel each cell selects on its own and its menu adds
+the Mac's Home window and the Mac panel each cell selects on its own and its menu adds
 **Copy Table**, which copies the whole table as tab-separated columns; in the
 browser and Windows clients a selection across the table copies the same way.
 VoiceOver reads each row as its cells in order, each after its column's heading.

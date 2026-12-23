@@ -4,7 +4,7 @@ import XCTest
 @testable import Hermes
 
 /// Progress notes folded above the answer, and a selection across the answer's paragraphs, as
-/// Gateway Mac and the Home window draw them.
+/// The Home window draws them.
 @MainActor
 final class WorkNotesMacRenderTests: XCTestCase {
     private let sessionID = "00000000-0000-0000-0000-0000000000f4"
@@ -117,7 +117,7 @@ final class WorkNotesMacRenderTests: XCTestCase {
         XCTAssertGreaterThan(narrow.height, ideal.height, "Narrow text wraps onto more lines")
     }
 
-    /// A reply in a split view's detail column, as Gateway Mac and the Home window lay it out: the
+    /// A reply in a split view's detail column, as the Home window lays it out: the
     /// split view asks each column for its minimum width, and a reply that answered that with its
     /// full text width sent AppKit into an update-constraints loop that aborted the app at launch.
     func testReplyInSplitViewDetailLaysOutWithoutConstraintLoop() async throws {

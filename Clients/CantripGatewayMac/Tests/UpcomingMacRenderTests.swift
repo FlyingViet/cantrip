@@ -3,7 +3,7 @@ import SwiftUI
 import XCTest
 @testable import Hermes
 
-/// Tasks → Upcoming as Gateway Mac and the Mac's Home window draw it, against made-up items.
+/// Tasks → Upcoming as the Mac's Home window draws it, against made-up items.
 @MainActor
 final class UpcomingMacRenderTests: XCTestCase {
     private let homeID = "00000000-0000-0000-0000-0000000000a2"

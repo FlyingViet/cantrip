@@ -43,7 +43,7 @@ struct CantripMentionHighlight: Equatable {
     }
 }
 
-/// Hardware-keyboard keys for the "@" pop-up on iOS (the Gateway Mac routes the same keys through
+/// Hardware-keyboard keys for the "@" pop-up on iOS (the Mac's Home window routes the same keys through
 /// `MacSlashKeyMonitor`). Only unmodified keys are taken, so Shift-Return keeps its meaning.
 struct CantripMentionKeyPresses: ViewModifier {
     let isActive: Bool

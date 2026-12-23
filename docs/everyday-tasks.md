@@ -27,7 +27,7 @@ window, with no network listener.
 
 ### Use the window with another Mac
 
-The window can also show another Mac's Cantrip, like Cantrip Gateway Mac:
+The window can also show another Mac's Cantrip:
 
 1. In the window, choose **More** (the ⋯ button) › **Settings…**, then **Macs**.
 2. Click **Pair a Mac** and enter the other Mac's pairing token (its Settings ›
@@ -37,8 +37,8 @@ The window can also show another Mac's Cantrip, like Cantrip Gateway Mac:
    now come from that Mac. Choose **This Mac** the same way to come back.
 
 The window remembers the Mac you picked, also after Cantrip restarts. Other
-Macs' pairing tokens stay in this Mac's Keychain (under "Cantrip Home Window",
-apart from Cantrip Gateway Mac's); This Mac needs no token and can't be removed.
+Macs' pairing tokens stay in this Mac's Keychain (under "Cantrip Home Window");
+This Mac needs no token and can't be removed.
 The panel (**Option+Space** in Panel mode) always works with this Mac. The window is built when you build Cantrip with full Xcode
 and xcodegen installed (`make app` builds it from
 `Clients/CantripGatewayMac`). Without them, Cantrip builds with the panel only and the setting

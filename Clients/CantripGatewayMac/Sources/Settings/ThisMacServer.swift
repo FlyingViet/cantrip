@@ -4,8 +4,8 @@ import Security
 /// The Macs Cantrip's Home window (the plug-in inside Cantrip.app) can open: "This Mac", the
 /// Cantrip it runs in, and any other Mac paired from Settings › Macs.
 ///
-/// Other Macs' pairing tokens are Keychain items under the window's own service, apart from Cantrip
-/// Gateway Mac's ("AgentGateway") so neither app is asked about the other's items. This Mac's token
+/// Other Macs' pairing tokens are Keychain items under the window's own service, apart from the
+/// shared code's default ("AgentGateway"). This Mac's token
 /// stays in memory: Cantrip hands it over every time it opens the window.
 enum ThisMacServer {
     static let name = "This Mac"

@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// What opens Settings when the window has no SwiftUI Settings scene: inside Cantrip.app (the Home
-/// window plug-in) the plug-in sets it to its own Settings window. Nil in Cantrip Gateway Mac.
+/// window plug-in) the plug-in sets it to its own Settings window. Nil in the test host.
 private struct MacOpenSettingsKey: EnvironmentKey {
     static let defaultValue: (@MainActor () -> Void)? = nil
 }

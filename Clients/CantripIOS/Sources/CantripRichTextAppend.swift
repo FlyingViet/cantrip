@@ -14,7 +14,7 @@ import AppKit
 /// The iPhone text view still takes each text whole: appending measured worse there.
 ///
 /// Keep this file identical in Sources/Cantrip (the Mac panel) and Clients/CantripIOS/Sources
-/// (iPhone, iPad, Gateway Mac and the Home window), like `CantripRichText.swift`.
+/// (iPhone, iPad and the Mac's Home window), like `CantripRichText.swift`.
 extension CantripRichText {
     /// What `next` has after `current`, when `next` is `current` (same characters, same
     /// attributes) with more text after it. Nil for anything else: a first text, a shorter one, a

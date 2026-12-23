@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Dedicated macOS Familiar Atmosphere workspace inside Cantrip Gateway Mac:
+/// Dedicated macOS Familiar Atmosphere workspace inside Cantrip's Home window:
 /// keeps Cantrip's dev/coding workspace completely separate while bringing the full Option B
 /// Atmosphere experience (Home Concierge with 3-tier dynamic widgets & inline canvases, Mascot
 /// Team Group Chat, Live Widget Spaces with 60/40 split, and Plug-and-Play Connect) to macOS.

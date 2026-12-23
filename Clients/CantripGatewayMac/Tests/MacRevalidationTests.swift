@@ -28,8 +28,8 @@ private final class RevalidationRequestProtocol: URLProtocol {
     }
 }
 
-/// The Mac's poll of a Cantrip host (Gateway Mac, and Cantrip.app's Home window, which builds its
-/// model the same way): the tab list goes out with the tag of the copy it holds, a 304 keeps that
+/// The Mac's poll of a Cantrip host (Cantrip.app's Home window): the tab list goes
+/// out with the tag of the copy it holds, a 304 keeps that
 /// copy, and a changed list replaces it. A Cantrip v1.1.18 Home window, which predates this,
 /// downloaded the full list every 15 s.
 @MainActor
@@ -66,7 +66,7 @@ final class MacRevalidationTests: XCTestCase {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [RevalidationRequestProtocol.self]
         let client = URLSession(configuration: configuration)
-        // As Gateway Mac and the Home window plug-in build it: no saved copy on disk.
+        // As the Home window plug-in builds it: no saved copy on disk.
         let model = CantripRemoteModel(urlSession: client)
         addTeardownBlock { @MainActor in
             model.setAppActive(false)

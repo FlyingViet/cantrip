@@ -75,7 +75,7 @@ extension CantripCLI {
                 object["lanPort"] = lanPort
                 return printJSON(object)
             }
-            print("Pair Cantrip Agent or Cantrip Gateway Mac with \(label) (legacy long-lived token mode)\n")
+            print("Pair Cantrip Agent or another Mac's Cantrip with \(label) (legacy long-lived token mode)\n")
             if showQR, let code = try? QRCode(text: link, correction: .low, maxVersion: 20) {
                 let ansi = isatty(STDOUT_FILENO) != 0
                 for line in code.terminalLines(quietZone: 2, ansi: ansi) { print("  " + line) }
@@ -120,7 +120,7 @@ extension CantripCLI {
             object["lanStatus"] = reply["lanStatus"]
             return printJSON(object)
         }
-        print("Pair Cantrip Agent or Cantrip Gateway Mac with \(label)\n")
+        print("Pair Cantrip Agent or another Mac's Cantrip with \(label)\n")
         if showQR, let code = try? QRCode(text: link, correction: .low, maxVersion: 20) {
             let ansi = isatty(STDOUT_FILENO) != 0
             for line in code.terminalLines(quietZone: 2, ansi: ansi) { print("  " + line) }

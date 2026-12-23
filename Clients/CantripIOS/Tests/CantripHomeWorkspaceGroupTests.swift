@@ -1,7 +1,7 @@
 import XCTest
 @testable import Hermes
 
-/// Grouped workspace lists: pure logic shared by Cantrip Agent and Cantrip Gateway Mac.
+/// Grouped workspace lists: pure logic shared by Cantrip Agent and the Mac's Home window.
 final class CantripHomeWorkspaceGroupTests: XCTestCase {
     private let stages = [
         "Applied", "Recruiter conversation scheduled", "Recruiter screen complete",

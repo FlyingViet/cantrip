@@ -190,7 +190,7 @@ struct SettingsManifestError: Error, LocalizedError {
 }
 
 /// `GET/POST /api/v1/settings`: this Mac's own settings as pages of fields that every client
-/// (iPhone, Duo, Gateway Mac, Cantrip's Settings window, the browser and Windows) draws the same
+/// (iPhone, Duo, the Home window, Cantrip's Settings window, the browser and Windows) draws the same
 /// way, so anything that can be changed on the Mac can be changed from any of them. Keys are the
 /// `cantrip config` names.
 ///

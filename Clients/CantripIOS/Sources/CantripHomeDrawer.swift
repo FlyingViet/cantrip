@@ -352,7 +352,7 @@ struct CantripHomeBackPill: View {
 struct CantripTabHeaderTitle: View {
     let session: CantripRemoteSession?
     let connectionState: CantripRemoteConnectionState
-    /// Leading in the sidebar layout's header, like Gateway Mac's toolbar title.
+    /// Leading in the sidebar layout's header, like the Mac Home window's toolbar title.
     var alignment: HorizontalAlignment = .center
 
     var body: some View {

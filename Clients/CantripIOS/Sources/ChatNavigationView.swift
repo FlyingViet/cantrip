@@ -7,7 +7,7 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
     let canSelectTabs: Bool
     var isReorderingTabs = false
     var allowsSidebar = UIDevice.current.userInterfaceIdiom == .pad
-    /// iPhone Duo unfolded: a Gateway Mac-style sidebar beside (or over) the one stack, in place
+    /// iPhone Duo unfolded: a Mac-style sidebar beside (or over) the one stack, in place
     /// of the drawer. The stack keeps its identity, so drafts and scroll positions survive folding.
     var showsPersistentSidebar = false
     /// The persistent sidebar slides over the chat instead of narrowing it when the window can't

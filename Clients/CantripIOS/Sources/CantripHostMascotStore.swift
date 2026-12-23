@@ -4,7 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Host-synced mascot profile, dynamic pack catalog, and sprite frame cache shared by
-/// Cantrip iOS, Cantrip Gateway Mac, Cantrip Home Window, and Cantrip Familiar.
+/// Cantrip iOS, Cantrip Home Window, and Cantrip Familiar.
 ///
 /// Observes `/api/v1/sessions` (`mascotProfile`, `mascotCatalogRevision`), fetches dynamic packs
 /// from `/api/v1/mascots` without requiring app reinstalls, and pushes name/look edits,

@@ -1,11 +1,11 @@
 import Foundation
 
-/// `Cantrip Gateway Mac --direct-local-check [--url URL] [--model NAME] [--prompt TEXT]`
+/// `Cantrip Home Test Host --direct-local-check [--url URL] [--model NAME] [--prompt TEXT]`
 /// From Terminal: checks direct local mode with this app's own transport and settings (the saved
 /// ones unless overridden), lists the server's local models, confirms the model, and with
 /// `--prompt` streams one reply (without tools). Saves nothing and doesn't open a window.
 ///
-/// `Cantrip Gateway Mac --mcp-check [--server NAME]` lists the MCP servers set up on this Mac,
+/// `Cantrip Home Test Host --mcp-check [--server NAME]` lists the MCP servers set up on this Mac,
 /// starts each one that can run here (or just NAME) the way the app does, lists its tools and
 /// stops it. It calls no tools. Exit status 0 = OK.
 enum DirectLocalCheck {

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Wire snapshot returned by `GET/POST /api/v1/hooks` for Launcher, Gateway Mac,
+/// Wire snapshot returned by `GET/POST /api/v1/hooks` for Launcher, the Mac's Home window,
 /// Windows/Electron Gateway, Cantrip Agent iOS/Duo, and Familiar iOS/Duo.
 struct CantripHooksRemoteSnapshot: Codable, Equatable, Sendable {
     struct HookRow: Codable, Equatable, Identifiable, Sendable {

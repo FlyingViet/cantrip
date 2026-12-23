@@ -25,7 +25,7 @@ extension SessionTabTests {
 
         var report = CantripVersionReport(runningIdentity: "v1.1.12-18-gc0873c6-dirty", runningDate: "2026-10-31T20:16:00Z")
         report.latest = CantripBuildVersion(identity: "v1.1.12-12-g8f2e45b")
-        report.latestSubject = "Pin Cantrip Gateway Mac with Codex's limits on the usage screen and a much longer subject line"
+        report.latestSubject = "Pin Cantrip's Home window with Codex's limits on the usage screen and a much longer subject line"
         report.latestDate = Date()
         report.source = CantripBuildVersion(identity: "v1.1.12-19-gabc1234")
         report.runningBehind = 0

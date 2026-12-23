@@ -1337,7 +1337,7 @@ enum RemoteLANStatusText {
         let direct = addresses.map { "\($0):\(status.port)" }
         return direct.isEmpty
             ? "Encrypted local-network port \(status.port). Add <this Mac's IP>:\(status.port) as the direct address in Cantrip Agent."
-            : "Direct address: \(direct.joined(separator: " or ")). Add it to a Cantrip Agent or Gateway Mac profile with this Mac's pairing token; Tailscale subnet routes reach it away from home."
+            : "Direct address: \(direct.joined(separator: " or ")). Add it with this Mac's pairing token in Cantrip Agent, or in another Mac's Cantrip under Settings › Macs; Tailscale subnet routes reach it away from home."
     }
 }
 

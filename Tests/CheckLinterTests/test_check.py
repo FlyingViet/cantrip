@@ -670,6 +670,18 @@ class SwiftUIStackAndMacWindowRuleTests(unittest.TestCase):
             findings = chk.check_swift_self_shadow(root)
             self.assertEqual([(f.rule, f.line) for f in findings], [("swift-self-shadow", 1), ("swift-self-shadow", 2)])
 
+    def test_the_retired_mac_app_may_only_be_named_as_retired(self) -> None:
+        name = "Cantrip Gateway" + " Mac"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            _write(root, "docs/good.md", f"The standalone {name} app is retired.\nClients/CantripGatewayMac\n")
+            self.assertEqual(chk.check_retired_mac_app(root), [])
+            _write(root, "docs/bad.md", f"First line\nOpen {name} on your Mac.\n")
+            self.assertEqual([(f.rule, f.line) for f in chk.check_retired_mac_app(root)], [("retired-mac-app", 2)])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(len(chk.check_retired_mac_app(Path(tmp))), 1)  # not a checkout: never a silent pass
+
     def test_release_arm64_disassembly_stack_analyzer_flags_bloat(self) -> None:
         import importlib.machinery
         import importlib.util

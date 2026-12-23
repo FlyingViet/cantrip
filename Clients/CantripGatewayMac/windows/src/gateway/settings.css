@@ -1,4 +1,4 @@
-/* The Settings window: 7-page sidebar + unified search + scrollable detail pane (matches Gateway Mac & unfolded Duo). */
+/* The Settings window: 7-page sidebar + unified search + scrollable detail pane (matches the Mac's Home window & unfolded Duo). */
 .settings-window { height: 100%; display: flex; flex-direction: column; background: var(--window); }
 .settings-titlebar { flex: none; display: flex; align-items: center; justify-content: center; height: 38px; -webkit-app-region: drag; border-bottom: 0.5px solid var(--separator); background: #252628; }
 .settings-title { font: 600 13px var(--font-display); color: var(--secondary); }

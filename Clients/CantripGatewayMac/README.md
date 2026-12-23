@@ -67,26 +67,23 @@ never touch Cantrip's saved servers.
 
 ## Connect to Cantrip
 
-Cantrip Gateway Mac is a client for [Cantrip](https://github.com/FlyingViet/cantrip), the
-agent harness. Cantrip runs the agents and owns every tab, queue and Home task on the Mac
-that does the work; this app pairs with it and shows those live sessions. It can run on
-that same Mac or on another one.
+The Home window opens on the Cantrip it runs in and needs no pairing for that. It is also a client
+for [Cantrip](https://github.com/FlyingViet/cantrip) on another Mac: Cantrip runs the agents and
+owns every tab, queue and Home task on the Mac that does the work; the window pairs with it and
+shows those live sessions.
 
-**On the Mac running Cantrip:**
+**On the other Mac:**
 
 1. Install Cantrip ([quick start](https://github.com/FlyingViet/cantrip#quick-start)) and
    set up one AI backend.
 2. Press **Option+Space**, open the **gear** and check **Remote control daemon**, then
-   **Cantrip Home** (this app opens on Home).
+   **Cantrip Home** (the window opens on Home).
 3. Click **Copy pairing token**. It gives full control of that Mac's agents, so keep it
    private; **Regenerate** disconnects every paired client.
 
-**In Cantrip Gateway Mac:** open **Settings (⌘,) › Macs › Pair a Mac**, paste the **Pairing
+**In the Home window:** open **Settings (⌘,) › Macs › Pair a Mac**, paste the **Pairing
 token**, fill in a route (the direct address and Tailscale only are under **Advanced**) and
-click **Pair**. The first Mac you pair becomes the active one; switch to another from its page
-in **Macs**. Or run `cantrip pair` on the host and open the `cantripagent://pair` link
-it prints on this Mac: Cantrip Gateway shows the host and its routes and saves nothing until
-you click **Pair**.
+click **Pair**. Switch between Macs from their pages in **Macs**.
 
 | Route | Use it when | What to enter |
 |---|---|---|
@@ -222,7 +219,7 @@ Live Activities. Tab ages and outcomes need Cantrip host e8e5c0b or later.
 ## Local model on this Mac (direct, not synced)
 
 **On This Mac › Local Model** in the sidebar (⌘4) chats with a model served on the Mac
-running Cantrip Gateway Mac, straight from the app. It works without a paired Cantrip, for
+running Cantrip, straight from the window. It works without a paired Cantrip, for
 example on a laptop with [Ollama](https://ollama.com) or
 [mlx-serve](https://github.com/ddalcu/mlx-serve) and no Cantrip host.
 
@@ -284,14 +281,15 @@ model is told you declined). Each call and its result is kept under the reply's
   send when turned-on tools would take more than 60% of the context window. Results are cut to
   about a third of the window, and earlier turns' results to 600 characters.
 - Tools run with your access. A server that scripts another app (apple-mail drives Mail with
-  AppleScript) makes macOS ask once whether Cantrip Gateway Mac may control that app.
+  AppleScript) makes macOS ask once whether Cantrip may control that app.
 - Tool lists are cached in the same `DirectLocal` folder (`mcp-tools.json`) and reloaded when a
   server's command changes.
 
-To check the connection from Terminal without opening a window (nothing is saved):
+To check the connection from Terminal without opening a window (nothing is saved), use the test
+host from `make build`:
 
 ```sh
-"/Applications/Cantrip Gateway Mac.app/Contents/MacOS/Cantrip Gateway Mac" \
+"build/Debug/Build/Products/Debug/Cantrip Home Test Host.app/Contents/MacOS/Cantrip Home Test Host" \
   --direct-local-check --url http://127.0.0.1:11434 [--model NAME] [--prompt "Say hi"]
 ```
 

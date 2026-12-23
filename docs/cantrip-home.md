@@ -5,7 +5,7 @@
 Cantrip Home is an optional, permanent session that runs your Mac from one
 conversation. It powers the focused **Chat / Tasks / Artifacts** mode in
 [Cantrip Agent](../Clients/CantripIOS/) (iPhone/iPad) and
-[Cantrip Gateway Mac](../Clients/CantripGatewayMac/), and is
+the Mac's [Home window](../Clients/CantripGatewayMac/), and is
 the pinned first tab in the browser remote. It stays hidden from the ordinary
 Mac and Remote tab lists.
 
@@ -55,7 +55,7 @@ Home shows one card per handoff. It starts under Home's reply with the tab's
 live status. When the tab needs the user's answer, finishes, fails or is
 stopped, Cantrip posts the handoff's result card into Home's chat and the
 earlier card is hidden. The result card shows the tab's question, outcome or
-error and a link to the tab (Cantrip Agent, Cantrip Gateway Mac and the browser
+error and a link to the tab (Cantrip Agent, the Mac's Home window and the browser
 remote). Later states, including working again after an answer, update that
 card in place. It never interrupts a Home reply, and its tab text is shown as
 data that Home's model never reads back as its own words.
@@ -363,7 +363,7 @@ Workspace tasks use a validated declarative schema for native list, detail and
 edit screens; their records can be updated conversationally or through the
 mobile UI. A workspace list can be grouped by a choice field
 (`list.groupField`, optionally `list.groups`) into collapsible sections with
-live record counts on Cantrip Agent, Cantrip Gateway Mac and the browser
+live record counts on Cantrip Agent, the Mac's Home window and the browser
 remote's Tasks panel:
 
 ```json
@@ -485,7 +485,7 @@ the tab), with each task's card as the tab shows it: status, what it's doing
 and its time, and **Stop**. Clients' tab lists mark those tabs ("2 in
 background", or ⚙ 2 where the row is one line), and the **Background jobs**
 row counts them with a line such as "3 in tabs". This is on Cantrip Agent
-(iPhone and Duo), Gateway Mac, Gateway for Windows, the browser Remote and
+(iPhone and Duo), the Mac's Home window, Gateway for Windows, the browser Remote and
 Cantrip for Windows' read-only Home window (which lists them without Stop).
 
 `GET /api/v1/home/background` carries them as `tabTasks`: `[{tabID, tabTitle,

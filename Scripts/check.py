@@ -1796,6 +1796,27 @@ def check_swift_self_shadow(root: Path) -> list[Finding]:
     return findings
 
 
+RETIRED_MAC_APP = "gateway" + " mac"
+RETIREMENT_WORDS = re.compile(r"standalone|retired|retiring|decommissioned|formerly", re.IGNORECASE)
+
+
+def check_retired_mac_app(root: Path) -> list[Finding]:
+    """The standalone Mac client is retired: only lines that say so may name it."""
+    listing = subprocess.run(["git", "grep", "-n", "-I", "-i", "--untracked", RETIRED_MAC_APP],
+                             cwd=root, capture_output=True, text=True)
+    if listing.returncode not in (0, 1):
+        return [Finding("retired-mac-app", ".", 0, f"git grep failed: {listing.stderr.strip()}",
+                        "Run make check inside a git checkout.")]
+    findings: list[Finding] = []
+    for row in listing.stdout.splitlines():
+        path, line, text = row.split(":", 2)
+        if not RETIREMENT_WORDS.search(text):
+            findings.append(Finding(
+                "retired-mac-app", path, int(line), "Names the retired standalone Mac client.",
+                "Say Cantrip's Home window (embedded in Cantrip.app), or say on that line that the app is retired."))
+    return findings
+
+
 def run_all_checks(
     root: Path,
     base_ref: str | None = None,
@@ -1821,6 +1842,7 @@ def run_all_checks(
     findings.extend(check_voice_mic_startup_auth(root))
     findings.extend(check_turn_contract(root))
     findings.extend(check_swift_self_shadow(root))
+    findings.extend(check_retired_mac_app(root))
 
     if run_typecheck:
         changed = _changed_files(root, base_ref) if not force_typecheck else set()

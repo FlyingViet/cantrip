@@ -212,7 +212,7 @@ runs stay one at a time.
 ### Send now
 
 A queued message has a **Send now** action on the Mac (the arrow button on its
-row), in Cantrip Agent and in Cantrip Gateway Mac. It delivers the message
+row), in Cantrip Agent and in the Mac's Home window. It delivers the message
 without waiting for the current work. A busy Copilot task moves whatever step
 it was blocked on (a long command or a synchronous agent) to the background and
 keeps background agents running. Commands, councils and backends without live

@@ -16,7 +16,7 @@ struct ChatDisplayTraits: Equatable {
     var isHingeOpen = false
 
     /// iPhone Duo unfolded, upright or on its side: a navigation rail on the right (sidebar toggle,
-    /// model and app settings, the chat's actions), and a Gateway Mac-style sidebar can show beside
+    /// model and app settings, the chat's actions), and a Mac-style sidebar can show beside
     /// the chat. Folded windows and other iPhones keep the iPhone layout.
     var isUnfoldedDuo: Bool { allowsSidebarLayout && !isFolded && (hasVerticalBar || isHingeOpen) }
 

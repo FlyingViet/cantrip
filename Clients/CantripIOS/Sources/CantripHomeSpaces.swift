@@ -6,7 +6,7 @@ import AppKit
 #endif
 
 // Home's Spaces tab and interactive Space runner for Cantrip Agent (iPhone, iPhone Duo, iPad)
-// and Cantrip Gateway Mac / Cantrip.app. Lists agent-built interactive Spaces from `/api/v1/home/spaces`,
+// and Cantrip.app's Home window. Lists agent-built interactive Spaces from `/api/v1/home/spaces`,
 // lets you build new Spaces via Cantrip Home Chat, and runs each Space inside an isolated offline
 // `cantrip-space://` WKWebView with live state sync, confirmed actions, hot-reload, and Duo auto-scaling.
 

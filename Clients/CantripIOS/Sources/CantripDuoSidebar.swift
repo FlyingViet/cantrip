@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The app's one left menu, modelled on Gateway Mac's sidebar: Pip and Cantrip Home, Home's sections,
+/// The app's one left menu, modelled on the Mac Home window's sidebar: Pip and Cantrip Home, Home's sections,
 /// Background jobs, and project tabs (Active/Busy/Pinned surfaced above auto-collapsed Idle tabs),
 /// with the connection at the bottom. Slash commands stay in the composer's `/` autocomplete list.
 /// It sits beside the chat on the unfolded iPhone Duo (or over it, upright), and is the tab drawer's

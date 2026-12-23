@@ -217,7 +217,7 @@ enum ChatHeaderStyle {
     case mascot
     /// A project tab inside Home: "‹ Home" pill, centered title and state, glass menu.
     case tab
-    /// iPhone Duo's sidebar layout: Gateway Mac's toolbar, title and state leading, actions trailing.
+    /// iPhone Duo's sidebar layout: the Mac Home window's toolbar, title and state leading, actions trailing.
     case sidebar
 }
 

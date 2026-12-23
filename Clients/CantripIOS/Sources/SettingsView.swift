@@ -4,14 +4,14 @@ import AVFoundation
 /// Settings: a status card, unified prerequisite-aware Search, and 7 semantic destinations
 /// (`SettingsDestination`) projected client-side from the 8 immutable `SettingsManifest` wire pages.
 /// iPhone shows the list and pushes pages with a top-left Back button; an unfolded iPhone Duo uses
-/// hinge-safe split geometry; Gateway Mac uses a balanced sidebar split. Folding preserves the open
+/// hinge-safe split geometry; the Mac's Home window uses a balanced sidebar split. Folding preserves the open
 /// destination, search query, and disclosure focus.
 struct SettingsView: View {
     @ObservedObject var env: HermesEnv
     @ObservedObject var remote: CantripRemoteModel
     let voice: VoiceController
     var canChangeGateway = true
-    /// Gateway Mac's own sections for Tools & Integrations (the local model's MCP tools).
+    /// The Mac Home window's own sections for Tools & Integrations (the local model's MCP tools).
     var macTools: AnyView? = nil
     /// The presenting chat's traits: a sheet's own window never hears the Duo's hinge.
     var displayTraits = ChatDisplayTraits()

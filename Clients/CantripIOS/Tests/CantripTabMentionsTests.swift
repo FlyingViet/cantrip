@@ -289,7 +289,7 @@ final class CantripTabMentionsTests: XCTestCase {
         XCTAssertEqual(CantripMentionCaret.position(in: text, selection: TextSelection(insertionPoint: caret)), caret)
         XCTAssertNil(CantripMentionCaret.position(in: text, selection: TextSelection(range: text.startIndex..<caret)),
                      "a selected range shows no suggestions")
-        // A caret read off the text view (the Gateway Mac): UTF-16 offsets.
+        // A caret read off the text view (the Mac): UTF-16 offsets.
         XCTAssertEqual(CantripMentionCaret.position(in: text, utf16Offset: 3), caret)
         XCTAssertEqual(CantripMentionCaret.position(in: text, utf16Offset: nil), text.endIndex)
         XCTAssertEqual(CantripMentionCaret.position(in: text, utf16Offset: 99), text.endIndex, "from before an edit")

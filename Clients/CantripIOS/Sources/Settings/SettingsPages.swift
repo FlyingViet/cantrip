@@ -371,7 +371,7 @@ struct SettingsWorkspaceMemoryPage: View {
     }
 }
 
-/// Settings › Tools & Integrations: shared MCP servers, Gateway Mac local model tools, Skills,
+/// Settings › Tools & Integrations: shared MCP servers, the Mac Home window's local model tools, Skills,
 /// Cantrip Hooks, GitHub sign-in, OpenAI-compatible API, plus nested Advanced (Code Mode internals
 /// and custom CLI paths).
 struct SettingsToolsPage: View {

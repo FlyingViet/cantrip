@@ -1,11 +1,11 @@
 import AppKit
 import SwiftUI
 
-/// Cantrip's Home window inside the Cantrip menu bar app: the same window as Cantrip Gateway Mac,
-/// built as a plug-in bundle (`CantripHomeWindow.bundle`, macOS 26) that Cantrip.app loads when
+/// Cantrip's Home window inside the Cantrip menu bar app, built as a plug-in bundle
+/// (`CantripHomeWindow.bundle`, macOS 26) that Cantrip.app loads when
 /// its interface is set to Window. Cantrip passes its own server on this Mac (loopback URL and
 /// token) on every open; it shows as "This Mac" in Settings › Macs, where other Macs can be paired
-/// too (see `ThisMacServer`). Nothing is shared with Gateway Mac's server list or Keychain items.
+/// too (see `ThisMacServer`).
 ///
 /// Cantrip calls these class methods by selector after loading the bundle:
 /// `showWithURL:token:` opens or focuses the window, `close` closes it, `isOpen` reports it,
@@ -118,7 +118,7 @@ public final class CantripHomeWindowPlugin: NSObject {
 
 /// One Home window and the models behind it, kept for the life of Cantrip so reopening keeps the
 /// same conversation and drafts. Settings live in their own defaults suite inside Cantrip's
-/// preferences, apart from Cantrip's own keys and from Gateway Mac's saved servers.
+/// preferences, apart from Cantrip's own keys.
 @MainActor
 final class EmbeddedHomeWindowController: NSObject, NSWindowDelegate {
     static let defaultsSuite = "cantrip.home-window"
@@ -213,7 +213,7 @@ final class EmbeddedHomeWindowController: NSObject, NSWindowDelegate {
         if env.executionLane == .home { await remote.selectHome() }
     }
 
-    /// Settings (the same pages as Gateway Mac's), in a window of its own: Cantrip.app has no
+    /// Settings, in a window of its own: Cantrip.app has no
     /// SwiftUI Settings scene for `SettingsLink` to open.
     func showSettings() {
         if settingsWindow == nil {

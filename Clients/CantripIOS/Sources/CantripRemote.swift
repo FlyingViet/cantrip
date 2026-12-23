@@ -813,7 +813,7 @@ final class CantripRemoteModel: ObservableObject {
         if subscribed { completionAlerts.forget(serverID: server.id) }
     }
 
-    /// Gateway Mac: slows polling while another app is frontmost and catches up on return.
+    /// The Mac's Home window: slows polling while another app is frontmost and catches up on return.
     func setFrontmost(_ frontmost: Bool) {
         guard isFrontmost != frontmost else { return }
         isFrontmost = frontmost

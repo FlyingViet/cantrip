@@ -505,7 +505,7 @@ struct CantripBackendSignIn: View {
 }
 
 #if os(macOS)
-/// Gateway Mac's row, as Cantrip's own Settings shows it: name, state and actions, then the details.
+/// The Mac Home window's row, as Cantrip's own Settings shows it: name, state and actions, then the details.
 struct CantripBackendRow: View {
     let status: CantripBackendStatus
     @ObservedObject var store: CantripBackendsStore

@@ -6,7 +6,7 @@ import SwiftUI
 /// margin; the rows after it that stay in its thread share that line (`CantripThreadLine`). A
 /// prompt whose replies other messages split up says "N Replies" under it (the Mac's
 /// `threadReplies`). Either opens the whole thread over the blurred conversation, fetched from the
-/// Mac so it works before older messages have loaded. Shared by iPhone, Duo and Gateway Mac; the
+/// Mac so it works before older messages have loaded. Shared by iPhone, Duo and the Mac's Home window; the
 /// browser Remote and Windows draw the same.
 struct CantripRemoteThreadTag: Decodable, Equatable {
     let id: String

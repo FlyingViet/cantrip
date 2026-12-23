@@ -187,7 +187,7 @@ struct CantripQueueButton: View {
     }
 }
 
-/// Summary-first Queue management sheet shared by Cantrip Agent iOS/Duo, Familiar, and Gateway Mac.
+/// Summary-first Queue management sheet shared by Cantrip Agent iOS/Duo, Familiar, and the Mac's Home window.
 struct CantripQueueView: View {
     enum Mode: Equatable { case browse, selecting, reordering }
 

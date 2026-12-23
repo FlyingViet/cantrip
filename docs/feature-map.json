@@ -311,12 +311,12 @@
     {
       "id": "macos-gateway-home",
       "platform": "macos",
-      "title": "Cantrip Gateway Mac Home Window & Shared Client Suite",
+      "title": "Mac Home Window & Shared Client Suite",
       "ownerPaths": [
         "Clients/CantripGatewayMac/Sources",
         "Clients/CantripIOS/Sources"
       ],
-      "navigation": "Open Cantrip Home window (or Cantrip Gateway Mac.app) -> sidebar, chat, tasks, upcoming, spaces, and mascot views.",
+      "navigation": "Open Cantrip Home window -> sidebar, chat, tasks, upcoming, spaces, and mascot views.",
       "driver": "shell-test",
       "spec": {
         "command": ["make", "-C", "Clients/CantripGatewayMac", "test"]

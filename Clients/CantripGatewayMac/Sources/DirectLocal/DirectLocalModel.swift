@@ -483,7 +483,7 @@ struct DirectLocalStore {
 
     static var standardDirectory: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return base.appendingPathComponent(Bundle.main.bundleIdentifier ?? "Cantrip Gateway Mac", isDirectory: true)
+        return base.appendingPathComponent(Bundle.main.bundleIdentifier ?? "Cantrip", isDirectory: true)
             .appendingPathComponent("DirectLocal", isDirectory: true)
     }
 

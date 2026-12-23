@@ -136,7 +136,7 @@ as a small badge under each Home request (**Would run locally · secrets**), and
 changes nothing. The run uses the same backend, prompt, MCP servers and tools,
 with no approval cards and no wait; the decision is made beside the send. Switch
 to **Enforce** in **Settings › Agent policy › Privacy Gate** (Mac, browser
-Remote, iPhone and Gateway Mac) when you're ready. Windows shows the badges.
+Remote, iPhone and the Mac's Home window) when you're ready. Windows shows the badges.
 
 How it decides, first match wins:
 

@@ -171,7 +171,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.itzhoang.hermbot.tests
         GENERATE_INFOPLIST_FILE: YES
   # Apple Watch app: talk to Cantrip Home through the Mac. Kept out of Sources/ and Shared/,
-  # which Cantrip Gateway Mac also compiles.
+  # which the Mac's Home window also compiles.
   CantripWatch:
     type: application
     platform: watchOS

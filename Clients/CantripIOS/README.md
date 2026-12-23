@@ -44,12 +44,12 @@ corners or transparent padding to the iOS asset; the system applies the mask.
 Cantrip on your Mac runs the agents (Claude Code, Copilot, Codex or a local model) and owns
 every tab, queue, run journal and Home task, so work continues while the phone sleeps. The
 app pairs with it, sends prompts and shows the live sessions.
-[Cantrip Gateway Mac](../CantripGatewayMac/) compiles this
+[Cantrip's Mac Home window](../CantripGatewayMac/) compiles this
 folder's code to do the same in a Mac window.
 
 ```
   Cantrip Agent (iPhone/iPad)                        Cantrip on your Mac (harness)
-  Cantrip Gateway Mac          ── pairing token ──►    Remote control API  /api/v1
+  Another Mac's Home window    ── pairing token ──►    Remote control API  /api/v1
                                   LAN: TLS-PSK          Cantrip Home + project tabs
                                   Tailscale Serve       queue · run journal · recovery
                                   Direct IP:port        Claude Code · Copilot · Codex · local
@@ -158,7 +158,7 @@ Responses of 4 KB or more come gzip-compressed when the request sends
 `Accept-Encoding: gzip`: URLSession does this on the Tailscale route, and `CantripLANRequest`
 requests and decodes it ([`Sources/CantripGzip.swift`](Sources/CantripGzip.swift)) on the
 local-network route. The app polls every 1.5 s while the tab on screen (or Home) is working
-and every 5 s otherwise; Cantrip Gateway Mac slows to 15 s while another app is frontmost.
+and every 5 s otherwise; the Mac's Home window slows to 15 s while another app is frontmost.
 
 New features are gated by capability flags in session snapshots (for example
 `supportsQueueSendNow`, `supportsTabReordering` or `supportsStartFresh`), so an older Mac
@@ -280,13 +280,13 @@ Settings opens on a status card (the Mac in use and how this device reaches it, 
 tabs run on, and the usage-limit backups) with the **Pause Agent** switch under it: while
 it's on, this device sends nothing, on any tab, and chat shows **Agent paused** with
 **Resume** in place of the composer (the menu icon keeps an orange pause badge). Then the
-same pages as Gateway Mac:
+same pages as the Mac's Home window:
 
 | Page | What's there |
 |---|---|
 | Macs | Each paired Mac with an **Active** badge and when this device last reached it. A Mac's page has **Use This Mac**, **Re-enter Pairing Token**, its addresses under **Advanced**, and **Remove Mac…**. **Pair a Mac** walks through pairing. |
 | Models | What new tabs run (read-only; change it on the Mac), **Model tiers** (each backend's models for Fast, Standard and Deep, with Copilot's prices), the **Usage-limit backups** and **Usage Limits**. |
-| Tools & sign-ins | **GitHub on your Mac**: who the Mac's GitHub CLI is signed in as ("Signed in as …", with a quieter **Sign In Again…**), or why it isn't; **Sign In…** runs GitHub's device sign-in for the Mac's GitHub CLI in Cantrip Home, whose chat shows the code to enter at github.com (it was **Sign in to GitHub on Mac** in a tab's menu). Then the Mac's shared MCP servers, in the same words as Cantrip's own Settings: each row shows its state (including "Credentials in Mac keychain" and when a sign-in's token ends), which backends use it, and **Connect** (**Retry** after a failed sign-in, with the Mac's reason); a row opens its sign-in and per-backend switches. Gateway Mac shows the switches in each row, as Cantrip does. Clients see state and send actions; credentials stay on the Mac. |
+| Tools & sign-ins | **GitHub on your Mac**: who the Mac's GitHub CLI is signed in as ("Signed in as …", with a quieter **Sign In Again…**), or why it isn't; **Sign In…** runs GitHub's device sign-in for the Mac's GitHub CLI in Cantrip Home, whose chat shows the code to enter at github.com (it was **Sign in to GitHub on Mac** in a tab's menu). Then the Mac's shared MCP servers, in the same words as Cantrip's own Settings: each row shows its state (including "Credentials in Mac keychain" and when a sign-in's token ends), which backends use it, and **Connect** (**Retry** after a failed sign-in, with the Mac's reason); a row opens its sign-in and per-backend switches. the Mac's Home window shows the switches in each row, as Cantrip does. Clients see state and send actions; credentials stay on the Mac. |
 | Memory | The Mac's memory files, read-only. |
 | Voice | Speech recognition, dictation vocabulary, the reply voice and the pause before sending. |
 | Location | **Share location with messages** (off by default) and **Precise location**. While on, each message you send carries this device's location (rounded to about 1 km unless Precise is on), a place name and its time zone, so weather and "near me" answers are for where you are; the Mac tells the model to use it and name the place. While off, the Mac's own location stands in and the reply says so. When In Use permission only: one fix when you send, reused for up to 15 minutes, never in the background. It goes only to the paired Mac with that message and isn't saved in Cantrip's memory, the conversation or its logs. **Current location** shows the place it would send. |
@@ -761,7 +761,7 @@ under it. Tap either to open the
 whole thread over the blurred chat (the prompt and every message in it, whole);
 **✕** closes it. The thread comes from the Mac, so it opens even when the
 prompt is in older history that hasn't loaded, and it refreshes while open.
-Gateway Mac shows the same over its window.
+The Mac's Home window shows the same over its window.
 
 Background work stays out of Home's chat. The top-left **Background** button
 shows a count and pulses while anything runs; tap it for one sheet with the
@@ -839,7 +839,7 @@ show the type icons. Images open in the full-screen viewer, and everything else
 opens in the system preview. The menu on each artifact (or touch and hold) saves
 the original file: **Save to Files…** and **Share…** (AirDrop, Mail, other apps)
 on iPhone and the Duo, **Save As…** in a Save panel opened in Downloads on
-Gateway Mac. Artifacts in a folder, such as a knowledge graph with its data and
+the Mac's Home window. Artifacts in a folder, such as a knowledge graph with its data and
 playbook, also save or share the whole folder as one zip. Files come straight
 from the paired Mac over Tailscale or the encrypted local network and are written
 to disk as they arrive; nothing gets a public link, and the temporary copy is
@@ -859,7 +859,7 @@ the build's `itms-services` link to iOS, which shows its install prompt; if Tail
 is off, the build is gone, or iOS can't open the link, an alert says what to do.
 Installing Cantrip Agent itself asks first, and entries sharing a bundle ID say that
 one replaces the other. The tab is read-only and
-iPhone-only (Gateway Mac has no installer); icons are cached by build in Caches.
+iPhone-only (the Mac has no installer); icons are cached by build in Caches.
 
 The full-screen image viewer (Artifacts and chat images) works like Photos: at
 minimum zoom, drag the image up or down and it shrinks while the screen behind
@@ -1005,7 +1005,7 @@ Skills are Mac-wide, not per tab, and are edited on the Mac (`cantrip skills edi
 
 The sheet reads every 10 seconds while open, and every 2 seconds while a drift check runs.
 A refused change shows the Mac's reason; nothing retries on its own. Macs whose Cantrip
-doesn't share skills yet show an update notice instead. Cantrip Gateway Mac and Windows
+doesn't share skills yet show an update notice instead. The Mac's Home window and Windows
 offer the same screen.
 
 ### Saved Private Local tab in Cantrip Remote
@@ -1087,7 +1087,7 @@ at most 50 rows in a scrollable area above the composer, about two and a half ro
 On iPhone Duo unfolded with the sidebar open there is no pop-up: the sidebar's **Skills** section
 (grouped as *Your skills & commands*, *Built-in* and a collapsed *Can't run here*) filters as
 you type, highlights the best match and opens itself if collapsed; with a hardware keyboard
-Up/Down, Tab, Return and Escape drive the highlight as on Gateway Mac. Tapping a skill there
+Up/Down, Tab, Return and Escape drive the highlight as on the Mac's Home window. Tapping a skill there
 follows the same rules.
 
 The list comes from `GET /api/v1/sessions/{id}/commands`, cached per tab for 30 seconds and
@@ -1154,7 +1154,7 @@ an error row offers Continue.
 
 ### Delete a message
 
-Long-press a prompt or an error in a tab or Cantrip Home's chat (right-click on Gateway Mac) and
+Long-press a prompt or an error in a tab or Cantrip Home's chat (right-click on the Mac's Home window) and
 choose **Delete Message**, then **Delete** to confirm. Cantrip on the Mac removes the message and
 the rest of its exchange (the prompt and its reply) from the tab's history, so the model doesn't
 have them anymore; this can't be undone. To delete a reply, delete its prompt. The same menu has
@@ -1305,7 +1305,7 @@ correct saved Mac and conversation. Private, stopped and failed runs do not
 generate success notifications.
 
 The app icon's badge counts tabs with an alert you haven't looked at yet,
-finished or asking. Opening a tab (here, in Cantrip Gateway Mac or in the Mac's
+finished or asking. Opening a tab (here, in the Mac's Home window or in the Mac's
 panel) clears it from the badge on every device and from Notification Center.
 If no badge appears, turn on **Badges** under iOS Settings > Notifications >
 Cantrip Agent. Badges need an updated Mac host.
@@ -1501,7 +1501,7 @@ xcodebuild test -scheme Hermes -destination 'platform=iOS Simulator,name=<iPhone
 ```
 
 The `HermesUITests` scheme runs real-touch UI checks against DEBUG-only fixture screens, and
-`CantripWatch` runs the watch tests. [Cantrip Gateway Mac](../CantripGatewayMac/) compiles
+`CantripWatch` runs the watch tests. [Cantrip's Mac Home window](../CantripGatewayMac/) compiles
 `Sources/` and `Shared/` for macOS, so after changing shared code also run `make test` in
 `Clients/CantripGatewayMac`. A change that spans this app and the Mac host is one commit.
 

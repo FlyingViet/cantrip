@@ -75,7 +75,7 @@ final class BackendSlashSuggestionListLayoutTests: XCTestCase {
         }
     }
 
-    /// The chat's display picks the rows: compact (Gateway Mac style) only beside the system's
+    /// The chat's display picks the rows: compact (the Mac Home window's style) only beside the system's
     /// vertical bar in a landscape window, as on iPhone Duo unfolded on its side.
     func testDisplayShapeAndVerticalBarPickTheRowStyle() throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)

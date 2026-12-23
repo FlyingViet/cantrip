@@ -4,7 +4,7 @@ import ImageIO
 import UniformTypeIdentifiers
 
 /// Unified host-side mascot profile and multi-pack library shared across all Cantrip clients
-/// (Mac host, Gateway Mac, iOS, Familiar, Web, Windows) and Apple Watch without reinstalling apps.
+/// (Mac host, the Mac's Home window, iOS, Familiar, Web, Windows) and Apple Watch without reinstalling apps.
 ///
 /// Storage (private to this Mac, never committed to git):
 ///   ~/Library/Application Support/Cantrip/Mascots/

@@ -280,6 +280,17 @@ CONTRACTS = [
          "request.body.count <= 4_096"),
     ),
     Contract(
+        "contract-no-standalone-mac-client",
+        "the Mac client project builds only a test host that is never released, and make check refuses text that "
+        "offers the retired standalone app",
+        [("Clients/CantripGatewayMac/project.yml",
+          ['PRODUCT_NAME: "Cantrip Home Test Host"', "SKIP_INSTALL: YES",
+           "PRODUCT_NAME: CantripHomeWindow"]),
+         ("Scripts/check.py", ["def check_retired_mac_app(", "findings.extend(check_retired_mac_app(root))"])],
+        ("Clients/CantripGatewayMac/project.yml", 'PRODUCT_NAME: "Cantrip Home Test Host"',
+         'PRODUCT_NAME: "Cantrip Client"'),
+    ),
+    Contract(
         "contract-familiar-approved-card-keeps-whole-result",
         "an approved card stores the whole reply (up to 8,000 characters) and folds a long one behind Show all",
         [("Clients/CantripFamiliar/Sources/FamiliarApprovals.swift",

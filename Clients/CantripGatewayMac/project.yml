@@ -51,31 +51,29 @@ targets:
     info:
       path: Sources/Info.plist
       properties:
-        CFBundleDisplayName: Cantrip Gateway Mac
+        CFBundleDisplayName: Cantrip Home Test Host
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleIconName: AppIcon
         LSApplicationCategoryType: public.app-category.productivity
         LSMinimumSystemVersion: "$(MACOSX_DEPLOYMENT_TARGET)"
         NSHumanReadableCopyright: ""
-        NSMicrophoneUsageDescription: "Cantrip Gateway uses the microphone for voice conversations with Cantrip Home."
-        NSSpeechRecognitionUsageDescription: "Cantrip Gateway transcribes your speech so you can talk to Cantrip Home hands-free."
-        NSLocationUsageDescription: "When you turn on Share location in Settings, Cantrip Gateway sends this Mac's approximate location with each message so answers about weather and places near you are for where you are."
-        NSLocationWhenInUseUsageDescription: "When you turn on Share location in Settings, Cantrip Gateway sends this Mac's approximate location with each message so answers about weather and places near you are for where you are."
-        NSLocalNetworkUsageDescription: "Cantrip Gateway discovers and connects securely to your paired Cantrip on the local network."
+        NSMicrophoneUsageDescription: "Cantrip uses the microphone for voice conversations with Cantrip Home."
+        NSSpeechRecognitionUsageDescription: "Cantrip transcribes your speech so you can talk to Cantrip Home hands-free."
+        NSLocationUsageDescription: "When you turn on Share location in Settings, Cantrip sends this Mac's approximate location with each message so answers about weather and places near you are for where you are."
+        NSLocationWhenInUseUsageDescription: "When you turn on Share location in Settings, Cantrip sends this Mac's approximate location with each message so answers about weather and places near you are for where you are."
+        NSLocalNetworkUsageDescription: "Cantrip discovers and connects securely to your paired Cantrip on the local network."
         NSBonjourServices:
           - _cantrip-remote._tcp
-        # `cantrip pair` links (cantripagent://pair?...) open the pairing confirmation.
-        CFBundleURLTypes:
-          - CFBundleURLName: com.itzhoang.cantripgateway.mac.links
-            CFBundleURLSchemes:
-              - cantripagent
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         NSAppleEventsUsageDescription: Tools you turn on for the local model (MCP servers on this Mac) can control apps such as Mail to read or act on your data. Each tool asks you first unless you allow it.
     settings:
       base:
-        PRODUCT_NAME: "Cantrip Gateway Mac"
+        # Only the unit tests' host and the UI fixture runner. Cantrip.app ships this window as
+        # CantripHomeWindow.bundle; this app is never released.
+        PRODUCT_NAME: "Cantrip Home Test Host"
+        SKIP_INSTALL: YES
         # Same module name as the iOS app, so the shared Hermes tests run here unchanged.
         PRODUCT_MODULE_NAME: Hermes
         PRODUCT_BUNDLE_IDENTIFIER: com.itzhoang.cantripgateway.mac
@@ -86,9 +84,6 @@ targets:
         # Debug runs (UI tests, fixture hosts) keep their own settings and saved servers.
         Debug:
           PRODUCT_BUNDLE_IDENTIFIER: com.itzhoang.cantripgateway.mac.debug
-        # Notarized Developer ID releases require the hardened runtime.
-        Release:
-          ENABLE_HARDENED_RUNTIME: YES
     dependencies:
       - package: MarkdownUI
       - package: Qwen3TTS
@@ -207,6 +202,6 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.itzhoang.cantripgateway.mac.tests
-        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Cantrip Gateway Mac.app/Contents/MacOS/Cantrip Gateway Mac"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Cantrip Home Test Host.app/Contents/MacOS/Cantrip Home Test Host"
         BUNDLE_LOADER: "$(TEST_HOST)"
         GENERATE_INFOPLIST_FILE: YES

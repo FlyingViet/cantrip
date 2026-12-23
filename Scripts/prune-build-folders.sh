@@ -4,17 +4,16 @@
 #
 # Only removes things that are rebuilt on demand and that nothing is using:
 #   - Cantrip's own .build: layouts from an older SwiftPM build system, old test binaries.
-#   - Xcode DerivedData for Cantrip Agent (Hermes), Cantrip Gateway Mac and Cantrip whose
+#   - Xcode DerivedData for Cantrip Agent (Hermes), the Home window and Cantrip whose
 #     project checkout (usually a deleted worktree) is gone, or package-only caches untouched
 #     for a day.
 #   - /tmp/hermes-* and /tmp/cantrip-* build/test folders older than a day.
-#   - Cantrip Gateway Mac zips beyond the newest two.
-# Current build caches (Gateway build/, .spm package clones, live DerivedData) are kept.
+# Current build caches (Clients/*/build, .spm package clones, live DerivedData) are kept.
 # Skips anything a running process names. Never fails the build.
 #
 # Usage: prune-build-folders.sh [--dry-run]. Set CANTRIP_KEEP_BUILDS=1 to skip.
 # Paths can be overridden for tests: CANTRIP_PRUNE_REPO, CANTRIP_PRUNE_DERIVED_DATA,
-# CANTRIP_PRUNE_TMP, CANTRIP_PRUNE_ZIPS, CANTRIP_PRUNE_MIN_AGE_MINUTES.
+# CANTRIP_PRUNE_TMP, CANTRIP_PRUNE_MIN_AGE_MINUTES.
 set -u
 
 [ "${CANTRIP_KEEP_BUILDS:-0}" = 1 ] && exit 0
@@ -24,9 +23,7 @@ DRY_RUN=0
 REPO="${CANTRIP_PRUNE_REPO:-$(cd "$(dirname "$0")/.." && pwd)}"
 DERIVED="${CANTRIP_PRUNE_DERIVED_DATA:-$HOME/Library/Developer/Xcode/DerivedData}"
 TMPROOT="${CANTRIP_PRUNE_TMP:-/tmp}"
-ZIPS="${CANTRIP_PRUNE_ZIPS:-$HOME/.cache/Cantrip/gateway-mac}"
 MIN_AGE="${CANTRIP_PRUNE_MIN_AGE_MINUTES:-1440}"
-KEEP_ZIPS=2
 
 freed_kb=0
 removed=0
@@ -107,19 +104,6 @@ if [ -d "$TMPROOT" ]; then
         [ -d "$dir" ] && [ ! -L "$dir" ] || continue
         untouched "$dir" && remove "$dir" "temporary build folder older than a day"
     done
-fi
-
-# 4. Gateway Mac zips: keep the newest two (the installed build and the one before it).
-if [ -d "$ZIPS" ]; then
-    count=0
-    while IFS= read -r zip; do
-        [ -n "$zip" ] || continue
-        count=$((count + 1))
-        [ "$count" -le "$KEEP_ZIPS" ] && continue
-        remove "$ZIPS/$zip" "older Gateway Mac build"
-    done <<EOF
-$(ls -t "$ZIPS" 2>/dev/null | grep -E '^CantripGatewayMac-.*\.zip$')
-EOF
 fi
 
 if [ "$removed" -gt 0 ]; then

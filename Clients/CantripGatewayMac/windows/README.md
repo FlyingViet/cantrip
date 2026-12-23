@@ -1,6 +1,6 @@
 # Cantrip Gateway for Windows
 
-Cantrip Home on a Windows PC, built to match [Cantrip Gateway Mac](../README.md) in design
+Cantrip Home on a Windows PC, built to match [Cantrip's Mac Home window](../README.md) in design
 and features: Pip, Home chat, every project tab, Tasks, Artifacts, Background runs and voice,
 all from [Cantrip](https://github.com/FlyingViet/cantrip) running on your Mac. It's a client,
 so everything you send runs on the Mac, the same as the iPhone and Mac apps.
@@ -279,7 +279,7 @@ Windows connected to a Mac shows the Mac's "Pinned by you" or "Routed" line in T
 
 ## Not yet: the shared settings map
 
-Cantrip Agent (iPhone and Duo) and Gateway Mac share one settings map. Gateway Windows doesn't
+Cantrip Agent (iPhone and Duo) and the Mac's Home window share one settings map. Gateway Windows doesn't
 have it yet; to match them it needs:
 
 - A Settings window with a sidebar of the same pages (tabs so far, with the Mac's settings on

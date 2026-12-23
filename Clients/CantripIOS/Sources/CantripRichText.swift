@@ -11,7 +11,7 @@ import AppKit
 /// callers draw as boxes, previews and grids.
 ///
 /// Keep this file identical in Sources/Cantrip (the Mac panel) and Clients/CantripIOS/Sources
-/// (iPhone, iPad, Gateway Mac and the Home window).
+/// (iPhone, iPad and the Mac's Home window).
 enum CantripRichText {
     #if canImport(UIKit)
     typealias PlatformFont = UIFont

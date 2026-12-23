@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Persistent header state pill for Live Tab Steering & Clean Pause (shared by iOS/Duo, Familiar,
-/// and Cantrip Gateway Mac). `Paused` persists; `Steered` persists only until the running turn
+/// and the Mac's Home window). `Paused` persists; `Steered` persists only until the running turn
 /// acknowledges the injected note. Uses icon + text (never color alone).
 struct CantripTabStatePill: View {
     let session: CantripRemoteSession

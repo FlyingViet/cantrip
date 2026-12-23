@@ -7,7 +7,7 @@ import Foundation
 ///
 /// On iPhone and iPad (`onDevice()`) the copy is also kept on the device, per pairing, in Caches and
 /// protected while the device is locked: a cold launch draws it at once, marked as a saved copy until
-/// the Mac confirms or replaces each part. Without a directory (Gateway Mac, tests) it's memory only.
+/// the Mac confirms or replaces each part. Without a directory (the Mac's Home window, tests) it's memory only.
 final class CantripSavedCopy: @unchecked Sendable {
     struct Entry: Codable, Equatable {
         var body: Data

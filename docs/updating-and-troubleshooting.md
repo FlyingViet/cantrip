@@ -98,10 +98,9 @@ until it reopens.
 
 Each `make app` (and so every update) then clears old build folders to free
 space: build output from an older SwiftPM build system and old test binaries in
-`.build`, Xcode DerivedData for Cantrip Agent, Cantrip Gateway Mac and Cantrip
+`.build`, Xcode DerivedData for Cantrip Agent, the Home window and Cantrip
 whose project checkout no longer exists (or package-only caches unused for a
-day), `/tmp/hermes-*` and `/tmp/cantrip-*` build folders older than a day, and
-all but the two newest Cantrip Gateway Mac zips. Current build caches and
+day), and `/tmp/hermes-*` and `/tmp/cantrip-*` build folders older than a day. Current build caches and
 anything a running process names are kept, and pruning never fails the build.
 Preview it with `make prune-builds ARGS=--dry-run`; set `CANTRIP_KEEP_BUILDS=1`
 to skip it.
@@ -461,8 +460,8 @@ search index (`~/.copilot/session-store.db`) is left alone.
 Large build output can live on another disk, such as a NAS: set the
 `buildRoot` setting (`cantrip config set buildRoot /Volumes/Builds/projects`)
 and Cantrip gives every agent it starts `CANTRIP_BUILD_ROOT`. Build scripts
-that know it, such as the Home window build (`make home-window`) and Cantrip
-Gateway Mac's `make`, put their DerivedData in a folder per checkout below it.
+that know it, such as the Home window build (`make home-window`) and
+`make` in `Clients/CantripGatewayMac`, put their DerivedData in a folder per checkout below it.
 Whenever that folder can't be written (the disk isn't mounted), they build in
 the checkout as before and say so; a build never fails because the disk is
 offline.
@@ -565,7 +564,7 @@ slots instead:
   command prints `cantrip build queue:` lines while it waits. In Cantrip Agent, the
   **Background jobs** row in the tab drawer and the Duo sidebar counts the Mac's
   running jobs and adds a line such as "2 jobs running · 1 waiting". Home's
-  **Background** list (iPhone, Gateway Mac, Gateway for Windows, Cantrip for
+  **Background** list (iPhone, the Mac's Home window, Gateway for Windows, Cantrip for
   Windows' Home window and the browser Remote) has a **Jobs** section: each build, where it came from (a tab, a
   child tab, a CI job's repo and workflow, or a Home background run), its place
   in line and how long it has run or waited, followed by the Mac's other long jobs

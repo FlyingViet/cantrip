@@ -214,7 +214,7 @@ task on the next Deep model"). A limit on the whole backend, such as Copilot's
 shared premium requests, skips straight to the next backup.
 
 **Edit the map** under **Model tiers** in Mac Settings, in the browser/Mac Remote's
-**Model Settings** (all tabs), or in Cantrip Agent's and Gateway Mac's **Settings › Models**: pick a backend, then for each tier
+**Model Settings** (all tabs), or in Cantrip Agent's and the Mac Home window's **Settings › Models**: pick a backend, then for each tier
 choose up to five models in order, each with its effort; **Reset** goes back to
 Cantrip's defaults (which unedited tiers derive dynamically from each backend's live discovered model list on load and refresh, falling back to built-in defaults only before discovery). Copilot's token prices show next to each model. Paired
 clients use `GET/POST /api/v1/model-tiers`; see
@@ -412,7 +412,7 @@ cantrip env hook install            # once: see below
 Add backups under **Usage limit fallbacks** (Off by default) in Mac Settings or
 in the browser/Mac Remote's **Model Settings**: use **Add a backup** as many
 times as you like, the arrows to set the order they're tried in, and the remove
-button to drop one. Cantrip Agent (iPhone/iPad) and Cantrip Gateway Mac edit the
+button to drop one. Cantrip Agent (iPhone/iPad) and the Mac's Home window edit the
 same list in **Settings › Models**, and Gateway Windows in Model Settings. Each backup is a backend with the model and effort
 it runs: on a backend with a model picker (Copilot, Claude Code, Antigravity,
 Codex), **Model** and **Effort** menus list that backend's own models and the

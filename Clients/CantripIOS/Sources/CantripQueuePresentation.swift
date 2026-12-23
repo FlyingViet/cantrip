@@ -2,7 +2,7 @@ import Foundation
 import SwiftUI
 
 /// Pure presentation models and formatting rules for Cantrip's Queue UI (shared by Cantrip Agent
-/// iOS/iPhone Duo, Familiar, and Cantrip Gateway Mac). Keeps queue cards summary-first, scannable,
+/// iOS/iPhone Duo, Familiar, and the Mac's Home window). Keeps queue cards summary-first, scannable,
 /// and deterministic across live polling updates.
 enum CantripQueueTone: Equatable {
     case accent

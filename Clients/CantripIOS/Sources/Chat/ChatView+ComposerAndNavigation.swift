@@ -279,7 +279,7 @@ extension ChatView {
         openDuoSpaceID != nil || (vm.activeLane == .home && homeSection == .spaces && isHomeSpaceOpen)
     }
 
-    /// iPhone Duo unfolded, in Cantrip, with its sidebar open: Gateway Mac's sidebar beside the chat.
+    /// iPhone Duo unfolded, in Cantrip, with its sidebar open: the Mac Home window's sidebar beside the chat.
     /// Kept stable while a Duo Space overlay covers the shell so opening/closing a Space never resizes
     /// the Spaces grid or triggers a 4-column -> 3-column reflow.
     var showsDuoSidebar: Bool {

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Remote wire model for an Approval-Gated Action Broker card (shared across iOS/Duo, Familiar, and Gateway Mac).
+/// Remote wire model for an Approval-Gated Action Broker card (shared across iOS/Duo, Familiar, and the Mac's Home window).
 struct CantripRemoteActionCard: Decodable, Equatable, Identifiable {
     let id: String
     let kind: String

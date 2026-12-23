@@ -1,7 +1,7 @@
 import SwiftUI
 import MarkdownUI
 
-/// One transcript message; also used by Cantrip Gateway Mac's Home window. It redraws only when
+/// One transcript message; also used by the Mac's Home window. It redraws only when
 /// what it shows changes (`Equatable`, applied with `.equatable()`), not on every poll of the Mac,
 /// so it doesn't observe `remote`; the parts that follow the Mac's live state observe it themselves.
 struct TurnView: View, Equatable {

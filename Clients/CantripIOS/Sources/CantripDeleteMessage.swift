@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Delete Message: removes a message's whole exchange (the prompt and its replies) from the tab's
 /// history on the Mac, so the model doesn't have it anymore. In the context menu of prompt and
-/// error rows (long press on iPhone and Duo, right-click on Gateway Mac), confirmed first. Replies
+/// error rows (long press on iPhone and Duo, right-click on the Mac's Home window), confirmed first. Replies
 /// get no menu, so their text keeps native selection; deleting the prompt removes them too. Shown
 /// only while the tab is idle on a Mac with `supportsDeleteMessage`.
 enum CantripDeleteMessage {

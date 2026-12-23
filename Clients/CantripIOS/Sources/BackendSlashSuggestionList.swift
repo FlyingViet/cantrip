@@ -9,7 +9,7 @@ import GameController
 enum BackendSlashRowStyle: Equatable {
     /// iPhone rows: descriptions wrap to two lines; no keyboard highlight.
     case touch
-    /// Gateway Mac rows: one-line descriptions, tighter spacing, and the keyboard highlight
+    /// Rows in the Mac's Home window: one-line descriptions, tighter spacing, and the keyboard highlight
     /// (Up/Down, Tab, Return, Escape) when a hardware keyboard is attached.
     case compact
     /// iPhone Duo's sidebar Skills rows: compact, with the title kept to two lines in the
@@ -55,7 +55,7 @@ final class BackendSlashHardwareKeyboard: ObservableObject {
     }
 }
 
-/// Hardware-keyboard keys for compact suggestion rows on iOS (the Gateway Mac routes the same keys
+/// Hardware-keyboard keys for compact suggestion rows on iOS (the Mac's Home window routes the same keys
 /// through its own monitor). Only unmodified keys are taken, so Shift-Return and friends keep
 /// their usual meaning, and only while the list shows compact rows with a keyboard attached.
 struct BackendSlashKeyPresses: ViewModifier {
@@ -86,7 +86,7 @@ struct BackendSlashKeyPresses: ViewModifier {
 }
 
 /// The "/" suggestions above a Cantrip composer: the tab backend's slash commands, custom commands
-/// and skills (iPhone, iPad and the Gateway Mac). Rows grow with Dynamic Type; the list scrolls
+/// and skills (iPhone, iPad and the Mac's Home window). Rows grow with Dynamic Type; the list scrolls
 /// once it reaches `maxHeight`.
 struct BackendSlashSuggestionList: View {
     @Environment(\.chatDisplayTraits) private var displayTraits

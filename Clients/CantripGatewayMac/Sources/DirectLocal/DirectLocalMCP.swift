@@ -317,7 +317,7 @@ final class DirectLocalMCPConnection: @unchecked Sendable {
         let result = try await request("initialize", [
             "protocolVersion": Self.protocolVersion,
             "capabilities": [String: Any](),
-            "clientInfo": ["name": "cantrip-gateway-mac", "title": "Cantrip Gateway Mac", "version": version],
+            "clientInfo": ["name": "cantrip", "title": "Cantrip", "version": version],
         ], timeout: timeout)
         guard result["protocolVersion"] is String else {
             throw DirectLocalError("\(server.name) didn't answer the MCP handshake.")

@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The 7 user-facing Settings destinations shared across Cantrip Agent (iPhone, iPhone Duo),
-/// Gateway Mac, Web, and Windows. Strictly decoupled from the 8 immutable wire page IDs in
+/// the Mac's Home window, Web, and Windows. Strictly decoupled from the 8 immutable wire page IDs in
 /// `SettingsManifest.swift` (`macs`, `models`, `tools`, `home`, `memory`, `location`,
 /// `appearance`, `about`) so older/newer hosts and clients stay wire-compatible.
 enum SettingsDestination: String, CaseIterable, Identifiable, Hashable {
@@ -67,7 +67,7 @@ enum SettingsDestination: String, CaseIterable, Identifiable, Hashable {
         }
     }
 
-    /// All 7 projected destinations are shown on iPhone, iPhone Duo, and Gateway Mac
+    /// All 7 projected destinations are shown on iPhone, iPhone Duo, and the Mac's Home window
     /// (platform-specific sub-sections such as Push Notifications/Live Activities resolve cleanly per platform).
     static var available: [SettingsDestination] { allCases }
 
@@ -311,7 +311,7 @@ struct SettingsPauseRow: View {
     @AppStorage("hermes.paused") private var paused = false
 
     var body: some View {
-        // The caption sits under the switch's row so it wraps in Gateway Mac's narrow sidebar too.
+        // The caption sits under the switch's row so it wraps in the Mac Home window's narrow sidebar too.
         VStack(alignment: .leading, spacing: 2) {
             Toggle("Pause Agent", isOn: $paused)
                 .toggleStyle(.switch)

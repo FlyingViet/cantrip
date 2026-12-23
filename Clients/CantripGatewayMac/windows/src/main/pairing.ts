@@ -1,5 +1,5 @@
 /**
- * Pairing data, validated the way Cantrip Agent / Gateway Mac validate it.
+ * Pairing data, validated the way Cantrip Agent and the Mac's Home window validate it.
  * Link: cantripagent://pair?v=1&name=<label>&token=<token>[&url=<https>][&direct=<host:port>][&tailscaleOnly=1]
  */
 
