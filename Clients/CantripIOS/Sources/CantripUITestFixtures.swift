@@ -377,9 +377,11 @@ struct CantripRunsOnFixtureScreen: View {
             var tab = CantripRemoteSession(id: id, title: title, workdir: "/tmp", isStreaming: false, canResume: false, councilMode: false,
                                            queuedCount: 0, status: nil, messages: nil, supportsImageAttachments: true, queued: nil)
             tab.device = device
+            tab.isStreaming = id == "a" && ["working", "leaving"].contains(screen)
             return tab
         }
-        return [tab("a", "Tidy the release notes", screen == "moving" ? .init(state: .moving, to: "Desk B", message: "Sending the project") : nil),
+        return [tab("a", "Tidy the release notes", screen == "moving" ? .init(state: .moving, to: "Desk B", message: "Sending the project")
+                    : screen == "leaving" ? .init(state: .moving, to: "Desk B", message: "Finishing the current step") : nil),
                 tab("b", "Compare two layouts", .init(id: "b", name: "Desk B", online: true)),
                 tab("c", "Read the crash log", .init(id: "b", name: "Desk B", online: false)),
                 tab("d", "Update the guide", .init(state: .failed, to: "Desk B", message: "Desk B went offline. The tab still runs here."))]
@@ -391,7 +393,8 @@ struct CantripRunsOnFixtureScreen: View {
             devices: [.init(id: "a", name: "Desk A", current: true, eligible: false),
                       .init(id: "b", name: "Desk B", eligible: busy == nil && screen != "pinned", reason: busy),
                       .init(id: "c", name: "Laptop", eligible: false, reason: "Laptop is offline.")],
-            moving: screen == "moving",
+            moving: ["moving", "leaving"].contains(screen),
+            canStay: screen == "leaving",
             reason: screen == "pinned" ? "This tab read Mail, so it stays on this Mac." : nil)
     }
 

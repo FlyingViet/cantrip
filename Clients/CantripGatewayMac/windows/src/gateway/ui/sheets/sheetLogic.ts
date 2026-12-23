@@ -1531,9 +1531,11 @@ export function backendCheckLine(backend: Pick<BackendHealth, "checking" | "chec
 }
 
 /** What Runs On says under its devices. */
-export function placementFooter(placement: TabPlacementResponse, device: TabDevice | undefined, busy: boolean): string {
+export function placementFooter(placement: TabPlacementResponse, device: TabDevice | undefined, busy: "working" | "checking" | null): string {
+  if (device?.state === "moving" && placement.canStay) return `Moving to ${device.to ?? "the other device"} at its next step.`;
   if (device?.state === "moving") return `Moving to ${device.to ?? "the other device"}.${device.message ? ` ${device.message}…` : ""}`;
   if (placement.reason) return placement.reason;
-  if (busy) return "This tab is working. Wait until it is done, or stop it, then move it.";
+  if (busy === "checking") return "This tab\u2019s checks are running. Wait until they are done, then move it.";
+  if (busy) return "This tab is working. It moves at its next step and goes on there.";
   return "The tab moves with its conversation and its project, including changes you haven\u2019t committed. Ignored files stay where they are.";
 }

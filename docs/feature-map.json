@@ -1623,6 +1623,42 @@
       }
     },
     {
+      "id": "ios-runs-on-working",
+      "platform": "ios",
+      "title": "Runs On: a tab that is working",
+      "ownerPaths": ["Clients/CantripIOS/Sources/CantripTabDevice.swift"],
+      "navigation": "With two Macs in a cluster: touch and hold a tab -> Runs On <device>.",
+      "driver": "sim-launch",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripIOS", "project": "Hermes.xcodeproj", "scheme": "Hermes",
+        "sdk": "iphonesimulator", "appProduct": "Hermes.app",
+        "launchArgs": ["-CantripUITestRunsOn", "working"], "settleSeconds": 4.5
+      },
+      "proof": {
+        "screenshot": true, "minWidth": 300, "minHeight": 600,
+        "assertions": ["Another device can be picked and the note says that the tab moves at its next step."]
+      }
+    },
+    {
+      "id": "ios-runs-on-leaving",
+      "platform": "ios",
+      "title": "Runs On: a working tab about to move",
+      "ownerPaths": ["Clients/CantripIOS/Sources/CantripTabDevice.swift"],
+      "navigation": "With two Macs in a cluster: touch and hold a tab -> Runs On <device>.",
+      "driver": "sim-launch",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripIOS", "project": "Hermes.xcodeproj", "scheme": "Hermes",
+        "sdk": "iphonesimulator", "appProduct": "Hermes.app",
+        "launchArgs": ["-CantripUITestRunsOn", "leaving"], "settleSeconds": 4.5
+      },
+      "proof": {
+        "screenshot": true, "minWidth": 300, "minHeight": 600,
+        "assertions": ["The note says it moves at its next step, and the current device can be selected to keep it."]
+      }
+    },
+    {
       "id": "duo-runs-on-folded",
       "platform": "duo",
       "title": "Runs On · folded Duo",
@@ -1664,16 +1700,16 @@
       "id": "ios-tab-device",
       "platform": "ios",
       "title": "Runs On and the tab rows: what the client reads, sends and says",
-      "ownerPaths": ["Clients/CantripIOS/Sources/CantripTabDevice.swift", "Clients/CantripIOS/Tests/CantripTabSectionsTests.swift"],
+      "ownerPaths": ["Clients/CantripIOS/Sources/CantripTabDevice.swift", "Clients/CantripIOS/Tests/CantripTabSectionsTests.swift", "Clients/CantripIOS/Tests/CantripClusterStreamTests.swift"],
       "navigation": "With two Macs in a cluster: touch and hold a tab -> Runs On <device>.",
       "driver": "xcuitest",
       "simDevice": "iPhone",
       "spec": {
         "projectDir": "Clients/CantripIOS", "project": "Hermes.xcodeproj", "scheme": "Hermes",
-        "onlyTesting": ["HermesTests/CantripTabSectionsTests"]
+        "onlyTesting": ["HermesTests/CantripTabSectionsTests", "HermesTests/CantripClusterStreamTests"]
       },
       "proof": {
-        "assertions": ["A move asks the Mac once and the row says where the tab runs, that it is moving, offline or couldn't move."]
+        "assertions": ["A move asks the Mac once and the row says where the tab runs, that it is moving, offline or couldn't move.", "A turn on another device shows, after every frame, what a turn on the Mac shows; nothing that only a lost device had stays on screen."]
       }
     },
     {
@@ -2454,7 +2490,11 @@
         "Tests/ClusterHostTests/ClusterWorkspaceXCTests.swift",
         "Tests/ClusterHostTests/ClusterTabRulesXCTests.swift",
         "Clients/CantripIOS/Tests/CantripTabSectionsTests.swift",
-        "Scripts/mcp-copy-servers"
+        "Scripts/mcp-copy-servers",
+        "Sources/Cantrip/Cluster/AutoPlacement.swift",
+        "Sources/Cantrip/Cluster/AgentMemory.swift",
+        "Tests/ClusterHostTests/ClusterMemoryXCTests.swift",
+        "Clients/CantripGatewayMac/windows/tests/cluster-stream.test.ts"
       ],
       "navigation": "With two Macs in a cluster: touch and hold (or right-click) a tab -> Runs On <device>... -> pick the other one. The row says where the tab runs.",
       "driver": "shell-test",
@@ -2465,7 +2505,7 @@
           "-j",
           "3",
           "--filter",
-          "ClusterTwoDevicesXCTests|ClusterWorkspaceXCTests|ClusterTabRulesXCTests"
+          "ClusterTwoDevicesXCTests|ClusterWorkspaceXCTests|ClusterTabRulesXCTests|ClusterMemoryXCTests"
         ]
       },
       "proof": {
@@ -2475,7 +2515,10 @@
           "A tab that read private data is refused by the menu, the move, the export and the bundle.",
           "A device running a benchmark takes no tab, by process, by lease and by its own last check.",
           "After any lost answer the tab runs on exactly one device.",
-          "The quick panel, mentions, live status, /api/v1/ready, cantrip tab and the open approvals show a tab that runs on another device."
+          "The quick panel, mentions, live status, /api/v1/ready, cantrip tab and the open approvals show a tab that runs on another device.",
+          "A working tab moves at its next step, goes on when its device is lost or sleeps, and a client that reconnects misses nothing.",
+          "With automatic placement on, a new tab starts on the device with the most room; private and pinned tabs stay.",
+          "What agent programs take is measured only while tabs are shared, per working tab."
         ]
       }
     },

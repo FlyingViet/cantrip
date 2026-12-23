@@ -32,6 +32,8 @@ struct CantripClusterDevice: Codable, Equatable, Identifiable {
 struct CantripTabPlacement: Decodable, Equatable {
     var devices: [CantripClusterDevice] = []
     var moving: Bool? = nil
+    /// It still works where it is, until its next step: choosing that device calls the move off.
+    var canStay: Bool? = nil
     /// Why the tab stays where it is, whichever device is picked.
     var reason: String? = nil
 }
@@ -49,7 +51,7 @@ extension CantripRemoteAPI {
 }
 
 extension CantripRemoteModel {
-    /// Asks the Mac to move an idle tab. It answers at once; the tab's row shows how the move goes.
+    /// Asks the Mac to move a tab; one that works moves at its next step. It answers at once; the tab's row shows how the move goes.
     @discardableResult
     func moveTab(_ id: String, toDevice device: String) async -> Bool {
         guard await mutate(prepare: { _ in }, { api, _ in try await api.moveSession(id: id, toDevice: device); return true }) != nil else { return false }
@@ -74,8 +76,9 @@ struct CantripTabDeviceSheet: View {
 
     private var session: CantripRemoteSession? { model.sessions.first { $0.id == sessionID } }
     private var isMoving: Bool { target != nil || session?.device?.isMoving == true || placement?.moving == true }
-    private var isBusy: Bool { session.map { $0.isStreaming || $0.isRunningChecks } == true }
-    private struct Watched: Equatable { var device: CantripTabDevice?; var busy: Bool }
+    private var isWorking: Bool { session?.isStreaming == true }
+    private var isChecking: Bool { session?.isRunningChecks == true }
+    private struct Watched: Equatable { var device: CantripTabDevice?; var working: Bool; var checking: Bool }
 
     var body: some View {
         NavigationStack {
@@ -102,7 +105,7 @@ struct CantripTabDeviceSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
-        .task(id: Watched(device: session?.device, busy: isBusy)) { await load() }
+        .task(id: Watched(device: session?.device, working: isWorking, checking: isChecking)) { await load() }
     }
 
     private var failure: String? {
@@ -111,14 +114,17 @@ struct CantripTabDeviceSheet: View {
     }
 
     private func footer(_ placement: CantripTabPlacement) -> String {
+        if let device = session?.device, device.isMoving, placement.canStay == true { return "Moving to \(device.to ?? "the other device") at its next step." }
         if let device = session?.device, device.isMoving { return "Moving to \(device.to ?? "the other device"). \(device.message.map { "\($0)…" } ?? "")" }
         if let reason = placement.reason { return reason }
-        if isBusy { return "This tab is working. Wait until it is done, or stop it, then move it." }
+        if isChecking { return "This tab\u{2019}s checks are running. Wait until they are done, then move it." }
+        if isWorking { return "This tab is working. It moves at its next step and goes on there." }
         return "The tab moves with its conversation and its project, including changes you haven\u{2019}t committed. Ignored files stay where they are."
     }
 
     private func row(_ device: CantripClusterDevice, pinned: Bool) -> some View {
-        let here = device.current == true, available = device.eligible == true && !isMoving && !isBusy && !here
+        let here = device.current == true, stays = here && isMoving && target == nil && placement?.canStay == true
+        let available = stays || device.eligible == true && !isMoving && !isChecking && !here
         return Group {
             if available {
                 Button {
@@ -130,7 +136,7 @@ struct CantripTabDeviceSheet: View {
                     }
                 } label: { rowLabel(device, here: here, available: available, pinned: pinned) }
                     .buttonStyle(.plain)
-                    .accessibilityHint("Moves this tab there.")
+                    .accessibilityHint(stays ? "Keeps this tab here." : "Moves this tab there.")
             } else {
                 // Not a disabled button: that would dim the reason, which is what there is to read.
                 rowLabel(device, here: here, available: available, pinned: pinned)
@@ -147,7 +153,7 @@ struct CantripTabDeviceSheet: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(device.name).foregroundStyle(here || available ? .primary : .secondary)
                 if here {
-                    Text("Runs here now").font(.subheadline).foregroundStyle(.secondary)
+                    Text(available ? "Runs here now. Select to keep it here." : "Runs here now").font(.subheadline).foregroundStyle(.secondary)
                 } else if !pinned, let reason = device.reason {
                     Text(reason).font(.subheadline).foregroundStyle(.secondary)
                 }

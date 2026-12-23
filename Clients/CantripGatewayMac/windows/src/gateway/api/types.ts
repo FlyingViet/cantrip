@@ -1623,6 +1623,8 @@ export interface ClusterDevice {
 export interface TabPlacementResponse {
   devices: ClusterDevice[];
   moving?: boolean;
+  /** It still works where it is, until its next step: choosing that device calls the move off. */
+  canStay?: boolean;
   /** Why the tab stays where it is, whichever device is picked. */
   reason?: string;
 }

@@ -15,7 +15,7 @@ export function TabDeviceSheet(props: { sessionID: string; onClose: () => void }
   const alive = useAlive();
   const session = findSession(props.sessionID);
   const device = session?.device;
-  const busy = session ? session.isStreaming || isRunningChecks(session) : false;
+  const busy = session && isRunningChecks(session) ? "checking" : session?.isStreaming ? "working" : null;
   const moving = target !== null || device?.state === "moving" || placement?.moving === true;
 
   const load = async () => {
@@ -48,11 +48,12 @@ export function TabDeviceSheet(props: { sessionID: string; onClose: () => void }
       {placement ? (
         <FormSection footer={placementFooter(placement, device, busy)}>
           {placement.devices.map((item) => {
-            const note = item.current ? "Runs here now" : placement.reason ? null : item.reason;
+            const stays = item.current === true && moving && target === null && placement.canStay === true;
+            const note = stays ? "Runs here now. Select to keep it here." : item.current ? "Runs here now" : placement.reason ? null : item.reason;
             const waiting = target === item.id || (device?.state === "moving" && device.to === item.name);
             return (
               <button type="button" key={item.id} class="form-row btn plain device-row" aria-current={item.current ? "true" : undefined}
-                disabled={item.current || item.eligible !== true || moving || busy} onClick={() => void move(item)}>
+                disabled={!stays && (item.current || item.eligible !== true || moving || busy === "checking")} onClick={() => void move(item)}>
                 <span class="device-text"><span>{item.name}</span>{note ? <small class="muted">{note}</small> : null}</span>
                 {waiting ? <Spinner size="small" /> : item.current ? <span aria-hidden="true">✓</span> : null}
               </button>

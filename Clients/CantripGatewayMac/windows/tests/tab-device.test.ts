@@ -62,8 +62,10 @@ describe("a tab's device", () => {
 
   it("says why a tab stays", () => {
     const pinned = "It used Mail, which stays on this device.";
-    expect(placementFooter({ devices: macs, reason: pinned }, undefined, false)).toBe(pinned);
-    expect(placementFooter({ devices: macs }, undefined, true)).toContain("This tab is working");
-    expect(placementFooter({ devices: macs }, { state: "moving", to: "Desk B", message: "Copying the tab" }, false)).toBe("Moving to Desk B. Copying the tab…");
+    expect(placementFooter({ devices: macs, reason: pinned }, undefined, null)).toBe(pinned);
+    expect(placementFooter({ devices: macs }, undefined, "working")).toContain("moves at its next step");
+    expect(placementFooter({ devices: macs }, undefined, "checking")).toContain("checks are running");
+    expect(placementFooter({ devices: macs, canStay: true }, { state: "moving", to: "Desk B", message: "Finishing the current step" }, "working")).toBe("Moving to Desk B at its next step.");
+    expect(placementFooter({ devices: macs }, { state: "moving", to: "Desk B", message: "Copying the tab" }, null)).toBe("Moving to Desk B. Copying the tab…");
   });
 });
