@@ -149,6 +149,19 @@ jobs:
           test "$SDK" = "iphoneos27.3"
           test "$MINIMUM" = "26.0"
 
+      # The checkout has no built Cantrip.app, so without this both checks below used whichever simulator
+      # was already open. A lease is one no other job uses, and it is shut down afterwards.
+      - name: Lease simulators from this Mac's pool
+        run: |
+          for bin in "$HOME/Coding/Cantrip/Cantrip.app/Contents/MacOS/Cantrip" /Applications/Cantrip.app/Contents/MacOS/Cantrip; do
+            if [ -x "$bin" ]; then
+              echo "CANTRIP_BIN=$bin" >> "$GITHUB_ENV"
+              exit 0
+            fi
+          done
+          echo "::error::No installed Cantrip to lease a simulator from"
+          exit 1
+
       - name: Release launch smoke & arm64 stack safety check
         run: |
           BUNDLE_ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$RUNNER_TEMP/Hermes.xcarchive/Products/Applications/Hermes.app/Info.plist")
@@ -170,6 +183,17 @@ jobs:
             --skip-xcodegen \
             --derived-data "$RUNNER_TEMP/SmoothnessDerivedData" \
             --out "$RUNNER_TEMP/ui-smoothness"
+
+      # The runner clears its temporary folder after the job; a failed recording is the only evidence.
+      - name: Keep the recording of a failed UI gate
+        if: failure()
+        run: |
+          [ -d "$RUNNER_TEMP/ui-smoothness" ] || exit 0
+          KEEP="$HOME/.cache/Cantrip/testflight-ui-failures"
+          mkdir -p "$KEEP"
+          rm -rf "$KEEP/latest"
+          cp -Rc "$RUNNER_TEMP/ui-smoothness" "$KEEP/latest"
+          echo "Kept in $KEEP/latest"
 
       - name: Export & upload to TestFlight
         run: |

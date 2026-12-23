@@ -219,6 +219,23 @@
    ]
   },
   {
+   "id": "testflight-checks-borrowed-a-simulator",
+   "title": "The TestFlight job's launch and streaming checks never leased a simulator: they used whichever one was already open, and two uploads were refused over a black launch seen only on that one",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "unresolved",
+   "install": {
+    "host": "n/a",
+    "clients": "n/a",
+    "evidence": "2026-12-23: runs 51349340195 and 51356298708 logged 'using simulator', not 'leased'. The second recording is black for 4.9 s from the launch, before the app's first frame, with the app sideways. The same commit passed three times on leased simulators with no black launch."
+   },
+   "obligations": [
+    "suite-make-check"
+   ]
+  },
+  {
    "id": "spaces-screen-over-stack-limit",
    "title": "The iPhone's Spaces screen kept too much on the main stack in a Release build once it also showed who may publish: 28 dynamic allocations in one body, over the limit of 24",
    "refs": {
@@ -1170,6 +1187,14 @@
    "summary": "Nothing the stamp requires runs the Familiar client: the swipe and the chat's stand-ins run only in FamiliarChatOpensTests and FamiliarLiveVoiceUITests on a simulator. In no installed build yet.",
    "evidence": "The gate compiles no iOS code. Negative control seen on the simulator: all four tests that existed then failed before the fix.",
    "closes_when": "A real-code obligation runs the Familiar tests in the gate, and the owner's installed build no longer opens Chat blank."
+  },
+  {
+   "id": "sideways-launch-black-unexplained",
+   "entry": "testflight-checks-borrowed-a-simulator",
+   "kind": "missing proof",
+   "summary": "Why the launch was black is not known, so a phone held sideways could show it too. The job's lease test runs in make test-check, not in the gate.",
+   "evidence": "2026-12-23: that simulator had saved correct launch images, upright and sideways. A leased folded Duo turns back upright on a plain launch, so a sideways launch was not reproduced.",
+   "closes_when": "A Release build launched sideways, on a phone or a simulator, shows the launch picture at once, and the gate runs the lease test."
   },
   {
    "id": "spaces-screen-stack-audit-outside-gate",

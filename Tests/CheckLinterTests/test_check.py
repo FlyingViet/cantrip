@@ -727,6 +727,39 @@ class RepoAndWorkflowIntegrationTests(unittest.TestCase):
         self.assertIn('--device "iPhone Duo"', wf, "Release smoke check must exercise Duo shell when available")
         self.assertIn("--audit-archive", wf, "TestFlight CI must audit Release arm64 SwiftUI stack frames before upload")
 
+    def _testflight_step(self, name: str) -> tuple[int, str]:
+        """Where a step of the TestFlight workflow starts, and its shell script."""
+        wf = (REPO_ROOT / ".github/workflows/ios-testflight.yml").read_text(encoding="utf-8")
+        start = wf.find(f"      - name: {name}\n")
+        self.assertGreaterEqual(start, 0, f"ios-testflight.yml has no step named {name}")
+        body = wf[start:].split("        run: |\n", 1)[1]
+        lines = []
+        for line in body.splitlines():
+            if line.strip() and not line.startswith(" " * 10):
+                break
+            lines.append(line[10:])
+        return start, "\n".join(lines)
+
+    def test_ios_testflight_checks_lease_their_simulator(self) -> None:
+        # Two uploads were refused on 2026-12-23 over a black launch on a simulator that was already
+        # open and turned sideways: the job never leased one. Runs the step's own script.
+        lease_at, script = self._testflight_step("Lease simulators from this Mac's pool")
+        for check in ("Release launch smoke & arm64 stack safety check", "Live SSE streaming UI gate"):
+            self.assertLess(lease_at, self._testflight_step(check)[0], f"{check} runs before the lease is set up")
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = _write(Path(tmp), "Coding/Cantrip/Cantrip.app/Contents/MacOS/Cantrip", "#!/bin/sh\n")
+            binary.chmod(0o755)
+            env_file = Path(tmp) / "github_env"
+            env = {"HOME": tmp, "PATH": "/usr/bin:/bin", "GITHUB_ENV": str(env_file)}
+            proc = subprocess.run(["/bin/bash", "-e", "-c", script], env=env, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual(env_file.read_text(encoding="utf-8"), f"CANTRIP_BIN={binary}\n")
+        without = script.replace("/Applications/Cantrip.app", "/nonexistent/Cantrip.app")
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {"HOME": tmp, "PATH": "/usr/bin:/bin", "GITHUB_ENV": str(Path(tmp) / "github_env")}
+            proc = subprocess.run(["/bin/bash", "-e", "-c", without], env=env, capture_output=True, text=True)
+            self.assertNotEqual(proc.returncode, 0, "Without an installed Cantrip the job must stop, not borrow a simulator")
+
     def test_duo_sdk_flag_is_not_pinned_to_sdk_versions(self) -> None:
         # Pinned to the 27.1 and 27.2 SDKs by name, the flag vanished from the first Xcode 27.3
         # build. Verification/reference/duo_sdk_settings.py checks the resolved value per SDK.
