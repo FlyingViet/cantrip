@@ -400,6 +400,16 @@ final class ClusterTabRulesXCTests: XCTestCase {
         OutsideActions.turnStarted(id)
         let mine = await denied()
         XCTAssertEqual([leftover, mine], [true, false])
+        // And a tab this device still ran when it was removed.
+        OutsideActions.setRole(.member(b.agent, runner))
+        try runner.change { $0.left[id.uuidString] = nil; $0.hosted[id.uuidString] = .init(epoch: epoch) }
+        runner.leaveCluster()
+        OutsideActions.setRole(nil)
+        let running = await denied()
+        OutsideActions.turnStarted(id)
+        let asked = await denied()
+        XCTAssertEqual([running, asked], [true, false])
+        XCTAssertNil(runner.state.hosted[id.uuidString])
     }
 
     /// What a lost device did is still asked about when the tab has read private data since, on the main device and on a member.
