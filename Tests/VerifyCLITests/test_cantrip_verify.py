@@ -57,6 +57,14 @@ class TestCountTests(unittest.TestCase):
         self.assertEqual(counts["passed"], ["CantripSSETests/testA"])
         self.assertEqual(cv.parse_test_counts("** TEST SUCCEEDED **"), {"classes": {}, "passed": []})
 
+    def test_the_recorded_windows_suite_names_its_files_when_an_agent_runs_it(self) -> None:
+        # vitest drops its per-file lines when it sees a coding agent, unless a reporter is named.
+        agent = "\n Test Files  93 passed (93)\n      Tests  852 passed | 3 skipped (855)\n"
+        self.assertEqual(cv.parse_test_counts(agent)["classes"], {}, "a total alone names no file")
+        features = cv.load_feature_map(REPO_ROOT / "docs/feature-map.json")["features"]
+        command = next(f for f in features if f["id"] == "windows-unified-host-client")["spec"]["command"]
+        self.assertEqual(command[-2:], ["--", "--reporter=default"])
+
 
 class CantripVerifyCLITests(unittest.TestCase):
     def test_real_feature_map_is_valid_and_covers_all_platforms(self) -> None:
