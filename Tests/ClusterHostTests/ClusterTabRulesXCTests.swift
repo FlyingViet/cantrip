@@ -421,6 +421,44 @@ final class ClusterTabRulesXCTests: XCTestCase {
         return (folder, log, SessionManager(homeSession: session(ChatSession.cantripHomeID), familiarSession: session(ChatSession.familiarID), homeBackgroundSession: session(ChatSession.cantripHomeBackgroundID)), session)
     }
 
+    /// From the moment a tab's copy is made until the move is over, the Private switch says no: the copy that leaves wouldn't know of it.
+    func testATabCannotTurnPrivateWhileItsCopyIsOnItsWay() async throws {
+        let (folder, _, manager, session) = try desk(), runner = ClusterRunner(), repository = folder.appendingPathComponent("app")
+        try FileManager.default.createDirectory(at: repository, withIntermediateDirectories: true)
+        try "one".write(to: repository.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
+        for arguments in [["init", "-q", "-b", "main"], ["add", "."], ["commit", "-qm", "first"]] { try ClusterWorkspace.git(repository.path, arguments) }
+        let tab = session(UUID()), id = tab.id
+        tab.workdir = repository.path
+        manager.sessions.append(tab)
+        (runner.folder, runner.manager) = ({ folder }, { manager })
+        defer {
+            for t in manager.sessions { t.cancel() }
+            TabPlacements.setLeft([:]); TabPlacements.setLeaving(id, false)
+            TabDefaults.removeAll(for: id)
+        }
+        SecretRedaction.update([])
+        func turnOn() -> Bool { tab.isPrivate = true; defer { tab.isPrivate = false }; return tab.isPrivate }
+        XCTAssertTrue(turnOn(), "control: before the move")
+        let sending = OSAllocatedUnfairLock(initialState: [Bool]()), move = UUID().uuidString
+        let files = ClusterRunner.Files(get: ClusterRunner.Files.here.get) { _, _, _ in
+            let on = await MainActor.run { turnOn() }
+            sending.withLock { $0.append(on) }
+        }
+        _ = try await runner.perform("export", ["id": id.uuidString, "move": move], files: files)
+        defer { try? FileManager.default.removeItem(at: ClusterRunner.file(move, "tab").deletingLastPathComponent()) }
+        let during = sending.withLock { $0 }
+        XCTAssertFalse(during.isEmpty)
+        XCTAssertFalse(during.contains(true), "while it is sent")
+        XCTAssertFalse(turnOn(), "sent, and the hand-over is still to come")
+        XCTAssertTrue(tab.tabActionError?.contains("is moving") == true, tab.tabActionError ?? "nothing said")
+        _ = try await runner.perform("release", ["id": id.uuidString])
+        XCTAssertTrue(turnOn(), "the move came to nothing")
+        _ = try await runner.perform("export", ["id": id.uuidString, "move": move])
+        XCTAssertFalse(turnOn())
+        _ = try await runner.perform("retire", ["id": id.uuidString, "epoch": 1, "device": "desk-b"])
+        XCTAssertFalse(TabPlacements.isLeaving(id), "it left")
+    }
+
     /// The tab's own folder comes back as a link that leads out of the project: the tab opens in the project.
     func testATabThatComesBackDoesntFollowALinkOutOfItsProject() async throws {
         let (folder, _, manager, _) = try desk(), id = UUID(), runner = ClusterRunner(), fm = FileManager.default

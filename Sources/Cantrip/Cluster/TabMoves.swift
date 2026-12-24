@@ -582,8 +582,26 @@ final class TabMoves {
             guard let id = UUID(uuidString: key), let s = host.withKernel({ $0.session(key) }) else { continue }
             guard s.deviceId != device || s.epoch != epoch || s.closed else { continue }
             let name = host.withKernel { $0.device(s.deviceId)?.name } ?? nil
-            settle(id) { _ = try await ClusterRelay.shared.step(device, "retire", ["id": key, "epoch": s.epoch, "device": name ?? s.deviceId], seconds: self.settleSeconds) }
+            settle(id) {
+                var arguments: [String: Any] = ["id": key, "epoch": s.epoch, "device": name ?? s.deviceId]
+                do { _ = try await ClusterRelay.shared.step(device, "retire", arguments, seconds: self.settleSeconds) } catch let e as ClusterError where e.code == "turned-private" {
+                    try await self.passOnPrivate(id, from: device)
+                    arguments["private"] = true
+                    _ = try await ClusterRelay.shared.step(device, "retire", arguments, seconds: self.settleSeconds)
+                }
+            }
         }
+    }
+
+    /// The tab turned private on a device that was lost before it could say so, and went on elsewhere from an
+    /// older copy. That tab turns private too. A failure here is tried again with the device's next report.
+    private func passOnPrivate(_ id: UUID, from device: String) async throws {
+        let key = id.uuidString
+        guard let (now, me, name) = host.withKernel({ k in (k.session(key), k.coordinatorId ?? "", k.device(device)?.name ?? device) }) else { return }
+        if now.closed || now.deviceId == me && runner.state.staged[key] == nil && runner.manager()?.sessions.contains(where: { $0.id == id }) != true {
+            return try TabShips.erase(id) // Only its history is left here.
+        }
+        _ = try await perform(now.deviceId, me, "private", ["id": key, "device": name])
     }
 
     /// A device keeps a tab still for a move this one no longer makes: a lost answer, or a restart here.

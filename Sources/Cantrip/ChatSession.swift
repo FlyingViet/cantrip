@@ -404,9 +404,9 @@ final class ChatSession: ObservableObject {
     @Published var isPrivate = false {
         didSet {
             if oldValue != isPrivate { homeRepeated.reset() }
-            if isLocalPrivate, isPrivate {
+            if isPrivate, isLocalPrivate || TabPlacements.isLeaving(id) {
                 isPrivate = false
-                tabActionError = "Private Local saves its conversation and uses only your configured self-hosted model server."
+                tabActionError = isLocalPrivate ? "Private Local saves its conversation and uses only your configured self-hosted model server." : "This tab is moving to another device. Turn on Private when it has arrived."
                 return
             }
             mcpAppContext.removeAll()
@@ -435,7 +435,7 @@ final class ChatSession: ObservableObject {
                 }
                 persistTranscript()
             }
-            if oldValue != isPrivate { isPrivate ? TabShipper.turnedPrivate(id) : TabShipper.progressed(id, now: true) } // Takes its copy back, or makes one again.
+            if oldValue != isPrivate { TabShipper.turnedPrivate(id, isPrivate) } // Takes its copy back, or makes one again.
         }
     }
     /// Auto-cancel if the backend goes silent for this long. Generous so

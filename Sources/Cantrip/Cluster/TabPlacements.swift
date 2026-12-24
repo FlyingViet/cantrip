@@ -22,6 +22,8 @@ enum TabPlacements {
     nonisolated(unsafe) private static var notes: [UUID: [String: Any]] = [:]
     /// Tabs on their way: no request may change them.
     nonisolated(unsafe) private static var moving: [UUID: String] = [:]
+    /// Tabs whose copy is made and on its way: a Private switch would miss that copy.
+    nonisolated(unsafe) private static var leaving: Set<UUID> = []
     /// New tabs whose device is being chosen; their first message waits.
     nonisolated(unsafe) private static var placing: Set<UUID> = []
     /// Tabs of another device's list that wait, after a launch here, to hear that they are still this device's.
@@ -32,7 +34,7 @@ enum TabPlacements {
     private static func change(_ body: () -> Void) {
         lock.withLock {
             body()
-            active = !(away.isEmpty && guests.isEmpty && left.isEmpty && notes.isEmpty && devices.isEmpty && moving.isEmpty && placing.isEmpty)
+            active = !(away.isEmpty && guests.isEmpty && left.isEmpty && notes.isEmpty && devices.isEmpty && moving.isEmpty && placing.isEmpty && leaving.isEmpty)
         }
     }
 
@@ -46,6 +48,9 @@ enum TabPlacements {
     static func setMoving(_ id: UUID, to device: String?) { change { moving[id] = device } }
 
     static func movingTo(_ id: UUID) -> String? { read(nil) { moving[id] } }
+
+    static func setLeaving(_ id: UUID, _ on: Bool) { change { if on { leaving.insert(id) } else { leaving.remove(id) } } }
+    static func isLeaving(_ id: UUID) -> Bool { read(false) { leaving.contains(id) } }
 
     static func setPlacing(_ id: UUID, _ on: Bool) { change { if on { placing.insert(id) } else { placing.remove(id) } } }
     static func isPlacing(_ id: UUID) -> Bool { read(false) { placing.contains(id) } }

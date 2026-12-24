@@ -33,9 +33,12 @@ final class TabShipper: @unchecked Sendable {
     }
 
     /// The Private switch: what the main device has of the tab goes, also when that is off or this device restarts first.
-    static func turnedPrivate(_ id: UUID) {
+    /// Switched off again before that was heard, it still goes; the tab itself is no longer private.
+    static func turnedPrivate(_ id: UUID, _ on: Bool) {
         guard TabPlacements.isGuest(id) else { return }
-        do { try shared.runner.change { $0.hosted[id.uuidString]?.owesRemoval = true } } catch { Log.write("cluster-ship: couldn't note that \(id.uuidString.prefix(8)) is private: \(error.localizedDescription)") }
+        if on || shared.runner.state.hosted[id.uuidString]?.owesRemoval != nil {
+            do { try shared.runner.change { $0.hosted[id.uuidString]?.owesRemoval = on } } catch { Log.write("cluster-ship: couldn't note that \(id.uuidString.prefix(8)) is \(on ? "" : "no longer ")private: \(error.localizedDescription)") }
+        }
         progressed(id, now: true)
     }
 
@@ -86,7 +89,7 @@ final class TabShipper: @unchecked Sendable {
             return (s, TabBundle.Head(s), AppSettings.shared.claudeWorkdir, TabPin.quick(s), s.isStreaming || (!s.queued.isEmpty && !s.queuePaused), ClusterRunner.readsPrivateNow(s))
         }
         guard let (session, head, standard, pinned, running, reading) = found else { return }
-        if runner.state.hosted[key]?.owesRemoval == true {
+        if runner.state.hosted[key]?.owesRemoval != nil {
             if link.loses("drop", false) { throw ClusterError(code: "lost", message: "") }
             _ = try await ask(["op": "drop", "id": key, "epoch": epoch, "private": true])
             lock.withLock { tabs[id]?.dropped = true; tabs[id]?.sent = nil }
@@ -172,6 +175,11 @@ enum TabShips {
         // On its way here, or not closed here yet: asked again later.
         let runner = ClusterRunner.shared, state = runner.state
         guard state.staged[id.uuidString] == nil, state.left[id.uuidString] != nil else { throw ClusterError(code: "moving", message: "This tab is still moving.", status: 409) }
+        try erase(id)
+    }
+
+    /// What this device has of the tab's conversation.
+    static func erase(_ id: UUID) throws {
         RemoteSSEBroker.shared.disconnectAndClear(sessionID: id)
         StateStore.shared.waitForTranscriptSaves(of: id)
         try StateStore.shared.deleteSession(id)
@@ -239,6 +247,6 @@ enum TabShips {
 #else
 enum TabShipper {
     static func progressed(_ id: UUID, now: Bool = false) {}
-    static func turnedPrivate(_ id: UUID) {}
+    static func turnedPrivate(_ id: UUID, _ on: Bool) {}
 }
 #endif

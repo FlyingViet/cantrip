@@ -16,7 +16,7 @@ final class ClusterRunner: @unchecked Sendable {
         var actualBranch: String?
         /// The backend it had was only its device's default.
         var inheritedBackend: String?
-        /// It turned private, and the main device still has to delete what it has of it.
+        /// It turned private, and the main device still has to delete what it has of it. False: that, but it is no longer private.
         var owesRemoval: Bool?
     }
     /// A tab that arrived whole but doesn't run here yet.
@@ -236,6 +236,7 @@ final class ClusterRunner: @unchecked Sendable {
                 return [:]
             case "enqueue": try await enqueue(id, a); return [:]
             case "close": try await close(id); return [:]
+            case "private": try await turnPrivate(id, a["device"] as? String ?? "another device"); return [:]
             case "tab":
                 // What it says would go into an agent's context on another device (design section 8, rule 2).
                 if ["read", "notes", "ask", "reply"].contains((a["request"] as? [String: Any])?["action"] as? String), let reason = TabPin.scan(id) {
@@ -365,6 +366,11 @@ final class ClusterRunner: @unchecked Sendable {
         do {
             await TabShipper.shared.finish(id) // Both pack the same folder.
             let packed = try await pack(session, head, move: move, have: a["have"] as? [String] ?? [], device: a["device"] as? String ?? "another device", standard: standard)
+            // From here on the Private switch waits: the copy that leaves doesn't know of it.
+            try await MainActor.run {
+                if let reason = TabPin.quick(session) { throw Self.error("pinned", reason) }
+                TabPlacements.setLeaving(id, true)
+            }
             var out: [String: Any] = [:]
             for (part, hash) in packed.hashes {
                 try await files.put(move, part, Self.file(move, part))
@@ -408,6 +414,7 @@ final class ClusterRunner: @unchecked Sendable {
     @MainActor
     private func release(_ id: UUID) {
         let held = lock.withLock { exports[id] = nil; return stopping.remove(id) != nil }
+        TabPlacements.setLeaving(id, false)
         guard let s = manager()?.sessions.first(where: { $0.id == id }), held || s.childMergeHold else { return }
         s.childMergeHold = false
         s.dropMoveStop()
@@ -525,6 +532,10 @@ final class ClusterRunner: @unchecked Sendable {
 
     private func retire(_ id: UUID, _ a: [String: Any]) async throws -> [String: Any] {
         guard let epoch = a["epoch"] as? Int, let device = a["device"] as? String else { throw Self.error("bad-request", "Malformed move.") }
+        // Taken over from a copy that nobody knew was private by then: that is passed on first.
+        if state.hosted[id.uuidString]?.owesRemoval == true, a["private"] as? Bool != true, lock.withLock({ exports[id] == nil }) {
+            throw Self.error("turned-private", "This tab turned private here before it was taken over.")
+        }
         let exported = lock.withLock { stopping.remove(id); return exports.removeValue(forKey: id) }
         // Another device took it over: what was done here since stays findable.
         let own = state.hosted[id.uuidString], orphan = exported == nil && own != nil
@@ -539,6 +550,7 @@ final class ClusterRunner: @unchecked Sendable {
         }
         TabPlacements.setUnconfirmed(lock.withLock { unconfirmed.remove(id); return unconfirmed })
         return try await MainActor.run {
+            defer { TabPlacements.setLeaving(id, false) }
             guard let manager = manager() else { throw Self.error("not-ready", "Cantrip is shutting down on that device.") }
             guard let session = manager.sessions.first(where: { $0.id == id }) else {
                 if state.hosted[id.uuidString] != nil { try change { $0.hosted[id.uuidString] = nil } }
@@ -599,9 +611,22 @@ final class ClusterRunner: @unchecked Sendable {
         try forget(id)
     }
 
+    /// The user turned on Private where the tab ran before, and nobody heard it until now.
+    @MainActor
+    private func turnPrivate(_ id: UUID, _ device: String) throws {
+        let session = try open(id)
+        guard !session.isPrivate else { return }
+        session.isPrivate = true
+        guard session.isPrivate else { throw Self.error("moving", session.tabActionError ?? "This tab is moving.") }
+        try TabShips.erase(id) // Also what the switch itself leaves, such as attachments.
+        session.tabActionError = "Private was turned on for this tab on \(device), which could only say so now. It is on here too, and the earlier conversation is deleted."
+        Log.write("cluster-move: \(id.uuidString.prefix(8)) turned private on the device it ran on before; it is private here now")
+    }
+
     /// The tab was closed, or its device left the cluster: the copy here is ordinary history again.
     func forget(_ id: UUID) throws {
         let key = id.uuidString, s = state
+        TabPlacements.setLeaving(id, false)
         guard s.hosted[key] != nil || s.left[key] != nil else { return }
         try change { $0.hosted[key] = nil; $0.left[key] = nil; $0.notes[key] = nil }
         StateStore.shared.unrevokeSession(id)

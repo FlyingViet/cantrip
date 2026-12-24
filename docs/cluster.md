@@ -224,7 +224,8 @@ and scheduled steps, and nothing their last turn still tries leaves it: no push,
 **Private takes everything back.** Switch a tab that runs elsewhere to Private, and the main device deletes its copy and
 what it had kept of the conversation from before the tab left: messages, saved steps, attachments and the tab's name. The list
 then says "Private tab". This can't be undone, like the switch on a tab that runs here. If the main device is off, it does so when the two
-connect again. A tab that read private data without the switch loses only its copy: what the main device had before stays.
+connect again. If the tab went on here from a copy before that was heard, it turns private here too, and says so. While a tab
+is on its way to another device the switch is refused; turn it on when the tab has arrived. A tab that read private data without the switch loses only its copy: what the main device had before stays.
 
 **Closing a laptop's lid hands its working tabs over first.** When macOS says that a device is about to sleep, it
 asks the main device to take the tabs that are working there; each goes on here from its next step. macOS waits

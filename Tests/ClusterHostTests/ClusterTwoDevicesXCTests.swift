@@ -901,6 +901,39 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
         try await wait("all of it to go") { try self.keptHere(id, name).isEmpty }
     }
 
+    /// Switched where nobody hears it, and the tab goes on here from an older copy. When its device is back the tab here turns
+    /// private too, before the old copy there goes. One that was switched off again stays as it is.
+    func testAPrivateSwitchFromBeforeATakeOverIsPassedOn() async throws {
+        TabMoves.shared.settleSeconds = 5
+        defer { TabMoves.shared.settleSeconds = 60; try? lose(nil) }
+        let name = "before-\(UUID().uuidString.prefix(6))", id = try await usedHere(name), off = try await usedHere("off-\(name)"), closed = try await usedHere("closed-\(name)")
+        let file = there.appendingPathComponent("cantrip-xctest-home-b/Library/Application Support/Cantrip/cluster/sessions.json")
+        func owed(_ id: UUID) -> Bool? { (try? PrivateFile.read(ClusterRunner.Saved.self, from: file))?.hosted[id.uuidString]?.owesRemoval }
+        try lose("drop rows")
+        for tab in [id, off, closed] { try await change(tab, ["private": true]) }
+        try await change(off, ["private": false])
+        try await wait("the switches to be written down there") { owed(id) == true && owed(off) == false && owed(closed) == true }
+        Self.shared!.kill()
+        try await wait("the device to be missed") { !ClusterRelay.shared.isOnline(self.other) }
+        for tab in [id, off, closed] { try await move(tab, to: me) }
+        let here = try XCTUnwrap(device.manager.sessions.first { $0.id == id })
+        XCTAssertFalse(here.isPrivate, "control: nobody heard it")
+        XCTAssertTrue(try keptHere(id, name).contains("messages"), "control")
+        device.manager.close(closed)
+        XCTAssertFalse(device.manager.sessions.contains { $0.id == closed })
+        XCTAssertTrue(try keptHere(closed, name).contains("messages"), "control: it is in the history here")
+        try lose(nil)
+        try Self.shared!.start()
+        try await wait("the device to let go") { [id, off, closed].allSatisfy { !self.hostedThere($0) } }
+        XCTAssertTrue(here.isPrivate)
+        XCTAssertTrue(here.tabActionError?.contains("Private was turned on") == true, "the user is told: \(here.tabActionError ?? "")")
+        XCTAssertEqual(try keptHere(id, name), [])
+        XCTAssertEqual(try keptHere(closed, name), [])
+        XCTAssertEqual(device.manager.sessions.first { $0.id == off }?.isPrivate, false)
+        XCTAssertTrue(try keptHere(off, "off-\(name)").contains("messages"))
+        here.isPrivate = false
+    }
+
     /// The main device kept a copy and its answer was lost. The tab may not leave its device from then on: that copy goes too.
     func testACopyWhoseAnswerWasLostGoesToo() async throws {
         let name = "unheard-\(UUID().uuidString.prefix(6))", tab = try device.tab(in: try repository(name)), id = tab.id
