@@ -1064,7 +1064,8 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
         }
         // Commits and PRs carry no Claude attribution (its trailer has an email address the
         // privacy scan rejects); a folder's `claudeMdExcludes` join the same settings.
-        var extraSettings: [String: Any] = [:]
+        // Without `showThinkingSummaries` the CLI sends thinking blocks with empty text (2.1.356).
+        var extraSettings: [String: Any] = ["showThinkingSummaries": true]
         if let systemPromptOverride, !systemPromptOverride.isEmpty {
             args += ["--system-prompt", systemPromptOverride]
         } else {
