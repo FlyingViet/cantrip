@@ -630,6 +630,6 @@ final class ClusterTabRulesXCTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(500)) // check:allow-timer: gives a turn that must not start the time to
         XCTAssertFalse(own.messages.isEmpty, "control: the tab that stays is woken")
         XCTAssertFalse(removed.isStreaming)
-        XCTAssertEqual([removed, manager.homeSession].map { $0.messages.filter { $0.role == .user }.count + $0.queued.count }, [0, 0], "neither the stopped tab nor Home goes on")
+        XCTAssertEqual([removed, manager.homeSession].map { $0.messages.filter { $0.role == .user }.count + $0.queued.count }, [0, 0], "neither the stopped tab nor Home goes on: \([removed, manager.homeSession].map { $0.messages.map(\.text) + $0.queued.map(\.text) })")
     }
 }

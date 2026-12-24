@@ -77,6 +77,39 @@ class TwoDevicesTestCase: XCTestCase {
             try second.run()
         }
 
+        private var looks = 0
+
+        /// What both processes are doing right now, for a wait that gave up: where the second one's threads are, what it
+        /// logged, its connections, and what else the Mac is busy with. The first few only: each takes seconds.
+        func look() -> String {
+            looks += 1
+            guard looks <= 4 else { return "" }
+            func run(_ tool: String, _ arguments: [String]) -> String {
+                let p = Process(), file = dir.appendingPathComponent("look-\(UUID().uuidString)")
+                FileManager.default.createFile(atPath: file.path, contents: nil)
+                guard let out = try? FileHandle(forWritingTo: file) else { return "" }
+                (p.executableURL, p.arguments, p.standardOutput, p.standardError) = (URL(fileURLWithPath: tool), arguments, out, out)
+                guard (try? p.run()) != nil else { return "\(tool) didn't start" }
+                let end = Date().addingTimeInterval(20)
+                while p.isRunning, Date() < end { usleep(50_000) }
+                if p.isRunning { p.terminate() }
+                return (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+            }
+            let pid = "\(second.processIdentifier)"
+            let busy = run("/bin/ps", ["-Aro", "pid,pri,stat,pcpu,time,comm"]).split(separator: "\n").prefix(16).joined(separator: "\n")
+            var text = "running \(second.isRunning), load \(run("/usr/sbin/sysctl", ["-n", "vm.loadavg", "hw.ncpu"]))\n\(busy)\n"
+            text += run("/usr/sbin/lsof", ["-nP", "-a", "-p", pid, "-iTCP"]) + "\n"
+            // The call tree, without the list of loaded libraries.
+            let sample = dir.appendingPathComponent("sample.txt")
+            _ = run("/usr/bin/sample", [pid, "1", "-mayDie", "-file", sample.path])
+            text += (((try? String(contentsOf: sample, encoding: .utf8)) ?? "").components(separatedBy: "Binary Images:").first ?? "").prefix(60_000) + "\n"
+            for home in ((try? FileManager.default.contentsOfDirectory(at: dir.appendingPathComponent("b"), includingPropertiesForKeys: nil)) ?? []).sorted(by: { $0.path < $1.path }) {
+                guard let log = try? String(contentsOf: home.appendingPathComponent("Library/Logs/Cantrip.log"), encoding: .utf8) else { continue }
+                text += "\(home.lastPathComponent):\n\(log.suffix(6_000))\n"
+            }
+            return text
+        }
+
         func end() {
             try? Data().write(to: dir.appendingPathComponent("b/finish"))
             let end = Date().addingTimeInterval(8)
@@ -130,6 +163,7 @@ class TwoDevicesTestCase: XCTestCase {
             if try await done() { return }
             try await Task.sleep(for: .milliseconds(50)) // check:allow-timer: polls the state under test
         }
+        print("WAITED IN VAIN for \(what):", Self.shared?.look() ?? "")
         XCTFail("timed out waiting for \(what): online \(ClusterRelay.shared.isOnline(other)), devices \(ClusterHost.shared.withKernel { $0.placementView().map { "\($0.id) \($0.capabilities)" } } ?? [])")
         throw TimedOut(what: what)
     }

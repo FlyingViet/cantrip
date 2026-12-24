@@ -51,7 +51,7 @@ final class DeployHoldXCTests: XCTestCase {
         XCTAssertFalse(coordinator.evaluatePending())
         XCTAssertEqual(relaunches, 0)
         held = false
-        XCTAssertTrue(coordinator.evaluatePending())
+        XCTAssertTrue(coordinator.evaluatePending(), "\(coordinator.status())")
         XCTAssertEqual(relaunches, 1)
     }
 
