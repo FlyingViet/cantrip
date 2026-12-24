@@ -315,6 +315,33 @@ final class ClusterTabRulesXCTests: XCTestCase {
         XCTAssertFalse(TabPin.readsPrivateNow(step("mcp__personal__mail_search", .succeeded)), "control: a finished one pins the tab instead")
     }
 
+    /// Copies of more tabs than this device has cores, in projects where Git takes long: the heartbeat, which runs beside them, goes on.
+    func testCopiesOfManyTabsLeaveRoomForTheHeartbeat() async throws {
+        let (folder, _, manager, session) = try desk(), runner = ClusterRunner(), repository = folder.appendingPathComponent("app")
+        try FileManager.default.createDirectory(at: repository, withIntermediateDirectories: true)
+        try "one".write(to: repository.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
+        let made = try ProcessRunner.run("/bin/sh", ["-c", "git init -q && git add . && git -c user.name=T -c user.email=t@example.com commit -qm one"], directory: repository, timeout: 20)
+        XCTAssertTrue(made.succeeded, made.errorText)
+        let tabs = (0..<ProcessInfo.processInfo.activeProcessorCount * 2).map { _ in session(UUID()) }
+        (manager.sessions, runner.folder, runner.manager) = (tabs, { folder }, { manager })
+        defer { for t in tabs { t.cancel(); TabDefaults.removeAll(for: t.id) } }
+        let inside = OSAllocatedUnfairLock(initialState: 0), go = DispatchSemaphore(value: 0), released = OSAllocatedUnfairLock(initialState: false)
+        runner.packing = { inside.withLock { $0 += 1 }; _ = go.wait(timeout: .now() + 20); go.signal() }
+        let heads = tabs.map { tab -> (ChatSession, TabBundle.Head) in tab.workdir = repository.path; return (tab, TabBundle.Head(tab)) }
+        let packs = heads.map { tab, head in
+            Task.detached(priority: .utility) { try await runner.pack(tab, head, move: UUID().uuidString, have: [], device: "desk-b", standard: folder.path) }
+        }
+        let end = Date().addingTimeInterval(10)
+        while inside.withLock({ $0 }) < tabs.count, Date() < end { try await Task.sleep(for: .milliseconds(20)) } // check:allow-timer: polls the state under test
+        XCTAssertEqual(inside.withLock { $0 }, tabs.count, "every copy is being made")
+        let beat = expectation(description: "the heartbeat")
+        Task.detached(priority: .utility) { if !released.withLock({ $0 }) { beat.fulfill() } }
+        await fulfillment(of: [beat], timeout: 5)
+        released.withLock { $0 = true }
+        go.signal()
+        for pack in packs { let parts = try await pack.value.hashes.map(\.0); XCTAssertEqual(parts, ["work", "tab"], "control: each copy is whole") }
+    }
+
     /// A member says that it acts, with no word of what, even for a tab that read private data: from then on nobody has a copy to go on from.
     func testAPrivateTabOnAMemberStillAsksBeforeItActs() async throws {
         let cluster = TestCluster()

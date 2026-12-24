@@ -384,6 +384,19 @@ final class ClusterRunner: @unchecked Sendable {
         }
     }
 
+    /// Tests: runs where a project is about to be packed.
+    var packing: @Sendable () -> Void = {}
+
+    /// Git takes its time in a large project, and every tab run here is packed on its own. On the shared worker threads,
+    /// of which there is one per core, a few of them would leave none for the heartbeat and the coordinator's calls:
+    /// this device would seem lost, and its tabs would be taken over while they work.
+    private static func apart<T>(_ body: @escaping () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { done in
+            // A serial queue of its own always gets a thread; the global ones may not.
+            DispatchQueue(label: "cluster-pack", qos: .utility).async { done.resume(with: Result(catching: body)) }
+        }
+    }
+
     struct Packed { var hashes: [(String, String)], left: ClusterWorkspace.Left? }
 
     /// Writes a tab's files for a move or a copy. The conversation is read before the folder: files
@@ -396,9 +409,13 @@ final class ClusterRunner: @unchecked Sendable {
         // Reads the whole conversation again: what was private since `describe` keeps the tab here.
         var bundle = try TabBundle.collect(head, device: device), left: ClusterWorkspace.Left?, hashes: [(String, String)] = []
         if try Self.repository(head.workdir, default: standard) != nil {
-            let e = try ClusterWorkspace.export(head.workdir, id: id, have: have, to: Self.file(move, "work"), known: hosted?.actualBranch.map { ($0, hosted?.work?.branch) })
+            let (e, branch) = try await Self.apart { [packing] in
+                packing()
+                let e = try ClusterWorkspace.export(head.workdir, id: id, have: have, to: Self.file(move, "work"), known: hosted?.actualBranch.map { ($0, hosted?.work?.branch) })
+                return (e, ClusterWorkspace.currentBranch(e.root))
+            }
             (bundle.work, bundle.stayed) = (e.work, e.stayed)
-            left = .init(root: e.root, work: e.work, actualBranch: ClusterWorkspace.currentBranch(e.root))
+            left = .init(root: e.root, work: e.work, actualBranch: branch)
             if e.hasBundle { hashes.append(("work", try Self.hash(Self.file(move, "work")))) }
         }
         // The folder was read after the conversation: a private tool may have written to it in between.
