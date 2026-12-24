@@ -413,9 +413,11 @@ extension ChatSession {
         // No healthy fallback remains. If we tried multiple subscriptions/models OR had configured
         // fallbacks that were all already skipped, surface a clear structured summary of every
         // attempt and skipped fallback.
-        guard currentRunAttempts.count > 1 || !fallbackChain.isEmpty else { return .none }
+        // A resumed run that fails again on the same target is still one target, so its error stands.
+        let triedSeveral = attemptedTargetKeys.count > 1
+        guard triedSeveral || !fallbackChain.isEmpty else { return .none }
         var lines: [String] = []
-        if currentRunAttempts.count > 1 {
+        if triedSeveral {
             lines.append("All configured backends failed:")
             for (idx, attempt) in currentRunAttempts.enumerated() {
                 lines.append("\(idx + 1). \(attempt.label): \(attempt.reason)")
@@ -431,7 +433,7 @@ extension ChatSession {
         if !modelNotes.isEmpty {
             lines.append("Model limits: " + modelNotes.joined(separator: " · "))
         }
-        if currentRunAttempts.count == 1 && skippedNotes.isEmpty {
+        if !triedSeveral && skippedNotes.isEmpty {
             return .none
         }
         return .exhausted(summary: lines.joined(separator: "\n"))
