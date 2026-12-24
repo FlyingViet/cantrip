@@ -214,7 +214,7 @@ one, after it the new one, which settles when it reconnects. Closing a tab that 
 when a turn starts and ends, and between steps at most once a minute. When it has been away for three minutes in
 the middle of a turn, the tab opens on the main device from the last copy and goes on with the task. The tab says so. Steps the
 copy doesn't have are lost here. If not even your last message is in it, the tab asks you to send that again. If the device had pushed, deployed or sent something after the copy, the same action
-asks you first. The device itself stops when it is back: it starts nothing until the main device says that a tab is
+asks you first. The same goes for a tab that comes back because you removed its device, whichever device did it. The device itself stops when it is back: it starts nothing until the main device says that a tab is
 still its own, and keeps what it did in the project at `refs/cantrip/orphan/`. An idle tab waits for its device; choose the main device to
 bring it home from its copy. A tab that read private data has no copy and waits: before it
 acts outside its device its last copy goes, also one that is still arriving, so the main device can't repeat that. Remove a device

@@ -8,6 +8,7 @@ import { checkProtocol, CLUSTER_PROTOCOL_VERSION } from "./protocol";
 
 export const SESSION_TABLES = `
   CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, epoch INTEGER NOT NULL, state TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS session_homes (id TEXT PRIMARY KEY, epoch INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS repositories (key TEXT PRIMARY KEY, remote TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS repository_paths (key TEXT NOT NULL, device_id TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY (key, device_id));
   CREATE TABLE IF NOT EXISTS intents (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, device_id TEXT NOT NULL, epoch INTEGER NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, state TEXT NOT NULL, at INTEGER NOT NULL);
@@ -91,6 +92,8 @@ export function moveSession(k: ClusterKernel, id: string, from: string, to: stri
     k.db
       .prepare("INSERT INTO sessions (id, device_id, epoch, state) VALUES (?, ?, ?, 'open') ON CONFLICT(id) DO UPDATE SET device_id = excluded.device_id, epoch = excluded.epoch")
       .run(id, to, epoch + 1);
+    // What the coordinator keeps of the tab is from this epoch.
+    if (from === k.coordinatorId) k.db.prepare("INSERT INTO session_homes (id, epoch) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET epoch = excluded.epoch").run(id, epoch);
     if (lostSince !== undefined) {
       k.db.prepare("UPDATE intents SET state = 'known' WHERE session_id = ? AND state = 'done' AND at >= ?").run(id, lostSince);
       k.db.prepare("UPDATE intents SET state = 'unknown' WHERE session_id = ? AND (state = 'open' OR state = 'ended' AND at >= ?)").run(id, lostSince);
@@ -165,10 +168,10 @@ export function setSessionClosed(k: ClusterKernel, id: string, closed: boolean):
 
 /** A removed device's tabs go back to the coordinator, one epoch on. */
 export function returnSessions(k: ClusterKernel, deviceId: string): void {
-  // Nothing it did since they left is in what this device kept of them.
-  const since = "device_id = ? AND epoch = (SELECT epoch FROM sessions WHERE sessions.id = session_id AND sessions.device_id = intents.device_id)";
+  // Nothing done since they left is in what this device kept of them, by the removed device or by another one they were on before.
+  const since = "session_id IN (SELECT id FROM sessions WHERE device_id = ?) AND epoch > COALESCE((SELECT epoch FROM session_homes WHERE session_homes.id = session_id), -1)";
   k.db.prepare(`UPDATE intents SET state = 'known' WHERE state = 'done' AND ${since}`).run(deviceId);
-  k.db.prepare(`UPDATE intents SET state = 'unknown' WHERE state = 'ended' AND ${since}`).run(deviceId);
+  k.db.prepare(`UPDATE intents SET state = 'unknown' WHERE state IN ('open', 'ended') AND ${since}`).run(deviceId);
   k.db.prepare("UPDATE intents SET state = 'unknown' WHERE state = 'open' AND device_id = ?").run(deviceId);
   k.db.prepare("UPDATE sessions SET device_id = ?, epoch = epoch + 1 WHERE device_id = ?").run(k.coordinatorId ?? "", deviceId);
   k.db.prepare("DELETE FROM repository_paths WHERE device_id = ?").run(deviceId);

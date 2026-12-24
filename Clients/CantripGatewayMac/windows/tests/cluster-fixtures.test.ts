@@ -86,6 +86,7 @@ function sessionScript() {
   k.found({ clusterName: "f", device: { id: "desk-a", name: "desk-a", publicKey: generateDeviceKey(Buffer.from(seedHex(1), "hex")).publicKey, tier: "member", capabilities: [], probe: {}, signins: {} } }, T0);
   add("desk-b", 2, "ready");
   add("desk-c", 3, "cordoned");
+  add("desk-d", 4, "ready");
   const steps: Array<{ op: string; id: string; from?: string; to?: string; device?: string; epoch?: number; intent?: string; key?: string; state?: string; at?: number }> = [
     { op: "move", id: "tab-1", from: "desk-a", to: "desk-b", epoch: 0 },
     { op: "move", id: "tab-1", from: "desk-a", to: "desk-b", epoch: 0 },
@@ -141,6 +142,18 @@ function sessionScript() {
     { op: "return", id: "tab-1", device: "desk-b" },
     { op: "begin", id: "tab-1", device: "desk-a", epoch: 8, intent: "i-15", key: KEY("twelve"), at: 3_000_000_030 },
     { op: "begin", id: "tab-1", device: "desk-a", epoch: 8, intent: "i-16", key: KEY("thirteen"), at: 3_000_000_031 },
+    // Acted at home, then on desk-b, then on desk-d, which is removed: the tab that comes back knows only of the first.
+    { op: "begin", id: "tab-1", device: "desk-a", epoch: 8, intent: "i-17", key: KEY("home"), at: 3_000_000_040 },
+    { op: "finish", id: "tab-1", device: "desk-a", intent: "i-17", state: "done", at: 3_000_000_041 },
+    { op: "move", id: "tab-1", from: "desk-a", to: "desk-b", epoch: 8 },
+    { op: "begin", id: "tab-1", device: "desk-b", epoch: 9, intent: "i-18", key: KEY("eighteen"), at: 3_000_000_042 },
+    { op: "finish", id: "tab-1", device: "desk-b", intent: "i-18", state: "done", at: 3_000_000_043 },
+    { op: "move", id: "tab-1", from: "desk-b", to: "desk-d", epoch: 9 },
+    { op: "begin", id: "tab-1", device: "desk-d", epoch: 10, intent: "i-19", key: KEY("nineteen"), at: 3_000_000_044 },
+    { op: "finish", id: "tab-1", device: "desk-d", intent: "i-19", state: "done", at: 3_000_000_045 },
+    { op: "return", id: "tab-1", device: "desk-d" },
+    { op: "begin", id: "tab-1", device: "desk-a", epoch: 11, intent: "i-20", key: KEY("eighteen"), at: 3_000_000_046 },
+    { op: "begin", id: "tab-1", device: "desk-a", epoch: 11, intent: "i-21", key: KEY("home"), at: 3_000_000_047 },
   ];
   return steps.map((s) => {
     let result = "ok";

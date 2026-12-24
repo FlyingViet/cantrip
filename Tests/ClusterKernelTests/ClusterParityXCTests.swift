@@ -89,12 +89,14 @@ final class ClusterParityXCTests: XCTestCase {
         let k = try ClusterKernel(path: ":memory:")
         func key(_ n: UInt8) -> String { ClusterCrypto.generateDeviceKey(seed: [UInt8](repeating: n, count: 32)).publicKey }
         try k.found(clusterName: "f", id: "desk-a", name: "desk-a", publicKey: key(1), capabilities: [], now: 0)
-        for (id, n, state) in [("desk-b", UInt8(2), DeviceState.ready), ("desk-c", 3, .cordoned)] {
+        for (id, n, state) in [("desk-b", UInt8(2), DeviceState.ready), ("desk-c", 3, .cordoned), ("desk-d", 4, .ready)] {
             try k.insert(DeviceRecord(id: id, name: id, publicKey: key(n), tier: .member, roles: [.runner], state: state, owner: false, capabilities: [],
                                       probeJSON: "{}", signins: [:], proto: 1, joinedAt: Int64(n), lastSeen: 0))
         }
         let steps = try Self.fixture().sessions
-        XCTAssertEqual(steps.count, 51)
+        XCTAssertEqual(steps.count, 62)
+        // What another device did before the removed one, and what was done at home, which the tab knows of.
+        XCTAssertEqual(steps.suffix(2).map(\.result), ["known", "ok"])
         for (i, s) in steps.enumerated() {
             var result = "ok"
             do {
@@ -115,11 +117,11 @@ final class ClusterParityXCTests: XCTestCase {
             XCTAssertEqual(k.placedSessions().map(\.id), s.placed, "step \(i)")
             XCTAssertEqual(k.intents(s.id).map { "\($0.id) \($0.state)" }, s.intents, "step \(i)")
         }
-        try k.moveSession("tab-1", from: "desk-a", to: "desk-b", epoch: 8)
-        _ = try k.beginIntent("i-20", session: "tab-1", deviceId: "desk-b", epoch: 9, kind: "deploy", key: String(repeating: "a", count: 64), now: 3_000_000_040)
+        try k.moveSession("tab-1", from: "desk-a", to: "desk-b", epoch: 11)
+        _ = try k.beginIntent("i-30", session: "tab-1", deviceId: "desk-b", epoch: 12, kind: "deploy", key: String(repeating: "a", count: 64), now: 3_000_000_060)
         // A removed device's tabs come back under a newer epoch, so an old copy there never counts again.
         try k.returnSessions(of: "desk-b")
-        XCTAssertEqual(k.session("tab-1"), SessionPlacement(id: "tab-1", deviceId: "desk-a", epoch: 10, closed: false))
+        XCTAssertEqual(k.session("tab-1"), SessionPlacement(id: "tab-1", deviceId: "desk-a", epoch: 13, closed: false))
         XCTAssertEqual(k.intents("tab-1").last?.state, "unknown", "what a removed device began and never reported")
         XCTAssertEqual(k.placedSessions(), [])
     }

@@ -68,6 +68,7 @@ public struct RepositoryRemote: Codable, Equatable, Sendable {
 extension ClusterKernel {
     static let sessionTables = """
     CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, epoch INTEGER NOT NULL, state TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS session_homes (id TEXT PRIMARY KEY, epoch INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS repositories (key TEXT PRIMARY KEY, remote TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS repository_paths (key TEXT NOT NULL, device_id TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY (key, device_id));
     CREATE TABLE IF NOT EXISTS intents (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, device_id TEXT NOT NULL, epoch INTEGER NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, state TEXT NOT NULL, at INTEGER NOT NULL);
@@ -117,6 +118,8 @@ extension ClusterKernel {
             guard target.speaks else { throw ClusterError(code: "not-placeable", message: "Update Cantrip on \(target.name) first.", status: 409) }
             try db.run("INSERT INTO sessions (id, device_id, epoch, state) VALUES (?, ?, ?, 'open') ON CONFLICT(id) DO UPDATE SET device_id = excluded.device_id, epoch = excluded.epoch",
                        [.text(id), .text(to), .int(Int64(epoch + 1))])
+            // What the coordinator keeps of the tab is from this epoch.
+            if from == coordinatorId { try db.run("INSERT INTO session_homes (id, epoch) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET epoch = excluded.epoch", [.text(id), .int(Int64(epoch))]) }
             if let lostSince {
                 try db.run("UPDATE intents SET state = 'known' WHERE session_id = ? AND state = 'done' AND at >= ?", [.text(id), .int(lostSince)])
                 try db.run("UPDATE intents SET state = 'unknown' WHERE session_id = ? AND (state = 'open' OR state = 'ended' AND at >= ?)", [.text(id), .int(lostSince)])
@@ -143,10 +146,10 @@ extension ClusterKernel {
 
     /// A removed device's tabs go back to the coordinator, one epoch on: it keeps what it had when they left.
     func returnSessions(of deviceId: String) throws {
-        // Nothing it did since is in that.
-        let since = "device_id = ? AND epoch = (SELECT epoch FROM sessions WHERE sessions.id = session_id AND sessions.device_id = intents.device_id)"
+        // Nothing done since is in that, by this device or by another one the tab was on before.
+        let since = "session_id IN (SELECT id FROM sessions WHERE device_id = ?) AND epoch > COALESCE((SELECT epoch FROM session_homes WHERE session_homes.id = session_id), -1)"
         try db.run("UPDATE intents SET state = 'known' WHERE state = 'done' AND \(since)", [.text(deviceId)])
-        try db.run("UPDATE intents SET state = 'unknown' WHERE state = 'ended' AND \(since)", [.text(deviceId)])
+        try db.run("UPDATE intents SET state = 'unknown' WHERE state IN ('open', 'ended') AND \(since)", [.text(deviceId)])
         try db.run("UPDATE intents SET state = 'unknown' WHERE state = 'open' AND device_id = ?", [.text(deviceId)])
         try db.run("UPDATE sessions SET device_id = ?, epoch = epoch + 1 WHERE device_id = ?", [.text(coordinatorId ?? ""), .text(deviceId)])
         try db.run("DELETE FROM repository_paths WHERE device_id = ?", [.text(deviceId)])
