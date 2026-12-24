@@ -705,13 +705,14 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
         let name = "outside-\(UUID().uuidString.prefix(6))", folder = try repository(name), tab = try device.tab(in: folder), id = tab.id
         let workdir = try await working(id, name, "Do the six steps for \(name)", copies: 60)
         let record = { ClusterHost.shared.withKernel { $0.intents(id.uuidString) } ?? [] }
-        try await wait("two actions") { record().filter { $0.state == "done" }.count >= 2 && self.ship(id)?.running == true }
+        try await wait("the turn's copy") { self.ship(id)?.running == true }
+        let most = lines(workdir).count // Steps go on while a copy is made, so it can hold this many; one after them is lost with the device.
+        try await wait("an action its copy lacks") { record().filter { $0.state == "done" }.count >= max(2, most + 1) }
         Self.shared!.kill()
         let there = lines(workdir)
         XCTAssertLessThan(there.count, 6)
         try await wait("the task to go on here", seconds: 62) { !self.sent("a", name).isEmpty }
         try await wait("its first step to be asked about") { !self.lines(folder.path, "refused.txt").isEmpty }
-        // The copy from the start of the turn can hold the first step already when the Mac is slow.
         let here = lines(folder.path)
         XCTAssertLessThan(here.count, there.count, "the step that already happened wasn't done again")
         XCTAssertEqual(here, Array(there.prefix(here.count)))
