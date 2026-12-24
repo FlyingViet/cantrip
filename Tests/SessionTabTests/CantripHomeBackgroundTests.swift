@@ -419,7 +419,14 @@ extension SessionTabTests {
                      && store.runner.waitReasons[waitingY.id] == "Waiting for Writer X to finish",
                      "A job that writes another task's workspace waits for it")
         try await finish(runX, "X done.")
-        try await waitForJournalTest { runningRun(forTask: writerY.id) != nil }
+        // Finishing a run starts what waited for it at once, without the 30-second timer.
+        precondition(runningRun(forTask: writerY.id) != nil,
+                     "Writer Y starts as soon as Writer X finishes: "
+                        + "X \(run(runX)?.status ?? "none") (\(run(runX)?.summary ?? "")), "
+                        + "Y \(store.backgroundRuns.filter { $0.taskID == writerY.id }.map { "\($0.status): \($0.summary)" }), "
+                        + "waiting \(store.runner.jobs.map { "\($0.label) \($0.state): \(store.runner.waitReasons[$0.id] ?? "no reason")" }), "
+                        + "tasks \(store.tasks.filter { $0.title.hasPrefix("Writer") }.map { "\($0.title) \($0.state) enabled \($0.enabled) next \(String(describing: $0.nextRunAt))" }), "
+                        + "storage \(store.storageError ?? "fine"), Home on \(AppSettings.shared.cantripHomeEnabled)")
         try await finish(try requireHome(runningRun(forTask: writerY.id)), "Y done.")
 
         // runsAfter: a briefing waits for trackers due before it, not ones due after it,
