@@ -171,6 +171,10 @@
   "suite-log-kept-file": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "LogKeptFileXCTests (differential and real writer): 500 lines through the kept descriptor equal FileAppend's bytes and sizes with one open; a line after a rotation, an atomic rewrite or a delete lands in the file now at the path; a path that can't be opened throws and is left as it is; two writers never overwrite each other; the writer keeps every line in order across rotations"},
   "contract-log-keeps-one-descriptor": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "LogWriter's default append is a KeptLogFile: O_APPEND, O_CREAT without O_TRUNC, reopened when the path's device or inode differs"},
   "suite-engine-start-off-main": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "EngineStartXCTests (real EngineStart with an injected start): begin returns while a blocked start runs on another thread, a second request while it runs starts nothing, the next one runs again; a start that throws saves its message, one that returns saves nothing, and only an engine appearing clears it"},
+  "contract-first-check-waits-for-landing": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a finished child's handoff waits for its commits to land before its first Done when check, and the check reads the landing"},
+  "contract-contradictory-verdict-asked-again": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a Done when verdict that names missing proof and something to wait for at once is refused the first time and taken as it is the second"},
+  "contract-unfinished-handoff-holds-dependents": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a tab's queue starts the first message no unfinished handoff holds, and asks again when Home's handoffs change"},
+  "contract-telemetry-cost-says-its-coverage": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the telemetry summary counts the turns its cost covers and prints that with each day's cost, and a trim drops only rows older than 9 days"},
   "contract-context-checkpoint-wired-into-turn": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the turn's event handler feeds each tool step and model call to the checkpoint monitor and continues from a checkpoint before the run can finish; a step after the request moves the part of the reply that is read; the context is replaced only after a complete checkpoint and a lease check"},
   "contract-engine-start-off-main": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "ClientApp's timer starts the engine only through EngineStart.begin, a repair waits for a running start, and the saved error is cleared when an engine holds the host lock"},
   "suite-upcoming-machine-reads": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "UpcomingMachineReadsXCTests: the real /api/v1/home/upcoming route on a running server lists and stops from reads made off the main thread (none on it); polls share a read on its way; ps is read again after 10 s and launchd after 30 s; a stop gets its own fresh read; a failed read keeps the last one; the real readers give up on a command that never answers at their timeout, and still return a real command's output and exit status"},
@@ -2075,7 +2079,8 @@
     "evidence": "2026-12-23: 119 handoffs in 7 days failed their first finish check or left it undecided; the largest cause was proof that only exists after the turn (29 of them, 13 of the 29 since the checker fix of 2026-12-23 02:00 UTC), mostly a child tab's own merge. Negative control: on the code before the fix 3 of the 6 tests in DoneWhenLandingXCTests fail (the check runs before the merge: missingEvidence, then met only on a later one)."
    },
    "obligations": [
-    "suite-done-when-landing"
+    "suite-done-when-landing",
+    "contract-first-check-waits-for-landing"
    ]
   },
   {
@@ -2092,7 +2097,8 @@
     "evidence": "2026-12-23: 70 of the 223 not-met results of 7 days were verdicts that named missing proof and something to wait for at once; 20 of the 29 first checks of the top cause were such verdicts. Negative control: on the code before the fix both new tests in DoneWhenEvidenceXCTests fail (one checker call instead of two, result unchecked)."
    },
    "obligations": [
-    "suite-done-when-evidence"
+    "suite-done-when-evidence",
+    "contract-contradictory-verdict-asked-again"
    ]
   },
   {
@@ -2109,7 +2115,8 @@
     "evidence": "2026-12-23: a handoff that had stopped for two owner decisions was listed as completed and the phase after it started. Negative control: on the code before the fix all 4 tests in HandoffDependencyXCTests fail (the dependent one starts at once; a success follow-up fires on unmet items)."
    },
    "obligations": [
-    "suite-handoff-dependencies"
+    "suite-handoff-dependencies",
+    "contract-unfinished-handoff-holds-dependents"
    ]
   },
   {
@@ -2146,7 +2153,8 @@
     "evidence": "2026-12-23: at noon both windows printed the same cost, since only turns after the 22 December cost fix hold their own; by evening the trim had cut the 7-day window from 1,045 turns to 640. Negative control: on the code before the fix both new tests in ClaudeTurnCostXCTests fail (no coverage or per-day line; 300 of 350 turns kept)."
    },
    "obligations": [
-    "suite-claude-turn-cost"
+    "suite-claude-turn-cost",
+    "contract-telemetry-cost-says-its-coverage"
    ]
   }
  ],

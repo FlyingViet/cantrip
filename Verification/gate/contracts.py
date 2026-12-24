@@ -61,6 +61,9 @@ CLAUDE = "Sources/Cantrip/Backends/ClaudeCodeBackend.swift"
 CHECKPOINT_SESSION = "Sources/Cantrip/Session/ChatSessionContextCheckpoint.swift"
 SESSION_EVENTS = "Sources/Cantrip/Session/ChatSessionCouncil.swift"
 HOME_REPEATED = "Sources/Cantrip/HomeRepeatedData.swift"
+HOME_DELEGATION = "Sources/Cantrip/CantripHomeDelegation.swift"
+DONE_WHEN = "Sources/Cantrip/CantripHomeDoneWhen.swift"
+TELEMETRY = "Sources/Cantrip/HarnessTelemetry.swift"
 
 CONTRACTS = [
     Contract(
@@ -1174,6 +1177,54 @@ CONTRACTS = [
           ["let outcome = try SuiteRunner.runAll(start: start)", "exit(outcome.failed.isEmpty ? 0 : 1)",
            "var suite = SuiteRunner()", "try suite.finish()"])],
         ("Tests/SessionTabTests/main.swift", "exit(outcome.failed.isEmpty ? 0 : 1)", "exit(0)"),
+    ),
+    Contract(
+        "contract-first-check-waits-for-landing",
+        "a finished child's handoff waits for its commits to land before its first Done when check, and the check reads the landing",
+        [(HOME_DELEGATION,
+          ["if let landing = awaitingLanding(read, child: child, target: target, now: now, attended: waitsForAnswer) { return landing }",
+           "return startDoneWhenCheck(read, target: target, child: child, waitsForAnswer: waitsForAnswer)",
+           "await self?.withLanding(input, handoff: next, child: child, replies: replies)"]),
+         (LANDING,
+          ["guard now.timeIntervalSince(since) < limit else { return nil }",
+           "next.status = .running"])],
+        (HOME_DELEGATION, "if let landing = awaitingLanding(read, child: child, target: target, now: now, attended: waitsForAnswer) { return landing }",
+         ""),
+    ),
+    Contract(
+        "contract-contradictory-verdict-asked-again",
+        "a Done when verdict that names missing proof and something to wait for at once is refused the first time and taken as it is the second",
+        [(DONE_WHEN,
+          ["var contradictory: Bool { !met && issue != nil && (needsUser || waitingFor != nil) }",
+           "if !settled, verdict.contradictory {",
+           "parse: { try Verdict.parse($0, input: input, settled: asked) }"])],
+        (DONE_WHEN, "if !settled, verdict.contradictory {",
+         "if false {"),
+    ),
+    Contract(
+        "contract-unfinished-handoff-holds-dependents",
+        "a tab's queue starts the first message no unfinished handoff holds, and asks again when Home's handoffs change",
+        [(RECOVERY,
+          ["let holds = applyHandoffHolds()",
+           "guard let next = queued.first(where: { holds[$0.id] == nil }) else {",
+           "deliveryStatus = Self.handoffHoldStatus"]),
+         (HOME_DELEGATION,
+          ["tab.handoffsChanged()"])],
+        (RECOVERY, "guard let next = queued.first(where: { holds[$0.id] == nil }) else {",
+         "guard let next = queued.first else {"),
+    ),
+    Contract(
+        "contract-telemetry-cost-says-its-coverage",
+        "the telemetry summary counts the turns its cost covers and prints that with each day's cost, and a trim drops only rows older than 9 days",
+        [(TELEMETRY,
+          ["static let keptDays = 9.0",
+           "stamp.timestamp >= cutoff",
+           "turnsWithCostData: turns.filter { $0.turnCostUSD != nil }.count,"]),
+         ("Sources/Cantrip/HarnessTelemetryCLI.swift",
+          ["for \\(s.turnsWithCostData) of \\(s.turnCount) turns",
+           "Cost by day:"])],
+        (TELEMETRY, "stamp.timestamp >= cutoff",
+         "true"),
     ),
 ]
 
