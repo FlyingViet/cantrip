@@ -121,31 +121,56 @@ enum SmartTierClassifier {
         if ctx.hasAttachments { return .complexImplementation }
 
         let lower = trimmed.lowercased()
-        if lower.count <= 64, lookups.contains(lower.trimmingCharacters(in: CharacterSet(charactersIn: "?.!"))) {
+        let words = Bytes(lower)
+        if !isLonger(lower, than: 64), lookups.contains(lower.trimmingCharacters(in: CharacterSet(charactersIn: "?.!"))) {
             return .simpleLookup
         }
-        if statusSummaryPatterns.contains(where: { lower.contains($0) }) {
+        if statusSummaryPatterns.contains(where: words.contain) {
             return .statusSummary
         }
-        if lower.contains("?") || evidencePattern.firstMatch(in: lower, range: NSRange(lower.startIndex..., in: lower)) != nil {
+        if words.contain("?") || evidencePattern.firstMatch(in: lower, range: NSRange(lower.startIndex..., in: lower)) != nil {
             return .evidenceReview
         }
+        if isLonger(trimmed, than: 600) { return .complexImplementation }
         let nonEmptyLines = trimmed.split(whereSeparator: \.isNewline).filter {
             !$0.trimmingCharacters(in: .whitespaces).isEmpty
         }
-        if trimmed.count > 600 || nonEmptyLines.count > 8 || (trimmed.contains("```") && trimmed.count > 220) {
+        if nonEmptyLines.count > 8 || (trimmed.contains("```") && trimmed.count > 220) {
             return .complexImplementation
         }
-        if complexKeywords.contains(where: { lower.contains($0) }) {
+        if complexKeywords.contains(where: words.contain) {
             return .complexImplementation
         }
 
         if trimmed.count <= 450,
-           lintTestRetryPatterns.contains(where: { lower.contains($0) }) {
+           lintTestRetryPatterns.contains(where: words.contain) {
             return ctx.isFirstTurnInConversation ? .complexImplementation : .lintTestRetry
         }
 
         return ctx.isFirstTurnInConversation ? .complexImplementation : .evidenceReview
+    }
+
+    /// Plain substring search. It runs on the main thread for every message sent, once per keyword:
+    /// `String.contains` compares characters, about half a second for a 1,000,000-character prompt.
+    private struct Bytes {
+        private let text: ContiguousArray<UInt8>
+
+        init(_ string: String) { text = ContiguousArray(string.utf8) }
+
+        func contain(_ word: String) -> Bool {
+            var word = word
+            return text.withUnsafeBytes { text in
+                word.withUTF8 { word in
+                    guard let start = text.baseAddress, let sought = word.baseAddress else { return word.isEmpty }
+                    return memmem(start, text.count, sought, word.count) != nil
+                }
+            }
+        }
+    }
+
+    /// `text.count > limit` without counting the rest of a long text.
+    private static func isLonger(_ text: String, than limit: Int) -> Bool {
+        text.index(text.startIndex, offsetBy: limit + 1, limitedBy: text.endIndex) != nil
     }
 
     static func parseGateAutoFixAttempt(in prompt: String) -> Int? {
