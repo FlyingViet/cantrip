@@ -140,7 +140,7 @@ extension RemoteControlServer {
       const rt=document.createElement("span");rt.className="insp-card-title";rt.textContent=ev.title;rh.append(rt);
       if(ev.toolName&&!String(ev.title||"").toLowerCase().includes(String(ev.toolName).toLowerCase())){const chip=document.createElement("span");chip.className="tool-chip";chip.textContent=ev.toolName;rh.append(chip)}
       const kind={step:"Step",build:"Build",consultation:"Consult",subagent:"Subagent",note:"Note"}[ev.kind]||"Step",dur=(isEventActive(ev)||((ev.finishedAt||0)-(ev.startedAt||0)>=1))?activityLiveDur(ev.startedAt,ev.finishedAt):"";
-      const meta=document.createElement("span");meta.className="insp-card-meta";meta.textContent=[kind,activityClock(ev.finishedAt||ev.startedAt||ev.timelineAt),dur].filter(Boolean).join(" · ");rh.append(meta);
+      const meta=document.createElement("span");meta.className="insp-card-meta";meta.textContent=[kind,isEventStopped(ev)?"Stopped":"",activityClock(ev.finishedAt||ev.startedAt||ev.timelineAt),dur].filter(Boolean).join(" · ");rh.append(meta);
       if(toggles){const chev=document.createElement("span");chev.className="step-chevron";chev.textContent=open?"Hide ⌄":ev.kind==="build"?"Log ›":"Details ›";rh.append(chev)}
       row.append(rh);
       if(!open&&ev.state==="failed"){const summary=webStepErrorSummary(out,ev.fullOutput);if(summary){const e=document.createElement("div");e.className="step-error";e.textContent=summary;row.append(e)}}
@@ -157,6 +157,7 @@ extension RemoteControlServer {
         if(owner){if(!byOwner.has(owner))byOwner.set(owner,[]);byOwner.get(owner).push(msg.handoffResult);foldedIDs.add(msg.id)}}
       return {byOwner,foldedIDs}}
     function isEventActive(ev){return ["running","working","needsInput","queued","idle"].includes(ev.state)}
+    function isEventStopped(ev){return ev.state==="stopped"||ev.state==="cancelled"}
     function webLiveReplyID(session){
       const last=session.isStreaming?session.messages?.findLast(isAssistantReply):null;
       return last?.completedAt==null?last?.id:null}
@@ -229,7 +230,7 @@ extension RemoteControlServer {
       for(const act of message.activities||[]){if(buildActIDs.has(act.id))continue;const id=`step:${act.id}`;if(seen.has(id))continue;seen.add(id);
         events.push({id,kind:"step",title:act.title||act.toolName||"Step",detail:act.input||"",state:act.state||"succeeded",startedAt:act.startedAt,finishedAt:act.finishedAt,timelineAt:act.finishedAt||act.startedAt||message.createdAt||0,sequence:seq++,durationSeconds:(act.startedAt&&act.finishedAt)?Math.max(0,act.finishedAt-act.startedAt):null,toolName:act.toolName,logText:act.output||"",activityID:act.id,detailBytes:act.detailBytes})}
       for(const sub of message.subagents||[]){const id=`subagent:${sub.id}`;if(seen.has(id))continue;seen.add(id);
-        events.push({id,kind:"subagent",title:sub.name||sub.agentType||"Subagent",detail:sub.summary||sub.latestMessage||"",state:subagentActive(sub)?"running":(sub.status==="failed"?"failed":"completed"),startedAt:sub.startedAt,finishedAt:sub.finishedAt,timelineAt:sub.finishedAt||sub.startedAt||message.createdAt||0,sequence:seq++,durationSeconds:(sub.startedAt&&sub.finishedAt)?Math.max(0,sub.finishedAt-sub.startedAt):null,activityID:sub.id})}
+        events.push({id,kind:"subagent",title:sub.name||sub.agentType||"Subagent",detail:sub.summary||sub.latestMessage||"",state:subagentActive(sub)?"running":sub.status==="failed"?"failed":sub.status==="cancelled"?"stopped":"completed",startedAt:sub.startedAt,finishedAt:sub.finishedAt,timelineAt:sub.finishedAt||sub.startedAt||message.createdAt||0,sequence:seq++,durationSeconds:(sub.startedAt&&sub.finishedAt)?Math.max(0,sub.finishedAt-sub.startedAt):null,activityID:sub.id})}
       for(const card of foldedConsults||[]){const id=`consult:${card.delegationID}`;const name=card.tabTitle||"Specialist Agent",done=!["working","needsInput"].includes(card.state),end=done?(card.finishedAt||card.updatedAt):null,out=(card.fullOutput||card.detail||"").trim();
         const existing=events.find(e=>e.id===id);if(existing){if(!existing.fullOutput&&out)existing.fullOutput=out;continue}
         seen.add(id);events.push({id,kind:"consultation",title:card.kind==="ask"?`Consulted @${name}`:name,detail:(card.summary||"").trim(),state:card.state||"completed",startedAt:card.startedAt,finishedAt:end,timelineAt:end||card.startedAt||message.createdAt||0,sequence:seq++,durationSeconds:(card.startedAt&&end)?Math.max(0,end-card.startedAt):null,agentName:name,delegationID:card.delegationID,tabID:card.tabID,isAsk:card.kind==="ask",fullOutput:out,rawCard:card})}
@@ -359,7 +360,7 @@ extension RemoteControlServer {
       const meta=document.createElement("div");meta.className="insp-card-meta";
       const kLabel={reasoning:"Reasoning",step:"Step",build:"Build",consultation:"Consult",subagent:"Subagent",note:"Note"}[ev.kind]||"Activity";
       const clk=activityClock(ev.finishedAt||ev.startedAt||ev.timelineAt),dur=(isEventActive(ev)||((ev.finishedAt||0)-(ev.startedAt||0)>=1))?activityLiveDur(ev.startedAt,ev.finishedAt):"";
-      meta.textContent=[kLabel,clk,dur,ev.state==="failed"&&ev.exitCode!=null?`exit ${ev.exitCode}`:""].filter(Boolean).join(" · ");card.append(meta);
+      meta.textContent=[kLabel,isEventStopped(ev)?"Stopped":"",clk,dur,ev.state==="failed"&&ev.exitCode!=null?`exit ${ev.exitCode}`:""].filter(Boolean).join(" · ");card.append(meta);
       const fullMode=activityFullDetails&&!stepIOCollapses(ev.kind),open=fullMode?!activityCollapsed.has(ev.id):activityExpanded.has(ev.id),rLoaded=activityReasoningCache.get(model.messageID),sLoaded=ev.activityID?activityStepCache.get(`${model.messageID}:${ev.activityID}`):null;
       if(open&&ev.kind==="reasoning"&&model.reasoningBytes&&!activityReasoningCache.has(model.messageID)&&!activityReasoningInFlight.has(model.messageID)){
         activityReasoningInFlight.add(model.messageID);

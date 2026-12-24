@@ -769,6 +769,17 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
     same(actContext.activityDuration(54), "0:54", "Web activityDuration formats sub-minute elapsed");
     same(actContext.activityDuration(113), "1m 53s", "Web activityDuration formats multi-minute elapsed");
 
+    // A cancelled subagent or step says so in its row and Inspector card (Web), from either source of the timeline.
+    const cancelled = { id: "c1", name: "Find tests", status: "cancelled", startedAt: baseSec, finishedAt: baseSec + 5 };
+    const stoppedModels = [
+        { subagents: [cancelled] },
+        { activityTimeline: [{ id: "subagent:c1", kind: "subagent", title: "Find tests", state: "cancelled", startedAt: baseSec, finishedAt: baseSec + 5, timelineAt: baseSec + 5, sequence: 1 }] },
+        { subagents: [{ ...cancelled, status: "completed" }] },
+    ].map(more => actContext.buildWebTurnActivityModel({ id: "a9", role: "assistant", text: "Done.", createdAt: baseSec, completedAt: baseSec + 9, ...more }, [], { id: "s1" }, false));
+    for (const [render, where] of [[(e, m) => actContext.renderWebStepRow(e, "a9", "s1", "k", () => {}), "row"], [(e, m) => actContext.renderInspectorEventCard(e, m), "Inspector card"]])
+        same(stoppedModels.map(m => collectText(render(m.timeline[0], m)).includes("Stopped")), [true, true, false],
+            `Web ${where} of a cancelled subagent reads Stopped, a completed one doesn't`);
+
     // Open approvals first in Live (Web): counted on the Inspector button, newest first, read only when the
     // Mac's revision moves, kept as a receipt once answered while the pane is open.
     {
