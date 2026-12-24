@@ -1231,10 +1231,11 @@ final class ChatSession: ObservableObject {
             guard let self else { return }
             var claimed = false
             var dispatched = false
+            var requeued = false
             var claimedMessages: [UUID] = []
             var queueIndex = 0
             defer {
-                self.pendingInjections.remove(item.id)
+                if !requeued { self.pendingInjections.remove(item.id) }
                 if self.streamGeneration == generation, self.pendingInjections.isEmpty,
                    self.deferredInjectionDone {
                     self.deferredInjectionDone = false
@@ -1301,6 +1302,10 @@ final class ChatSession: ObservableObject {
                     self.setSteeringNote(item.id, .queued)
                     // A message sent now runs next once the task ends.
                     self.queued.insert(item, at: sendNow ? 0 : min(queueIndex, self.queued.count))
+                    // Nothing is in flight any more: while the journal is saved below, a notice that
+                    // replaces this one, or a step that reads its result, must already find it queued.
+                    requeued = true
+                    self.pendingInjections.remove(item.id)
                     self.recordQueueEvent(.queueAdded, item: item)
                     if sendNow || atPause, wasWaiting, self.isStreaming { self.isWaitingOnBackgroundWatchers = true }
                     if atPause { self.pauseDeliveryAwaitingResume = false }
@@ -1332,17 +1337,6 @@ final class ChatSession: ObservableObject {
                 self.deliveryStatus = "Context delivery paused: run history could not be saved."
             }
         }
-    }
-
-    /// What a turn holding a staged update reads (`UpdateHold`).
-    static func updateWaitingNote(build: String) -> String {
-        "(Cantrip: update \(build) is staged and installs only once no tab is running; this turn is holding it. "
-            + "Installing restarts Cantrip: this turn's watch-* agents, other background agents and background shells "
-            + "stop (external jobs they watch keep running), and the turn resumes from its saved session. At your next "
-            + "natural stop, let running subagents finish their work, hand any remaining wait to `\(TabInsight.command) "
-            + "schedule wait` (it survives the restart and wakes this tab when its condition holds), stop the watchers "
-            + "and monitor shells it replaces, and end the turn. Don't stop or restart external jobs for this, and "
-            + "don't cut unfinished work short.)"
     }
 
     /// Tells the running turn, once per build, that a staged update is waiting on it. At a pause the

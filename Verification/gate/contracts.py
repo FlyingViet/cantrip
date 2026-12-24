@@ -1187,6 +1187,14 @@ CONTRACTS = [
         ("Tests/SessionTabTests/CopilotSteeringTests.swift", "manager.adopt(chat)", "manager.sessions = [chat]"),
     ),
     Contract(
+        "contract-refused-notice-requeued-at-once",
+        "a message the turn refused stops counting as being delivered when it goes back in the queue, not after the save that follows",
+        [("Sources/Cantrip/ChatSession.swift",
+          ["if !requeued { self.pendingInjections.remove(item.id) }",
+           "requeued = true\n                    self.pendingInjections.remove(item.id)"])],
+        ("Sources/Cantrip/ChatSession.swift", "requeued = true\n                    self.pendingInjections.remove(item.id)", ""),
+    ),
+    Contract(
         "contract-first-check-waits-for-landing",
         "a finished child's handoff waits for its commits to land before its first Done when check, and the check reads the landing",
         [(HOME_DELEGATION,

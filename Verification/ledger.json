@@ -128,6 +128,8 @@
   "suite-session-tab-runner": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "make test-session-tabs-runner: the runner of make test-session-tabs names a stand-in test that fails, hangs, exits or throws, and still runs the ones after it"},
   "contract-session-tabs-use-the-runner": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "make test-session-tabs runs its tests through SuiteRunner and exits with an error when one failed"},
   "contract-steering-test-adopts-its-tab": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the remote steering test adds its tab the way the app does, and checks that a status changed on its own is served"},
+  "suite-refused-wait-notice": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "RefusedWaitNoticeXCTests: a waiter notice the running turn refused is replaced by a later one with its title, and dropped by a step that reads its result, also while the run history is being saved"},
+  "contract-refused-notice-requeued-at-once": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a message the turn refused stops counting as being delivered when it goes back in the queue, not after the save that follows"},
   "suite-smart-tier-classifier-cost": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SmartTierClassifierCostXCTests: the real classifier takes a small part of the character search's CPU time on a prompt of a million characters, with the same decision for over 1,000 prompts"},
   "suite-watch-internet-route": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "WatchInternetRouteXCTests: turning off the watch's internet route on a running server also closes the connections that came in on it"},
   "suite-pairing-token-replacement": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "PairingTokenReplacementXCTests: a running server answers the request that replaces the pairing token before the old token's connections close"},
@@ -2068,6 +2070,24 @@
    ]
   },
   {
+   "id": "refused-wait-notice-still-in-delivery",
+   "title": "A waiter notice the running turn refused went back in the queue but still counted as being delivered until the run history was saved: a later notice with the same title didn't replace it, and a step that read its result didn't drop it, so the tab could handle one result twice",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-24, Mac mini. testWaitNoticesDuringTurn failed 1 of 141 in the second whole make test-session-tabs run at fefa6a54 (line 404: the step's read didn't drop the notice), and 1 of 18 repeats at background priority (line 371: two notices with one title). With the fix 24 of 24 repeats pass. Negative control: with the save after the refusal held open, the old app code failed the replacement test 3 of 3."
+   },
+   "obligations": [
+    "suite-refused-wait-notice",
+    "contract-refused-notice-requeued-at-once"
+   ]
+  },
+  {
    "id": "child-handoff-checked-before-its-commits-landed",
    "title": "A child tab's handoff was checked when its turn ended, before Cantrip had landed its commits, so proof of a landed commit couldn't exist yet and the first check failed or came back undecided",
    "refs": {
@@ -2185,6 +2205,7 @@
   {"id": "session-tab-suite-fixes-pending-install", "entry": "session-tab-suite-stopped-at-first-failure", "kind": "external wait", "summary": "The installed host still has the defects the hidden tests showed, and still holds the main thread while it sends a very long message.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "A host with these changes is installed."},
   {"id": "session-tab-suite-outside-stamp", "entry": "session-tab-suite-stopped-at-first-failure", "kind": "missing proof", "summary": "The stamp proves the suite's runner, not the whole suite: that takes several minutes and runs in CI's macOS Session Tab Suite job, which hasn't run yet.", "evidence": "2026-12-23: the job is new in ci.yml; make test-check fails without it.", "closes_when": "The job passes on main on GitHub's runner within its 60 minutes."},
   {"id": "session-tab-subset-only-tests", "entry": "session-tab-suite-stopped-at-first-failure", "kind": "missing proof", "summary": "About 27 tests that need no real account run only through a named CANTRIP_TAB_TEST_ONLY subset, so neither the whole suite nor CI runs them.", "evidence": "2026-12-23: counted in Tests/SessionTabTests/main.swift.", "closes_when": "Each is in the whole suite, or its subset says why it can't be."},
+  {"id": "refused-wait-notice-pending-install", "entry": "refused-wait-notice-still-in-delivery", "kind": "external wait", "summary": "The installed host can still queue two notices for one wait title, or keep one whose result was read.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "A host with this change is installed."},
   {"id": "closed-tab-steps-pending-install", "entry": "closed-tab-orphans-its-steps", "kind": "external wait", "summary": "The installed host still sends a closed child tab's scheduled steps to Home without its name.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "After an install, a step scheduled by a child tab that closed after its merge reaches the parent tab with the child's name and branch."},
   {"id": "queue-wait-limit-pending-install", "entry": "queue-starved-by-back-to-back-waits", "kind": "external wait", "summary": "The installed host still holds independent queued handoffs for as long as a tab has a wait running.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "After an install, a handoff that depends on no running wait leaves the queue of a tab with back-to-back waits within about half an hour (host log: 'was held by this tab's waits')."},
   {"id": "steering-notes-pending-install", "entry": "steering-notes-lost-at-checkpoint", "kind": "external wait", "summary": "The installed host still drops a steering note that arrives while a checkpoint is being written.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "After an install, a real steering note shows in cantrip tab read with whether it was read, and in the next checkpoint's context."},

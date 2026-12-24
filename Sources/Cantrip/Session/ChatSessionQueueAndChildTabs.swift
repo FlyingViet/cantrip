@@ -31,6 +31,17 @@ extension ChatSession {
         + "joins this turn instead of starting a new one after it. If you already handled its result, carry on "
         + "without redoing it; otherwise handle it when your current step allows.)"
 
+    /// What a turn holding a staged update reads (`UpdateHold`).
+    static func updateWaitingNote(build: String) -> String {
+        "(Cantrip: update \(build) is staged and installs only once no tab is running; this turn is holding it. "
+            + "Installing restarts Cantrip: this turn's watch-* agents, other background agents and background shells "
+            + "stop (external jobs they watch keep running), and the turn resumes from its saved session. At your next "
+            + "natural stop, let running subagents finish their work, hand any remaining wait to `\(TabInsight.command) "
+            + "schedule wait` (it survives the restart and wakes this tab when its condition holds), stop the watchers "
+            + "and monitor shells it replaces, and end the turn. Don't stop or restart external jobs for this, and "
+            + "don't cut unfinished work short.)"
+    }
+
     static let maximumFoldedWaitNotices = 12
 
     /// Rule 1: `item` with each queued notice from an earlier wait with the same title folded in.
