@@ -364,8 +364,9 @@ extension SessionTabTests {
             deviceToken: String(repeating: "1", count: 64),
             environment: "production", inputNeeded: true, topic: RemotePushTopic.cantripAgent
         )
+        // The ID holds the private amount used below: a payload's IDs are random, not a leak.
         let familiarReg = RemotePushRegistration(
-            installationID: UUID(), serverID: UUID(),
+            installationID: UUID(), serverID: UUID(uuidString: "41241241-2412-4412-8412-412412412412")!,
             deviceToken: String(repeating: "2", count: 64),
             environment: "development", inputNeeded: true, topic: RemotePushTopic.familiar
         )
@@ -515,7 +516,11 @@ extension SessionTabTests {
         precondition(sugReq.value(forHTTPHeaderField: "apns-topic") == RemotePushTopic.familiar)
         precondition(sugRoute["kind"] == "proactiveSuggestion" && sugRoute["topic"] == RemotePushTopic.familiar)
         precondition(sugAPS["badge"] as? Int == 2, "Familiar badge counts chat + urgent suggestion independently")
-        precondition(!sugRaw.contains("Chase") && !sugRaw.contains("Firefly") && !sugRaw.contains("412"),
+        // Without the IDs: one of them can hold "412" by chance.
+        let sugText = sugRaw.replacingOccurrences(of: "[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}", with: "<id>",
+                                                  options: .regularExpression)
+        precondition(sugRaw.contains(familiarReg.serverID.uuidString) && !sugText.contains(familiarReg.serverID.uuidString))
+        precondition(!sugText.contains("Chase") && !sugText.contains("Firefly") && !sugText.contains("412"),
                      "Private Scout suggestions must never leak finance/mail content into APNs")
         let cantripBadgeAfterSug = await push.badge(topic: RemotePushTopic.cantripAgent)
         precondition(cantripBadgeAfterSug == 1,

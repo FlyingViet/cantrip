@@ -1202,6 +1202,14 @@ CONTRACTS = [
         ("Tests/SessionTabTests/BuildQueueTests.swift", "waitForTickets(2)", "Thread.sleep(forTimeInterval: 0.3)"),
     ),
     Contract(
+        "contract-push-privacy-test-ignores-ids",
+        "the push test looks for private words and amounts outside the payload's IDs, with an ID that always holds the amount",
+        [("Tests/SessionTabTests/RemoteNotificationTests.swift",
+          ['serverID: UUID(uuidString: "41241241-2412-4412-8412-412412412412")!',
+           '!sugText.contains("Chase") && !sugText.contains("Firefly") && !sugText.contains("412")'])],
+        ("Tests/SessionTabTests/RemoteNotificationTests.swift", '!sugText.contains("412")', '!sugRaw.contains("412")'),
+    ),
+    Contract(
         "contract-first-check-waits-for-landing",
         "a finished child's handoff waits for its commits to land before its first Done when check, and the check reads the landing",
         [(HOME_DELEGATION,
