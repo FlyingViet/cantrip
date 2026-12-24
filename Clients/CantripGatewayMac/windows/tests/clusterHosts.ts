@@ -61,6 +61,10 @@ export class TestHost {
   screen: ScreenState = { kind: "off" };
   adoption: NonNullable<ClusterSettingsDeps["adoption"]> = {};
 
+  /** How often the host asked for this computer's Tailscale address. It is never the real one: that comes a moment
+   * after the start, so two answers of one host differed on a computer that has Tailscale. */
+  tailscaleAsked = 0;
+
   constructor(readonly name: string) {}
 
   seed(files: Record<string, unknown>): void {
@@ -75,6 +79,10 @@ export class TestHost {
       dataDir: this.dir,
       secretBox: plainBox,
       loopbackPortOverride: 0,
+      detectTailscale: async () => {
+        this.tailscaleAsked += 1;
+        return null;
+      },
       showAdoption: (state) => { this.screen = state; },
       clusterOverrides: {
         adoption: this.adoption,

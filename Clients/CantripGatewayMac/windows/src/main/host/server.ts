@@ -55,6 +55,8 @@ export interface WindowsHostOptions {
   onInstallUpdate?: (installerPath: string) => void;
   /** Optional fetch override for Maintenance tests. */
   fetchImpl?: typeof fetch;
+  /** Tests: this computer's Tailscale address, instead of asking Tailscale. */
+  detectTailscale?: typeof detectTailscaleDNSName;
   /** Tests: where the cluster keeps its key and who confirms, instead of Credential Manager and Windows Hello. */
   clusterOverrides?: Partial<Pick<HostClusterOptions, "keyStore" | "confirmOwner" | "workersFile" | "probe" | "adoption">>;
   /** The window with this PC's adoption code, while it shows one. */
@@ -280,7 +282,7 @@ export class WindowsHostServer {
     this.log(`host: loopback listening on http://127.0.0.1:${this.actualLoopbackPort}`);
 
     await this.syncLANListener();
-    void detectTailscaleDNSName().then((url) => {
+    void (this.options.detectTailscale ?? detectTailscaleDNSName)().then((url) => {
       if (url) this.detectedTailscaleURL = url;
     });
     this.monitor.start();

@@ -91,6 +91,7 @@ describe("single-device-settings-parity", () => {
   it("the running host answers the same over HTTP, with or without ?device=, and writes no cluster file", async () => {
     const host = await new TestHost("Example PC").start();
     hosts.push(host);
+    expect(host.tailscaleAsked).toBe(1); // Not this computer's own, which would arrive between two answers.
     for (const local of [true, false]) {
       const manifest = (await host.request(null, { local })).body;
       const here = neutral(manifest);

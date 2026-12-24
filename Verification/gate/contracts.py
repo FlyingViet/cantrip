@@ -743,6 +743,14 @@ CONTRACTS = [
          "done.resume(returning: prompt(card))"),
     ),
     Contract(
+        "contract-windows-test-hosts-skip-tailscale",
+        "the Windows test hosts are given a Tailscale answer instead of asking this computer's, and the settings test checks that it was used",
+        [("Clients/CantripGatewayMac/windows/src/main/host/server.ts", ["void (this.options.detectTailscale ?? detectTailscaleDNSName)().then("]),
+         ("Clients/CantripGatewayMac/windows/tests/clusterHosts.ts", ["detectTailscale: async () => {"]),
+         ("Clients/CantripGatewayMac/windows/tests/single-device-settings-parity.test.ts", ["expect(host.tailscaleAsked).toBe(1);"])],
+        ("Clients/CantripGatewayMac/windows/src/main/host/server.ts", "(this.options.detectTailscale ?? detectTailscaleDNSName)()", "detectTailscaleDNSName()"),
+    ),
+    Contract(
         "contract-windows-hook-test-no-clock",
         "the Windows client's agy hook test gets its six answers from the installed helper inside the test process, and its one real process start has no time limit; the hook engine test and the checkpointed turns, which start several real processes in a row, end by each step's own limit",
         [("Clients/CantripGatewayMac/windows/tests/host-policy-hooks.test.ts", ["compileFunction(readFileSync(helperPath, \"utf8\")", "and hard policy precedence\", { timeout: 0 }, async () => {", "const runHelper = (env: Record<string, string>, payload: unknown) => runHelperHere(installed.helperPath, env, payload);", "{ timeout: 0 }, async () => {"]),
