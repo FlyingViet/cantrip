@@ -98,7 +98,7 @@
       "proof": {
         "assertions": [
           "DuplexVoiceHostXCTests passes (URL policy, WebSocket relay, barge-in, delegation, hold acks, Watch weather push)",
-          "VoiceDisplayXCTests, VoiceDisplayRelayXCTests and VoiceFoodXCTests pass (recipe steps, weather numbers, timers, Uber Eats menu and cart)"
+          "VoiceDisplayXCTests, VoiceDisplayRelayXCTests and VoiceFoodXCTests pass (recipe steps, weather numbers, timers, Uber Eats menu and cart, and work from a Familiar call runs in Familiar's chat)"
         ]
       }
     },

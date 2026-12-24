@@ -94,6 +94,10 @@ In full-duplex voice, Familiar's screen shows what you asked for while the voice
 | Things to do, places to go | A list grouped the way the answer is, with times, prices and links to tap, then a map with a pin for each place. |
 | Anything else with several items or figures | A list, checklist, comparison, facts or schedule, composed for that answer. |
 
+Work a call can't answer at once (research, sending something, a Space) goes to Familiar's own chat: the request and the whole
+answer are there to read afterwards, and nothing is added to Cantrip Home. Familiar passes on what needs code or the Mac itself.
+Say "ask Cantrip Home" to send something there instead; its answer still comes back to Familiar's chat.
+
 The mascot set in Cantrip stands for the call: it listens, thinks and speaks, moving with your voice and then its own. It
 dozes while the microphone is muted and holds still with Reduce Motion or Low Power Mode. Beside a display it sits small in the
 dock, or in the voice half of an unfolded Duo.

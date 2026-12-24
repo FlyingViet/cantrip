@@ -1041,7 +1041,8 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
         suite("suite-answer-displays", ["AnswerDisplayXCTests", "VoiceDisplayRelayXCTests"],
               "an answer handed back from Cantrip is drawn whole with its groups, links and map, says nothing the "
               "answer didn't, keeps only links and card values a tool returned, needs no code for a new kind of "
-              "answer, and reaches Familiar's chat but never to or from a private one"),
+              "answer, and reaches Familiar's chat but never to or from a private one; work from a Familiar call runs in "
+              "Familiar's chat and not in Cantrip Home"),
         suite("suite-voice-food", ["VoiceFoodXCTests"],
               "Uber Eats by voice shows the tools' dishes, fees and total as returned, adds only what was asked for, "
               "and has no way to place an order; it searches only at the place said in the call or the phone's, asks "

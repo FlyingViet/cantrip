@@ -248,7 +248,7 @@ extension SessionTabTests {
         let delegatedPrompts = LockedBox<[String]>([])
         let delegatedKinds = LockedBox<[String]>([])
         gateway.delegationExecutor = { req, _ in
-            var p = delegatedPrompts.get(); p.append(req.prompt); delegatedPrompts.set(p)
+            var p = delegatedPrompts.get(); p.append([req.background, req.prompt].compactMap { $0 }.joined(separator: "\n\n")); delegatedPrompts.set(p)
             var k = delegatedKinds.get(); k.append(req.kind); delegatedKinds.set(k)
             return DuplexHomeDelegationBridge.ResultPayload(
                 callID: req.callID,
@@ -305,8 +305,8 @@ extension SessionTabTests {
 
             let delPrompts = delegatedPrompts.get()
             try duplexCheck(delPrompts.count == 1, "delegated Turn 3 once")
-            try duplexCheck(delegatedKinds.get() == ["home"], "bare DELEGATE from Familiar hands off to Cantrip Home")
-            try duplexCheck(delPrompts[0].contains("Montreal next weekend"), "delegated prompt carried live voice turns into Cantrip Home: \(delPrompts[0])")
+            try duplexCheck(delegatedKinds.get() == ["familiar"], "bare DELEGATE from Familiar runs in Familiar's own chat")
+            try duplexCheck(delPrompts[0].contains("Montreal next weekend"), "delegated work carried live voice turns into Familiar: \(delPrompts[0])")
 
             try await ws1.send(.string(#"{"type":"session.stop","reason":"done"}"#))
         }
@@ -733,9 +733,9 @@ extension SessionTabTests {
             }
         }
         try duplexCheck(sawUserFinal, "received final user transcript from Speech I/O worker")
-        try duplexCheck(delegatedPrompt.get() == DuplexVoiceConversationContext.requestLead + "Check latest TestFlight build status", "Cantrip Home received clean delegated prompt")
-        try duplexCheck(delegatedKind.get() == "home", "task handoff routed to Cantrip Home (not trapped in Familiar)")
-        try duplexCheck(sawDelegateResult, "client received Cantrip Home delegate.result")
+        try duplexCheck(delegatedPrompt.get() == DuplexVoiceConversationContext.requestLead + "Check latest TestFlight build status", "Familiar's chat received the request alone")
+        try duplexCheck(delegatedKind.get() == "familiar", "work from a Familiar call stays in Familiar's chat")
+        try duplexCheck(sawDelegateResult, "client received the delegate.result")
         try duplexCheck(sawSummaryTranscript, "Voice Brain summarized Cantrip result aloud")
 
         let ttsDeadline = Date().addingTimeInterval(1.0)

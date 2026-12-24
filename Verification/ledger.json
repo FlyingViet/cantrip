@@ -79,8 +79,9 @@
   "diff-familiar-reapproval-refused": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real HomeSuggestions refuses (409) to approve a card again after it was approved or dismissed, as the reference does, so a suggestion's work can't start twice"},
   "diff-familiar-approval-decisions": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real HomeSuggestions, through 21 recorded approvals (edited, refused, plain), 2 repeat approvals, a dismiss and the Scout prompt, decides as the reference does: an edited prompt is what runs, only for ask/createSpace; a dismissed topic stays out for a week; the Scout may suggest anything and works only after approval"},
   "suite-voice-displays": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "VoiceDisplayXCTests and VoiceDisplayRelayXCTests: recipe steps move by next/go back, weather shows and says only the tool's numbers, timers start/pause/add/finish, a client that didn't ask gets no displays"},
+  "contract-familiar-call-work-stays-in-familiar": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Work from a Familiar call goes to Familiar's own chat unless the user names Cantrip Home"},
   "contract-call-answers-stay-out-of-private-chats": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "An answer handed back during a call is shown before it is announced and added to Familiar's chat, never to or from a private one"},
-  "suite-answer-displays": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "AnswerDisplayXCTests and VoiceDisplayRelayXCTests: an answer handed back from Cantrip is drawn whole with its groups, links and map, adds no word or number the answer lacks, a two-option comparison needs no code of its own, a link or card value no tool returned isn't kept as one, and the answer reaches Familiar's chat but never to or from a private one"},
+  "suite-answer-displays": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "AnswerDisplayXCTests and VoiceDisplayRelayXCTests: an answer handed back from Cantrip is drawn whole with its groups, links and map, adds no word or number the answer lacks, a two-option comparison needs no code of its own, a link or card value no tool returned isn't kept as one, work from a Familiar call runs in Familiar's chat and not in Cantrip Home, and an answer reaches Familiar's chat but never to or from a private one"},
   "suite-voice-food": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "VoiceFoodXCTests: dishes, fees and total as the Uber Eats tools returned them, only what was asked for is added, a tap on a restaurant's wording is that dish and never something the user said, and nothing can place an order; it searches only at the place said in the call or the phone's, asks when it knows neither, and shows no restaurants when the address didn't take"},
   "suite-near-me-place": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "NearMeTextXCTests and UberEatsCardAddressXCTests: a typed near-me ask from a phone that shares no location tells the model to ask or offer sharing and doesn't contain the Mac's city, a stated place is told to win over the phone's, and an Uber Eats card names its delivery address or isn't shown"},
   "contract-said-place-reaches-delegated-work": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the place said in a voice call goes with the brain's turn and with work handed to Cantrip"},
@@ -1094,6 +1095,25 @@
    ]
   },
   {
+   "id": "familiar-call-work-went-to-cantrip-home",
+   "title": "Research asked for in a Familiar call was asked and answered in Cantrip Home's chat, so Familiar's own chat had neither the request nor the work",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-23 negative controls through the real relay and real chats with scripted models: with Familiar's default put back to Cantrip Home, and separately with the call's background dropped, testWorkFromAFamiliarCallRunsInFamiliarsChatAndNotInHome fails; the second also fails testACitySaidMidCallIsTheNextSearchsAddressAndReachesDelegatedWork. With both out, all 13 tests of VoiceDisplayRelayXCTests pass."
+   },
+   "obligations": [
+    "suite-answer-displays",
+    "contract-familiar-call-work-stays-in-familiar",
+    "contract-said-place-reaches-delegated-work"
+   ]
+  },
+  {
    "id": "near-me-used-the-macs-city",
    "title": "Uber Eats near me showed restaurants for another city: with no phone location the model was told to use the Mac's, no search carried a delivery address, and a corrected city went in as search words",
    "refs": {
@@ -1802,6 +1822,14 @@
    "summary": "Not installed or seen on a real phone. The gate can't run iPhone code: how Familiar draws the list, links and map is proven by its simulator tests only. Whether the voice model writes a fitting display of its own is instructed, not proven for every ask.",
    "evidence": "2026-12-22: FamiliarVoiceDisplayTests and FamiliarLiveVoiceUITests in the simulator, with the model and Cantrip's answer scripted.",
    "closes_when": "With the host and Familiar 1.0 (53) installed, the owner asks in a call for things to do and sees the list and the map."
+  },
+  {
+   "id": "familiar-call-work-pending-install",
+   "entry": "familiar-call-work-went-to-cantrip-home",
+   "kind": "external wait",
+   "summary": "Not installed. That the voice model hands over with the right tag is instructed; where an ordinary hand-over goes is decided by code.",
+   "evidence": "2026-12-23: VoiceDisplayRelayXCTests, with the voice model and both chats' models scripted.",
+   "closes_when": "With the host installed, the owner asks a Familiar call for something it has to look up, and the request and answer are in Familiar's chat and not in Cantrip Home's."
   },
   {
    "id": "near-me-place-pending-install",

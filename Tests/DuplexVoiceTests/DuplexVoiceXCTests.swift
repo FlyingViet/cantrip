@@ -404,7 +404,10 @@ final class DuplexVoiceHostXCTests: XCTestCase {
         )
         XCTAssertTrue(famSystemPrompt.contains("What's the weather in Toronto?"))
         XCTAssertFalse(famSystemPrompt.contains("router firmware"))
-        XCTAssertTrue(famSystemPrompt.contains("handing that off to Cantrip"))
+        XCTAssertTrue(famSystemPrompt.contains("Let me look into that. Keep talking while I check."))
+        XCTAssertFalse(famSystemPrompt.contains("handing that off to Cantrip"))
+        let homeSystemPrompt = CantripDuplexVoiceBrain.buildSystemPrompt(delegationKind: "home")
+        XCTAssertTrue(homeSystemPrompt.contains("handing that off to Cantrip"))
         XCTAssertFalse(famSystemPrompt.contains("main Copilot"))
         XCTAssertEqual(homeTurns.count, 1)
     }

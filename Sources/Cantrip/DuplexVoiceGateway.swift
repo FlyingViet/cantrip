@@ -216,8 +216,13 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
     private var isChangingCart = false
     private var timing = VoiceTurnTiming()
 
+    /// Work goes to the chat the call belongs to.
     private var defaultDelegationTarget: DuplexVoiceStreamParser.Delegation.Target {
-        delegationKind == "watch" ? .watch : .cantrip
+        switch delegationKind {
+        case "watch": .watch
+        case "familiar": .familiar
+        default: .cantrip
+        }
     }
 
     init(
@@ -938,7 +943,8 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
             }
             if finalSentences.isEmpty, (activeTurnTTSSeq == 0 || (activeTurnSpokeAck && transcript.isEmpty)) {
                 if emittedDelegation || activeTurnDidDelegate || !delegationPrompts.isEmpty {
-                    let ack = "On it, I'm handing that off to Cantrip now."
+                    let ack = delegationKind == "familiar" ? "On it. Keep talking while I look into that."
+                        : "On it, I'm handing that off to Cantrip now."
                     finalSentences = [ack]
                     if transcript.isEmpty { transcript = ack }
                 }
@@ -1071,6 +1077,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
             targetDisplay = "Cantrip Home"
         }
         delegationPrompts[callID] = trimmed
+        let place = whereabouts.note.map { "\n\n" + $0 } ?? ""
         var enrichedPrompt = DuplexVoiceConversationContext.composeDelegationPrompt(
             prompt: trimmed,
             recentVoiceTurns: recentVoiceOnlyTurnsLocked()
@@ -1083,7 +1090,13 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
             "kind": kind,
             "ackSpoken": "Working in \(targetDisplay): \(String(trimmed.prefix(80)))",
         ])
-        let place = whereabouts.note.map { "\n\n" + $0 } ?? ""
+        if kind == "familiar" {
+            // The chat the user reads shows the request alone; the model also gets what the call said.
+            let background = DuplexVoiceConversationContext.familiarBackground(recentVoiceTurns: recentVoiceOnlyTurnsLocked()) + place
+            launchDelegationLocked(callID: callID, prompt: String((DuplexVoiceConversationContext.requestLead + trimmed).prefix(DuplexHomeDelegationBridge.maximumPromptLength)),
+                                   kind: kind, background: background)
+            return
+        }
         launchDelegationLocked(callID: callID, prompt: enrichedPrompt.prefix(DuplexHomeDelegationBridge.maximumPromptLength - place.count) + place, kind: kind)
     }
 
@@ -1111,13 +1124,14 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
         }
     }
 
-    private func launchDelegationLocked(callID: String, prompt: String, kind: String) {
+    private func launchDelegationLocked(callID: String, prompt: String, kind: String, background: String? = nil) {
         let req = DuplexHomeDelegationBridge.Request(
             callID: callID,
             prompt: prompt,
             kind: kind,
             clientLocation: clientLocation,
-            origin: delegationKind
+            origin: delegationKind,
+            background: background
         )
         Task { @MainActor [weak self] in
             guard let self else { return }

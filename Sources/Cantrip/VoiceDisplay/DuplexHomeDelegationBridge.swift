@@ -17,9 +17,13 @@ final class DuplexHomeDelegationBridge {
         let clientLocation: RemoteClientLocation?
         /// The chat the call belongs to ("familiar", "home" or "watch"); nil when unknown.
         let origin: String?
+        /// What the model is told with the request and the chat doesn't show.
+        let background: String?
 
-        init(callID: String, prompt: String, kind: String, clientLocation: RemoteClientLocation? = nil, origin: String? = nil) {
+        init(callID: String, prompt: String, kind: String, clientLocation: RemoteClientLocation? = nil, origin: String? = nil,
+             background: String? = nil) {
             self.origin = origin
+            self.background = background
             self.callID = callID
             self.prompt = prompt
             self.kind = kind
@@ -58,8 +62,8 @@ final class DuplexHomeDelegationBridge {
         _ onProgress: @escaping @MainActor (String, String) -> Void
     ) async -> ResultPayload
 
-    /// How long a map or forecast may take after the words.
-    nonisolated static let lateCardLimit: TimeInterval = 20
+    /// How long a map or forecast may take after the words. Tests shorten it.
+    nonisolated(unsafe) static var lateCardLimit: TimeInterval = 20
     /// Tests replace how a request is sent to its chat.
     static var makeTurns: @MainActor () -> VoiceTurns = { VoiceTurns() }
 
@@ -121,7 +125,8 @@ final class DuplexHomeDelegationBridge {
             prompt: trimmedPrompt,
             kind: request.kind,
             clientLocation: request.clientLocation,
-            origin: request.origin
+            origin: request.origin,
+            background: request.background
         )
         let exec = executor
         inFlight[trimmedCallID] = Task { @MainActor [weak self] in
@@ -178,6 +183,7 @@ final class DuplexHomeDelegationBridge {
         default: targetName = "Cantrip Home"
         }
         let turns = makeTurns()
+        turns.chatName = targetName
         turns.home = {
             if let provided = DuplexVoiceGateway.shared.sessionProvider?(request.kind) {
                 return provided
@@ -187,7 +193,7 @@ final class DuplexHomeDelegationBridge {
         let turn: VoiceTurn
         do {
             let namedLocation = await request.clientLocation?.named()
-            turn = try turns.start(request.prompt, client: RemoteClientMessage(location: namedLocation))
+            turn = try turns.start(request.prompt, client: RemoteClientMessage(location: namedLocation, background: request.background))
         } catch {
             return ResultPayload(
                 callID: request.callID,

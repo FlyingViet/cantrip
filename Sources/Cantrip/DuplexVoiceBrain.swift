@@ -6,8 +6,8 @@ import Foundation
 // (Claude Code, Codex, Antigravity, Local Model, or Copilot — resolving Cantrip's Model Tiers,
 // per-backend catalogs, and usage-limit backup chain) with host-enforced read-only voice MCPs
 // (`DuplexVoiceToolPolicy`), while handing off write actions, coding, builds, project-tab work,
-// and deep multi-step tasks asynchronously to Cantrip Home via `[[DELEGATE: ...]]` (or to
-// Familiar's personal chat via `[[DELEGATE_FAMILIAR: ...]]`).
+// and deep multi-step tasks asynchronously via `[[DELEGATE: ...]]` to the chat the call belongs to:
+// Cantrip Home, Familiar's own chat or the Watch's tab.
 
 // MARK: - Streaming Sentence & Delegation Tag Parser
 
@@ -161,8 +161,8 @@ struct DuplexVoiceStreamParser: Sendable {
     }
 
     /// Parses an optional target prefix (`familiar | ...`, `watch | ...`, `cantrip | ...`, `home | ...`).
-    /// Unprefixed `[[DELEGATE: ...]]` routes to `defaultTarget` (`.cantrip` for Home/Familiar, `.watch`
-    /// for Apple Watch sessions so Watch turns stay in the dedicated Watch Voice tab).
+    /// Unprefixed `[[DELEGATE: ...]]` routes to `defaultTarget`, the chat the call belongs to (`.cantrip` for
+    /// Home, `.familiar` for Familiar, `.watch` for the Apple Watch's own tab).
     static func parseDelegationPayload(
         _ raw: String,
         forcedTarget: Delegation.Target?,
@@ -672,19 +672,32 @@ enum DuplexVoiceConversationContext {
         let closing = "]"
         let budget = min(maxDelegationContextChars, max(0, maxLength - header.count - closing.count - footer.count))
         guard budget >= 120 else { return String(trimmed.prefix(maxLength)) }
+        let combined = header + spokenTurns(window, budget: budget) + closing + footer
+        return combined.count <= maxLength ? combined : String(trimmed.prefix(maxLength))
+    }
 
+    /// What Familiar's chat is told with work from a call, and never shows: who is waiting, and what was just said.
+    static func familiarBackground(recentVoiceTurns: [DuplexVoiceTurn]) -> String {
+        let lead = "[From the user's live voice call with you. They are waiting for the answer, which is read aloud and drawn on their "
+            + "screen: do the look-ups and research here yourself, and pass on only what needs code, repos, builds or the Mac.]"
+        let window = Array(recentVoiceTurns.suffix(maxDelegationContextTurns))
+        guard !window.isEmpty else { return lead }
+        return lead + "\n\n\(contextLead) — use this to resolve follow-ups, locations, or references:\n"
+            + spokenTurns(window, budget: maxDelegationContextChars) + "]"
+    }
+
+    /// The newest turns that fit, oldest first.
+    private static func spokenTurns(_ turns: [DuplexVoiceTurn], budget: Int) -> String {
         var kept: [String] = []
         var used = 0
-        for turn in window.reversed() {
+        for turn in turns.reversed() {
             let line = "User: \(clip(turn.user, to: 180))\nAssistant: \(clip(turn.assistant, to: 260))"
             let cost = line.count + (kept.isEmpty ? 0 : 2)
             if used + cost > budget, !kept.isEmpty { break }
             kept.append(line)
             used += cost
         }
-        guard !kept.isEmpty else { return String(trimmed.prefix(maxLength)) }
-        let combined = header + kept.reversed().joined(separator: "\n\n") + closing + footer
-        return combined.count <= maxLength ? combined : String(trimmed.prefix(maxLength))
+        return kept.reversed().joined(separator: "\n\n")
     }
 
     static func clip(_ text: String, to limit: Int) -> String {
@@ -1607,7 +1620,11 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
         let isFamiliar = seed.delegationKind == "familiar"
         let companionName = MascotLibrary.sanitizeName(seed.mascotName)
         let assistantName = isWatch ? "\(companionName) (Watch)" : (isFamiliar ? "\(companionName) (Familiar)" : "\(companionName) (Cantrip)")
-        let delegationDestination = isWatch ? "the dedicated Watch Voice tab" : "Cantrip (Cantrip Home)"
+        let delegationDestination = isWatch ? "the dedicated Watch Voice tab"
+            : (isFamiliar ? "your own chat in Familiar" : "Cantrip (Cantrip Home)")
+        let handoffWords = isFamiliar
+            ? "saying you'll look into it (e.g. \"Let me look into that. Keep talking while I check.\")—never say you are handing it to Cantrip or \"Copilot\""
+            : "referring to Cantrip (e.g. \"Let me take a look—I'm handing that off to Cantrip now, feel free to keep talking while it checks.\")—never refer to \"Copilot\""
         let coreMemory = seed.coreMemory?.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasCoreMemory = coreMemory.map { !$0.isEmpty } ?? false
         let memoryVaultPath = seed.memoryVaultPath?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1625,7 +1642,7 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
         let targetSpecificDelegationRule: String = if isWatch {
             "\n- Default handoffs via [[DELEGATE: ...]] run inside the dedicated Watch Voice tab (which has full access to Cantrip CLI, MCP tools, and open project tabs via `tab list`/`tab read`/`tab ask`) so Watch requests stay out of Cantrip Home's main history. Only use [[DELEGATE_CANTRIP: <self-contained request>]] when the user explicitly asks to send something directly to Cantrip Home, or [[DELEGATE_FAMILIAR: <self-contained request>]] when explicitly targeting Familiar chat."
         } else if isFamiliar {
-            "\n- Every general task handoff, write action, coding/build/tab request, and explicit request to hand something off to Cantrip MUST use [[DELEGATE: ...]], which sends it directly to Cantrip Home. Only if the user specifically asks to keep a personal note or build a Space inside Familiar's own chat instead of Cantrip, use [[DELEGATE_FAMILIAR: <self-contained request>]]."
+            "\n- [[DELEGATE: ...]] sends the work to your own chat in Familiar, where the user reads the request and its answer. Use it for research, write actions, Spaces, and coding, build or project-tab requests alike: that chat passes on what needs the Mac. Only when the user asks by name for something to go to Cantrip Home, use [[DELEGATE_CANTRIP: <self-contained request>]]."
         } else {
             ""
         }
@@ -1662,7 +1679,7 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
               2. Destructive or external write actions (sending messages/emails, controlling/toggling smart-home devices or scenes, destructive Spotify removals/renames/deduping/restores, editing Uber Eats carts, editing Notion, creating/modifying Cantrip tasks/schedules/Spaces, or git/deploy/publishing).
               3. Coding, debugging, editing files/repositories, running arbitrary shell commands, running builds/tests, or instructing an open Cantrip project tab to do work.
               4. Slow browser-backed lookups (`uber` ride/ETA estimates or Uber Eats menus/tracking) and deep multi-step research or long analytical reports that would stall a live voice call in silent thinking for more than ~5 seconds.\(memoryDelegationRule)
-            - When handing off, speak ONE brief, natural acknowledgment sentence right away referring to Cantrip (e.g. "Let me take a look—I'm handing that off to Cantrip now, feel free to keep talking while it checks.")—never refer to "Copilot"—and put this directive at the very end of your reply:
+            - When handing off, speak ONE brief, natural acknowledgment sentence right away \(handoffWords)—and put this directive at the very end of your reply:
               [[DELEGATE: <completely self-contained request explicitly naming the active city, topic, entity, and timeframe from the conversation>]]\(targetSpecificDelegationRule)
             - Interactive Apple Watch cards (non-spoken tags placed at the very end of your reply; never mention the bracket syntax aloud):
               * When answering ANY weather question or follow-up (even if you already answered weather or showed a weather card earlier in the same call), ALWAYS append [[WATCH_WEATHER: <City, Region>]] (or [[WATCH_WEATHER:]] for the user's current local area) so Cantrip pushes and re-opens a verified live Open-Meteo weather card on Apple Watch while you speak.

@@ -931,10 +931,18 @@ CONTRACTS = [
     ),
     Contract(
         "contract-said-place-reaches-delegated-work",
-        "the place said in a voice call goes with the brain's turn and with work handed to Cantrip",
+        "the place said in a voice call goes with the brain's turn and with work handed over, to Cantrip or to Familiar's chat",
         [(VOICE_GATEWAY, ["whereabouts.hear(utterance)", "if let note = whereabouts.note { contextualized +=",
-                          "let place = whereabouts.note.map", "+ place, kind: kind)"])],
+                          "let place = whereabouts.note.map",
+                          "familiarBackground(recentVoiceTurns: recentVoiceOnlyTurnsLocked()) + place",
+                          "+ place, kind: kind)"])],
         (VOICE_GATEWAY, "+ place, kind: kind)", ", kind: kind)"),
+    ),
+    Contract(
+        "contract-familiar-call-work-stays-in-familiar",
+        "work from a Familiar call goes to Familiar's own chat unless the user names Cantrip Home",
+        [(VOICE_GATEWAY, ['switch delegationKind { case "watch": .watch case "familiar": .familiar default: .cantrip }'])],
+        (VOICE_GATEWAY, '        case "familiar": .familiar\n', ""),
     ),
     Contract(
         "contract-call-answers-stay-out-of-private-chats",

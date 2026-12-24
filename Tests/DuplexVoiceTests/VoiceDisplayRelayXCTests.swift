@@ -24,6 +24,8 @@ final class VoiceDisplayRelayXCTests: XCTestCase {
                     }
                 } else if utterance.contains("User says: Track") || utterance.hasPrefix("Track") {
                     onEvent(.delta("Let me check. [[DELEGATE: Track the order]]"))
+                } else if utterance.contains("Ask Cantrip Home") {
+                    onEvent(.delta("Sure. [[DELEGATE_CANTRIP: Things to do in Toronto this weekend]]"))
                 } else if utterance.contains("this weekend") {
                     onEvent(.delta("Let me look. [[DELEGATE: Things to do in Toronto this weekend]]"))
                 } else {
@@ -84,6 +86,7 @@ final class VoiceDisplayRelayXCTests: XCTestCase {
 
     @MainActor
     private func connect(displays: Bool, brain: ScriptedBrain, location: [String: Any]? = VoiceDisplayRelayXCTests.phone,
+                         manager: SessionManager? = nil,
                          delegate: DuplexHomeDelegationBridge.Executor? = nil) async throws -> (ws: URLSessionWebSocketTask, worker: XCTLocalMockSpeechIOWorker) {
         let gateway = DuplexVoiceGateway.shared
         let (read, write, label, memory, factory) = (gateway.readConfig, gateway.writeConfig, gateway.locationLabelProvider,
@@ -101,7 +104,7 @@ final class VoiceDisplayRelayXCTests: XCTestCase {
             brain.systemPrompt = CantripDuplexVoiceBrain.buildSystemPrompt(seed: seed)
             return brain
         }
-        let server = RemoteControlServer(manager: SessionManager())
+        let server = RemoteControlServer(manager: manager ?? SessionManager())
         server.advertisesLANService = false
         let port = try DuplexVoiceHostXCTests.freePort()
         let token = "voice-display-relay-token-1234567890"
@@ -333,6 +336,91 @@ final class VoiceDisplayRelayXCTests: XCTestCase {
         XCTAssertFalse((seen + again).compactMap(display).contains { $0["title"] as? String == "Short version" })
     }
 
+    /// Answers every request with the weekend and keeps what it was told.
+    private final class ChatModel: Backend {
+        var prompts: [String] = []
+        func send(_ request: BackendRequest, workdir: String, onEvent: @escaping (BackendEvent) -> Void) {
+            prompts.append(request.prompt)
+            onEvent(.textDelta(AnswerDisplayXCTests.weekend))
+            onEvent(.done)
+        }
+        func cancel() {}
+        func reset() {}
+    }
+
+    /// Real Home and Familiar chats, each with its own scripted model.
+    @MainActor
+    private func chats() -> (manager: SessionManager, home: ChatModel, familiar: ChatModel) {
+        let settings = AppSettings.shared
+        let saved = (settings.cantripHomeEnabled, settings.memoryEnabled, settings.attachScreen, settings.shareLocation, settings.shareCalendar, settings.fileRAGEnabled)
+        restore.append {
+            (settings.cantripHomeEnabled, settings.memoryEnabled, settings.attachScreen, settings.shareLocation, settings.shareCalendar, settings.fileRAGEnabled) = saved
+        }
+        (settings.cantripHomeEnabled, settings.memoryEnabled, settings.attachScreen, settings.shareLocation, settings.shareCalendar, settings.fileRAGEnabled) = (true, false, false, false, false, false)
+        func chat(_ id: UUID, _ model: ChatModel) -> ChatSession {
+            let chat = ChatSession(id: id, copilotBackend: model, backendOverrides: Dictionary(uniqueKeysWithValues: BackendKind.allCases.map { ($0, model as Backend) }))
+            chat.messages = []
+            return chat
+        }
+        let home = ChatModel(), familiar = ChatModel()
+        let manager = SessionManager(homeSession: chat(ChatSession.cantripHomeID, home), familiarSession: chat(ChatSession.familiarID, familiar),
+                                     homeBackgroundSession: chat(ChatSession.cantripHomeBackgroundID, ChatModel()))
+        return (manager, home, familiar)
+    }
+
+    /// Research from a Familiar call is asked and answered in Familiar's own chat. Cantrip Home never sees it.
+    @MainActor
+    func testWorkFromAFamiliarCallRunsInFamiliarsChatAndNotInHome() async throws {
+        let (manager, home, familiar) = chats(), brain = ScriptedBrain()
+        let (ws, _) = try await connect(displays: true, brain: brain, manager: manager)
+        XCTAssertTrue(brain.systemPrompt.contains("[[DELEGATE: ...]] sends the work to your own chat in Familiar"))
+        XCTAssertFalse(brain.systemPrompt.contains("handing that off to Cantrip"))
+        try await say(ws, "I'm in Toronto")
+        _ = try await events(ws) { ($0.last?["text"] as? String) == "Sixteen ounces." && $0.last?["final"] as? Bool == true }
+        try await say(ws, "What's on this weekend")
+        let seen = try await events(ws) { $0.last?["type"] as? String == "delegate.result" }
+        XCTAssertEqual(seen.first { $0["type"] as? String == "delegate.request" }?["kind"] as? String, "familiar")
+        XCTAssertEqual(seen.last?["ok"] as? Bool, true)
+        let shown = try await events(ws) { self.display($0.last) != nil }
+        XCTAssertEqual(display(shown.last)?["title"] as? String, "Best picks for Toronto this weekend", "The answer is on the call's screen too")
+
+        // What the user reads: the request and one whole answer, without the notes meant for the model.
+        XCTAssertEqual(manager.familiarSession.messages.map(\.role), [.user, .assistant])
+        XCTAssertEqual(manager.familiarSession.messages.first?.text, "Voice request: Things to do in Toronto this weekend")
+        XCTAssertEqual(manager.familiarSession.messages.last?.text, AnswerDisplayXCTests.weekend)
+        XCTAssertTrue(manager.homeSession.messages.isEmpty, "\(manager.homeSession.messages.map(\.text))")
+        XCTAssertTrue(home.prompts.isEmpty)
+
+        // What Familiar's model is told: who is waiting, what was just said and the place.
+        XCTAssertEqual(familiar.prompts.count, 1)
+        let told = try XCTUnwrap(familiar.prompts.first)
+        XCTAssertTrue(told.contains("live voice call with you"), told)
+        XCTAssertTrue(told.contains("User: I'm in Toronto"), told)
+        XCTAssertTrue(told.contains(#"want delivery to: "Toronto""#), told)
+        XCTAssertTrue(told.contains("Voice request: Things to do in Toronto this weekend"), told)
+    }
+
+    /// Asked for by name, Cantrip Home still does the work, and Familiar's chat still gets the answer.
+    @MainActor
+    func testCantripHomeAskedForByNameStillAnswersIntoFamiliarsChat() async throws {
+        let limit = DuplexHomeDelegationBridge.lateCardLimit
+        DuplexHomeDelegationBridge.lateCardLimit = 0.5
+        restore.append { DuplexHomeDelegationBridge.lateCardLimit = limit }
+        let (manager, home, familiar) = chats()
+        let (ws, _) = try await connect(displays: true, brain: ScriptedBrain(), manager: manager)
+        try await say(ws, "Ask Cantrip Home what's on")
+        let seen = try await events(ws) { $0.last?["type"] as? String == "delegate.result" }
+        XCTAssertEqual(seen.first { $0["type"] as? String == "delegate.request" }?["kind"] as? String, "home")
+        XCTAssertEqual(home.prompts.count, 1)
+        XCTAssertTrue(familiar.prompts.isEmpty)
+        // It waits for a map first, up to its limit.
+        let deadline = ContinuousClock.now + .seconds(DuplexHomeDelegationBridge.lateCardLimit + 10)
+        while manager.familiarSession.messages.isEmpty, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100)) // check:allow-timer: polls a chat that posts no event
+        }
+        XCTAssertEqual(manager.familiarSession.messages.map(\.text), [AnswerDisplayXCTests.weekend])
+    }
+
     /// The same answer for a client that draws no displays: words only, as before.
     @MainActor
     func testAnAnswerFromCantripIsOnlySaidToAClientWithoutDisplays() async throws {
@@ -376,7 +464,7 @@ final class VoiceDisplayRelayXCTests: XCTestCase {
         let log = recordFood(), brain = ScriptedBrain()
         let delegated = Delegated()
         let (ws, _) = try await connect(displays: true, brain: brain) { request, _ in
-            delegated.prompts.append(request.prompt)
+            delegated.prompts.append([request.background, request.prompt].compactMap { $0 }.joined(separator: "\n\n"))
             return .init(callID: request.callID, ok: true, spoken: "Done.", summary: "Done.", error: nil)
         }
         try await say(ws, "Find thai food near me on uber eats")

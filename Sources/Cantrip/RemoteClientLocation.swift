@@ -171,6 +171,8 @@ final class RemoteClientPlaceNames {
 /// (see `RemoteClientContextNote`).
 struct RemoteClientMessage: Equatable, Sendable {
     let location: RemoteClientLocation?
+    /// More for the model that the chat doesn't show, such as what a voice call just said.
+    var background: String?
 }
 
 /// The hidden note a paired client's message carries to the model: where the device is, or that it

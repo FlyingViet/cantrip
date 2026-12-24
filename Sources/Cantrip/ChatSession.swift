@@ -821,26 +821,28 @@ final class ChatSession: ObservableObject {
     /// The location note for the paired-client message(s) about to run, consumed so it goes once.
     func takeClientContextNote(for texts: [String]) -> String? {
         var found: RemoteClientMessage?
+        var background: [String] = []
         for text in texts {
             guard let entry = clientMessages.removeValue(
                 forKey: text.trimmingCharacters(in: .whitespacesAndNewlines)
             ) else { continue }
             if found?.location == nil { found = entry.message }
+            if let more = entry.message.background { background.append(more) }
         }
         guard let found, !isLocalPrivate, allowsPersonalAmbient else { return nil }
         if found.location != nil { turnClientLocation = found.location }
         if found.location == nil, settings.shareLocation { LocationProvider.shared.refresh() }
-        return RemoteClientContextNote.note(
+        return (background + [RemoteClientContextNote.note(
             for: found.location, macLocation: settings.shareLocation ? RemoteClientContextNote.macLocation() : nil,
             asksNearby: RemoteClientContextNote.asksNearby(texts.joined(separator: "\n"))
-        )
+        )]).joined(separator: "\n\n")
     }
 
     /// A paired-client message delivered into the running turn, with a note only when the device
     /// sent a location: the turn already has its context, so the Mac fallback would just be noise.
     func withClientContext(_ text: String) -> String {
         let key = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard clientMessages[key]?.message.location != nil, let note = takeClientContextNote(for: [text]) else {
+        guard let message = clientMessages[key]?.message, message.location != nil || message.background != nil, let note = takeClientContextNote(for: [text]) else {
             clientMessages.removeValue(forKey: key)
             return text
         }

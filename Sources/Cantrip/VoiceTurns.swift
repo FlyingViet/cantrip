@@ -147,6 +147,8 @@ final class VoiceTurns {
 
     /// The chat that answers: Cantrip Home, when it's on.
     var home: () -> ChatSession? = { nil }
+    /// That chat's name, for what the user is told.
+    var chatName = "Cantrip Home"
     /// Additional live non-private pending inputs (e.g. delegated tabs or background runs) surfaced during turns.
     var extraPendingInputs: () -> [(sessionID: UUID, sessionTitle: String?, request: InputRequestSnapshot)] = { [] }
     /// Sends the words to Home, queued so the turn waits for its own reply; tests replace it.
@@ -222,14 +224,14 @@ final class VoiceTurns {
         // A run that's still starting can look finished with nothing said yet.
         if progress.status == .done, progress.reply.isEmpty, progress.surfaces.isEmpty, age < Self.startGrace { progress.status = .thinking }
         if progress.status == .done, progress.reply.isEmpty, progress.surfaces.isEmpty {
-            progress = .init(status: .failed, reply: "", error: "Cantrip Home didn't answer.")
+            progress = .init(status: .failed, reply: "", error: "\(chatName) didn't answer.")
         }
         if progress.status == .queued, !stillQueued, !session.isStreaming, age >= Self.startGrace {
-            progress = .init(status: .failed, reply: "", error: "Cantrip Home didn't take the message.")
+            progress = .init(status: .failed, reply: "", error: "\(chatName) didn't take the message.")
         }
         if [.queued, .thinking].contains(progress.status), age >= Self.replyLimit {
             progress = .init(status: .failed, reply: progress.reply,
-                             error: "Still working after 15 minutes. The answer will be in Cantrip Home.",
+                             error: "Still working after 15 minutes. The answer will be in \(chatName).",
                              surfaces: progress.surfaces)
         }
         if progress.status != turn.status || progress.reply != turn.reply
