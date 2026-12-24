@@ -684,10 +684,15 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
         let record = { ClusterHost.shared.withKernel { $0.intents(id.uuidString) } ?? [] }
         try await wait("two actions") { record().filter { $0.state == "done" }.count >= 2 && self.ship(id)?.running == true }
         Self.shared!.kill()
-        XCTAssertLessThan(lines(workdir).count, 6)
+        let there = lines(workdir)
+        XCTAssertLessThan(there.count, 6)
         try await wait("the task to go on here", seconds: 62) { !self.sent("a", name).isEmpty }
         try await wait("its first step to be asked about") { !self.lines(folder.path, "refused.txt").isEmpty }
-        XCTAssertEqual(lines(folder.path), [], "the step that already happened wasn't done again")
+        // The copy from the start of the turn can hold the first step already when the Mac is slow.
+        let here = lines(folder.path)
+        XCTAssertLessThan(here.count, there.count, "the step that already happened wasn't done again")
+        XCTAssertEqual(here, Array(there.prefix(here.count)))
+        XCTAssertFalse(record().contains { $0.deviceId == me && $0.state == "done" }, "nothing was done here: \(record().map { "\($0.deviceId) \($0.state)" })")
         XCTAssertTrue(lines(folder.path, "refused.txt").joined().contains("again"), "\(lines(folder.path, "refused.txt"))")
         XCTAssertTrue(record().contains { $0.state == "known" }, "\(record().map(\.state))")
         XCTAssertTrue((sent("a", name).first?["prompt"] as? String)?.contains("changed something on GitHub") == true)
