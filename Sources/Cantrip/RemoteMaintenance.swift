@@ -387,6 +387,11 @@ final class RemoteMaintenance {
             let pipe = Pipe()
             process.standardOutput = pipe
             process.standardError = pipe
+            // Not waitUntilExit: it waits in the current thread's run loop, but the exit is posted to the
+            // thread that started the process. After an await this task can be on another one, and
+            // then it never hears of the exit: the job stayed "running" for good.
+            let (exit, exited) = AsyncStream<Void>.makeStream()
+            process.terminationHandler = { _ in exited.finish() }
             try process.run()
             pipe.fileHandleForWriting.closeFile()
             defer { pipe.fileHandleForReading.closeFile() }
@@ -398,7 +403,7 @@ final class RemoteMaintenance {
                 if tail.count > 32_768 { tail = tail.suffix(32_768) }
                 await output(String(decoding: chunk, as: UTF8.self))
             }
-            process.waitUntilExit()
+            for await _ in exit {}
             let text = String(decoding: tail, as: UTF8.self)
             guard process.terminationStatus == 0 else {
                 throw RemoteMaintenanceError(status: 422,
