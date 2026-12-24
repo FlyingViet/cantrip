@@ -164,7 +164,9 @@ New features are gated by capability flags in session snapshots (for example
 `supportsQueueSendNow`, `supportsTabReordering` or `supportsStartFresh`), so an older Mac
 shows an update notice instead of failing. Snapshots may also carry `repeatedErrorMessageID`,
 the latest error when it repeats the one before it; that error row offers **Start Fresh** and
-**Change Model**. `continuableMessageIDs` lists the error rows that offer **Continue**.
+**Change Model**. `continuableMessageIDs` lists the error rows that offer **Continue**. A message also
+shows why the turn ended when it wasn't a normal finish (**Usage limit reached**, **Timed out**, **Stopped**, …; the Mac's `turnEnd`), next to the
+backend's own message.
 `deletedMessageIDs` lists messages deleted from the tab (on any device); the app drops them from
 every page it holds, including older pages it loaded. A message with role `freshStart` is Cantrip's Start Fresh divider, never a
 model reply. When an app feature needs a newer host, update and relaunch Cantrip on

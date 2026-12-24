@@ -33,6 +33,7 @@ import { copyImage, openViewer } from "../viewer";
 import { ChildResultCard } from "./ChildTabs";
 import { AutomatedNoticeRow } from "./AutomatedNotice";
 import { parseAutomatedNotice } from "./automatedNoticeLogic";
+import { TurnEndLine } from "./TurnEndLine";
 import { MCPAppStack } from "./MCPApp";
 import { BrowserCard, latestBrowserActivityKey, showsBrowserPreview } from "./BrowserPreview";
 import { MentionText } from "./TabMentions";
@@ -954,6 +955,7 @@ export function MessageRow(props: {
               <ReplyText message={message} session={session} settled={hasActivityStrip ? [] : settled} streaming={props.streaming} />
             )
           ) : null}
+          {!isError && !props.streaming ? <TurnEndLine end={message.turnEnd} /> : null}
           {hasReasoning ? (
             <TurnReasoningChip
               message={message}
@@ -986,6 +988,7 @@ export function MessageRow(props: {
           ) : null}
           {isError ? (
             <>
+              <TurnEndLine end={message.turnEnd} />
               <div class="error-line selectable" role="alert"><Icon name="exclamationmark.triangle" size={14} />{message.text}</div>
               {session.continuableMessageIDs?.includes(message.id) ? <ContinueAction session={session} messageID={message.id} /> : null}
               {message.id === session.repeatedErrorMessageID ? <RepeatedErrorActions session={session} /> : null}

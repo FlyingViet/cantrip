@@ -61,6 +61,7 @@
 .thinking.muted { background: transparent; }
 .error-line { display: flex; gap: 6px; align-items: flex-start; color: var(--red); font-size: 12px; }
 .error-line .icon { margin-top: 2px; }
+.turn-end { display: flex; gap: 6px; align-items: center; color: var(--secondary); font-size: 12px; font-weight: 600; }
 .error-actions { flex-wrap: wrap; }
 /* A message's "⋯" menu (Delete Message…): left of a prompt's bubble, after a reply's lane badge; shown on hover or focus. */
 .bubble-line { align-self: stretch; display: flex; justify-content: flex-end; align-items: center; gap: 6px; min-width: 0; }

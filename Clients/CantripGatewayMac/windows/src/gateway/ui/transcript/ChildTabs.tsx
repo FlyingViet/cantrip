@@ -22,6 +22,7 @@ import { countCheckpoints } from "./replyCheckpoints";
 import { inlineImages, MacImage } from "./Message";
 import { AutomatedNoticeRow } from "./AutomatedNotice";
 import { parseAutomatedNotice } from "./automatedNoticeLogic";
+import { TurnEndLine } from "./TurnEndLine";
 import { LinkPreviewStack, PlaceCardView, WeatherCardView } from "./RichCards";
 import { MentionText } from "./TabMentions";
 import { workFold, workSummary } from "./workNotes";
@@ -166,7 +167,12 @@ function ChildConversationMessage(props: {
     );
   }
   if (message.role === "error") {
-    return <div class="error-line selectable" role="alert"><Icon name="exclamationmark.triangle" size={14} />{message.text}</div>;
+    return (
+      <>
+        <TurnEndLine end={message.turnEnd} />
+        <div class="error-line selectable" role="alert"><Icon name="exclamationmark.triangle" size={14} />{message.text}</div>
+      </>
+    );
   }
   const text = (message.images?.length ? message.displayText : undefined) ?? message.displayText ?? message.text ?? "";
   const local = message.isLocalPrivate === true;
@@ -210,6 +216,7 @@ function ChildConversationMessage(props: {
           </>
         )
       ) : null}
+      <TurnEndLine end={message.turnEnd} />
       {replyButton}
     </div>
   );

@@ -882,6 +882,8 @@ struct CantripRemoteMessage: Decodable, Equatable, Identifiable {
     var activityTimeline: [CantripTurnActivityEvent]? = nil
     /// Additive metadata for automated wake-up prompts; absent on older Mac hosts and transcripts.
     var automatedNotice: CantripAutomatedNoticePayload? = nil
+    /// Why the turn ended when it didn't simply finish; absent from older Macs.
+    var turnEnd: CantripTurnEnd? = nil
     /// Non-intrusive shadow-index git checkpoint summary when this coding turn edited files.
     var checkpoint: CantripTurnCheckpointSummary? = nil
 
@@ -902,6 +904,14 @@ struct CantripRemoteMessage: Decodable, Equatable, Identifiable {
         message.subagents = subagents.map { $0.isStale(running: running) ? $0.settled : $0 }
         return message
     }
+}
+
+/// The Mac's structured reason for a turn's end. `label` is what every client shows; the backend's own
+/// words stay in the message. A reason this build doesn't know still has its label.
+struct CantripTurnEnd: Decodable, Equatable {
+    let reason: String
+    var label: String? = nil
+    var code: String? = nil
 }
 
 struct CantripRemoteQueuedPrompt: Decodable, Equatable, Identifiable {

@@ -214,6 +214,7 @@ struct CantripRemoteMessageBubble: View {
                 Text(message.author ?? message.role.capitalized)
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
+                CantripTurnEndLine(end: message.turnEnd)
                 if !message.thinking.isEmpty {
                     DisclosureGroup("Reasoning") {
                         Text(message.thinking)

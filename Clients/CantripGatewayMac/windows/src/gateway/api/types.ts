@@ -956,6 +956,13 @@ export interface RemoteAutomatedNotice {
   waitID?: string;
 }
 
+/** The host's structured reason for a turn's end; `reason` may be one this build doesn't know. */
+export interface RemoteTurnEnd {
+  reason: string;
+  label?: string;
+  code?: string;
+}
+
 export interface RemoteMessage {
   id: UUIDString;
   role: MessageRole;
@@ -976,6 +983,8 @@ export interface RemoteMessage {
   privacy?: PrivacyBadge;
   /** Additive metadata for automated wake-up prompts (`cantrip schedule wait` / `add`). */
   automatedNotice?: RemoteAutomatedNotice;
+  /** Why the turn ended when it didn't simply finish. Show `label`; `text` keeps the backend's words. Absent from older Macs. */
+  turnEnd?: RemoteTurnEnd;
   delegations?: RemoteDelegation[];
   /** role === 'handoff' only. */
   handoffResult?: RemoteHandoffResult;

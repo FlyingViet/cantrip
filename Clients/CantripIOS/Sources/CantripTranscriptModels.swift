@@ -198,6 +198,8 @@ struct CantripTranscriptRow: Identifiable {
     }
 
     private static func hashRemoteMessage(_ m: CantripRemoteMessage, into h: inout Hasher) {
+        h.combine(m.turnEnd?.reason)
+        h.combine(m.turnEnd?.label)
         h.combine(m.id)
         h.combine(m.role)
         h.combine(m.presentedText)

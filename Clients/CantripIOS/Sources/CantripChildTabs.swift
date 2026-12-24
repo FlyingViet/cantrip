@@ -488,11 +488,13 @@ private struct CantripChildConversationBody: View {
                 } else if message.role == "user" {
                     userRow(message)
                 } else if message.role == "error" {
+                    CantripTurnEndLine(end: message.turnEnd)
                     Label(message.text, systemImage: "exclamationmark.triangle")
                         .font(.caption)
                         .foregroundStyle(.red)
                 } else {
                     assistantRow(message)
+                    CantripTurnEndLine(end: message.turnEnd)
                 }
             }
         }

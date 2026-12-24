@@ -65,13 +65,14 @@ extension RemoteControlServer {
         button.onclick=async()=>{if(!confirm("Delete this message?\\n\\nThis removes the message and its reply from this tab's history on the Mac, and the model won't have them anymore. This can't be undone."))return;button.disabled=true;$("actionError").textContent="";try{await api(`/api/v1/sessions/${session.id}/delete-message`,{method:"POST",body:JSON.stringify({messageID:message.id})});renderedPayload="";await refresh()}catch(error){$("actionError").textContent=`Delete failed: ${error.message}`;button.disabled=false}};
         tools.append(button)}
       row.append(tools)}
+    function appendTurnEnd(row,message){const label=message.turnEnd?.label;if(!label)return;const line=document.createElement("div");line.className="turn-end";line.textContent=label;row.append(line)}
     function fillChildConversationBody(sessionID,child,body,open,session){body.replaceChildren();const cacheKey=`${sessionID}:${child.id}`,cached=childConversations.get(cacheKey);
       if(cached?.messages?.length){const childSession={id:child.id,isLocalPrivate:false,isStreaming:false,messages:cached.messages};
         for(const msg of cached.messages){if(msg.role==="freshStart")continue;
           if(msg.role==="user"){const wrap=document.createElement("div");wrap.style.display="grid";wrap.style.justifyItems="end";wrap.style.gap="4px";const text=msg.displayText??msg.text??"";const autoNotice=parseAutomatedNotice(text,msg.automatedNotice);if(autoNotice){wrap.style.justifyItems="stretch";wrap.append(automatedNoticeElement(autoNotice,msg.id?`child:${child.id}:${msg.id}`:null,activityClock(msg.createdAt)))}else if(text){const p=document.createElement("p");p.className="child-prompt";p.textContent=plainMentions(text);wrap.append(p)}if(msg.images?.length)appendAttachments(wrap,child.id,msg.images);body.append(wrap);continue}
-          if(msg.role==="error"){const err=document.createElement("p");err.className="child-note";err.textContent=msg.text||"";body.append(err);continue}
+          if(msg.role==="error"){appendTurnEnd(body,msg);const err=document.createElement("p");err.className="child-note";err.textContent=msg.text||"";body.append(err);continue}
           const item=document.createElement("div"),who=document.createElement("span");item.className="child-reply-full";who.className="child-who";who.textContent=msg.author||child.title;item.append(who);
-          appendReply(item,msg,[],childSession);
+          appendReply(item,msg,[],childSession);appendTurnEnd(item,msg);
           if(session?.supportsMessageReplies&&Boolean((msg.displayText??msg.text??"").trim())){const rep=document.createElement("button");rep.type="button";rep.className="control quiet child-link";rep.textContent="↩ Reply";rep.onclick=()=>{const quote=selectedQuoteIn(item),raw=quote??msg.displayText??msg.text??"";setReplyTarget(sessionID,{messageID:msg.id,sourceSessionID:child.id,author:`Child tab · ${child.title}`,excerpt:replyExcerpt(raw)||"Previous response",quote:quote||undefined})};item.append(rep)}
           body.append(item)}}
       else{if(cached?.loading){const note=document.createElement("p");note.className="child-note";note.textContent="Loading full conversation…";body.append(note)}

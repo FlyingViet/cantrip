@@ -1089,6 +1089,8 @@ private struct FamiliarMessageRow: View {
                 ThinkingView(size: 22, color: .gray, isLocalPrivate: message.isLocalPrivate == true)
             }
 
+            if !isLive { CantripTurnEndLine(end: message.turnEnd) }
+
             if fold != nil || !placed.isEmpty { replyButton }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

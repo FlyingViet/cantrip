@@ -398,6 +398,7 @@ struct TurnView: View, Equatable {
                     ThinkingView(size: 22, color: .gray, isLocalPrivate: turn.isLocalPrivate == true)
                         .accessibilityIdentifier("cantrip.turn.inlineThinkingMascot")
                 }
+                if !turn.streaming { CantripTurnEndLine(end: remoteMessage?.turnEnd) }
                 if let err = turn.error {
                     Label(err, systemImage: "exclamationmark.triangle")
                         .font(.caption).foregroundStyle(.red)
@@ -741,4 +742,28 @@ struct DictationInsertion: Equatable {
     var inserted: String
     var beforeCleanup: String?
     var undone = false
+}
+
+/// Why a turn ended, in the Mac's words; nothing after a normal finish or from an older Mac.
+struct CantripTurnEndLine: View {
+    let end: CantripTurnEnd?
+
+    var body: some View {
+        if let label = end?.label, !label.isEmpty {
+            Label(label, systemImage: "info.circle")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("cantrip.turnEnd")
+        }
+    }
+}
+
+#Preview("Turn end reasons") {
+    VStack(alignment: .leading, spacing: 12) {
+        CantripTurnEndLine(end: CantripTurnEnd(reason: "usageLimit", label: "Usage limit reached"))
+        CantripTurnEndLine(end: CantripTurnEnd(reason: "crashed", label: "The agent stopped unexpectedly or couldn't start"))
+        CantripTurnEndLine(end: CantripTurnEnd(reason: "unknown"))
+    }
+    .padding()
 }

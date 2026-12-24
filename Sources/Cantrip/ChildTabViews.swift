@@ -156,6 +156,7 @@ struct ChildTabCard: View {
                             )
                         }
                     } else if message.role == .error {
+                        if let end = message.turnEnd { TurnEndLine(end: end) }
                         Label(message.text, systemImage: "exclamationmark.triangle")
                             .font(.caption)
                             .foregroundStyle(.orange)

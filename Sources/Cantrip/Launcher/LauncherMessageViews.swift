@@ -223,7 +223,7 @@ struct MessageRow: View {
                 streaming: streaming,
                 localOnly: localOnly
             )
-            if message.text.isEmpty && message.thinking.isEmpty && message.author == nil
+            if message.text.isEmpty && message.thinking.isEmpty && message.author == nil && message.turnEnd == nil
                 && visibleApps.isEmpty && placed.isEmpty && cards.isEmpty && !activityModel.hasActivity {
                 EmptyView()
             } else {
@@ -266,6 +266,7 @@ struct MessageRow: View {
                     } else {
                         replyParts(message.text, placed: placed)
                     }
+                    if !streaming, let end = message.turnEnd { TurnEndLine(end: end) }
                     if activityModel.hasActivity {
                         LauncherActivityStrip(
                             model: activityModel,
@@ -291,6 +292,7 @@ struct MessageRow: View {
             }
         case .error:
             VStack(alignment: .leading, spacing: 6) {
+                if let end = message.turnEnd { TurnEndLine(end: end) }
                 Label(message.text, systemImage: "exclamationmark.triangle")
                     .font(.callout)
                     .foregroundStyle(.orange)
@@ -857,3 +859,15 @@ struct DiffView: View {
     }
 }
 
+/// Why a turn ended, in the words every client shows; nothing when the message says it all.
+struct TurnEndLine: View {
+    let end: TurnEnd
+
+    var body: some View {
+        if let label = end.reason.label {
+            Label(label, systemImage: "info.circle")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+        }
+    }
+}
