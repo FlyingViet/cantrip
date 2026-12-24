@@ -564,12 +564,13 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
     }
 
     /// `usageLimitExceeded` / `rateLimitExceeded` from Codex's structured error, with the window's
-    /// reset time from the last rate-limit snapshot when it's full.
+    /// reset time from the last rate-limit snapshot when it's full, else from the error's own words.
     static func usageLimit(from error: [String: Any], rateLimits: [String: Any]?) -> UsageLimitReport? {
         guard let code = error["codexErrorInfo"] as? String, ["usageLimitExceeded", "rateLimitExceeded"].contains(code) else {
             return nil
         }
-        return UsageLimitReport(code: "codex/\(code)", resetsAt: CodexUsage.limitedUntil(rateLimits),
+        return UsageLimitReport(code: "codex/\(code)", resetsAt: CodexUsage.limitedUntil(rateLimits)
+                                    ?? CodexUsage.resetDate(in: error["message"] as? String ?? ""),
                                 window: CodexUsage.limitingWindow(rateLimits))
     }
 

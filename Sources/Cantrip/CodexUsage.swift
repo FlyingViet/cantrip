@@ -94,6 +94,25 @@ enum CodexUsage {
         return account.windows.filter(\.isExhausted).compactMap { copilotDate($0.resetsAt) }.max()
     }
 
+    private static let resetPattern = try! NSRegularExpression(
+        pattern: #"try again at (?:([A-Z][a-z]{2}) (\d{1,2})(?:st|nd|rd|th), (\d{4}) )?(\d{1,2}):(\d{2}) ([AP]M)"#)
+
+    /// "try again at Jan 9th, 2027 10:53 AM", or "try again at 3:05 PM" for the next such time: the
+    /// Mac's own time zone. A plan without rate-limit windows says when it resets only this way.
+    static func resetDate(in message: String, now: Date = Date(), calendar base: Calendar = .current) -> Date? {
+        guard let match = resetPattern.firstMatch(in: message, range: NSRange(message.startIndex..., in: message)) else { return nil }
+        func part(_ index: Int) -> String? { Range(match.range(at: index), in: message).map { String(message[$0]) } }
+        guard let hour = part(4).flatMap(Int.init), (1...12).contains(hour), let minute = part(5).flatMap(Int.init), minute < 60 else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = base.timeZone
+        var wanted = DateComponents(hour: hour % 12 + (part(6) == "PM" ? 12 : 0), minute: minute)
+        guard let name = part(1) else { return calendar.nextDate(after: now, matching: wanted, matchingPolicy: .nextTime) }
+        let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        guard let month = months.firstIndex(of: name), let day = part(2).flatMap(Int.init), let year = part(3).flatMap(Int.init) else { return nil }
+        (wanted.year, wanted.month, wanted.day) = (year, month + 1, day)
+        return calendar.date(from: wanted)
+    }
+
     /// The full window `limitedUntil` takes its time from, so a later usage read can tell when
     /// that window has room again; nil when no full window says when it resets.
     static func limitingWindow(_ rateLimits: [String: Any]?) -> String? {
