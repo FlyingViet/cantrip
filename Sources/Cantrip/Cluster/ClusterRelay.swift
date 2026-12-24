@@ -149,10 +149,13 @@ final class ClusterRelay: @unchecked Sendable {
                 reply(.init(status: 200, body: [:]))
             case ("POST", "relay", 3) where parts[1] == "result": result(device.id, parts[2], json) { more in reply(.init(status: 200, body: ["stop": !more])) }
             case ("POST", "relay", 2) where parts[1] == "intent":
-                let answer = try host.withKernel { try OutsideActions.handle($0, device: device.id, json, now: now) } ?? [:]
-                // It read private data, so it never goes on elsewhere, and what it does now can't happen twice.
-                if json["op"] as? String == "begin", json["private"] as? Bool == true, let tab = (json["session"] as? String).flatMap(UUID.init(uuidString:)) { TabShips.remove(tab, host: host, relay: self) }
-                reply(.init(status: 200, body: answer))
+                // It read private data, so it never goes on elsewhere, and what it does now can't happen twice. Its copy goes
+                // before the action is written down: a take-over sees that it is gone, or this device is refused.
+                if json["op"] as? String == "begin", json["private"] as? Bool == true, let tab = (json["session"] as? String).flatMap(UUID.init(uuidString:)), let epoch = json["epoch"] as? Int {
+                    _ = try host.withKernel { try $0.checkSession(tab.uuidString, deviceId: device.id, epoch: epoch) }
+                    TabShips.remove(tab, host: host, relay: self)
+                }
+                reply(.init(status: 200, body: try host.withKernel { try OutsideActions.handle($0, device: device.id, json, now: now) } ?? [:]))
             case ("POST", "relay", 2) where parts[1] == "ship":
                 let host = host
                 // It reads this device's copy of the project and checks files: not on the connection's queue.

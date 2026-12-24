@@ -725,6 +725,25 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
         print("TWO-DEVICES lost action: \(record().map(\.state)); asked before it ran again")
     }
 
+    /// The device acts on something private in the moment the main device takes its tab over: the old copy doesn't go on here.
+    func testATakeOverStopsWhenTheTabJustActedOnSomethingPrivate() async throws {
+        let name = "moment-\(UUID().uuidString.prefix(6))", tab = try device.tab(in: try repository(name)), id = tab.id
+        try await move(id, to: other)
+        try await wait("its copy") { self.ship(id) != nil }
+        Self.shared!.kill()
+        try await wait("the device to be missed") { !ClusterRelay.shared.isOnline(self.other) }
+        defer { TabShips.at = nil }
+        TabShips.at = { moment, tab in if moment == .takingOver { TabShips.remove(tab, host: .shared) } }
+        do { try await TabMoves.shared.move(id, to: me); XCTFail("it went on from the old copy") } catch { XCTAssertEqual((error as? ClusterError)?.code, "changed", "\(error)") }
+        XCTAssertEqual(ClusterHost.shared.withKernel { $0.session(id.uuidString).deviceId }, other)
+        XCTAssertFalse(device.manager.sessions.contains { $0.id == id })
+        XCTAssertNil(ClusterRunner.shared.state.staged[id.uuidString], "nothing is left half done")
+        TabShips.at = nil
+        try Self.shared!.start()
+        try await wait("the device") { ClusterRelay.shared.isOnline(self.other) }
+        XCTAssertTrue(hostedThere(id))
+    }
+
     /// A device that only restarted goes on with its tab once the main device says it is still its own; an idle tab waits.
     func testADeviceThatRestartsInTimeKeepsItsTabs() async throws {
         let name = "again-\(UUID().uuidString.prefix(6))", tab = try device.tab(in: try repository(name)), id = tab.id

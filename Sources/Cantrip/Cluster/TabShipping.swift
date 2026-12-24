@@ -121,6 +121,9 @@ enum TabShips {
 
     private static let lock = NSLock()
     nonisolated(unsafe) private static var open: [String: Open] = [:]
+    /// Tests act at a moment two requests can meet in.
+    enum Moment { case keeping, removed, takingOver }
+    nonisolated(unsafe) static var at: ((Moment, UUID) -> Void)?
 
     private static func folder(_ host: ClusterHost, _ tab: String) -> URL { host.folder.appendingPathComponent("shipped/\(tab)") }
 
@@ -134,6 +137,7 @@ enum TabShips {
             try? FileManager.default.removeItem(at: folder(host, id.uuidString))
             return open.removeValue(forKey: id.uuidString)
         }
+        at?(.removed, id)
         if let left { relay.endTransfer(left.move) }
     }
 
@@ -175,7 +179,10 @@ enum TabShips {
             for (part, hash) in [("tab", ship.tab), ("work", ship.work)] {
                 if let hash, try ClusterRunner.hash(ClusterRunner.file(mine.move, part)) != hash { throw ClusterError(code: "damaged", message: "The copy didn't arrive whole.", status: 409) }
             }
+            at?(.keeping, id)
             try lock.withLock {
+                // Given up while its files were read: the tab acted on something private, turned private, or sent a newer one.
+                guard open[tab]?.move == mine.move else { throw ClusterError(code: "no-transfer", message: "That copy was given up.", status: 409) }
                 try check() // Taken over meanwhile: the copy the tab went on from stays.
                 let fm = FileManager.default, to = folder(host, tab), new = to.appendingPathExtension("new")
                 try? fm.removeItem(at: new)

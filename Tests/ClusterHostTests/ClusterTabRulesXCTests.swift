@@ -334,9 +334,35 @@ final class ClusterTabRulesXCTests: XCTestCase {
         let open = try await begin("one", [:])
         XCTAssertEqual(open, 200)
         XCTAssertNotNil(TabShips.load(id, host: host), "control: an ordinary action leaves the copy")
+        defer { TabShips.at = nil }
+        let early = OSAllocatedUnfairLock(initialState: [String]())
+        TabShips.at = { moment, _ in if moment == .removed { let now = host.withKernel { $0.intents(id.uuidString).map(\.id) } ?? []; early.withLock { $0 = now } } }
         let own = try await begin("two", ["private": true])
         XCTAssertEqual(own, 200)
         XCTAssertNil(TabShips.load(id, host: host))
+        XCTAssertEqual(early.withLock { $0 }, ["one"], "the copy goes before the action is written down, so nobody takes over in between")
+        // A device that lost the tab can't take the new one's copy away.
+        TabShips.at = nil
+        try copy()
+        let late = try await begin("three", ["private": true, "epoch": epoch - 1])
+        XCTAssertEqual(late, 409)
+        XCTAssertNotNil(TabShips.load(id, host: host))
+        // The action comes while the main device still reads a copy from before it: that copy isn't kept.
+        let gone = DispatchSemaphore(value: 0), kept = DispatchSemaphore(value: 0), over = DispatchSemaphore(value: 0)
+        TabShips.at = { moment, _ in
+            switch moment {
+            case .keeping:
+                DispatchQueue.global().async { TabShips.remove(id, host: host, relay: relay); over.signal() }
+                gone.wait()
+            case .removed: gone.signal(); _ = kept.wait(timeout: .now() + 5)
+            case .takingOver: break
+            }
+        }
+        XCTAssertThrowsError(try copy()) { XCTAssertEqual(($0 as? ClusterError)?.code, "no-transfer") }
+        kept.signal()
+        XCTAssertEqual(over.wait(timeout: .now() + 10), .success)
+        TabShips.at = nil
+        XCTAssertNil(TabShips.load(id, host: host), "no old copy is back")
 
         // The member's side: with no main device to ask, neither tab acts.
         let runner = ClusterRunner(), call = CantripHomeActionRequest(claudeTool: "Bash", input: ["command": "gh workflow run x"])

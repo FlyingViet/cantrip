@@ -65,10 +65,13 @@ extension TabMoves {
         staged["known"] = known[id]
         do {
             _ = try await perform(me, me, "stage", staged)
+            TabShips.at?(.takingOver, id)
             // A device that came back in this moment is the owner still; from the next line on it isn't.
             // Asked while the kernel is held: an answer that tells it the tab is still its own was written before or not at all.
             _ = try host.withKernel { k in
                 guard !relay.isOnline(at.deviceId) else { throw ClusterError(code: "back", message: "\(from) is connected again.", status: 409) }
+                // Taken back meanwhile: the tab did something private that this copy doesn't know of.
+                guard TabShips.load(id, host: host) == ship else { throw ClusterError(code: "changed", message: "\(from) changed this tab a moment ago, so it waits for \(from).", status: 409) }
                 try k.recoverSession(key, from: at.deviceId, to: me, epoch: at.epoch, shippedAt: ship.at)
             }
         } catch {
