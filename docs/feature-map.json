@@ -2518,6 +2518,7 @@
           "The quick panel, mentions, live status, /api/v1/ready, cantrip tab and the open approvals show a tab that runs on another device.",
           "A working tab moves at its next step, goes on when its device is lost or sleeps, and a client that reconnects misses nothing.",
           "The main device never goes on from a copy older than something a private tab did outside its device.",
+          "A tab that turned private or read private data after a take-over still asks before it repeats what the lost device did.",
           "When a device is removed, what its tabs did outside on any device since they left asks before it happens again.",
           "A Private switch made while a tab moves is refused with a reason; one that nobody heard before the tab was taken over is passed on to where the tab runs.",
           "A device that sends an impossible event number for a tab can't crash the main device or keep the tab from coming home.",

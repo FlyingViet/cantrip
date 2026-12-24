@@ -16,11 +16,16 @@ enum OutsideActions {
         var id: String, kind: String, key: String
         /// What the finished step shows: the command, or the tool's name. Never leaves this process.
         var match: String
+        /// A private tab's real key, kept on this device; and whether the cluster has a record at all.
+        var own: String?, recorded = true
     }
 
     private static let lock = NSLock()
     nonisolated(unsafe) private static var role: Role?
     nonisolated(unsafe) private static var open: [UUID: [Open]] = [:]
+
+    /// What private tabs did again with the owner's word: it is settled, and only this device knows.
+    nonisolated(unsafe) private static var settled: Set<String> = []
 
     /// Tabs stopped because this device left its cluster: nothing their last turn still tries gets out.
     nonisolated(unsafe) private static var fenced: Set<UUID> = []
@@ -48,26 +53,36 @@ enum OutsideActions {
             let state = runner.state
             // What a turn still does after its tab left stops at `begin`, which finds no epoch for it.
             if state.hosted[tab.uuidString] == nil, state.left[tab.uuidString] == nil { return outcome }
-        } else if own { return outcome } // Its tab can't be picked up elsewhere, and what it does stays here.
-        guard let action = CantripHomeActionPolicy.outsideAction(request, workdir: workdir) else { return outcome }
-        // A member's private tab still asks first, or it could act after the tab went on from an older copy.
-        // Not even a hash of what it does leaves the device.
-        let key = key(tab, own ? UUID().uuidString : action.text)
-        let (id, new) = lock.withLock { () -> (String, Bool) in
-            if let same = open[tab]?.first(where: { $0.key == key || own && $0.kind == action.kind && $0.match == action.match }) { return (same.id, false) }
-            let id = UUID().uuidString
-            open[tab, default: []].append(Open(id: id, kind: action.kind, key: key, match: action.match))
-            return (id, true)
         }
-        do {
-            guard let earlier = try begin(role, id: id, tab: tab, kind: action.kind, key: key, own: own) else { return outcome }
+        guard let action = CantripHomeActionPolicy.outsideAction(request, workdir: workdir) else { return outcome }
+        let real = key(tab, action.text)
+        func question(_ earlier: String) -> AgentPolicyOutcome {
             let known = earlier == "known"
             Log.write("cluster-intent: \(tab.uuidString.prefix(8)) \(action.kind) may repeat one that is \(earlier); asking")
             var detail = known ? "This tab's earlier device did this after its last saved step, before it was lost." : "This tab's earlier device was lost while it did this, so it may have happened already."
             detail += " Check first; allow it only if it should happen again."
-            var scope = "outside|\(key)" // Not the record's ID: an approved call comes as a new one.
+            var scope = "outside|\(real)" // Not the record's ID: an approved call comes as a new one.
             if case .ask(_, let why, let own, _, _) = outcome { detail += "\n\n" + why; scope += "|" + own } else { detail += "\n\n" + action.text.prefix(2_000) }
             return .ask(title: "\(label) wants to \(action.what) again", detail: detail, scope: scope, source: "Cantrip cluster", action: "\(action.what) again")
+        }
+        if own, case .coordinator(let host) = role {
+            // Its tab can't be picked up elsewhere, so what it does needs no record. What a lost device did before it was private still asks.
+            guard let earlier = unsettled(host.withKernel { $0.intents(tab.uuidString) } ?? [])[real], !lock.withLock({ settled.contains(real) }) else { return outcome }
+            lock.withLock { if open[tab]?.contains(where: { $0.own == real }) != true { open[tab, default: []].append(Open(id: "", kind: action.kind, key: real, match: action.match, own: real, recorded: false)) } }
+            return question(earlier)
+        }
+        // A member's private tab still asks first, or it could act after the tab went on from an older copy.
+        // Not even a hash of what it does leaves the device.
+        let key = own ? key(tab, UUID().uuidString) : real
+        let (id, new) = lock.withLock { () -> (String, Bool) in
+            if let same = open[tab]?.first(where: { $0.key == key || own && $0.kind == action.kind && $0.match == action.match }) { return (same.id, false) }
+            let id = UUID().uuidString
+            open[tab, default: []].append(Open(id: id, kind: action.kind, key: key, match: action.match, own: own ? real : nil))
+            return (id, true)
+        }
+        do {
+            guard let earlier = try begin(role, id: id, tab: tab, kind: action.kind, key: key, own: own ? real : nil) else { return outcome }
+            return question(earlier)
         } catch {
             if new { lock.withLock { open[tab]?.removeAll { $0.id == id } } }
             let e = error as? ClusterError
@@ -86,12 +101,14 @@ enum OutsideActions {
             return open[tab]?.remove(at: index)
         }
         guard let done else { return }
+        if activity.state == .succeeded, let own = done.own { lock.withLock { _ = settled.insert(own) } }
+        guard done.recorded else { return }
         finish(done.id, tab: tab, activity.state == .succeeded ? "done" : activity.state == .failed ? "failed" : "ended")
     }
 
     /// The turn ended or stops here: nothing it began still runs.
     static func turnEnded(_ tab: UUID) {
-        for left in lock.withLock({ role == nil ? nil : open.removeValue(forKey: tab) }) ?? [] { finish(left.id, tab: tab, "ended") }
+        for left in lock.withLock({ role == nil ? nil : open.removeValue(forKey: tab) }) ?? [] where left.recorded { finish(left.id, tab: tab, "ended") }
     }
 
     private static func shows(_ a: ToolActivity, _ o: Open) -> Bool {
@@ -102,15 +119,22 @@ enum OutsideActions {
 
     private static func now() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 
-    private static func begin(_ role: Role, id: String, tab: UUID, kind: String, key: String, own: Bool) throws -> String? {
+    private static func begin(_ role: Role, id: String, tab: UUID, kind: String, key: String, own: String?) throws -> String? {
         switch role {
         case .coordinator(let host):
             return try host.withKernel { k in try k.beginIntent(id, session: tab.uuidString, deviceId: k.coordinatorId ?? "", epoch: k.session(tab.uuidString).epoch, kind: kind, key: key, now: now()) } ?? nil
         case .member(let member, let runner):
             guard let epoch = runner.state.hosted[tab.uuidString]?.epoch else { throw ClusterError(code: "stale-session", message: "This tab no longer runs on this device.", status: 409) }
-            let answer = try wait { try await send(member, ["op": "begin", "id": id, "session": tab.uuidString, "epoch": epoch, "kind": kind, "key": key, "private": own], timeout: 10) }
+            let answer = try wait { try await send(member, ["op": "begin", "id": id, "session": tab.uuidString, "epoch": epoch, "kind": kind, "key": key, "private": own != nil], timeout: 10) }
+            // The main device says what is unsettled; whether this is one of them is found out here.
+            if let own { return lock.withLock { settled.contains(own) } ? nil : (answer["unsettled"] as? [String: String])?[own] }
             return answer["earlier"] as? String
         }
+    }
+
+    /// What may have happened already, by its hash.
+    private static func unsettled(_ all: [SessionIntent]) -> [String: String] {
+        all.reduce(into: [:]) { if $1.state == "unknown" || $1.state == "known" && $0[$1.key] == nil { $0[$1.key] = $1.state } }
     }
 
     private static func finish(_ id: String, tab: UUID, _ state: String) {
@@ -157,6 +181,7 @@ enum OutsideActions {
         }
         guard let epoch = json["epoch"] as? Int, let kind = json["kind"] as? String, let key = json["key"] as? String else { throw ClusterError(code: "bad-request", message: "Malformed action record.") }
         let earlier = try k.beginIntent(id, session: session, deviceId: device, epoch: epoch, kind: kind, key: key, now: now)
+        if json["private"] as? Bool == true { return ["unsettled": unsettled(k.intents(session))] }
         return earlier.map { ["earlier": $0] } ?? [:]
     }
 }

@@ -402,6 +402,72 @@ final class ClusterTabRulesXCTests: XCTestCase {
         XCTAssertEqual([leftover, mine], [true, false])
     }
 
+    /// What a lost device did is still asked about when the tab has read private data since, on the main device and on a member.
+    /// The main device isn't told which it was, and once allowed and done it doesn't ask again.
+    func testATabPinnedAfterATakeOverStillAsksAboutWhatWasDone() async throws {
+        let cluster = TestCluster()
+        defer { cluster.tearDown() }
+        let b = try await cluster.join("desk-b"), id = UUID(), host = cluster.host, device = b.agent.membership!.deviceId, relay = ClusterRelay(), runner = ClusterRunner(), key = id.uuidString
+        relay.host = host
+        runner.folder = { b.host.folder }
+        defer { OutsideActions.setRole(nil); TabPin.forget(id); TabDefaults.removeAll(for: id); TabPlacements.setGuests([:]) }
+        func call(_ command: String) -> CantripHomeActionRequest { CantripHomeActionRequest(claudeTool: "Bash", input: ["command": command]) }
+        func text(_ command: String) throws -> String { try XCTUnwrap(CantripHomeActionPolicy.outsideAction(call(command), workdir: "/tmp")).text }
+        func gate(_ command: String) async -> (asks: Bool, scope: String) {
+            let call = call(command)
+            return await Task.detached {
+                let said = OutsideActions.gate(call, tab: id, label: "T", workdir: "/tmp", .allow(by: "test"))
+                if case .ask(_, _, let scope, _, _) = said { return (true, scope) }
+                if case .allow = said { return (false, "") }
+                return (false, "\(said)")
+            }.value
+        }
+        func done(_ command: String) { OutsideActions.note(ToolActivity(id: "t", title: "Run", toolName: "Bash", state: .succeeded, input: nil, output: "", fileChanges: [], terminalCommand: command), tab: id) }
+        let first = "gh workflow run one", second = "gh workflow run two", other = "gh workflow run three"
+        let actions = [OutsideActions.key(id, try text(first)), OutsideActions.key(id, try text(second))]
+        try host.withKernel { k in
+            let me = k.coordinatorId!
+            try k.moveSession(key, from: me, to: device, epoch: 0)
+            for (n, action) in actions.enumerated() {
+                _ = try k.beginIntent("i-\(n)", session: key, deviceId: device, epoch: 1, kind: "github", key: action, now: 10)
+                try k.finishIntent("i-\(n)", session: key, deviceId: device, state: "done", now: 11)
+            }
+            try k.recoverSession(key, from: device, to: me, epoch: 1, shippedAt: 5)
+        }
+        TabPin.pin(id, "It used Mail.")
+
+        OutsideActions.setRole(.coordinator(host))
+        let fresh = await gate(other), again = await gate(first), approved = await gate(first)
+        XCTAssertEqual([fresh.asks, again.asks], [false, true])
+        XCTAssertEqual(again.scope, approved.scope, "an allowed call is known when it comes again")
+        done(first)
+        let settled = await gate(first)
+        XCTAssertFalse(settled.asks, "allowed and done")
+        XCTAssertEqual(host.withKernel { $0.intents(key).count }, 2, "nothing more is written down for a private tab")
+
+        // On a member, whose main device has the records.
+        try host.withKernel { k in _ = try k.moveSession(key, from: k.coordinatorId!, to: device, epoch: 2) }
+        try runner.change { $0.hosted[key] = .init(epoch: 3) }
+        let sent = OSAllocatedUnfairLock(initialState: "")
+        let member = ClusterMember(host: b.host) { request in
+            sent.withLock { $0 += String(decoding: request.httpBody ?? Data(), as: UTF8.self) }
+            return await withCheckedContinuation { answer in
+                relay.handle(method: request.httpMethod ?? "GET", path: request.url!.path, headers: Dictionary(uniqueKeysWithValues: (request.allHTTPHeaderFields ?? [:]).map { ($0.key.lowercased(), $0.value) }), body: request.httpBody ?? Data()) {
+                    answer.resume(returning: ((try? JSONSerialization.data(withJSONObject: $0.body)) ?? Data(), $0.status))
+                }
+            }
+        }
+        OutsideActions.setRole(.member(member, runner))
+        let there = await gate(other), asked = await gate(second)
+        XCTAssertEqual([there.scope, "\(there.asks)", "\(asked.asks)"], ["", "false", "true"])
+        done(second)
+        let after = await gate(second)
+        XCTAssertFalse(after.asks)
+        let bodies = sent.withLock { $0 }
+        XCTAssertTrue(bodies.contains("\"begin\""), "control: it asked")
+        XCTAssertFalse(actions.contains(where: bodies.contains) || bodies.contains("workflow"), "not even a hash of what it does leaves the device")
+    }
+
     /// A folder and a list of tabs of its own, with the scripted backend, which logs each prompt.
     private func desk() throws -> (folder: URL, log: URL, manager: SessionManager, session: (UUID) -> ChatSession) {
         let folder = URL(fileURLWithPath: String(cString: realpath(NSTemporaryDirectory(), nil))).appendingPathComponent("cluster-desk-\(UUID().uuidString)")
