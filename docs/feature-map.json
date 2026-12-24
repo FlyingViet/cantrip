@@ -2518,6 +2518,7 @@
           "The quick panel, mentions, live status, /api/v1/ready, cantrip tab and the open approvals show a tab that runs on another device.",
           "A working tab moves at its next step, goes on when its device is lost or sleeps, and a client that reconnects misses nothing.",
           "The main device never goes on from a copy older than something a private tab did outside its device.",
+          "A device that sends an impossible event number for a tab can't crash the main device or keep the tab from coming home.",
           "A tab from another device returns into its old folder only if every commit that was there is still in its branch, and never opens outside its project.",
           "A removed device's tabs stop there with their waits and scheduled steps; nothing wakes them or Home.",
           "Switching a tab on another device to Private deletes its copy and its earlier conversation from the main device, also when that hears of it late.",

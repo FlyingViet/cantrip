@@ -456,6 +456,21 @@ final class ClusterTabRulesXCTests: XCTestCase {
         XCTAssertEqual(manager.sessions.first { $0.id == id }?.workdir, a)
     }
 
+    /// A tab whose numbers no tab has isn't taken in, and one a lost device claimed doesn't count.
+    func testImpossibleEventNumbersAreRefused() throws {
+        let id = UUID()
+        func bundle(_ last: UInt64, _ event: UInt64) -> TabBundle {
+            TabBundle(id: id, fromDevice: "desk-b", fromPath: "/x", fromCache: "/c", settings: Data(), messages: [], events: [.init(seq: event, at: 0, run: UUID(), kind: "result", payload: "{}")],
+                      lastSeq: last, queuePaused: false, outcome: nil, deleted: [], work: nil, stayed: [], backend: "claudeCode", backendInherited: true, attachments: [], checkedAt: 0)
+        }
+        func reads(_ last: UInt64, _ event: UInt64) throws -> Bool { (try? TabBundle.read(try JSONEncoder().encode(bundle(last, event)), id: id)) != nil }
+        XCTAssertEqual([try reads(9, 9), try reads(.max, 9), try reads(9, .max)], [true, false, false])
+        var lost = bundle(9, 9)
+        try lost.recovered(seq: .max, reason: "gone") // As saved by a build that believed it.
+        XCTAssertLessThan(lost.lastSeq, TabBundle.largestSeq)
+        XCTAssertEqual(TabPlacements.seq(["latestSeq": 41]), 41, "control")
+    }
+
     /// A wait that ends and a step that comes due start a turn by themselves: neither may outlive the tab's stay on this device.
     func testATabThatMayRunNothingHereLosesItsWaitsAndSteps() async throws {
         let (folder, log, manager, session) = try desk()

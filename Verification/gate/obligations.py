@@ -1226,7 +1226,7 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "it asked, a push, deploy, message or changing tool is recorded and local work isn't, and a device that "
               "lost a tab can't say it acts for it while the new one hears that an action may repeat; a copy is kept only "
               "whole and only from the device that runs the tab, and a private tab on a member still asks before it acts, which ends its copy first, also one still on its way; "
-              "waits and scheduled steps of a tab that was taken over or whose device was removed wake nobody"),
+              "waits and scheduled steps of a tab that was taken over or whose device was removed wake nobody, and an event number no tab has is refused"),
         suite("suite-cluster-pake", ["ClusterPAKEXCTests"],
               "the code exchange for adopting a device reproduces the CPace draft's vectors, and the same proofs and "
               "sealed messages as the Windows host; a wrong code, another context, swapped labels, a reflected or "

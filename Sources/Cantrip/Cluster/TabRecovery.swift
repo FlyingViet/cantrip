@@ -58,7 +58,7 @@ extension TabMoves {
         try TabShips.lay(id, ship, move: move, host: host)
         let working = row["isStreaming"] as? Bool == true
         var staged: [String: Any] = ["id": key, "move": move, "epoch": at.epoch + 1, "tab": ship.tab, "trusted": false,
-                                     "lost": ["device": from, "at": Double(ship.at) / 1000, "seq": (row["latestSeq"] as? NSNumber)?.uint64Value ?? 0, "missed": working && !ship.running] as [String: Any]]
+                                     "lost": ["device": from, "at": Double(ship.at) / 1000, "seq": TabPlacements.seq(row) ?? 0, "missed": working && !ship.running] as [String: Any]]
         staged["work"] = ship.work
         staged["root"] = place["root"]
         staged["key"] = ship.key

@@ -95,7 +95,8 @@ struct TabBundle: Codable {
     static func read(_ data: Data, id: UUID, cache: String = CantripPaths.cache.path) throws -> TabBundle {
         let damaged = ClusterError(code: "damaged", message: "The tab didn't arrive whole. Nothing was changed.", status: 409)
         guard let first = try? JSONDecoder().decode(TabBundle.self, from: data), first.id == id, first.version == 1 else { throw damaged }
-        guard first.attachments.allSatisfy({ attachmentFolders.contains($0.folder) && ClusterBundles.isSafe($0.path) }), first.work?.isSound != false else { throw damaged }
+        guard first.attachments.allSatisfy({ attachmentFolders.contains($0.folder) && ClusterBundles.isSafe($0.path) }), first.work?.isSound != false,
+              first.lastSeq <= largestSeq, first.events.allSatisfy({ $0.seq <= largestSeq }) else { throw damaged }
         guard first.fromCache != cache, first.fromCache.hasPrefix("/") else { return first }
         // Messages name their attachments by path; saved steps hold JSON of their own, with `\/`.
         var text = String(decoding: data, as: UTF8.self)
@@ -117,10 +118,12 @@ struct TabBundle: Codable {
     /// A client may have seen numbers the lost device gave out after this copy, so the tab goes on well
     /// past them and the client asks for the tab anew.
     static let seqLeap: UInt64 = 100_000
+    /// More than a row may say, so a tab that went on past such a number can still travel.
+    static let largestSeq = TabPlacements.largestSeq * 2
 
     /// This copy is all there is of the tab: its device was lost. The open run says so.
     mutating func recovered(seq: UInt64, reason: String, now: Date = Date()) throws {
-        lastSeq = max(lastSeq, seq) + Self.seqLeap
+        lastSeq = max(lastSeq, min(seq, TabPlacements.largestSeq)) + Self.seqLeap // `seq` was saved, maybe by an older build.
         guard let run = events.last(where: { $0.kind == RunJournal.EventKind.turnStarted.rawValue })?.run, startsByItself().run != nil else { return }
         var event = RunJournal.Event(sessionID: id, runID: run, kind: .interruption)
         event.reason = reason

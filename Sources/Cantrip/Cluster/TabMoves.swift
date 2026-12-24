@@ -140,7 +140,7 @@ final class TabMoves {
                   runner.state.staged[key] == nil, !manager.sessions.contains(where: { $0.id == id }) else { continue }
             Log.write("cluster-move: \(key.prefix(8)) is back; its device left the cluster")
             // Clients may have seen numbers that device gave out since.
-            let seen = max(StateStore.shared.latestSeq(for: id), (TabPlacements.away(id)?.row["latestSeq"] as? NSNumber)?.uint64Value ?? 0)
+            let seen = max(StateStore.shared.latestSeq(for: id), TabPlacements.away(id).flatMap { TabPlacements.seq($0.row) } ?? 0)
             StateStore.shared.advanceSeqFloor(for: id, to: seen + TabBundle.seqLeap)
             try? runner.forget(id)
             attached(id)
@@ -481,7 +481,8 @@ final class TabMoves {
     }
 
     private func rows(_ device: String, _ rows: [(id: UUID, epoch: Int, row: [String: Any])]) {
-        for r in rows {
+        for var r in rows {
+            r.row = TabPlacements.sound(r.row)
             guard host.withKernel({ (try? $0.checkSession(r.id.uuidString, deviceId: device, epoch: r.epoch)) != nil }) == true, let old = TabPlacements.away(r.id) else { continue }
             TabPlacements.updateAway(r.id) { $0.row = TabPlacements.newer(r.row, than: $0.row); $0.online = true }
             // While a reply streams only its counters change; those needn't be on disk.

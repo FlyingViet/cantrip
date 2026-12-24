@@ -744,6 +744,30 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
         XCTAssertTrue(hostedThere(id))
     }
 
+    /// A device says a number for its tab's last event that no tab has, and is lost: the tab still comes home and goes on.
+    func testARowWithAnImpossibleNumberDoesntStopATakeOver() async throws {
+        let name = "number-\(UUID().uuidString.prefix(6))", tab = try device.tab(in: try repository(name)), id = tab.id
+        try await move(id, to: other)
+        try await wait("its copy") { self.ship(id) != nil }
+        Self.shared!.kill()
+        try await wait("the device to be missed") { !ClusterRelay.shared.isOnline(self.other) }
+        let epoch = try XCTUnwrap(ClusterHost.shared.withKernel { $0.session(id.uuidString).epoch }), row = TabPlacements.away(id)?.row ?? [:]
+        for (n, bad) in ["-1", "18446744073709551615", "1e300"].enumerated() {
+            let said = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(#"{"latestSeq":\#(bad)}"#.utf8)) as? [String: Any])
+            ClusterRelay.shared.onRows?(other, [(id, epoch, row.merging(said) { $1 }.merging(["title": "row \(n)"]) { $1 })])
+            try await wait("the row") { TabPlacements.away(id)?.row["title"] as? String == "row \(n)" }
+            XCTAssertNil(TabPlacements.away(id)?.row["latestSeq"], "no client gets \(bad)")
+        }
+        // One that got into the list before is no reason to stop either.
+        TabPlacements.updateAway(id) { $0.row["latestSeq"] = -1 }
+        try await move(id, to: me)
+        XCTAssertTrue(device.manager.sessions.contains { $0.id == id })
+        XCTAssertLessThan(StateStore.shared.latestSeq(for: id), TabBundle.largestSeq)
+        XCTAssertGreaterThan(StateStore.shared.latestSeq(for: id), TabBundle.seqLeap - 1, "control: past what clients may have seen")
+        try Self.shared!.start()
+        try await wait("the device to let go") { ClusterRelay.shared.isOnline(self.other) && !self.hostedThere(id) }
+    }
+
     /// A device that only restarted goes on with its tab once the main device says it is still its own; an idle tab waits.
     func testADeviceThatRestartsInTimeKeepsItsTabs() async throws {
         let name = "again-\(UUID().uuidString.prefix(6))", tab = try device.tab(in: try repository(name)), id = tab.id

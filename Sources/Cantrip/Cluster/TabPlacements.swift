@@ -91,7 +91,18 @@ enum TabPlacements {
         return row
     }
 
-    private static func seq(_ row: [String: Any]) -> UInt64? { (row["latestSeq"] as? NSNumber)?.uint64Value }
+    /// The number of a tab's last event, as another device says it. No tab gets near the limit, and past 2^53 a
+    /// client written in JavaScript can't tell two numbers apart; -1 would read as the largest number there is.
+    static let largestSeq: UInt64 = 1 << 52
+    static func seq(_ row: [String: Any]) -> UInt64? {
+        guard let said = (row["latestSeq"] as? NSNumber)?.doubleValue, said >= 0, said <= Double(largestSeq) else { return nil }
+        return UInt64(said)
+    }
+    /// A row as it arrives, without a number that can't be one.
+    static func sound(_ row: [String: Any]) -> [String: Any] {
+        guard row["latestSeq"] != nil, seq(row) == nil else { return row }
+        return row.filter { $0.key != "latestSeq" }
+    }
 
     /// Where a tab is going, for a request that would change it.
     static func blocked(_ method: String, _ path: String) -> String? {
