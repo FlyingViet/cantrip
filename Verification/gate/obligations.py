@@ -1491,7 +1491,8 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
         suite("suite-claude-turn-cost", ["ClaudeTurnCostXCTests"],
               "Claude's running session total becomes each turn's own cost in turn records and daily totals across "
               "several results in a turn, a restart, a killed process, a resume and /clear, unknown when it can't be "
-              "told; the old running totals stay stored and are left out of every sum"),
+              "told; the old running totals stay stored and are left out of every sum; the summary says how many turns "
+              "its cost covers and each day's cost, and a trim keeps a whole week of turns"),
         suite("suite-claude-home-background", ["ClaudeHomeBackgroundXCTests"],
               "attended Home on Claude, reading what a scripted CLI received: unchanged background goes once, a "
               "changed task still goes, and everything goes again after a compaction (also in the compacted turn), a "
@@ -1536,10 +1537,10 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "handoff's Done when isn't confirmed and closes once a later turn meets it; once the wait is cancelled, "
               "with its handoff met, or with nothing open, it closes as before"),
         suite("suite-done-when-landing", ["DoneWhenLandingXCTests"],
-              "a child tab's handoff graded not met only because its commit wasn't on origin/main is re-checked once, "
-              "with git's word that it is there now, and ends met with nothing sent to any tab; nothing is re-checked "
               "a child tab's handoff is first checked once Cantrip has landed its commits, with that fact, and is met on "
               "the first try; one that can't land by itself is checked as it stands; "
+              "a child tab's handoff graded not met only because its commit wasn't on origin/main is re-checked once, "
+              "with git's word that it is there now, and ends met with nothing sent to any tab; nothing is re-checked "
               "while the commit isn't on the remote branch, whatever the record says"),
         suite("suite-done-when-grading", ["DoneWhenGradingXCTests"],
               "the Done when check on real replies and real router processes: proof in a closing Outcome block grades "

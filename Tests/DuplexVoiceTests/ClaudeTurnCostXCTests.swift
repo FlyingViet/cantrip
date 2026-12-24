@@ -136,6 +136,58 @@ final class ClaudeTurnCostXCTests: XCTestCase {
         }
     }
 
+    private func telemetryStore(_ name: String, rows: [String]) throws -> HarnessTelemetryStore {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("cantrip-\(name)-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("telemetry.jsonl")
+        try Data((rows.joined(separator: "\n") + "\n").utf8).write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        return HarnessTelemetryStore(fileURL: file, keyURL: folder.appendingPathComponent("key"))
+    }
+
+    /// `--days 1` and `--days 7` printed the same cost, because only the newest turns held one of
+    /// their own. The line now says how many turns its cost covers, and each day shows its own.
+    func testTheCostLineSaysWhichTurnsItCovers() throws {
+        let now = Date(), stamp = ISO8601DateFormatter()
+        func row(_ daysAgo: Double, _ cost: Double, basis: Bool, run: String) -> String {
+            #"{"schemaVersion":2,"kind":"turn","timestamp":"\#(stamp.string(from: now.addingTimeInterval(-daysAgo * 86_400)))","#
+                + #""backend":"claude","succeeded":true,"runKey":"\#(run)","costUSD":\#(cost)\#(basis ? #","costBasis":"turn""# : "")}"#
+        }
+        let store = try telemetryStore("cost-window", rows: [
+            row(5, 900, basis: false, run: "a"), row(3, 2, basis: true, run: "b"), row(3, 950, basis: false, run: "c"),
+            row(0.01, 1.5, basis: true, run: "d"), row(0.005, 0.5, basis: true, run: "e"),
+        ])
+        func lines(_ days: Int) -> [String] {
+            CantripCLI.formatTelemetrySummary(store.summary(days: days, now: now)).components(separatedBy: "\n")
+        }
+        func line(_ days: Int, _ text: String) throws -> String {
+            try XCTUnwrap(lines(days).first { $0.contains(text) }, "no \"\(text)\" for \(days) days")
+        }
+        XCTAssertTrue(try line(1, "Cost: ").contains("Cost: $2.00 for 2 of 2 turns (per successful run: $1.00)"))
+        XCTAssertTrue(try line(7, "Cost: ").contains("Cost: $4.00 for 3 of 5 turns (per successful run: $1.33)"))
+        let byDay = try line(7, "Cost by day: ")
+        XCTAssertTrue(byDay.contains(" n/a (0 of 1 turns)"), byDay)
+        XCTAssertTrue(byDay.contains(" $2.00 (1 of 2 turns)"), byDay)
+    }
+
+    /// The file was cut to its newer half at 4 MB, about three busy days, so a 7-day summary lost turns.
+    func testAWeekOfTurnsIsKeptWhenTheFileIsTrimmed() throws {
+        let now = Date(), stamp = ISO8601DateFormatter(), padding = String(repeating: "x", count: 9_000)
+        let rows = (0..<600).map { index in
+            let age = 12 * 86_400 * Double(600 - index) / 600
+            return #"{"schemaVersion":2,"kind":"turn","timestamp":"\#(stamp.string(from: now.addingTimeInterval(-age)))","#
+                + #""backend":"claude","runKey":"r\#(index)","padding":"\#(padding)"}"#
+        }
+        let store = try telemetryStore("retention", rows: rows)
+        let week = now.addingTimeInterval(-7 * 86_400)
+        let before = store.loadRecords(since: week).count
+        XCTAssertTrue((349...351).contains(before), "\(before)")
+        store.recordGate(gateID: "gate", tier: "inner", status: "pass", durationMS: 1, timestamp: now)
+        XCTAssertEqual(store.loadRecords(since: week).count, before + 1)
+        XCTAssertLessThan(store.loadRecords(since: .distantPast).count, 480, "rows older than the kept days are gone")
+    }
+
     func testOldTurnRecordsWithARunningTotalAreLeftOutOfTotals() throws {
         func record(_ json: String) throws -> HarnessTelemetryRecord {
             let decoder = JSONDecoder()

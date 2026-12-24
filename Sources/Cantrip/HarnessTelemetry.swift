@@ -108,6 +108,15 @@ struct HarnessTelemetryRecord: Codable, Equatable, Sendable {
 
 // MARK: - Aggregation Summary (Real Data Only — Optional When Absent)
 
+/// One local day of recorded turns and what they cost.
+struct HarnessDailyCost: Codable, Equatable, Sendable {
+    let day: Date
+    let turns: Int
+    /// Turns whose own cost is known. The day's cost covers only these.
+    let turnsWithCost: Int
+    let costUSD: Double?
+}
+
 struct HarnessModelBreakdown: Codable, Equatable, Identifiable, Sendable {
     var id: String { "\(backend):\(model)" }
     let model: String
@@ -185,6 +194,9 @@ struct HarnessTelemetrySummary: Codable, Equatable, Sendable {
     let turnsWithTokenData: Int
     let totalCostUSD: Double?
     let costPerSolvedTurnUSD: Double?
+    /// Turns whose own cost is known: `totalCostUSD` covers only these.
+    let turnsWithCostData: Int
+    let costByDay: [HarnessDailyCost]
     let smartRoutedTurnCount: Int
 
     let avgTurnsToDone: Double?
@@ -270,12 +282,18 @@ struct HarnessFallbackAttempt: Codable, Equatable, Sendable {
 /// Thread-safe, crash-tolerant local JSONL telemetry store with per-install HMAC anonymization.
 final class HarnessTelemetryStore: @unchecked Sendable {
     static let shared = HarnessTelemetryStore()
+    /// Above this the file is trimmed to the rows of `keptDays`, so the default 7-day window is whole.
     static let maxFileBytes = 4 * 1024 * 1024
+    static let keptDays = 9.0
+    /// Above this the newer half is kept, whatever its age.
+    static let hardMaxFileBytes = 24 * 1024 * 1024
 
     let fileURL: URL
     private let keyURL: URL
     private let lock = NSLock()
     private var cachedKey: SymmetricKey?
+    /// The file is read for trimming at most once an hour.
+    private var nextTrimCheck = Date.distantPast
     private var cachedSummary: (days: Int, groupBy: HarnessTelemetryGroupBy, cachedAt: Date, summary: HarnessTelemetrySummary)?
 
     private static let builtInHookPrefixes: [String] = [
@@ -597,11 +615,10 @@ final class HarnessTelemetryStore: @unchecked Sendable {
             var pre = stat()
             if lstat(fileURL.path, &pre) == 0 {
                 guard (pre.st_mode & S_IFMT) == S_IFREG, pre.st_uid == getuid() else { return false }
-                if Int(pre.st_size) > Self.maxFileBytes,
-                   let existing = Self.safeReadRegularFile(at: fileURL) {
-                    let half = existing.suffix(existing.count / 2)
-                    if let nl = half.firstIndex(of: 0x0A) {
-                        let trimmed = Data(half[half.index(after: nl)...])
+                if Int(pre.st_size) > Self.maxFileBytes, record.timestamp >= nextTrimCheck {
+                    nextTrimCheck = record.timestamp.addingTimeInterval(3_600)
+                    if let existing = Self.safeReadRegularFile(at: fileURL),
+                       let trimmed = Self.trimmed(existing, now: record.timestamp) {
                         guard Self.safeAtomicWrite(data: trimmed, to: fileURL) else { return false }
                     }
                 }
@@ -627,6 +644,27 @@ final class HarnessTelemetryStore: @unchecked Sendable {
             }
             return false
         }
+    }
+
+    /// `data` without the rows older than `keptDays`, or its newer half above `hardLimit`; nil when nothing goes.
+    static func trimmed(_ data: Data, now: Date, hardLimit: Int = hardMaxFileBytes) -> Data? {
+        struct Stamp: Decodable { let timestamp: Date }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let cutoff = now.addingTimeInterval(-keptDays * 86_400)
+        // Rows are appended in time order, so everything before the first row to keep goes.
+        var start = data.startIndex
+        while start < data.endIndex {
+            let end = data[start...].firstIndex(of: 0x0A) ?? data.endIndex
+            if let stamp = try? decoder.decode(Stamp.self, from: Data(data[start..<end])), stamp.timestamp >= cutoff { break }
+            start = end < data.endIndex ? data.index(after: end) : data.endIndex
+        }
+        var kept = data[start...]
+        if kept.count > hardLimit {
+            let half = kept.suffix(kept.count / 2)
+            if let newline = half.firstIndex(of: 0x0A) { kept = half[half.index(after: newline)...] }
+        }
+        return kept.count < data.count ? Data(kept) : nil
     }
 
     static func safeReadRegularFile(at url: URL) -> Data? {
@@ -899,6 +937,8 @@ final class HarnessTelemetryStore: @unchecked Sendable {
             turnsWithTokenData: turnsWithInput.count,
             totalCostUSD: overallCost.total,
             costPerSolvedTurnUSD: overallCost.perSolved,
+            turnsWithCostData: turns.filter { $0.turnCostUSD != nil }.count,
+            costByDay: costByDay(turns),
             smartRoutedTurnCount: smartRoutedTurnCount,
             avgTurnsToDone: avgTurnsToDone,
             medianWallClockMS: medianWall,
@@ -966,6 +1006,18 @@ final class HarnessTelemetryStore: @unchecked Sendable {
             guard let id = row[keyPath: key] else { return true }
             return seen.insert(id).inserted
         }.reversed()
+    }
+
+    /// Recorded cost by local day, oldest first, with how many of the day's turns it covers.
+    private func costByDay(_ turns: [HarnessTelemetryRecord]) -> [HarnessDailyCost] {
+        let calendar = Calendar.current
+        return Dictionary(grouping: turns) { calendar.startOfDay(for: $0.timestamp) }
+            .sorted { $0.key < $1.key }
+            .map { day, rows in
+                let costs = rows.compactMap(\.turnCostUSD)
+                return HarnessDailyCost(day: day, turns: rows.count, turnsWithCost: costs.count,
+                                        costUSD: costs.isEmpty ? nil : costs.reduce(0, +))
+            }
     }
 
     private func costStats(for rows: [HarnessTelemetryRecord]) -> (total: Double?, perSolved: Double?) {

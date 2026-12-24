@@ -357,6 +357,12 @@ on an installed host have not been measured yet.
 
 ## Reading the metrics
 
+`cantrip telemetry --days N` adds up only turns whose own cost was recorded and
+says how many that is ("Cost: $4.00 for 3 of 5 turns"); the next line has each
+day's cost. Turns on Claude Code recorded before the fix of 22 December 2026 hold their session's
+running total instead and count as unknown. Rows are kept for 9 days, so the
+default 7-day window is whole.
+
 `cantrip telemetry prompts --days 7 [--json]` groups like-for-like requests;
 `cantrip telemetry turns --days 7 --json` includes the choice and reason,
 numeric `profile.prompt.dispatches` and `profile.prompt.calls`. A call's

@@ -289,10 +289,18 @@ extension CantripCLI {
             return "\(v)"
         }
 
+        /// Each day's cost, and how much of the day it covers when some turns recorded none.
+        func fmtDay(_ day: HarnessDailyCost) -> String {
+            let label = day.day.formatted(.dateTime.month(.abbreviated).day())
+            let coverage = day.turnsWithCost < day.turns ? " (\(day.turnsWithCost) of \(day.turns) turns)" : ""
+            return "\(label) \(fmtUSDOpt(day.costUSD))\(coverage)"
+        }
+
         var lines: [String] = [
             "Cantrip Harness Telemetry — last \(s.days)d (grouped by \(s.groupBy.rawValue))",
             "  Turns: \(s.turnCount) (run success: \(fmtPct(s.turnPassRate)), smart-routed: \(s.smartRoutedTurnCount)) · Handoffs: \(s.handoffCount) · Sandboxed turns: \(s.sandboxedTurnCount) (violations: \(s.sandboxViolationTotal))",
-            "  Tokens: in=\(fmtTok(s.totalInputTokens)) cached=\(fmtTok(s.totalCachedTokens)) out=\(fmtTok(s.totalOutputTokens)) · Cache hit: \(fmtPct(s.cacheHitRate)) · Cost: \(fmtUSDOpt(s.totalCostUSD)) (per successful run: \(fmtUSDOpt(s.costPerSolvedTurnUSD)))",
+            "  Tokens: in=\(fmtTok(s.totalInputTokens)) cached=\(fmtTok(s.totalCachedTokens)) out=\(fmtTok(s.totalOutputTokens)) · Cache hit: \(fmtPct(s.cacheHitRate)) · Cost: \(fmtUSDOpt(s.totalCostUSD)) for \(s.turnsWithCostData) of \(s.turnCount) turns (per successful run: \(fmtUSDOpt(s.costPerSolvedTurnUSD)))",
+            "  Cost by day: \(s.costByDay.isEmpty ? "n/a" : s.costByDay.map(fmtDay).joined(separator: " · "))",
             "  Wall time: median=\(fmtMSOpt(s.medianWallClockMS)) p95=\(fmtMSOpt(s.p95WallClockMS)) · Avg turns/handoff: \(s.avgTurnsToDone.map { String(format: "%.1f", $0) } ?? "n/a")",
             "  Fallbacks: \(s.fallbackTurnCount) (\(fmtPct(s.fallbackRate)))\(s.fallbackReasonSummary.map { " [\($0)]" } ?? "") · Done-When 1st-pass: \(s.doneWhenFirstPassCount)/\(s.doneWhenCheckedCount) (\(fmtPct(s.doneWhenFirstPassRate)))",
             "  Hooks: \(s.hookEvaluations) evals, \(s.hookCatches) catches (\(fmtPct(s.hookCatchRate))) · Specialist consults: \(s.specialistConsultCount) (avg \(fmtMSOpt(s.avgSpecialistConsultMS)))",
