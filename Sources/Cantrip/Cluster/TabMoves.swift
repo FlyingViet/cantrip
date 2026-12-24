@@ -459,6 +459,16 @@ final class TabMoves {
         TabShips.remove(id, host: host)
     }
 
+    /// Its title came from the conversation, so the list forgets that too.
+    func turnedPrivate(_ id: UUID) {
+        guard TabPlacements.away(id) != nil else { return }
+        known[id] = nil
+        TabPlacements.updateAway(id) { $0.row = ["title": "Private tab", "customTitle": "", "isStreaming": false, "devicePin": "Private tabs stay on this device."] }
+        savePlaced(id)
+        listChanged()
+        publish(id)
+    }
+
     private func savePlaced(_ id: UUID) {
         if let away = TabPlacements.away(id) {
             var entry: [String: Any] = ["index": away.index, "row": away.row]

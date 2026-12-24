@@ -814,6 +814,85 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
         try await wait("its copy again") { self.ship(id) != nil }
     }
 
+    /// What this Mac kept of a tab when it left: messages, saved steps, attachments, and its entry in the list.
+    private func keptHere(_ id: UUID, _ text: String) throws -> [String] {
+        var found: [String] = []
+        if try StateStore.shared.loadMessages(sessionID: id).contains(where: { $0.text.contains(text) }) { found.append("messages") }
+        if try !StateStore.shared.sessionEvents(sessionID: id).isEmpty { found.append("steps") }
+        if FileManager.default.fileExists(atPath: CantripPaths.cache("remote-attachments").appendingPathComponent(id.uuidString).path) { found.append("attachments") }
+        let list = try String(contentsOf: ClusterHost.shared.folder.appendingPathComponent("placed.json"), encoding: .utf8)
+        let entry = (try JSONSerialization.jsonObject(with: Data(list.utf8)) as? [String: Any])?[id.uuidString]
+        if "\(entry ?? "")\(TabPlacements.away(id)?.row ?? [:])".contains(text) { found.append("list") }
+        return found
+    }
+
+    /// A tab with a turn of its own here, an attachment, and then on the other device.
+    private func usedHere(_ name: String) async throws -> UUID {
+        let tab = try device.tab(in: try repository(name)), id = tab.id
+        _ = try await turn(id, "What do the notes say, \(name)?")
+        try PrivateFile.write(Data("x".utf8), to: CantripPaths.cache("remote-attachments").appendingPathComponent(id.uuidString).appendingPathComponent("a.txt"))
+        try await move(id, to: other)
+        try await wait("its copy") { self.ship(id) != nil }
+        XCTAssertEqual(try keptHere(id, name), ["messages", "steps", "attachments", "list"], "control: all of it is here")
+        return id
+    }
+
+    /// The Private switch leaves nothing of the conversation on the main device, not even what was said here before the tab left.
+    /// A tab that only read private data keeps that: it is what the tab was before.
+    func testATabThatTurnsPrivateLeavesNothingOnTheMainDevice() async throws {
+        let name = "nothing-\(UUID().uuidString.prefix(6))", id = try await usedHere(name)
+        let pinned = try await usedHere("pin-\(name)")
+        try await change(pinned, ["copies": 0.1, "pin": "It read Mail, which stays on this device."])
+        try await post(pinned, "What do the notes say, pin-\(name)?")
+        try await wait("the pinned tab's copy to go") { self.ship(pinned) == nil }
+        try await change(id, ["private": true]) // No message, no step.
+        try await wait("all of it to go", seconds: 10) { try self.ship(id) == nil && self.keptHere(id, name).isEmpty }
+        try await Task.sleep(for: .seconds(1)) // check:allow-timer: gives a late row or copy the time to come
+        XCTAssertEqual(try keptHere(id, name), [])
+        XCTAssertNil(ship(id))
+        let shown = try await row(id)
+        XCTAssertEqual(shown?["title"] as? String, "Private tab")
+        XCTAssertTrue(hostedThere(id), "the tab itself goes on there")
+        XCTAssertEqual(try keptHere(pinned, "pin-\(name)").filter { $0 != "list" }, ["messages", "steps", "attachments"], "control")
+        // No longer private, it comes home with what it has.
+        try await change(id, ["private": false])
+        try await wait("its copy again") { self.ship(id) != nil }
+        try await wait("its own entry again") { TabPlacements.away(id)?.row["devicePin"] == nil }
+        try await move(id, to: me)
+        XCTAssertTrue(device.manager.sessions.contains { $0.id == id })
+        XCTAssertTrue(try keptHere(id, name).contains("messages"))
+    }
+
+    /// Switched while the main device can't hear it, and restarted before it can: the removal still comes.
+    func testAPrivateSwitchNobodyHeardIsMadeGoodAfterARestart() async throws {
+        let name = "later-\(UUID().uuidString.prefix(6))", id = try await usedHere(name)
+        defer { try? lose(nil) }
+        try lose("drop")
+        try await change(id, ["private": true])
+        try await Task.sleep(for: .seconds(1)) // check:allow-timer: gives a removal that must not come the time to
+        XCTAssertFalse(try keptHere(id, name).isEmpty, "control: nobody heard it")
+        Self.shared!.kill()
+        try lose(nil)
+        try Self.shared!.start()
+        try await wait("all of it to go") { try self.keptHere(id, name).isEmpty }
+    }
+
+    /// The main device kept a copy and its answer was lost. The tab may not leave its device from then on: that copy goes too.
+    func testACopyWhoseAnswerWasLostGoesToo() async throws {
+        let name = "unheard-\(UUID().uuidString.prefix(6))", tab = try device.tab(in: try repository(name)), id = tab.id
+        defer { try? lose(nil) }
+        try await move(id, to: other)
+        try await change(id, ["copies": 0.1])
+        try await wait("its copy") { self.ship(id) != nil }
+        try await change(id, ["private": true])
+        try await wait("the copy to go") { self.ship(id) == nil }
+        try lose("ship!")
+        try await change(id, ["private": false])
+        try await wait("a copy whose answer is lost") { self.ship(id) != nil }
+        try await change(id, ["pin": "It read Mail, which stays on this device."])
+        try await wait("that copy to go", seconds: 10) { self.ship(id) == nil }
+    }
+
     /// Design section 16, phase 2, item 5, the clean way: the lid closes, and macOS sleeps only after the working tab went home at its next step. Nothing is lost.
     func testAClosingLidHandsTheTaskOverFirst() async throws {
         let name = "lid-\(UUID().uuidString.prefix(6))", folder = try repository(name), tab = try device.tab(in: folder), id = tab.id, all = (1...6).map { "step \($0)" }

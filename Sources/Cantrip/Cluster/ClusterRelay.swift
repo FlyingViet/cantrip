@@ -595,7 +595,7 @@ final class ClusterLink: @unchecked Sendable {
         guard lock.withLock({ () -> Bool in if rowsScheduled || loop == nil { return false }; rowsScheduled = true; return true }) else { return }
         Task.detached { [self] in
             try? await Task.sleep(for: .milliseconds(250)) // check:allow-timer: one report for a burst of changes
-            let (now, sent, cards, cardsSent) = lock.withLock { rowsScheduled = false; return (rows, sentRows, self.cards, sentCards) }
+            let (now, sent, cards, cardsSent) = lock.withLock { rowsScheduled = false; return (rows.filter { !StateStore.shared.isRevoked($0.key) }, sentRows, self.cards, sentCards) } // Not one that turned private in this moment.
             let epochs = runner.state.hosted
             let due = now.filter { sent[$0.key] != $0.value }.compactMap { id, data -> [String: Any]? in
                 guard let epoch = epochs[id.uuidString]?.epoch, let row = try? JSONSerialization.jsonObject(with: data) else { return nil }
@@ -606,7 +606,7 @@ final class ClusterLink: @unchecked Sendable {
             var body: [String: Any] = ["rows": due]
             if cards != cardsSent { body["cards"] = try? JSONSerialization.jsonObject(with: cards) }
             guard let reply = try? await post("relay/rows", body), reply.status == 200 else { return }
-            lock.withLock { sentRows.merge(now) { $1 }; sentCards = cards }
+            lock.withLock { sentRows = now; sentCards = cards } // One that is back after it was private is sent again.
         }
     }
 

@@ -221,6 +221,11 @@ acts outside its device its last copy goes, also one that is still arriving, so 
 and its tabs reopen as they were when they left. The device stops them when it hears of that, also after a restart, and
 nothing their last turn still tries leaves it: no push, deploy, message or changing tool. Until it hears, the main device refuses those.
 
+**Private takes everything back.** Switch a tab that runs elsewhere to Private, and the main device deletes its copy and
+what it had kept of the conversation from before the tab left: messages, saved steps, attachments and the tab's name. The list
+then says "Private tab". This can't be undone, like the switch on a tab that runs here. If the main device is off, it does so when the two
+connect again. A tab that read private data without the switch loses only its copy: what the main device had before stays.
+
 **Closing a laptop's lid hands its working tabs over first.** When macOS says that a device is about to sleep, it
 asks the main device to take the tabs that are working there; each goes on here from its next step. macOS waits
 about 24 seconds for that. A tab that doesn't get there in time, or a lid closed without a network, is treated like a

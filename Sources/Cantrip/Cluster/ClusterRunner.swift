@@ -16,6 +16,8 @@ final class ClusterRunner: @unchecked Sendable {
         var actualBranch: String?
         /// The backend it had was only its device's default.
         var inheritedBackend: String?
+        /// It turned private, and the main device still has to delete what it has of it.
+        var owesRemoval: Bool?
     }
     /// A tab that arrived whole but doesn't run here yet.
     struct Staged: Codable {
@@ -407,6 +409,7 @@ final class ClusterRunner: @unchecked Sendable {
         s.childMergeHold = false
         s.dropMoveStop()
         s.resumeQueueAfterChildMerge()
+        TabShipper.progressed(id, now: true) // It may have turned private meanwhile.
     }
 
     private func stage(_ id: UUID, _ a: [String: Any], _ files: Files) async throws -> [String: Any] {

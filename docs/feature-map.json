@@ -1875,7 +1875,7 @@
       },
       "proof": {
         "assertions": [
-          "The TypeScript engine replays the 23 shared turn-event fixtures with the same decisions as the Swift engine and the reference",
+          "The TypeScript engine replays the 25 shared turn-event fixtures with the same decisions as the Swift engine and the reference",
           "Scripted Claude Code (request over stdin) and Codex (request via turn/steer) turns run as 3 CLI sessions in one run and one reply, each starting under half the context before it",
           "Copilot and Antigravity turns, and turns with checkpoints off, are left alone"
         ]
@@ -2268,7 +2268,7 @@
           "A steering note sent while the checkpoint is being written is in the fresh context in full; tab read and tab notes show each note and whether it was read, and one the turn never read runs next",
           "Home, Familiar, specialist agents, private tabs, backends without support and the setting leave a turn alone",
           "One telemetry row per turn carries `checkpoints` and per-segment tool calls, input tokens and first and peak context",
-          "The 23 shared turn-event fixtures replay with the reference engine's decisions, and each backend's declared capabilities match Specs/turn-events/capabilities.v1.json",
+          "The 25 shared turn-event fixtures replay with the reference engine's decisions, and each backend's declared capabilities match Specs/turn-events/capabilities.v1.json",
           "Codex (turn/steer), Copilot (immediate message, assistant.usage), Antigravity (request in an MCP relay tool result) and ACP (request in host terminal output, estimated context marked estimated) each checkpoint a long turn into 3 segments through their real adapters"
         ]
       }
@@ -2518,6 +2518,7 @@
           "The quick panel, mentions, live status, /api/v1/ready, cantrip tab and the open approvals show a tab that runs on another device.",
           "A working tab moves at its next step, goes on when its device is lost or sleeps, and a client that reconnects misses nothing.",
           "The main device never goes on from a copy older than something a private tab did outside its device.",
+          "Switching a tab on another device to Private deletes its copy and its earlier conversation from the main device, also when that hears of it late.",
           "A removed device stops its tabs, also when it was off as it was removed, and nothing they still try leaves it.",
           "With automatic placement on, a new tab starts on the device with the most room; private and pinned tabs stay.",
           "What agent programs take is measured only while tabs are shared, per working tab."

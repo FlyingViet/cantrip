@@ -32,6 +32,13 @@ final class TabShipper: @unchecked Sendable {
         shared.pump()
     }
 
+    /// The Private switch: what the main device has of the tab goes, also when that is off or this device restarts first.
+    static func turnedPrivate(_ id: UUID) {
+        guard TabPlacements.isGuest(id) else { return }
+        do { try shared.runner.change { $0.hosted[id.uuidString]?.owesRemoval = true } } catch { Log.write("cluster-ship: couldn't note that \(id.uuidString.prefix(8)) is private: \(error.localizedDescription)") }
+        progressed(id, now: true)
+    }
+
     /// Sends what is due. Also after every answer of the coordinator, so a lost connection only delays a copy.
     func pump() {
         lock.withLock {
@@ -79,6 +86,13 @@ final class TabShipper: @unchecked Sendable {
             return (s, TabBundle.Head(s), AppSettings.shared.claudeWorkdir, TabPin.quick(s), s.isStreaming || (!s.queued.isEmpty && !s.queuePaused), ClusterRunner.readsPrivateNow(s))
         }
         guard let (session, head, standard, pinned, running, reading) = found else { return }
+        if runner.state.hosted[key]?.owesRemoval == true {
+            if link.loses("drop", false) { throw ClusterError(code: "lost", message: "") }
+            _ = try await ask(["op": "drop", "id": key, "epoch": epoch, "private": true])
+            lock.withLock { tabs[id]?.dropped = true; tabs[id]?.sent = nil }
+            try runner.change { $0.hosted[key]?.owesRemoval = nil }
+            Log.write("cluster-ship: \(key.prefix(8)) is private; the main device has nothing of it any more")
+        }
         if pinned != nil {
             guard lock.withLock({ tabs[id]?.dropped != true }) else { return }
             _ = try await ask(["op": "drop", "id": key, "epoch": epoch])
@@ -103,9 +117,11 @@ final class TabShipper: @unchecked Sendable {
         body["key"] = packed.left?.work.key
         body["remote"] = packed.left?.work.remote
         // It may have turned private while the copy was on its way.
-        guard TabPin.reason(id) == nil else { return lock.withLock { tabs[id]?.due = true } }
+        guard await MainActor.run(body: { TabPin.quick(session) }) == nil else { return lock.withLock { tabs[id]?.due = true } }
+        lock.withLock { tabs[id]?.dropped = false } // Before the answer, which may be lost though the copy is kept.
         _ = try await ask(body)
-        lock.withLock { tabs[id]?.sent = state; tabs[id]?.dropped = false }
+        if link.loses("ship", true) { throw ClusterError(code: "lost", message: "") }
+        lock.withLock { tabs[id]?.sent = state }
     }
 }
 
@@ -149,6 +165,25 @@ enum TabShips {
             try FileManager.default.createDirectory(at: to, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             for part in ["tab"] + (ship.work == nil ? [] : ["work"]) { try FileManager.default.copyItem(at: folder(host, id.uuidString).appendingPathComponent(part), to: to.appendingPathComponent(part)) }
         }
+    }
+
+    /// The tab turned private on its device. What it left here when it moved goes too, as `ChatSession.deleteTranscript` does for a tab that runs here.
+    static func scrub(_ id: UUID) throws {
+        // On its way here, or not closed here yet: asked again later.
+        let runner = ClusterRunner.shared, state = runner.state
+        guard state.staged[id.uuidString] == nil, state.left[id.uuidString] != nil else { throw ClusterError(code: "moving", message: "This tab is still moving.", status: 409) }
+        RemoteSSEBroker.shared.disconnectAndClear(sessionID: id)
+        StateStore.shared.waitForTranscriptSaves(of: id)
+        try StateStore.shared.deleteSession(id)
+        SessionOutputFolders.shared.remove(id)
+        // Its rules stay, for the day it comes home; its name and last result go.
+        let d = UserDefaults.standard, settings = "sessionTab-\(id.uuidString)"
+        if var own = d.dictionary(forKey: settings) { own["customTitle"] = nil; d.set(own, forKey: settings) }
+        d.removeObject(forKey: TabDefaults.lastRunOutcome(id))
+        let fm = FileManager.default
+        for file in [SessionManager.chatsDir.appendingPathComponent("\(id.uuidString).json"), RunJournal.defaultDirectory.appendingPathComponent("\(id.uuidString).jsonl")]
+            + TabBundle.attachmentFolders.map({ CantripPaths.cache($0).appendingPathComponent(id.uuidString) }) where fm.fileExists(atPath: file.path) { try fm.removeItem(at: file) }
+        Task { @MainActor in TabMoves.shared.turnedPrivate(id) }
     }
 
     /// `POST /cluster/v1/relay/ship`, from the device that runs the tab under its newest epoch.
@@ -195,11 +230,15 @@ enum TabShips {
             return [:]
         case "drop":
             remove(id, host: host, relay: relay)
+            if json["private"] as? Bool == true { try scrub(id) }
             return [:]
         default: throw ClusterError(code: "bad-request", message: "Malformed copy.")
         }
     }
 }
 #else
-enum TabShipper { static func progressed(_ id: UUID, now: Bool = false) {} }
+enum TabShipper {
+    static func progressed(_ id: UUID, now: Bool = false) {}
+    static func turnedPrivate(_ id: UUID) {}
+}
 #endif
