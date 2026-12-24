@@ -170,9 +170,15 @@ final class SteeringNoteDeliveryXCTests: XCTestCase {
             }
         }
         try await run(tab, "Run all 24 steps of the sweep.")
-        let rest = backend.sessionPrompts.dropFirst().flatMap { $0 }.joined(separator: "\n") + tab.queued.map(\.text).joined()
-        XCTAssertTrue(rest.contains(Self.lateNote), "the note is gone")
-        XCTAssertTrue(rest.contains("END-OF-LATE-NOTICE"), "the notice is gone")
+        // A notice the turn couldn't take is the next message. On a busy Mac it has left the queue and
+        // isn't with the backend yet when the turn ends, so wait for it to arrive.
+        func rest() -> String {
+            backend.sessionPrompts.dropFirst().flatMap { $0 }.joined(separator: "\n") + tab.queued.map(\.text).joined()
+        }
+        let deadline = Date().addingTimeInterval(10)
+        while !rest().contains("END-OF-LATE-NOTICE"), Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertTrue(rest().contains(Self.lateNote), "the note is gone")
+        XCTAssertTrue(rest().contains("END-OF-LATE-NOTICE"), "the notice is gone")
     }
 
     /// The saved transcript keeps the notes; steps alone are dropped from it.
