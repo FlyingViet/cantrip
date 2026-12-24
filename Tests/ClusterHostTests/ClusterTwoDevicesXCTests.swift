@@ -747,8 +747,9 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
         defer { TabMoves.shared.graceSeconds = 180 }
         let name = "idle-\(UUID().uuidString.prefix(6))", tab = try device.tab(in: try repository(name)), id = tab.id, none = try device.tab(in: try repository("none-\(name)"))
         try await move(id, to: other); try await move(none.id, to: other)
+        let asked = Int64(Date().timeIntervalSince1970 * 1000) // The copy from its arrival isn't running either.
         _ = try await turn(id, "What do the notes say, \(name)?")
-        try await wait("a copy after the turn") { self.ship(id)?.running == false && self.ship(none.id) != nil }
+        try await wait("a copy after the turn") { self.ship(id).map { !$0.running && $0.at > asked } == true && self.ship(none.id) != nil && TabPlacements.away(id)?.row["isStreaming"] as? Bool == false }
         TabShips.remove(none.id, host: .shared)
         Self.shared!.kill()
         try await wait("the device to be missed") { !ClusterRelay.shared.isOnline(self.other) }

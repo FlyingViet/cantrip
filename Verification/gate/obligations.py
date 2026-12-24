@@ -1190,6 +1190,10 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "what the agents' programs take on the main device is measured by footprint, only for programs Cantrip started, "
               "and compared per working tab: fewer busy tabs, a gap, a part of a day or any swap is never a goal met; one "
               "device measures nothing"),
+        suite("suite-cluster-services", ["ClusterServicesXCTests"],
+              "where a service may run, on the macOS kernel: the same 200 choices, reasons and 11 registries as the "
+              "Windows host's fixture, and 20,000 random clusters in which simulator, signing and private work never "
+              "lands where it can't be, while a chooser that forgets the requirements is caught thousands of times"),
         suite("suite-cluster-services-two-devices", ["ClusterServicesTwoDevicesXCTests"],
               "services on two hosts as two processes: draining their device moves a builds page, a board and the "
               "model API within 60 seconds, each at its old address with the same data and never two copies at once; a "

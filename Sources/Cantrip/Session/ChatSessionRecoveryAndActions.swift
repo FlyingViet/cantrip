@@ -671,25 +671,6 @@ extension ChatSession {
         return first.text
     }
 
-    func resumePreamble(original: String, runs: [UUID], moved: Bool = false) -> String {
-        let steps = interruptedStepSummary(runs: runs)
-        // A handoff's constraints and acceptance checks can follow a long context section.
-        let limit = moved || steps == nil || Self.extractHandoffHeader(from: original) != nil ? 16_000 : 2_000
-        var preamble = (moved ? "(This tab moved to another device while you worked on my request."
-            : "(My previous request was interrupted mid-run and cancelled.")
-            + " Original request: \"\(original.prefix(limit))\""
-        if let steps {
-            preamble += "\nSteps already taken before the interruption:\n\(steps)"
-        }
-        if let context = interruptedUserContext(runs: runs) { preamble += "\n\n\(context)" }
-        if let notes = steeringNotesForResume(runs: runs) { preamble += "\n\n\(notes)" }
-        if let checkpoint = latestContextCheckpoint(runs: runs) {
-            preamble += "\n\nYour last checkpoint in that run, written before Cantrip replaced its context:\n\(checkpoint)"
-        }
-        preamble += "\nResume that task from where it left off: verify which steps already completed, then continue — don't redo finished work or start over.)"
-        return preamble
-    }
-
     func performResume(auto: Bool, reason: String? = nil) {
         guard !isStreaming, !ClusterRunner.mustWait(id), let original = currentRunPrompt else { return }
         canResume = false

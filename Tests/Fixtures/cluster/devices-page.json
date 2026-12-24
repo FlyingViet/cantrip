@@ -2049,6 +2049,7 @@
       "revision": 5
      }
     ],
+    "autoPlace": false,
     "workers": [
      {
       "id": "w",
@@ -2209,6 +2210,18 @@
          }
         ]
        }
+      },
+      {
+       "key": "cluster.autoPlace",
+       "type": "info",
+       "label": "New tabs",
+       "value": "Start on Desk A"
+      },
+      {
+       "key": "cluster.autoPlace.on",
+       "type": "action",
+       "label": "Choose a Device for New Tabs",
+       "help": "A new tab in a Git project starts on the device with the most free memory and room. Private tabs, Home and its tabs stay, and a device running a benchmark gets none."
       }
      ],
      "scopeLabel": "All devices"
@@ -2426,7 +2439,7 @@
        "key": "cluster.drain.desk-a",
        "type": "action",
        "label": "Drain",
-       "help": "Stops new work and lets running work finish.",
+       "help": "Stops new work, lets running work finish and brings its tabs home.",
        "confirmation": "Work still running on Desk A after 10 minutes is cancelled."
       }
      ],
@@ -2528,7 +2541,7 @@
        "key": "cluster.drain.desk-b",
        "type": "action",
        "label": "Drain",
-       "help": "Stops new work and lets running work finish.",
+       "help": "Stops new work, lets running work finish and brings its tabs home.",
        "confirmation": "Work still running on Desk B after 10 minutes is cancelled."
       },
       {
@@ -2632,7 +2645,7 @@
        "key": "cluster.drain.nas",
        "type": "action",
        "label": "Drain",
-       "help": "Stops new work and lets running work finish.",
+       "help": "Stops new work, lets running work finish and brings its tabs home.",
        "confirmation": "Work still running on nas after 10 minutes is cancelled."
       },
       {

@@ -234,7 +234,7 @@ final class ClusterServicesTwoDevicesXCTests: TwoDevicesTestCase {
         let signs = try service("builds", "Signs", folder: "~/example-signs", requires: ["signing"])
         let simulates = try service("builds", "Simulates", folder: "~/example-simulates", requires: ["simulator"])
         let secret = try service("builds", "Private", folder: "~/example-private", data: .init(kind: .device, device: me))
-        let thereHome = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: there, includingPropertiesForKeys: nil).first { $0.lastPathComponent.hasPrefix("cantrip-xctest-home-") })
+        let thereHome = there.appendingPathComponent("cantrip-xctest-home-b") // `TwoDevicesTestCase.Cluster.start` names it.
         for name in ["signs", "simulates", "private"] {
             try FileManager.default.createDirectory(at: home.appendingPathComponent("example-\(name)"), withIntermediateDirectories: true)
             try FileManager.default.createDirectory(at: thereHome.appendingPathComponent("example-\(name)"), withIntermediateDirectories: true)
