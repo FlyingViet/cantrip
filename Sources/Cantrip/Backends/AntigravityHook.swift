@@ -18,8 +18,10 @@ enum AntigravityHook {
     /// Seconds agy waits for the hook; an approval Cantrip asks for can take this long.
     static let timeout = 600
 
+    /// Under XCTest it is in the test's own home: a test never edits the hooks real `agy` sessions use.
     static var configFile: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/config/hooks.json")
+        (CantripPaths.xctestHomeDirectory ?? FileManager.default.homeDirectoryForCurrentUser)
+            .appendingPathComponent(".gemini/config/hooks.json")
     }
 
     static var helperFile: URL { CantripPaths.cache("agy-hook") }
