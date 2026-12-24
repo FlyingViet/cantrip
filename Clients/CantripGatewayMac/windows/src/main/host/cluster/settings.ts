@@ -48,6 +48,8 @@ export interface ClusterSettingsDeps {
   applyChanges(changes: Record<string, unknown>): Promise<void>;
   workersFile: string;
   diskPath: string;
+  /** This Cantrip's, for the version column. */
+  version?: string;
   clusterDir: string;
   hostName(): string;
   /** The window with the code, and what the tests replace. */
@@ -339,6 +341,7 @@ export class ClusterSettings implements ClusterSettingsView {
     const report = await (this.d.probe ?? (() => probeLocal({ tier: "member", diskPath: this.d.diskPath, extraCapabilities: ["service-host"] })))();
     const signins = { ...report.signins, ...this.signins() };
     const caps = [...report.capabilities, ...Object.entries(signins).filter(([, s]) => s === "verified").map(([id]) => `backend:${id}`)];
+    if (this.d.version) report.details.build = `v${this.d.version}`;
     return { ...report, signins, capabilities: [...new Set(caps)].sort() };
   }
 

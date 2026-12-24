@@ -37,6 +37,29 @@ final class ClusterKernelXCTests: XCTestCase {
         }
     }
 
+    // MARK: versions (design section 14.1)
+
+    func testAKernelOneStepNewerOpensAndTwoStepsIsRefused() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), path = dir.appendingPathComponent("kernel.sqlite").path
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for (step, opens) in [(0, true), (1, true), (2, false)] {
+            try ClusterKernel(path: path).setMeta("schema", String(ClusterKernel.schema + step))
+            if opens { XCTAssertEqual(try ClusterKernel(path: path).meta("schema"), String(ClusterKernel.schema + step)) } // Never lowered.
+            else { XCTAssertThrowsError(try ClusterKernel(path: path)) { XCTAssertEqual(self.code($0), "newer-kernel") } }
+        }
+    }
+
+    func testADeviceTwoVersionsAwayGetsNoWork() throws {
+        let (k, _) = try rig()
+        for (id, proto) in [("next", 2), ("far", 3)] {
+            try k.insert(DeviceRecord(id: id, name: id, publicKey: key(UInt8(proto + 5)).publicKey, tier: .member, roles: [.runner], state: .ready, owner: false, capabilities: [],
+                                      probeJSON: "{}", signins: [:], proto: ClusterProtocol.version - 1 + proto, joinedAt: 1, lastSeen: 0))
+        }
+        XCTAssertEqual(k.placementView().filter { $0.state == .ready }.map(\.id).sorted(), ["desk-a", "next"])
+        XCTAssertEqual(try k.moveSession("t", from: "desk-a", to: "next", epoch: 0), 1)
+        XCTAssertThrowsError(try k.moveSession("u", from: "desk-a", to: "far", epoch: 0)) { XCTAssertEqual(self.code($0), "not-placeable") }
+    }
+
     // MARK: item 3
 
     func testJoinRefusalsEachWithAnAcceptedControl() throws {

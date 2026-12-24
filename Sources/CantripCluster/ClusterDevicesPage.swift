@@ -37,6 +37,15 @@ public struct DevicesView: Codable {
         public var toolchain: [String]?
         public var docker: Docker?
         public var pendingManualSteps: [String]?
+        public var build: String?
+    }
+    public struct Upgrade: Codable {
+        /// What an owner's tap signs to start one, and the build it names.
+        public var offer: ClusterShareItem?
+        public var build: String?
+        /// The last rollout, open or not.
+        public var rollout: ClusterUpgrade?
+        public init(offer: ClusterShareItem? = nil, build: String? = nil, rollout: ClusterUpgrade? = nil) { (self.offer, self.build, self.rollout) = (offer, build, rollout) }
     }
     public struct Device: Codable {
         public var id, name, publicKey, tier: String
@@ -99,9 +108,11 @@ public struct DevicesView: Codable {
     public var workers: [Worker]
     /// Nil on a host that has none.
     public var services: [Service]?
+    /// Nil on a host with nothing to upgrade to and no rollout yet.
+    public var upgrade: Upgrade?
 
     /// Reads the kernel.
-    public init(_ k: ClusterKernel, local: Bool, now: Int64, share: [ClusterShareItem], services: [Service] = []) {
+    public init(_ k: ClusterKernel, local: Bool, now: Int64, share: [ClusterShareItem], services: [Service] = [], upgrade: Upgrade? = nil) {
         try? k.tick(now)
         name = k.clusterName
         epoch = k.epoch
@@ -128,6 +139,7 @@ public struct DevicesView: Codable {
         holds = k.holds(now: now).map { Hold(id: $0.id, scope: $0.scope, source: $0.source, reason: $0.reason, until: $0.until) }
         self.share = share
         self.services = services.isEmpty ? nil : services
+        self.upgrade = upgrade?.offer == nil && upgrade?.rollout == nil ? nil : upgrade
         workers = k.attachedWorkers().map { w in
             let offload = (w["gateOffload"] ?? (w["deviceSettings"] as? [String: Any])?["gateOffload"]) as? [String: Any]
             return Worker(id: w["id"] as? String ?? "", name: w["name"] as? String ?? "", state: w["state"] as? String ?? "", gateOffload: offload?["enabled"] as? Bool == true)
@@ -178,6 +190,30 @@ public enum ClusterDevicesPage {
         return f
     }
 
+    /// "v1.1.46-16-gff6d04bf" reads as 1.1.46 (16).
+    public static func versionTitle(_ build: String) -> String {
+        let tag = build.hasPrefix("v") ? String(build.dropFirst()) : build
+        guard let m = tag.wholeMatch(of: #/([0-9][0-9.]*)(?:-([0-9]+)-g[0-9a-f]+)?/#) else { return build }
+        return m.2.map { "\(m.1) (\($0))" } ?? String(m.1)
+    }
+
+    static func upgradeStep(_ d: UpgradeDevice) -> String {
+        switch d.step {
+        case .waiting: return joined(["Waiting", d.detail])
+        case .held: return joined(["Skipped while it is held", d.detail])
+        case .offline: return "Offline · upgraded when it is back"
+        case .separate: return joined(["Not upgraded this way", d.detail])
+        case .fetching: return "Getting the build"
+        case .draining: return joined(["Finishing its work", d.detail])
+        case .installing: return joined(["Installing", d.detail])
+        case .checking: return "Checking the new build"
+        case .soaking: return "Trial period"
+        case .reverting: return joined(["Going back to \(versionTitle(d.from))", d.detail])
+        case .done: return "Upgraded"
+        case .failed: return joined(["Not upgraded", d.detail])
+        }
+    }
+
     public static func sections(_ v: DevicesView) -> [[String: Any]] {
         func nameOf(_ id: String) -> String { v.devices.first { $0.id == id }?.name ?? id }
         let coordinator = nameOf(v.coordinator)
@@ -217,6 +253,36 @@ public enum ClusterDevicesPage {
         }
         section("cluster", v.name, cluster)
 
+        // Upgrade
+        if let u = v.upgrade {
+            var fields: [[String: Any]] = []
+            if let r = u.rollout {
+                let to = versionTitle(r.build.id), state: String
+                switch r.state {
+                case .running: state = "Upgrading to \(to)"
+                case .paused: state = joined(["Paused", r.reason])
+                case .done: state = "Finished · \(to)"
+                case .aborted: state = "Stopped · \(to)"
+                }
+                fields.append(info("cluster.upgrade.status", "Status", state, tone: r.state == .paused ? "warning" : nil))
+                if r.isOpen {
+                    for d in v.devices {
+                        guard let step = r.devices[d.id] else { continue }
+                        fields.append(info("cluster.upgrade.device.\(d.id)", d.name, upgradeStep(step), tone: [.held, .failed, .reverting].contains(step.step) ? "warning" : nil))
+                    }
+                    if r.state == .running { fields.append(action("cluster.upgradePause", "Pause Upgrade", help: "No other device starts. One that is restarting finishes.")) }
+                    else { fields.append(action("cluster.upgradeResume", "Resume Upgrade", help: "A device that failed is tried again.")) }
+                    fields.append(action("cluster.upgradeAbort", "Stop Upgrade", confirmation: "Devices that already have \(to) keep it. The others stay as they are.", destructive: true))
+                }
+            }
+            if let offer = u.offer, u.rollout?.isOpen != true {
+                let to = versionTitle(u.build ?? "")
+                fields.append(signed("cluster.upgrade", "Upgrade All Devices to \(to)…", ["kind": "share", "also": [offer.json]],
+                                     help: "One device at a time, \(coordinator) last. Each finishes its work first and goes back by itself if \(to) doesn't work there. Devices under a hold wait."))
+            }
+            section("upgrade", "Upgrade", fields)
+        }
+
         // Join requests
         if !v.requests.isEmpty {
             var fields: [[String: Any]] = []
@@ -249,6 +315,7 @@ public enum ClusterDevicesPage {
                     : d.state == "cordoned" || d.state == "drained" ? "\(state) · takes no new work" : state, tone: offline ? "warning" : nil),
                 info("cluster.\(id).roles", "Does", roles.isEmpty ? "Nothing yet" : roles),
             ]
+            if let build = p.build, !build.isEmpty { f.append(info("cluster.\(id).version", "Version", versionTitle(build))) }
             if let arch = p.arch, !arch.isEmpty {
                 let os = "\(p.os ?? "") \(p.osVersion ?? "")".trimmingCharacters(in: .whitespaces)
                 f.append(info("cluster.\(id).system", "System", joined([os, arch, (p.cores ?? 0) > 0 ? "\(p.cores!) cores" : ""])))
@@ -295,7 +362,7 @@ public enum ClusterDevicesPage {
                 f.append(signed("cluster.remove.\(id)", "Remove \(d.name)…", removal(false), destructive: true))
                 f.append(signed("cluster.removeLost.\(id)", "Remove as Lost or Stolen…", removal(true), destructive: true))
             }
-            section("member.\(id)", d.name, f, summary: joined([state, linux ? "Linux member" : "", roles]), scope: d.name)
+            section("member.\(id)", d.name, f, summary: joined([state, versionTitle(p.build ?? ""), linux ? "Linux member" : "", roles]), scope: d.name)
         }
 
         // Services

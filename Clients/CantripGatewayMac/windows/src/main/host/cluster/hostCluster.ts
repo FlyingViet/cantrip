@@ -30,6 +30,7 @@ export interface HostClusterOptions {
   listener(): HostListenerStatus;
   applyChanges(changes: Record<string, unknown>): Promise<void>;
   workersFile: string;
+  version?: string;
   /** Tests: a file key and a person who isn't there. */
   keyStore?: DeviceKeyStore;
   confirmOwner?: ConfirmOwner;
@@ -95,6 +96,7 @@ export async function createHostCluster(options: HostClusterOptions): Promise<Ho
     applyChanges: options.applyChanges,
     workersFile: options.workersFile,
     diskPath: options.dataDir,
+    version: options.version,
     probe: options.probe,
     log: options.log,
   });

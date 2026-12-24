@@ -117,7 +117,7 @@ export interface Job {
 }
 
 /** Setting keys that can make code run or widen what agents may do (design 19.2). */
-export const SIGNED_SETTING_PREFIXES = ["agentPolicy", "mcp.", "hooks.", "skills.", "services.", "permissionMode", "allowActions", "claudePermissionMode", "codexPermissionMode", "agyPermissionMode", "copilotAllowTools"];
+export const SIGNED_SETTING_PREFIXES = ["agentPolicy", "mcp.", "hooks.", "skills.", "services.", "upgrade.", "permissionMode", "allowActions", "claudePermissionMode", "codexPermissionMode", "agyPermissionMode", "copilotAllowTools"];
 
 export function isSignedSetting(key: string): boolean {
   return SIGNED_SETTING_PREFIXES.some((p) => key === p || key.startsWith(p));
@@ -156,6 +156,10 @@ export interface SettingRow {
   signature?: string;
 }
 
+/** Raised with a table change, which takes two releases (design section 14.1): first both shapes are written and
+ *  read, then the old one goes. So a kernel one step newer still works here, and two steps don't. */
+export const KERNEL_SCHEMA = 1;
+
 export class ClusterKernel {
   readonly db: DatabaseSync;
 
@@ -171,9 +175,14 @@ export class ClusterKernel {
         /* Windows ignores POSIX modes; the profile directory is already per-user. */
       }
     }
+    this.db.exec("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);");
+    const schema = Number(this.meta("schema") ?? 0);
+    if (schema > KERNEL_SCHEMA + 1) {
+      this.db.close();
+      throw new ClusterError("newer-kernel", "This cluster's records were written by a newer Cantrip. Update Cantrip on this device.", 426);
+    }
+    if (schema < KERNEL_SCHEMA) this.setMeta("schema", KERNEL_SCHEMA);
     this.db.exec(`
-      PRAGMA journal_mode=WAL;
-      CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS devices (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, public_key TEXT NOT NULL UNIQUE, tier TEXT NOT NULL,
         roles TEXT NOT NULL, state TEXT NOT NULL, owner INTEGER NOT NULL, capabilities TEXT NOT NULL,

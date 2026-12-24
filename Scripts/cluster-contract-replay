@@ -1,0 +1,94 @@
+#!/bin/bash
+# Proves that the previous release and this checkout can share a cluster (docs/distributed-control-plane.md,
+# section 14.1): this build replays what the previous release recorded, and the previous release replays what
+# this build records. Fails when either direction fails, so a release that would break a cluster in the middle
+# of an upgrade is never published.
+#
+#   Scripts/cluster-contract-replay macos              # against the newest v* tag before HEAD
+#   Scripts/cluster-contract-replay windows            # against the newest windows-v* tag before HEAD
+#   PREVIOUS=v1.1.46 Scripts/cluster-contract-replay macos
+#
+# The previous release is built from its tag in a folder of its own under .build, then removed. A tag from
+# before the contract tests gets this checkout's copy of the test file; nothing else in it changes.
+# KEEP=1 leaves that folder for the next run.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ROOT="$PWD"
+HOST="${1:-}"
+case "$HOST" in
+macos) MATCH='v[0-9]*' TEST=Tests/ClusterHostTests/ClusterContractXCTests.swift ;;
+windows) MATCH='windows-v[0-9]*' TEST=Clients/CantripGatewayMac/windows/tests/cluster-contract.test.ts ;;
+*) echo "usage: Scripts/cluster-contract-replay macos|windows" >&2; exit 2 ;;
+esac
+
+# HEAD's own tag is the release being made, so look from its parent.
+PREVIOUS="${PREVIOUS:-$(git describe --tags --abbrev=0 --match "$MATCH" HEAD^ 2>/dev/null || true)}"
+[ -n "$PREVIOUS" ] || { echo "No earlier $HOST release found. Fetch the tags and history first (fetch-depth: 0)." >&2; exit 1; }
+WORK="$ROOT/.build/contract-replay/$HOST"
+OLD="$WORK/previous"
+
+say() { printf '\n==> %s\n' "$*"; }
+cleanup() {
+    git worktree remove --force "$OLD" 2>/dev/null || true
+    rm -rf "$WORK"
+}
+[ -n "${KEEP:-}" ] || trap cleanup EXIT
+if [ -z "${KEEP:-}" ] || [ "$(git -C "$OLD" rev-parse HEAD 2>/dev/null)" != "$(git rev-parse "$PREVIOUS^{commit}")" ]; then
+    cleanup
+    mkdir -p "$WORK"
+    git worktree add --quiet --detach "$OLD" "$PREVIOUS"
+fi
+rm -rf "$WORK/from-previous" "$WORK/from-this"
+if [ ! -f "$OLD/$TEST" ]; then
+    echo "$PREVIOUS has no contract test; it gets this one."
+    cp "$TEST" "$OLD/$TEST"
+fi
+
+prepare() { # <checkout>
+    if [ "$HOST" = macos ]; then
+        (cd "$1" && swift build --build-tests -j "${JOBS:-4}")
+    elif [ ! -d "$1/Clients/CantripGatewayMac/windows/node_modules" ]; then
+        (cd "$1/Clients/CantripGatewayMac/windows" && npm ci --no-audit --no-fund --ignore-scripts)
+    fi
+}
+
+# Runs the contract test of a checkout. A run that matched no test must not count as a pass.
+contract() { # <checkout> <expected line> NAME=value
+    local log="$WORK/run.log"
+    if [ "$HOST" = macos ]; then
+        (cd "$1" && env "$3" swift test --skip-build --filter ClusterContractXCTests) >"$log" 2>&1 || { cat "$log"; return 1; }
+    else
+        (cd "$1/Clients/CantripGatewayMac/windows" && env "$3" npx vitest run tests/cluster-contract.test.ts --reporter=verbose) >"$log" 2>&1 || { cat "$log"; return 1; }
+    fi
+    grep -E "$2" "$log" || { cat "$log"; echo "The contract test did not run in $1." >&2; return 1; }
+}
+if [ "$HOST" = macos ]; then RECORDED='CONTRACT: macos recorded' REPLAYED='CONTRACT: macos replayed'
+else RECORDED='CONTRACT: windows' REPLAYED='(serves|follows|opens) the '; fi
+
+# Node on Windows doesn't read the shell's /d/a/… paths.
+native() { if command -v cygpath >/dev/null; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
+
+say "Building $PREVIOUS and this checkout"
+prepare "$OLD"
+prepare "$ROOT"
+say "Recording both"
+contract "$OLD" "$RECORDED" "CANTRIP_CLUSTER_CONTRACT_OUT=$(native "$WORK/from-previous")"
+contract "$ROOT" "$RECORDED" "CANTRIP_CLUSTER_CONTRACT_OUT=$(native "$WORK/from-this")"
+# What the other kinds of device say, as each side checked it in, so a mixed cluster is covered too.
+OWN='macos'; [ "$HOST" = macos ] || OWN='windows linux'
+for kind in macos windows linux; do
+    case " $OWN " in *" $kind "*) continue ;; esac
+    file="Tests/Fixtures/cluster/contract/$kind.json"
+    cp "$file" "$WORK/from-this/"
+    ! git cat-file -e "$PREVIOUS:$file" 2>/dev/null || git show "$PREVIOUS:$file" >"$WORK/from-previous/$kind.json"
+done
+FAILED=0
+say "This build replays $PREVIOUS"
+contract "$ROOT" "$REPLAYED" "CANTRIP_CLUSTER_CONTRACT_DIR=$(native "$WORK/from-previous")" || FAILED=1
+say "$PREVIOUS replays this build"
+contract "$OLD" "$REPLAYED" "CANTRIP_CLUSTER_CONTRACT_DIR=$(native "$WORK/from-this")" || FAILED=1
+if [ "$FAILED" = 1 ]; then
+    echo "[contract-replay] FAIL $HOST: $PREVIOUS and this build can't share a cluster." >&2
+    exit 1
+fi
+echo "[contract-replay] PASS $HOST: $PREVIOUS and this build, both ways"

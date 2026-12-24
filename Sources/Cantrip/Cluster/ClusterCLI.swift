@@ -24,6 +24,8 @@ enum ClusterCLI {
       service add <name> --title T --port P [--data folder:DIR|shared:DIR,..|device:ID] [--requires cap,..] [--env K=V ..]
                   [--cwd DIR] [--health /path] [--ram GB] -- <program> [args, {port} is the port to listen on]
       service remove <name>                   Both change the draft; "Share Changes With All Devices" in Settings puts it to use
+      upgrade [--device D]                    Give this Mac's build to the other devices, one at a time (owner, at a console)
+      upgrade status | pause | resume | abort How it is going; stop before the next device; go on; end it
       secret                                  Secret names, scopes and recipients (values are never shown)
       migrate --dry-run [--json]              What approving a second device would migrate from workers.json
     """
@@ -130,7 +132,7 @@ enum ClusterCLI {
         }
         let now = nowMs()
         // The app keeps its own view of the kernel; tell it once this command changed something.
-        defer { if !["status", "secret", "secrets"].contains(sub) { ClusterSettings.announce() } }
+        defer { if !["status", "secret", "secrets"].contains(sub), !(sub == "upgrade" && positional.first == "status") { ClusterSettings.announce() } }
         func requireOwner() throws -> (DeviceRecord, DeviceKeyPair) {
             let env = ProcessInfo.processInfo.environment
             if let refusal = ownerConsoleRefusal(environment: env, stdinIsTTY: isatty(0) == 1, stdoutIsTTY: isatty(1) == 1) {
@@ -247,11 +249,42 @@ enum ClusterCLI {
             if let problem = bundles.serviceProblem(String(decoding: data, as: UTF8.self)) { throw CantripCLI.Failure(message: problem) }
             try PrivateFile.write(data, to: file)
             print("Saved the draft. Nothing changed yet: approve it in Settings › Devices with “Share Changes With All Devices”.")
+        case "upgrade":
+            return try upgrade(k, positional.first, only: flag(rest, "--device"), json: json, now: now, requireOwner)
         case "secret", "secrets":
             for s in k.secretList() { print("\(s.name)  v\(s.version)  \(s.recipients.joined(separator: " "))\(s.pending.isEmpty ? "" : "  waiting: \(s.pending.joined(separator: " "))")") }
         default:
             print(usage)
             return 1
+        }
+        return 0
+    }
+
+    private static func upgrade(_ k: ClusterKernel, _ verb: String?, only: String?, json: Bool, now: Int64, _ requireOwner: () throws -> (DeviceRecord, DeviceKeyPair)) throws -> Int32 {
+        switch verb {
+        case nil where !json:
+            guard let item = MainActor.assumeIsolated({ UpgradeKeeper.shared.item() }) else { throw CantripCLI.Failure(message: "Every device already has this Mac's build.") }
+            print("\(item.label): \(only.map { k.device($0)?.name ?? $0 } ?? "all devices"), one at a time.")
+            let (me, key) = try requireOwner()
+            let text = try ClusterText.setting(key: item.key, value: item.value, revision: item.revision, signerId: me.id)
+            _ = try UpgradeKeeper.start(k, item, signer: me.id, signature: ClusterCrypto.sign(text, secretKey: key.secretKey), only: only, now: now)
+            print("Started. Follow it with `cantrip cluster upgrade status`; Cantrip has to be running here.")
+        case nil, "status":
+            let u = k.upgrade()
+            if json {
+                print(u.map { String(decoding: (try? JSONEncoder().encode($0)) ?? Data("null".utf8), as: UTF8.self) } ?? "null")
+            } else {
+                let view = DevicesView(k, local: true, now: now, share: [], upgrade: .init(rollout: u))
+                let fields = ClusterDevicesPage.sections(view).first { $0["id"] as? String == "upgrade" }?["fields"] as? [[String: Any]] ?? []
+                for f in fields where f["type"] as? String == "info" { print(pad(f["label"] as? String ?? "", 20) + (f["value"] as? String ?? "")) }
+                if u == nil { print("No upgrade has run.") }
+            }
+        case "pause", "abort": print(try UpgradeKeeper.change(k, verb!, now: now))
+        case "resume":
+            // A device that failed is tried again, and that is the owner's to say.
+            _ = try requireOwner()
+            print(try UpgradeKeeper.change(k, "resume", now: now))
+        default: throw CantripCLI.Failure(message: "Use upgrade [--device D], or upgrade status, pause, resume or abort.")
         }
         return 0
     }

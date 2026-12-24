@@ -43,6 +43,31 @@ final class ClusterWebSettingsXCTests: XCTestCase {
         check(#"builds.map(b=>b.textContent).join()==="Move to Desk A,Restart,Stop"&&builds.every(b=>!b.disabled)"#, "its buttons are live")
     }
 
+    /// An open upgrade can be paused, resumed and stopped from the browser; starting one needs an owner's device.
+    func testAnUpgradeHasLiveControlsAndALockedStart() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let fixture = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("Tests/Fixtures/cluster/devices-page.json"))) as? [String: Any])
+        let upgrades = (fixture["cases"] as? [[String: Any]] ?? []).compactMap { ($0["sections"] as? [[String: Any]])?.first { $0["id"] as? String == "upgrade" } }
+            // The host's own window signs by itself; no client gets that page.
+            .filter { !($0["fields"] as? [[String: Any]] ?? []).contains { ($0["signed"] as? [String: Any])?["byHost"] as? Bool == true } }
+        XCTAssertGreaterThan(upgrades.count, 4)
+        var seen: Set<String> = []
+        for section in upgrades {
+            let js = try context()
+            js.setObject(["version": 1, "revision": "r", "mac": "Desk", "pages": [["id": "macs", "title": "Devices", "sections": [section]]]] as [String: Any], forKeyedSubscript: "manifest" as NSString)
+            js.evaluateScript("""
+            const state={open:new Set(),errors:{},nodes:{},result:null};
+            const boxes=projectMacSettings(manifest,{},true).devices.primary.map(item=>renderMacSettingsSectionBox(state,item,"Desk"));
+            const buttons=boxes.flatMap(b=>all(b)).filter(n=>n.tagName==="button");
+            """)
+            XCTAssertEqual(js.evaluateScript("boxes.length")?.toInt32(), 1)
+            let live = (js.evaluateScript("buttons.filter(b=>!b.disabled).map(b=>b.textContent)")?.toArray() as? [String]) ?? []
+            XCTAssertFalse(live.contains { $0.hasPrefix("Upgrade All Devices") }, "\(live)")
+            seen.formUnion(live)
+        }
+        XCTAssertEqual(seen, ["Pause Upgrade", "Resume Upgrade", "Stop Upgrade"])
+    }
+
     func testDrawsTheSharedDevicesPageLockedAndOpensAnotherDevice() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let fixture = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("Tests/Fixtures/cluster/devices-page.json"))) as? [String: Any])

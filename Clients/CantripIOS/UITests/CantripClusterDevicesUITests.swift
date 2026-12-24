@@ -112,6 +112,48 @@ final class CantripClusterDevicesUITests: XCTestCase {
         }
     }
 
+    /// An open upgrade shows where each device is, and Pause, Resume and Stop work. Run against three real Mac hosts:
+    /// `CANTRIP_UPGRADE_DEMO=<file>` with `ClusterHostTests.UpgradeDemoHost`, which writes their address and token there.
+    func testAnUpgradeIsPausedGoesOnAndIsStopped() async throws {
+        guard let home = environment["CANTRIP_UITEST_UPGRADE_URL"], let token = environment["CANTRIP_UITEST_UPGRADE_TOKEN"] else {
+            throw XCTSkip("Start UpgradeDemoHost and set CANTRIP_UITEST_UPGRADE_URL and _UPGRADE_TOKEN")
+        }
+        continueAfterFailure = false
+        start(home, token)
+        func status(_ start: String) -> XCUIElement { app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", start)).firstMatch }
+        let pause = app.buttons["Pause Upgrade"].firstMatch, resume = app.buttons["Resume Upgrade"].firstMatch, stop = app.buttons["Stop Upgrade"].firstMatch
+        XCTAssertTrue(app.staticTexts.firstMatch.waitForExistence(timeout: 40))
+        show(pause)
+        XCTAssertTrue(pause.waitForExistence(timeout: 20))
+        XCTAssertTrue(status("Upgrading to ").exists)
+        XCTAssertTrue(status("Skipped while it is held").exists, "a held device says so")
+        save("upgrade-running")
+        // This host has Home turned off, so a poll fails every two seconds: that must not move the button.
+        let place = pause.frame
+        for _ in 0..<12 {
+            try await Task.sleep(for: .milliseconds(400))
+            XCTAssertEqual(pause.frame, place, "the page stays where it is")
+        }
+        pause.tap()
+        XCTAssertTrue(resume.waitForExistence(timeout: 20))
+        XCTAssertTrue(status("Paused").exists)
+        XCTAssertFalse(pause.exists)
+        save("upgrade-paused")
+        show(resume)
+        resume.tap()
+        XCTAssertTrue(pause.waitForExistence(timeout: 20))
+        show(stop)
+        stop.tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'keep it. The others stay as they are.'")).firstMatch.waitForExistence(timeout: 10))
+        save("upgrade-confirm")
+        app.buttons.matching(NSPredicate(format: "label == 'Stop Upgrade'")).allElementsBoundByIndex.last { $0.isHittable }?.tap()
+        XCTAssertTrue(status("Stopped").waitForExistence(timeout: 20))
+        XCTAssertTrue(pause.waitForNonExistence(timeout: 10))
+        let again = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Upgrade All Devices to'")).firstMatch
+        XCTAssertTrue(again.waitForExistence(timeout: 30), "it can be started again")
+        save("upgrade-stopped")
+    }
+
     private func start(_ host: String, _ token: String, proves: Bool = false) {
         app = XCUIApplication()
         app.launchArguments = ["-CantripUITestRemoteURL", host, "-CantripUITestRemoteToken", token,

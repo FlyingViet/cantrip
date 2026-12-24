@@ -66,6 +66,9 @@ final class ClusterHost: @unchecked Sendable {
     /// A member said which services it runs; the answer is what it should run, nil when it has none.
     var onServices: ((_ device: String, _ said: [String: Any]?, _ k: ClusterKernel) -> [String: Int]?)?
 
+    /// What a member says about a cluster upgrade; the answer is its order, nil when there is none.
+    var onUpgrade: ((_ device: String, _ said: [String: Any]?, _ k: ClusterKernel) -> [String: Any]?)?
+
     /// Signs an approval as this device. Callers confirm with the owner first (Touch ID or password).
     func sign(_ text: String) throws -> String { ClusterCrypto.sign(text, secretKey: try deviceKey().secretKey) }
 
@@ -184,6 +187,12 @@ final class ClusterHost: @unchecked Sendable {
                                              "coordinator": founder?.id ?? "", "coordinatorName": founder?.name ?? "", "coordinatorKey": founder?.publicKey ?? ""])
         }
         let device = try authenticate(k, method: method, path: path, headers: headers, body: raw, now: now)
+        if method == "GET", sub.hasPrefix("upgrade/") {
+            let parts = sub.split(separator: "/")
+            guard device.tier == .member, parts.count == 3, let index = Int(parts[2]), lock.withLock({ k.approvedBuild()?.digest }) == String(parts[1]),
+                  let got = try UpgradePackage.read(String(parts[1]), index) else { throw ClusterError(code: "no-build", message: "No such build.", status: 404) }
+            return Reply(status: 200, body: ["data": got.data.base64EncodedString(), "parts": got.parts])
+        }
         return try lock.withLock {
             if method == "POST", sub == "heartbeat" {
                 if let probe = json["probe"] as? [String: Any] {
@@ -216,6 +225,7 @@ final class ClusterHost: @unchecked Sendable {
                 // Settings, approval keys and commands go to full members only.
                 if me.tier == .member {
                     if let services = onServices?(device.id, json["services"] as? [String: Any], k) { body["services"] = services }
+                    if let order = onUpgrade?(device.id, json["upgrade"] as? [String: Any], k) { body["upgrade"] = order }
                     body["clusterName"] = k.clusterName
                     body["coordinatorName"] = k.coordinatorId.flatMap(k.device)?.name ?? ""
                     body["settingsRevision"] = k.settingsRevision

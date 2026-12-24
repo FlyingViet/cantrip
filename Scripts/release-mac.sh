@@ -43,6 +43,9 @@ security find-identity -v -p codesigning | grep -q "\"$SIGN_IDENTITY" \
 say "Building Cantrip $VERSION (Universal) and the Home window"
 # As in `make app`: nothing is compiled for sources the verification gate has not passed.
 python3 Scripts/verify-gate --check-stamp --action "Scripts/release-mac.sh"
+# Devices are upgraded one at a time, so this release has to work next to the previous one.
+say "Checking the cluster contract with the previous release"
+Scripts/cluster-contract-replay macos
 # Never inherit a developer's alternate Home window checkout for a release.
 make HOME_WINDOW_SOURCE=Clients/CantripGatewayMac build icon home-window
 [ -d .build/home-window/CantripHomeWindow.bundle ] \

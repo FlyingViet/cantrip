@@ -124,6 +124,7 @@ export class WindowsHostServer {
             if (reply) throw new m.SettingsRefusal(reply.status, String(reply.body.error), reply.body.fields as Record<string, string> | undefined);
           },
           workersFile: join(homedir(), ".cache", "Cantrip", "fleet", "workers.json"),
+          version: this.options.appVersion,
           log: this.log,
           ...this.options.clusterOverrides,
           adoption: { showScreen: this.options.showAdoption, notify: this.options.showNotice, ...this.options.clusterOverrides?.adoption },

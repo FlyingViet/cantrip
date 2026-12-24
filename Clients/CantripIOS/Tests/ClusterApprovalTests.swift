@@ -69,6 +69,25 @@ final class ClusterApprovalTests: XCTestCase {
         XCTAssertFalse(buttons.contains(where: \.isReadOnly))
     }
 
+    /// An upgrade says where each device is, with Pause, Resume and Stop live; only an owner's device may start one.
+    func testAnUpgradeHasLiveControlsAndAStartForOwnersOnly() throws {
+        let cases = try XCTUnwrap(try fixture("devices-page.json")["cases"] as? [[String: Any]])
+        var live: Set<String> = [], said: Set<String> = [], locked = 0
+        for sections in cases.compactMap({ $0["sections"] as? [[String: Any]] }) where sections.contains(where: { $0["id"] as? String == "upgrade" }) {
+            let json: [String: Any] = ["version": 1, "revision": "r", "mac": "Desk", "pages": [["id": "macs", "title": "Devices", "sections": sections]]]
+            let manifest = try JSONDecoder().decode(CantripSettingsManifest.self, from: JSONSerialization.data(withJSONObject: json)).forApprover(nil, available: true)
+            let drawn = try XCTUnwrap(SettingsProjection.project(manifest)[.devices]).primary
+            for field in try XCTUnwrap(drawn.first { $0.wireSectionID == "upgrade" }).section.fields {
+                if field.type == .action, field.signed == nil, !field.isReadOnly { live.insert(field.label) }
+                if field.type == .action, field.signed != nil, field.isReadOnly { locked += 1 }
+                if case .string(let text)? = field.value { said.insert(text) }
+            }
+        }
+        XCTAssertEqual(live, ["Pause Upgrade", "Resume Upgrade", "Stop Upgrade"])
+        XCTAssertGreaterThan(locked, 0)
+        XCTAssertTrue(said.contains("Skipped while it is held · measuring"), "\(said)")
+    }
+
     func testValuesThatCouldForgeALineAreNeverSigned() throws {
         for bad in ["a\nroles=coordinator", "a\r\nroles=coordinator", "a\rb"] {
             var join = Self.join

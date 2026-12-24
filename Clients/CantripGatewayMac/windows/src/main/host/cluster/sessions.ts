@@ -4,6 +4,7 @@
 // runs the tab, as before there was a cluster.
 import type { ClusterKernel } from "./kernel";
 import { ClusterError } from "./errors";
+import { checkProtocol, CLUSTER_PROTOCOL_VERSION } from "./protocol";
 
 export const SESSION_TABLES = `
   CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, epoch INTEGER NOT NULL, state TEXT NOT NULL);
@@ -84,6 +85,7 @@ export function moveSession(k: ClusterKernel, id: string, from: string, to: stri
     if (current.deviceId !== from || current.epoch !== epoch || current.closed) throw new ClusterError("stale-session", "This tab was moved or closed in the meantime.", 409);
     if (to === from) throw new ClusterError("same-device", `This tab already runs on ${target.name}.`, 409);
     if (target.state !== "ready") throw new ClusterError("not-placeable", `${target.name} takes no new work (${target.state}).`, 409);
+    if (!checkProtocol(CLUSTER_PROTOCOL_VERSION, target.protocol, target.name).ok) throw new ClusterError("not-placeable", `Update Cantrip on ${target.name} first.`, 409);
     k.db
       .prepare("INSERT INTO sessions (id, device_id, epoch, state) VALUES (?, ?, ?, 'open') ON CONFLICT(id) DO UPDATE SET device_id = excluded.device_id, epoch = excluded.epoch")
       .run(id, to, epoch + 1);

@@ -96,6 +96,7 @@ extension ClusterKernel {
             }
             guard to != from else { throw ClusterError(code: "same-device", message: "This tab already runs on \(target.name).", status: 409) }
             guard target.state == .ready else { throw ClusterError(code: "not-placeable", message: "\(target.name) takes no new work (\(target.state.rawValue)).", status: 409) }
+            guard target.speaks else { throw ClusterError(code: "not-placeable", message: "Update Cantrip on \(target.name) first.", status: 409) }
             try db.run("INSERT INTO sessions (id, device_id, epoch, state) VALUES (?, ?, ?, 'open') ON CONFLICT(id) DO UPDATE SET device_id = excluded.device_id, epoch = excluded.epoch",
                        [.text(id), .text(to), .int(Int64(epoch + 1))])
             try db.exec("COMMIT")

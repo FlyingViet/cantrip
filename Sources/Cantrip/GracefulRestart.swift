@@ -59,6 +59,8 @@ final class GracefulRestartCoordinator {
     var pollInterval: TimeInterval = 5
     var replyGraceDelay: TimeInterval = 1.5
     var relaunchHandler: ((Bool) throws -> Void)?
+    /// Right before a restart that nothing stops any more.
+    var onRestart: (() -> Void)?
     /// Why the staged build may not be installed (see `VerificationStamp`); nil when it may.
     var stagedBuildProblem: () -> String? = { VerificationStamp.stagedBuildProblem() }
     /// Whether a deploy hold keeps restarts away (`DeployHolds`). The running host asks its
@@ -514,6 +516,7 @@ final class GracefulRestartCoordinator {
 
         let perform = { [weak self] in
             guard let self else { return }
+            self.onRestart?()
             _ = self.performCheckpoint(mode: mode, reason: reason)
             do {
                 if let custom = self.relaunchHandler {

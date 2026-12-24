@@ -195,6 +195,9 @@
   "suite-cluster-services": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterServicesXCTests: the service choices, reasons and registries equal the Windows host's fixture, and 20,000 random clusters place no simulator, signing or private service on a device that can't have it; negative control: a chooser without the requirements misplaces thousands"},
   "suite-cluster-services-two-devices": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterServicesTwoDevicesXCTests: two hosts as two processes: a drain moves three services within 60 seconds at the same address with the same data and never two copies at once, a hung device's services start elsewhere only after it lost them, and a service nobody can run says so and starts nowhere"},
   "suite-cluster-web-settings": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterWebSettingsXCTests: the browser draws the shared Devices page, each service with its own page and live buttons, approvals locked"},
+  "suite-cluster-upgrade": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterUpgradeXCTests: the rollout's steps equal the Windows host's fixture, no voter restarts without a majority left, the approval has to be signed, and a device hears how an earlier or stopped rollout ended; negative control: without the majority check two tests fail"},
+  "suite-cluster-upgrade-rollout": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterUpgradeRolloutXCTests: three hosts with real app bundles: no turn lost, held device skipped until the hold lifts, bad builds stop at the first device, which goes back by itself, and stopping leaves the owner's staged update in place; negative controls: ignoring turns, the guard or holds fails their tests"},
+  "suite-cluster-contract": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterContractXCTests: this build serves, follows and opens every recorded release, and the recording is current; Scripts/cluster-contract-replay runs it against the previous release both ways; negative control: a renamed heartbeat field fails both directions"},
   "suite-cluster-workspace": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterWorkspaceXCTests: uncommitted work travels between real repositories; ignored files, credentials and unsafe remotes don't, and nothing is pushed or overwritten"},
   "suite-cluster-tab-rules": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterTabRulesXCTests: what pins a tab, what counts as a running benchmark, a tool server's paths on another Mac, and what the relay believes"},
   "suite-cluster-pake": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterPAKEXCTests: CPace reproduces the CFRG draft's vectors and, after the key, the Windows host's proofs and sealed messages; negative controls: a wrong code, another context, swapped labels, a reflected or replayed message, points of small order"},
@@ -1231,6 +1234,30 @@
    ]
   },
   {
+   "id": "cluster-upgrade",
+   "title": "An approved build goes to every Mac of a cluster one at a time, loses no turn, stops at a bad build and skips held devices",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "unresolved",
+   "install": {
+    "host": "pending install",
+    "clients": "pending install",
+    "evidence": "2026-12-23, one computer, three processes with their own homes and app bundles: three devices upgraded under a long turn each, 3 turns kept, a client of the coordinator cut off for 0.18 s in total; builds that end, hang or lose a capability went back on the first device and no other restarted; a held device was skipped, named and done after the hold lifted. Contract replay passed both ways against v1.1.46 and windows-v0.5.11. Pause, Resume and Stop worked on iPhone, iPad and iPhone Duo simulators (CantripClusterDevicesUITests.testAnUpgradeIsPausedGoesOnAndIsStopped). Negative controls seen: CANTRIP_UPGRADE_BREAK=turns, guard and holds each fail their test; no majority check fails two; settingsRevision renamed fails the replay in both directions on both hosts; without the version rules the kernel tests of both hosts fail; forgetting an earlier or stopped rollout leaves a device's restart standing (testADeviceStillHearsHowARolloutBeforeEndedForIt, testFStoppingItCallsOffARestartThatWaits). Stopping used to delete the update staged on the coordinator, or never finished clearing up when the coordinator itself was waiting: the code before fails testFStoppingItCallsOffARestartThatWaits and testGStoppingItAtTheCoordinatorLeavesItsUpdateAsItWas, and the UI test now checks that the upgrade can be started again"
+   },
+   "obligations": [
+    "suite-cluster-upgrade",
+    "suite-cluster-upgrade-rollout",
+    "suite-cluster-contract",
+    "suite-cluster-kernel",
+    "suite-cluster-devices-page",
+    "suite-cluster-settings",
+    "suite-cluster-web-settings",
+    "single-device-settings-parity"
+   ]
+  },
+  {
    "id": "devices-page-jumps",
    "title": "With Cantrip Home turned off on the host, its error came and went at the top of the client's Devices page every two seconds, so the page jumped under a finger",
    "refs": {
@@ -1917,6 +1944,9 @@
   },
   {"id": "cluster-services-pending-install", "entry": "cluster-services", "kind": "external wait", "summary": "Not installed on either Mac, and no real service has moved: the tests use stand-ins for the Builds page and the operations board, with both hosts on one computer. A Windows host keeps the registry and shows the pages but runs no services.", "evidence": "2026-12-23: ClusterServicesTwoDevicesXCTests with two processes and two homes.", "closes_when": "Both Macs run a build with this, the owner's Builds page is registered as a service, and draining its device keeps the page at the same address with the same builds."},
   {"id": "cluster-services-coordinator-dies", "entry": "cluster-services", "kind": "open gap", "summary": "A service's address is on the coordinator. When the coordinator itself fails, not drains, its services stop answering until it is back: that takeover is phase 3.", "evidence": "docs/distributed-control-plane.md, section 16, phase 4.", "closes_when": "Phase 3's coordinator failover is built and a test kills the coordinator with a service on it."},
+  {"id": "cluster-upgrade-pending-install", "entry": "cluster-upgrade", "kind": "external wait", "summary": "No real device was upgraded this way: the tests run three hosts on one computer, without the menu bar app's own restart through Launch Services and launchd.", "evidence": "2026-12-23: ClusterUpgradeRolloutXCTests with three processes and three homes.", "closes_when": "Both Macs run a build with this, and after the owner's go an upgrade reaches both with a turn running on each."},
+  {"id": "cluster-upgrade-needs-replication", "entry": "cluster-upgrade", "kind": "open gap", "summary": "The coordinator restarts last without handing over, and the majority rule has only the coordinator as a real voter: both need phase 3.", "evidence": "docs/distributed-control-plane.md, section 16, phase 5.", "closes_when": "Phase 3 names real voters in ClusterKernel.voters(), and a rollout test hands the coordinator over before restarting it."},
+  {"id": "cluster-upgrade-macs-only", "entry": "cluster-upgrade", "kind": "open gap", "summary": "A Windows host and a Linux member are listed with how to update them, not upgraded.", "evidence": "docs/cluster.md, Upgrade every device.", "closes_when": "A Windows device installs an approved Windows build through the same rollout, or the owner decides it stays with its installer."},
   {"id": "devices-page-jumps-pending-install", "entry": "devices-page-jumps", "kind": "external wait", "summary": "No installed client has the fix yet.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "The owner's iPhone and iPad have a build with the fix."},
   {"id": "devices-look-refuses-taps-pending-install", "entry": "devices-look-refuses-taps", "kind": "external wait", "summary": "No installed client has the fix yet.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "The owner's iPhone and iPad have a build with the fix."},
   {"id": "cluster-commands-to-an-agent-pending-install", "entry": "cluster-commands-to-an-agent", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "A host with this change is installed and cantrip cluster service list prints the app's answer."},

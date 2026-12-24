@@ -35,6 +35,8 @@ final class ClusterMember: @unchecked Sendable {
         var lastHeartbeat: Int64 = 0
         /// Who may approve, as the founding device signed them; the coordinator's last answer. Nil in older files.
         var approvers: [ClusterApprover]?
+        /// The build an owner approved for an upgrade, as verified here.
+        var approvedBuild: UpgradeBuild?
     }
 
     private struct PendingJoin: Codable {
@@ -55,6 +57,7 @@ final class ClusterMember: @unchecked Sendable {
         var bundles: ClusterBundles
         /// The services this device runs for the cluster.
         var services: ServiceRunner?
+        var upgrades: UpgradeAgent?
     }
 
     typealias Transport = (URLRequest) async throws -> (Data, Int)
@@ -264,6 +267,7 @@ final class ClusterMember: @unchecked Sendable {
         if own.revision != lock.withLock({ sentSettings }) { body["settings"] = ["revision": own.revision, "manifest": own.manifest] }
         let services = local.services?.reports ?? [:], asked = ServiceRunner.clock()
         if !services.isEmpty { body["services"] = services.mapValues(\.json) }
+        if let said = await local.upgrades?.report() { body["upgrade"] = said }
         guard let data = try? JSONSerialization.data(withJSONObject: body) else { return .unreachable }
         let reply: (json: [String: Any], status: Int)
         do { reply = try await request(m.address, "POST", "/cluster/v1/heartbeat", body: data, signedAs: m.deviceId) } catch {
@@ -295,6 +299,7 @@ final class ClusterMember: @unchecked Sendable {
             let wanted = reply.json["services"] as? [String: Int] ?? [:]
             Task.detached { runner.apply(wanted, asked: asked) } // Waits for a program that ends.
         }
+        await followUpgrade(reply.json["upgrade"], m, local)
         var visible = m != before
         m.lastHeartbeat = clock()
         if visible { try? save(m) } else { lock.withLock { cached = m } }
@@ -304,6 +309,19 @@ final class ClusterMember: @unchecked Sendable {
         if m.state == "draining" { _ = try? await request(m.address, "POST", "/cluster/v1/drained", body: Data("{}".utf8), signedAs: m.deviceId) }
         if visible { onChange?() }
         return .ok
+    }
+
+    private func followUpgrade(_ json: Any?, _ m: Membership, _ local: Local) async {
+        guard let agent = local.upgrades else { return }
+        await agent.follow(UpgradeAgent.Order(json: json), m.approvedBuild) { [weak self] digest, part in
+            guard let self else { return nil }
+            let reply = try await self.request(m.address, "GET", "/cluster/v1/upgrade/\(digest)/\(part)", signedAs: m.deviceId, timeout: 120)
+            if reply.status == 404 { return nil }
+            guard reply.status == 200, let data = (reply.json["data"] as? String).flatMap({ Data(base64Encoded: $0) }), let parts = reply.json["parts"] as? Int else {
+                throw ClusterError(code: "fetch", message: reply.json["error"] as? String ?? "The coordinator didn't send the build (\(reply.status)).", status: reply.status)
+            }
+            return (data, parts)
+        }
     }
 
     private func offline() -> Outcome {
@@ -345,7 +363,9 @@ final class ClusterMember: @unchecked Sendable {
                 Log.write("cluster: refused \(row.key) (\(reason))")
                 continue
             }
-            if ClusterBundles.labels[row.key] != nil {
+            if row.key == ClusterUpgrade.key {
+                m.approvedBuild = try? JSONDecoder().decode(UpgradeBuild.self, from: Data(row.value.utf8))
+            } else if ClusterBundles.labels[row.key] != nil {
                 guard await applyBundle(row.key, row.value, &m, local) else { return } // Asked for again next time.
             } else if row.key.hasPrefix(ClusterSettings.seedPrefix) {
                 if seeding { _ = await local.apply(String(row.key.dropFirst(ClusterSettings.seedPrefix.count)), row.value) }

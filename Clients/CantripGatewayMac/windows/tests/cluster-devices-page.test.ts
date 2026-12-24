@@ -9,6 +9,7 @@ import { cryptoReady, generateDeviceKey, sign, type DeviceKeyPair } from "../src
 import { ClusterKernel, type JoinRequest } from "../src/main/host/cluster/kernel";
 import { adoptionSection, type AdoptionView } from "../src/main/host/cluster/adoptionPage";
 import { devicesSections, devicesView, type DevicesView, type ServiceView } from "../src/main/host/cluster/devicesPage";
+import type { UpgradeStep } from "../src/main/host/cluster/upgrade";
 import { approvalText, approverRevokeText, approverText, removalText, settingText, type Role } from "../src/main/host/cluster/protocol";
 
 const FIXTURE = join(__dirname, "..", "..", "..", "..", "Tests", "Fixtures", "cluster", "devices-page.json");
@@ -100,6 +101,19 @@ function servicesView(): DevicesView {
   };
 }
 
+/** An upgrade in each state: offered, running with a device in every step, paused after a failure, finished. */
+function upgradeViews(): DevicesView[] {
+  const base: DevicesView = { ...sampleView(false), requests: [], approvers: [], approverRequests: [], secrets: [], audit: [], leases: [], holds: [], share: [], workers: [] };
+  const build = { id: "v1.2.0-3-g0a1b2c3", date: "2026-12-23T10:00:00Z", digest: "d", platform: "macos" };
+  const offer = { key: "upgrade.build", label: "Upgrade to 1.2.0 (3)", value: "{}", revision: 6 };
+  const step = (s: UpgradeStep, detail = "") => ({ step: s, detail, since: T0, from: "v1.1.9", prior: "ready", attempt: 1, had: [], away: 0 });
+  const steps: Array<[UpgradeStep, string]> = [["waiting", ""], ["waiting", "Waits until another device runs it"], ["held", "measuring"], ["offline", ""], ["separate", "Update its container image"], ["fetching", ""], ["draining", ""], ["installing", "Waiting for a turn"], ["checking", ""], ["soaking", ""], ["reverting", "It lost xcode"], ["done", ""], ["failed", "The new build didn't start"]];
+  const devices = steps.map(([s], i) => ({ ...base.devices[2], id: `d${i}`, name: `Device ${i} ${s}`, probe: { build: ["v1.1.9", "v1.2.0-3-g0a1b2c3", "abc1234-dirty"][i % 3] } }));
+  const rollout = { id: "u", build, state: "running" as const, reason: "", startedAt: T0, only: null, devices: Object.fromEntries(steps.map(([s, detail], i) => [`d${i}`, step(s, detail)])) };
+  const views = [{ offer, build: build.id }, { rollout }, { rollout: { ...rollout, state: "paused" as const, reason: "Desk B: The new build didn't start" }, offer, build: build.id }, { rollout: { ...rollout, state: "done" as const } }, { rollout: { ...rollout, state: "aborted" as const }, offer, build: build.id }];
+  return [{ ...base, local: true, upgrade: views[0] }, ...views.map((upgrade, i) => ({ ...base, devices: [base.devices[0], ...(i === 1 ? devices : devices.slice(-1))], upgrade }))];
+}
+
 beforeAll(async () => {
   await cryptoReady();
 });
@@ -117,6 +131,7 @@ describe("Devices page", () => {
   it("builds the page the macOS host builds (shared fixture)", () => {
     const cases = [true, false].map((local) => ({ view: sampleView(local), sections: devicesSections(sampleView(local)) }));
     cases.push({ view: servicesView(), sections: devicesSections(servicesView()) });
+    for (const view of upgradeViews()) cases.push({ view, sections: devicesSections(view) });
     if (process.env.CANTRIP_WRITE_CLUSTER_FIXTURES === "1" || !existsSync(FIXTURE)) {
       const phone = phoneKey();
       const text = approvalText({ requestId: "r1", publicKey: "k", tailnetNode: "", tier: "member", roles: ["runner"], nonce: "n", expiresAt: 1, code: "123456", signerId: PHONE });

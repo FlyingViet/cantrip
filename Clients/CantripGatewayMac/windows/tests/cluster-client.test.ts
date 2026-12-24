@@ -39,6 +39,24 @@ describe("the Devices page in the Windows Settings window", () => {
     }
   });
 
+  it("pauses, resumes and stops an upgrade, says where each device is, and never starts one without an owner", () => {
+    const live = new Set<string>(), said: string[] = [];
+    let locked = 0;
+    for (const manifest of manifests) {
+      for (const f of projectSettingsManifest(manifest, settingsValues(manifest)).devices.primary.find((s) => s.wireSectionID === "upgrade")?.section.fields ?? []) {
+        if (f.type === "info") said.push(String(f.value));
+        else if (f.readOnly) locked += 1;
+        else if (!f.signed) {
+          live.add(f.label);
+          expect(settingsBridgeRequest({ method: "POST", body: actionRequest(f.key, undefined) }), f.key).toHaveProperty("method");
+        }
+      }
+    }
+    expect([...live].sort()).toEqual(["Pause Upgrade", "Resume Upgrade", "Stop Upgrade"]);
+    expect(locked).toBeGreaterThan(0);
+    expect(said).toContain("Skipped while it is held · measuring");
+  });
+
   it("never gets a new device's code, but can stop its offer", () => {
     let locked = 0, stops = 0;
     for (const { section } of fixture.adoption) {

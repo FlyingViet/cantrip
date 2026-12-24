@@ -3057,6 +3057,4509 @@
      "scopeLabel": "All devices"
     }
    ]
+  },
+  {
+   "view": {
+    "name": "Home",
+    "epoch": 7,
+    "coordinator": "desk-a",
+    "recoveryKey": false,
+    "local": true,
+    "now": 1766300000000,
+    "devices": [
+     {
+      "id": "desk-a",
+      "name": "Desk A",
+      "publicKey": "a4ayc/80/OGda4BO/1o/V0etpOqiLx1JwB5S3beHW0s=",
+      "tier": "member",
+      "roles": [
+       "coordinator",
+       "executor",
+       "runner"
+      ],
+      "state": "ready",
+      "protocol": 1,
+      "capabilities": [
+       "macos",
+       "xcode"
+      ],
+      "signins": {
+       "claude": "verified",
+       "copilot": "expired",
+       "codex": "signed-out"
+      },
+      "probe": {
+       "os": "macOS",
+       "osVersion": "27.0",
+       "arch": "arm64",
+       "cores": 10,
+       "totalRamGB": 16,
+       "freeRamGB": 6.24,
+       "disk": {
+        "totalGB": 460.4,
+        "freeGB": 81
+       },
+       "gpu": "Apple M4",
+       "xcode": [
+        "27.3"
+       ],
+       "simulatorRuntimes": [
+        "iOS 27.1"
+       ],
+       "toolchain": [
+        "swift"
+       ],
+       "docker": {
+        "engine": null
+       },
+       "pendingManualSteps": []
+      },
+      "lastSeen": 1766300000000,
+      "settings": false
+     },
+     {
+      "id": "desk-b",
+      "name": "Desk B",
+      "publicKey": "1HNeOiZeFu7gP1lxi5tdAwGcB9i2xR+Q2jpmbuwTqzU=",
+      "tier": "member",
+      "roles": [
+       "executor",
+       "runner"
+      ],
+      "state": "cordoned",
+      "protocol": 1,
+      "capabilities": [
+       "macos"
+      ],
+      "signins": {
+       "claude": "verified"
+      },
+      "probe": {
+       "arch": "arm64"
+      },
+      "lastSeen": 1766299999000,
+      "settings": true
+     },
+     {
+      "id": "nas",
+      "name": "nas",
+      "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+      "tier": "linux-member",
+      "roles": [
+       "executor",
+       "storage"
+      ],
+      "state": "ready",
+      "protocol": 1,
+      "capabilities": [
+       "linux"
+      ],
+      "signins": {},
+      "probe": {
+       "os": "linux",
+       "arch": "amd64",
+       "docker": {
+        "engine": "28.1"
+       },
+       "pendingManualSteps": [
+        "Mount the Docker engine"
+       ]
+      },
+      "lastSeen": 1766299800000,
+      "settings": false
+     }
+    ],
+    "requests": [],
+    "approvers": [],
+    "approverRequests": [],
+    "secrets": [],
+    "audit": [],
+    "auditProblem": "",
+    "leases": [],
+    "holds": [],
+    "share": [],
+    "workers": [],
+    "upgrade": {
+     "offer": {
+      "key": "upgrade.build",
+      "label": "Upgrade to 1.2.0 (3)",
+      "value": "{}",
+      "revision": 6
+     },
+     "build": "v1.2.0-3-g0a1b2c3"
+    }
+   },
+   "sections": [
+    {
+     "id": "cluster",
+     "title": "Home",
+     "fields": [
+      {
+       "key": "cluster.topology",
+       "type": "info",
+       "label": "Devices",
+       "value": "3 devices · coordinated by Desk A"
+      },
+      {
+       "key": "cluster.recovery",
+       "type": "info",
+       "label": "Recovery key",
+       "value": "Not created. In a terminal on Desk A, run: cantrip cluster recovery-key --out FILE",
+       "tone": "warning"
+      }
+     ],
+     "scopeLabel": "All devices"
+    },
+    {
+     "id": "upgrade",
+     "title": "Upgrade",
+     "fields": [
+      {
+       "key": "cluster.upgrade",
+       "type": "action",
+       "label": "Upgrade All Devices to 1.2.0 (3)…",
+       "help": "One device at a time, Desk A last. Each finishes its work first and goes back by itself if 1.2.0 (3) doesn't work there. Devices under a hold wait.",
+       "signed": {
+        "kind": "share",
+        "also": [
+         {
+          "key": "upgrade.build",
+          "label": "Upgrade to 1.2.0 (3)",
+          "value": "{}",
+          "revision": 6
+         }
+        ],
+        "byHost": true
+       }
+      }
+     ],
+     "scopeLabel": "All devices"
+    },
+    {
+     "id": "member.desk-a",
+     "title": "Desk A",
+     "link": true,
+     "summary": "Ready · Coordinator, Jobs, AI sessions",
+     "fields": [
+      {
+       "key": "cluster.desk-a.state",
+       "type": "info",
+       "label": "Status",
+       "value": "Ready"
+      },
+      {
+       "key": "cluster.desk-a.roles",
+       "type": "info",
+       "label": "Does",
+       "value": "Coordinator, Jobs, AI sessions"
+      },
+      {
+       "key": "cluster.desk-a.system",
+       "type": "info",
+       "label": "System",
+       "value": "macOS 27.0 · arm64 · 10 cores"
+      },
+      {
+       "key": "cluster.desk-a.memory",
+       "type": "info",
+       "label": "Memory",
+       "value": "6.2 of 16 GB free"
+      },
+      {
+       "key": "cluster.desk-a.disk",
+       "type": "info",
+       "label": "Disk",
+       "value": "81 of 460.4 GB free"
+      },
+      {
+       "key": "cluster.desk-a.gpu",
+       "type": "info",
+       "label": "GPU",
+       "value": "Apple M4"
+      },
+      {
+       "key": "cluster.desk-a.xcode",
+       "type": "info",
+       "label": "Xcode",
+       "value": "27.3"
+      },
+      {
+       "key": "cluster.desk-a.simulators",
+       "type": "info",
+       "label": "Simulator runtimes",
+       "value": "iOS 27.1"
+      },
+      {
+       "key": "cluster.desk-a.toolchain",
+       "type": "info",
+       "label": "Build tools",
+       "value": "swift"
+      },
+      {
+       "key": "cluster.desk-a.capabilities",
+       "type": "info",
+       "label": "Capabilities",
+       "value": "macos, xcode"
+      },
+      {
+       "key": "cluster.desk-a.signin.claude",
+       "type": "info",
+       "label": "Claude Code",
+       "value": "Signed in · takes sessions"
+      },
+      {
+       "key": "cluster.verify.desk-a.claude",
+       "type": "action",
+       "label": "Check Claude Code Sign-In"
+      },
+      {
+       "key": "cluster.desk-a.signin.copilot",
+       "type": "info",
+       "label": "Copilot",
+       "value": "Expired · sign in again on Desk A",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.verify.desk-a.copilot",
+       "type": "action",
+       "label": "Check Copilot Sign-In"
+      },
+      {
+       "key": "cluster.desk-a.signin.codex",
+       "type": "info",
+       "label": "Codex",
+       "value": "Not signed in · sign in on Desk A to take sessions"
+      },
+      {
+       "key": "cluster.verify.desk-a.codex",
+       "type": "action",
+       "label": "Check Codex Sign-In"
+      },
+      {
+       "key": "cluster.desk-a.signin.antigravity",
+       "type": "info",
+       "label": "Antigravity",
+       "value": "Not checked · takes no sessions"
+      },
+      {
+       "key": "cluster.verify.desk-a.antigravity",
+       "type": "action",
+       "label": "Check Antigravity Sign-In"
+      },
+      {
+       "key": "cluster.check.desk-a",
+       "type": "action",
+       "label": "Check Again",
+       "help": "Reads the system, tools and sign-ins on the device again."
+      },
+      {
+       "key": "cluster.cordon.desk-a",
+       "type": "action",
+       "label": "Cordon",
+       "help": "No new work goes to it. Running work continues."
+      },
+      {
+       "key": "cluster.drain.desk-a",
+       "type": "action",
+       "label": "Drain",
+       "help": "Stops new work and lets running work finish.",
+       "confirmation": "Work still running on Desk A after 10 minutes is cancelled."
+      }
+     ],
+     "scopeLabel": "Desk A"
+    },
+    {
+     "id": "member.desk-b",
+     "title": "Desk B",
+     "link": true,
+     "summary": "Cordoned · Jobs, AI sessions",
+     "fields": [
+      {
+       "key": "cluster.desk-b.state",
+       "type": "info",
+       "label": "Status",
+       "value": "Cordoned · takes no new work"
+      },
+      {
+       "key": "cluster.desk-b.roles",
+       "type": "info",
+       "label": "Does",
+       "value": "Jobs, AI sessions"
+      },
+      {
+       "key": "cluster.desk-b.system",
+       "type": "info",
+       "label": "System",
+       "value": "arm64"
+      },
+      {
+       "key": "cluster.desk-b.capabilities",
+       "type": "info",
+       "label": "Capabilities",
+       "value": "macos"
+      },
+      {
+       "key": "cluster.desk-b.signin.claude",
+       "type": "info",
+       "label": "Claude Code",
+       "value": "Signed in · not taking sessions now"
+      },
+      {
+       "key": "cluster.verify.desk-b.claude",
+       "type": "action",
+       "label": "Check Claude Code Sign-In"
+      },
+      {
+       "key": "cluster.desk-b.signin.copilot",
+       "type": "info",
+       "label": "Copilot",
+       "value": "Not checked · takes no sessions"
+      },
+      {
+       "key": "cluster.verify.desk-b.copilot",
+       "type": "action",
+       "label": "Check Copilot Sign-In"
+      },
+      {
+       "key": "cluster.desk-b.signin.codex",
+       "type": "info",
+       "label": "Codex",
+       "value": "Not checked · takes no sessions"
+      },
+      {
+       "key": "cluster.verify.desk-b.codex",
+       "type": "action",
+       "label": "Check Codex Sign-In"
+      },
+      {
+       "key": "cluster.desk-b.signin.antigravity",
+       "type": "info",
+       "label": "Antigravity",
+       "value": "Not checked · takes no sessions"
+      },
+      {
+       "key": "cluster.verify.desk-b.antigravity",
+       "type": "action",
+       "label": "Check Antigravity Sign-In"
+      },
+      {
+       "key": "cluster.settings.desk-b",
+       "type": "action",
+       "label": "Settings on Desk B",
+       "device": "desk-b"
+      },
+      {
+       "key": "cluster.check.desk-b",
+       "type": "action",
+       "label": "Check Again",
+       "help": "Reads the system, tools and sign-ins on the device again."
+      },
+      {
+       "key": "cluster.uncordon.desk-b",
+       "type": "action",
+       "label": "Uncordon",
+       "help": "Takes new work again."
+      },
+      {
+       "key": "cluster.drain.desk-b",
+       "type": "action",
+       "label": "Drain",
+       "help": "Stops new work and lets running work finish.",
+       "confirmation": "Work still running on Desk B after 10 minutes is cancelled."
+      },
+      {
+       "key": "cluster.remove.desk-b",
+       "type": "action",
+       "label": "Remove Desk B…",
+       "destructive": true,
+       "signed": {
+        "kind": "remove",
+        "deviceId": "desk-b",
+        "name": "Desk B",
+        "publicKey": "1HNeOiZeFu7gP1lxi5tdAwGcB9i2xR+Q2jpmbuwTqzU=",
+        "epoch": 7,
+        "lost": false,
+        "byHost": true
+       }
+      },
+      {
+       "key": "cluster.removeLost.desk-b",
+       "type": "action",
+       "label": "Remove as Lost or Stolen…",
+       "destructive": true,
+       "signed": {
+        "kind": "remove",
+        "deviceId": "desk-b",
+        "name": "Desk B",
+        "publicKey": "1HNeOiZeFu7gP1lxi5tdAwGcB9i2xR+Q2jpmbuwTqzU=",
+        "epoch": 7,
+        "lost": true,
+        "byHost": true
+       }
+      }
+     ],
+     "scopeLabel": "Desk B"
+    },
+    {
+     "id": "member.nas",
+     "title": "nas",
+     "link": true,
+     "summary": "Offline · Linux member · Jobs, Storage",
+     "fields": [
+      {
+       "key": "cluster.nas.state",
+       "type": "info",
+       "label": "Status",
+       "value": "Offline · last seen 3 min ago",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.nas.roles",
+       "type": "info",
+       "label": "Does",
+       "value": "Jobs, Storage"
+      },
+      {
+       "key": "cluster.nas.system",
+       "type": "info",
+       "label": "System",
+       "value": "linux · amd64"
+      },
+      {
+       "key": "cluster.nas.docker",
+       "type": "info",
+       "label": "Docker",
+       "value": "28.1"
+      },
+      {
+       "key": "cluster.nas.capabilities",
+       "type": "info",
+       "label": "Capabilities",
+       "value": "linux"
+      },
+      {
+       "key": "cluster.nas.signins",
+       "type": "info",
+       "label": "AI sign-ins",
+       "value": "None. Linux members take no AI sessions."
+      },
+      {
+       "key": "cluster.nas.step.0",
+       "type": "info",
+       "label": "Needs you",
+       "value": "Mount the Docker engine",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.check.nas",
+       "type": "action",
+       "label": "Check Again",
+       "help": "Reads the system, tools and sign-ins on the device again."
+      },
+      {
+       "key": "cluster.cordon.nas",
+       "type": "action",
+       "label": "Cordon",
+       "help": "No new work goes to it. Running work continues."
+      },
+      {
+       "key": "cluster.drain.nas",
+       "type": "action",
+       "label": "Drain",
+       "help": "Stops new work and lets running work finish.",
+       "confirmation": "Work still running on nas after 10 minutes is cancelled."
+      },
+      {
+       "key": "cluster.remove.nas",
+       "type": "action",
+       "label": "Remove nas…",
+       "destructive": true,
+       "signed": {
+        "kind": "remove",
+        "deviceId": "nas",
+        "name": "nas",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": false,
+        "byHost": true
+       }
+      },
+      {
+       "key": "cluster.removeLost.nas",
+       "type": "action",
+       "label": "Remove as Lost or Stolen…",
+       "destructive": true,
+       "signed": {
+        "kind": "remove",
+        "deviceId": "nas",
+        "name": "nas",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": true,
+        "byHost": true
+       }
+      }
+     ],
+     "scopeLabel": "nas"
+    }
+   ]
+  },
+  {
+   "view": {
+    "name": "Home",
+    "epoch": 7,
+    "coordinator": "desk-a",
+    "recoveryKey": false,
+    "local": false,
+    "now": 1766300000000,
+    "devices": [
+     {
+      "id": "desk-a",
+      "name": "Desk A",
+      "publicKey": "a4ayc/80/OGda4BO/1o/V0etpOqiLx1JwB5S3beHW0s=",
+      "tier": "member",
+      "roles": [
+       "coordinator",
+       "executor",
+       "runner"
+      ],
+      "state": "ready",
+      "protocol": 1,
+      "capabilities": [
+       "macos",
+       "xcode"
+      ],
+      "signins": {
+       "claude": "verified",
+       "copilot": "expired",
+       "codex": "signed-out"
+      },
+      "probe": {
+       "os": "macOS",
+       "osVersion": "27.0",
+       "arch": "arm64",
+       "cores": 10,
+       "totalRamGB": 16,
+       "freeRamGB": 6.24,
+       "disk": {
+        "totalGB": 460.4,
+        "freeGB": 81
+       },
+       "gpu": "Apple M4",
+       "xcode": [
+        "27.3"
+       ],
+       "simulatorRuntimes": [
+        "iOS 27.1"
+       ],
+       "toolchain": [
+        "swift"
+       ],
+       "docker": {
+        "engine": null
+       },
+       "pendingManualSteps": []
+      },
+      "lastSeen": 1766300000000,
+      "settings": false
+     },
+     {
+      "id": "d12",
+      "name": "Device 12 failed",
+      "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+      "tier": "linux-member",
+      "roles": [
+       "executor",
+       "storage"
+      ],
+      "state": "ready",
+      "protocol": 1,
+      "capabilities": [
+       "linux"
+      ],
+      "signins": {},
+      "probe": {
+       "build": "v1.1.9"
+      },
+      "lastSeen": 1766299800000,
+      "settings": false
+     }
+    ],
+    "requests": [],
+    "approvers": [],
+    "approverRequests": [],
+    "secrets": [],
+    "audit": [],
+    "auditProblem": "",
+    "leases": [],
+    "holds": [],
+    "share": [],
+    "workers": [],
+    "upgrade": {
+     "offer": {
+      "key": "upgrade.build",
+      "label": "Upgrade to 1.2.0 (3)",
+      "value": "{}",
+      "revision": 6
+     },
+     "build": "v1.2.0-3-g0a1b2c3"
+    }
+   },
+   "sections": [
+    {
+     "id": "cluster",
+     "title": "Home",
+     "fields": [
+      {
+       "key": "cluster.topology",
+       "type": "info",
+       "label": "Devices",
+       "value": "2 devices · coordinated by Desk A"
+      },
+      {
+       "key": "cluster.recovery",
+       "type": "info",
+       "label": "Recovery key",
+       "value": "Not created. In a terminal on Desk A, run: cantrip cluster recovery-key --out FILE",
+       "tone": "warning"
+      }
+     ],
+     "scopeLabel": "All devices"
+    },
+    {
+     "id": "upgrade",
+     "title": "Upgrade",
+     "fields": [
+      {
+       "key": "cluster.upgrade",
+       "type": "action",
+       "label": "Upgrade All Devices to 1.2.0 (3)…",
+       "help": "One device at a time, Desk A last. Each finishes its work first and goes back by itself if 1.2.0 (3) doesn't work there. Devices under a hold wait.",
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "share",
+        "also": [
+         {
+          "key": "upgrade.build",
+          "label": "Upgrade to 1.2.0 (3)",
+          "value": "{}",
+          "revision": 6
+         }
+        ]
+       }
+      }
+     ],
+     "scopeLabel": "All devices"
+    },
+    {
+     "id": "member.desk-a",
+     "title": "Desk A",
+     "link": true,
+     "summary": "Ready · Coordinator, Jobs, AI sessions",
+     "fields": [
+      {
+       "key": "cluster.desk-a.state",
+       "type": "info",
+       "label": "Status",
+       "value": "Ready"
+      },
+      {
+       "key": "cluster.desk-a.roles",
+       "type": "info",
+       "label": "Does",
+       "value": "Coordinator, Jobs, AI sessions"
+      },
+      {
+       "key": "cluster.desk-a.system",
+       "type": "info",
+       "label": "System",
+       "value": "macOS 27.0 · arm64 · 10 cores"
+      },
+      {
+       "key": "cluster.desk-a.memory",
+       "type": "info",
+       "label": "Memory",
+       "value": "6.2 of 16 GB free"
+      },
+      {
+       "key": "cluster.desk-a.disk",
+       "type": "info",
+       "label": "Disk",
+       "value": "81 of 460.4 GB free"
+      },
+      {
+       "key": "cluster.desk-a.gpu",
+       "type": "info",
+       "label": "GPU",
+       "value": "Apple M4"
+      },
+      {
+       "key": "cluster.desk-a.xcode",
+       "type": "info",
+       "label": "Xcode",
+       "value": "27.3"
+      },
+      {
+       "key": "cluster.desk-a.simulators",
+       "type": "info",
+       "label": "Simulator runtimes",
+       "value": "iOS 27.1"
+      },
+      {
+       "key": "cluster.desk-a.toolchain",
+       "type": "info",
+       "label": "Build tools",
+       "value": "swift"
+      },
+      {
+       "key": "cluster.desk-a.capabilities",
+       "type": "info",
+       "label": "Capabilities",
+       "value": "macos, xcode"
+      },
+      {
+       "key": "cluster.desk-a.signin.claude",
+       "type": "info",
+       "label": "Claude Code",
+       "value": "Signed in · takes sessions"
+      },
+      {
+       "key": "cluster.verify.desk-a.claude",
+       "type": "action",
+       "label": "Check Claude Code Sign-In"
+      },
+      {
+       "key": "cluster.desk-a.signin.copilot",
+       "type": "info",
+       "label": "Copilot",
+       "value": "Expired · sign in again on Desk A",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.verify.desk-a.copilot",
+       "type": "action",
+       "label": "Check Copilot Sign-In"
+      },
+      {
+       "key": "cluster.desk-a.signin.codex",
+       "type": "info",
+       "label": "Codex",
+       "value": "Not signed in · sign in on Desk A to take sessions"
+      },
+      {
+       "key": "cluster.verify.desk-a.codex",
+       "type": "action",
+       "label": "Check Codex Sign-In"
+      },
+      {
+       "key": "cluster.desk-a.signin.antigravity",
+       "type": "info",
+       "label": "Antigravity",
+       "value": "Not checked · takes no sessions"
+      },
+      {
+       "key": "cluster.verify.desk-a.antigravity",
+       "type": "action",
+       "label": "Check Antigravity Sign-In"
+      },
+      {
+       "key": "cluster.check.desk-a",
+       "type": "action",
+       "label": "Check Again",
+       "help": "Reads the system, tools and sign-ins on the device again."
+      },
+      {
+       "key": "cluster.cordon.desk-a",
+       "type": "action",
+       "label": "Cordon",
+       "help": "No new work goes to it. Running work continues."
+      },
+      {
+       "key": "cluster.drain.desk-a",
+       "type": "action",
+       "label": "Drain",
+       "help": "Stops new work and lets running work finish.",
+       "confirmation": "Work still running on Desk A after 10 minutes is cancelled."
+      }
+     ],
+     "scopeLabel": "Desk A"
+    },
+    {
+     "id": "member.d12",
+     "title": "Device 12 failed",
+     "link": true,
+     "summary": "Offline · 1.1.9 · Linux member · Jobs, Storage",
+     "fields": [
+      {
+       "key": "cluster.d12.state",
+       "type": "info",
+       "label": "Status",
+       "value": "Offline · last seen 3 min ago",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.d12.roles",
+       "type": "info",
+       "label": "Does",
+       "value": "Jobs, Storage"
+      },
+      {
+       "key": "cluster.d12.version",
+       "type": "info",
+       "label": "Version",
+       "value": "1.1.9"
+      },
+      {
+       "key": "cluster.d12.capabilities",
+       "type": "info",
+       "label": "Capabilities",
+       "value": "linux"
+      },
+      {
+       "key": "cluster.d12.signins",
+       "type": "info",
+       "label": "AI sign-ins",
+       "value": "None. Linux members take no AI sessions."
+      },
+      {
+       "key": "cluster.check.d12",
+       "type": "action",
+       "label": "Check Again",
+       "help": "Reads the system, tools and sign-ins on the device again."
+      },
+      {
+       "key": "cluster.cordon.d12",
+       "type": "action",
+       "label": "Cordon",
+       "help": "No new work goes to it. Running work continues."
+      },
+      {
+       "key": "cluster.drain.d12",
+       "type": "action",
+       "label": "Drain",
+       "help": "Stops new work and lets running work finish.",
+       "confirmation": "Work still running on Device 12 failed after 10 minutes is cancelled."
+      },
+      {
+       "key": "cluster.remove.d12",
+       "type": "action",
+       "label": "Remove Device 12 failed…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "d12",
+        "name": "Device 12 failed",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": false
+       }
+      },
+      {
+       "key": "cluster.removeLost.d12",
+       "type": "action",
+       "label": "Remove as Lost or Stolen…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "d12",
+        "name": "Device 12 failed",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": true
+       }
+      }
+     ],
+     "scopeLabel": "Device 12 failed"
+    },
+    {
+     "id": "approvers",
+     "title": "Who can approve",
+     "footer": "Desk A can always approve. Another device signs with its own Face ID, Touch ID or Windows Hello key.",
+     "fields": [
+      {
+       "key": "cluster.enroll",
+       "type": "action",
+       "label": "Use This Device to Approve…",
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "enroll",
+        "host": "Desk A"
+       }
+      }
+     ],
+     "scopeLabel": "All devices"
+    }
+   ]
+  },
+  {
+   "view": {
+    "name": "Home",
+    "epoch": 7,
+    "coordinator": "desk-a",
+    "recoveryKey": false,
+    "local": false,
+    "now": 1766300000000,
+    "devices": [
+     {
+      "id": "desk-a",
+      "name": "Desk A",
+      "publicKey": "a4ayc/80/OGda4BO/1o/V0etpOqiLx1JwB5S3beHW0s=",
+      "tier": "member",
+      "roles": [
+       "coordinator",
+       "executor",
+       "runner"
+      ],
+      "state": "ready",
+      "protocol": 1,
+      "capabilities": [
+       "macos",
+       "xcode"
+      ],
+      "signins": {
+       "claude": "verified",
+       "copilot": "expired",
+       "codex": "signed-out"
+      },
+      "probe": {
+       "os": "macOS",
+       "osVersion": "27.0",
+       "arch": "arm64",
+       "cores": 10,
+       "totalRamGB": 16,
+       "freeRamGB": 6.24,
+       "disk": {
+        "totalGB": 460.4,
+        "freeGB": 81
+       },
+       "gpu": "Apple M4",
+       "xcode": [
+        "27.3"
+       ],
+       "simulatorRuntimes": [
+        "iOS 27.1"
+       ],
+       "toolchain": [
+        "swift"
+       ],
+       "docker": {
+        "engine": null
+       },
+       "pendingManualSteps": []
+      },
+      "lastSeen": 1766300000000,
+      "settings": false
+     },
+     {
+      "id": "d0",
+      "name": "Device 0 waiting",
+      "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+      "tier": "linux-member",
+      "roles": [
+       "executor",
+       "storage"
+      ],
+      "state": "ready",
+      "protocol": 1,
+      "capabilities": [
+       "linux"
+      ],
+      "signins": {},
+      "probe": {
+       "build": "v1.1.9"
+      },
+      "lastSeen": 1766299800000,
+      "settings": false
+     },
+     {
+      "id": "d1",
+      "name": "Device 1 waiting",
+      "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+      "tier": "linux-member",
+      "roles": [
+       "executor",
+       "storage"
+      ],
+      "state": "ready",
+      "protocol": 1,
+      "capabilities": [
+       "linux"
+      ],
+      "signins": {},
+      "probe": {
+       "build": "v1.2.0-3-g0a1b2c3"
+      },
+      "lastSeen": 1766299800000,
+      "settings": false
+     },
+     {
+      "id": "d2",
+      "name": "Device 2 held",
+      "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+      "tier": "linux-member",
+      "roles": [
+       "executor",
+       "storage"
+      ],
+      "state": "ready",
+      "protocol": 1,
+      "capabilities": [
+       "linux"
+      ],
+      "signins": {},
+      "probe": {
+       "build": "abc1234-dirty"
+      },
+      "lastSeen": 1766299800000,
+      "settings": false
+     },
+     {
+      "id": "d3",
+      "name": "Device 3 offline",
+      "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+      "tier": "linux-member",
+      "roles": [
+       "executor",
+       "storage"
+      ],
+      "state": "ready",
+      "protocol": 1,
+      "capabilities": [
+       "linux"
+      ],
+      "signins": {},
+      "probe": {
+       "build": "v1.1.9"
+      },
+      "lastSeen": 1766299800000,
+      "settings": false
+     },
+     {
+      "id": "d4",
+      "name": "Device 4 separate",
+      "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+      "tier": "linux-member",
+      "roles": [
+       "executor",
+       "storage"
+      ],
+      "state": "ready",
+      "protocol": 1,
+      "capabilities": [
+       "linux"
+      ],
+      "signins": {},
+      "probe": {
+       "build": "v1.2.0-3-g0a1b2c3"
+      },
+      "lastSeen": 1766299800000,
+      "settings": false
+     },
+     {
+      "id": "d5",
+      "name": "Device 5 fetching",
+      "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+      "tier": "linux-member",
+      "roles": [
+       "executor",
+       "storage"
+      ],
+      "state": "ready",
+      "protocol": 1,
+      "capabilities": [
+       "linux"
+      ],
+      "signins": {},
+      "probe": {
+       "build": "abc1234-dirty"
+      },
+      "lastSeen": 1766299800000,
+      "settings": false
+     },
+     {
+      "id": "d6",
+      "name": "Device 6 draining",
+      "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+      "tier": "linux-member",
+      "roles": [
+       "executor",
+       "storage"
+      ],
+      "state": "ready",
+      "protocol": 1,
+      "capabilities": [
+       "linux"
+      ],
+      "signins": {},
+      "probe": {
+       "build": "v1.1.9"
+      },
+      "lastSeen": 1766299800000,
+      "settings": false
+     },
+     {
+      "id": "d7",
+      "name": "Device 7 installing",
+      "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+      "tier": "linux-member",
+      "roles": [
+       "executor",
+       "storage"
+      ],
+      "state": "ready",
+      "protocol": 1,
+      "capabilities": [
+       "linux"
+      ],
+      "signins": {},
+      "probe": {
+       "build": "v1.2.0-3-g0a1b2c3"
+      },
+      "lastSeen": 1766299800000,
+      "settings": false
+     },
+     {
+      "id": "d8",
+      "name": "Device 8 checking",
+      "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+      "tier": "linux-member",
+      "roles": [
+       "executor",
+       "storage"
+      ],
+      "state": "ready",
+      "protocol": 1,
+      "capabilities": [
+       "linux"
+      ],
+      "signins": {},
+      "probe": {
+       "build": "abc1234-dirty"
+      },
+      "lastSeen": 1766299800000,
+      "settings": false
+     },
+     {
+      "id": "d9",
+      "name": "Device 9 soaking",
+      "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+      "tier": "linux-member",
+      "roles": [
+       "executor",
+       "storage"
+      ],
+      "state": "ready",
+      "protocol": 1,
+      "capabilities": [
+       "linux"
+      ],
+      "signins": {},
+      "probe": {
+       "build": "v1.1.9"
+      },
+      "lastSeen": 1766299800000,
+      "settings": false
+     },
+     {
+      "id": "d10",
+      "name": "Device 10 reverting",
+      "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+      "tier": "linux-member",
+      "roles": [
+       "executor",
+       "storage"
+      ],
+      "state": "ready",
+      "protocol": 1,
+      "capabilities": [
+       "linux"
+      ],
+      "signins": {},
+      "probe": {
+       "build": "v1.2.0-3-g0a1b2c3"
+      },
+      "lastSeen": 1766299800000,
+      "settings": false
+     },
+     {
+      "id": "d11",
+      "name": "Device 11 done",
+      "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+      "tier": "linux-member",
+      "roles": [
+       "executor",
+       "storage"
+      ],
+      "state": "ready",
+      "protocol": 1,
+      "capabilities": [
+       "linux"
+      ],
+      "signins": {},
+      "probe": {
+       "build": "abc1234-dirty"
+      },
+      "lastSeen": 1766299800000,
+      "settings": false
+     },
+     {
+      "id": "d12",
+      "name": "Device 12 failed",
+      "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+      "tier": "linux-member",
+      "roles": [
+       "executor",
+       "storage"
+      ],
+      "state": "ready",
+      "protocol": 1,
+      "capabilities": [
+       "linux"
+      ],
+      "signins": {},
+      "probe": {
+       "build": "v1.1.9"
+      },
+      "lastSeen": 1766299800000,
+      "settings": false
+     }
+    ],
+    "requests": [],
+    "approvers": [],
+    "approverRequests": [],
+    "secrets": [],
+    "audit": [],
+    "auditProblem": "",
+    "leases": [],
+    "holds": [],
+    "share": [],
+    "workers": [],
+    "upgrade": {
+     "rollout": {
+      "id": "u",
+      "build": {
+       "id": "v1.2.0-3-g0a1b2c3",
+       "date": "2026-12-23T10:00:00Z",
+       "digest": "d",
+       "platform": "macos"
+      },
+      "state": "running",
+      "reason": "",
+      "startedAt": 1766300000000,
+      "only": null,
+      "devices": {
+       "d0": {
+        "step": "waiting",
+        "detail": "",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d1": {
+        "step": "waiting",
+        "detail": "Waits until another device runs it",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d2": {
+        "step": "held",
+        "detail": "measuring",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d3": {
+        "step": "offline",
+        "detail": "",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d4": {
+        "step": "separate",
+        "detail": "Update its container image",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d5": {
+        "step": "fetching",
+        "detail": "",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d6": {
+        "step": "draining",
+        "detail": "",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d7": {
+        "step": "installing",
+        "detail": "Waiting for a turn",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d8": {
+        "step": "checking",
+        "detail": "",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d9": {
+        "step": "soaking",
+        "detail": "",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d10": {
+        "step": "reverting",
+        "detail": "It lost xcode",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d11": {
+        "step": "done",
+        "detail": "",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d12": {
+        "step": "failed",
+        "detail": "The new build didn't start",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       }
+      }
+     }
+    }
+   },
+   "sections": [
+    {
+     "id": "cluster",
+     "title": "Home",
+     "fields": [
+      {
+       "key": "cluster.topology",
+       "type": "info",
+       "label": "Devices",
+       "value": "14 devices · coordinated by Desk A"
+      },
+      {
+       "key": "cluster.recovery",
+       "type": "info",
+       "label": "Recovery key",
+       "value": "Not created. In a terminal on Desk A, run: cantrip cluster recovery-key --out FILE",
+       "tone": "warning"
+      }
+     ],
+     "scopeLabel": "All devices"
+    },
+    {
+     "id": "upgrade",
+     "title": "Upgrade",
+     "fields": [
+      {
+       "key": "cluster.upgrade.status",
+       "type": "info",
+       "label": "Status",
+       "value": "Upgrading to 1.2.0 (3)"
+      },
+      {
+       "key": "cluster.upgrade.device.d0",
+       "type": "info",
+       "label": "Device 0 waiting",
+       "value": "Waiting"
+      },
+      {
+       "key": "cluster.upgrade.device.d1",
+       "type": "info",
+       "label": "Device 1 waiting",
+       "value": "Waiting · Waits until another device runs it"
+      },
+      {
+       "key": "cluster.upgrade.device.d2",
+       "type": "info",
+       "label": "Device 2 held",
+       "value": "Skipped while it is held · measuring",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.upgrade.device.d3",
+       "type": "info",
+       "label": "Device 3 offline",
+       "value": "Offline · upgraded when it is back"
+      },
+      {
+       "key": "cluster.upgrade.device.d4",
+       "type": "info",
+       "label": "Device 4 separate",
+       "value": "Not upgraded this way · Update its container image"
+      },
+      {
+       "key": "cluster.upgrade.device.d5",
+       "type": "info",
+       "label": "Device 5 fetching",
+       "value": "Getting the build"
+      },
+      {
+       "key": "cluster.upgrade.device.d6",
+       "type": "info",
+       "label": "Device 6 draining",
+       "value": "Finishing its work"
+      },
+      {
+       "key": "cluster.upgrade.device.d7",
+       "type": "info",
+       "label": "Device 7 installing",
+       "value": "Installing · Waiting for a turn"
+      },
+      {
+       "key": "cluster.upgrade.device.d8",
+       "type": "info",
+       "label": "Device 8 checking",
+       "value": "Checking the new build"
+      },
+      {
+       "key": "cluster.upgrade.device.d9",
+       "type": "info",
+       "label": "Device 9 soaking",
+       "value": "Trial period"
+      },
+      {
+       "key": "cluster.upgrade.device.d10",
+       "type": "info",
+       "label": "Device 10 reverting",
+       "value": "Going back to 1.1.9 · It lost xcode",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.upgrade.device.d11",
+       "type": "info",
+       "label": "Device 11 done",
+       "value": "Upgraded"
+      },
+      {
+       "key": "cluster.upgrade.device.d12",
+       "type": "info",
+       "label": "Device 12 failed",
+       "value": "Not upgraded · The new build didn't start",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.upgradePause",
+       "type": "action",
+       "label": "Pause Upgrade",
+       "help": "No other device starts. One that is restarting finishes."
+      },
+      {
+       "key": "cluster.upgradeAbort",
+       "type": "action",
+       "label": "Stop Upgrade",
+       "confirmation": "Devices that already have 1.2.0 (3) keep it. The others stay as they are.",
+       "destructive": true
+      }
+     ],
+     "scopeLabel": "All devices"
+    },
+    {
+     "id": "member.desk-a",
+     "title": "Desk A",
+     "link": true,
+     "summary": "Ready · Coordinator, Jobs, AI sessions",
+     "fields": [
+      {
+       "key": "cluster.desk-a.state",
+       "type": "info",
+       "label": "Status",
+       "value": "Ready"
+      },
+      {
+       "key": "cluster.desk-a.roles",
+       "type": "info",
+       "label": "Does",
+       "value": "Coordinator, Jobs, AI sessions"
+      },
+      {
+       "key": "cluster.desk-a.system",
+       "type": "info",
+       "label": "System",
+       "value": "macOS 27.0 · arm64 · 10 cores"
+      },
+      {
+       "key": "cluster.desk-a.memory",
+       "type": "info",
+       "label": "Memory",
+       "value": "6.2 of 16 GB free"
+      },
+      {
+       "key": "cluster.desk-a.disk",
+       "type": "info",
+       "label": "Disk",
+       "value": "81 of 460.4 GB free"
+      },
+      {
+       "key": "cluster.desk-a.gpu",
+       "type": "info",
+       "label": "GPU",
+       "value": "Apple M4"
+      },
+      {
+       "key": "cluster.desk-a.xcode",
+       "type": "info",
+       "label": "Xcode",
+       "value": "27.3"
+      },
+      {
+       "key": "cluster.desk-a.simulators",
+       "type": "info",
+       "label": "Simulator runtimes",
+       "value": "iOS 27.1"
+      },
+      {
+       "key": "cluster.desk-a.toolchain",
+       "type": "info",
+       "label": "Build tools",
+       "value": "swift"
+      },
+      {
+       "key": "cluster.desk-a.capabilities",
+       "type": "info",
+       "label": "Capabilities",
+       "value": "macos, xcode"
+      },
+      {
+       "key": "cluster.desk-a.signin.claude",
+       "type": "info",
+       "label": "Claude Code",
+       "value": "Signed in · takes sessions"
+      },
+      {
+       "key": "cluster.verify.desk-a.claude",
+       "type": "action",
+       "label": "Check Claude Code Sign-In"
+      },
+      {
+       "key": "cluster.desk-a.signin.copilot",
+       "type": "info",
+       "label": "Copilot",
+       "value": "Expired · sign in again on Desk A",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.verify.desk-a.copilot",
+       "type": "action",
+       "label": "Check Copilot Sign-In"
+      },
+      {
+       "key": "cluster.desk-a.signin.codex",
+       "type": "info",
+       "label": "Codex",
+       "value": "Not signed in · sign in on Desk A to take sessions"
+      },
+      {
+       "key": "cluster.verify.desk-a.codex",
+       "type": "action",
+       "label": "Check Codex Sign-In"
+      },
+      {
+       "key": "cluster.desk-a.signin.antigravity",
+       "type": "info",
+       "label": "Antigravity",
+       "value": "Not checked · takes no sessions"
+      },
+      {
+       "key": "cluster.verify.desk-a.antigravity",
+       "type": "action",
+       "label": "Check Antigravity Sign-In"
+      },
+      {
+       "key": "cluster.check.desk-a",
+       "type": "action",
+       "label": "Check Again",
+       "help": "Reads the system, tools and sign-ins on the device again."
+      },
+      {
+       "key": "cluster.cordon.desk-a",
+       "type": "action",
+       "label": "Cordon",
+       "help": "No new work goes to it. Running work continues."
+      },
+      {
+       "key": "cluster.drain.desk-a",
+       "type": "action",
+       "label": "Drain",
+       "help": "Stops new work and lets running work finish.",
+       "confirmation": "Work still running on Desk A after 10 minutes is cancelled."
+      }
+     ],
+     "scopeLabel": "Desk A"
+    },
+    {
+     "id": "member.d0",
+     "title": "Device 0 waiting",
+     "link": true,
+     "summary": "Offline · 1.1.9 · Linux member · Jobs, Storage",
+     "fields": [
+      {
+       "key": "cluster.d0.state",
+       "type": "info",
+       "label": "Status",
+       "value": "Offline · last seen 3 min ago",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.d0.roles",
+       "type": "info",
+       "label": "Does",
+       "value": "Jobs, Storage"
+      },
+      {
+       "key": "cluster.d0.version",
+       "type": "info",
+       "label": "Version",
+       "value": "1.1.9"
+      },
+      {
+       "key": "cluster.d0.capabilities",
+       "type": "info",
+       "label": "Capabilities",
+       "value": "linux"
+      },
+      {
+       "key": "cluster.d0.signins",
+       "type": "info",
+       "label": "AI sign-ins",
+       "value": "None. Linux members take no AI sessions."
+      },
+      {
+       "key": "cluster.check.d0",
+       "type": "action",
+       "label": "Check Again",
+       "help": "Reads the system, tools and sign-ins on the device again."
+      },
+      {
+       "key": "cluster.cordon.d0",
+       "type": "action",
+       "label": "Cordon",
+       "help": "No new work goes to it. Running work continues."
+      },
+      {
+       "key": "cluster.drain.d0",
+       "type": "action",
+       "label": "Drain",
+       "help": "Stops new work and lets running work finish.",
+       "confirmation": "Work still running on Device 0 waiting after 10 minutes is cancelled."
+      },
+      {
+       "key": "cluster.remove.d0",
+       "type": "action",
+       "label": "Remove Device 0 waiting…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "d0",
+        "name": "Device 0 waiting",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": false
+       }
+      },
+      {
+       "key": "cluster.removeLost.d0",
+       "type": "action",
+       "label": "Remove as Lost or Stolen…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "d0",
+        "name": "Device 0 waiting",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": true
+       }
+      }
+     ],
+     "scopeLabel": "Device 0 waiting"
+    },
+    {
+     "id": "member.d1",
+     "title": "Device 1 waiting",
+     "link": true,
+     "summary": "Offline · 1.2.0 (3) · Linux member · Jobs, Storage",
+     "fields": [
+      {
+       "key": "cluster.d1.state",
+       "type": "info",
+       "label": "Status",
+       "value": "Offline · last seen 3 min ago",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.d1.roles",
+       "type": "info",
+       "label": "Does",
+       "value": "Jobs, Storage"
+      },
+      {
+       "key": "cluster.d1.version",
+       "type": "info",
+       "label": "Version",
+       "value": "1.2.0 (3)"
+      },
+      {
+       "key": "cluster.d1.capabilities",
+       "type": "info",
+       "label": "Capabilities",
+       "value": "linux"
+      },
+      {
+       "key": "cluster.d1.signins",
+       "type": "info",
+       "label": "AI sign-ins",
+       "value": "None. Linux members take no AI sessions."
+      },
+      {
+       "key": "cluster.check.d1",
+       "type": "action",
+       "label": "Check Again",
+       "help": "Reads the system, tools and sign-ins on the device again."
+      },
+      {
+       "key": "cluster.cordon.d1",
+       "type": "action",
+       "label": "Cordon",
+       "help": "No new work goes to it. Running work continues."
+      },
+      {
+       "key": "cluster.drain.d1",
+       "type": "action",
+       "label": "Drain",
+       "help": "Stops new work and lets running work finish.",
+       "confirmation": "Work still running on Device 1 waiting after 10 minutes is cancelled."
+      },
+      {
+       "key": "cluster.remove.d1",
+       "type": "action",
+       "label": "Remove Device 1 waiting…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "d1",
+        "name": "Device 1 waiting",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": false
+       }
+      },
+      {
+       "key": "cluster.removeLost.d1",
+       "type": "action",
+       "label": "Remove as Lost or Stolen…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "d1",
+        "name": "Device 1 waiting",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": true
+       }
+      }
+     ],
+     "scopeLabel": "Device 1 waiting"
+    },
+    {
+     "id": "member.d2",
+     "title": "Device 2 held",
+     "link": true,
+     "summary": "Offline · abc1234-dirty · Linux member · Jobs, Storage",
+     "fields": [
+      {
+       "key": "cluster.d2.state",
+       "type": "info",
+       "label": "Status",
+       "value": "Offline · last seen 3 min ago",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.d2.roles",
+       "type": "info",
+       "label": "Does",
+       "value": "Jobs, Storage"
+      },
+      {
+       "key": "cluster.d2.version",
+       "type": "info",
+       "label": "Version",
+       "value": "abc1234-dirty"
+      },
+      {
+       "key": "cluster.d2.capabilities",
+       "type": "info",
+       "label": "Capabilities",
+       "value": "linux"
+      },
+      {
+       "key": "cluster.d2.signins",
+       "type": "info",
+       "label": "AI sign-ins",
+       "value": "None. Linux members take no AI sessions."
+      },
+      {
+       "key": "cluster.check.d2",
+       "type": "action",
+       "label": "Check Again",
+       "help": "Reads the system, tools and sign-ins on the device again."
+      },
+      {
+       "key": "cluster.cordon.d2",
+       "type": "action",
+       "label": "Cordon",
+       "help": "No new work goes to it. Running work continues."
+      },
+      {
+       "key": "cluster.drain.d2",
+       "type": "action",
+       "label": "Drain",
+       "help": "Stops new work and lets running work finish.",
+       "confirmation": "Work still running on Device 2 held after 10 minutes is cancelled."
+      },
+      {
+       "key": "cluster.remove.d2",
+       "type": "action",
+       "label": "Remove Device 2 held…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "d2",
+        "name": "Device 2 held",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": false
+       }
+      },
+      {
+       "key": "cluster.removeLost.d2",
+       "type": "action",
+       "label": "Remove as Lost or Stolen…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "d2",
+        "name": "Device 2 held",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": true
+       }
+      }
+     ],
+     "scopeLabel": "Device 2 held"
+    },
+    {
+     "id": "member.d3",
+     "title": "Device 3 offline",
+     "link": true,
+     "summary": "Offline · 1.1.9 · Linux member · Jobs, Storage",
+     "fields": [
+      {
+       "key": "cluster.d3.state",
+       "type": "info",
+       "label": "Status",
+       "value": "Offline · last seen 3 min ago",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.d3.roles",
+       "type": "info",
+       "label": "Does",
+       "value": "Jobs, Storage"
+      },
+      {
+       "key": "cluster.d3.version",
+       "type": "info",
+       "label": "Version",
+       "value": "1.1.9"
+      },
+      {
+       "key": "cluster.d3.capabilities",
+       "type": "info",
+       "label": "Capabilities",
+       "value": "linux"
+      },
+      {
+       "key": "cluster.d3.signins",
+       "type": "info",
+       "label": "AI sign-ins",
+       "value": "None. Linux members take no AI sessions."
+      },
+      {
+       "key": "cluster.check.d3",
+       "type": "action",
+       "label": "Check Again",
+       "help": "Reads the system, tools and sign-ins on the device again."
+      },
+      {
+       "key": "cluster.cordon.d3",
+       "type": "action",
+       "label": "Cordon",
+       "help": "No new work goes to it. Running work continues."
+      },
+      {
+       "key": "cluster.drain.d3",
+       "type": "action",
+       "label": "Drain",
+       "help": "Stops new work and lets running work finish.",
+       "confirmation": "Work still running on Device 3 offline after 10 minutes is cancelled."
+      },
+      {
+       "key": "cluster.remove.d3",
+       "type": "action",
+       "label": "Remove Device 3 offline…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "d3",
+        "name": "Device 3 offline",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": false
+       }
+      },
+      {
+       "key": "cluster.removeLost.d3",
+       "type": "action",
+       "label": "Remove as Lost or Stolen…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "d3",
+        "name": "Device 3 offline",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": true
+       }
+      }
+     ],
+     "scopeLabel": "Device 3 offline"
+    },
+    {
+     "id": "member.d4",
+     "title": "Device 4 separate",
+     "link": true,
+     "summary": "Offline · 1.2.0 (3) · Linux member · Jobs, Storage",
+     "fields": [
+      {
+       "key": "cluster.d4.state",
+       "type": "info",
+       "label": "Status",
+       "value": "Offline · last seen 3 min ago",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.d4.roles",
+       "type": "info",
+       "label": "Does",
+       "value": "Jobs, Storage"
+      },
+      {
+       "key": "cluster.d4.version",
+       "type": "info",
+       "label": "Version",
+       "value": "1.2.0 (3)"
+      },
+      {
+       "key": "cluster.d4.capabilities",
+       "type": "info",
+       "label": "Capabilities",
+       "value": "linux"
+      },
+      {
+       "key": "cluster.d4.signins",
+       "type": "info",
+       "label": "AI sign-ins",
+       "value": "None. Linux members take no AI sessions."
+      },
+      {
+       "key": "cluster.check.d4",
+       "type": "action",
+       "label": "Check Again",
+       "help": "Reads the system, tools and sign-ins on the device again."
+      },
+      {
+       "key": "cluster.cordon.d4",
+       "type": "action",
+       "label": "Cordon",
+       "help": "No new work goes to it. Running work continues."
+      },
+      {
+       "key": "cluster.drain.d4",
+       "type": "action",
+       "label": "Drain",
+       "help": "Stops new work and lets running work finish.",
+       "confirmation": "Work still running on Device 4 separate after 10 minutes is cancelled."
+      },
+      {
+       "key": "cluster.remove.d4",
+       "type": "action",
+       "label": "Remove Device 4 separate…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "d4",
+        "name": "Device 4 separate",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": false
+       }
+      },
+      {
+       "key": "cluster.removeLost.d4",
+       "type": "action",
+       "label": "Remove as Lost or Stolen…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "d4",
+        "name": "Device 4 separate",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": true
+       }
+      }
+     ],
+     "scopeLabel": "Device 4 separate"
+    },
+    {
+     "id": "member.d5",
+     "title": "Device 5 fetching",
+     "link": true,
+     "summary": "Offline · abc1234-dirty · Linux member · Jobs, Storage",
+     "fields": [
+      {
+       "key": "cluster.d5.state",
+       "type": "info",
+       "label": "Status",
+       "value": "Offline · last seen 3 min ago",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.d5.roles",
+       "type": "info",
+       "label": "Does",
+       "value": "Jobs, Storage"
+      },
+      {
+       "key": "cluster.d5.version",
+       "type": "info",
+       "label": "Version",
+       "value": "abc1234-dirty"
+      },
+      {
+       "key": "cluster.d5.capabilities",
+       "type": "info",
+       "label": "Capabilities",
+       "value": "linux"
+      },
+      {
+       "key": "cluster.d5.signins",
+       "type": "info",
+       "label": "AI sign-ins",
+       "value": "None. Linux members take no AI sessions."
+      },
+      {
+       "key": "cluster.check.d5",
+       "type": "action",
+       "label": "Check Again",
+       "help": "Reads the system, tools and sign-ins on the device again."
+      },
+      {
+       "key": "cluster.cordon.d5",
+       "type": "action",
+       "label": "Cordon",
+       "help": "No new work goes to it. Running work continues."
+      },
+      {
+       "key": "cluster.drain.d5",
+       "type": "action",
+       "label": "Drain",
+       "help": "Stops new work and lets running work finish.",
+       "confirmation": "Work still running on Device 5 fetching after 10 minutes is cancelled."
+      },
+      {
+       "key": "cluster.remove.d5",
+       "type": "action",
+       "label": "Remove Device 5 fetching…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "d5",
+        "name": "Device 5 fetching",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": false
+       }
+      },
+      {
+       "key": "cluster.removeLost.d5",
+       "type": "action",
+       "label": "Remove as Lost or Stolen…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "d5",
+        "name": "Device 5 fetching",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": true
+       }
+      }
+     ],
+     "scopeLabel": "Device 5 fetching"
+    },
+    {
+     "id": "member.d6",
+     "title": "Device 6 draining",
+     "link": true,
+     "summary": "Offline · 1.1.9 · Linux member · Jobs, Storage",
+     "fields": [
+      {
+       "key": "cluster.d6.state",
+       "type": "info",
+       "label": "Status",
+       "value": "Offline · last seen 3 min ago",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.d6.roles",
+       "type": "info",
+       "label": "Does",
+       "value": "Jobs, Storage"
+      },
+      {
+       "key": "cluster.d6.version",
+       "type": "info",
+       "label": "Version",
+       "value": "1.1.9"
+      },
+      {
+       "key": "cluster.d6.capabilities",
+       "type": "info",
+       "label": "Capabilities",
+       "value": "linux"
+      },
+      {
+       "key": "cluster.d6.signins",
+       "type": "info",
+       "label": "AI sign-ins",
+       "value": "None. Linux members take no AI sessions."
+      },
+      {
+       "key": "cluster.check.d6",
+       "type": "action",
+       "label": "Check Again",
+       "help": "Reads the system, tools and sign-ins on the device again."
+      },
+      {
+       "key": "cluster.cordon.d6",
+       "type": "action",
+       "label": "Cordon",
+       "help": "No new work goes to it. Running work continues."
+      },
+      {
+       "key": "cluster.drain.d6",
+       "type": "action",
+       "label": "Drain",
+       "help": "Stops new work and lets running work finish.",
+       "confirmation": "Work still running on Device 6 draining after 10 minutes is cancelled."
+      },
+      {
+       "key": "cluster.remove.d6",
+       "type": "action",
+       "label": "Remove Device 6 draining…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "d6",
+        "name": "Device 6 draining",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": false
+       }
+      },
+      {
+       "key": "cluster.removeLost.d6",
+       "type": "action",
+       "label": "Remove as Lost or Stolen…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "d6",
+        "name": "Device 6 draining",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": true
+       }
+      }
+     ],
+     "scopeLabel": "Device 6 draining"
+    },
+    {
+     "id": "member.d7",
+     "title": "Device 7 installing",
+     "link": true,
+     "summary": "Offline · 1.2.0 (3) · Linux member · Jobs, Storage",
+     "fields": [
+      {
+       "key": "cluster.d7.state",
+       "type": "info",
+       "label": "Status",
+       "value": "Offline · last seen 3 min ago",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.d7.roles",
+       "type": "info",
+       "label": "Does",
+       "value": "Jobs, Storage"
+      },
+      {
+       "key": "cluster.d7.version",
+       "type": "info",
+       "label": "Version",
+       "value": "1.2.0 (3)"
+      },
+      {
+       "key": "cluster.d7.capabilities",
+       "type": "info",
+       "label": "Capabilities",
+       "value": "linux"
+      },
+      {
+       "key": "cluster.d7.signins",
+       "type": "info",
+       "label": "AI sign-ins",
+       "value": "None. Linux members take no AI sessions."
+      },
+      {
+       "key": "cluster.check.d7",
+       "type": "action",
+       "label": "Check Again",
+       "help": "Reads the system, tools and sign-ins on the device again."
+      },
+      {
+       "key": "cluster.cordon.d7",
+       "type": "action",
+       "label": "Cordon",
+       "help": "No new work goes to it. Running work continues."
+      },
+      {
+       "key": "cluster.drain.d7",
+       "type": "action",
+       "label": "Drain",
+       "help": "Stops new work and lets running work finish.",
+       "confirmation": "Work still running on Device 7 installing after 10 minutes is cancelled."
+      },
+      {
+       "key": "cluster.remove.d7",
+       "type": "action",
+       "label": "Remove Device 7 installing…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "d7",
+        "name": "Device 7 installing",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": false
+       }
+      },
+      {
+       "key": "cluster.removeLost.d7",
+       "type": "action",
+       "label": "Remove as Lost or Stolen…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "d7",
+        "name": "Device 7 installing",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": true
+       }
+      }
+     ],
+     "scopeLabel": "Device 7 installing"
+    },
+    {
+     "id": "member.d8",
+     "title": "Device 8 checking",
+     "link": true,
+     "summary": "Offline · abc1234-dirty · Linux member · Jobs, Storage",
+     "fields": [
+      {
+       "key": "cluster.d8.state",
+       "type": "info",
+       "label": "Status",
+       "value": "Offline · last seen 3 min ago",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.d8.roles",
+       "type": "info",
+       "label": "Does",
+       "value": "Jobs, Storage"
+      },
+      {
+       "key": "cluster.d8.version",
+       "type": "info",
+       "label": "Version",
+       "value": "abc1234-dirty"
+      },
+      {
+       "key": "cluster.d8.capabilities",
+       "type": "info",
+       "label": "Capabilities",
+       "value": "linux"
+      },
+      {
+       "key": "cluster.d8.signins",
+       "type": "info",
+       "label": "AI sign-ins",
+       "value": "None. Linux members take no AI sessions."
+      },
+      {
+       "key": "cluster.check.d8",
+       "type": "action",
+       "label": "Check Again",
+       "help": "Reads the system, tools and sign-ins on the device again."
+      },
+      {
+       "key": "cluster.cordon.d8",
+       "type": "action",
+       "label": "Cordon",
+       "help": "No new work goes to it. Running work continues."
+      },
+      {
+       "key": "cluster.drain.d8",
+       "type": "action",
+       "label": "Drain",
+       "help": "Stops new work and lets running work finish.",
+       "confirmation": "Work still running on Device 8 checking after 10 minutes is cancelled."
+      },
+      {
+       "key": "cluster.remove.d8",
+       "type": "action",
+       "label": "Remove Device 8 checking…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "d8",
+        "name": "Device 8 checking",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": false
+       }
+      },
+      {
+       "key": "cluster.removeLost.d8",
+       "type": "action",
+       "label": "Remove as Lost or Stolen…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "d8",
+        "name": "Device 8 checking",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": true
+       }
+      }
+     ],
+     "scopeLabel": "Device 8 checking"
+    },
+    {
+     "id": "member.d9",
+     "title": "Device 9 soaking",
+     "link": true,
+     "summary": "Offline · 1.1.9 · Linux member · Jobs, Storage",
+     "fields": [
+      {
+       "key": "cluster.d9.state",
+       "type": "info",
+       "label": "Status",
+       "value": "Offline · last seen 3 min ago",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.d9.roles",
+       "type": "info",
+       "label": "Does",
+       "value": "Jobs, Storage"
+      },
+      {
+       "key": "cluster.d9.version",
+       "type": "info",
+       "label": "Version",
+       "value": "1.1.9"
+      },
+      {
+       "key": "cluster.d9.capabilities",
+       "type": "info",
+       "label": "Capabilities",
+       "value": "linux"
+      },
+      {
+       "key": "cluster.d9.signins",
+       "type": "info",
+       "label": "AI sign-ins",
+       "value": "None. Linux members take no AI sessions."
+      },
+      {
+       "key": "cluster.check.d9",
+       "type": "action",
+       "label": "Check Again",
+       "help": "Reads the system, tools and sign-ins on the device again."
+      },
+      {
+       "key": "cluster.cordon.d9",
+       "type": "action",
+       "label": "Cordon",
+       "help": "No new work goes to it. Running work continues."
+      },
+      {
+       "key": "cluster.drain.d9",
+       "type": "action",
+       "label": "Drain",
+       "help": "Stops new work and lets running work finish.",
+       "confirmation": "Work still running on Device 9 soaking after 10 minutes is cancelled."
+      },
+      {
+       "key": "cluster.remove.d9",
+       "type": "action",
+       "label": "Remove Device 9 soaking…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "d9",
+        "name": "Device 9 soaking",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": false
+       }
+      },
+      {
+       "key": "cluster.removeLost.d9",
+       "type": "action",
+       "label": "Remove as Lost or Stolen…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "d9",
+        "name": "Device 9 soaking",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": true
+       }
+      }
+     ],
+     "scopeLabel": "Device 9 soaking"
+    },
+    {
+     "id": "member.d10",
+     "title": "Device 10 reverting",
+     "link": true,
+     "summary": "Offline · 1.2.0 (3) · Linux member · Jobs, Storage",
+     "fields": [
+      {
+       "key": "cluster.d10.state",
+       "type": "info",
+       "label": "Status",
+       "value": "Offline · last seen 3 min ago",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.d10.roles",
+       "type": "info",
+       "label": "Does",
+       "value": "Jobs, Storage"
+      },
+      {
+       "key": "cluster.d10.version",
+       "type": "info",
+       "label": "Version",
+       "value": "1.2.0 (3)"
+      },
+      {
+       "key": "cluster.d10.capabilities",
+       "type": "info",
+       "label": "Capabilities",
+       "value": "linux"
+      },
+      {
+       "key": "cluster.d10.signins",
+       "type": "info",
+       "label": "AI sign-ins",
+       "value": "None. Linux members take no AI sessions."
+      },
+      {
+       "key": "cluster.check.d10",
+       "type": "action",
+       "label": "Check Again",
+       "help": "Reads the system, tools and sign-ins on the device again."
+      },
+      {
+       "key": "cluster.cordon.d10",
+       "type": "action",
+       "label": "Cordon",
+       "help": "No new work goes to it. Running work continues."
+      },
+      {
+       "key": "cluster.drain.d10",
+       "type": "action",
+       "label": "Drain",
+       "help": "Stops new work and lets running work finish.",
+       "confirmation": "Work still running on Device 10 reverting after 10 minutes is cancelled."
+      },
+      {
+       "key": "cluster.remove.d10",
+       "type": "action",
+       "label": "Remove Device 10 reverting…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "d10",
+        "name": "Device 10 reverting",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": false
+       }
+      },
+      {
+       "key": "cluster.removeLost.d10",
+       "type": "action",
+       "label": "Remove as Lost or Stolen…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "d10",
+        "name": "Device 10 reverting",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": true
+       }
+      }
+     ],
+     "scopeLabel": "Device 10 reverting"
+    },
+    {
+     "id": "member.d11",
+     "title": "Device 11 done",
+     "link": true,
+     "summary": "Offline · abc1234-dirty · Linux member · Jobs, Storage",
+     "fields": [
+      {
+       "key": "cluster.d11.state",
+       "type": "info",
+       "label": "Status",
+       "value": "Offline · last seen 3 min ago",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.d11.roles",
+       "type": "info",
+       "label": "Does",
+       "value": "Jobs, Storage"
+      },
+      {
+       "key": "cluster.d11.version",
+       "type": "info",
+       "label": "Version",
+       "value": "abc1234-dirty"
+      },
+      {
+       "key": "cluster.d11.capabilities",
+       "type": "info",
+       "label": "Capabilities",
+       "value": "linux"
+      },
+      {
+       "key": "cluster.d11.signins",
+       "type": "info",
+       "label": "AI sign-ins",
+       "value": "None. Linux members take no AI sessions."
+      },
+      {
+       "key": "cluster.check.d11",
+       "type": "action",
+       "label": "Check Again",
+       "help": "Reads the system, tools and sign-ins on the device again."
+      },
+      {
+       "key": "cluster.cordon.d11",
+       "type": "action",
+       "label": "Cordon",
+       "help": "No new work goes to it. Running work continues."
+      },
+      {
+       "key": "cluster.drain.d11",
+       "type": "action",
+       "label": "Drain",
+       "help": "Stops new work and lets running work finish.",
+       "confirmation": "Work still running on Device 11 done after 10 minutes is cancelled."
+      },
+      {
+       "key": "cluster.remove.d11",
+       "type": "action",
+       "label": "Remove Device 11 done…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "d11",
+        "name": "Device 11 done",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": false
+       }
+      },
+      {
+       "key": "cluster.removeLost.d11",
+       "type": "action",
+       "label": "Remove as Lost or Stolen…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "d11",
+        "name": "Device 11 done",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": true
+       }
+      }
+     ],
+     "scopeLabel": "Device 11 done"
+    },
+    {
+     "id": "member.d12",
+     "title": "Device 12 failed",
+     "link": true,
+     "summary": "Offline · 1.1.9 · Linux member · Jobs, Storage",
+     "fields": [
+      {
+       "key": "cluster.d12.state",
+       "type": "info",
+       "label": "Status",
+       "value": "Offline · last seen 3 min ago",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.d12.roles",
+       "type": "info",
+       "label": "Does",
+       "value": "Jobs, Storage"
+      },
+      {
+       "key": "cluster.d12.version",
+       "type": "info",
+       "label": "Version",
+       "value": "1.1.9"
+      },
+      {
+       "key": "cluster.d12.capabilities",
+       "type": "info",
+       "label": "Capabilities",
+       "value": "linux"
+      },
+      {
+       "key": "cluster.d12.signins",
+       "type": "info",
+       "label": "AI sign-ins",
+       "value": "None. Linux members take no AI sessions."
+      },
+      {
+       "key": "cluster.check.d12",
+       "type": "action",
+       "label": "Check Again",
+       "help": "Reads the system, tools and sign-ins on the device again."
+      },
+      {
+       "key": "cluster.cordon.d12",
+       "type": "action",
+       "label": "Cordon",
+       "help": "No new work goes to it. Running work continues."
+      },
+      {
+       "key": "cluster.drain.d12",
+       "type": "action",
+       "label": "Drain",
+       "help": "Stops new work and lets running work finish.",
+       "confirmation": "Work still running on Device 12 failed after 10 minutes is cancelled."
+      },
+      {
+       "key": "cluster.remove.d12",
+       "type": "action",
+       "label": "Remove Device 12 failed…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "d12",
+        "name": "Device 12 failed",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": false
+       }
+      },
+      {
+       "key": "cluster.removeLost.d12",
+       "type": "action",
+       "label": "Remove as Lost or Stolen…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "d12",
+        "name": "Device 12 failed",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": true
+       }
+      }
+     ],
+     "scopeLabel": "Device 12 failed"
+    },
+    {
+     "id": "approvers",
+     "title": "Who can approve",
+     "footer": "Desk A can always approve. Another device signs with its own Face ID, Touch ID or Windows Hello key.",
+     "fields": [
+      {
+       "key": "cluster.enroll",
+       "type": "action",
+       "label": "Use This Device to Approve…",
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "enroll",
+        "host": "Desk A"
+       }
+      }
+     ],
+     "scopeLabel": "All devices"
+    }
+   ]
+  },
+  {
+   "view": {
+    "name": "Home",
+    "epoch": 7,
+    "coordinator": "desk-a",
+    "recoveryKey": false,
+    "local": false,
+    "now": 1766300000000,
+    "devices": [
+     {
+      "id": "desk-a",
+      "name": "Desk A",
+      "publicKey": "a4ayc/80/OGda4BO/1o/V0etpOqiLx1JwB5S3beHW0s=",
+      "tier": "member",
+      "roles": [
+       "coordinator",
+       "executor",
+       "runner"
+      ],
+      "state": "ready",
+      "protocol": 1,
+      "capabilities": [
+       "macos",
+       "xcode"
+      ],
+      "signins": {
+       "claude": "verified",
+       "copilot": "expired",
+       "codex": "signed-out"
+      },
+      "probe": {
+       "os": "macOS",
+       "osVersion": "27.0",
+       "arch": "arm64",
+       "cores": 10,
+       "totalRamGB": 16,
+       "freeRamGB": 6.24,
+       "disk": {
+        "totalGB": 460.4,
+        "freeGB": 81
+       },
+       "gpu": "Apple M4",
+       "xcode": [
+        "27.3"
+       ],
+       "simulatorRuntimes": [
+        "iOS 27.1"
+       ],
+       "toolchain": [
+        "swift"
+       ],
+       "docker": {
+        "engine": null
+       },
+       "pendingManualSteps": []
+      },
+      "lastSeen": 1766300000000,
+      "settings": false
+     },
+     {
+      "id": "d12",
+      "name": "Device 12 failed",
+      "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+      "tier": "linux-member",
+      "roles": [
+       "executor",
+       "storage"
+      ],
+      "state": "ready",
+      "protocol": 1,
+      "capabilities": [
+       "linux"
+      ],
+      "signins": {},
+      "probe": {
+       "build": "v1.1.9"
+      },
+      "lastSeen": 1766299800000,
+      "settings": false
+     }
+    ],
+    "requests": [],
+    "approvers": [],
+    "approverRequests": [],
+    "secrets": [],
+    "audit": [],
+    "auditProblem": "",
+    "leases": [],
+    "holds": [],
+    "share": [],
+    "workers": [],
+    "upgrade": {
+     "rollout": {
+      "id": "u",
+      "build": {
+       "id": "v1.2.0-3-g0a1b2c3",
+       "date": "2026-12-23T10:00:00Z",
+       "digest": "d",
+       "platform": "macos"
+      },
+      "state": "paused",
+      "reason": "Desk B: The new build didn't start",
+      "startedAt": 1766300000000,
+      "only": null,
+      "devices": {
+       "d0": {
+        "step": "waiting",
+        "detail": "",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d1": {
+        "step": "waiting",
+        "detail": "Waits until another device runs it",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d2": {
+        "step": "held",
+        "detail": "measuring",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d3": {
+        "step": "offline",
+        "detail": "",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d4": {
+        "step": "separate",
+        "detail": "Update its container image",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d5": {
+        "step": "fetching",
+        "detail": "",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d6": {
+        "step": "draining",
+        "detail": "",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d7": {
+        "step": "installing",
+        "detail": "Waiting for a turn",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d8": {
+        "step": "checking",
+        "detail": "",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d9": {
+        "step": "soaking",
+        "detail": "",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d10": {
+        "step": "reverting",
+        "detail": "It lost xcode",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d11": {
+        "step": "done",
+        "detail": "",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d12": {
+        "step": "failed",
+        "detail": "The new build didn't start",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       }
+      }
+     },
+     "offer": {
+      "key": "upgrade.build",
+      "label": "Upgrade to 1.2.0 (3)",
+      "value": "{}",
+      "revision": 6
+     },
+     "build": "v1.2.0-3-g0a1b2c3"
+    }
+   },
+   "sections": [
+    {
+     "id": "cluster",
+     "title": "Home",
+     "fields": [
+      {
+       "key": "cluster.topology",
+       "type": "info",
+       "label": "Devices",
+       "value": "2 devices · coordinated by Desk A"
+      },
+      {
+       "key": "cluster.recovery",
+       "type": "info",
+       "label": "Recovery key",
+       "value": "Not created. In a terminal on Desk A, run: cantrip cluster recovery-key --out FILE",
+       "tone": "warning"
+      }
+     ],
+     "scopeLabel": "All devices"
+    },
+    {
+     "id": "upgrade",
+     "title": "Upgrade",
+     "fields": [
+      {
+       "key": "cluster.upgrade.status",
+       "type": "info",
+       "label": "Status",
+       "value": "Paused · Desk B: The new build didn't start",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.upgrade.device.d12",
+       "type": "info",
+       "label": "Device 12 failed",
+       "value": "Not upgraded · The new build didn't start",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.upgradeResume",
+       "type": "action",
+       "label": "Resume Upgrade",
+       "help": "A device that failed is tried again."
+      },
+      {
+       "key": "cluster.upgradeAbort",
+       "type": "action",
+       "label": "Stop Upgrade",
+       "confirmation": "Devices that already have 1.2.0 (3) keep it. The others stay as they are.",
+       "destructive": true
+      }
+     ],
+     "scopeLabel": "All devices"
+    },
+    {
+     "id": "member.desk-a",
+     "title": "Desk A",
+     "link": true,
+     "summary": "Ready · Coordinator, Jobs, AI sessions",
+     "fields": [
+      {
+       "key": "cluster.desk-a.state",
+       "type": "info",
+       "label": "Status",
+       "value": "Ready"
+      },
+      {
+       "key": "cluster.desk-a.roles",
+       "type": "info",
+       "label": "Does",
+       "value": "Coordinator, Jobs, AI sessions"
+      },
+      {
+       "key": "cluster.desk-a.system",
+       "type": "info",
+       "label": "System",
+       "value": "macOS 27.0 · arm64 · 10 cores"
+      },
+      {
+       "key": "cluster.desk-a.memory",
+       "type": "info",
+       "label": "Memory",
+       "value": "6.2 of 16 GB free"
+      },
+      {
+       "key": "cluster.desk-a.disk",
+       "type": "info",
+       "label": "Disk",
+       "value": "81 of 460.4 GB free"
+      },
+      {
+       "key": "cluster.desk-a.gpu",
+       "type": "info",
+       "label": "GPU",
+       "value": "Apple M4"
+      },
+      {
+       "key": "cluster.desk-a.xcode",
+       "type": "info",
+       "label": "Xcode",
+       "value": "27.3"
+      },
+      {
+       "key": "cluster.desk-a.simulators",
+       "type": "info",
+       "label": "Simulator runtimes",
+       "value": "iOS 27.1"
+      },
+      {
+       "key": "cluster.desk-a.toolchain",
+       "type": "info",
+       "label": "Build tools",
+       "value": "swift"
+      },
+      {
+       "key": "cluster.desk-a.capabilities",
+       "type": "info",
+       "label": "Capabilities",
+       "value": "macos, xcode"
+      },
+      {
+       "key": "cluster.desk-a.signin.claude",
+       "type": "info",
+       "label": "Claude Code",
+       "value": "Signed in · takes sessions"
+      },
+      {
+       "key": "cluster.verify.desk-a.claude",
+       "type": "action",
+       "label": "Check Claude Code Sign-In"
+      },
+      {
+       "key": "cluster.desk-a.signin.copilot",
+       "type": "info",
+       "label": "Copilot",
+       "value": "Expired · sign in again on Desk A",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.verify.desk-a.copilot",
+       "type": "action",
+       "label": "Check Copilot Sign-In"
+      },
+      {
+       "key": "cluster.desk-a.signin.codex",
+       "type": "info",
+       "label": "Codex",
+       "value": "Not signed in · sign in on Desk A to take sessions"
+      },
+      {
+       "key": "cluster.verify.desk-a.codex",
+       "type": "action",
+       "label": "Check Codex Sign-In"
+      },
+      {
+       "key": "cluster.desk-a.signin.antigravity",
+       "type": "info",
+       "label": "Antigravity",
+       "value": "Not checked · takes no sessions"
+      },
+      {
+       "key": "cluster.verify.desk-a.antigravity",
+       "type": "action",
+       "label": "Check Antigravity Sign-In"
+      },
+      {
+       "key": "cluster.check.desk-a",
+       "type": "action",
+       "label": "Check Again",
+       "help": "Reads the system, tools and sign-ins on the device again."
+      },
+      {
+       "key": "cluster.cordon.desk-a",
+       "type": "action",
+       "label": "Cordon",
+       "help": "No new work goes to it. Running work continues."
+      },
+      {
+       "key": "cluster.drain.desk-a",
+       "type": "action",
+       "label": "Drain",
+       "help": "Stops new work and lets running work finish.",
+       "confirmation": "Work still running on Desk A after 10 minutes is cancelled."
+      }
+     ],
+     "scopeLabel": "Desk A"
+    },
+    {
+     "id": "member.d12",
+     "title": "Device 12 failed",
+     "link": true,
+     "summary": "Offline · 1.1.9 · Linux member · Jobs, Storage",
+     "fields": [
+      {
+       "key": "cluster.d12.state",
+       "type": "info",
+       "label": "Status",
+       "value": "Offline · last seen 3 min ago",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.d12.roles",
+       "type": "info",
+       "label": "Does",
+       "value": "Jobs, Storage"
+      },
+      {
+       "key": "cluster.d12.version",
+       "type": "info",
+       "label": "Version",
+       "value": "1.1.9"
+      },
+      {
+       "key": "cluster.d12.capabilities",
+       "type": "info",
+       "label": "Capabilities",
+       "value": "linux"
+      },
+      {
+       "key": "cluster.d12.signins",
+       "type": "info",
+       "label": "AI sign-ins",
+       "value": "None. Linux members take no AI sessions."
+      },
+      {
+       "key": "cluster.check.d12",
+       "type": "action",
+       "label": "Check Again",
+       "help": "Reads the system, tools and sign-ins on the device again."
+      },
+      {
+       "key": "cluster.cordon.d12",
+       "type": "action",
+       "label": "Cordon",
+       "help": "No new work goes to it. Running work continues."
+      },
+      {
+       "key": "cluster.drain.d12",
+       "type": "action",
+       "label": "Drain",
+       "help": "Stops new work and lets running work finish.",
+       "confirmation": "Work still running on Device 12 failed after 10 minutes is cancelled."
+      },
+      {
+       "key": "cluster.remove.d12",
+       "type": "action",
+       "label": "Remove Device 12 failed…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "d12",
+        "name": "Device 12 failed",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": false
+       }
+      },
+      {
+       "key": "cluster.removeLost.d12",
+       "type": "action",
+       "label": "Remove as Lost or Stolen…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "d12",
+        "name": "Device 12 failed",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": true
+       }
+      }
+     ],
+     "scopeLabel": "Device 12 failed"
+    },
+    {
+     "id": "approvers",
+     "title": "Who can approve",
+     "footer": "Desk A can always approve. Another device signs with its own Face ID, Touch ID or Windows Hello key.",
+     "fields": [
+      {
+       "key": "cluster.enroll",
+       "type": "action",
+       "label": "Use This Device to Approve…",
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "enroll",
+        "host": "Desk A"
+       }
+      }
+     ],
+     "scopeLabel": "All devices"
+    }
+   ]
+  },
+  {
+   "view": {
+    "name": "Home",
+    "epoch": 7,
+    "coordinator": "desk-a",
+    "recoveryKey": false,
+    "local": false,
+    "now": 1766300000000,
+    "devices": [
+     {
+      "id": "desk-a",
+      "name": "Desk A",
+      "publicKey": "a4ayc/80/OGda4BO/1o/V0etpOqiLx1JwB5S3beHW0s=",
+      "tier": "member",
+      "roles": [
+       "coordinator",
+       "executor",
+       "runner"
+      ],
+      "state": "ready",
+      "protocol": 1,
+      "capabilities": [
+       "macos",
+       "xcode"
+      ],
+      "signins": {
+       "claude": "verified",
+       "copilot": "expired",
+       "codex": "signed-out"
+      },
+      "probe": {
+       "os": "macOS",
+       "osVersion": "27.0",
+       "arch": "arm64",
+       "cores": 10,
+       "totalRamGB": 16,
+       "freeRamGB": 6.24,
+       "disk": {
+        "totalGB": 460.4,
+        "freeGB": 81
+       },
+       "gpu": "Apple M4",
+       "xcode": [
+        "27.3"
+       ],
+       "simulatorRuntimes": [
+        "iOS 27.1"
+       ],
+       "toolchain": [
+        "swift"
+       ],
+       "docker": {
+        "engine": null
+       },
+       "pendingManualSteps": []
+      },
+      "lastSeen": 1766300000000,
+      "settings": false
+     },
+     {
+      "id": "d12",
+      "name": "Device 12 failed",
+      "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+      "tier": "linux-member",
+      "roles": [
+       "executor",
+       "storage"
+      ],
+      "state": "ready",
+      "protocol": 1,
+      "capabilities": [
+       "linux"
+      ],
+      "signins": {},
+      "probe": {
+       "build": "v1.1.9"
+      },
+      "lastSeen": 1766299800000,
+      "settings": false
+     }
+    ],
+    "requests": [],
+    "approvers": [],
+    "approverRequests": [],
+    "secrets": [],
+    "audit": [],
+    "auditProblem": "",
+    "leases": [],
+    "holds": [],
+    "share": [],
+    "workers": [],
+    "upgrade": {
+     "rollout": {
+      "id": "u",
+      "build": {
+       "id": "v1.2.0-3-g0a1b2c3",
+       "date": "2026-12-23T10:00:00Z",
+       "digest": "d",
+       "platform": "macos"
+      },
+      "state": "done",
+      "reason": "",
+      "startedAt": 1766300000000,
+      "only": null,
+      "devices": {
+       "d0": {
+        "step": "waiting",
+        "detail": "",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d1": {
+        "step": "waiting",
+        "detail": "Waits until another device runs it",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d2": {
+        "step": "held",
+        "detail": "measuring",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d3": {
+        "step": "offline",
+        "detail": "",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d4": {
+        "step": "separate",
+        "detail": "Update its container image",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d5": {
+        "step": "fetching",
+        "detail": "",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d6": {
+        "step": "draining",
+        "detail": "",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d7": {
+        "step": "installing",
+        "detail": "Waiting for a turn",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d8": {
+        "step": "checking",
+        "detail": "",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d9": {
+        "step": "soaking",
+        "detail": "",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d10": {
+        "step": "reverting",
+        "detail": "It lost xcode",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d11": {
+        "step": "done",
+        "detail": "",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d12": {
+        "step": "failed",
+        "detail": "The new build didn't start",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       }
+      }
+     }
+    }
+   },
+   "sections": [
+    {
+     "id": "cluster",
+     "title": "Home",
+     "fields": [
+      {
+       "key": "cluster.topology",
+       "type": "info",
+       "label": "Devices",
+       "value": "2 devices · coordinated by Desk A"
+      },
+      {
+       "key": "cluster.recovery",
+       "type": "info",
+       "label": "Recovery key",
+       "value": "Not created. In a terminal on Desk A, run: cantrip cluster recovery-key --out FILE",
+       "tone": "warning"
+      }
+     ],
+     "scopeLabel": "All devices"
+    },
+    {
+     "id": "upgrade",
+     "title": "Upgrade",
+     "fields": [
+      {
+       "key": "cluster.upgrade.status",
+       "type": "info",
+       "label": "Status",
+       "value": "Finished · 1.2.0 (3)"
+      }
+     ],
+     "scopeLabel": "All devices"
+    },
+    {
+     "id": "member.desk-a",
+     "title": "Desk A",
+     "link": true,
+     "summary": "Ready · Coordinator, Jobs, AI sessions",
+     "fields": [
+      {
+       "key": "cluster.desk-a.state",
+       "type": "info",
+       "label": "Status",
+       "value": "Ready"
+      },
+      {
+       "key": "cluster.desk-a.roles",
+       "type": "info",
+       "label": "Does",
+       "value": "Coordinator, Jobs, AI sessions"
+      },
+      {
+       "key": "cluster.desk-a.system",
+       "type": "info",
+       "label": "System",
+       "value": "macOS 27.0 · arm64 · 10 cores"
+      },
+      {
+       "key": "cluster.desk-a.memory",
+       "type": "info",
+       "label": "Memory",
+       "value": "6.2 of 16 GB free"
+      },
+      {
+       "key": "cluster.desk-a.disk",
+       "type": "info",
+       "label": "Disk",
+       "value": "81 of 460.4 GB free"
+      },
+      {
+       "key": "cluster.desk-a.gpu",
+       "type": "info",
+       "label": "GPU",
+       "value": "Apple M4"
+      },
+      {
+       "key": "cluster.desk-a.xcode",
+       "type": "info",
+       "label": "Xcode",
+       "value": "27.3"
+      },
+      {
+       "key": "cluster.desk-a.simulators",
+       "type": "info",
+       "label": "Simulator runtimes",
+       "value": "iOS 27.1"
+      },
+      {
+       "key": "cluster.desk-a.toolchain",
+       "type": "info",
+       "label": "Build tools",
+       "value": "swift"
+      },
+      {
+       "key": "cluster.desk-a.capabilities",
+       "type": "info",
+       "label": "Capabilities",
+       "value": "macos, xcode"
+      },
+      {
+       "key": "cluster.desk-a.signin.claude",
+       "type": "info",
+       "label": "Claude Code",
+       "value": "Signed in · takes sessions"
+      },
+      {
+       "key": "cluster.verify.desk-a.claude",
+       "type": "action",
+       "label": "Check Claude Code Sign-In"
+      },
+      {
+       "key": "cluster.desk-a.signin.copilot",
+       "type": "info",
+       "label": "Copilot",
+       "value": "Expired · sign in again on Desk A",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.verify.desk-a.copilot",
+       "type": "action",
+       "label": "Check Copilot Sign-In"
+      },
+      {
+       "key": "cluster.desk-a.signin.codex",
+       "type": "info",
+       "label": "Codex",
+       "value": "Not signed in · sign in on Desk A to take sessions"
+      },
+      {
+       "key": "cluster.verify.desk-a.codex",
+       "type": "action",
+       "label": "Check Codex Sign-In"
+      },
+      {
+       "key": "cluster.desk-a.signin.antigravity",
+       "type": "info",
+       "label": "Antigravity",
+       "value": "Not checked · takes no sessions"
+      },
+      {
+       "key": "cluster.verify.desk-a.antigravity",
+       "type": "action",
+       "label": "Check Antigravity Sign-In"
+      },
+      {
+       "key": "cluster.check.desk-a",
+       "type": "action",
+       "label": "Check Again",
+       "help": "Reads the system, tools and sign-ins on the device again."
+      },
+      {
+       "key": "cluster.cordon.desk-a",
+       "type": "action",
+       "label": "Cordon",
+       "help": "No new work goes to it. Running work continues."
+      },
+      {
+       "key": "cluster.drain.desk-a",
+       "type": "action",
+       "label": "Drain",
+       "help": "Stops new work and lets running work finish.",
+       "confirmation": "Work still running on Desk A after 10 minutes is cancelled."
+      }
+     ],
+     "scopeLabel": "Desk A"
+    },
+    {
+     "id": "member.d12",
+     "title": "Device 12 failed",
+     "link": true,
+     "summary": "Offline · 1.1.9 · Linux member · Jobs, Storage",
+     "fields": [
+      {
+       "key": "cluster.d12.state",
+       "type": "info",
+       "label": "Status",
+       "value": "Offline · last seen 3 min ago",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.d12.roles",
+       "type": "info",
+       "label": "Does",
+       "value": "Jobs, Storage"
+      },
+      {
+       "key": "cluster.d12.version",
+       "type": "info",
+       "label": "Version",
+       "value": "1.1.9"
+      },
+      {
+       "key": "cluster.d12.capabilities",
+       "type": "info",
+       "label": "Capabilities",
+       "value": "linux"
+      },
+      {
+       "key": "cluster.d12.signins",
+       "type": "info",
+       "label": "AI sign-ins",
+       "value": "None. Linux members take no AI sessions."
+      },
+      {
+       "key": "cluster.check.d12",
+       "type": "action",
+       "label": "Check Again",
+       "help": "Reads the system, tools and sign-ins on the device again."
+      },
+      {
+       "key": "cluster.cordon.d12",
+       "type": "action",
+       "label": "Cordon",
+       "help": "No new work goes to it. Running work continues."
+      },
+      {
+       "key": "cluster.drain.d12",
+       "type": "action",
+       "label": "Drain",
+       "help": "Stops new work and lets running work finish.",
+       "confirmation": "Work still running on Device 12 failed after 10 minutes is cancelled."
+      },
+      {
+       "key": "cluster.remove.d12",
+       "type": "action",
+       "label": "Remove Device 12 failed…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "d12",
+        "name": "Device 12 failed",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": false
+       }
+      },
+      {
+       "key": "cluster.removeLost.d12",
+       "type": "action",
+       "label": "Remove as Lost or Stolen…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "d12",
+        "name": "Device 12 failed",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": true
+       }
+      }
+     ],
+     "scopeLabel": "Device 12 failed"
+    },
+    {
+     "id": "approvers",
+     "title": "Who can approve",
+     "footer": "Desk A can always approve. Another device signs with its own Face ID, Touch ID or Windows Hello key.",
+     "fields": [
+      {
+       "key": "cluster.enroll",
+       "type": "action",
+       "label": "Use This Device to Approve…",
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "enroll",
+        "host": "Desk A"
+       }
+      }
+     ],
+     "scopeLabel": "All devices"
+    }
+   ]
+  },
+  {
+   "view": {
+    "name": "Home",
+    "epoch": 7,
+    "coordinator": "desk-a",
+    "recoveryKey": false,
+    "local": false,
+    "now": 1766300000000,
+    "devices": [
+     {
+      "id": "desk-a",
+      "name": "Desk A",
+      "publicKey": "a4ayc/80/OGda4BO/1o/V0etpOqiLx1JwB5S3beHW0s=",
+      "tier": "member",
+      "roles": [
+       "coordinator",
+       "executor",
+       "runner"
+      ],
+      "state": "ready",
+      "protocol": 1,
+      "capabilities": [
+       "macos",
+       "xcode"
+      ],
+      "signins": {
+       "claude": "verified",
+       "copilot": "expired",
+       "codex": "signed-out"
+      },
+      "probe": {
+       "os": "macOS",
+       "osVersion": "27.0",
+       "arch": "arm64",
+       "cores": 10,
+       "totalRamGB": 16,
+       "freeRamGB": 6.24,
+       "disk": {
+        "totalGB": 460.4,
+        "freeGB": 81
+       },
+       "gpu": "Apple M4",
+       "xcode": [
+        "27.3"
+       ],
+       "simulatorRuntimes": [
+        "iOS 27.1"
+       ],
+       "toolchain": [
+        "swift"
+       ],
+       "docker": {
+        "engine": null
+       },
+       "pendingManualSteps": []
+      },
+      "lastSeen": 1766300000000,
+      "settings": false
+     },
+     {
+      "id": "d12",
+      "name": "Device 12 failed",
+      "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+      "tier": "linux-member",
+      "roles": [
+       "executor",
+       "storage"
+      ],
+      "state": "ready",
+      "protocol": 1,
+      "capabilities": [
+       "linux"
+      ],
+      "signins": {},
+      "probe": {
+       "build": "v1.1.9"
+      },
+      "lastSeen": 1766299800000,
+      "settings": false
+     }
+    ],
+    "requests": [],
+    "approvers": [],
+    "approverRequests": [],
+    "secrets": [],
+    "audit": [],
+    "auditProblem": "",
+    "leases": [],
+    "holds": [],
+    "share": [],
+    "workers": [],
+    "upgrade": {
+     "rollout": {
+      "id": "u",
+      "build": {
+       "id": "v1.2.0-3-g0a1b2c3",
+       "date": "2026-12-23T10:00:00Z",
+       "digest": "d",
+       "platform": "macos"
+      },
+      "state": "aborted",
+      "reason": "",
+      "startedAt": 1766300000000,
+      "only": null,
+      "devices": {
+       "d0": {
+        "step": "waiting",
+        "detail": "",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d1": {
+        "step": "waiting",
+        "detail": "Waits until another device runs it",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d2": {
+        "step": "held",
+        "detail": "measuring",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d3": {
+        "step": "offline",
+        "detail": "",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d4": {
+        "step": "separate",
+        "detail": "Update its container image",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d5": {
+        "step": "fetching",
+        "detail": "",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d6": {
+        "step": "draining",
+        "detail": "",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d7": {
+        "step": "installing",
+        "detail": "Waiting for a turn",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d8": {
+        "step": "checking",
+        "detail": "",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d9": {
+        "step": "soaking",
+        "detail": "",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d10": {
+        "step": "reverting",
+        "detail": "It lost xcode",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d11": {
+        "step": "done",
+        "detail": "",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       },
+       "d12": {
+        "step": "failed",
+        "detail": "The new build didn't start",
+        "since": 1766300000000,
+        "from": "v1.1.9",
+        "prior": "ready",
+        "attempt": 1,
+        "had": [],
+        "away": 0
+       }
+      }
+     },
+     "offer": {
+      "key": "upgrade.build",
+      "label": "Upgrade to 1.2.0 (3)",
+      "value": "{}",
+      "revision": 6
+     },
+     "build": "v1.2.0-3-g0a1b2c3"
+    }
+   },
+   "sections": [
+    {
+     "id": "cluster",
+     "title": "Home",
+     "fields": [
+      {
+       "key": "cluster.topology",
+       "type": "info",
+       "label": "Devices",
+       "value": "2 devices · coordinated by Desk A"
+      },
+      {
+       "key": "cluster.recovery",
+       "type": "info",
+       "label": "Recovery key",
+       "value": "Not created. In a terminal on Desk A, run: cantrip cluster recovery-key --out FILE",
+       "tone": "warning"
+      }
+     ],
+     "scopeLabel": "All devices"
+    },
+    {
+     "id": "upgrade",
+     "title": "Upgrade",
+     "fields": [
+      {
+       "key": "cluster.upgrade.status",
+       "type": "info",
+       "label": "Status",
+       "value": "Stopped · 1.2.0 (3)"
+      },
+      {
+       "key": "cluster.upgrade",
+       "type": "action",
+       "label": "Upgrade All Devices to 1.2.0 (3)…",
+       "help": "One device at a time, Desk A last. Each finishes its work first and goes back by itself if 1.2.0 (3) doesn't work there. Devices under a hold wait.",
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "share",
+        "also": [
+         {
+          "key": "upgrade.build",
+          "label": "Upgrade to 1.2.0 (3)",
+          "value": "{}",
+          "revision": 6
+         }
+        ]
+       }
+      }
+     ],
+     "scopeLabel": "All devices"
+    },
+    {
+     "id": "member.desk-a",
+     "title": "Desk A",
+     "link": true,
+     "summary": "Ready · Coordinator, Jobs, AI sessions",
+     "fields": [
+      {
+       "key": "cluster.desk-a.state",
+       "type": "info",
+       "label": "Status",
+       "value": "Ready"
+      },
+      {
+       "key": "cluster.desk-a.roles",
+       "type": "info",
+       "label": "Does",
+       "value": "Coordinator, Jobs, AI sessions"
+      },
+      {
+       "key": "cluster.desk-a.system",
+       "type": "info",
+       "label": "System",
+       "value": "macOS 27.0 · arm64 · 10 cores"
+      },
+      {
+       "key": "cluster.desk-a.memory",
+       "type": "info",
+       "label": "Memory",
+       "value": "6.2 of 16 GB free"
+      },
+      {
+       "key": "cluster.desk-a.disk",
+       "type": "info",
+       "label": "Disk",
+       "value": "81 of 460.4 GB free"
+      },
+      {
+       "key": "cluster.desk-a.gpu",
+       "type": "info",
+       "label": "GPU",
+       "value": "Apple M4"
+      },
+      {
+       "key": "cluster.desk-a.xcode",
+       "type": "info",
+       "label": "Xcode",
+       "value": "27.3"
+      },
+      {
+       "key": "cluster.desk-a.simulators",
+       "type": "info",
+       "label": "Simulator runtimes",
+       "value": "iOS 27.1"
+      },
+      {
+       "key": "cluster.desk-a.toolchain",
+       "type": "info",
+       "label": "Build tools",
+       "value": "swift"
+      },
+      {
+       "key": "cluster.desk-a.capabilities",
+       "type": "info",
+       "label": "Capabilities",
+       "value": "macos, xcode"
+      },
+      {
+       "key": "cluster.desk-a.signin.claude",
+       "type": "info",
+       "label": "Claude Code",
+       "value": "Signed in · takes sessions"
+      },
+      {
+       "key": "cluster.verify.desk-a.claude",
+       "type": "action",
+       "label": "Check Claude Code Sign-In"
+      },
+      {
+       "key": "cluster.desk-a.signin.copilot",
+       "type": "info",
+       "label": "Copilot",
+       "value": "Expired · sign in again on Desk A",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.verify.desk-a.copilot",
+       "type": "action",
+       "label": "Check Copilot Sign-In"
+      },
+      {
+       "key": "cluster.desk-a.signin.codex",
+       "type": "info",
+       "label": "Codex",
+       "value": "Not signed in · sign in on Desk A to take sessions"
+      },
+      {
+       "key": "cluster.verify.desk-a.codex",
+       "type": "action",
+       "label": "Check Codex Sign-In"
+      },
+      {
+       "key": "cluster.desk-a.signin.antigravity",
+       "type": "info",
+       "label": "Antigravity",
+       "value": "Not checked · takes no sessions"
+      },
+      {
+       "key": "cluster.verify.desk-a.antigravity",
+       "type": "action",
+       "label": "Check Antigravity Sign-In"
+      },
+      {
+       "key": "cluster.check.desk-a",
+       "type": "action",
+       "label": "Check Again",
+       "help": "Reads the system, tools and sign-ins on the device again."
+      },
+      {
+       "key": "cluster.cordon.desk-a",
+       "type": "action",
+       "label": "Cordon",
+       "help": "No new work goes to it. Running work continues."
+      },
+      {
+       "key": "cluster.drain.desk-a",
+       "type": "action",
+       "label": "Drain",
+       "help": "Stops new work and lets running work finish.",
+       "confirmation": "Work still running on Desk A after 10 minutes is cancelled."
+      }
+     ],
+     "scopeLabel": "Desk A"
+    },
+    {
+     "id": "member.d12",
+     "title": "Device 12 failed",
+     "link": true,
+     "summary": "Offline · 1.1.9 · Linux member · Jobs, Storage",
+     "fields": [
+      {
+       "key": "cluster.d12.state",
+       "type": "info",
+       "label": "Status",
+       "value": "Offline · last seen 3 min ago",
+       "tone": "warning"
+      },
+      {
+       "key": "cluster.d12.roles",
+       "type": "info",
+       "label": "Does",
+       "value": "Jobs, Storage"
+      },
+      {
+       "key": "cluster.d12.version",
+       "type": "info",
+       "label": "Version",
+       "value": "1.1.9"
+      },
+      {
+       "key": "cluster.d12.capabilities",
+       "type": "info",
+       "label": "Capabilities",
+       "value": "linux"
+      },
+      {
+       "key": "cluster.d12.signins",
+       "type": "info",
+       "label": "AI sign-ins",
+       "value": "None. Linux members take no AI sessions."
+      },
+      {
+       "key": "cluster.check.d12",
+       "type": "action",
+       "label": "Check Again",
+       "help": "Reads the system, tools and sign-ins on the device again."
+      },
+      {
+       "key": "cluster.cordon.d12",
+       "type": "action",
+       "label": "Cordon",
+       "help": "No new work goes to it. Running work continues."
+      },
+      {
+       "key": "cluster.drain.d12",
+       "type": "action",
+       "label": "Drain",
+       "help": "Stops new work and lets running work finish.",
+       "confirmation": "Work still running on Device 12 failed after 10 minutes is cancelled."
+      },
+      {
+       "key": "cluster.remove.d12",
+       "type": "action",
+       "label": "Remove Device 12 failed…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "d12",
+        "name": "Device 12 failed",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": false
+       }
+      },
+      {
+       "key": "cluster.removeLost.d12",
+       "type": "action",
+       "label": "Remove as Lost or Stolen…",
+       "destructive": true,
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "remove",
+        "deviceId": "d12",
+        "name": "Device 12 failed",
+        "publicKey": "TgdAhWK+24tgzgXB3s/jrRa3IjCWfeAfZAt+Rym0n84=",
+        "epoch": 7,
+        "lost": true
+       }
+      }
+     ],
+     "scopeLabel": "Device 12 failed"
+    },
+    {
+     "id": "approvers",
+     "title": "Who can approve",
+     "footer": "Desk A can always approve. Another device signs with its own Face ID, Touch ID or Windows Hello key.",
+     "fields": [
+      {
+       "key": "cluster.enroll",
+       "type": "action",
+       "label": "Use This Device to Approve…",
+       "readOnly": true,
+       "readOnlyReason": "Approve on a paired device.",
+       "signed": {
+        "kind": "enroll",
+        "host": "Desk A"
+       }
+      }
+     ],
+     "scopeLabel": "All devices"
+    }
+   ]
   }
  ],
  "adoption": [
@@ -4001,9 +8504,9 @@
   }
  ],
  "p256": {
-  "publicKey": "BJ1qOM3XB5/bZVd/bDpG/PdFy4L3I7isBJ0U3QU7QWNx4U9QxZxjzvPrRnAMcU7smbMCfOGQXm1pNg7NMOuTywE=",
+  "publicKey": "BNcfJ9xQN9K99AC3tAKMsMb6LZ9EC+oet4NSgThEXq/HAttjefJ+TCfWknPG/LkA5wAeoqj7VpzviBpyvSq0il4=",
   "text": "cantrip-cluster/join-approval/v1\nrequest=r1\nkey=k\ntailnet=\ntier=member\nroles=runner\nnonce=n\nexpires=1\ncode=123456\nsigner=client:0a1b2c3d-0000",
-  "signature": "J0UiFsDWftN8C5cfCVITrH8kchssW2gPBBZ8XFtyVIeOZs6aFtCmAym3pM5HmNZQvOA0IkTjQvVaBf4VWHH5yA=="
+  "signature": "v9i9ZQYmzH63tgy4AeyF7os98IuHkei8NaC7tfxR3ZQrNXeuJCGAkiQPMvUBN/V/PW7HkMUCk3eP0VgAZwYstQ=="
  },
  "approver": "cantrip-cluster/approver/v1\nid=client:0a1b2c3d-0000\nname=Phone\nkey=k\nnonce=n\nsigner=desk-a",
  "revoke": "cantrip-cluster/approver-revoke/v1\nid=client:0a1b2c3d-0000\nkey=k\nepoch=3\nsigner=desk-a"

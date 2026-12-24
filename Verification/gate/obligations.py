@@ -697,11 +697,15 @@ RELEASE_STUBS = {
     "bin/hdiutil": 'for last; do :; done; printf image > "$last"',
     "Scripts/assemble-app.sh": 'mkdir -p "$1/Contents/MacOS" "$1/Contents/Resources"; printf binary > "$1/Contents/MacOS/Cantrip"; '
                                'cp Info.plist "$1/Contents/Info.plist"',
+    "Scripts/cluster-contract-replay": "exit 0",
 }
+# Another release can't share a cluster with this one.
+RELEASE_REPLAY_FAILS = {"Scripts/cluster-contract-replay": '[ -e made ] || echo "contract broken, nothing compiled" >&2; exit 1'}
 RELEASE_INFO = {"CFBundleExecutable": "Cantrip", "CantripBuildIdentity": "v0.0.0"}
 
 
-def release_build_problem(root: Path, script: str, stamped: bool = True) -> Optional[str]:
+def release_build_problem(root: Path, script: str, stamped: bool = True,
+                          stubs: Optional[Dict[str, str]] = None) -> Optional[str]:
     """Runs `script` as release-mac.sh in a scratch checkout. Why its app isn't a build the gate vouches for, or None."""
     with tempfile.TemporaryDirectory() as tmp:
         repo = Path(tmp).resolve() / "repo"
@@ -709,7 +713,7 @@ def release_build_problem(root: Path, script: str, stamped: bool = True) -> Opti
         env.update(CANTRIP_VERIFY_CACHE=str(repo.parent / "cache"), PATH=f"{repo}/bin:{env.get('PATH', '/usr/bin:/bin')}",
                    PYTHONDONTWRITEBYTECODE="1", NOTARIZE="0", PUBLISH="0")
         shutil.copytree(root / "Verification", repo / "Verification", ignore=shutil.ignore_patterns("__pycache__"))
-        for name, body in dict(RELEASE_STUBS, **{"Scripts/release-mac.sh": script}).items():
+        for name, body in dict(RELEASE_STUBS, **(stubs or {}), **{"Scripts/release-mac.sh": script}).items():
             path = repo / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(body if body.startswith("#!") else f"#!/bin/bash\n{body}\n")
@@ -744,15 +748,17 @@ def release_build_vouched(root: Path) -> Result:
     unrecorded = "".join(line for line in script.splitlines(True) if "--record-build" not in line)
     try:
         good, blocked = release_build_problem(root, script), release_build_problem(root, script, stamped=False)
+        broken = release_build_problem(root, script, stubs=RELEASE_REPLAY_FAILS)
         bug, half = release_build_problem(root, without), release_build_problem(root, unrecorded)
     except (OSError, subprocess.SubprocessError) as error:
         return Result(oid, "DIFFERENTIAL", False, f"release-mac.sh could not be run: {error}")
-    passed = good is None and blocked == "refused before compiling"
+    passed = good is None and blocked == "refused before compiling" and "nothing compiled" in (broken or "")
     caught = "no verification stamp" in (bug or "") and "no build record" in (half or "")
     return Result(
         oid, "DIFFERENTIAL", passed,
         "the real release-mac.sh, with signing and compiling stubbed, makes an app that passes the restart check, and "
-        "compiles nothing for sources without a stamp" if passed else f"stamped sources: {good}; unstamped sources: {blocked}",
+        "compiles nothing for sources without a stamp or that break the cluster contract" if passed
+        else f"stamped sources: {good}; unstamped sources: {blocked}; broken contract: {broken}",
         Control("the script as it was, without the gate's steps, and one that never records the signed binary", caught,
                 f"{bug}; {half}"))
 
@@ -1148,6 +1154,18 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
         suite("suite-cluster-web-settings", ["ClusterWebSettingsXCTests"],
               "the browser's Settings draws the shared Devices page: each service opens to its own fields with live "
               "buttons and says why it runs nowhere, approvals stay locked"),
+        suite("suite-cluster-upgrade", ["ClusterUpgradeXCTests"],
+              "the steps of a rolling upgrade, on the macOS kernel: the same as the Windows host's fixture, a voter is "
+              "never restarted without a majority left, the approval has to be signed, and a device still hears how an "
+              "earlier or stopped rollout ended for it"),
+        suite("suite-cluster-upgrade-rollout", ["ClusterUpgradeRolloutXCTests"],
+              "three hosts with real app bundles: every device is upgraded under a long turn and none is lost, a held "
+              "device is skipped until the hold lifts, builds that end, hang or lose a capability stop at the first "
+              "device, which goes back by itself, an unsigned start is refused, and stopping calls off a restart "
+              "and stages the owner's update again unless it failed"),
+        suite("suite-cluster-contract", ["ClusterContractXCTests"],
+              "this build serves, follows and opens what each recorded release says, and the checked-in recording is "
+              "what this build says; CI and the release script replay it against the previous release, both ways"),
         suite("suite-cluster-workspace", ["ClusterWorkspaceXCTests"],
               "a project between real repositories: uncommitted work arrives, ignored files, large files and "
               "credentials don't, nothing is pushed, a changed folder isn't overwritten and unsafe remotes are refused"),

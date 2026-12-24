@@ -111,6 +111,10 @@ struct ClusterProbe {
             "totalRamGB": round1(total / gb), "freeRamGB": round1(min(freeMemoryBytes(), total) / gb), "container": false, "docker": docker,
             "slotsTotal": slots, "slotsFree": slots, "gpu": gpu, "xcode": xcode, "simulatorRuntimes": runtimes, "toolchain": toolchain, "pendingManualSteps": [String](),
         ]
+        if let build = PendingUpdate.buildIdentity(of: Bundle.main.bundleURL) {
+            details["build"] = build
+            details["buildDate"] = PendingUpdate.buildDate(of: Bundle.main.bundleURL)
+        }
         if let disk, let size = disk[.systemSize] as? NSNumber, let free = disk[.systemFreeSize] as? NSNumber {
             details["disk"] = ["path": home, "totalGB": round1(size.doubleValue / gb), "freeGB": round1(free.doubleValue / gb)]
         }

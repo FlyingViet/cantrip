@@ -146,6 +146,7 @@ policies, because their rules can't express each other; each says so in a "Needs
 | `cantrip cluster lease list` | Leases and their generations |
 | `cantrip cluster secret` | Secret names, scopes and recipients; values are never printed (`secret put` is on the Windows host's CLI so far) |
 | `cantrip cluster service` / `service add NAME ...` / `service remove NAME` | List the services, or draft a change that **Share Changes With All Devices** then approves ([how](#services-that-follow-health)) |
+| `cantrip cluster upgrade` / `upgrade status`, `pause`, `resume`, `abort` | Give this Mac's build to the other devices, one at a time ([how](#upgrade-every-device)) |
 | `cantrip cluster join ADDRESS` / `leave` | Ask another device's cluster to take this one / erase this device's membership and key |
 | `cantrip cluster migrate --dry-run` | What approving a second device would bring over from `workers.json` (gate offload copied exactly; `workers.json` stays) |
 
@@ -256,6 +257,29 @@ Limits:
 - Requests up to 32 MB, no WebSockets, and a request body needs a length (a chunked one gets `411`).
 - No credentials in `--env`: anything that looks like one is refused.
 
+## Upgrade every device
+
+When the main Mac has a newer build than another Mac, installed or staged, Settings › Devices shows **Upgrade**.
+Approving it signs that exact build; `cantrip cluster upgrade` does the same in a terminal, and `--device D` limits it
+to one device. The build is copied, not rebuilt, and each device checks the signature and the whole app first.
+
+Devices take turns: the main device is last. Each one stops taking new work, finishes what it is running, restarts
+into the new build and is watched: ten minutes for the first, one for the others. If the build ends, doesn't start or
+loses something the device could do before, that device goes back to the build it had, the upgrade pauses, and no other
+device is touched.
+
+- **Pause** starts no other device. **Resume** goes on, and tries a failed device again. **Stop** leaves each device
+  with the build it has; an update that was staged on the main device is staged there again, unless it failed on another.
+- A device under a deploy hold, or running a benchmark, is skipped and listed; it gets its turn when the hold lifts.
+  So does one that is offline when it is back.
+- Two versions next to each other work together. A device two versions away gets no work until it is updated.
+
+Limits:
+
+- Macs only. Update a Windows PC with its own installer and a Linux member by its container image; the page says so.
+- While the main device restarts, clients show *Reconnecting*.
+- A Mac that restarts in the middle of its trial *and* can't start the new build has to be put back by hand.
+
 ## Linux member (NAS)
 
 `cantrip-member` is a small Node program in a container for a Linux box or a NAS running
@@ -311,6 +335,10 @@ phone Apple vouches for, a main device with no cluster yet and a new device whos
 
 `ClusterTwoDevicesXCTests` starts two Mac hosts as two processes, each with its own home, and moves test
 tabs between them with scripted replies. `ClusterServicesTwoDevicesXCTests` does the same with services.
+`ClusterUpgradeRolloutXCTests` upgrades three such
+hosts with real app bundles, good and bad; `CANTRIP_UPGRADE_DEMO=<file> swift test --filter UpgradeDemoHost` keeps an open
+upgrade for `testAnUpgradeIsPausedGoesOnAndIsStopped`. `Scripts/cluster-contract-replay macos` (or `windows`) checks this
+checkout against the previous release, both ways.
 `CANTRIP_SERVICE_DEMO=<file> swift test --filter ServiceDemoHost` keeps two such hosts and one service running for
 `CantripClusterDevicesUITests.testAServiceMovesFromItsOwnPage`.
 

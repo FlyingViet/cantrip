@@ -24,7 +24,7 @@ final class ServiceKeeper {
     private var listed: [String: ServiceDefinition] = [:]
     /// A protected process on this device, looked for every ten seconds.
     private var checked: UInt64 = 0
-    private var benchmark: String?
+    private(set) var benchmark: String?
     private var triedCopy: [String: UInt64] = [:]
     private var ports: [String: Int] = [:]
     /// Ports in use by another program.

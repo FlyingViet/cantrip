@@ -4,6 +4,7 @@
 import { fingerprint } from "./crypto";
 import type { ClusterKernel } from "./kernel";
 import type { ServiceData } from "./services";
+import { upgradeIsOpen, type ClusterUpgrade, type UpgradeDevice } from "./upgrade";
 
 export type Json = Record<string, unknown>;
 
@@ -36,6 +37,16 @@ export interface DevicesView {
   workers: Array<{ id: string; name: string; state: string; gateOffload: boolean }>;
   /** Missing on a host that has none. */
   services?: ServiceView[];
+  /** Missing on a host with nothing to upgrade to and no rollout yet. */
+  upgrade?: UpgradeView;
+}
+
+export interface UpgradeView {
+  /** What an owner's tap signs to start one, and the build it names. */
+  offer?: ShareItem;
+  build?: string;
+  /** The last rollout, open or not. */
+  rollout?: ClusterUpgrade;
 }
 
 export interface ServiceView {
@@ -81,6 +92,30 @@ function plural(n: number, one: string): string {
   return `${n} ${one}${n === 1 ? "" : "s"}`;
 }
 
+/** "v1.1.46-16-gff6d04bf" reads as 1.1.46 (16). */
+export function versionTitle(build: string): string {
+  const m = /^v?([0-9][0-9.]*)(?:-([0-9]+)-g[0-9a-f]+)?$/.exec(build);
+  return !m ? build : m[2] ? `${m[1]} (${m[2]})` : m[1];
+}
+
+function upgradeStep(d: UpgradeDevice): string {
+  const said = (text: string) => [text, d.detail].filter(Boolean).join(" · ");
+  switch (d.step) {
+    case "waiting": return said("Waiting");
+    case "held": return said("Skipped while it is held");
+    case "offline": return "Offline · upgraded when it is back";
+    case "separate": return said("Not upgraded this way");
+    case "fetching": return "Getting the build";
+    case "draining": return said("Finishing its work");
+    case "installing": return said("Installing");
+    case "checking": return "Checking the new build";
+    case "soaking": return "Trial period";
+    case "reverting": return said(`Going back to ${versionTitle(d.from)}`);
+    case "done": return "Upgraded";
+    case "failed": return said("Not upgraded");
+  }
+}
+
 export function devicesSections(v: DevicesView): Json[] {
   const nameOf = (id: string) => v.devices.find((d) => d.id === id)?.name ?? id;
   const coordinator = nameOf(v.coordinator);
@@ -112,6 +147,39 @@ export function devicesSections(v: DevicesView): Json[] {
   }
   sections.push({ id: "cluster", title: v.name, fields: cluster, scopeLabel: "All devices" });
 
+  // Upgrade
+  if (v.upgrade) {
+    const { rollout: r, offer, build } = v.upgrade;
+    const fields: Json[] = [];
+    const open = !!r && upgradeIsOpen(r);
+    if (r) {
+      const to = versionTitle(r.build.id);
+      const state = { running: `Upgrading to ${to}`, paused: ["Paused", r.reason].filter(Boolean).join(" · "), done: `Finished · ${to}`, aborted: `Stopped · ${to}` }[r.state];
+      fields.push(info("cluster.upgrade.status", "Status", state, r.state === "paused" ? { tone: "warning" } : {}));
+      if (open) {
+        for (const d of v.devices) {
+          const step = r.devices[d.id];
+          if (step) fields.push(info(`cluster.upgrade.device.${d.id}`, d.name, upgradeStep(step), ["held", "failed", "reverting"].includes(step.step) ? { tone: "warning" } : {}));
+        }
+        fields.push(
+          r.state === "running"
+            ? { key: "cluster.upgradePause", type: "action", label: "Pause Upgrade", help: "No other device starts. One that is restarting finishes." }
+            : { key: "cluster.upgradeResume", type: "action", label: "Resume Upgrade", help: "A device that failed is tried again." },
+        );
+        fields.push({ key: "cluster.upgradeAbort", type: "action", label: "Stop Upgrade", confirmation: `Devices that already have ${to} keep it. The others stay as they are.`, destructive: true });
+      }
+    }
+    if (offer && !open) {
+      const to = versionTitle(build ?? "");
+      fields.push(
+        signed("cluster.upgrade", `Upgrade All Devices to ${to}…`, { kind: "share", also: [{ key: offer.key, label: offer.label, value: offer.value, revision: offer.revision }] }, {
+          help: `One device at a time, ${coordinator} last. Each finishes its work first and goes back by itself if ${to} doesn't work there. Devices under a hold wait.`,
+        }),
+      );
+    }
+    sections.push({ id: "upgrade", title: "Upgrade", fields, scopeLabel: "All devices" });
+  }
+
   // Join requests
   if (v.requests.length) {
     const fields: Json[] = [];
@@ -141,7 +209,7 @@ export function devicesSections(v: DevicesView): Json[] {
 
   // Members
   for (const d of v.devices) {
-    const p = d.probe as { os?: string; osVersion?: string; arch?: string; cores?: number; totalRamGB?: number; freeRamGB?: number; disk?: { totalGB?: number; freeGB?: number } | null; gpu?: string; xcode?: string[]; simulatorRuntimes?: string[]; toolchain?: string[]; docker?: { engine?: string | null }; pendingManualSteps?: string[] };
+    const p = d.probe as { os?: string; osVersion?: string; arch?: string; cores?: number; totalRamGB?: number; freeRamGB?: number; disk?: { totalGB?: number; freeGB?: number } | null; gpu?: string; xcode?: string[]; simulatorRuntimes?: string[]; toolchain?: string[]; docker?: { engine?: string | null }; pendingManualSteps?: string[]; build?: string };
     const isCoordinator = d.id === v.coordinator;
     const linux = d.tier === "linux-member";
     const offline = !isCoordinator && v.now - d.lastSeen > OFFLINE_AFTER_MS;
@@ -152,6 +220,7 @@ export function devicesSections(v: DevicesView): Json[] {
       info(`cluster.${d.id}.state`, "Status", offline ? `Offline · last seen ${ago(v.now - d.lastSeen)}` : d.state === "cordoned" || d.state === "drained" ? `${state} · takes no new work` : state, offline ? { tone: "warning" } : {}),
       info(`cluster.${d.id}.roles`, "Does", roles || "Nothing yet"),
     ];
+    if (p.build) fields.push(info(`cluster.${d.id}.version`, "Version", versionTitle(p.build)));
     if (p.arch) fields.push(info(`cluster.${d.id}.system`, "System", [`${p.os ?? ""} ${p.osVersion ?? ""}`.trim(), p.arch, p.cores ? `${p.cores} cores` : ""].filter(Boolean).join(" · ")));
     if (p.totalRamGB) fields.push(info(`cluster.${d.id}.memory`, "Memory", `${num(p.freeRamGB ?? 0)} of ${num(p.totalRamGB)} GB free`));
     if (p.disk?.totalGB) fields.push(info(`cluster.${d.id}.disk`, "Disk", `${num(p.disk.freeGB ?? 0)} of ${num(p.disk.totalGB)} GB free`));
@@ -188,7 +257,7 @@ export function devicesSections(v: DevicesView): Json[] {
       fields.push(signed(`cluster.remove.${d.id}`, `Remove ${d.name}…`, { ...base, lost: false }, { destructive: true }));
       fields.push(signed(`cluster.removeLost.${d.id}`, "Remove as Lost or Stolen…", { ...base, lost: true }, { destructive: true }));
     }
-    sections.push({ id: `member.${d.id}`, title: d.name, link: true, summary: [state, linux ? "Linux member" : "", roles].filter(Boolean).join(" · "), fields, scopeLabel: d.name });
+    sections.push({ id: `member.${d.id}`, title: d.name, link: true, summary: [state, versionTitle(p.build ?? ""), linux ? "Linux member" : "", roles].filter(Boolean).join(" · "), fields, scopeLabel: d.name });
   }
 
   // Services
@@ -288,7 +357,7 @@ export function devicesSections(v: DevicesView): Json[] {
 }
 
 /** Reads the kernel into the view. */
-export function devicesView(k: ClusterKernel, opts: { local: boolean; now: number; share: ShareItem[]; selfSettings: boolean }): DevicesView {
+export function devicesView(k: ClusterKernel, opts: { local: boolean; now: number; share: ShareItem[]; selfSettings: boolean; upgrade?: UpgradeView }): DevicesView {
   k.tick(opts.now);
   const problem = k.verifyAudit();
   return {
@@ -308,6 +377,7 @@ export function devicesView(k: ClusterKernel, opts: { local: boolean; now: numbe
     leases: k.leases(opts.now),
     holds: k.holds(opts.now),
     share: opts.share,
+    ...(opts.upgrade?.offer || opts.upgrade?.rollout ? { upgrade: opts.upgrade } : {}),
     workers: k.attachedWorkers().map((w) => ({ id: String(w.id), name: String(w.name), state: String(w.state), gateOffload: ((w.gateOffload ?? (w.deviceSettings as Json | undefined)?.gateOffload) as { enabled?: boolean } | undefined)?.enabled === true })),
   };
 }

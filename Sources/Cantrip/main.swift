@@ -36,6 +36,13 @@ if let watcherFlag = CommandLine.arguments.firstIndex(of: "--cantrip-crash-watch
     exit(EXIT_SUCCESS)
 }
 
+// From the build before, during a cluster upgrade's trial period only.
+if CommandLine.arguments.dropFirst().first == UpgradeTrial.guardArgument {
+    UpgradeTrial.runGuard()
+    Log.flush()
+    exit(EXIT_SUCCESS)
+}
+
 // The crash watcher's repair of the engine's login agent, run from the bundle as it is on disk now.
 if CommandLine.arguments.dropFirst().first == BackgroundEngine.repairArgument {
     print(BackgroundEngine.repairRegistration())

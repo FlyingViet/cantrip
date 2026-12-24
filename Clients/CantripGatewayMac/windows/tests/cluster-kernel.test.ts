@@ -1,11 +1,15 @@
 // Cluster phase 1 kernel (docs/distributed-control-plane.md section 16, phase 1).
 // Each "refuses" case has a paired control that the same setup with the right
 // input is accepted, so a test that always refuses cannot pass.
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { cryptoReady, generateDeviceKey, sign, type DeviceKeyPair } from "../src/main/host/cluster/crypto";
-import { ClusterKernel, type JoinRequest } from "../src/main/host/cluster/kernel";
-import { approvalText, checkProtocol, removalText, settingText, type JoinApproval, type Role } from "../src/main/host/cluster/protocol";
+import { ClusterKernel, KERNEL_SCHEMA, type JoinRequest } from "../src/main/host/cluster/kernel";
+import { approvalText, checkProtocol, CLUSTER_PROTOCOL_VERSION, removalText, settingText, type JoinApproval, type Role } from "../src/main/host/cluster/protocol";
 import { eligible, mulberry32, place, randomScenario } from "../src/main/host/cluster/placement";
+import { moveSession } from "../src/main/host/cluster/sessions";
 import { migrateWorkers } from "../src/main/host/cluster/migration";
 import { ownerConsoleRefusal } from "../src/main/host/cluster/clusterCli";
 
@@ -43,6 +47,36 @@ function approve(r: Rig, req: JoinRequest, code: string, opts: { roles?: Role[];
 
 beforeAll(async () => {
   await cryptoReady();
+});
+
+describe("versions (design section 14.1)", () => {
+  it("opens a kernel one step newer, never lowers it, and refuses one two steps newer", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kernel-"));
+    const path = join(dir, "kernel.sqlite");
+    const mark = (n: number) => {
+      const k = ClusterKernel.open(path);
+      k.db.prepare("UPDATE meta SET value = ? WHERE key = 'schema'").run(String(n));
+      k.close();
+    };
+    mark(KERNEL_SCHEMA + 1);
+    const k = ClusterKernel.open(path);
+    expect(k.db.prepare("SELECT value FROM meta WHERE key = 'schema'").get()).toEqual({ value: String(KERNEL_SCHEMA + 1) });
+    k.close();
+    mark(KERNEL_SCHEMA + 2);
+    expect(() => ClusterKernel.open(path)).toThrow(/newer Cantrip/);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("gives a device two versions away no tab", () => {
+    const { k } = rig();
+    for (const [id, n] of [["next", 1], ["far", 2]] as const) {
+      k.db
+        .prepare("INSERT INTO devices (id, name, public_key, tier, roles, state, owner, capabilities, probe, signins, protocol, joined_at, last_seen) VALUES (?,?,?,'member','[\"runner\"]','ready',0,'[]','{}','{}',?,1,0)")
+        .run(id, id, generateDeviceKey(seed(n + 5)).publicKey, CLUSTER_PROTOCOL_VERSION + n);
+    }
+    expect(() => moveSession(k, "t", "desk-a", "next", 0)).not.toThrow();
+    expect(() => moveSession(k, "u", "desk-a", "far", 0)).toThrow(/Update Cantrip on far/);
+  });
 });
 
 describe("item 3: join refusals, each with its accepted control", () => {

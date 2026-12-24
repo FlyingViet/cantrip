@@ -2498,6 +2498,50 @@
       }
     },
     {
+      "id": "cluster-upgrade",
+      "platform": "macos",
+      "title": "Upgrade every device: one approved build goes to the devices one at a time, waits for their work, goes back by itself when it is bad, and can be paused or stopped from the Devices page",
+      "ownerPaths": [
+        "Sources/CantripCluster/ClusterUpgrade.swift",
+        "Sources/Cantrip/UpgradeTrial.swift",
+        "Sources/Cantrip/Cluster/UpgradeKeeper.swift",
+        "Sources/Cantrip/Cluster/UpgradeAgent.swift",
+        "Sources/Cantrip/Cluster/UpgradePackage.swift",
+        "Clients/CantripGatewayMac/windows/src/main/host/cluster/upgrade.ts",
+        "Clients/CantripGatewayMac/windows/tests/cluster-upgrade.test.ts",
+        "Clients/CantripGatewayMac/windows/tests/cluster-contract.test.ts",
+        "Clients/CantripIOS/UITests/CantripClusterDevicesUITests.swift",
+        "Tests/ClusterHostTests/ClusterUpgradeRolloutXCTests.swift",
+        "Tests/ClusterHostTests/UpgradeHost.swift",
+        "Tests/ClusterHostTests/UpgradeDemoHost.swift",
+        "Tests/ClusterHostTests/ClusterContractXCTests.swift",
+        "Tests/ClusterKernelTests/ClusterUpgradeXCTests.swift",
+        "Tests/Fixtures/cluster/upgrade.json",
+        "Scripts/cluster-contract-replay"
+      ],
+      "navigation": "On the coordinator, Settings -> Devices -> Upgrade when it has a newer build than another Mac, or cantrip cluster upgrade. Status, Pause, Resume and Stop are in the same section.",
+      "driver": "shell-test",
+      "spec": {
+        "command": [
+          "swift",
+          "test",
+          "-j",
+          "3",
+          "--filter",
+          "ClusterUpgradeRolloutXCTests|ClusterUpgradeXCTests|ClusterContractXCTests"
+        ]
+      },
+      "proof": {
+        "assertions": [
+          "No device restarts under a running turn, and every turn is kept.",
+          "A build that ends, hangs or loses a capability stops at the first device, which returns to its build; the others never restart.",
+          "A held device is skipped and named, and gets its turn when the hold lifts.",
+          "A voter is not restarted when fewer than a majority would be left.",
+          "This build and the recorded release before it can share a cluster, both ways."
+        ]
+      }
+    },
+    {
       "id": "macos-cluster-phase1",
       "platform": "macos",
       "title": "Cluster phase 1: device keys, one-tap join, capability registry, leases, sealed secrets and an optional Linux (NAS) member",

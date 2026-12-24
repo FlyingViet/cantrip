@@ -1465,6 +1465,8 @@ them.
 The store sidecar and any witness-only voters are upgraded by the same loop,
 one voter at a time ([section 5.1](#51-witness-only-voter)).
 
+What exists today, and where it differs, is under [phase 5](#phase-5-rolling-upgrades-with-mixed-versions).
+
 ---
 
 ## 15. Failure scenarios
@@ -1777,6 +1779,36 @@ Done when:
 4. The upgrade refuses to restart a voter when that would break the majority.
 5. CI replays the previous release's fixtures against the current build and the
    reverse, on both hosts, and blocks a release that fails either direction.
+
+**Phase 5: results** (2026-12-23, throwaway clusters: three hosts as three processes on one computer, each with its own
+home and app bundle; the bad builds are real bundles that end, hang or lose a capability):
+
+| Item | Check | Observed |
+|---|---|---|
+| 1 | `ClusterUpgradeRolloutXCTests.testAUpgradesEveryDeviceUnderLongTurnsAndLosesNone` | No device restarted under its turn, all 3 turns were kept, and a client of the coordinator was cut off for 0.18 s in total. The test host starts faster than the whole app does |
+| 2 | `...testCABuildThatEndsAtOnce...`, `...testDABuildThatNeverReports...`, `...testEABuildThatLosesACapability...` | Each stopped at the first device, which went back by itself; the other two were never restarted |
+| 3 | `...testBSkipsAHeldDeviceAndFinishesWhenTheHoldLifts` | Held device skipped and named on the page, the other two done, and it finished once the hold lifted |
+| 4 | `ClusterUpgradeXCTests.testAVoterIsNotRestartedWithoutAMajorityLeft`, and its twin on the Windows host | With one of three voters down neither other voter restarts, and the page says why. The voters are the test's own: real ones need phase 3 |
+| 5 | `Scripts/cluster-contract-replay macos` and `windows`, in `ci.yml`, `gateway-windows.yml` and `release-mac.sh` | Both ways against `v1.1.46` and `windows-v0.5.11`. A renamed heartbeat field failed in both directions on both hosts |
+| Controls | `CantripClusterDevicesUITests.testAnUpgradeIsPausedGoesOnAndIsStopped`, `ClusterWebSettingsXCTests`, `cluster-client.test.ts`, `ClusterApprovalTests` | Pause, Resume and Stop from the Devices page; only an owner who can sign may start one |
+
+What was built differs from the plan in these ways:
+
+- **The rollout runs on Macs.** The approved build is a signed Mac app, so a Windows PC and a Linux member are listed
+  as *Update Cantrip on it* and *Update its container image*, and don't hold up the others. A Windows coordinator shows
+  versions and starts no upgrade.
+- **The coordinator restarts last, without handing over its lease.** There is nobody to hand it to until phase 3, so
+  clients reconnect while it restarts.
+- **Quorum is checked against the voters the kernel names**, which until phase 3 is the coordinator alone.
+- **An owner approves the build** as a signed setting (`upgrade.build`), since it makes a program run on every device.
+  Each device checks that signature and the digest of the whole app before it installs.
+- **A guard goes back without the coordinator.** The build before stays beside the new one and watches it. If the
+  device itself restarts during the trial, the new build starts the guard again; one that can't start at all after
+  that has to be put back by hand.
+- **Nothing is cancelled.** A device waits for its running work however long it takes; Pause lets a device that is
+  already restarting finish. The first device is watched for ten minutes, each other one for a minute.
+- **Stop gives the main device its staged update back**, so the same upgrade can be started again; a build that failed on
+  a device is dropped instead.
 
 ### Dependencies between phases
 

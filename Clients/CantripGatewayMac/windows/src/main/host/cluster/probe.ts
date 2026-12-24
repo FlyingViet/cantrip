@@ -28,6 +28,8 @@ export interface ProbeReport {
     slotsTotal: number;
     slotsFree: number;
     pendingManualSteps: string[];
+    /** The Cantrip that runs there. */
+    build?: string;
   };
 }
 

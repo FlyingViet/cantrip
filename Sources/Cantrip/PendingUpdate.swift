@@ -69,7 +69,8 @@ enum PendingUpdate {
         let outcome = install(
             app: app,
             validate: { signatureProblem(in: $0, bundleIdentifier: bundleIdentifier, requirement: requirement) },
-            otherInstanceRunning: { CrashRecovery.hasRunningInstance(from: app.path) }
+            otherInstanceRunning: { CrashRecovery.hasRunningInstance(from: app.path) },
+            keepsPrevious: UpgradeTrial.keeps(app: app, pending: buildIdentity(of: pendingURL(for: app)))
         )
         switch outcome {
         case .none:
@@ -78,6 +79,7 @@ enum PendingUpdate {
             Log.write("update: \(reason)")
         case .installed:
             Log.write("update: installed staged build \(buildIdentity(of: app) ?? "unknown"); starting it")
+            UpgradeTrial.installed(app: app, previous: previousURL(for: app))
             Log.flush()
             HostLock.release()
             // Relaunch through Launch Services: macOS hides the menu bar icon of
@@ -110,6 +112,7 @@ enum PendingUpdate {
     static func install(app: URL,
                         validate: (URL) -> String?,
                         otherInstanceRunning: () -> Bool,
+                        keepsPrevious: Bool = false,
                         waitTimeout: TimeInterval = 15,
                         pollInterval: TimeInterval = 0.25) -> Outcome {
         let fileManager = FileManager.default
@@ -139,7 +142,7 @@ enum PendingUpdate {
             // The old bundle now sits at the pending path. Move it away first so
             // a failed deletion can never be mistaken for a newer staged build.
             if rename(pending.path, previous.path) == 0 {
-                try? fileManager.removeItem(at: previous)
+                if !keepsPrevious { try? fileManager.removeItem(at: previous) }
             } else {
                 try? fileManager.removeItem(at: pending)
             }
@@ -210,11 +213,11 @@ enum PendingUpdate {
         return "build \(pendingDate) is not newer than installed build \(installedDate)"
     }
 
-    private static func buildDate(of bundle: URL) -> String? {
+    static func buildDate(of bundle: URL) -> String? {
         info(of: bundle)?["CantripBuildDate"] as? String
     }
 
-    private static func buildIdentity(of bundle: URL) -> String? {
+    static func buildIdentity(of bundle: URL) -> String? {
         info(of: bundle)?["CantripBuildIdentity"] as? String
     }
 

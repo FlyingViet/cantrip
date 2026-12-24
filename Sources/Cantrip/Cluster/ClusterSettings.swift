@@ -80,8 +80,11 @@ enum ClusterSettings {
             run: { command in await runCommand(command, s) },
             probe: { await probe() },
             bundles: bundles,
-            services: .shared)
+            services: .shared,
+            upgrades: .shared)
         host.onServices = { device, said, k in ServiceKeeper.shared.heard(device, said, k) }
+        host.onUpgrade = { device, said, k in UpgradeKeeper.shared.heard(device, said, k) }
+        GracefulRestartCoordinator.shared.onRestart = { UpgradeAgent.shared.willRestart() }
         let changed: @Sendable () -> Void = { DispatchQueue.main.async { MainActor.assumeIsolated { refresh(s) } } }
         host.onChange = changed
         member.onChange = changed
@@ -180,7 +183,7 @@ enum ClusterSettings {
     /// values into the kernel; values changed around Settings go back to the approved ones.
     static func settle(_ s: AppSettings = .shared) {
         guard !applying else { return }
-        defer { ServiceKeeper.shared.refresh() }
+        defer { ServiceKeeper.shared.refresh(); UpgradeKeeper.shared.refresh() }
         if let m = membership {
             for (key, text) in m.values where current(key, s) != text {
                 Log.write("cluster: \(key) comes from \(m.coordinatorName); put it back")
@@ -218,7 +221,7 @@ enum ClusterSettings {
         let found = ClusterAdoptionHost.shared.stamp()
         guard coordinates else { return found }
         let at = now()
-        let shared = share()
+        let shared = share(), next = UpgradeKeeper.shared.item() == nil ? nil : UpgradeKeeper.shared.available()
         return host.withKernel { k in
             var lines = ["\(k.epoch)/\(k.settingsRevision)/\(k.hasRecoveryKey)", found ?? ""]
             for d in k.devices() {
@@ -228,6 +231,8 @@ enum ClusterSettings {
             lines += k.secretList().map { "\($0.name)|\($0.version)|\($0.pending)" } + ["\(k.auditEntries().count)"]
             lines += k.leases(now: at).map { "\($0.resource)|\($0.generation)" } + k.holds(now: at).map(\.id)
             lines += shared.map { "\($0.key)|\($0.value)" }
+            if let u = k.upgrade() { lines.append("\(u.id)|\(u.state.rawValue)|\(u.reason)|\(u.devices.map { "\($0.key)=\($0.value.step.rawValue):\($0.value.detail)" }.sorted())") }
+            if let next { lines.append(next.id) }
             lines += k.services().map { "\($0.name)|\($0.deviceId)|\($0.epoch)|\($0.state.rawValue)|\($0.detail)|\($0.copiedAt / 60_000)" } + ServiceKeeper.shared.portProblems.map { "\($0.key)|\($0.value)" }.sorted()
             return ClusterCrypto.hashHex(lines.joined(separator: "\n"))
         }
@@ -290,8 +295,8 @@ enum ClusterSettings {
 
     private static func coordinatorSections(local: Bool) -> [[String: Any]] {
         probeSelfIfStale()
-        let shared = share(), services = ServiceKeeper.shared.view()
-        let sections = host.withKernel { ClusterDevicesPage.sections(DevicesView($0, local: local, now: now(), share: shared, services: services)) } ?? []
+        let shared = share(), services = ServiceKeeper.shared.view(), upgrade = UpgradeKeeper.shared.view()
+        let sections = host.withKernel { ClusterDevicesPage.sections(DevicesView($0, local: local, now: now(), share: shared, services: services, upgrade: upgrade)) } ?? []
         // With the requests, above the members: it's what someone adding a device came for.
         let at = (sections.lastIndex { ["cluster", "joinRequests"].contains($0["id"] as? String) } ?? -1) + 1
         let adoption = ClusterAdoptionHost.shared.section(local: local).merging(["scopeLabel": "All devices"]) { $1 }
@@ -472,6 +477,18 @@ enum ClusterSettings {
                 let after = try kernel { $0.settingsRevision }
                 guard after > before else { throw SettingsManifestError(status: 409, message: "These changed since the page loaded, or this device may not approve. Reload and try again.") }
                 return ["message": "Shared with all devices."]
+            case "upgrade":
+                guard let item = UpgradeKeeper.shared.item() else { return ["message": "Every device already has this build."] }
+                try await signatures(&approval, local: local, reason: "\(item.label.prefix(1).lowercased())\(item.label.dropFirst()) on all your devices", { me in
+                    try ClusterText.setting(key: item.key, value: item.value, revision: item.revision, signerId: me)
+                }, also: [item])
+                guard let signature = approval.also[item.key] else { throw SettingsManifestError(status: 403, message: ClusterDevicesPage.signedReason) }
+                try kernel { _ = try UpgradeKeeper.start($0, item, signer: approval.signerId, signature: signature, now: at) }
+                return ["message": "Started. One device at a time, this one last."]
+            case "upgradePause", "upgradeResume", "upgradeAbort":
+                // No message: the page's own status says it, and a note under Pause would outlive Resume.
+                _ = try kernel { try UpgradeKeeper.change($0, String(verb.dropFirst("upgrade".count)).lowercased(), now: at) }
+                return [:]
             case "remove", "removeLost":
                 let lost = verb == "removeLost"
                 let (device, epoch) = try kernel { k -> (DeviceRecord, Int) in

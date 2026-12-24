@@ -73,3 +73,14 @@ jobs:
         run: swift --version
       - name: Run child-tab busy-merge & pre-merge check gate tests
         run: CANTRIP_TAB_TEST_ONLY=child-busy-merge make test-session-tabs
+
+  cluster-contract:
+    name: Cluster contract with the previous release (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # The previous release is built from its tag.
+      - name: Replay both releases' recordings against each other
+        run: Scripts/cluster-contract-replay macos

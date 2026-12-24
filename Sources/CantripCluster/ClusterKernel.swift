@@ -18,6 +18,9 @@ public struct DeviceRecord: Codable, Equatable, Sendable {
     public var proto: Int
     public var joinedAt: Int64
     public var lastSeen: Int64
+
+    /// Whether this version and that device's understand each other. One that doesn't gets no work, but can still be upgraded.
+    public var speaks: Bool { ClusterText.checkProtocol(local: ClusterProtocol.version, remote: proto, remoteName: name).isOK }
 }
 
 public struct JoinRequest: Equatable, Sendable {
@@ -114,8 +117,12 @@ public final class ClusterKernel {
     public static let joinRequestTTL: Int64 = 5 * 60_000
     public static let codeAttempts = 3
     /// Setting keys that can make code run or widen what agents may do (design 19.2).
-    public static let signedSettingPrefixes = ["agentPolicy", "mcp.", "hooks.", "skills.", "services.", "permissionMode", "allowActions",
+    public static let signedSettingPrefixes = ["agentPolicy", "mcp.", "hooks.", "skills.", "services.", "upgrade.", "permissionMode", "allowActions",
                                                 "claudePermissionMode", "codexPermissionMode", "agyPermissionMode", "copilotAllowTools"]
+
+    /// Raised with a table change, which takes two releases (design section 14.1): first both shapes are written
+    /// and read, then the old one goes. So a kernel one step newer still works here, and two steps don't.
+    public static let schema = 1
 
     let db: ClusterSQLite
     public let path: String
@@ -132,9 +139,13 @@ public final class ClusterKernel {
         }
         db = try ClusterSQLite(path: path)
         if path != ":memory:" { chmod(path, 0o600) }
+        try db.exec("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);")
+        let schema = Int(meta("schema") ?? "") ?? 0
+        guard schema <= Self.schema + 1 else {
+            throw ClusterError(code: "newer-kernel", message: "This cluster's records were written by a newer Cantrip. Update Cantrip on this device.", status: 426)
+        }
+        if schema < Self.schema { try setMeta("schema", String(Self.schema)) }
         try db.exec("""
-        PRAGMA journal_mode=WAL;
-        CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS devices (
           id TEXT PRIMARY KEY, name TEXT NOT NULL, public_key TEXT NOT NULL UNIQUE, tier TEXT NOT NULL,
           roles TEXT NOT NULL, state TEXT NOT NULL, owner INTEGER NOT NULL, capabilities TEXT NOT NULL,
@@ -595,7 +606,7 @@ public final class ClusterKernel {
         devices().map { d in
             let probe = (try? JSONSerialization.jsonObject(with: Data(d.probeJSON.utf8))) as? [String: Any] ?? [:]
             func num(_ k: String, _ fallback: Double) -> Double { (probe[k] as? NSNumber)?.doubleValue ?? fallback }
-            return PlacementDevice(id: d.id, tier: d.tier, state: d.state, roles: d.roles, capabilities: d.capabilities, signins: d.signins,
+            return PlacementDevice(id: d.id, tier: d.tier, state: d.speaks ? d.state : .cordoned, roles: d.roles, capabilities: d.capabilities, signins: d.signins,
                                    freeRamGB: num("freeRamGB", 0), totalRamGB: num("totalRamGB", 0),
                                    slotsFree: Int(num("slotsFree", 1)) - runningJobs(d.id).count, slotsTotal: Int(num("slotsTotal", 1)))
         }
