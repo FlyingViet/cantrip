@@ -139,6 +139,48 @@ final class DoneWhenEvidenceXCTests: XCTestCase {
         guard case .sendBack = Check.outcome(of: verdict, sendBacks: 0) else { return XCTFail("\(verdict)") }
     }
 
+    // MARK: Contradictory verdicts
+
+    private func verdict(issue: String?, waitingFor: String, missing: String) throws -> String {
+        var verdict: [String: Any] = ["met": false, "confidence": 0.9, "evidence": [String](), "missing": missing,
+                                      "waitingFor": waitingFor, "needsUser": waitingFor == "user"]
+        verdict["issue"] = issue
+        return String(decoding: try JSONSerialization.data(withJSONObject: verdict), as: UTF8.self)
+    }
+
+    /// "Missing proof" and "waiting" at once was filed as undecided, so the tab never heard what it
+    /// owed. It's asked once more, and either answer then counts.
+    func testAContradictoryVerdictIsAskedForOnceMore() async throws {
+        let reply = "Fixed the queue. The new build isn't installed yet."
+        let both = try verdict(issue: "missingEvidence", waitingFor: "install", missing: "No failing run is shown, and it isn't installed.")
+        let owed = try await Check.check(input(reply), router("owed", [both, verdict(issue: "missingEvidence", waitingFor: "",
+                                                                                     missing: "No failing run is shown.")]))
+        XCTAssertEqual(Check.outcome(of: owed, sendBacks: 0), .sendBack("Missing evidence: No failing run is shown."))
+        let waits = try await Check.check(input(reply), router("waits", [both, verdict(issue: nil, waitingFor: "install",
+                                                                                       missing: "It isn't installed.")]))
+        XCTAssertEqual(Check.outcome(of: waits, sendBacks: 0), .waiting(.install, "It isn't installed."))
+        for name in ["owed", "waits"] {
+            XCTAssertEqual(calls(name), 2)
+            let first = try String(contentsOf: directory.appendingPathComponent(name + "-1"), encoding: .utf8)
+            let second = try String(contentsOf: directory.appendingPathComponent(name + "-2"), encoding: .utf8)
+            let added = Check.contradictionInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
+            XCTAssertFalse(first.contains(added))
+            XCTAssertTrue(second.contains(added))
+            XCTAssertFalse(second.contains("rejectedQuotes"), "its quotes weren't the problem")
+        }
+    }
+
+    /// One that stays contradictory is undecided as before, after one more call for the whole check;
+    /// asking again never turns it into a pass.
+    func testAVerdictThatStaysContradictoryIsStillUnchecked() async throws {
+        let both = try verdict(issue: "missingEvidence", waitingFor: "user", missing: "No failing run is shown.")
+        let verdict = try await Check.check(input("Fixed the queue."), .chain([router("staysA", [both]), router("staysB", [both])]))
+        guard case .unchecked(let note) = Check.outcome(of: verdict, sendBacks: 0) else { return XCTFail("\(verdict)") }
+        XCTAssertTrue(note.hasPrefix("Conflicting check and waiting states"), note)
+        XCTAssertEqual(calls("staysA"), 2)
+        XCTAssertEqual(calls("staysB"), 0)
+    }
+
     // MARK: Invented and altered quotes
 
     func testAnInventedQuoteIsRefusedAfterOneMoreCall() async throws {

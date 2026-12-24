@@ -139,8 +139,15 @@ enum CantripHomeDoneWhen {
             }
         }
 
-        static func parse(_ text: String, input: Input) throws -> Verdict {
+        /// Names proof the agent still owes and something outside its turn to wait for, at once.
+        var contradictory: Bool { !met && issue != nil && (needsUser || waitingFor != nil) }
+
+        /// `settled`: a contradictory verdict was asked about already, so it's taken as it is.
+        static func parse(_ text: String, input: Input, settled: Bool = true) throws -> Verdict {
             let verdict = try parse(text)
+            if !settled, verdict.contradictory {
+                throw MessageRoutingError.rejected("it names missing proof and something to wait for at once")
+            }
             if let refused = CantripHomeDoneWhen.refusedApproval(verdict, input: input) { return refused }
             if let quote = verdict.evidence.first(where: { !CantripHomeDoneWhen.grounded($0, in: input.replies) }) {
                 throw MessageRoutingError.rejected("quoted evidence isn't in the replies: \"\(quote.prefix(120))\"")
@@ -447,16 +454,16 @@ enum CantripHomeDoneWhen {
 
     /// The real check: one tool-free inference with Home's router, through its fallback order (a
     /// backend at its quota, or one whose answer isn't a verdict, hands the check to the next), then
-    /// the user's own local model (`gradedLocallyIfNeeded`). A verdict refused for its quotes is
-    /// asked for once more, at most once per check (`retry`).
+    /// the user's own local model (`gradedLocallyIfNeeded`). A verdict refused for its quotes, or for
+    /// contradicting itself, is asked for once more, at most once per check (`retry`).
     /// Tests replace it.
     @MainActor static var check: (Input, MessageRouter.Provider) async throws -> Verdict = { input, provider in
         let text = try input.encoded()
-        let parse = { try Verdict.parse($0, input: input) }
         var asked = false
-        return try await gradedLocallyIfNeeded(text, provider: provider, parse: parse) {
+        return try await gradedLocallyIfNeeded(text, provider: provider, parse: { try Verdict.parse($0, input: input) }) {
             try await MessageRouter.decide(input: text, instructions: instructions, provider: provider,
-                                           timeout: 45, maxTokens: 600, parse: parse) { error, answer in
+                                           timeout: 45, maxTokens: 600,
+                                           parse: { try Verdict.parse($0, input: input, settled: asked) }) { error, answer in
                 guard !asked, let again = retry(input, after: error, answer: answer) else { return nil }
                 asked = true
                 return again

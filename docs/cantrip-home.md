@@ -192,7 +192,9 @@ back for those.
 Every quote the checker gives as evidence has to be in the replies word for word;
 only formatting (backticks, bold, table bars, quote marks, dashes) may differ, so a
 changed number or commit ID never counts. A verdict with a quote that isn't there is
-asked for once more, naming that quote, at most once per check. A check that still
+asked for once more, naming that quote, at most once per check. So is one that says at
+once that proof is missing and that it waits for an install, a later run or you: it has to
+choose, and what the tab could still do itself counts as missing. A check that still
 fails, or can't run at all, says nothing about the work: the card reads "Done
 when not confirmed. The check itself failed…", the history entry is `checkFailed`, `cantrip handoffs
 --json` has `doneWhenCheckFailed`, and telemetry counts it as "check failed" with

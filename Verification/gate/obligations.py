@@ -1548,7 +1548,8 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
         suite("suite-done-when-evidence", ["DoneWhenEvidenceXCTests"],
               "replays of real verdicts the quote check threw away: a quote copied without its backticks is accepted, "
               "a stitched or reworded one is asked for once more and never counts itself, an invented one and every "
-              "one-digit change, cut or moved number and other commit ID is refused, and a check that failed is "
+              "one-digit change, cut or moved number and other commit ID is refused; a verdict that names missing proof "
+              "and something to wait for at once is asked for once more and never becomes a pass; and a check that failed is "
               "recorded apart from work without proof"),
         suite("suite-home-run-blob-cleanup-off-main", ["HomeRunBlobCleanupXCTests"],
               "retiring a real Home background run leaves the unreferenced-blob scan to the maintenance queue "

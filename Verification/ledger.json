@@ -217,7 +217,7 @@
   "contract-deploy-holds-keep-installs-away": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Headless's idle count restarts under a deploy hold, GracefulRestart refuses --now and returns before relaunch while one is active, and PendingUpdate keeps a staged build staged at launch under one"},
   "contract-done-when-reads-outcome-block": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the Done when input looks for the closing Outcome block in the whole reply, not only in its last characters"},
   "contract-done-when-cards-survive-restart": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a restart restores Home's messages back to its cards still to be re-checked, not only the last few"},
-  "suite-done-when-evidence": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "DoneWhenEvidenceXCTests: sanitized copies of six verdicts refused on 2026-12-22, on the real input builder, router (scripted CLI), parser and turn-end record: three quotes copied without backticks are accepted in one call; three stitched or reworded quotes are still not evidence and are asked for once more; an invented quote is refused after one more call for the whole check; every digit of every genuine quote changed, doubled or dropped, another or cut commit ID, a moved number and a skipped negation are refused; a failed check is saved as checkFailed with no acceptance, work without proof as failed and unverified. The match before the fix is kept in the test as its negative control"},
+  "suite-done-when-evidence": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "replays of real verdicts the quote check threw away: a quote copied without its backticks is accepted, a stitched or reworded one is asked for once more and never counts itself, an invented one and every one-digit change, cut or moved number and other commit ID is refused; a verdict that names missing proof and something to wait for at once is asked for once more and never becomes a pass; and a check that failed is recorded apart from work without proof"},
   "contract-done-when-asks-again-once": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a refused Done when verdict is asked for again at most once per check"},
   "contract-done-when-check-failure-is-not-unproven-work": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a failed Done when check is saved as checkFailed and never as unverified work"},
   "contract-done-when-input-keeps-slashes": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the Done when input is written without escaped slashes, so a copied quote matches the reply"},
@@ -2075,6 +2075,23 @@
    "obligations": [
     "suite-done-when-landing"
    ]
+  },
+  {
+   "id": "done-when-contradictory-verdict-filed-as-undecided",
+   "title": "A Done when verdict that said at once that proof is missing and that it waits for something was filed as undecided instead of being asked for again: 70 of 223 not-met results in a week",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-23: 70 of the 223 not-met results of 7 days were verdicts that named missing proof and something to wait for at once; 20 of the 29 first checks of the top cause were such verdicts. Negative control: on the code before the fix both new tests in DoneWhenEvidenceXCTests fail (one checker call instead of two, result unchecked)."
+   },
+   "obligations": [
+    "suite-done-when-evidence"
+   ]
   }
  ],
  "unresolved_failures": [
@@ -2571,6 +2588,14 @@
    "summary": "No installed host waits for a child's commits to land before the first check yet; the first-pass rate over 72 hours after the install is not measured.",
    "evidence": "2026-12-23: not in an installed build.",
    "closes_when": "A host with this change is installed and `cantrip telemetry` shows a first-pass rate above 21% over the next 72 hours."
+  },
+  {
+   "id": "done-when-contradictory-verdict-pending-install",
+   "entry": "done-when-contradictory-verdict-filed-as-undecided",
+   "kind": "external wait",
+   "summary": "No installed host asks again for a contradictory verdict yet.",
+   "evidence": "2026-12-23: not in an installed build.",
+   "closes_when": "A host with this change is installed."
   }
  ],
  "referenced_suites": ["ios-fuzz-and-transcript", "watch-fuzz", "make-test", "feature-map"],

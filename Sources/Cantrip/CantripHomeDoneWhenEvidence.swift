@@ -119,14 +119,28 @@ extension CantripHomeDoneWhen {
     criterion. A criterion no exact text in REPLIES proves is not met.
     """
 
+    /// Added instead when the verdict said both that proof is missing and that something outside the
+    /// turn must happen first. Half of all unconfirmed checks were such answers (12-16 to 12-23),
+    /// filed as undecided: the tab was never told what it still owed.
+    static let contradictionInstructions = """
+
+
+    Your previous answer was rejected, so judge again from the start: it set issue and also waitingFor or
+    needsUser. Choose one. If the agent could still do or show anything on DONE WHEN itself in its turn, set
+    issue, name only that in missing, and leave waitingFor "" and needsUser false. Only when everything left
+    needs an install, a later time, or the user or an outside party, set waitingFor and leave issue null.
+    """
+
     /// What to ask when `error` refused a well-formed verdict: the same input naming the quotes
-    /// that aren't in the replies. Nil for any other failure.
+    /// that aren't in the replies, or how it contradicted itself. Nil for any other failure.
     static func retry(_ input: Input, after error: Error, answer: String) -> (input: String, instructions: String)? {
         guard case MessageRoutingError.rejected = error, let verdict = try? Verdict.parse(answer) else { return nil }
         var again = input
         let quotes = verdict.evidence.filter { !grounded($0, in: input.replies) }
         again.rejectedQuotes = quotes.isEmpty ? nil : quotes
         guard let text = try? again.encoded() else { return nil }
-        return (text, instructions + retryInstructions)
+        var added = verdict.contradictory ? contradictionInstructions : ""
+        if !quotes.isEmpty || !verdict.contradictory { added += retryInstructions }
+        return (text, instructions + added)
     }
 }
