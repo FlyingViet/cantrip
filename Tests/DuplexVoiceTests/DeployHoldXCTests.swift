@@ -22,6 +22,7 @@ final class DeployHoldXCTests: XCTestCase {
     @MainActor
     func testRestartWaitsForADeployHold() throws {
         let manager = SessionManager()
+        manager.sessions = [] // It restores what earlier tests of this process left open; a queued message there holds a restart too.
         let coordinator = GracefulRestartCoordinator.shared
         coordinator.attachForTesting(manager: manager)
         let saved = (coordinator.deployReadiness, coordinator.relaunchHandler, coordinator.stagedBuildProblem,

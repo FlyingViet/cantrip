@@ -917,6 +917,14 @@ CONTRACTS = [
          "self.lines(workdir).count >= 2 &&"),
     ),
     Contract(
+        "contract-tests-ignore-earlier-tests-tabs",
+        "tests that count what Home was told, or what holds a restart, start without the conversations and tabs that "
+        "earlier tests of the same process saved",
+        [("Tests/ClusterHostTests/ClusterTabRulesXCTests.swift", ["made.workdir = folder.path\n            made.messages = []"]),
+         ("Tests/DuplexVoiceTests/DeployHoldXCTests.swift", ["let manager = SessionManager()\n        manager.sessions = []"])],
+        ("Tests/ClusterHostTests/ClusterTabRulesXCTests.swift", "made.messages = []", ""),
+    ),
+    Contract(
         "contract-ci-two-device-job",
         "the tests with a second device in a process of its own have a CI job of their own: what the host job skips "
         "is exactly what that job runs, from one list",

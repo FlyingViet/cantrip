@@ -519,6 +519,7 @@ final class ClusterTabRulesXCTests: XCTestCase {
         let session: (UUID) -> ChatSession = { id in
             let backend = ScriptedBackend(log: log, tab: id), made = ChatSession(id: id, backendOverrides: Dictionary(uniqueKeysWithValues: BackendKind.allCases.map { ($0, backend as Backend) }))
             made.workdir = folder.path
+            made.messages = [] // Home always has the same ID, so it would bring back what an earlier test of this process said there.
             return made
         }
         return (folder, log, SessionManager(homeSession: session(ChatSession.cantripHomeID), familiarSession: session(ChatSession.familiarID), homeBackgroundSession: session(ChatSession.cantripHomeBackgroundID)), session)
