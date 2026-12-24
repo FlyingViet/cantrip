@@ -276,10 +276,11 @@ enum MuseDemo {
                 changed = True
             return changed
 
-        def send(self, sid, text):
+        # Newer muse-cli versions also pass what the message replies to.
+        def send(self, sid, text, *args, **kwargs):
             match = SETUP.search(text)
             if not match:
-                super().send(sid, text)
+                super().send(sid, text, *args, **kwargs)
                 self.save()
                 return
             now = int(self.wall() * 1000)
