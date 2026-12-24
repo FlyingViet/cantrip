@@ -10,27 +10,27 @@
       "method": "POST",
       "path": "/cluster/v1/join",
       "headers": {},
-      "body": "{\"deviceId\":\"nas\",\"name\":\"nas\",\"publicKey\":\"gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=\",\"tier\":\"linux-member\",\"roles\":[\"executor\"],\"nonce\":\"53924635-8dbf-4848-93d9-dbf31a59d0dd\",\"protocol\":1}",
+      "body": "{\"deviceId\":\"nas\",\"name\":\"nas\",\"publicKey\":\"gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=\",\"tier\":\"linux-member\",\"roles\":[\"executor\"],\"nonce\":\"2c0ff78a-517d-4d08-813c-b2a9d3bd758d\",\"protocol\":1}",
       "status": 202,
       "reply": {
-        "requestId": "f247c5b6-983e-4415-a449-ebfd09d69341",
-        "code": "626453",
+        "requestId": "ad64909b-6104-4e91-90ef-21fae5b75a24",
+        "code": "255951",
         "expiresAt": 1766300300000,
-        "clusterId": "5ecc666f-d838-44db-8945-feee9380048d"
+        "clusterId": "8b13d37b-2e56-4ab6-9009-89328e91dec9"
       }
     },
     {
       "do": "exchange",
       "at": 1766300001000,
       "method": "GET",
-      "path": "/cluster/v1/join/f247c5b6-983e-4415-a449-ebfd09d69341",
+      "path": "/cluster/v1/join/ad64909b-6104-4e91-90ef-21fae5b75a24",
       "headers": {},
       "body": "",
       "status": 200,
       "reply": {
         "state": "pending",
         "device": null,
-        "clusterId": "5ecc666f-d838-44db-8945-feee9380048d",
+        "clusterId": "8b13d37b-2e56-4ab6-9009-89328e91dec9",
         "epoch": 1,
         "clusterName": "desk-a",
         "coordinator": "desk-a",
@@ -42,25 +42,25 @@
       "do": "approve",
       "at": 1766300001000,
       "approval": {
-        "requestId": "f247c5b6-983e-4415-a449-ebfd09d69341",
+        "requestId": "ad64909b-6104-4e91-90ef-21fae5b75a24",
         "publicKey": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
         "tailnetNode": "",
         "tier": "linux-member",
         "roles": [
           "executor"
         ],
-        "nonce": "53924635-8dbf-4848-93d9-dbf31a59d0dd",
+        "nonce": "2c0ff78a-517d-4d08-813c-b2a9d3bd758d",
         "expiresAt": 1766300300000,
-        "code": "626453",
+        "code": "255951",
         "signerId": "desk-a",
-        "signature": "5Qpt/Ba8gJUvk4OiFwLyROIuvND7kH075SIw1q1AhXudLBxmHmWCorWRScrg7H23NJHLRmKMmTyN4HQhF9tyCg=="
+        "signature": "A6jX6yCKSbPc+V/bJt1KbR9WRsNLRbds8SQBTqWWCSOKoe9Kec4J11xDP+wlzViwcVwIlpiy0ms08ZWchFTmDQ=="
       }
     },
     {
       "do": "exchange",
       "at": 1766300002000,
       "method": "GET",
-      "path": "/cluster/v1/join/f247c5b6-983e-4415-a449-ebfd09d69341",
+      "path": "/cluster/v1/join/ad64909b-6104-4e91-90ef-21fae5b75a24",
       "headers": {},
       "body": "",
       "status": 200,
@@ -73,7 +73,7 @@
           ],
           "tier": "linux-member"
         },
-        "clusterId": "5ecc666f-d838-44db-8945-feee9380048d",
+        "clusterId": "8b13d37b-2e56-4ab6-9009-89328e91dec9",
         "epoch": 2,
         "clusterName": "desk-a",
         "coordinator": "desk-a",
@@ -85,7 +85,7 @@
       "do": "secret",
       "at": 1766300002000,
       "name": "example",
-      "envelope": "{\"name\":\"example\",\"version\":1,\"scope\":{\"devices\":[\"nas\"]},\"nonce\":\"xhOt+KIGE3ndNzpypk7EthpEeFvicbqz\",\"cipher\":\"pqIRjT8JGo+8+M7Kmjb1YEgP2yzcZVg=\",\"sealed\":{\"nas\":\"WlDeV8rkVysCjjyj2jHEPTB01Bi3UtNJRWy5z8mz/xt79Y4dBUJ5DvR5LvyKLHFolAWBlDfP2vcR2uBcdehJGCcYtGaff2vsyF31TddyEOw=\"},\"signerId\":\"desk-a\",\"signature\":\"T6EYUTGgw5CcTZGH6eGXo84fWHelwvdPPzSnFWHuQcgl0pSk3owI13cYZX70ZvXHfl3xE8CnLlgsLBXEN/ecCA==\"}"
+      "envelope": "{\"name\":\"example\",\"version\":1,\"scope\":{\"devices\":[\"nas\"]},\"nonce\":\"n4ZRJp0+rTFqqM1ZTJebp/Zcz54E8axN\",\"cipher\":\"sZCrpW35vae5yuArSbCmfFT0o2C61Yg=\",\"sealed\":{\"nas\":\"9PlGit70eYqcrY4+diIqtA+U8d7AgCCkD1oLFsFykBmiFYVbIsn3vWhc/LgmyA5mVxAEj1yQ4f7T/oZabo+A4AF+Q82KgLzx0fBl3OuPQiY=\"},\"signerId\":\"desk-a\",\"signature\":\"3hsSTVVG9fyHxvSx2WNkq0PhdkdFUL3tnHTNM2gnfdqgSECzxhSMM9Ce8sSpsjZ7YccSmJQ+fnFg+PFRj87LBA==\"}"
     },
     {
       "do": "exchange",
@@ -95,8 +95,8 @@
       "headers": {
         "x-cantrip-device": "nas",
         "x-cantrip-ts": "1766300002000",
-        "x-cantrip-nonce": "ze0yRjIwESw/cmtdDbLfpw==",
-        "x-cantrip-signature": "AgcnfBQ4bk02HxaDoRac8latkzmhCjJ+GAS3b0S/cnfUQ6L5hHdpCgBsAgIrsxhHbBwIQWFHj/ujfcKucMLJBQ=="
+        "x-cantrip-nonce": "xw4wN/Wq3F0X+1Yu0xLwNg==",
+        "x-cantrip-signature": "gpiftKzgMoXNWbQLnpnEFRuAdYGbvolbJVnrHc2k2VMkXk2XA5cedVMIi4VqJWqGek0KTs9sFwvM6sXL4OtECg=="
       },
       "body": "{\"probe\":{\"protocol\":1,\"capabilities\":[\"linux\",\"arch:amd64\"],\"signins\":{},\"details\":{\"os\":\"Linux\",\"arch\":\"amd64\",\"totalRamGB\":32,\"freeRamGB\":20}}}",
       "status": 200,
@@ -138,8 +138,8 @@
       "headers": {
         "x-cantrip-device": "nas",
         "x-cantrip-ts": "1766300002000",
-        "x-cantrip-nonce": "exOzKYo3zNc2t1O7BGkpSw==",
-        "x-cantrip-signature": "OYnkpNVTJJSfOyqPvlCEi8r+6pON1HjbV9kR6X/RKnfWK2Y4UTKWI6gfSYVgcGXsKSfigljLc4tzcpACUjVYBA=="
+        "x-cantrip-nonce": "bbJrIGbFfnXWihmv16iS1Q==",
+        "x-cantrip-signature": "kwQa1TkYLHT5pS7zF4KnXe+QjQYVHJmJ6rwct0Af+6zK+WgmhsH06h6/h8MuARNhZoFy6/l0dthFtOFKCk+QCQ=="
       },
       "body": "",
       "status": 200,
@@ -152,20 +152,20 @@
               "nas"
             ]
           },
-          "nonce": "xhOt+KIGE3ndNzpypk7EthpEeFvicbqz",
-          "cipher": "pqIRjT8JGo+8+M7Kmjb1YEgP2yzcZVg=",
+          "nonce": "n4ZRJp0+rTFqqM1ZTJebp/Zcz54E8axN",
+          "cipher": "sZCrpW35vae5yuArSbCmfFT0o2C61Yg=",
           "sealed": {
-            "nas": "WlDeV8rkVysCjjyj2jHEPTB01Bi3UtNJRWy5z8mz/xt79Y4dBUJ5DvR5LvyKLHFolAWBlDfP2vcR2uBcdehJGCcYtGaff2vsyF31TddyEOw="
+            "nas": "9PlGit70eYqcrY4+diIqtA+U8d7AgCCkD1oLFsFykBmiFYVbIsn3vWhc/LgmyA5mVxAEj1yQ4f7T/oZabo+A4AF+Q82KgLzx0fBl3OuPQiY="
           },
           "signerId": "desk-a",
-          "signature": "T6EYUTGgw5CcTZGH6eGXo84fWHelwvdPPzSnFWHuQcgl0pSk3owI13cYZX70ZvXHfl3xE8CnLlgsLBXEN/ecCA=="
+          "signature": "3hsSTVVG9fyHxvSx2WNkq0PhdkdFUL3tnHTNM2gnfdqgSECzxhSMM9Ce8sSpsjZ7YccSmJQ+fnFg+PFRj87LBA=="
         }
       }
     },
     {
       "do": "hold",
       "at": 1766300004000,
-      "id": "7763044e-8066-4614-8fee-37702e846464",
+      "id": "fff1bcd5-39e4-441b-bcb9-18fe2e8d8e09",
       "scope": "device:nas",
       "source": "owner",
       "reason": "A long run"
@@ -178,8 +178,8 @@
       "headers": {
         "x-cantrip-device": "nas",
         "x-cantrip-ts": "1766300004000",
-        "x-cantrip-nonce": "0i8gMzoP3ljUBJkupi4ygg==",
-        "x-cantrip-signature": "QbC604+gtBH+3m62XcFb2uH4a/Hpk0MN6DIaXRhKpMU2v275Dva0963MXzi3x37EFCHMqY0ja+Exh7IE/i/qBQ=="
+        "x-cantrip-nonce": "kBn28zl4V2+e4U1wTRPHXg==",
+        "x-cantrip-signature": "MEz59SzGyzZiYSSK9l0bkGXDcXE0RDbKQcyt6b2Ue6YoTqCunEUfTivRNcAnnxCHEbiv0ItW3gNx2ISNl4pZCg=="
       },
       "body": "{\"probe\":{\"protocol\":1,\"capabilities\":[\"linux\",\"arch:amd64\"],\"signins\":{},\"details\":{\"os\":\"Linux\",\"arch\":\"amd64\",\"totalRamGB\":32,\"freeRamGB\":20}}}",
       "status": 200,
@@ -204,7 +204,7 @@
         "revoked": [],
         "holds": [
           {
-            "id": "7763044e-8066-4614-8fee-37702e846464",
+            "id": "fff1bcd5-39e4-441b-bcb9-18fe2e8d8e09",
             "scope": "device:nas",
             "source": "owner",
             "reason": "A long run",
@@ -235,8 +235,8 @@
       "headers": {
         "x-cantrip-device": "nas",
         "x-cantrip-ts": "1766300006000",
-        "x-cantrip-nonce": "ZnSBid+Czja0MmzV2PBa4g==",
-        "x-cantrip-signature": "agthKDwUG1IZVg5ehGMJEKknihpP86WjXq5dFEEpJHKTqQ+7iql7Mvcu2Jo+cZ7IuMFlemvaMPz6Cmo/YYbTAA=="
+        "x-cantrip-nonce": "hVCq3qUIG5B9ODRw9/2wXA==",
+        "x-cantrip-signature": "Lo2fPd6VT1HS3MngekV0roIir89CeWtXvNNZS7KF+SKgQe9/jovrKH0ExHuQzJv2MqYHtLb52NkCAPgB6BtuCw=="
       },
       "body": "{\"probe\":{\"protocol\":1,\"capabilities\":[\"linux\",\"arch:amd64\"],\"signins\":{},\"details\":{\"os\":\"Linux\",\"arch\":\"amd64\",\"totalRamGB\":32,\"freeRamGB\":20}}}",
       "status": 200,
@@ -261,7 +261,7 @@
         "revoked": [],
         "holds": [
           {
-            "id": "7763044e-8066-4614-8fee-37702e846464",
+            "id": "fff1bcd5-39e4-441b-bcb9-18fe2e8d8e09",
             "scope": "device:nas",
             "source": "owner",
             "reason": "A long run",
@@ -286,8 +286,8 @@
       "headers": {
         "x-cantrip-device": "nas",
         "x-cantrip-ts": "1766300008000",
-        "x-cantrip-nonce": "kIUou5e+bfa7lex1AbvNMA==",
-        "x-cantrip-signature": "MDtWStVmKEIh8SMixC21xZYkTJsCSmhMyyTsZlhTV1gAKTxsbhmmzsWEZPZHo0ZESkN9h4vas6008kfxhVONCA=="
+        "x-cantrip-nonce": "+onAY1PXMy1QCKC30HiB9Q==",
+        "x-cantrip-signature": "yAfZhLv+lfOCRnZp1TyQv9fPFOLhnQwZ1KVpN/mNbj+CMhYWNhV8VyUyxHzYBmmn+77nwvIzPKeoY7xrUtVxDg=="
       },
       "body": "{\"probe\":{\"protocol\":1,\"capabilities\":[\"linux\",\"arch:amd64\"],\"signins\":{},\"details\":{\"os\":\"Linux\",\"arch\":\"amd64\",\"totalRamGB\":32,\"freeRamGB\":20}}}",
       "status": 200,
@@ -312,7 +312,7 @@
         "revoked": [],
         "holds": [
           {
-            "id": "7763044e-8066-4614-8fee-37702e846464",
+            "id": "fff1bcd5-39e4-441b-bcb9-18fe2e8d8e09",
             "scope": "device:nas",
             "source": "owner",
             "reason": "A long run",
@@ -342,6 +342,7 @@
       "CREATE TABLE devices (\n        id TEXT PRIMARY KEY, name TEXT NOT NULL, public_key TEXT NOT NULL UNIQUE, tier TEXT NOT NULL,\n        roles TEXT NOT NULL, state TEXT NOT NULL, owner INTEGER NOT NULL, capabilities TEXT NOT NULL,\n        probe TEXT NOT NULL, signins TEXT NOT NULL, protocol INTEGER NOT NULL, joined_at INTEGER NOT NULL,\n        last_seen INTEGER NOT NULL)",
       "CREATE TABLE drains (device_id TEXT PRIMARY KEY, deadline INTEGER NOT NULL)",
       "CREATE TABLE holds (id TEXT PRIMARY KEY, scope TEXT NOT NULL, source TEXT NOT NULL, reason TEXT NOT NULL, until INTEGER)",
+      "CREATE TABLE intents (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, device_id TEXT NOT NULL, epoch INTEGER NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, state TEXT NOT NULL, at INTEGER NOT NULL)",
       "CREATE TABLE jobs (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, state TEXT NOT NULL)",
       "CREATE TABLE join_requests (\n        id TEXT PRIMARY KEY, device_id TEXT NOT NULL, name TEXT NOT NULL, public_key TEXT NOT NULL, tier TEXT NOT NULL,\n        requested_roles TEXT NOT NULL, nonce TEXT NOT NULL, tailnet_node TEXT NOT NULL, code TEXT NOT NULL,\n        attempts INTEGER NOT NULL, expires_at INTEGER NOT NULL, protocol INTEGER NOT NULL, state TEXT NOT NULL)",
       "CREATE TABLE lease_generations (resource TEXT PRIMARY KEY, generation INTEGER NOT NULL)",
@@ -399,7 +400,7 @@
       ],
       "holds": [
         {
-          "id": "7763044e-8066-4614-8fee-37702e846464",
+          "id": "fff1bcd5-39e4-441b-bcb9-18fe2e8d8e09",
           "scope": "device:nas",
           "source": "owner",
           "reason": "A long run",
@@ -408,15 +409,15 @@
       ],
       "join_requests": [
         {
-          "id": "f247c5b6-983e-4415-a449-ebfd09d69341",
+          "id": "ad64909b-6104-4e91-90ef-21fae5b75a24",
           "device_id": "nas",
           "name": "nas",
           "public_key": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
           "tier": "linux-member",
           "requested_roles": "[\"executor\"]",
-          "nonce": "53924635-8dbf-4848-93d9-dbf31a59d0dd",
+          "nonce": "2c0ff78a-517d-4d08-813c-b2a9d3bd758d",
           "tailnet_node": "",
-          "code": "626453",
+          "code": "255951",
           "attempts": 0,
           "expires_at": 1766300300000,
           "protocol": 1,
@@ -430,7 +431,7 @@
         },
         {
           "key": "cluster_id",
-          "value": "5ecc666f-d838-44db-8945-feee9380048d"
+          "value": "8b13d37b-2e56-4ab6-9009-89328e91dec9"
         },
         {
           "key": "cluster_name",
@@ -448,12 +449,12 @@
       "secrets": [
         {
           "name": "example",
-          "envelope": "{\"name\":\"example\",\"version\":1,\"scope\":{\"devices\":[\"nas\"]},\"nonce\":\"xhOt+KIGE3ndNzpypk7EthpEeFvicbqz\",\"cipher\":\"pqIRjT8JGo+8+M7Kmjb1YEgP2yzcZVg=\",\"sealed\":{\"nas\":\"WlDeV8rkVysCjjyj2jHEPTB01Bi3UtNJRWy5z8mz/xt79Y4dBUJ5DvR5LvyKLHFolAWBlDfP2vcR2uBcdehJGCcYtGaff2vsyF31TddyEOw=\"},\"signerId\":\"desk-a\",\"signature\":\"T6EYUTGgw5CcTZGH6eGXo84fWHelwvdPPzSnFWHuQcgl0pSk3owI13cYZX70ZvXHfl3xE8CnLlgsLBXEN/ecCA==\"}"
+          "envelope": "{\"name\":\"example\",\"version\":1,\"scope\":{\"devices\":[\"nas\"]},\"nonce\":\"n4ZRJp0+rTFqqM1ZTJebp/Zcz54E8axN\",\"cipher\":\"sZCrpW35vae5yuArSbCmfFT0o2C61Yg=\",\"sealed\":{\"nas\":\"9PlGit70eYqcrY4+diIqtA+U8d7AgCCkD1oLFsFykBmiFYVbIsn3vWhc/LgmyA5mVxAEj1yQ4f7T/oZabo+A4AF+Q82KgLzx0fBl3OuPQiY=\"},\"signerId\":\"desk-a\",\"signature\":\"3hsSTVVG9fyHxvSx2WNkq0PhdkdFUL3tnHTNM2gnfdqgSECzxhSMM9Ce8sSpsjZ7YccSmJQ+fnFg+PFRj87LBA==\"}"
         }
       ],
       "used_nonces": [
         {
-          "nonce": "53924635-8dbf-4848-93d9-dbf31a59d0dd",
+          "nonce": "2c0ff78a-517d-4d08-813c-b2a9d3bd758d",
           "at": 1766300001000
         }
       ]

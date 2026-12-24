@@ -3216,6 +3216,7 @@
     "leases": [],
     "holds": [],
     "share": [],
+    "autoPlace": false,
     "workers": [],
     "upgrade": {
      "offer": {
@@ -3244,6 +3245,18 @@
        "label": "Recovery key",
        "value": "Not created. In a terminal on Desk A, run: cantrip cluster recovery-key --out FILE",
        "tone": "warning"
+      },
+      {
+       "key": "cluster.autoPlace",
+       "type": "info",
+       "label": "New tabs",
+       "value": "Start on Desk A"
+      },
+      {
+       "key": "cluster.autoPlace.on",
+       "type": "action",
+       "label": "Choose a Device for New Tabs",
+       "help": "A new tab in a Git project starts on the device with the most free memory and room. Private tabs, Home and its tabs stay, and a device running a benchmark gets none."
       }
      ],
      "scopeLabel": "All devices"
@@ -3400,7 +3413,7 @@
        "key": "cluster.drain.desk-a",
        "type": "action",
        "label": "Drain",
-       "help": "Stops new work and lets running work finish.",
+       "help": "Stops new work, lets running work finish and brings its tabs home.",
        "confirmation": "Work still running on Desk A after 10 minutes is cancelled."
       }
      ],
@@ -3502,7 +3515,7 @@
        "key": "cluster.drain.desk-b",
        "type": "action",
        "label": "Drain",
-       "help": "Stops new work and lets running work finish.",
+       "help": "Stops new work, lets running work finish and brings its tabs home.",
        "confirmation": "Work still running on Desk B after 10 minutes is cancelled."
       },
       {
@@ -3604,7 +3617,7 @@
        "key": "cluster.drain.nas",
        "type": "action",
        "label": "Drain",
-       "help": "Stops new work and lets running work finish.",
+       "help": "Stops new work, lets running work finish and brings its tabs home.",
        "confirmation": "Work still running on nas after 10 minutes is cancelled."
       },
       {
@@ -3732,6 +3745,7 @@
     "leases": [],
     "holds": [],
     "share": [],
+    "autoPlace": false,
     "workers": [],
     "upgrade": {
      "offer": {
@@ -3917,7 +3931,7 @@
        "key": "cluster.drain.desk-a",
        "type": "action",
        "label": "Drain",
-       "help": "Stops new work and lets running work finish.",
+       "help": "Stops new work, lets running work finish and brings its tabs home.",
        "confirmation": "Work still running on Desk A after 10 minutes is cancelled."
       }
      ],
@@ -3976,7 +3990,7 @@
        "key": "cluster.drain.d12",
        "type": "action",
        "label": "Drain",
-       "help": "Stops new work and lets running work finish.",
+       "help": "Stops new work, lets running work finish and brings its tabs home.",
        "confirmation": "Work still running on Device 12 failed after 10 minutes is cancelled."
       },
       {
@@ -4377,6 +4391,7 @@
     "leases": [],
     "holds": [],
     "share": [],
+    "autoPlace": false,
     "workers": [],
     "upgrade": {
      "rollout": {
@@ -4781,7 +4796,7 @@
        "key": "cluster.drain.desk-a",
        "type": "action",
        "label": "Drain",
-       "help": "Stops new work and lets running work finish.",
+       "help": "Stops new work, lets running work finish and brings its tabs home.",
        "confirmation": "Work still running on Desk A after 10 minutes is cancelled."
       }
      ],
@@ -4840,7 +4855,7 @@
        "key": "cluster.drain.d0",
        "type": "action",
        "label": "Drain",
-       "help": "Stops new work and lets running work finish.",
+       "help": "Stops new work, lets running work finish and brings its tabs home.",
        "confirmation": "Work still running on Device 0 waiting after 10 minutes is cancelled."
       },
       {
@@ -4931,7 +4946,7 @@
        "key": "cluster.drain.d1",
        "type": "action",
        "label": "Drain",
-       "help": "Stops new work and lets running work finish.",
+       "help": "Stops new work, lets running work finish and brings its tabs home.",
        "confirmation": "Work still running on Device 1 waiting after 10 minutes is cancelled."
       },
       {
@@ -5022,7 +5037,7 @@
        "key": "cluster.drain.d2",
        "type": "action",
        "label": "Drain",
-       "help": "Stops new work and lets running work finish.",
+       "help": "Stops new work, lets running work finish and brings its tabs home.",
        "confirmation": "Work still running on Device 2 held after 10 minutes is cancelled."
       },
       {
@@ -5113,7 +5128,7 @@
        "key": "cluster.drain.d3",
        "type": "action",
        "label": "Drain",
-       "help": "Stops new work and lets running work finish.",
+       "help": "Stops new work, lets running work finish and brings its tabs home.",
        "confirmation": "Work still running on Device 3 offline after 10 minutes is cancelled."
       },
       {
@@ -5204,7 +5219,7 @@
        "key": "cluster.drain.d4",
        "type": "action",
        "label": "Drain",
-       "help": "Stops new work and lets running work finish.",
+       "help": "Stops new work, lets running work finish and brings its tabs home.",
        "confirmation": "Work still running on Device 4 separate after 10 minutes is cancelled."
       },
       {
@@ -5295,7 +5310,7 @@
        "key": "cluster.drain.d5",
        "type": "action",
        "label": "Drain",
-       "help": "Stops new work and lets running work finish.",
+       "help": "Stops new work, lets running work finish and brings its tabs home.",
        "confirmation": "Work still running on Device 5 fetching after 10 minutes is cancelled."
       },
       {
@@ -5386,7 +5401,7 @@
        "key": "cluster.drain.d6",
        "type": "action",
        "label": "Drain",
-       "help": "Stops new work and lets running work finish.",
+       "help": "Stops new work, lets running work finish and brings its tabs home.",
        "confirmation": "Work still running on Device 6 draining after 10 minutes is cancelled."
       },
       {
@@ -5477,7 +5492,7 @@
        "key": "cluster.drain.d7",
        "type": "action",
        "label": "Drain",
-       "help": "Stops new work and lets running work finish.",
+       "help": "Stops new work, lets running work finish and brings its tabs home.",
        "confirmation": "Work still running on Device 7 installing after 10 minutes is cancelled."
       },
       {
@@ -5568,7 +5583,7 @@
        "key": "cluster.drain.d8",
        "type": "action",
        "label": "Drain",
-       "help": "Stops new work and lets running work finish.",
+       "help": "Stops new work, lets running work finish and brings its tabs home.",
        "confirmation": "Work still running on Device 8 checking after 10 minutes is cancelled."
       },
       {
@@ -5659,7 +5674,7 @@
        "key": "cluster.drain.d9",
        "type": "action",
        "label": "Drain",
-       "help": "Stops new work and lets running work finish.",
+       "help": "Stops new work, lets running work finish and brings its tabs home.",
        "confirmation": "Work still running on Device 9 soaking after 10 minutes is cancelled."
       },
       {
@@ -5750,7 +5765,7 @@
        "key": "cluster.drain.d10",
        "type": "action",
        "label": "Drain",
-       "help": "Stops new work and lets running work finish.",
+       "help": "Stops new work, lets running work finish and brings its tabs home.",
        "confirmation": "Work still running on Device 10 reverting after 10 minutes is cancelled."
       },
       {
@@ -5841,7 +5856,7 @@
        "key": "cluster.drain.d11",
        "type": "action",
        "label": "Drain",
-       "help": "Stops new work and lets running work finish.",
+       "help": "Stops new work, lets running work finish and brings its tabs home.",
        "confirmation": "Work still running on Device 11 done after 10 minutes is cancelled."
       },
       {
@@ -5932,7 +5947,7 @@
        "key": "cluster.drain.d12",
        "type": "action",
        "label": "Drain",
-       "help": "Stops new work and lets running work finish.",
+       "help": "Stops new work, lets running work finish and brings its tabs home.",
        "confirmation": "Work still running on Device 12 failed after 10 minutes is cancelled."
       },
       {
@@ -6081,6 +6096,7 @@
     "leases": [],
     "holds": [],
     "share": [],
+    "autoPlace": false,
     "workers": [],
     "upgrade": {
      "rollout": {
@@ -6419,7 +6435,7 @@
        "key": "cluster.drain.desk-a",
        "type": "action",
        "label": "Drain",
-       "help": "Stops new work and lets running work finish.",
+       "help": "Stops new work, lets running work finish and brings its tabs home.",
        "confirmation": "Work still running on Desk A after 10 minutes is cancelled."
       }
      ],
@@ -6478,7 +6494,7 @@
        "key": "cluster.drain.d12",
        "type": "action",
        "label": "Drain",
-       "help": "Stops new work and lets running work finish.",
+       "help": "Stops new work, lets running work finish and brings its tabs home.",
        "confirmation": "Work still running on Device 12 failed after 10 minutes is cancelled."
       },
       {
@@ -6627,6 +6643,7 @@
     "leases": [],
     "holds": [],
     "share": [],
+    "autoPlace": false,
     "workers": [],
     "upgrade": {
      "rollout": {
@@ -6937,7 +6954,7 @@
        "key": "cluster.drain.desk-a",
        "type": "action",
        "label": "Drain",
-       "help": "Stops new work and lets running work finish.",
+       "help": "Stops new work, lets running work finish and brings its tabs home.",
        "confirmation": "Work still running on Desk A after 10 minutes is cancelled."
       }
      ],
@@ -6996,7 +7013,7 @@
        "key": "cluster.drain.d12",
        "type": "action",
        "label": "Drain",
-       "help": "Stops new work and lets running work finish.",
+       "help": "Stops new work, lets running work finish and brings its tabs home.",
        "confirmation": "Work still running on Device 12 failed after 10 minutes is cancelled."
       },
       {
@@ -7145,6 +7162,7 @@
     "leases": [],
     "holds": [],
     "share": [],
+    "autoPlace": false,
     "workers": [],
     "upgrade": {
      "rollout": {
@@ -7481,7 +7499,7 @@
        "key": "cluster.drain.desk-a",
        "type": "action",
        "label": "Drain",
-       "help": "Stops new work and lets running work finish.",
+       "help": "Stops new work, lets running work finish and brings its tabs home.",
        "confirmation": "Work still running on Desk A after 10 minutes is cancelled."
       }
      ],
@@ -7540,7 +7558,7 @@
        "key": "cluster.drain.d12",
        "type": "action",
        "label": "Drain",
-       "help": "Stops new work and lets running work finish.",
+       "help": "Stops new work, lets running work finish and brings its tabs home.",
        "confirmation": "Work still running on Device 12 failed after 10 minutes is cancelled."
       },
       {
@@ -8542,9 +8560,9 @@
   }
  ],
  "p256": {
-  "publicKey": "BNcfJ9xQN9K99AC3tAKMsMb6LZ9EC+oet4NSgThEXq/HAttjefJ+TCfWknPG/LkA5wAeoqj7VpzviBpyvSq0il4=",
+  "publicKey": "BD1Q7D3V6RM/MTuKMxZAKHAUm1DH+iedp8O1PCnJFjiJC7eW4/9z/ttoVQ1wJ7f1RP3CfKpzdKoCAPdzoPKMW5U=",
   "text": "cantrip-cluster/join-approval/v1\nrequest=r1\nkey=k\ntailnet=\ntier=member\nroles=runner\nnonce=n\nexpires=1\ncode=123456\nsigner=client:0a1b2c3d-0000",
-  "signature": "v9i9ZQYmzH63tgy4AeyF7os98IuHkei8NaC7tfxR3ZQrNXeuJCGAkiQPMvUBN/V/PW7HkMUCk3eP0VgAZwYstQ=="
+  "signature": "Nd88MZkfx7e6t16ELjBgYmHMn1GwTEIndCI3qpsQGmEm8W2a1TU7jrjb+WGLhmpt0VpUeIOLFNBS5J+6L/hcWA=="
  },
  "approver": "cantrip-cluster/approver/v1\nid=client:0a1b2c3d-0000\nname=Phone\nkey=k\nnonce=n\nsigner=desk-a",
  "revoke": "cantrip-cluster/approver-revoke/v1\nid=client:0a1b2c3d-0000\nkey=k\nepoch=3\nsigner=desk-a"
