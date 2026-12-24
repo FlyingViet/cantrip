@@ -135,7 +135,7 @@ extension RemoteControlServer {
     [data-streaming=true] .mascot-thinking-indicator,.run-status .mascot-thinking-indicator{visibility:visible;animation:cantrip-think-bob 2.2s ease-in-out infinite}
     @keyframes cantrip-think-bob{0%,100%{transform:rotate(-3deg)}50%{transform:rotate(3deg)}}
     #sessionProgress{min-width:0;padding:0 14px 9px;font-size:12px}#sessionProgress .mascot-thinking-indicator,#sessionProgress .waiting-indicator{margin:0}#sessionProgressText{display:-webkit-box;min-width:0;overflow:hidden;overflow-wrap:anywhere;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.35}
-    [data-cantrip-connected=false] .mascot-thinking-indicator,[data-cantrip-connected=false].remote-sidebar .status-icon.running{animation:none;opacity:.55}
+    [data-cantrip-connected=false] .mascot-thinking-indicator,[data-cantrip-connected=false].remote-sidebar .status-icon.running,[data-cantrip-connected=false].remote-sidebar .activity-strip-glyph .spinner{animation:none;opacity:.55}
     @media(prefers-reduced-motion:reduce){.mascot-thinking-indicator,.spinner,.status-icon.running{animation:none}}
     .session-tab[draggable=true]{cursor:grab}.session-tab.drop-target{outline:2px solid var(--accent);outline-offset:-2px}
     #modelEditor{width:min(calc(100% - 24px),480px);max-height:90vh;overflow:auto;padding:20px;border:1px solid var(--line);border-radius:14px;background:Canvas;color:var(--text)}

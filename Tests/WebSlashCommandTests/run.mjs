@@ -779,6 +779,10 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
     for (const [render, where] of [[(e, m) => actContext.renderWebStepRow(e, "a9", "s1", "k", () => {}), "row"], [(e, m) => actContext.renderInspectorEventCard(e, m), "Inspector card"]])
         same(stoppedModels.map(m => collectText(render(m.timeline[0], m)).includes("Stopped")), [true, true, false],
             `Web ${where} of a cancelled subagent reads Stopped, a completed one doesn't`);
+    // While the Mac can't be reached, nothing in the sidebar layout looks as if it were running.
+    const paused = swift.split("\n").find(line => line.includes("[data-cantrip-connected=false] .mascot-thinking-indicator") && line.includes("animation:none")) || "";
+    expect([".status-icon.running", ".activity-strip-glyph .spinner"].every(s => paused.includes(`[data-cantrip-connected=false].remote-sidebar ${s}`)),
+        "Web sidebar stops the status icon and the Activity strip's spinner while the host is disconnected");
 
     // Open approvals first in Live (Web): counted on the Inspector button, newest first, read only when the
     // Mac's revision moves, kept as a receipt once answered while the pane is open.
