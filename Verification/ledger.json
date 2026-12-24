@@ -213,6 +213,7 @@
   "suite-cluster-workspace": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterWorkspaceXCTests: uncommitted work travels between real repositories; ignored files, credentials and unsafe remotes don't, nothing is pushed or overwritten, and a member's tab returns in place only with the commits that were there"},
   "suite-cluster-tab-rules": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterTabRulesXCTests: what pins a tab, what counts as a running benchmark, a tool server's paths on another Mac, what the relay believes, that no copy from before a private action is kept or gone on from, that an event number no tab has is refused, that a tab can't turn private while its copy is on its way, that a tab pinned after a take-over still asks about what was done before, that a tab which may run nothing here loses its waits and steps, and that copies of more tabs than there are cores leave a thread for the heartbeat"},
   "suite-process-input": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ProcessRunnerInputXCTests: twice as many commands as cores, started together on the shared worker threads, each get their input; an input larger than a pipe arrives whole, and one that is never read harms nothing"},
+  "contract-two-device-sleep-between-steps": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the test of a device that falls asleep stops it only when all the steps it may do are done and copied, never while it asks for the next one"},
   "contract-ci-two-device-job": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the tests with a second device in a process of its own have a CI job of their own: what the host job skips is exactly what that job runs, from one list"},
   "suite-cluster-pake": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterPAKEXCTests: CPace reproduces the CFRG draft's vectors and, after the key, the Windows host's proofs and sealed messages; negative controls: a wrong code, another context, swapped labels, a reflected or replayed message, points of small order"},
   "suite-cluster-adoption": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterAdoptionXCTests: the adoption protocol without a network: limits on wrong codes, one guess at a time, an edited offer, invitation or key refused, only the same subnet local, bounded frames, no code in the hello; each refusal beside an accepted run"},
@@ -1655,7 +1656,7 @@
     "clients": "n/a",
     "evidence": "2026-12-24: at background priority the old test failed in 3 of 6 runs; the second device's log says 'github refused: The request timed out'. Asleep between two steps, it passed in 4 of 4 such runs."
    },
-   "obligations": ["suite-cluster-two-devices"]
+   "obligations": ["contract-two-device-sleep-between-steps", "suite-cluster-two-devices"]
   },
   {
    "id": "ci-host-job-over-its-limit",

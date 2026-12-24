@@ -908,12 +908,21 @@ CONTRACTS = [
         ("Sources/Cantrip/HomeUpcoming.swift", "$0.tabID == tabID && $0.movedFrom == nil", "$0.tabID == tabID"),
     ),
     Contract(
+        "contract-two-device-sleep-between-steps",
+        "the test of a device that falls asleep stops it only when all the steps it may do are done and copied, never "
+        "while it asks for the next one",
+        [("Tests/ClusterHostTests/ClusterTwoDevicesXCTests.swift",
+          ["self.lines(workdir).count == 4 && self.ship(id)?.running == true }\n        Self.shared!.sleep()"])],
+        ("Tests/ClusterHostTests/ClusterTwoDevicesXCTests.swift", "self.lines(workdir).count == 4 &&",
+         "self.lines(workdir).count >= 2 &&"),
+    ),
+    Contract(
         "contract-ci-two-device-job",
         "the tests with a second device in a process of its own have a CI job of their own: what the host job skips "
         "is exactly what that job runs, from one list",
         [(".github/workflows/ci.yml",
-          ['swift test --skip "$TWO_DEVICE_SUITES"', 'swift test --filter "$TWO_DEVICE_SUITES"',
-           "ClusterTwoDevices|ClusterServicesTwoDevices|ClusterUpgradeRollout"])],
+          ["ClusterTwoDevices|ClusterServicesTwoDevices|ClusterUpgradeRollout",
+           'swift test --skip "$TWO_DEVICE_SUITES"', 'swift test --filter "$TWO_DEVICE_SUITES"'])],
         (".github/workflows/ci.yml", 'swift test --filter "$TWO_DEVICE_SUITES"', "swift --version"),
     ),
     Contract(
