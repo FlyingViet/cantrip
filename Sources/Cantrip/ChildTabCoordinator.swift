@@ -375,6 +375,7 @@ final class ChildTabCoordinator {
         let command = TabInsight.command
         lines.append("The parent tab's ID is \(parent.id.uuidString). When you need its context, read its conversation (read-only): `\(command) tab read \(parent.id.uuidString)` (--turns N for more). To ask it something only it can answer: `\(command) tab ask \(parent.id.uuidString) \"question\"` (\(TabInsight.askStyle)); a temporary read-only copy of the parent answers, so prefer reading.")
         lines.append("Leave these to the parent tab, which runs them after your work merges: restarting or deploying Cantrip, TestFlight uploads, releases and installs on devices; if one is needed, say so in your Summary. For Simulator runs, lease your own simulator: `\(command) sim acquire --device iPhone` (or `--device 'iPhone Duo' [--os 27.1]`) prints its UDID; use it by UDID (`-destination 'id=UDID'`, `simctl boot UDID`) and those runs don't wait for other tabs' tests. Runs on any other simulator wait their turn. Your lease ends with your turn, or with `\(command) sim release`.")
+        lines.append("A `\(command) schedule wait` you start keeps this tab open, and its commits unmerged, until it ends and wakes you: end your turn on it, but never wait for your own commits to land.")
         lines.append("End your final reply with a \"Summary:\" section of one or two sentences.)")
         return lines.joined(separator: "\n")
     }
@@ -433,16 +434,21 @@ final class ChildTabCoordinator {
         ]
     }
 
-    private func childChanged(_ child: ChatSession, inputs: Int? = nil) {
+    func childChanged(_ child: ChatSession, inputs: Int? = nil) {
         guard var record = store.record(child.id), !record.state.isSettled,
               record.state != .merging, record.state != .conflict, record.state != .unmerged else { return }
         let previous = record.state
+        let status = turnStatus[child.id] ?? "succeeded"
         if child.isStreaming || !child.queued.isEmpty {
             record.state = (inputs ?? child.pendingInputs.count) > 0 ? .needsInput : .working
             record.note = nil
+        } else if status == "succeeded", let waiting = openWaitNote(child) {
+            resources.release(child.id)
+            record.state = .working
+            record.note = waiting
         } else {
             resources.release(child.id)
-            let status = turnStatus[child.id] ?? "succeeded"
+            if record.isParkedOnWait { record.note = nil }
             record.state = status == "succeeded" ? .finished : status == "failed" ? .failed : .stopped
             record.finishedAt = Date()
             let result = Self.result(of: child)

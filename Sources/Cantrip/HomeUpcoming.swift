@@ -189,6 +189,7 @@ final class HomeUpcoming {
         reapWaits()
         // A tab whose waits follow each other never reaches its queue by itself.
         for session in manager?.sessions ?? [] { session.takeWorkPastWaitHold() }
+        manager?.childTabs?.recheckParkedChildren()
         _ = ResourceLeaseManager.shared.reapExpiredAndDead()
         Task { @MainActor in
             await GoalEngine.shared.tick()
@@ -239,6 +240,13 @@ final class HomeUpcoming {
         }) else { return nil }
         let title = wait.title.trimmingCharacters(in: .whitespacesAndNewlines)
         return title.isEmpty ? "Waiting for the tab's active wait to finish…" : "Waiting for “\(title)” to finish…"
+    }
+
+    /// Whether something `tab` started is still to wake it: a wait until its end was delivered (its
+    /// process may have exited a moment ago), or the follow-up step that a wait's waiter scheduled.
+    func hasOpenWait(tab: UUID) -> Bool {
+        records.waits.contains { $0.tabID == tab }
+            || records.steps.contains { $0.tabID == tab && $0.status == .scheduled && $0.waitID != nil }
     }
 
     private func notifyTabWaitsChanged(for tabIDs: [UUID]) {

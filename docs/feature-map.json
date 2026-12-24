@@ -2441,6 +2441,7 @@
         "Tests/DuplexVoiceTests/DeployHoldXCTests.swift",
         "Tests/DuplexVoiceTests/ChildTabWaitQueueXCTests.swift",
         "Tests/DuplexVoiceTests/ClosedTabUpcomingXCTests.swift",
+        "Tests/DuplexVoiceTests/ChildTabKeepOpenXCTests.swift",
         "Tests/DuplexVoiceTests/DoneWhenLandingXCTests.swift"
       ],
       "navigation": "Trust a repository's .cantrip/release-train.json with cantrip train trust, finish two child tabs that push to one branch, then run cantrip train status; cantrip deploy-hold list shows what keeps the install away.",
@@ -2452,7 +2453,7 @@
           "-j",
           "3",
           "--filter",
-          "ReleaseTrainXCTests|ChildTabTrainXCTests|DeployHoldXCTests|ChildTabWaitQueueXCTests|ClosedTabUpcomingXCTests|DoneWhenLandingXCTests"
+          "ReleaseTrainXCTests|ChildTabTrainXCTests|DeployHoldXCTests|ChildTabWaitQueueXCTests|ClosedTabUpcomingXCTests|ChildTabKeepOpenXCTests|DoneWhenLandingXCTests"
         ]
       },
       "proof": {
@@ -2461,6 +2462,7 @@
           "The install waits for a deploy hold and runs once when it clears",
           "An independent handoff on a wait-parked tab starts in a child tab while a dependsOn one stays queued",
           "On a tab whose waits follow each other, a handoff that depends on none still running joins the turn after 30 minutes, and one that does depend stays queued",
+          "A child tab with no changes whose turn ends on a wait stays open, and that wait starts its next turn; without a wait it closes",
           "A closed child tab's scheduled step and running wait go to its parent tab, any other tab's to Home, naming the tab",
           "A child-tab handoff not met only because its commit wasn't on origin/main is met after it lands, with no send-back"
         ]

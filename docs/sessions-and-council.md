@@ -344,6 +344,13 @@ match ([details](updating-and-troubleshooting.md#new-worktrees-reuse-installed-p
   it, send messages or answer its questions. The parent's model can steer it
   too, with `tab ask --steer` (see [Look into other tabs](#look-into-other-tabs)).
   It can't start children of its own and can't be moved away from its parent.
+- **Stays open for its waits:** a child whose turn ends while a
+  `cantrip schedule wait` it started is still open isn't finished. Nothing is
+  merged and the tab stays, also when its own checkout has no changes because
+  the work is in another repository. The card names the wait (*Waiting on “…”
+  · until 5:14 PM*) and the wait's end starts the child's next turn. If the
+  wait is cancelled, the child finishes at Cantrip's next check, within 15
+  seconds. So a child must never wait for its own commits to land.
 - **Merge back:** when the child finishes, Cantrip commits anything it left
   uncommitted and merges it right away, even while the parent is mid-turn, so
   branches land while they're fresh. A merge into a busy parent's checkout runs

@@ -133,7 +133,7 @@ struct ChildTab: Codable, Equatable, Identifiable {
         let pushes = remote != nil
         if let checksRunning, state == .finished || state == .merging { return checksRunning }
         switch state {
-        case .working: return "Working"
+        case .working: return note ?? "Working"
         case .needsInput: return "Needs your answer"
         case .finished:
             return note ?? (pushes ? "Done; pushes to \(base)"
@@ -217,7 +217,7 @@ struct ChildTab: Codable, Equatable, Identifiable {
         var line = "- “\(clean(title, 60))” (\(id.uuidString)): "
         switch state {
         case .working:
-            line += "working"
+            line += note.map { "not finished; \(clean($0, 160))" } ?? "working"
             if let activity, !activity.isEmpty { line += " · now: \(clean(activity, 80))" }
             if let lastNote, !lastNote.isEmpty { line += " · latest note: “\(clean(lastNote, 160))”" }
         case .needsInput:

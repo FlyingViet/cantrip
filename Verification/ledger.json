@@ -189,6 +189,8 @@
   "contract-release-train-blames-and-holds": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "ReleaseTrainDeploy.step installs only when clear, the train halves to find the child that brought a failure in and tests the target alone before blaming the first child, ChildTabTrain needs the config trusted and skips a returned child's unchanged branch"},
   "suite-closed-tab-upcoming": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClosedTabUpcomingXCTests: closing a tab on the real SessionManager with a scheduled step or a running wait sends them to its open parent tab (a child tab, also after a restart) or to Home, naming the tab, its branch or that its work was discarded, and how to read it; a wait that moved wakes its new owner without holding that tab's queue"},
   "contract-closed-tab-rehomes-upcoming": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "closing a tab hands its scheduled steps and waits on before it leaves the list, and a wait that moved holds no queue"},
+  "suite-child-tab-keeps-open": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ChildTabKeepOpenXCTests: on the real SessionManager, child-tab coordinator, Upcoming and git, a child tab without changes whose turn ends on a wait stays open with its checkout on four backends and that wait starts its own next turn; with commits it merges only after that; a cancelled wait, or nothing open, closes it as before"},
+  "contract-child-tab-keeps-open-for-waits": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a child tab is checked for open waits before it counts as finished, a wait counts until its end was delivered, and Upcoming's check looks at parked children again"},
   "contract-wait-hold-has-a-limit": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Upcoming's 15 s check offers every tab the work its waits held past the limit, and work that depends on a running wait has no limit"},
   "contract-wait-holds-only-dependent-work": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "ChildTabWaitQueue gives a dependsOn handoff a queue plan and an independent Home handoff a child-tab plan on a wait-parked tab, and considerAutoFork plans that queue first"},
   "contract-done-when-approval-is-typed": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "every Done when verdict passes refusedApproval before it is used, and the user's messages the checker gets are only those marked typedByUser"},
@@ -1570,9 +1572,28 @@
    "status": "fixed",
    "install": {"host": "pending install", "clients": "pending install", "evidence": "2026-12-24, the new cases on the old adapters: BACKEND CONTRACT FAIL Codex reason.usageLimit: 0 reasons for the end (turnEnd), not one; every backend failed the same way. Broken implementation, caught: a usage limit mapped to a plain failure gives BACKEND CONTRACT FAIL Claude Code reason.usageLimit: the reason is unknown (You've hit your limit), not usageLimit. On the new code all 18 cases pass or are declared unsupported."},
    "obligations": ["fixture-backend-contract", "suite-backend-contract", "suite-make-check"]
+  },
+  {
+   "id": "child-tab-closed-with-its-wait-open",
+   "title": "A child tab whose work is in another repository closed as 'Done, no code changes' at its first turn that ended on a wait, so the wait's end went to Home and the tab's context was lost",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-24, host log: wait registered 05:39:20 until 8:09 AM, turn end 06:35:28, child-tabs -> noChanges 06:35:33, wait ended 06:53:46 and delivered to Home; the same at 12:36:59 and 12:37:07 with a wait open until 8:12 PM. Earlier waits of both tabs had joined a running turn, so these were the first turn ends on a wait. Broken implementation, caught: with the wait check taken out of the coordinator, 3 of 4 tests fail (the child closed with its wait open, on every backend) and the one for a child with nothing open passes; with it, 4 of 4 pass."
+   },
+   "obligations": [
+    "suite-child-tab-keeps-open",
+    "contract-child-tab-keeps-open-for-waits"
+   ]
   }
  ],
  "unresolved_failures": [
+  {"id": "child-tab-waits-pending-install", "entry": "child-tab-closed-with-its-wait-open", "kind": "external wait", "summary": "The installed host still closes a child tab without changes in its own checkout while a wait it started is open.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "After an install, a child tab whose work is in another repository ends a turn on a wait and the host log shows 'delivered the end of wait … to its tab' for it."},
   {"id": "turn-end-without-reason-pending-install", "entry": "turn-end-without-reason", "kind": "external wait", "summary": "The installed host sends no reason for a turn's end, and no installed client shows one.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "After an install, a real turn that ends on a usage limit shows the reason in the tab and in the clients."},
   {"id": "claude-thinking-empty-pending-install", "entry": "claude-thinking-empty", "kind": "external wait", "summary": "The installed host still shows no thinking text from Claude Code.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "After an install, a Claude Code turn with thinking shows its summary."},
   {"id": "copilot-failed-tool-without-reason-pending-install", "entry": "copilot-failed-tool-without-reason", "kind": "external wait", "summary": "The installed host still shows a failed Copilot tool without its reason.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "After an install, a failed Copilot tool step shows the error text."},

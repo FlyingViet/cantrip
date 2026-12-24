@@ -1307,6 +1307,11 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "closing a tab on the real SessionManager with a scheduled step or a running wait: a child tab's go to "
               "its open parent, also after a restart, any other tab's to Home, each naming the tab, its branch and how "
               "to read it; a wait that moved wakes its new owner and doesn't hold that tab's queue"),
+        suite("suite-child-tab-keeps-open", ["ChildTabKeepOpenXCTests"],
+              "on the real SessionManager, coordinator, Upcoming and git: a child tab without changes whose turn ends "
+              "on a wait stays open with its checkout, on four backends, and the wait's end starts its own next turn "
+              "and no other tab's; with commits it merges only after that; once the wait is cancelled, or with nothing "
+              "open, it closes as before"),
         suite("suite-done-when-landing", ["DoneWhenLandingXCTests"],
               "a child tab's handoff graded not met only because its commit wasn't on origin/main is re-checked once, "
               "with git's word that it is there now, and ends met with nothing sent to any tab; nothing is re-checked "

@@ -908,6 +908,17 @@ CONTRACTS = [
         ("Sources/Cantrip/HomeUpcoming.swift", "$0.tabID == tabID && $0.movedFrom == nil", "$0.tabID == tabID"),
     ),
     Contract(
+        "contract-child-tab-keeps-open-for-waits",
+        "a child tab whose turn ended is checked for open waits before it counts as finished, a wait counts until its "
+        "end was delivered, and Upcoming's 15 s check looks at parked children again",
+        [("Sources/Cantrip/ChildTabCoordinator.swift",
+          ["let waiting = openWaitNote(child)", "record.state = status == \"succeeded\" ? .finished"]),
+         ("Sources/Cantrip/HomeUpcoming.swift",
+          ["manager?.childTabs?.recheckParkedChildren()", "records.waits.contains { $0.tabID == tab }"])],
+        ("Sources/Cantrip/HomeUpcoming.swift", "records.waits.contains { $0.tabID == tab }",
+         "records.waits.contains { $0.tabID == tab && Self.isRunning($0) }"),
+    ),
+    Contract(
         "contract-done-when-approval-is-typed",
         "a Done when verdict that relies on an approval is refused unless the user typed it, and only messages marked "
         "as typed count",
