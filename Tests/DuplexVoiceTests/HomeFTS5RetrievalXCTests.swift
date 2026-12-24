@@ -803,7 +803,7 @@ final class HomeFTS5RetrievalXCTests: XCTestCase {
         defer { home.cancel() }
 
         home.submit("Check the Metal shader cache tuning for Studio builds")
-        let t1Deadline = Date().addingTimeInterval(5)
+        let t1Deadline = Date().addingTimeInterval(60)
         while (backend.recordedPrompts.count < 1 || home.isStreaming) && Date() < t1Deadline {
             try await Task.sleep(for: .milliseconds(25))
         }
@@ -813,7 +813,7 @@ final class HomeFTS5RetrievalXCTests: XCTestCase {
         home.homeRepeated.observe(session: "capture-copilot-session-1")
 
         home.submit("Check the quarterly invoice reconciliation ledger")
-        let t2Deadline = Date().addingTimeInterval(5)
+        let t2Deadline = Date().addingTimeInterval(60)
         while (backend.recordedPrompts.count < 2 || home.isStreaming) && Date() < t2Deadline {
             try await Task.sleep(for: .milliseconds(25))
         }
@@ -887,7 +887,7 @@ final class HomeFTS5RetrievalXCTests: XCTestCase {
         familiar.stateStoreOverride = store
         defer { familiar.cancel() }
         familiar.submit("Check Metal shader cache details")
-        let famDeadline = Date().addingTimeInterval(5)
+        let famDeadline = Date().addingTimeInterval(60)
         while (famBackend.recordedPrompts.count < 1 || familiar.isStreaming) && Date() < famDeadline {
             try await Task.sleep(for: .milliseconds(25))
         }

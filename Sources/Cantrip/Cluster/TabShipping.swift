@@ -89,6 +89,7 @@ final class TabShipper: @unchecked Sendable {
         try await session.flushJournal()
         let state = "\(epoch) \(StateStore.shared.latestSeq(for: id)) \(running)"
         guard lock.withLock({ tabs[id]?.sent != state }) else { return }
+        if link.loses("ship", false) { throw ClusterError(code: "lost", message: "") }
         // First, so that whatever happens from here on counts as after this copy.
         let place = try await ask(["op": "begin", "id": key, "epoch": epoch])
         guard let move = place["move"] as? String, ClusterRunner.isMove(move) else { throw ClusterError(code: "failed", message: "") }

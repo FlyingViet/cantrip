@@ -463,6 +463,28 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
         print(String(format: "TWO-DEVICES killed: went on here %.1f s after the kill (grace %.0f s) from %d of %d steps; the old device was refused and kept its tree", took, TabMoves.shared.graceSeconds, (prompt.contains("step") ? 1 : 0), there.count))
     }
 
+    /// The device is lost right after it took a message, before a row or a copy said so. The tab comes home and the user is told.
+    func testATurnNobodyHeardOfYetIsntForgotten() async throws {
+        (TabMoves.shared.graceSeconds, TabMoves.shared.settleSeconds) = (1, 1)
+        defer { (TabMoves.shared.graceSeconds, TabMoves.shared.settleSeconds) = (180, 60) }
+        let name = "early-\(UUID().uuidString.prefix(6))", tab = try device.tab(in: try repository(name)), id = tab.id
+        try await move(id, to: other)
+        try await wait("the copy from its arrival") { self.ship(id)?.running == false }
+        try lose("rows ship")
+        try await post(id, "Do the six steps inside for \(name)")
+        try await wait("the turn there") { !self.sent("b", name).isEmpty }
+        XCTAssertEqual(ship(id)?.running, false, "control: no copy knows of the turn")
+        Self.shared!.kill()
+        try await wait("the tab here", seconds: 40) { self.device.manager.sessions.contains { $0.id == id } }
+        let back = try XCTUnwrap(device.manager.sessions.first { $0.id == id })
+        XCTAssertTrue(back.messages.contains { $0.role == .error && $0.text.hasPrefix(RunJournal.lostReason) && $0.text.contains("send that again") }, "\(back.messages.map(\.text))")
+        XCTAssertTrue(sent("a", name).isEmpty, "a message that isn't in the copy can't start by itself")
+        try lose(nil)
+        try Self.shared!.start()
+        try await wait("the old device to let go") { ClusterRelay.shared.isOnline(self.other) && !self.hostedThere(id) }
+        print("TWO-DEVICES early loss: the tab came home and says to send the message again")
+    }
+
     private struct Frame: @unchecked Sendable { var id: UInt64?; var name: String; var json: [String: Any] }
     /// A client's stream from `after` (its Last-Event-ID) until `done`, which gets every frame so far.
     private func stream(_ id: UUID, after: UInt64? = nil, seconds: Double = 40, until done: @escaping @Sendable ([Frame]) -> Bool) async throws -> [Frame] {
@@ -592,6 +614,7 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
         try await Task.sleep(for: .milliseconds(300)) // check:allow-timer: the client connects first
         try await post(id, "Do the six steps inside again for \(name)")
         let watching = try await watched, before = events(watching), seen = try XCTUnwrap(before.last?.id), during = try await snapshot(id)
+        try await wait("the copy from the start of the turn") { self.ship(id)?.running == true } // Without it there is nothing to go on from.
         Self.shared!.kill()
         try await wait("the task to go on here", seconds: 62) { !self.sent("a", name).isEmpty }
         let after = try await stream(id, after: seen) { $0.last?.name == "turnComplete" }

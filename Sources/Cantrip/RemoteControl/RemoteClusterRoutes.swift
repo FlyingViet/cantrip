@@ -125,6 +125,7 @@ extension RemoteControlServer {
                 answer.body.append(chunk.data)
                 if let stream = answer.stream { stream.close(); return false } // The device went away mid-stream.
                 if chunk.end {
+                    if request.method != "GET", (200..<300).contains(chunk.status) { TabPlacements.answered(id, by: away.deviceID, answer.body) }
                     let body = chunk.status == 200 && chunk.contentType.hasPrefix("application/json") ? TabPlacements.marked(id, answer.body) : answer.body
                     self.send(status: chunk.status, contentType: chunk.contentType, body: body, on: connection)
                 }

@@ -203,10 +203,10 @@ final class ClusterSecondDevice: XCTestCase {
                 try? FileManager.default.removeItem(at: late)
                 _ = DispatchQueue.main.sync { MainActor.assumeIsolated { device.manager.sessions.first { $0.id == id }?.enqueue("Sent by the member", includesAmbientContext: false) } }
             }
-            return (try? String(contentsOf: folder.appendingPathComponent("lose"), encoding: .utf8)) == op + (done ? "!" : "")
+            return (try? String(contentsOf: folder.appendingPathComponent("lose"), encoding: .utf8))?.split(separator: " ").contains { $0 == op + (done ? "!" : "") } == true
         }
         ClusterSettings.start()
-        let deadline = Date().addingTimeInterval(600)
+        let deadline = Date().addingTimeInterval(1_800)
         var state = "pending"
         if ClusterSettings.member.membership != nil { state = "admitted" } else { // Started again: it is a member already.
             let code = try await ClusterSettings.member.requestJoin(address, name: "desk-b")

@@ -307,7 +307,7 @@ final class ClusterLink: @unchecked Sendable {
     /// This device's own server, which answers clients' requests for the tabs it runs.
     var server: @MainActor () -> (port: Int, token: String)? = { RemoteControlServer.activeServer.flatMap { s in s.activePort.map { ($0, s.token) } } }
 
-    /// Tests: a step that never arrives (`done` false), or whose answer is lost (`done` true).
+    /// Tests: a step, "rows" or "ship" that never arrives (`done` false), or whose answer is lost (`done` true).
     var loses: (_ op: String, _ done: Bool) -> Bool = { _, _ in false }
 
     private let lock = NSLock()
@@ -599,6 +599,7 @@ final class ClusterLink: @unchecked Sendable {
                 return ["id": id.uuidString, "epoch": epoch, "row": row]
             }
             guard !due.isEmpty || cards != cardsSent else { return }
+            if loses("rows", false) { return }
             var body: [String: Any] = ["rows": due]
             if cards != cardsSent { body["cards"] = try? JSONSerialization.jsonObject(with: cards) }
             guard let reply = try? await post("relay/rows", body), reply.status == 200 else { return }

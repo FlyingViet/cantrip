@@ -1,4 +1,5 @@
 import CantripCluster
+import os
 import XCTest
 @testable import Cantrip
 
@@ -67,6 +68,19 @@ final class ClusterTabRulesXCTests: XCTestCase {
         given.selectionContext = .init(text: "a letter", appName: "Mail")
         _ = given.consumeStagedContext(onto: "What is this?", backendKind: .claudeCode)
         XCTAssertNotNil(TabPin.reason(given.id))
+    }
+
+    /// Two tools that finish at once: neither may go on before the tab is pinned.
+    func testATabIsPinnedForEveryoneWhoWasToldSo() {
+        let ids = (0..<60).map { _ in UUID() }, missed = OSAllocatedUnfairLock(initialState: 0)
+        defer { for id in ids { TabDefaults.removeAll(for: id); TabPin.forget(id) } }
+        for id in ids {
+            DispatchQueue.concurrentPerform(iterations: 8) { _ in
+                TabPin.pin(id, "It used Mail.")
+                if TabPin.reason(id) == nil { missed.withLock { $0 += 1 } }
+            }
+        }
+        XCTAssertEqual(missed.withLock { $0 }, 0)
     }
 
     // MARK: What arrives

@@ -69,6 +69,30 @@ enum TabPlacements {
     static func updateAway(_ id: UUID, _ body: (inout Away) -> Void) { change { if var tab = away[id] { body(&tab); away[id] = tab } } }
     static var allAway: [UUID: Away] { read([:]) { away } }
 
+    /// The device's answer to a request says whether the tab works, before its next row does. A device that is
+    /// lost in between was working: without this its turn would wait there, and nobody would be told.
+    static func answered(_ id: UUID, by device: String, _ body: Data) {
+        guard let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { return }
+        let said = json["session"] as? [String: Any] ?? json
+        guard ((said["id"] ?? said["sessionID"]) as? String).flatMap(UUID.init(uuidString:)) == id, let working = said["isStreaming"] as? Bool, let seq = seq(said) else { return }
+        updateAway(id) { tab in
+            guard tab.deviceID == device, seq >= self.seq(tab.row) ?? 0 else { return }
+            tab.row["isStreaming"] = working
+            tab.row["latestSeq"] = seq
+        }
+    }
+
+    /// A row that was written before such an answer doesn't undo it.
+    static func newer(_ row: [String: Any], than old: [String: Any]) -> [String: Any] {
+        guard let was = seq(old), let now = seq(row), now < was else { return row }
+        var row = row
+        row["isStreaming"] = old["isStreaming"]
+        row["latestSeq"] = was
+        return row
+    }
+
+    private static func seq(_ row: [String: Any]) -> UInt64? { (row["latestSeq"] as? NSNumber)?.uint64Value }
+
     /// Where a tab is going, for a request that would change it.
     static func blocked(_ method: String, _ path: String) -> String? {
         guard active, method != "GET", let id = tab(path) else { return nil }

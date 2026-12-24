@@ -45,6 +45,13 @@ class TwoDevicesTestCase: XCTestCase {
         func sleep() { Darwin.kill(second.processIdentifier, SIGSTOP) }
         func wake() { Darwin.kill(second.processIdentifier, SIGCONT) }
 
+        /// A test that stopped halfway leaves nothing behind for the next one.
+        func revive() throws {
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent("b/lose"))
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent("b/benchmark"))
+            if second.isRunning { wake() } else { try start() }
+        }
+
         /// Also starts it again after `kill`, with the same home.
         func start() throws {
             let there = dir.appendingPathComponent("b").path, (port, coordinator) = address
@@ -91,7 +98,7 @@ class TwoDevicesTestCase: XCTestCase {
             let code = try String(contentsOf: there.appendingPathComponent("code"), encoding: .utf8)
             let action = try XCTUnwrap(TestCluster.fields(SettingsManifest.manifest(local: true)).keys.first { $0.hasPrefix("cluster.approve.") })
             _ = try await SettingsManifest.handle(["action": action, "approval": ["code": code]], local: true)
-        }
+        } else { try Self.shared!.revive() }
         try await wait("the second device") {
             ClusterRelay.shared.isOnline(self.other) && ClusterHost.shared.withKernel { $0.placementView().contains { $0.id == self.other && $0.capabilities.contains(TabMoves.capability) } } == true
         }

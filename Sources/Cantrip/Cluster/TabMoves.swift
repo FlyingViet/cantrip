@@ -473,7 +473,7 @@ final class TabMoves {
     private func rows(_ device: String, _ rows: [(id: UUID, epoch: Int, row: [String: Any])]) {
         for r in rows {
             guard host.withKernel({ (try? $0.checkSession(r.id.uuidString, deviceId: device, epoch: r.epoch)) != nil }) == true, let old = TabPlacements.away(r.id) else { continue }
-            TabPlacements.updateAway(r.id) { $0.row = r.row; $0.online = true }
+            TabPlacements.updateAway(r.id) { $0.row = TabPlacements.newer(r.row, than: $0.row); $0.online = true }
             // While a reply streams only its counters change; those needn't be on disk.
             if Self.shown(old.row) != Self.shown(r.row) || !old.online { listChanged() }
             if r.row["isStreaming"] as? Bool != true || old.row["title"] as? String != r.row["title"] as? String { savePlaced(r.id) }

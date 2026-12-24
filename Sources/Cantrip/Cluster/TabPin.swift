@@ -17,8 +17,10 @@ enum TabPin {
 
     static func pin(_ id: UUID, _ reason: String) {
         guard !StateStore.isExcludedSession(id) else { return } // It stays anyway, and leaves no trace.
-        guard lock.withLock({ known.insert(id).inserted }), self.reason(id) == nil else { return }
-        UserDefaults.standard.set(reason, forKey: TabDefaults.devicePin(id))
+        guard !lock.withLock({ known.contains(id) }) else { return }
+        // Written first: whoever finds it known must also find the reason.
+        if self.reason(id) == nil { UserDefaults.standard.set(reason, forKey: TabDefaults.devicePin(id)) }
+        lock.withLock { _ = known.insert(id) }
     }
 
     /// The device this tab came from checked everything up to `date`.

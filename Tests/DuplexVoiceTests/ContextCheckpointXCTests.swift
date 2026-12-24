@@ -516,6 +516,8 @@ final class ContextCheckpointXCTests: XCTestCase {
             resource: "bench-rig", ownerLabel: "sweep", capacity: 1, ttlSeconds: 600, ownerTabID: tab.id) else {
             return XCTFail("the lease should be granted")
         }
+        // Steps don't wait for the host, which looks up the leases first: on a busy Mac the last 30 were done by then.
+        backend.holdsForRequestAfterStep = 60
         var requestsWhileHeld = -1
         var contextWhileHeld = 0
         backend.onStep = { step in
