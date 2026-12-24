@@ -41,6 +41,8 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
     private var assistantAccumulator = ""
     private var sseBuffer = ""
     private var finishReason: String?
+    /// This turn has shown text, so a later message in it starts a new paragraph.
+    private var turnHasText = false
     /// Tool-call fragments accumulated across SSE deltas, keyed by index.
     private var pendingToolCalls: [Int: (id: String, name: String, arguments: String)] = [:]
     private var iterations = 0
@@ -83,6 +85,7 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
         successfulCalls.removeAll()
         iterations = 0
         shadowReplyText = ""
+        turnHasText = false
         guardrailLock.withLock { approvedScopes = [] }
         if !preservesHistoryAcrossTurns || history.isEmpty {
             history = (request.replay ?? ConversationContextBuilder.chatMessages(
@@ -307,6 +310,8 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
         if let reason = first["finish_reason"] as? String { finishReason = reason }
         guard let delta = first["delta"] as? [String: Any] else { return }
         if let content = delta["content"] as? String, !content.isEmpty {
+            if assistantAccumulator.isEmpty, turnHasText { onEvent?(.textDelta("\n\n")) }
+            turnHasText = true
             assistantAccumulator += content
             onEvent?(.textDelta(content))
         }
