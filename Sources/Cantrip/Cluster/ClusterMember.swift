@@ -69,6 +69,8 @@ final class ClusterMember: @unchecked Sendable {
     private let lock = NSLock()
     private var cached: Membership?
     private var loaded = false
+    /// Raised as the membership is erased, so what a heartbeat still brings can't save it again.
+    private var erasures = 0
     private var timer: DispatchSourceTimer?
     private var beating = false
     private var beats = 0
@@ -115,6 +117,26 @@ final class ClusterMember: @unchecked Sendable {
     private func save(_ m: Membership) throws {
         try PrivateFile.write(m, to: membershipFile)
         lock.withLock { cached = m; loaded = true }
+    }
+
+    /// Whether this Mac is still in the cluster `m` names, and hasn't left it since `mark`. `cantrip cluster leave`
+    /// erases the file from its own process.
+    private func stays(_ m: Membership, _ mark: Int) -> Bool { lock.withLock { staysLocked(m, mark) } }
+
+    private func staysLocked(_ m: Membership, _ mark: Int) -> Bool {
+        guard erasures == mark, let data = try? Data(contentsOf: membershipFile), let now = try? JSONDecoder().decode(Membership.self, from: data) else { return false }
+        return now.clusterId == m.clusterId && now.deviceId == m.deviceId && now.coordinatorKey == m.coordinatorKey
+    }
+
+    /// Keeps what a heartbeat learned, unless this Mac left meanwhile: checked and written as one step.
+    private func keep(_ m: Membership, _ mark: Int, write: Bool) -> Bool {
+        lock.withLock {
+            guard staysLocked(m, mark) else { return false }
+            if write { try? PrivateFile.write(m, to: membershipFile) }
+            cached = m
+            loaded = true
+            return true
+        }
     }
 
     // MARK: Join
@@ -207,9 +229,12 @@ final class ClusterMember: @unchecked Sendable {
         stop()
         local?.services?.stopAllSoon()
         ClusterAdoptable(folder: host.folder).left()
-        for file in [membershipFile, pendingFile] { try? FileManager.default.removeItem(at: file) }
+        lock.withLock {
+            erasures += 1
+            for file in [membershipFile, pendingFile] { try? FileManager.default.removeItem(at: file) }
+            cached = nil; loaded = true; online = false
+        }
         try? host.forgetDeviceKey()
-        lock.withLock { cached = nil; loaded = true; online = false }
         onChange?()
     }
 
@@ -248,6 +273,7 @@ final class ClusterMember: @unchecked Sendable {
     }
 
     private func exchange() async -> Outcome {
+        let mark = lock.withLock { erasures }
         guard var m = membership, let local else { return .notMember }
         let (probeNow, sending) = lock.withLock { () -> (Bool, [[String: Any]]) in
             beats += 1
@@ -258,7 +284,7 @@ final class ClusterMember: @unchecked Sendable {
         var body: [String: Any] = ["settingsRevision": m.settingsRevision]
         if !sending.isEmpty { body["results"] = sending }
         if probeNow {
-            await retryBundles(&m, local)
+            await retryBundles(&m, local, mark)
             var probe = await local.probe()
             probe.details["pendingManualSteps"] = m.steps.sorted { $0.key < $1.key }.flatMap(\.value)
             body["probe"] = probe.json
@@ -269,8 +295,10 @@ final class ClusterMember: @unchecked Sendable {
         if !services.isEmpty { body["services"] = services.mapValues(\.json) }
         if let said = await local.upgrades?.report() { body["upgrade"] = said }
         guard let data = try? JSONSerialization.data(withJSONObject: body) else { return .unreachable }
-        let reply: (json: [String: Any], status: Int)
-        do { reply = try await request(m.address, "POST", "/cluster/v1/heartbeat", body: data, signedAs: m.deviceId) } catch {
+        guard stays(m, mark) else { return left() } // Signing would make a new key.
+        let answer = try? await request(m.address, "POST", "/cluster/v1/heartbeat", body: data, signedAs: m.deviceId)
+        guard stays(m, mark) else { return left() }
+        guard let reply = answer else {
             if probeNow { probeSoon() }
             return offline()
         }
@@ -294,7 +322,8 @@ final class ClusterMember: @unchecked Sendable {
         m.clusterName = reply.json["clusterName"] as? String ?? m.clusterName
         m.coordinatorName = reply.json["coordinatorName"] as? String ?? m.coordinatorName
         if reply.json["probe"] as? Bool == true { probeSoon() }
-        await applySettings(reply.json, &m, local)
+        await applySettings(reply.json, &m, local, mark)
+        guard stays(m, mark) else { return left() }
         if let runner = local.services {
             let wanted = reply.json["services"] as? [String: Int] ?? [:]
             Task.detached { runner.apply(wanted, asked: asked) } // Waits for a program that ends.
@@ -302,10 +331,14 @@ final class ClusterMember: @unchecked Sendable {
         await followUpgrade(reply.json["upgrade"], m, local)
         var visible = m != before
         m.lastHeartbeat = clock()
-        if visible { try? save(m) } else { lock.withLock { cached = m } }
+        guard keep(m, mark, write: visible) else { return left() }
         if !online { visible = true }
-        lock.withLock { online = true }
-        for command in reply.json["commands"] as? [[String: Any]] ?? [] { await run(command, local) }
+        lock.withLock { online = erasures == mark }
+        for command in reply.json["commands"] as? [[String: Any]] ?? [] {
+            guard stays(m, mark) else { return left() }
+            await run(command, local)
+        }
+        guard stays(m, mark) else { return left() }
         if m.state == "draining" { _ = try? await request(m.address, "POST", "/cluster/v1/drained", body: Data("{}".utf8), signedAs: m.deviceId) }
         if visible { onChange?() }
         return .ok
@@ -322,6 +355,12 @@ final class ClusterMember: @unchecked Sendable {
             }
             return (data, parts)
         }
+    }
+
+    /// This Mac left during the heartbeat: nothing it brought counts, and the membership is read again.
+    private func left() -> Outcome {
+        lock.withLock { loaded = false; online = false }
+        return .notMember
     }
 
     private func offline() -> Outcome {
@@ -347,7 +386,7 @@ final class ClusterMember: @unchecked Sendable {
         }.sorted { $0.revision < $1.revision }
     }
 
-    private func applySettings(_ json: [String: Any], _ m: inout Membership, _ local: Local) async {
+    private func applySettings(_ json: [String: Any], _ m: inout Membership, _ local: Local, _ mark: Int) async {
         guard let revision = json["settingsRevision"] as? Int else { return }
         let approvers = (json["approvers"] as? [[String: Any]] ?? []).compactMap { a -> ClusterApprover? in
             guard let id = a["id"] as? String, let name = a["name"] as? String, let key = a["publicKey"] as? String, let nonce = a["nonce"] as? String,
@@ -358,6 +397,7 @@ final class ClusterMember: @unchecked Sendable {
         m.approvers = approvers.filter { trust.approver($0.id) == $0.publicKey }
         let seeding = !m.seeded
         for row in Self.rows(json) {
+            guard stays(m, mark) else { return }
             if let reason = trust.refusal(row, applied: m.applied[row.key] ?? 0) {
                 m.steps[row.key] = ["The change to \(ClusterBundles.labels[row.key] ?? row.key) was refused: \(reason)"]
                 Log.write("cluster: refused \(row.key) (\(reason))")
@@ -366,7 +406,7 @@ final class ClusterMember: @unchecked Sendable {
             if row.key == ClusterUpgrade.key {
                 m.approvedBuild = try? JSONDecoder().decode(UpgradeBuild.self, from: Data(row.value.utf8))
             } else if ClusterBundles.labels[row.key] != nil {
-                guard await applyBundle(row.key, row.value, &m, local) else { return } // Asked for again next time.
+                guard await applyBundle(row.key, row.value, &m, local, mark) else { return } // Asked for again next time.
             } else if row.key.hasPrefix(ClusterSettings.seedPrefix) {
                 if seeding { _ = await local.apply(String(row.key.dropFirst(ClusterSettings.seedPrefix.count)), row.value) }
             } else if let stored = await local.apply(row.key, row.value) {
@@ -380,9 +420,9 @@ final class ClusterMember: @unchecked Sendable {
     }
 
     /// False when the bundle couldn't be fetched now.
-    private func applyBundle(_ key: String, _ hash: String, _ m: inout Membership, _ local: Local) async -> Bool {
+    private func applyBundle(_ key: String, _ hash: String, _ m: inout Membership, _ local: Local, _ mark: Int) async -> Bool {
         guard let reply = try? await request(m.address, "GET", "/cluster/v1/blob/\(hash)", signedAs: m.deviceId), reply.status == 200,
-              let body = reply.json["body"] as? String else { return false }
+              let body = reply.json["body"] as? String, stays(m, mark) else { return false }
         guard ClusterCrypto.hashHex(body) == hash else {
             m.steps[key] = ["The shared \(ClusterBundles.labels[key] ?? key) didn't match its signature"]
             return true
@@ -410,14 +450,14 @@ final class ClusterMember: @unchecked Sendable {
     private func bundleFile(_ key: String) -> URL { host.folder.appendingPathComponent("bundle-\(key).json") }
 
     /// A tool installed since then makes its server usable: checked with each probe.
-    private func retryBundles(_ m: inout Membership, _ local: Local) async {
-        guard m.steps[ClusterBundles.mcpKey]?.isEmpty == false, let hash = m.bundles[ClusterBundles.mcpKey],
+    private func retryBundles(_ m: inout Membership, _ local: Local, _ mark: Int) async {
+        guard stays(m, mark), m.steps[ClusterBundles.mcpKey]?.isEmpty == false, let hash = m.bundles[ClusterBundles.mcpKey],
               let data = try? Data(contentsOf: bundleFile(ClusterBundles.mcpKey)) else { return }
         let body = String(decoding: data, as: UTF8.self)
         guard ClusterCrypto.hashHex(body) == hash,
               let steps = try? local.bundles.apply(ClusterBundles.mcpKey, body: body, managed: &m.managed), steps != m.steps[ClusterBundles.mcpKey] else { return }
         m.steps[ClusterBundles.mcpKey] = steps
-        try? save(m)
+        _ = keep(m, mark, write: true)
     }
 }
 #endif

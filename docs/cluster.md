@@ -149,7 +149,7 @@ policies, because their rules can't express each other; each says so in a "Needs
 | `cantrip cluster secret` | Secret names, scopes and recipients; values are never printed (`secret put` is on the Windows host's CLI so far) |
 | `cantrip cluster service` / `service add NAME ...` / `service remove NAME` | List the services, or draft a change that **Share Changes With All Devices** then approves ([how](#services-that-follow-health)) |
 | `cantrip cluster upgrade` / `upgrade status`, `pause`, `resume`, `abort` | Give this Mac's build to the other devices, one at a time ([how](#upgrade-every-device)) |
-| `cantrip cluster join ADDRESS` / `leave` | Ask another device's cluster to take this one / erase this device's membership and key |
+| `cantrip cluster join ADDRESS` / `leave` | Ask another device's cluster to take this one / erase this device's membership and key; a reply still on its way doesn't bring them back |
 | `cantrip cluster migrate --dry-run` | What approving a second device would bring over from `workers.json` (gate offload copied exactly; `workers.json` stays) |
 
 ## Run a tab on another device

@@ -1166,7 +1166,8 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
         suite("suite-cluster-settings", ["ClusterSettingsXCTests"],
               "Settings in a cluster on the macOS host: every manifest key has one scope, a paired phone approves "
               "with one signature and each refusal (wrong code, forged, replayed, widened, revoked, not enrolled) has "
-              "an accepted control, members refuse unsigned, forged and replayed signed settings, a stale revision "
+              "an accepted control, members refuse unsigned, forged and replayed signed settings, a device that leaves "
+              "stays out when a heartbeat's reply arrives late, a stale revision "
               "is a 409, gate offload stays off, credentials stay home, another device's settings change over its "
               "heartbeat"),
         suite("suite-cluster-two-devices", ["ClusterTwoDevicesXCTests"],

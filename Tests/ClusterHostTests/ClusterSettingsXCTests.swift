@@ -167,6 +167,64 @@ final class ClusterSettingsXCTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: member.folder.appendingPathComponent("cluster/device-key.json").path), "its key is erased")
     }
 
+    /// A heartbeat's reply that was on its way as the device left used to save the membership again.
+    func testADeviceThatLeftStaysOutWhenALateReplyArrives() async throws {
+        let ways: [(name: String, leave: ((TestCluster.Member) -> Void)?)] = [
+            ("desk-b", { $0.agent.erase() }), // `leave` in the app, or a removal
+            ("desk-c", { try? FileManager.default.removeItem(at: $0.agent.membershipFile) }), // `cantrip cluster leave`: another process
+            ("desk-d", nil), // The accepted twin.
+        ]
+        for (name, leave) in ways {
+            let member = try await c.join(name)
+            let flipped = !AppSettings.shared.smartTierRoutingEnabled
+            _ = try await c.post(["revision": SettingsManifest.revision(), "changes": ["smartTierRoutingEnabled": flipped]])
+            ClusterSettings.settle()
+            _ = try c.host.withKernel { try $0.queueCommand(name, body: #"{"changes":{"buildQueueSlots":3}}"#, now: Int64(Date().timeIntervalSince1970 * 1000)) }
+            member.tamper = { _ in member.tamper = nil; leave?(member) }
+            let outcome = await member.agent.beat()
+            let stayed = leave == nil
+            XCTAssertEqual(outcome, stayed ? .ok : .notMember, name)
+            XCTAssertEqual(member.agent.membership != nil, stayed, name)
+            XCTAssertEqual(FileManager.default.fileExists(atPath: member.agent.membershipFile.path), stayed, "\(name): the file")
+            XCTAssertEqual(member.agent.online, stayed, name)
+            XCTAssertEqual(member.values["smartTierRoutingEnabled"], "b:\(stayed ? flipped : !flipped)", "\(name): the setting that came with it")
+            XCTAssertEqual(member.commands.count, stayed ? 1 : 0, "\(name): the command that came with it")
+        }
+    }
+
+    /// The old cluster's "you were removed" says nothing about the one joined since.
+    func testALateRemovalDoesntEraseTheNextMembership() async throws {
+        let member = try await c.join()
+        _ = try await c.post(["action": "cluster.remove.desk-b"], local: true)
+        var next = try XCTUnwrap(member.agent.membership)
+        next.clusterId = "another-cluster"
+        member.tamper = { _ in
+            member.agent.erase()
+            try? PrivateFile.write(next, to: member.agent.membershipFile)
+            member.agent.reload()
+        }
+        let late = await member.agent.beat()
+        XCTAssertEqual(late, .notMember)
+        XCTAssertEqual(member.agent.membership?.clusterId, "another-cluster")
+        member.tamper = nil
+        let current = await member.agent.beat()
+        XCTAssertEqual(current, .removed, "the accepted twin: a removal from the cluster it is in")
+        XCTAssertNil(member.agent.membership)
+    }
+
+    /// Signing after the key was erased would make a new one.
+    func testADeviceThatLeavesBeforeItsHeartbeatIsSentSendsNothing() async throws {
+        let member = try await c.join(), probe = member.agent.local!.probe
+        var sent = 0
+        member.tamper = { _ in sent += 1 }
+        member.agent.probeSoon()
+        member.agent.local?.probe = { member.agent.erase(); return await probe() }
+        let outcome = await member.agent.beat()
+        XCTAssertEqual(outcome, .notMember)
+        XCTAssertEqual(sent, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: member.folder.appendingPathComponent("cluster/device-key.json").path), "no new key")
+    }
+
     // MARK: Signed settings
 
     func testAPermissionChangeNeedsAnApprovalForExactlyThatValue() async throws {

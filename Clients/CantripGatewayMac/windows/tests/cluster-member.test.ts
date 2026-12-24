@@ -1,13 +1,15 @@
 // End to end over real HTTP: a Linux member joins the Windows host with one request
 // and one signed approval, reports its probe, receives only its scoped secrets,
 // drains, and is removed. Also the single-device side: no cluster file, no port.
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { WindowsHostServer } from "../src/main/host/server";
 import type { SecretBox } from "../src/main/store";
-import { MemberAgent } from "../src/main/host/cluster/member";
+import { HostMember } from "../src/main/host/cluster/hostMember";
+import { MemberAgent, type Fetch, type Membership } from "../src/main/host/cluster/member";
+import type { ProbeReport } from "../src/main/host/cluster/probe";
 import { ClusterKernel } from "../src/main/host/cluster/kernel";
 import { clusterPaths, loadOrCreateKey } from "../src/main/host/cluster/clusterCli";
 import { fileKeyStore } from "../src/main/host/cluster/keyStore";
@@ -146,4 +148,82 @@ describe("Linux member end to end (items 2, 3, 5, 7 and the NAS roles)", () => {
     });
     expect(old.status).toBe(426);
   });
+});
+
+/** A member of either tier in cluster "one"; `during` runs while its heartbeat is on its way. */
+async function heartbeating(tier: "member" | "linux-member", during: (agent: MemberAgent) => void, reply: { status: number; json: Record<string, unknown> }) {
+  await cryptoReady();
+  const dir = mkdtempSync(join(tmpdir(), "cantrip-late-"));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  const keys = fileKeyStore(join(dir, "device-key.json"));
+  keys.save(generateDeviceKey());
+  const seen = { sent: [] as string[], applied: [] as string[], ran: 0, onProbe: null as (() => void) | null };
+  const probe = { protocol: 1, capabilities: [], signins: {}, details: {} } as unknown as ProbeReport;
+  const http: Fetch = async (url) => {
+    seen.sent.push(new URL(url).pathname);
+    during(agent);
+    return { status: reply.status, json: async () => structuredClone(reply.json) };
+  };
+  let agent: MemberAgent;
+  if (tier === "linux-member") {
+    agent = new MemberAgent(dir, tier, http, () => 5000, dir, keys);
+    agent.lastProbe = probe;
+  } else {
+    const host = (agent = new HostMember(dir, keys, http, () => 5000));
+    host.local = {
+      apply: (key, text) => (seen.applied.push(key), { stored: text }),
+      settings: () => ({ revision: "r1", manifest: {} }),
+      run: async () => (seen.ran++, { result: {} }),
+      probe: async () => (seen.onProbe?.(), probe),
+      applyBundle: () => [],
+    };
+  }
+  const membership: Membership = {
+    address: "http://127.0.0.1:1", clusterId: "one", deviceId: "desk-b", roles: ["executor"], tier, epoch: 1, revoked: [], members: [], state: "ready", secrets: [], seen: {}, lastHeartbeat: 0,
+    ...(tier === "member" ? { cluster: { name: "One", coordinatorId: "desk-a", coordinatorName: "desk-a", coordinatorKey: "key-one" } } : {}),
+  };
+  writeFileSync(agent.membershipPath, JSON.stringify(membership));
+  const beat = () => (agent instanceof HostMember ? agent.beat() : agent.heartbeat(false));
+  return { agent, seen, membership, beat };
+}
+
+describe.each(["member", "linux-member"] as const)("a %s that leaves while its heartbeat is on its way", (tier) => {
+  const ok = { status: 200, json: { epoch: 2, state: "draining", settingsRevision: 3, settings: [{ key: "exampleSetting", value: "on", revision: 3 }], commands: [{ id: "c1", changes: {} }] } };
+  const revoked = { status: 401, json: { code: "revoked" } };
+
+  it.each([
+    ["it was removed or left in the app", (a: MemberAgent) => a.eraseClusterMaterial()],
+    ["another process left", (a: MemberAgent) => rmSync(a.membershipPath)],
+  ])("stays out: %s", async (_, leave) => {
+    const m = await heartbeating(tier, leave, ok);
+    expect(await m.beat()).toBe("not-member");
+    expect([m.agent.membership(), m.seen]).toEqual([null, { sent: ["/cluster/v1/heartbeat"], applied: [], ran: 0, onProbe: null }]);
+  });
+
+  it("control: one that stays takes the reply", async () => {
+    const m = await heartbeating(tier, () => undefined, ok);
+    expect(await m.beat()).toBe("ok");
+    expect(m.agent.membership()).toMatchObject({ epoch: 2, state: "draining" });
+    expect(m.seen.sent).toContain("/cluster/v1/drained");
+    if (tier === "member") expect([[...new Set(m.seen.applied)], m.seen.ran]).toEqual([["exampleSetting"], 1]);
+  });
+
+  it("a late removal doesn't erase the cluster it joined since, and one from its own cluster does", async () => {
+    const m = await heartbeating(tier, (a) => {
+      if (m.seen.sent.length > 1) return;
+      a.eraseClusterMaterial();
+      writeFileSync(a.membershipPath, JSON.stringify({ ...m.membership, clusterId: "two" }));
+    }, revoked);
+    expect(await m.beat()).toBe("not-member");
+    expect(m.agent.membership()?.clusterId).toBe("two");
+    expect(await m.beat()).toBe("removed");
+    expect(m.agent.membership()).toBeNull();
+  });
+});
+
+it("a device that leaves before its heartbeat is sent sends nothing and makes no new key", async () => {
+  const m = await heartbeating("member", () => undefined, { status: 200, json: {} });
+  m.seen.onProbe = () => m.agent.eraseClusterMaterial();
+  expect(await m.beat()).toBe("not-member");
+  expect([m.seen.sent, existsSync(m.agent.keyPath)]).toEqual([[], false]);
 });

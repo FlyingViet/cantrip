@@ -173,6 +173,7 @@ export class HostMember extends MemberAgent {
     const m = this.membership();
     const local = this.local;
     if (!m?.cluster || !local) return "not-member";
+    const stays = this.staying(m);
     const state = this.state;
     const before = JSON.stringify([m, state]);
     this.beats += 1;
@@ -190,7 +191,9 @@ export class HostMember extends MemberAgent {
       this.lastProbe = probe;
       body.probe = probe;
     }
+    if (!stays()) return this.left(); // Signing would make a new key.
     const reply = await this.signed(m, "POST", "/cluster/v1/heartbeat", JSON.stringify(body));
+    if (!stays()) return this.left();
     if (reply?.status === 401 && reply.json.code === "revoked") {
       this.eraseClusterMaterial();
       return "removed";
@@ -217,7 +220,8 @@ export class HostMember extends MemberAgent {
       cluster: { ...m.cluster, name: String(json.clusterName ?? m.cluster.name), coordinatorName: String(json.coordinatorName ?? m.cluster.coordinatorName) },
     };
     if (json.probe === true) this.wantsProbe = true;
-    await this.applySettings(json, next, state, local);
+    await this.applySettings(json, next, state, local, stays);
+    if (!stays()) return this.left();
     const changed = JSON.stringify([next, state]) !== before;
     // Written when something changed, and once a minute for "Settings from …" while offline.
     if (changed || this.clock() - m.lastHeartbeat > 60_000) {
@@ -232,10 +236,17 @@ export class HostMember extends MemberAgent {
       if (!id || this.finished.includes(id)) continue;
       this.finished = [...this.finished.slice(-50), id];
       this.results.push({ ...(await local.run(command)), id });
+      if (!stays()) return this.left();
     }
     if (next.state === "draining") await this.signed(next, "POST", "/cluster/v1/drained", "{}");
     if (visible) this.onChange?.();
     return "ok";
+  }
+
+  /** This PC left during the heartbeat: nothing it brought counts. */
+  private left(): "not-member" {
+    this.online = false;
+    return "not-member";
   }
 
   private async signed(m: Membership, method: string, path: string, body = ""): Promise<{ status: number; json: Record<string, unknown> } | null> {
@@ -247,18 +258,19 @@ export class HostMember extends MemberAgent {
     }
   }
 
-  private async applySettings(json: Record<string, unknown>, m: Membership, state: AppliedState, local: HostMemberLocal): Promise<void> {
+  private async applySettings(json: Record<string, unknown>, m: Membership, state: AppliedState, local: HostMemberLocal, stays: () => boolean): Promise<void> {
     if (typeof json.settingsRevision !== "number") return;
     const trust = new ClusterTrust(m.cluster!.coordinatorId, m.cluster!.coordinatorKey, (json.approvers as Approver[]) ?? [], m.revoked);
     const rows = ((json.settings as SettingRow[]) ?? []).filter((r) => typeof r?.key === "string" && typeof r.value === "string" && Number.isInteger(r.revision)).sort((a, b) => a.revision - b.revision);
     for (const row of rows) {
+      if (!stays()) return;
       const refusal = trust.refusal(row, state.applied[row.key] ?? 0);
       if (refusal) {
         state.steps[row.key] = [`The change to ${BUNDLE_LABELS[row.key] ?? row.key} was refused: ${refusal}`];
         continue;
       }
       if (BUNDLE_LABELS[row.key]) {
-        if (!(await this.applyBundle(row.key, row.value, m, state, local))) return; // Asked for again next time.
+        if (!(await this.applyBundle(row.key, row.value, m, state, local, stays))) return; // Asked for again next time.
       } else if (row.key.startsWith(SEED_PREFIX)) {
         if (!state.seeded) local.apply(row.key.slice(SEED_PREFIX.length), row.value);
       } else {
@@ -274,13 +286,13 @@ export class HostMember extends MemberAgent {
   }
 
   /** False when the bundle couldn't be fetched now. */
-  private async applyBundle(key: string, hash: string, m: Membership, state: AppliedState, local: HostMemberLocal): Promise<boolean> {
+  private async applyBundle(key: string, hash: string, m: Membership, state: AppliedState, local: HostMemberLocal, stays: () => boolean): Promise<boolean> {
     if (!/^[0-9a-f]{64}$/.test(hash)) {
       state.steps[key] = [`The shared ${BUNDLE_LABELS[key]} couldn't be read`];
       return true;
     }
     const reply = await this.signed(m, "GET", `/cluster/v1/blob/${hash}`);
-    if (reply?.status !== 200 || typeof reply.json.body !== "string") return false;
+    if (reply?.status !== 200 || typeof reply.json.body !== "string" || !stays()) return false;
     const body = reply.json.body;
     if (hashHex(body) !== hash) {
       state.steps[key] = [`The shared ${BUNDLE_LABELS[key]} didn't match its signature`];

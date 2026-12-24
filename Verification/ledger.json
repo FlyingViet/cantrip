@@ -198,7 +198,7 @@
   "suite-cluster-kernel": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterKernelXCTests: join refusals each with an accepted control, 10,000 seeded placements with no violation, Linux-member restrictions, drain/remove, lease generations, hold scopes, secret scope/rollback, signed settings, no plaintext in the kernel file"},
   "suite-cluster-host": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterHostXCTests: single device creates no cluster file and keeps its health body; a Linux member joins over the real routes, gets only its own secret and is refused after removal; forged and old-protocol requests refused; console approval refuses agents; gate-offload migration exact"},
   "suite-cluster-devices-page": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterDevicesPageXCTests: the Devices page sections equal the fixture the Windows host writes; a paired phone's P-256 approval is accepted and each refusal (wrong code, forged, replayed, widened, revoked) is not"},
-  "suite-cluster-settings": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterSettingsXCTests: scopes for every manifest key, phone approval with each refusal beside an accepted control, signed settings verified by members (unsigned, forged and replayed refused), 409 on a stale revision, migration with gate offload off and credentials kept home, ?device= over the heartbeat"},
+  "suite-cluster-settings": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterSettingsXCTests: scopes for every manifest key, phone approval with each refusal beside an accepted control, signed settings verified by members (unsigned, forged and replayed refused), a device that leaves stays out when a heartbeat's reply arrives late, 409 on a stale revision, migration with gate offload off and credentials kept home, ?device= over the heartbeat"},
   "suite-cluster-two-devices": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterTwoDevicesXCTests: two hosts as two processes: a remote turn's stream equals a local one, an idle tab moves both ways in under 30 seconds, a private tab and a device running a benchmark refuse, and after a lost answer, a failed move or a restart the tab runs on exactly one device, a move that can't start yet is refused at once, and a tab that runs on the other device shows in every list here, answers cantrip tab commands and has its approvals decided there; a sleeping, lost or drained device gives up its tabs, also a turn no row or copy had told of yet, a removed one stops them, also when it was off as it was removed, and the Private switch leaves nothing of a tab on the main device, also one that nobody heard before the tab was taken over"},
   "suite-cluster-memory": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterMemoryXCTests: the memory of the agents' programs is measured by footprint and compared per working tab; fewer busy tabs, a gap, part of a day or any swap is never a goal met, and one device measures nothing"},
   "suite-cluster-services": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterServicesXCTests: the service choices, reasons and registries equal the Windows host's fixture, and 20,000 random clusters place no simulator, signing or private service on a device that can't have it; negative control: a chooser without the requirements misplaces thousands"},
@@ -1246,6 +1246,21 @@
    ]
   },
   {
+   "id": "cluster-heartbeat-restores-membership",
+   "title": "A heartbeat on its way while a device left its cluster, or was removed, saved the erased membership again when the reply arrived, so the device was a member again; a late removal also erased a cluster joined since",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "unresolved",
+   "install": {
+    "host": "pending install",
+    "clients": "Windows pending install",
+    "evidence": "2026-12-24: found by cluster-adoption.test.ts, which failed once with the membership back after an erase. ClusterSettingsXCTests.testADeviceThatLeftStaysOutWhenALateReplyArrives, testALateRemovalDoesntEraseTheNextMembership and testADeviceThatLeavesBeforeItsHeartbeatIsSentSendsNothing pass, each beside an accepted twin; windows/tests/cluster-member.test.ts has the same cases for a full and a Linux member. Negative control seen: on the code before, all three Mac tests and seven Windows cases fail."
+   },
+   "obligations": ["suite-cluster-settings"]
+  },
+  {
    "id": "cluster-relay-silent-device",
    "title": "A device that went silent right after it was handed a call was never declared lost, so whatever waited for it waited up to 30 minutes",
    "refs": {
@@ -2080,6 +2095,7 @@
   {"id": "devices-page-jumps-pending-install", "entry": "devices-page-jumps", "kind": "external wait", "summary": "No installed client has the fix yet.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "The owner's iPhone and iPad have a build with the fix."},
   {"id": "devices-look-refuses-taps-pending-install", "entry": "devices-look-refuses-taps", "kind": "external wait", "summary": "No installed client has the fix yet.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "The owner's iPhone and iPad have a build with the fix."},
   {"id": "cluster-commands-to-an-agent-pending-install", "entry": "cluster-commands-to-an-agent", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "A host with this change is installed and cantrip cluster service list prints the app's answer."},
+  {"id": "cluster-heartbeat-restores-membership-pending-install", "entry": "cluster-heartbeat-restores-membership", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "A Mac and a Windows host with this change are installed."},
   {"id": "cluster-relay-silent-device-pending-install", "entry": "cluster-relay-silent-device", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "The Mac that runs the cluster has a build with the fix."},
   {"id": "antigravity-cached-tokens-pending-install", "entry": "antigravity-cached-above-input", "kind": "external wait", "summary": "No installed host counts Antigravity's cached tokens as input yet.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "After an install, no new turn record has cached tokens above input."},
   {"id": "tabs-publish-spaces-pending-install", "entry": "tabs-publish-spaces", "kind": "external wait", "summary": "No installed host lets an allowed tab publish a Space yet, and no installed app shows which tabs may.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "After an install, an allowed tab updates a Space with `cantrip space publish` and the phone reloads it without a block from Home."},

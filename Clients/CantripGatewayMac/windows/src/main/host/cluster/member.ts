@@ -46,6 +46,7 @@ export class MemberAgent {
   readonly keyPath: string;
   readonly membershipPath: string;
   private key: DeviceKeyPair | null = null;
+  private erasures = 0;
   private server: Server | null = null;
   lastProbe: ProbeReport | null = null;
   protected readonly keys: DeviceKeyStore;
@@ -93,8 +94,20 @@ export class MemberAgent {
     rmSync(path, { force: true });
   }
 
+  /** Asks later whether this device is still in the cluster `m` names and hasn't left since now: what a
+   *  heartbeat brings back must not save an erased membership again. `cantrip cluster leave` erases the file
+   *  from its own process. */
+  protected staying(m: Membership): () => boolean {
+    const mark = this.erasures;
+    return () => {
+      const now = this.erasures === mark ? this.membership() : null;
+      return now?.clusterId === m.clusterId && now.deviceId === m.deviceId && now.cluster?.coordinatorKey === m.cluster?.coordinatorKey;
+    };
+  }
+
   /** After removal: erase the key, the membership and every cached value (design 10.5 step 3). */
   eraseClusterMaterial(): void {
+    this.erasures += 1;
     for (const p of [this.membershipPath, join(this.stateDir, "pending-join.json")]) rmSync(p, { force: true });
     this.key = null;
     this.keys.delete();
@@ -165,16 +178,19 @@ export class MemberAgent {
   async heartbeat(withProbe = true): Promise<"ok" | "removed" | "unreachable" | "not-member"> {
     const m = this.membership();
     if (!m) return "not-member";
+    const stays = this.staying(m);
     if (withProbe || !this.lastProbe) this.lastProbe = await probeLocal({ tier: this.tier, diskPath: this.diskPath });
     const path = "/cluster/v1/heartbeat";
     const body = JSON.stringify({ probe: this.lastProbe });
+    if (!stays()) return "not-member"; // Signing would make a new key.
     let res: { status: number; json(): Promise<unknown> };
     try {
       res = await this.http(`${trimSlash(m.address)}${path}`, { method: "POST", headers: await this.signedHeaders(m.deviceId, "POST", path, body), body });
     } catch {
-      return "unreachable";
+      return stays() ? "unreachable" : "not-member";
     }
     const json = (await res.json()) as Partial<Membership> & { code?: string };
+    if (!stays()) return "not-member";
     if (res.status === 401 && json.code === "revoked") {
       this.eraseClusterMaterial();
       return "removed";
@@ -211,9 +227,11 @@ export class MemberAgent {
   async openSecret(name: string): Promise<Uint8Array> {
     const m = this.membership();
     if (!m) throw new Error("not a member");
+    const stays = this.staying(m);
     const path = `/cluster/v1/secret/${encodeURIComponent(name)}`;
     const res = await this.http(`${trimSlash(m.address)}${path}`, { method: "GET", headers: await this.signedHeaders(m.deviceId, "GET", path, "") });
     const json = (await res.json()) as { envelope?: SecretEnvelope; error?: string };
+    if (!stays()) throw new Error("not a member");
     if (res.status !== 200 || !json.envelope) throw new Error(json.error ?? `secret unavailable (${res.status})`);
     const env = json.envelope;
     const signer = m.members.find((x) => x.id === env.signerId && x.state !== "removed" && !m.revoked.includes(x.publicKey));
