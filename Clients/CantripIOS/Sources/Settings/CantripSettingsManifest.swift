@@ -519,8 +519,9 @@ final class CantripSettingsStore: ObservableObject {
     /// revision. False when this device can't look from here (over Tailscale, say); the button says why.
     func look() async -> Bool {
         guard let remote, remote.isConfigured, device == nil else { return false }
-        if remote.isMutating { return true }
-        return await remote.updateSettings(.action("cluster.look")) != nil
+        // Not through `updateSettings`: a tap while that one waits for its answer is refused.
+        guard let body = try? CantripSettingsChange.action("cluster.look").body else { return false }
+        return (try? await remote.performIndependentWrite { try await $0.updateSettings(body: body) }) != nil
     }
 
     func keep() async {

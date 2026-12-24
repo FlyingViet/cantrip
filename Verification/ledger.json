@@ -1247,6 +1247,23 @@
    ]
   },
   {
+   "id": "devices-look-refuses-taps",
+   "title": "While the client's Devices page looked for devices, every 20 seconds, a tap on any of its buttons was refused",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "unresolved",
+   "install": {
+    "host": "n/a",
+    "clients": "pending install",
+    "evidence": "2026-12-23: CantripMutationTests.testAQuietLookLeavesTheButtonsWorking fails with the code before ('Wait for the current request to finish.') and passes now."
+   },
+   "obligations": [
+    "suite-make-check"
+   ]
+  },
+  {
    "id": "cluster-coordinator-failover",
    "title": "The cluster has one coordinator and nothing takes over when it stops",
    "refs": {
@@ -1883,6 +1900,7 @@
   {"id": "cluster-services-pending-install", "entry": "cluster-services", "kind": "external wait", "summary": "Not installed on either Mac, and no real service has moved: the tests use stand-ins for the Builds page and the operations board, with both hosts on one computer. A Windows host keeps the registry and shows the pages but runs no services.", "evidence": "2026-12-23: ClusterServicesTwoDevicesXCTests with two processes and two homes.", "closes_when": "Both Macs run a build with this, the owner's Builds page is registered as a service, and draining its device keeps the page at the same address with the same builds."},
   {"id": "cluster-services-coordinator-dies", "entry": "cluster-services", "kind": "open gap", "summary": "A service's address is on the coordinator. When the coordinator itself fails, not drains, its services stop answering until it is back: that takeover is phase 3.", "evidence": "docs/distributed-control-plane.md, section 16, phase 4.", "closes_when": "Phase 3's coordinator failover is built and a test kills the coordinator with a service on it."},
   {"id": "devices-page-jumps-pending-install", "entry": "devices-page-jumps", "kind": "external wait", "summary": "No installed client has the fix yet.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "The owner's iPhone and iPad have a build with the fix."},
+  {"id": "devices-look-refuses-taps-pending-install", "entry": "devices-look-refuses-taps", "kind": "external wait", "summary": "No installed client has the fix yet.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "The owner's iPhone and iPad have a build with the fix."},
   {"id": "cluster-relay-silent-device-pending-install", "entry": "cluster-relay-silent-device", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "The Mac that runs the cluster has a build with the fix."},
   {"id": "antigravity-cached-tokens-pending-install", "entry": "antigravity-cached-above-input", "kind": "external wait", "summary": "No installed host counts Antigravity's cached tokens as input yet.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "After an install, no new turn record has cached tokens above input."},
   {"id": "tabs-publish-spaces-pending-install", "entry": "tabs-publish-spaces", "kind": "external wait", "summary": "No installed host lets an allowed tab publish a Space yet, and no installed app shows which tabs may.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "After an install, an allowed tab updates a Space with `cantrip space publish` and the phone reloads it without a block from Home."},

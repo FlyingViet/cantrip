@@ -292,6 +292,28 @@ final class CantripMutationTests: XCTestCase {
         }
     }
 
+    /// The Devices page looks for devices every 20 seconds: a button tapped while it waits for the answer still works.
+    func testAQuietLookLeavesTheButtonsWorking() async throws {
+        let model = try await model(), store = CantripSettingsStore()
+        store.attach(model)
+        var actions: [String] = [], tapped: CantripSettingsReply?
+        MutationRequestProtocol.handler = { request in
+            guard request.httpMethod == "POST" else { return (200, self.snapshot(list: true)) }
+            let stream = try XCTUnwrap(request.httpBodyStream)
+            stream.open()
+            defer { stream.close() }
+            let body = try JSONSerialization.jsonObject(with: stream) as? [String: Any]
+            let action = try XCTUnwrap(body?["action"] as? String)
+            actions.append(action)
+            if action == "cluster.look" { tapped = await model.updateSettings(.action("cluster.upgradePause")) }
+            return (200, Data(#"{"version": 1, "revision": "r", "mac": "Desk", "pages": []}"#.utf8))
+        }
+        let looked = await store.look()
+        XCTAssertTrue(looked)
+        XCTAssertNotNil(tapped, model.lastSettingsError ?? "the tap was refused")
+        XCTAssertEqual(actions, ["cluster.look", "cluster.upgradePause"])
+    }
+
     /// With Home turned off on the host every poll of it fails and the next one clears that: not this page's to show.
     func testThePairedMacsPageShowsOnlyWhyItIsNotConnected() {
         typealias Page = SettingsMacsPage<EmptyView>
