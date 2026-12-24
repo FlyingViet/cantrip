@@ -714,12 +714,10 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
             finishTurn(with: .done)
             return
         }
-        if status == 0 {
-            finishTurn(with: .done)
-        } else {
-            let detail = stderrText.isEmpty ? "Antigravity exited with code \(status)." : stderrText
-            finishTurn(with: .failure(detail))
-        }
+        // A finished turn has had its `result`. Without one, even exit 0 is never a silent success.
+        let detail = !stderrText.isEmpty ? stderrText : status == 0
+            ? "Antigravity exited with code 0 before finishing the turn." : "Antigravity exited with code \(status)."
+        finishTurn(with: .failure(detail))
     }
 
     private func finishTurn(with terminalEvent: BackendEvent) {
