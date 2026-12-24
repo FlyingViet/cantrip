@@ -362,10 +362,12 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
         let name = "steps-\(UUID().uuidString.prefix(6))", folder = try repository(name), tab = try device.tab(in: folder), id = tab.id
         func steps(_ folder: String) -> [String] { ((try? String(contentsOfFile: folder + "/steps.txt", encoding: .utf8)) ?? "").split(separator: "\n").map(String.init) }
         let all = (1...6).map { "step \($0)" }
+        Self.shared!.limit(4, on: "a")
         try await post(id, "Do the six steps for \(name)")
         try await wait("its first step") { steps(folder.path).count >= 1 }
         XCTAssertTrue(tab.isStreaming, "control: it is in the middle of a turn")
         let seconds = try await move(id, to: other)
+        Self.shared!.limit(nil, on: "a")
         let here = steps(folder.path)
         XCTAssertLessThan(here.count, 6, "it stopped at a step, not at the end")
         try await wait("the run to go on there") { !self.sent("b", name).isEmpty }
@@ -388,6 +390,7 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
         // Asked for from a client while it runs there: the main device knows the request, so it goes on by itself at home.
         let again = "again-\(name)"
         try FileManager.default.removeItem(atPath: workdir + "/steps.txt")
+        Self.shared!.limit(4)
         try await post(id, "Do the six steps, \(again)")
         try await wait("its first step there") { steps(workdir).count >= 1 }
         try await move(id, to: me)
@@ -402,8 +405,9 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
         let file = there.appendingPathComponent("cantrip-xctest-home-b/Library/Application Support/Cantrip/cluster/sessions.json")
         return (try? PrivateFile.read(ClusterRunner.Saved.self, from: file))?.hosted[id.uuidString] != nil
     }
-    /// A turn is running there and its copy has at least one of its steps. Returns its folder there.
-    private func working(_ id: UUID, _ name: String, _ text: String, copies: Double) async throws -> String {
+    /// A turn is running there and waits after `limit` of its six steps to be interrupted. Returns its folder there.
+    private func working(_ id: UUID, _ name: String, _ text: String, copies: Double, limit: Int = 4) async throws -> String {
+        Self.shared!.limit(limit)
         try await move(id, to: other)
         try await change(id, ["copies": copies])
         try await post(id, text)
@@ -703,11 +707,11 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
         TabMoves.shared.graceSeconds = 1
         defer { TabMoves.shared.graceSeconds = 180 }
         let name = "outside-\(UUID().uuidString.prefix(6))", folder = try repository(name), tab = try device.tab(in: folder), id = tab.id
-        let workdir = try await working(id, name, "Do the six steps for \(name)", copies: 60)
+        let workdir = try await working(id, name, "Do the six steps for \(name)", copies: 60, limit: 1)
         let record = { ClusterHost.shared.withKernel { $0.intents(id.uuidString) } ?? [] }
         try await wait("the turn's copy") { self.ship(id)?.running == true }
-        let most = lines(workdir).count // Steps go on while a copy is made, so it can hold this many; one after them is lost with the device.
-        try await wait("an action its copy lacks") { record().filter { $0.state == "done" }.count >= max(2, most + 1) }
+        Self.shared!.limit(4) // The copy holds the first step at most, so what comes now is lost with the device.
+        try await wait("two actions") { record().filter { $0.state == "done" }.count >= 2 }
         Self.shared!.kill()
         let there = lines(workdir)
         XCTAssertLessThan(there.count, 6)
@@ -1032,7 +1036,8 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
         try await wait("the device to hear it") { !FileManager.default.fileExists(atPath: self.there.appendingPathComponent("cantrip-xctest-home-b/Library/Application Support/Cantrip/cluster/membership.json").path) }
         try await wait("its tab to be its own") { !self.hostedThere(id) }
         let done = lines(workdir)
-        try await Task.sleep(for: .seconds(1)) // check:allow-timer: gives a step that must not run the time to
+        Self.shared!.limit(nil) // Only the stop holds it now.
+        try await Task.sleep(for: .seconds(3)) // check:allow-timer: gives a step that must not run the time to
         XCTAssertLessThan(lines(workdir).count, 6)
         XCTAssertLessThanOrEqual(lines(workdir).count, done.count + 1, "at most the step that ran ends")
         try await wait("the tab here") { self.device.manager.sessions.contains { $0.id == id } }
@@ -1056,6 +1061,7 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
         try await wait("its tab to be its own") { !self.hostedThere(id) }
         let done = lines(workdir)
         XCTAssertLessThan(done.count, 5, "control: it was in the middle")
+        Self.shared!.limit(nil) // Only the stop holds it now.
         try await Task.sleep(for: .seconds(3)) // check:allow-timer: gives steps that must not run the time to
         XCTAssertLessThanOrEqual(lines(workdir).count, done.count + 1, "at most the step that ran ends")
     }
@@ -1086,6 +1092,7 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
     func testARunOnlyTheMemberKnowsWaitsAtHome() async throws {
         let name = "own-\(UUID().uuidString.prefix(6))", tab = try device.tab(in: try repository(name)), id = tab.id
         try await move(id, to: other)
+        Self.shared!.limit(4)
         try await change(id, ["send": "Do the six steps for \(name)"])
         try await wait("its first step there") { try await self.row(id)?["isStreaming"] as? Bool == true }
         try await move(id, to: me)
@@ -1104,14 +1111,17 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
         func steps() -> [String] { ((try? String(contentsOf: folder.appendingPathComponent("steps.txt"), encoding: .utf8)) ?? "").split(separator: "\n").map(String.init) }
         let all = (1...6).map { "step \($0)" }
         try ("token = \"" + "ghp_" + String(repeating: "aB3dE5", count: 6) + "\"\n").write(to: folder.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        Self.shared!.limit(4, on: "a")
         try await post(id, "Do the six steps for \(name)")
         try await wait("its first step") { steps().count >= 1 }
         do { try await TabMoves.shared.move(id, to: other); XCTFail("it moved") } catch { XCTAssertEqual((error as? ClusterError)?.code, "secret", "\(error)") }
+        Self.shared!.limit(nil, on: "a")
         try await wait("the end of the task") { steps() == all }
         XCTAssertEqual(sent("a", name).count, 2, "it stopped, and went on from its checkpoint")
         try await wait("the turn's end") { !tab.isStreaming }
 
         try FileManager.default.removeItem(at: folder.appendingPathComponent("steps.txt"))
+        Self.shared!.limit(4, on: "a")
         try await post(id, "Do the six steps, off-\(name)")
         try await wait("its first step") { steps().count >= 1 }
         try TabMoves.shared.start(id, to: other)
@@ -1120,6 +1130,7 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
         XCTAssertEqual(offered["canStay"] as? Bool, true, "clients offer to keep it: \(offered)")
         let stay = try await request("POST", "sessions/\(id.uuidString)/placement", ["deviceID": me])
         XCTAssertEqual(stay.status, 202)
+        Self.shared!.limit(nil, on: "a")
         try await wait("the end of the task") { steps() == all }
         XCTAssertTrue(device.manager.sessions.contains { $0.id == id })
         XCTAssertFalse(tab.childMergeHold)

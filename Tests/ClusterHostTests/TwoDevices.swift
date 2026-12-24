@@ -30,6 +30,7 @@ final class ScriptedBackend: Backend, @unchecked Sendable {
         let file = URL(fileURLWithPath: workdir).appendingPathComponent("steps.txt")
         let done = ((try? String(contentsOf: file, encoding: .utf8)) ?? "").split(separator: "\n").count
         for step in (done + 1)...max(done + 1, 6) where step <= 6 {
+            waitForLimit(step)
             if stoppable, lock.withLock({ stopped }) { return lock.withLock { live = false } }
             let command = inside ? "echo step \(step)" : Self.command(step), verdict = mayRun(command, workdir)
             guard case .allow = verdict else {
@@ -53,6 +54,15 @@ final class ScriptedBackend: Backend, @unchecked Sendable {
         lock.withLock { live = false }
         onEvent(.textDelta("All six steps are done."))
         onEvent(.done)
+    }
+
+    /// A test that interrupts the task says in the device's file "limit" how many steps may run before that,
+    /// so a slow Mac can't let the task end first. A note, a stop or no file ends the wait.
+    private func waitForLimit(_ step: Int) {
+        let limit = log.deletingLastPathComponent().appendingPathComponent("limit"), end = Date().addingTimeInterval(120)
+        while Date() < end, !lock.withLock({ asked || stopped }), let most = (try? String(contentsOf: limit, encoding: .utf8)).flatMap(Int.init), step > most {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
     }
 
     func send(_ request: BackendRequest, workdir: String, onEvent: @escaping (BackendEvent) -> Void) {

@@ -43,18 +43,26 @@ class TwoDevicesTestCase: XCTestCase {
 
         /// Asleep: nothing on it runs, and nothing on it knows.
         func sleep() { Darwin.kill(second.processIdentifier, SIGSTOP) }
-        func wake() { Darwin.kill(second.processIdentifier, SIGCONT) }
+        func wake() { limit(nil); Darwin.kill(second.processIdentifier, SIGCONT) }
+
+        /// How many steps the scripted task may do on a device before the test interrupts it; nil: all of them.
+        func limit(_ steps: Int?, on device: String = "b") {
+            let file = dir.appendingPathComponent("\(device)/limit")
+            if let steps { try? "\(steps)".write(to: file, atomically: true, encoding: .utf8) } else { try? FileManager.default.removeItem(at: file) }
+        }
 
         /// A test that stopped halfway leaves nothing behind for the next one.
         func revive() throws {
             try? FileManager.default.removeItem(at: dir.appendingPathComponent("b/lose"))
             try? FileManager.default.removeItem(at: dir.appendingPathComponent("b/benchmark"))
+            limit(nil, on: "a"); limit(nil)
             if second.isRunning { wake() } else { try start() }
         }
 
         /// Also starts it again after `kill`, with the same home.
         func start() throws {
             let there = dir.appendingPathComponent("b").path, (port, coordinator) = address
+            limit(nil)
             if second.processIdentifier != 0 { second = Process() }
             second.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
             second.arguments = ["xctest", "-XCTest", "ClusterHostTests.ClusterSecondDevice", Bundle(for: TwoDevicesTestCase.self).bundlePath]
