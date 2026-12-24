@@ -8,6 +8,25 @@ import Foundation
 /// Docs: sessions-and-council.md "Waits and the queue".
 @MainActor
 extension ChatSession {
+    static let activeWaitQueueStatusPrefix = "Waiting for "
+    static let activeWaitQueueStatusSuffix = " to finish before starting queued work."
+
+    static func activeWaitQueueStatus(for waits: [RegisteredWait]) -> String {
+        if waits.count == 1, let first = waits.first {
+            let title = first.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !title.isEmpty {
+                return "\(activeWaitQueueStatusPrefix)“\(title)”\(activeWaitQueueStatusSuffix)"
+            }
+            return "\(activeWaitQueueStatusPrefix)this tab's active wait\(activeWaitQueueStatusSuffix)"
+        }
+        return "\(activeWaitQueueStatusPrefix)\(waits.count) active waits\(activeWaitQueueStatusSuffix)"
+    }
+
+    static func isActiveWaitQueueStatus(_ status: String?) -> Bool {
+        guard let status else { return false }
+        return status.hasPrefix(activeWaitQueueStatusPrefix) && status.hasSuffix(activeWaitQueueStatusSuffix)
+    }
+
     static let waitHoldLimit: TimeInterval = 30 * 60
     /// Between two deliveries, and before one the turn couldn't take is tried again.
     static let waitHoldSpacing: TimeInterval = 60

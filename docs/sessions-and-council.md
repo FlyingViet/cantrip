@@ -285,6 +285,9 @@ match ([details](updating-and-troubleshooting.md#new-worktrees-reuse-installed-p
   a running child, or would change files that child expects to change, joins
   that child's queue the same way. Either way it leaves the parent's queue, and
   a Home handoff follows it into the child.
+  A handoff that names another one (`dependsOn`) also waits until that one is met, not
+  just finished; the rest of the queue goes round it
+  ([Handoffs](cantrip-home.md#answer-in-home-or-hand-off-to-a-project-tab)).
 - **Caps and waiting:** at most 3 child tabs per tab and 4 overall by default
   (Settings: **Child tabs per tab** and **In all**). Auto-fork also checks the
   Mac first: it waits while the load is above one per core or less than 15 GB

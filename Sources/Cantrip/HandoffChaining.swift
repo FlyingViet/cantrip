@@ -99,7 +99,9 @@ enum CantripHandoffChaining {
         return (resolved, prev.id)
     }
 
-    /// Idempotently fires a completed delegation's `onComplete` hooks at most once.
+    /// Idempotently fires a completed delegation's `onComplete` hooks at most once. One that ended
+    /// without being done (`CantripHandoffRelease`) fires only hooks that don't need success; the
+    /// others stay for the check that finds it done.
     @discardableResult
     static func executeIfNeeded(
         delegation: inout CantripHomeDelegation,
@@ -108,16 +110,24 @@ enum CantripHandoffChaining {
     ) -> [String] {
         guard !delegation.isActive,
               delegation.onCompleteFiredAt == nil,
-              let hooks = delegation.onComplete,
+              var hooks = delegation.onComplete,
               !hooks.isEmpty else {
             return []
         }
         guard delegation.status == .completed || delegation.status == .failed else {
             return []
         }
+        let standing = CantripHandoffRelease.standing(delegation)
+        let succeeded = delegation.status == .completed && standing == .released
+        if case .pending = standing { return [] }
+        let waiting = delegation.status == .completed && !succeeded ? hooks.filter { $0.onlyOnSuccess ?? true } : []
+        if !waiting.isEmpty {
+            hooks.removeAll { $0.onlyOnSuccess ?? true }
+            guard !hooks.isEmpty else { return [] }
+            delegation.onComplete = waiting
+        }
         // Mark fired BEFORE executing so restarts or re-entrant refreshes never double-fire.
-        delegation.onCompleteFiredAt = now
-        let succeeded = delegation.status == .completed
+        delegation.onCompleteFiredAt = waiting.isEmpty ? now : nil
         let depth = delegation.chainDepth ?? 0
         let outcomeText = delegation.outcome ?? delegation.result ?? delegation.error ?? "(no summary)"
         var notices: [String] = []

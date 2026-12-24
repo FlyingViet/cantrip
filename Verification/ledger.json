@@ -112,6 +112,7 @@
   "suite-handoff-proved-later": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "HandoffProvedLaterXCTests: on the real delegations, sessions and Upcoming a handoff with its finish line proved and later proofs open ends met plus waiting with nothing sent back; each proof has one Upcoming step however often Home refreshes; a due step runs Cantrip's own check of that one proof once and delivers no message; a cancelled step tells the handoff; stored items decode leniently; telemetry counts a waiting handoff apart from a failed one with first pass over graded handoffs only; cantrip handoffs --json has the Done when notes unless --no-notes"},
   "suite-home-prefix-counts-own-turns": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "HomeFTS5RetrievalXCTests in the gate's own test process, after HandoffProvedLaterXCTests, which leaves a Home transcript behind: the prefix test saves a leftover Home transcript itself, the new Home session restores it, and the two turns it sends are the only user turns counted, each with its prompt usage"},
   "contract-home-prefix-test-starts-empty": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the Home prefix test saves a leftover Home transcript, creates the Home session and empties its messages before the first turn, in that order"},
+  "suite-handoff-dependencies": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "a handoff that ends with unmet items or waits on the owner's decision starts nothing that depends on it (queued handoffs, follow-ups, goal milestones), the rest of the queue goes round it, and what it held starts by itself once a later check finds it met, or at once with Send now"},
   "suite-home-run-blob-cleanup-off-main": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "HomeRunBlobCleanupXCTests: retiring a real Home background run (discardCantripHomeRun) returns with the run's rows deleted and its blob still on disk while the maintenance queue is held, and the cleanup removes it once the queue runs; a full cleanup started from another thread between a session event's blob being indexed and its row being written deletes nothing, and the blob still loads"},
   "diff-cluster-join-one-cluster": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "a join sent to the real Mac host in no cluster, as a member and as a coordinator: it founds a cluster only when it is in none, and a member names its coordinator; negative control: the host before the fix, where a member founded a second cluster"},
   "exec-witness-smoke-accepts-a-good-image": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the witness image's real start-up test (Witness/smoke.sh), with docker stubbed, accepts an image whose programs answer as the real ones do and refuses one whose store doesn't start, that runs as root or that speaks another protocol; negative control: the script as it was, reading only standard output, refuses the good image"},
@@ -2092,6 +2093,23 @@
    "obligations": [
     "suite-done-when-evidence"
    ]
+  },
+  {
+   "id": "unfinished-handoff-released-what-depends-on-it",
+   "title": "A handoff that ended with unmet items or an owner's decision open still started the work queued to depend on it",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-23: a handoff that had stopped for two owner decisions was listed as completed and the phase after it started. Negative control: on the code before the fix all 4 tests in HandoffDependencyXCTests fail (the dependent one starts at once; a success follow-up fires on unmet items)."
+   },
+   "obligations": [
+    "suite-handoff-dependencies"
+   ]
   }
  ],
  "unresolved_failures": [
@@ -2594,6 +2612,14 @@
    "entry": "done-when-contradictory-verdict-filed-as-undecided",
    "kind": "external wait",
    "summary": "No installed host asks again for a contradictory verdict yet.",
+   "evidence": "2026-12-23: not in an installed build.",
+   "closes_when": "A host with this change is installed."
+  },
+  {
+   "id": "unfinished-handoff-release-pending-install",
+   "entry": "unfinished-handoff-released-what-depends-on-it",
+   "kind": "external wait",
+   "summary": "No installed host holds the dependents of an unfinished handoff yet.",
    "evidence": "2026-12-23: not in an installed build.",
    "closes_when": "A host with this change is installed."
   }

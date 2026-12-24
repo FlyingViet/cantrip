@@ -634,6 +634,11 @@ final class CantripHomeDelegations {
                 observe(target)
             }
         }
+        // Queued work that depends on one of them starts once it's done.
+        for tab in manager.sessions where tab.hasDependentQueue || !tab.handoffHeldItems.isEmpty {
+            tab.handoffsChanged()
+            manager.childTabs?.returnHeldFollowUps(of: tab)
+        }
         if homeStatusChanged { home.persistTranscript() }
         if familiarStatusChanged { familiar.persistTranscript() }
         triggerReadyConsolidations(in: home, manager: manager, now: now)
@@ -865,8 +870,13 @@ final class CantripHomeDelegations {
                                   claimed: Set<UUID>) -> CantripHomeDelegation {
         var next = handoff
         if handoff.isInChildTab {
-            guard handoff.isActive, let parent = handoff.parentTabID,
-                  children.first(where: { $0.id == handoff.tabID })?.state == .requeued else { return handoff }
+            let child = children.first { $0.id == handoff.tabID }
+            let text = handoff.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            // A follow-up it gave back before running it (`returnHeldFollowUps`), or the child's own request.
+            let returned = handoff.tabMessageID == nil && (child?.returnedFollowUps ?? []).contains {
+                $0.trimmingCharacters(in: .whitespacesAndNewlines) == text
+            }
+            guard handoff.isActive, let parent = handoff.parentTabID, child?.state == .requeued || returned else { return handoff }
             next.tabID = parent
             next.tabTitle = handoff.parentTabTitle ?? handoff.tabTitle
             next.parentTabID = nil
@@ -1069,11 +1079,11 @@ final class CantripHomeDelegations {
         let id = next.id
         let hookCtx = target?.hookContext() ?? CantripHookContext(tabID: next.tabID, workdir: child?.worktree ?? child?.repoRoot ?? NSHomeDirectory(), backend: "handoff", tabKind: child != nil ? "child" : "regular")
         Task { @MainActor [weak self] in
-            let input = await self?.withLanding(input, handoff: next, child: child, replies: replies) ?? input
-            let verdict = await CantripHomeDoneWhen.checkWithStopHooks(input, provider: provider, hookContext: hookCtx)
+            guard let read = await self?.withLanding(input, handoff: next, child: child, replies: replies) else { return }
+            let verdict = await CantripHomeDoneWhen.checkWithStopHooks(read, provider: provider, hookContext: hookCtx)
             guard let self else { return }
             self.doneWhenChecks.remove(id)
-            self.applyDoneWhen(id, input: input, verdict: verdict)
+            self.applyDoneWhen(id, input: read, verdict: verdict)
         }
         return checking
     }
@@ -1147,6 +1157,11 @@ final class CantripHomeDelegations {
             next.doneWhenHistory = CantripHomeDoneWhen.appending(.init(at: now, state: label, note: shown, recheck: true),
                                                                  to: handoff.doneWhenHistory)
             Log.write("home: handoff \(id) Done when re-checked: \(before) -> \(label) (\(count) of \(CantripHomeDoneWhen.maximumRechecks))")
+            // Done now: a goal's milestone that waited for it goes on (its queued dependents and hooks do in `refresh`).
+            if CantripHandoffRelease.standing(handoff) != .released, CantripHandoffRelease.standing(next) == .released {
+                let released = next
+                Task { @MainActor in await GoalEngine.shared.handleDelegationSettled(released) }
+            }
             return next
         }
         let home = manager.homeSession
@@ -1545,7 +1560,7 @@ final class CantripHomeDelegations {
         listed below with its handoff ID can be started the same way with
         `\(TabInsight.command) handoffs fork <handoff ID>`. Set dependsOn only when the work truly
         needs another item in that tab finished first (its result, or the same code); never just
-        to order work ("queue after X"). Reply with one short sentence naming the tab that is
+        to order work ("queue after X"): it stays queued until that one's doneWhen is met. Reply with one short sentence naming the tab that is
         taking it, then end the reply with one fenced `cantrip-delegate` JSON object per tab (at
         most 3).
         Write it as a brief: Cantrip turns it into the tab's prompt and adds the user's own message.

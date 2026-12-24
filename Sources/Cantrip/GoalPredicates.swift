@@ -123,6 +123,8 @@ struct GoalPredicateContext {
         let status: CantripHomeDelegation.Status
         let outcome: String?
         let error: String?
+        /// Why one that completed isn't done yet (`CantripHandoffRelease`).
+        var held: String? = nil
     }
 
     struct WaiterSnapshot: Sendable {
@@ -424,6 +426,10 @@ enum GoalPredicateEvaluator {
                 return failure(predicate.id, "Linked handoff \(id.uuidString.prefix(8)) not found.", checkedAt: checkedAt)
             }
             switch snapshot.status {
+            case .completed where snapshot.held != nil:
+                // Like one still running: no attempt is charged, and a later check that finds it done passes it.
+                return GoalPredicateResult(predicateID: predicate.id, passed: false, summary: snapshot.held ?? "",
+                                           observedValue: "held", errorFingerprint: nil, checkedAt: checkedAt)
             case .completed:
                 return GoalPredicateResult(
                     predicateID: predicate.id,

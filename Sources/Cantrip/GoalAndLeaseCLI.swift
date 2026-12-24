@@ -46,7 +46,8 @@ extension GoalEngine {
                 lookupHandoff: { delegationID in
                     let all = CantripHomeDelegations.shared.allHandoffs
                     guard let found = all.first(where: { $0.id == delegationID }) else { return nil }
-                    return .init(status: found.status, outcome: found.outcome, error: found.error)
+                    return .init(status: found.status, outcome: found.outcome, error: found.error,
+                                 held: CantripHandoffRelease.standing(found).reason)
                 },
                 lookupWaiter: { waiterID in
                     if let finished = HomeUpcoming.shared.finishedWaitSnapshot(id: waiterID) {

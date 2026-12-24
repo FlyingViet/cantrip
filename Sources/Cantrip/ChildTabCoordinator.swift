@@ -610,7 +610,7 @@ final class ChildTabCoordinator {
         if !retrying { notifyChecks(record) }
         let snapshot = record
         let option = entry.option
-        let parentIdleWithEmptyQueue = parentSession.map { !$0.isStreaming && $0.queued.isEmpty } ?? true
+        let parentIdleWithEmptyQueue = parentSession.map { !$0.isStreaming && $0.queued.count == $0.handoffHolds().count } ?? true
         let whileBusy = parentSession?.isStreaming == true && snapshot.remote == nil && !checkingResolution
         mergeTask = Task { [weak self] in
             var merged = await Task.detached(priority: .utility) {

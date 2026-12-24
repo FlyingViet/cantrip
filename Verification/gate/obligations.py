@@ -1551,6 +1551,10 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "one-digit change, cut or moved number and other commit ID is refused; a verdict that names missing proof "
               "and something to wait for at once is asked for once more and never becomes a pass; and a check that failed is "
               "recorded apart from work without proof"),
+        suite("suite-handoff-dependencies", ["HandoffDependencyXCTests", "HandoffReleaseXCTests"],
+              "a handoff that ends with unmet items or waits on the owner's decision starts nothing that depends on it "
+              "(queued handoffs, follow-ups, goal milestones), the rest of the queue goes round it, and what it held "
+              "starts by itself once a later check finds it met, or at once with Send now"),
         suite("suite-home-run-blob-cleanup-off-main", ["HomeRunBlobCleanupXCTests"],
               "retiring a real Home background run leaves the unreferenced-blob scan to the maintenance queue "
               "and the cleanup still removes the run's blob; a cleanup started between a session event's blob "

@@ -53,6 +53,8 @@ final class ChatSession: ObservableObject {
     /// them queued. So may Home handoffs (`isAutoForkCandidate`). An explicit Queue on the Mac
     /// means "after this".
     var autoDeliveredItemIDs: Set<UUID> = []
+    /// Queued items last seen held by a handoff they depend on (`applyHandoffHolds`).
+    var handoffHeldItems: Set<UUID> = []
     /// A queued message's plan changed, or Auto routing left one in the queue (auto-fork checks).
     var onQueuePlansChanged: ((ChatSession) -> Void)?
     @Published var deliveryStatus: String?
@@ -1073,7 +1075,8 @@ final class ChatSession: ObservableObject {
                 return
             }
             let holdsForActiveWait = !interrupt && !activeWaits.isEmpty
-            if (!queued.isEmpty && !queuePaused) || holdsForInterruptedRun || childMergeHold || holdsForActiveWait {
+            if (!queued.isEmpty && !queuePaused) || holdsForInterruptedRun || childMergeHold || holdsForActiveWait
+                || (!interrupt && isHeldByHandoff(prompt)) {
                 enqueue(prompt, includesAmbientContext: includesAmbientContext, replyTo: effectiveReply)
                 if autoResumePending || awaitsLaunchResume {
                     deliveryStatus = "Queued: Cantrip finishes the interrupted task first."

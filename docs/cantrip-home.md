@@ -92,7 +92,17 @@ turn as a new request (see
 [Handoffs at a pause](sessions-and-council.md#handoffs-at-a-pause)). Home sets
 `dependsOn` in the brief only for a real dependency (it needs another item in
 that tab finished first); the prompt then carries *Depends on: …* and the
-handoff runs in order instead. A handoff that depends on work already running
+handoff runs in order instead, once the one it names (by handoff ID or exact title)
+is *done*, not merely finished. One that ended with unmet items, an unconfirmed
+result, a decision only you can make, a failure or a stop holds it: its row says why
+(*Held: “Phase 3” waits for you: …*), clients show the queue as waiting, and other queued
+work goes round it. It starts by itself when a later check finds the first one met, and
+**Send now** starts it anyway. An install or a later run that only has to
+prove finished work, a `provedLater` item, and a check that couldn't run hold nothing.
+The same rule decides `onComplete` follow-ups (one with `"onlyOnSuccess": false` still
+fires as soon as the handoff ends) and a goal's milestone that waits for a handoff.
+A held follow-up in a child tab goes back to the parent's queue, so the
+child can land. A handoff that depends on work already running
 in a child tab joins that child's queue, and its card follows it there. See
 [Child tabs](sessions-and-council.md#child-tabs).
 

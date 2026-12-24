@@ -164,8 +164,8 @@ extension ChatSession {
     }
 
     /// Why this tab's queue won't start by itself once the current work ends (nil when it will): the
-    /// user stopped it, a failed run holds it for Continue, it waits for an active `cantrip schedule wait`,
-    /// or it waits for the network. Its items are in the run journal and the hold is saved too, so a
+    /// user stopped it, a failed run holds it for Continue, it waits for an active `cantrip schedule wait`
+    /// or a handoff it depends on, or it waits for the network. Its items are in the run journal and the hold is saved too, so a
     /// restart keeps both as they are.
     var queueHoldReason: String? {
         guard !queued.isEmpty else { return nil }
@@ -180,26 +180,7 @@ extension ChatSession {
                     : "waiting on \(waits.count) active waits"
             }
         }
-        return nil
-    }
-
-    static let activeWaitQueueStatusPrefix = "Waiting for "
-    static let activeWaitQueueStatusSuffix = " to finish before starting queued work."
-
-    static func activeWaitQueueStatus(for waits: [RegisteredWait]) -> String {
-        if waits.count == 1, let first = waits.first {
-            let title = first.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !title.isEmpty {
-                return "\(activeWaitQueueStatusPrefix)“\(title)”\(activeWaitQueueStatusSuffix)"
-            }
-            return "\(activeWaitQueueStatusPrefix)this tab's active wait\(activeWaitQueueStatusSuffix)"
-        }
-        return "\(activeWaitQueueStatusPrefix)\(waits.count) active waits\(activeWaitQueueStatusSuffix)"
-    }
-
-    static func isActiveWaitQueueStatus(_ status: String?) -> Bool {
-        guard let status else { return false }
-        return status.hasPrefix(activeWaitQueueStatusPrefix) && status.hasSuffix(activeWaitQueueStatusSuffix)
+        return handoffHoldReason
     }
 
     /// True when this tab is idle (no streaming turn or pending user input) with an active registered wait.
@@ -1089,7 +1070,7 @@ extension ChatSession {
                 guard let self, self.streamGeneration == generation, !self.isStreaming else { return }
                 self.drainPendingAgentConsolidations()
             }
-        } else if dequeue, !queued.isEmpty {
+        } else if dequeue, !queued.isEmpty, !holdsWholeQueueForHandoffs() {
             let generation = streamGeneration
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.streamGeneration == generation else { return }
@@ -1110,7 +1091,7 @@ extension ChatSession {
     func releaseSimulatorsWhenIdle() {
         let tab = id.uuidString
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
-            guard let self, !self.isStreaming, self.queued.isEmpty else { return }
+            guard let self, !self.isStreaming, self.queued.count == self.handoffHolds().count else { return }
             DispatchQueue.global(qos: .utility).async {
                 guard SimulatorPool.hasLeases(tab: tab) else { return }
                 do {
@@ -1131,11 +1112,11 @@ extension ChatSession {
         // Home handoffs keep their own turn so stopping one never stops another request.
         let handoffs = Set(CantripHomeDelegations.shared.allHandoffs
             .filter { $0.isActive && $0.tabID == id }.map(\.prompt))
-        let waiting = hasActiveWaits
+        let waiting = hasActiveWaits, held = handoffHolds()
         let excluded = Set(queued.indices.filter {
             queued[$0].id == routingItemID || pendingInjections.contains(queued[$0].id)
                 || runsDuringActiveWaits(queued[$0]) || (waiting && isPastWaitHold(queued[$0]))
-                || handoffs.contains(queued[$0].text)
+                || handoffs.contains(queued[$0].text) || held[queued[$0].id] != nil
         })
         return QueueGroupingPolicy.candidateIndices(queued.map(\.text), excluded: excluded)
             .map { queued[$0] }
@@ -1278,8 +1259,14 @@ extension ChatSession {
                 return
             }
         }
+        // Work whose handoff isn't done stays queued; the first message that doesn't depend on one goes.
+        let holds = applyHandoffHolds()
+        guard let next = queued.first(where: { holds[$0.id] == nil }) else {
+            deliveryStatus = Self.handoffHoldStatus
+            return
+        }
         let candidates = queueGroupingCandidates()
-        guard candidates.count >= 2 else { return startQueued([queued[0]]) }
+        guard next.id == queued[0].id, candidates.count >= 2 else { return startQueued([next]) }
         if let plan = groupingPlan, plan.candidates == candidates {
             return startQueued(plan.group)
         }

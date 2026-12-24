@@ -73,6 +73,9 @@ struct ChildTab: Codable, Equatable, Identifiable {
     var requestedByHome: Bool?
     /// Queued requests that depend on this one, moved from the parent's queue to run after it here.
     var followUps: [String]?
+    /// Follow-ups that went back to the parent's queue because what they depend on isn't done
+    /// (`returnHeldFollowUps`; optional: older records lack it).
+    var returnedFollowUps: [String]?
     /// Dependency folders cloned from the parent's checkout into the worktree (optional: older records lack it).
     var seededFolders: [String]?
     /// Its parent merges children only while idle (`ChatSession.mergesChildTabsWhenIdle`), so it
