@@ -1332,7 +1332,7 @@
    "install": {
     "host": "pending install",
     "clients": "n/a",
-    "evidence": "2026-12-23: Tests/CLIRoutingTests and exec-cluster-commands-reach-the-app; the control is the script's list as it was."
+    "evidence": "2026-12-23: Tests/CLIRoutingTests and exec-cluster-commands-reach-the-app; the control is the script's list as it was. 2026-12-24: auto-place and memory were missing from the list too, found by the same obligation when Phase 2 part 2 met this check; both are in Tests/CLIRoutingTests, which fails on the list without them."
    },
    "obligations": [
     "exec-cluster-commands-reach-the-app"

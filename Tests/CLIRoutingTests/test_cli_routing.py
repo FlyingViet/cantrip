@@ -51,7 +51,8 @@ class CLIRoutingTests(unittest.TestCase):
         for args in [["cluster", "status"], ["cluster", "approve", "ab12cd34"], ["cluster", "drain", "nas"],
                      ["cluster", "hold", "add", "--scope", "cluster"], ["cluster", "--json"],
                      ["cluster", "join", "https://desk-a.example.ts.net"], ["cluster", "leave"], ["cluster", "service", "list"],
-                     ["cluster", "upgrade"], ["cluster", "upgrade", "--device", "desk-b"], ["cluster", "upgrade", "pause"]]:
+                     ["cluster", "upgrade"], ["cluster", "upgrade", "--device", "desk-b"], ["cluster", "upgrade", "pause"],
+                     ["cluster", "auto-place"], ["cluster", "auto-place", "on"], ["cluster", "memory", "--json"]]:
             self.assertTrue(self.routed(*args), args)
         self.assertFalse(self.routed("cluster", "of", "macs", "or", "one?"), "a question about clusters stays a question")
         for args in [["privacy", "report"], ["privacy", "report", "--days", "14"], ["privacy", "test", "hello"],
