@@ -107,6 +107,8 @@ final class RemoteControlServer {
     static let tokenCaller = "token"
     /// Main queue: the token that the LAN port and push run with, the clients' LAN keys, and the port they were opened on.
     private var activatedToken = "", lanClients: [String: String] = [:], boundLANPort: Int?
+    /// The ones that came in on the watch's internet route; they end with it.
+    private var voiceConnections: Set<ObjectIdentifier> = []
     /// Thread-safe pairing token storage so off-`@MainActor` MVCC GET/SSE handlers authenticate without locking main.
     private let tokenLock = OSAllocatedUnfairLock(initialState: "")
     var token: String {
@@ -797,8 +799,11 @@ final class RemoteControlServer {
             guard let self, let caller = request?.caller else { return }
             self.streams = self.streams.filter { $0.socket != nil } + [Stream(caller: caller, socket: socket)]
         }
+        voiceConnections.remove(key)
+        if voiceOnly { voiceConnections.insert(key) }
         request.onClosed = { [weak self] in
             self?.activeConnections.removeValue(forKey: key)
+            self?.voiceConnections.remove(key)
         }
         request.start()
         armReadDeadline(on: request)
@@ -943,7 +948,7 @@ final class RemoteControlServer {
     /// Serves the voice API to signed watch requests on `127.0.0.1:<port>`, for Tailscale Funnel to
     /// publish. Nothing else is answered there, the pairing token included.
     func startVoiceListener(port: Int) throws {
-        stopVoiceListener()
+        cancelVoiceListener()
         let tcpOptions = NWProtocolTCP.Options()
         tcpOptions.noDelay = true
         let parameters = NWParameters(tls: nil, tcp: tcpOptions)
@@ -967,10 +972,22 @@ final class RemoteControlServer {
         listener.start(queue: queue)
     }
 
-    func stopVoiceListener() {
+    private func cancelVoiceListener() {
         voiceListener?.stateUpdateHandler = nil
         voiceListener?.cancel()
         voiceListener = nil
+    }
+
+    func stopVoiceListener() {
+        cancelVoiceListener()
+        // Cancelling a listener leaves its open connections answered: a kept-alive one would still
+        // reach the voice API after the user turned the internet route off.
+        queue.async { [weak self] in
+            guard let self else { return }
+            let open = self.voiceConnections.compactMap { self.activeConnections[$0]?.value }
+            self.voiceConnections = []
+            open.forEach { $0.closeImmediately() }
+        }
     }
 
     func receiveRequest(on connection: RemoteRequestConnection, buffer: Data, voiceOnly: Bool = false, pairExchangeOnly: Bool = false) {

@@ -131,4 +131,66 @@ final class WatchInternetRouteXCTests: XCTestCase {
         XCTAssertNil(server.internetVoiceURL)
         XCTAssertTrue(route.status?.contains("timed out after 30 s") == true)
     }
+
+    /// Turning the route off ends the connections that came in on it, not only the listener: a
+    /// kept-alive one was still answered by the voice API. One on the main port stays open.
+    func testTurningTheRouteOffClosesItsOpenConnections() async throws {
+        let server = RemoteControlServer(
+            manager: SessionManager(),
+            watchDevices: WatchDeviceRegistry(file: FileManager.default.temporaryDirectory
+                .appendingPathComponent("watch-route-close-\(UUID())/watch-devices.json")),
+            encodingQueue: DispatchQueue(label: "cantrip.xctest.watch-route-close"),
+            requestLog: { _ in }
+        )
+        server.advertisesLANService = false
+        let mainPort = Int.random(in: 28_000...42_000)
+        server.start(port: mainPort, token: "watch-route-test-token-123456789012345", servesLAN: false)
+        defer { server.stop() }
+        try server.startVoiceListener(port: mainPort + 1)
+        try await Task.sleep(for: .milliseconds(300))
+
+        let kept = try KeptAliveClient(port: mainPort + 1), main = try KeptAliveClient(port: mainPort)
+        defer { kept.end(); main.end() }
+        let before = await Task.detached { (kept.ask("/health"), main.ask("/health")) }.value
+        XCTAssertTrue(before.0?.hasPrefix("HTTP/1.1 404") == true, before.0 ?? "no answer")
+        XCTAssertTrue(before.1?.hasPrefix("HTTP/1.1 200") == true, before.1 ?? "no answer")
+        server.stopVoiceListener()
+        try await Task.sleep(for: .milliseconds(300))
+        let after = await Task.detached { (kept.ask("/health"), main.ask("/health")) }.value
+        XCTAssertNil(after.0, "a connection from the internet route is still answered after the route is off")
+        XCTAssertTrue(after.1?.hasPrefix("HTTP/1.1 200") == true, "the main port's connection stays")
+    }
+}
+
+/// One TCP connection asked more than once, which URLSession doesn't promise.
+private final class KeptAliveClient: @unchecked Sendable {
+    private let descriptor: Int32
+
+    init(port: Int) throws {
+        descriptor = socket(AF_INET, SOCK_STREAM, 0)
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = in_port_t(port).bigEndian
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let result = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard result == 0 else { throw POSIXError(.ECONNREFUSED) }
+        var limit = timeval(tv_sec: 5, tv_usec: 0), on: Int32 = 1
+        setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+    }
+
+    /// The start of the answer, or nil when the connection is closed.
+    func ask(_ path: String) -> String? {
+        let request = Array("GET \(path) HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".utf8)
+        guard send(descriptor, request, request.count, 0) == request.count else { return nil }
+        var buffer = [UInt8](repeating: 0, count: 16_384)
+        let count = recv(descriptor, &buffer, buffer.count, 0)
+        return count > 0 ? String(decoding: buffer[..<count], as: UTF8.self) : nil
+    }
+
+    func end() { close(descriptor) }
 }
