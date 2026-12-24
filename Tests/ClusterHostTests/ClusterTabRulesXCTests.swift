@@ -402,19 +402,63 @@ final class ClusterTabRulesXCTests: XCTestCase {
         XCTAssertEqual([leftover, mine], [true, false])
     }
 
-    /// A wait that ends and a step that comes due start a turn by themselves: neither may outlive the tab's stay on this device.
-    func testATabThatMayRunNothingHereLosesItsWaitsAndSteps() async throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("cluster-waits-\(UUID().uuidString)")
+    /// A folder and a list of tabs of its own, with the scripted backend, which logs each prompt.
+    private func desk() throws -> (folder: URL, log: URL, manager: SessionManager, session: (UUID) -> ChatSession) {
+        let folder = URL(fileURLWithPath: String(cString: realpath(NSTemporaryDirectory(), nil))).appendingPathComponent("cluster-desk-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let s = AppSettings.shared, before = (s.backend, s.memoryEnabled, s.voiceMode, s.attachScreen, s.childTabsAutoFork)
         (s.backend, s.memoryEnabled, s.voiceMode, s.attachScreen, s.childTabsAutoFork) = (.claudeCode, false, false, false, false)
+        addTeardownBlock { @MainActor in
+            (s.backend, s.memoryEnabled, s.voiceMode, s.attachScreen, s.childTabsAutoFork) = before
+            try? FileManager.default.removeItem(at: folder)
+        }
         let log = folder.appendingPathComponent("prompts.jsonl")
-        func session(_ id: UUID) -> ChatSession {
+        let session: (UUID) -> ChatSession = { id in
             let backend = ScriptedBackend(log: log, tab: id), made = ChatSession(id: id, backendOverrides: Dictionary(uniqueKeysWithValues: BackendKind.allCases.map { ($0, backend as Backend) }))
             made.workdir = folder.path
             return made
         }
-        let manager = SessionManager(homeSession: session(ChatSession.cantripHomeID), familiarSession: session(ChatSession.familiarID), homeBackgroundSession: session(ChatSession.cantripHomeBackgroundID))
+        return (folder, log, SessionManager(homeSession: session(ChatSession.cantripHomeID), familiarSession: session(ChatSession.familiarID), homeBackgroundSession: session(ChatSession.cantripHomeBackgroundID)), session)
+    }
+
+    /// The tab's own folder comes back as a link that leads out of the project: the tab opens in the project.
+    func testATabThatComesBackDoesntFollowALinkOutOfItsProject() async throws {
+        let (folder, _, manager, _) = try desk(), id = UUID(), runner = ClusterRunner(), fm = FileManager.default
+        let a = folder.appendingPathComponent("a").path, b = folder.appendingPathComponent("b").path, outside = folder.appendingPathComponent("outside")
+        func git(_ root: String, _ arguments: String...) throws { try ClusterWorkspace.git(root, arguments) }
+        for f in ["a/app", "a/lib", "outside"] { try fm.createDirectory(at: folder.appendingPathComponent(f), withIntermediateDirectories: true) }
+        for f in ["app", "lib"] { try "one\n".write(toFile: "\(a)/\(f)/main.txt", atomically: true, encoding: .utf8) }
+        try git(a, "init", "-q", "-b", "main"); try git(a, "add", "."); try git(a, "commit", "-qm", "first"); try git(folder.path, "clone", "-q", a, b)
+        let gone = try ClusterWorkspace.export(a + "/app", id: id, have: [], to: folder.appendingPathComponent("unused")).work
+        try fm.removeItem(atPath: b + "/app"); try fm.createSymbolicLink(atPath: b + "/app", withDestinationPath: outside.path)
+        try git(b, "add", "-A"); try git(b, "commit", "-qm", "a link")
+        (runner.folder, runner.manager, runner.makeSession) = ({ folder }, { manager }, { ChatSession(id: $0) })
+        defer {
+            for t in manager.sessions { t.cancel() }
+            TabPlacements.setGuests([:]); TabPlacements.setLeft([:])
+            TabDefaults.removeAll(for: id)
+        }
+        func comeBack(_ sub: String, epoch: Int) async throws -> String? {
+            let move = UUID().uuidString, file = ClusterRunner.file(move, "tab")
+            try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            var work = try ClusterWorkspace.export(b, id: id, have: ClusterWorkspace.commits(a), to: ClusterRunner.file(move, "work")).work
+            work.folder = sub
+            let bundle = TabBundle(id: id, fromDevice: "desk-b", fromPath: b, fromCache: "/c", settings: try PropertyListSerialization.data(fromPropertyList: [String: Any](), format: .xml, options: 0),
+                                   messages: [], events: [], lastSeq: 9, queuePaused: false, outcome: nil, deleted: [], work: work, stayed: [], backend: "claudeCode", backendInherited: true, attachments: [], checkedAt: 0)
+            try PrivateFile.write(try JSONEncoder().encode(bundle), to: file)
+            _ = try await runner.perform("stage", ["id": id.uuidString, "move": move, "epoch": epoch, "tab": try ClusterRunner.hash(file), "key": work.key, "root": a, "work": try ClusterRunner.hash(ClusterRunner.file(move, "work"))])
+            return try await runner.perform("activate", ["id": id.uuidString, "epoch": epoch, "home": true])["folder"] as? String
+        }
+        try runner.change { $0.left[id.uuidString] = .init(epoch: 1, device: "desk-b", index: 0, sectionID: nil, files: .init(root: a, work: gone, actualBranch: "main")) }
+        let opened = try await comeBack("app", epoch: 2)
+        XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: a + "/app"), outside.path, "control: it came back in place, with the link")
+        XCTAssertEqual(opened, a)
+        XCTAssertEqual(manager.sessions.first { $0.id == id }?.workdir, a)
+    }
+
+    /// A wait that ends and a step that comes due start a turn by themselves: neither may outlive the tab's stay on this device.
+    func testATabThatMayRunNothingHereLosesItsWaitsAndSteps() async throws {
+        let (folder, log, manager, session) = try desk()
         let removed = session(UUID()), taken = session(UUID()), own = session(UUID())
         manager.sessions = [removed, taken, own]
         let upcoming = HomeUpcoming(), runner = ClusterRunner()
@@ -428,8 +472,6 @@ final class ClusterTabRulesXCTests: XCTestCase {
             for t in manager.sessions + [manager.homeSession, removed, taken] { t.cancel() }
             TabPlacements.setGuests([:]); TabPlacements.setLeft([:]); TabPlacements.setUnconfirmed([])
             for id in [removed.id, taken.id, own.id] { TabDefaults.removeAll(for: id); StateStore.shared.unrevokeSession(id) }
-            (s.backend, s.memoryEnabled, s.voiceMode, s.attachScreen, s.childTabsAutoFork) = before
-            try? FileManager.default.removeItem(at: folder)
         }
         for tab in [removed, taken, own] {
             let p = Process()

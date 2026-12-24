@@ -1217,7 +1217,8 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
         suite("suite-cluster-workspace", ["ClusterWorkspaceXCTests"],
               "a project between real repositories: uncommitted work arrives, ignored files, large files and "
               "credentials don't, nothing is pushed, a changed folder isn't overwritten, unsafe remotes are refused, a "
-              "member's tree can't lead out of its project or move a branch, and a lost device's work is kept in a commit"),
+              "member's tree can't lead out of its project, move a branch or take commits off the one it left, and a lost "
+              "device's work is kept in a commit"),
         suite("suite-cluster-tab-rules", ["ClusterTabRulesXCTests"],
               "private tools pin a tab and ordinary ones don't, a benchmark's script counts under another program's "
               "name and an unreadable process list counts as one, a tool server's paths become this Mac's, a run this "

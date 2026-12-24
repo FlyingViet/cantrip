@@ -260,7 +260,7 @@ enum ClusterWorkspace {
         }
         guard line(repository, ["rev-parse", "\(ref(id))^{tree}"]) == work.tree,
               line(repository, ["cat-file", "-t", work.head]) == "commit" else { throw Failure("damaged", "The tab's files didn't arrive whole. Nothing was changed.") }
-        if let left, canUpdate(left, to: work) {
+        if let left, canUpdate(left, to: work, trusted: trusted) {
             return Restored(folder: join(left.root, work.folder), root: left.root, actualBranch: left.actualBranch, pending: true)
         }
         let root = worktrees.appendingPathComponent("\(id.uuidString)-m\(epoch)").path
@@ -286,7 +286,7 @@ enum ClusterWorkspace {
         return Restored(folder: join(root, work.folder), root: root, actualBranch: actual, created: true)
     }
 
-    private static func join(_ root: String, _ sub: String) -> String {
+    static func join(_ root: String, _ sub: String) -> String {
         let folder = sub.isEmpty ? root : (root as NSString).appendingPathComponent(sub)
         // What arrived may hold a link that leads out of the project.
         guard let real = realpath(folder, nil), let top = realpath(root, nil) else { return root }
@@ -295,10 +295,12 @@ enum ClusterWorkspace {
     }
 
     /// The folder is as the tab left it, so its newer state can go back in without losing anything.
-    private static func canUpdate(_ left: Left, to work: Work) -> Bool {
+    /// A member's word only adds to its branch: work without the commits that were here gets a folder and a branch of its own.
+    private static func canUpdate(_ left: Left, to work: Work, trusted: Bool) -> Bool {
         guard FileManager.default.fileExists(atPath: left.root), left.work.key == work.key, left.work.branch == work.branch, refusal(left.root) == nil,
               line(left.root, ["rev-parse", "HEAD"]) == left.work.head, line(left.root, ["symbolic-ref", "-q", "--short", "HEAD"]) == left.actualBranch,
-              (try? snapshot(left.root).tree) == left.work.tree else { return false }
+              (try? snapshot(left.root).tree) == left.work.tree,
+              trusted || (try? git(left.root, ["merge-base", "--is-ancestor", left.work.head, work.head])) != nil else { return false }
         return (try? replaceFiles(left, work, dryRun: true)) != nil
     }
 
@@ -314,8 +316,8 @@ enum ClusterWorkspace {
 
     /// The tab is back where it was: its folder gets the newer files and commits. False when the
     /// folder changed since `receive`; it is untouched then.
-    static func updateInPlace(_ left: Left, to work: Work, id: UUID) throws -> Bool {
-        guard canUpdate(left, to: work) else { return false }
+    static func updateInPlace(_ left: Left, to work: Work, id: UUID, trusted: Bool = true) throws -> Bool {
+        guard canUpdate(left, to: work, trusted: trusted) else { return false }
         try git(left.root, ["update-ref", "\(ref(id))-before", left.work.head])
         try replaceFiles(left, work, dryRun: false)
         try git(left.root, ["update-ref", "-m", "cantrip: tab moved back", "HEAD", work.head, left.work.head])

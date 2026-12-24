@@ -470,8 +470,9 @@ final class ClusterRunner: @unchecked Sendable {
         let before = state.left[key]
         var restored = staged.restored
         if let r = restored, r.pending, let work = bundle.work {
-            if let files = before?.files, try ClusterWorkspace.updateInPlace(files, to: work, id: id) {
+            if let files = before?.files, try ClusterWorkspace.updateInPlace(files, to: work, id: id, trusted: staged.trusted) {
                 restored?.pending = false
+                restored?.folder = ClusterWorkspace.join(files.root, work.folder) // Its files are here only now, and may hold a link.
             } else { // Someone changed the folder meanwhile: it stays as it is, and the tab gets its own.
                 restored = try ClusterWorkspace.receive(work, id: id, bundle: nil, repository: r.root, left: nil, epoch: epoch, keepRef: true, trusted: staged.trusted)
             }

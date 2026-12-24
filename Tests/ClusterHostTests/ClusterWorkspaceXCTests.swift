@@ -109,6 +109,35 @@ final class ClusterWorkspaceXCTests: XCTestCase {
         XCTAssertEqual(own.actualBranch, "spare", "control: the coordinator's word moves it")
     }
 
+    /// The same for a tab that comes back into the folder it left: a member may add commits to its branch, not take any away.
+    func testAMembersTabComesBackInPlaceOnlyWithTheCommitsThatWereHere() throws {
+        try write(a, "app/kept.txt", "a commit only this device has\n"); try git(a, "add", "."); try git(a, "commit", "-qm", "second")
+        let head = try git(a, "rev-parse", "HEAD"), own = dir.appendingPathComponent("a/worktrees")
+        let out = try ClusterWorkspace.export(a, id: id, have: ClusterWorkspace.commits(b), to: bundle)
+        let left = ClusterWorkspace.Left(root: a, work: out.work, actualBranch: "main")
+        let there = try ClusterWorkspace.receive(out.work, id: id, bundle: bundle, repository: b, left: nil, epoch: 1, worktrees: trees)
+        func back(_ epoch: Int, trusted: Bool) throws -> (ClusterWorkspace.Work, ClusterWorkspace.Restored) {
+            let work = try ClusterWorkspace.export(there.root, id: id, have: ClusterWorkspace.commits(a), to: bundle, known: (there.actualBranch!, "main")).work
+            return (work, try ClusterWorkspace.receive(work, id: id, bundle: FileManager.default.fileExists(atPath: bundle.path) ? bundle : nil, repository: a, left: left, epoch: epoch, worktrees: own, trusted: trusted))
+        }
+        try git(there.root, "reset", "-q", "--hard", "HEAD~1"); try write(there.root, "app/other.txt", "instead\n"); try git(there.root, "add", "."); try git(there.root, "commit", "-qm", "instead")
+        let (rewritten, apart) = try back(2, trusted: false)
+        XCTAssertFalse(apart.pending)
+        XCTAssertTrue(apart.actualBranch?.hasPrefix("cantrip/moved/main-") == true, "\(apart.actualBranch ?? "")")
+        XCTAssertEqual(read(apart.root, "app/other.txt"), "instead\n", "its work arrives beside it")
+        XCTAssertFalse(try ClusterWorkspace.updateInPlace(left, to: rewritten, id: id, trusted: false), "asked again when the move is final")
+        XCTAssertEqual(try git(a, "rev-parse", "main"), head)
+        XCTAssertEqual(read(a, "app/kept.txt"), "a commit only this device has\n")
+        ClusterWorkspace.discard(apart.root)
+        XCTAssertTrue(try back(3, trusted: true).1.pending, "control: the coordinator's word is enough")
+        // With the commits that were here and one more, it goes back in place.
+        try git(there.root, "reset", "-q", "--hard", head); try write(there.root, "app/more.txt", "more\n"); try git(there.root, "add", "."); try git(there.root, "commit", "-qm", "third")
+        let (added, here) = try back(4, trusted: false)
+        XCTAssertTrue(here.pending)
+        XCTAssertTrue(try ClusterWorkspace.updateInPlace(left, to: added, id: id, trusted: false))
+        XCTAssertEqual(try git(a, "log", "--format=%s"), "third\nsecond\nfirst")
+    }
+
     func testAFolderThatChangedMeanwhileIsNeverOverwritten() throws {
         let out = try ClusterWorkspace.export(a, id: id, have: ClusterWorkspace.commits(b), to: bundle)
         XCTAssertFalse(out.hasBundle, "b has it all")

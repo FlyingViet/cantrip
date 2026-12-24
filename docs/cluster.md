@@ -240,7 +240,9 @@ the Inspector's **Live** pane as "<tab> on <device>", and your approval is check
 
 A tab that comes home brings no new rights: it keeps this device's sandbox and check settings, its waiting
 messages stay paused until you resume them, and what the other device says about its files is checked
-first. One that switched to another project there can't come home, but can be closed.
+first. One that switched to another project there can't come home, but can be closed. Its work goes back into the folder it
+left if that is unchanged and every commit it had is still in the branch. Otherwise, for instance after a commit was amended
+there, it opens in a folder of its own on a `cantrip/moved/` branch, and the old folder stays as it is.
 
 While it shares its tabs, the main device notes every five minutes how much memory the agents' programs take there, its
 swap, and how many tabs work here and elsewhere: numbers only, kept for 30 days on that Mac. `cantrip cluster memory` sums them up.
