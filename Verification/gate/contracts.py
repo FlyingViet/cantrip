@@ -1179,6 +1179,14 @@ CONTRACTS = [
         ("Tests/SessionTabTests/main.swift", "exit(outcome.failed.isEmpty ? 0 : 1)", "exit(0)"),
     ),
     Contract(
+        "contract-steering-test-adopts-its-tab",
+        "the remote steering test adds its tab the way the app does, and checks that a status changed on its own is served",
+        [("Tests/SessionTabTests/CopilotSteeringTests.swift",
+          ["manager.adopt(chat)", 'chat.deliveryStatus = "Status changed alone"',
+           'try await waitUntilServed("Status changed alone")'])],
+        ("Tests/SessionTabTests/CopilotSteeringTests.swift", "manager.adopt(chat)", "manager.sessions = [chat]"),
+    ),
+    Contract(
         "contract-first-check-waits-for-landing",
         "a finished child's handoff waits for its commits to land before its first Done when check, and the check reads the landing",
         [(HOME_DELEGATION,

@@ -197,7 +197,9 @@ extension SessionTabTests {
         let backend = SteeringBackendFixture()
         let chat = ChatSession(copilotBackend: backend)
         let manager = SessionManager()
-        manager.sessions = [chat]
+        // Added the way the app adds a tab: `adopt` is what makes the published snapshot follow it.
+        manager.sessions = []
+        manager.adopt(chat)
         let server = RemoteControlServer(manager: manager)
         let port = Int.random(in: 20_000...45_000), token = UUID().uuidString
         server.start(port: port, token: token)
@@ -221,14 +223,21 @@ extension SessionTabTests {
         detail.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         // Reads come from the published snapshot, which follows the tab within its publish interval.
         var snapshot: [String: Any] = [:]
-        let deadline = Date().addingTimeInterval(5)
-        repeat {
-            let (data, _) = try await client.data(for: detail)
-            snapshot = (try JSONSerialization.jsonObject(with: data) as! [String: Any])["session"] as! [String: Any]
-            if (snapshot["deliveryStatus"] as? String)?.contains("Context accepted") == true { break }
-            try await Task.sleep(for: .milliseconds(20))
-        } while Date() < deadline
-        precondition((snapshot["deliveryStatus"] as? String)?.contains("Context accepted") == true, "\(snapshot["deliveryStatus"] ?? "none")")
+        func waitUntilServed(_ status: String) async throws {
+            let deadline = Date().addingTimeInterval(12)
+            repeat {
+                let (data, _) = try await client.data(for: detail)
+                snapshot = (try JSONSerialization.jsonObject(with: data) as! [String: Any])["session"] as! [String: Any]
+                if (snapshot["deliveryStatus"] as? String)?.contains(status) == true { return }
+                try await Task.sleep(for: .milliseconds(20))
+            } while Date() < deadline
+            preconditionFailure("Served \(snapshot["deliveryStatus"] ?? "no status"), not \(status)")
+        }
+        try await waitUntilServed("Context accepted")
+        // A status that changes on its own is published too, not only when something else is.
+        try await Task.sleep(for: .milliseconds(300))
+        chat.deliveryStatus = "Status changed alone"
+        try await waitUntilServed("Status changed alone")
         precondition(snapshot["isStreaming"] as? Bool == true && backend.cancellations == 0)
     }
 
