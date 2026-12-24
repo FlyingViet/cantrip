@@ -292,6 +292,14 @@ final class CantripMutationTests: XCTestCase {
         }
     }
 
+    /// With Home turned off on the host every poll of it fails and the next one clears that: not this page's to show.
+    func testThePairedMacsPageShowsOnlyWhyItIsNotConnected() {
+        typealias Page = SettingsMacsPage<EmptyView>
+        XCTAssertNil(Page.issue(load: nil, connected: true, error: "Turn on Cantrip Home"))
+        XCTAssertEqual(Page.issue(load: nil, connected: false, error: "No route"), "No route")
+        XCTAssertEqual(Page.issue(load: "Locked", connected: true, error: nil), "Locked")
+    }
+
     private func seedTabs(_ model: CantripRemoteModel, ids: [String]) async throws {
         for id in ids {
             MutationRequestProtocol.handler = { request in

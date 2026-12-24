@@ -49,6 +49,12 @@ struct SettingsMacsPage<ManifestContent: View>: View {
         _servers = ObservedObject(wrappedValue: remote.servers)
     }
 
+    /// Why these Macs can't be reached. While connected the model's error is about something else (Home turned off,
+    /// say) and comes and goes with every poll, which moved the rows below under a finger.
+    static func issue(load: String?, connected: Bool, error: String?) -> String? {
+        load ?? (connected ? nil : error)
+    }
+
     var body: some View {
         Form {
             if let leading { leading }
@@ -82,7 +88,7 @@ struct SettingsMacsPage<ManifestContent: View>: View {
             } footer: {
                 Text("This device works with one Mac at a time. Tap a Mac to switch to it, re-enter its pairing token, or remove it. Pairing tokens stay in this device's Keychain.")
             }
-            if let issue = servers.loadIssue ?? remote.errorMessage {
+            if let issue = Self.issue(load: servers.loadIssue, connected: remote.isConnected, error: remote.errorMessage) {
                 Section {
                     Label(issue, systemImage: "exclamationmark.triangle")
                         .font(.caption)
