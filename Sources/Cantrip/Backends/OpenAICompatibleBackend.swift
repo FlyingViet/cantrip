@@ -41,6 +41,8 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
     private var assistantAccumulator = ""
     private var sseBuffer = ""
     private var finishReason: String?
+    /// The server said its reply is complete (`[DONE]`; `finishReason` says it too).
+    private var streamDone = false
     /// This turn has shown text, so a later message in it starts a new paragraph.
     private var turnHasText = false
     /// Tool-call fragments accumulated across SSE deltas, keyed by index.
@@ -154,6 +156,7 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
         assistantAccumulator = ""
         sseBuffer = ""
         finishReason = nil
+        streamDone = false
         pendingToolCalls = [:]
 
         let base = (baseURLOverride ?? settings.localBaseURL).trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
@@ -290,7 +293,7 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
     private func handleSSELine(_ line: String) {
         guard line.hasPrefix("data:") else { return }
         let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
-        if payload == "[DONE]" { return }
+        if payload == "[DONE]" { streamDone = true; return }
         guard let data = payload.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
         if let usage = obj["usage"] as? [String: Any], !usageReported {
@@ -348,6 +351,16 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
         }
         if let http = task.response as? HTTPURLResponse, http.statusCode >= 400 {
             onEvent?(.failure("Server returned HTTP \(http.statusCode)"))
+            return
+        }
+        if !sseBuffer.isEmpty { // a last line without its newline
+            let line = sseBuffer.trimmingCharacters(in: .whitespaces)
+            sseBuffer = ""
+            handleSSELine(line)
+        }
+        // A stream cut off mid-reply is never a finished answer, nor a tool call to run.
+        guard streamDone || finishReason != nil else {
+            onEvent?(.failure("The local server's stream ended unexpectedly, before the reply was finished."))
             return
         }
 
