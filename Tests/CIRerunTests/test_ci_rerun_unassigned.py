@@ -6,6 +6,7 @@ the rule reads."""
 import copy
 import importlib.util
 import json
+import re
 import sys
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -196,6 +197,22 @@ class WorkflowTests(unittest.TestCase):
         for name in (HOST, MERGE):
             self.assertIn(f"    name: {name}\n    runs-on: macos-latest\n", ci)
         self.assertNotIn("continue-on-error", ci)
+
+    def test_ci_runs_every_swift_test_once(self):
+        """The two-device tests have their own job: both jobs read one list, and it names only suites that exist."""
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        self.assertEqual([line.split("run: ", 1)[1] for line in ci.splitlines() if "run: swift test" in line],
+                         ['swift test --skip "$TWO_DEVICE_SUITES"', 'swift test --filter "$TWO_DEVICE_SUITES"'])
+        self.assertEqual(ci.count("TWO_DEVICE_SUITES:"), 1)
+        names = re.search(r'^  TWO_DEVICE_SUITES: "\((\w+(?:\|\w+)*)\)XCTests"$', ci, re.M).group(1).split("|")
+        sources = [f.read_text() for f in (ROOT / "Tests/ClusterHostTests").glob("*.swift")]
+        for name in names:
+            self.assertEqual(sum(f"class {name}XCTests:" in s for s in sources), 1, name)
+        # Whatever starts a second device runs there.
+        driven = {m for s in sources for m in re.findall(r"class (\w+): TwoDevicesTestCase\b", s)}
+        driven.discard("ServiceDemoHost")  # Skips itself: only started by hand.
+        self.assertGreaterEqual(len(driven), 2)
+        self.assertEqual(driven - {f"{name}XCTests" for name in names}, set())
 
 
 if __name__ == "__main__":

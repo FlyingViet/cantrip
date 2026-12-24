@@ -40,6 +40,11 @@ concurrency:
   group: cantrip-ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  # These start a second device in a process of its own and wait for real timeouts, so they have a job and a limit
+  # of their own. Both jobs read this one list: what the first skips is exactly what the second runs.
+  TWO_DEVICE_SUITES: "(ClusterTwoDevices|ClusterServicesTwoDevices|ClusterUpgradeRollout)XCTests"
+
 jobs:
   check:
     name: Linter & Parity (make check)
@@ -61,11 +66,22 @@ jobs:
       - name: Swift toolchain version
         run: swift --version
       - name: Run SwiftPM host XCTests (DuplexVoice, MascotLibrary, WatchRoute)
-        run: swift test
+        run: swift test --skip "$TWO_DEVICE_SUITES"
       - name: Replay the backend contract (Copilot, Claude Code, Codex, Antigravity, Local Model)
         run: make test-backend-contract
       - name: Run fast deterministic host suites
         run: make test-host-fast
+
+  host-two-devices:
+    name: macOS Two-Device Cluster Verification
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - name: Swift toolchain version
+        run: swift --version
+      - name: Run the tests with a second device in its own process
+        run: swift test --filter "$TWO_DEVICE_SUITES"
 
   host-child-merge:
     name: macOS Child-Tab Merge Verification

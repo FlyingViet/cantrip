@@ -908,6 +908,15 @@ CONTRACTS = [
         ("Sources/Cantrip/HomeUpcoming.swift", "$0.tabID == tabID && $0.movedFrom == nil", "$0.tabID == tabID"),
     ),
     Contract(
+        "contract-ci-two-device-job",
+        "the tests with a second device in a process of its own have a CI job of their own: what the host job skips "
+        "is exactly what that job runs, from one list",
+        [(".github/workflows/ci.yml",
+          ['swift test --skip "$TWO_DEVICE_SUITES"', 'swift test --filter "$TWO_DEVICE_SUITES"',
+           "ClusterTwoDevices|ClusterServicesTwoDevices|ClusterUpgradeRollout"])],
+        (".github/workflows/ci.yml", 'swift test --filter "$TWO_DEVICE_SUITES"', "swift --version"),
+    ),
+    Contract(
         "contract-child-tab-keeps-open-for-waits",
         "a child tab whose turn ended is checked for open waits before it counts as finished, a wait counts until its "
         "end was delivered, and Upcoming's 15 s check looks at parked children again",
