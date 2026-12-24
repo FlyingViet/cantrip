@@ -14,8 +14,10 @@ struct ContextCheckpointPolicy: Equatable, Sendable {
     /// Tokens in the root agent's latest model call at which a long segment is checkpointed.
     var contextTokens = 180_000
     /// A segment with fewer tool calls is never checkpointed: a short turn on a large context
-    /// costs less than the switch, and a new segment needs room to work.
-    var minToolCalls = 40
+    /// costs less than the switch, and a new segment needs room to work. Recorded long turns pass
+    /// `contextTokens` after 20 to 26 calls; a minimum of 40 held every one of them back until the
+    /// context was at about 245,000 tokens.
+    var minToolCalls = 25
     /// Backstops for a segment whose context stays under `contextTokens`. They apply only while
     /// the context is at least `floorTokens`: replacing a small context saves nothing.
     var toolCalls = 150
@@ -316,6 +318,12 @@ enum ContextCheckpoint {
     static let originalLimit = 48_000
     static let userNotesLimit = 6_000
     static let steeringNotesLimit = 12_000
+    /// The size the agent is asked to keep a checkpoint under. A request, never a cut: a longer one
+    /// is carried whole, because what it says may be written nowhere else.
+    static let noteTarget = "8,000"
+    /// Earlier turns of the tab that go with a continued run. The checkpoint already carries what
+    /// this run needs from them; the last one stays for a request that answers it ("do the second one").
+    static let carriedTurns = 1
 
     struct Block: Equatable {
         /// The fenced block's text, trimmed.
@@ -365,10 +373,18 @@ enum ContextCheckpoint {
         anything, and don't start a background agent or command before you stop; if one is still \
         running, let it finish first.
 
+        Every later step sends the checkpoint again too, so keep it short: under about \
+        \(noteTarget) characters. The new context can open files. What is already in a file, a commit \
+        or a log (your notes, results, plans) stays there: give its path or hash and a line on what it \
+        holds, and don't copy it. The original request is sent again in full, so don't restate it. \
+        Finished work needs a line each. Write out in full only what is written nowhere else and the \
+        next steps need: constraints the user added, IDs of open waits, decisions, numbers you have \
+        not noted.
+
         Write exactly this block, each part on its own line or lines:
 
         ```\(fence)
-        Goal: what the user asked for, what done means, and the constraints they set
+        Goal: the goal in a sentence or two, and every constraint or decision that is not in the original request
         State: what is finished and verified, and what is half done (files, commits, branches)
         Open waits: every wait, scheduled step, background job, watcher or lease still open, with \
         its ID or title and what to do when it ends; "none" if there are none
@@ -456,7 +472,7 @@ enum ContextCheckpoint {
             part \(segment + 1) of the same turn, not a new request. Nothing of the earlier context is \
             here except what follows: you wrote the checkpoint below just before the switch. Trust it, \
             check the state it describes before you build on it (git status, the files and waits it \
-            names), then carry on from its next steps. Don't redo finished work, don't start over, \
+            names), then carry on from its next steps. Open a file it points to when a step needs it. Don't redo finished work, don't start over, \
             don't ask the user to repeat anything and don't summarise the checkpoint back.)
             """,
             "What Cantrip knows about this tab right now:\n" + known.joined(separator: "\n"),

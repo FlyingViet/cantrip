@@ -161,7 +161,7 @@
   "policy": {
     "enabled": true,
     "contextTokens": 180000,
-    "minToolCalls": 40,
+    "minToolCalls": 25,
     "toolCalls": 150,
     "inputTokens": 40000000,
     "wallSeconds": 3600,
@@ -177,6 +177,7 @@
   },
   "checkpoint": {
     "fence": "cantrip-checkpoint",
+    "noteTarget": "8,000",
     "sections": ["Goal", "State", "Open waits", "Next steps", "Evidence", "Workspace", "Unresolved"],
     "required": ["Goal", "State", "Open waits", "Next steps"],
     "reasonPhrases": {

@@ -102,12 +102,12 @@
   "diff-context-checkpoint-decisions": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "for 2,700 segments (tool calls, context, input tokens and wall time under three policies) the real ContextCheckpointPolicy.due names the reason the reference names: the context ceiling after the minimum of tool calls, the three backstops only above the floor"},
   "diff-context-checkpoint-long-turn": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "a 45-step turn on the real ChatSession runs as several backend sessions in one run, each new one starting under half the context before it from a prompt holding the checkpoint, the registered wait and the request, for fewer input tokens than on one context; nothing is asked while a lease is held, and neither an incomplete checkpoint nor one the agent worked past replaces a context"},
   "suite-reply-checkpoints": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ReplyCheckpointsXCTests: a checkpoint is out of the reply's text at every character of being written, the web row is collapsed until opened and holds the whole text, and an unclosed one ends where the turn goes on"},
-  "suite-context-checkpoints": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ContextCheckpointXCTests: on the real ChatSession a long turn continues in a fresh backend session from its checkpoint as one run, one reply and one telemetry turn with its segments, as cantrip telemetry turns --json prints it; a held lease, background work, an unsupported backend and the setting put it off; an incomplete checkpoint is asked for once more and never costs the context; a checkpoint the agent worked past is not used; a task that finishes instead ends the turn; Home, Familiar and agents are exempt; a resume right after a checkpoint carries it"},
+  "suite-context-checkpoints": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "a long turn on the real ChatSession continues in a fresh backend session from its checkpoint as one run and one telemetry turn with its segments; a held lease, background work, an unsupported backend and the setting put it off; an incomplete checkpoint is asked for once more and never costs the context, and one the agent worked past is not used; a continued session carries only the tab's last earlier turn; Home, Familiar and agents are exempt; a resume right after a checkpoint carries it"},
   "diff-reply-checkpoint-rows": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real Swift and browser splitters give the reference's text and numbered checkpoint rows on the shared replies (finished, still streaming, unclosed, quoted); clients that show the raw block, or fold it only once closed, are rejected"},
   "diff-turn-contract-fixtures": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real Swift ContextCheckpointMonitor replays all 25 shared normalized turn-event fixtures, two of them a turn asked to checkpoint because its tab moves to another device, (Specs/turn-events/fixtures/turns.json) with the exact decisions, segments and checkpoint counts of the contract's independent reference engine"},
   "fixture-backend-contract": {"tier": "REPLAY FIXTURE", "exercises": "real-code", "summary": "what the real Copilot, Claude Code, Codex, Antigravity and Local Model adapters made of the 18 cases, as BackendContractXCTests recorded it, judged again by an independent reference; the 15 outcomes the adapters gave before their fixes, put back one at a time, are each rejected"},
   "suite-backend-contract": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "BackendContractXCTests: the 18 cases of Specs/turn-events/backend-contract.v1.json replayed through the real Copilot, Claude Code, Codex, Antigravity and Local Model adapters from Specs/turn-events/fixtures/backends/; each case passes or its item is declared unsupported in capabilities.v1.json, and a declared-unsupported item that works also fails. Negative controls in the suite: a missing case, an undeclared item, a wrong declaration, renamed protocol words and a usage limit mapped to a plain failure"},
-  "suite-turn-contract-conformance": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "TurnContractConformanceXCTests and BackendCheckpointConformanceXCTests: the checked-in turn-event contract and capability table match Swift's types and declarations, every event round-trips, the shared fixtures replay identically, and Claude Code, Codex, Copilot, Antigravity (MCP relay toolResult fallback) and ACP (host terminal toolResult fallback + estimated context) each pass their checkpoint conformance test"},
+  "suite-turn-contract-conformance": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "the normalized turn-event contract, capability table, shared fixture replay and per-backend checkpoint conformance across Claude Code, Codex, Copilot, Antigravity (MCP relay toolResult fallback) and ACP (host terminal toolResult fallback + estimated context); three recorded long turns are cut near the context limit, for at least a tenth fewer tokens than with the 40-call minimum"},
   "suite-tab-checks-running": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "TabChecksXCTests: on a real repository, a child's pre-merge gate marks the child and the parent whose queue it holds as Checks running while it runs, clears on failure and on a pass, a retry's card shows the running state instead of the failure it replaces, and a relaunch drops a stale running line"},
   "suite-handoff-proved-later": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "HandoffProvedLaterXCTests: on the real delegations, sessions and Upcoming a handoff with its finish line proved and later proofs open ends met plus waiting with nothing sent back; each proof has one Upcoming step however often Home refreshes; a due step runs Cantrip's own check of that one proof once and delivers no message; a cancelled step tells the handoff; stored items decode leniently; telemetry counts a waiting handoff apart from a failed one with first pass over graded handoffs only; cantrip handoffs --json has the Done when notes unless --no-notes"},
   "suite-home-prefix-counts-own-turns": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "HomeFTS5RetrievalXCTests in the gate's own test process, after HandoffProvedLaterXCTests, which leaves a Home transcript behind: the prefix test saves a leftover Home transcript itself, the new Home session restores it, and the two turns it sends are the only user turns counted, each with its prompt usage"},
@@ -2110,6 +2110,26 @@
    "obligations": [
     "suite-handoff-dependencies"
    ]
+  },
+  {
+   "id": "long-turn-context-cut-late-and-refilled-by-its-checkpoint",
+   "title": "A long turn's context was cut long after its 180,000-token limit, because a segment needed 40 tool calls first, and each fresh context began with a checkpoint of up to 57,000 characters and the tab's older turns",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-23: replayed on the Mac's and Windows' own checkpoint engines, three recorded turns cost 373.8M instead of 420.7M, 49.5M instead of 56.9M and 36.3M instead of 42.7M input tokens (11%, 13% and 15% fewer). The new request text gave checkpoints of 9,369 and 8,322 characters for 36,921 and 41,351, and fresh sessions given either named the same open waits, limits and next work. Negative control: with the 40-call minimum and the old wording 3 of 6 tests in TurnContractConformanceXCTests, 3 in ContextCheckpointXCTests and 3 of 5 Windows contract tests fail."
+   },
+   "obligations": [
+    "suite-context-checkpoints",
+    "suite-turn-contract-conformance",
+    "diff-context-checkpoint-decisions",
+    "recorded-windows-turn-contract"
+   ]
   }
  ],
  "unresolved_failures": [
@@ -2622,6 +2642,14 @@
    "summary": "No installed host holds the dependents of an unfinished handoff yet.",
    "evidence": "2026-12-23: not in an installed build.",
    "closes_when": "A host with this change is installed."
+  },
+  {
+   "id": "long-turn-token-saving-pending-install",
+   "entry": "long-turn-context-cut-late-and-refilled-by-its-checkpoint",
+   "kind": "external wait",
+   "summary": "No installed host cuts long turns earlier yet, and the saving on live project turns is not measured.",
+   "evidence": "2026-12-23: replayed on three recorded turns only; the replay counts the extra checkpoints but not files the agent reads again after one.",
+   "closes_when": "48 hours after a host with this change is installed, `cantrip telemetry` shows cached tokens per project turn below 2,422,733 (median) and 48,039,749 (p95) with no fewer turns completed per day."
   }
  ],
  "referenced_suites": ["ios-fuzz-and-transcript", "watch-fuzz", "make-test", "feature-map"],

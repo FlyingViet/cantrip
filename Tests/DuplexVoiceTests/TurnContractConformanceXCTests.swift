@@ -101,6 +101,8 @@ final class TurnContractConformanceXCTests: XCTestCase {
             let note = ContextCheckpoint.requestNote(reason)
             XCTAssertTrue(note.contains(reason.phrase))
             for section in ContextCheckpoint.sections { XCTAssertTrue(note.contains("\n\(section): "), section) }
+            XCTAssertTrue(note.contains("under about \(try XCTUnwrap(checkpoint["noteTarget"] as? String)) characters"))
+            XCTAssertTrue(note.contains("give its path or hash"), "what a file already holds is pointed to, not copied")
         }
         let carryOn = try XCTUnwrap(checkpoint["carryOnPhrases"] as? [String: String])
         for why in CheckpointDecision.CarryOnReason.allCases { XCTAssertEqual(carryOn[why.rawValue], why.phrase) }
@@ -150,6 +152,73 @@ final class TurnContractConformanceXCTests: XCTestCase {
         XCTAssertEqual(ACPBackend(persistKey: "contract-ro", readOnly: true, persistsSession: false).turnCapabilities, .unsupported)
         XCTAssertEqual(AntigravityBackend(persistKey: "contract-ro", readOnly: true, persistsSession: false).turnCapabilities,
                        .unsupported)
+    }
+
+    /// Three recorded long turns on the real engine. Their contexts passed 180,000 tokens after 20 to
+    /// 26 tool calls, and a minimum of 40 kept each of them growing to 234,000 or more. With the
+    /// default minimum the same calls cost at least a tenth fewer tokens, extra checkpoints included.
+    func testRecordedLongTurnsAreCutNearTheContextLimit() throws {
+        struct Cost: Equatable { var modelCalls = 1, segments = 1, inputTokens = 0, medianPeak = 0 }
+        let block = "```cantrip-checkpoint\nGoal: g\nState: s\nOpen waits: none\nNext steps: n\n```"
+        let capabilities = ClaudeCodeBackend(persistsSession: false).turnCapabilities
+        func replay(_ start: Int, _ calls: [Int], _ policy: ContextCheckpointPolicy) throws -> Cost {
+            let origin = Date(timeIntervalSinceReferenceDate: 0)
+            var engine = ContextCheckpointMonitor(started: origin)
+            var cost = Cost(), context = start, tool = 0, peaks: [Int] = []
+            func feed(_ json: [String: Any]) throws -> [String] {
+                let event = try XCTUnwrap(TurnEvent(json: json), "\(json)")
+                return engine.handle(event, policy: policy, capabilities: capabilities, now: origin).compactMap { $0.json["type"] as? String }
+            }
+            func call() throws {
+                _ = try feed(["type": "modelCall", "inputTokens": context])
+                cost.inputTokens += context
+            }
+            try call()
+            for index in stride(from: 0, to: calls.count, by: 2) {
+                for _ in 0..<calls[index + 1] {
+                    tool += 1
+                    _ = try feed(["type": "toolStarted", "id": "t\(tool)"])
+                }
+                context += calls[index]
+                try call()
+                cost.modelCalls += 1
+                guard try feed(["type": "safePoint"]).contains("request") else { continue }
+                _ = try feed(["type": "noteDelivery", "state": "sent"])
+                try call()
+                _ = try feed(["type": "text", "text": block])
+                XCTAssertEqual(try feed(["type": "turnEnded"]), ["switch"])
+                _ = try feed(["type": "sessionReset"])
+                peaks.append(context)
+                context = start
+                try call()
+                cost.modelCalls += 2
+                cost.segments += 1
+            }
+            cost.medianPeak = peaks.isEmpty ? 0 : peaks.sorted()[(peaks.count - 1) / 2]
+            return cost
+        }
+        for turn in try XCTUnwrap(try Self.read("long-turns.json")["turns"] as? [[String: Any]]) {
+            let name = try XCTUnwrap(turn["name"] as? String)
+            let start = try XCTUnwrap(turn["startTokens"] as? Int), calls = try XCTUnwrap(turn["calls"] as? [Int])
+            let expected = try XCTUnwrap(turn["expected"] as? [String: [String: Int]])
+            func recorded(_ key: String) throws -> Cost {
+                let row = try XCTUnwrap(expected[key])
+                return Cost(modelCalls: row["modelCalls"]!, segments: row["segments"]!, inputTokens: row["inputTokens"]!, medianPeak: row["medianPeak"]!)
+            }
+            var held = ContextCheckpointPolicy()
+            held.minToolCalls = 40
+            // The backstops are not what this measures.
+            var now = ContextCheckpointPolicy()
+            (held.inputTokens, now.inputTokens) = (.max, .max)
+            let before = try replay(start, calls, held), after = try replay(start, calls, now)
+            print("[long-turns] \(name): \(before.inputTokens) -> \(after.inputTokens) tokens, median peak "
+                + "\(before.medianPeak) -> \(after.medianPeak), segments \(before.segments) -> \(after.segments)")
+            XCTAssertEqual(before, try recorded("40"), name)
+            XCTAssertEqual(after, try recorded("25"), name)
+            XCTAssertGreaterThan(before.medianPeak, 230_000, name)
+            XCTAssertLessThan(after.medianPeak, 215_000, name)
+            XCTAssertLessThan(after.inputTokens, before.inputTokens * 9 / 10, name)
+        }
     }
 
     /// The shared fixtures, replayed by the Swift engine: the decisions after every event, the

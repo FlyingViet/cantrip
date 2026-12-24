@@ -263,15 +263,16 @@ extension ChatSession {
             fileChanges: [])
         updateActivity(marker)
         recordActivity(marker, messageID: messages[index].id)
-        // Earlier turns of the tab reach the new session the way they reach any new session; this
-        // run's own work reaches it only through the checkpoint.
+        // This run's own work reaches the new session only through the checkpoint. Of the tab's
+        // earlier turns only the last one goes with it: every step of the segment sends it again.
         let runStart = messages.firstIndex { $0.runID == runID } ?? messages.count
         let original = contextCheckpointOriginal ?? currentRunPrompt ?? ""
         let prompt = ContextCheckpoint.continuationPrompt(original: original, checkpoint: block, facts: facts,
                                                           segment: segment)
         if contextCheckpointCharacters != nil { contextCheckpointCharacters? += prompt.count }
         let request = BackendRequest(prompt: prompt, userMessage: currentRunPrompt ?? original,
-                                     previousTurns: completedConversationTurns(upTo: runStart), compactReplay: true)
+                                     previousTurns: completedConversationTurns(upTo: runStart).suffix(ContextCheckpoint.carriedTurns),
+                                     compactReplay: true)
         sendInContextCheckpoint(request, on: backend, status: "Continuing in a fresh context…")
     }
 

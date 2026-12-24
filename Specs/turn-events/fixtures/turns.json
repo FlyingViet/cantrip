@@ -6076,7 +6076,7 @@
   },
   {
    "name": "defaults-at-scale",
-   "about": "The contract's own thresholds: 40 tool calls and a 180,000-token context.",
+   "about": "The contract's own thresholds: 25 tool calls and a 180,000-token context.",
    "contract": 1,
    "capabilities": {
     "noteDelivery": "midTurn",
@@ -6665,373 +6665,13 @@
     {
      "event": {
       "type": "modelCall",
-      "inputTokens": 60000
-     }
-    },
-    {
-     "event": {
-      "type": "toolStarted",
-      "id": "t25"
-     }
-    },
-    {
-     "event": {
-      "type": "safePoint"
-     }
-    },
-    {
-     "event": {
-      "type": "toolEnded",
-      "id": "t25",
-      "state": "succeeded"
-     }
-    },
-    {
-     "event": {
-      "type": "modelCall",
-      "inputTokens": 60000
-     }
-    },
-    {
-     "event": {
-      "type": "toolStarted",
-      "id": "t26"
-     }
-    },
-    {
-     "event": {
-      "type": "safePoint"
-     }
-    },
-    {
-     "event": {
-      "type": "toolEnded",
-      "id": "t26",
-      "state": "succeeded"
-     }
-    },
-    {
-     "event": {
-      "type": "modelCall",
-      "inputTokens": 60000
-     }
-    },
-    {
-     "event": {
-      "type": "toolStarted",
-      "id": "t27"
-     }
-    },
-    {
-     "event": {
-      "type": "safePoint"
-     }
-    },
-    {
-     "event": {
-      "type": "toolEnded",
-      "id": "t27",
-      "state": "succeeded"
-     }
-    },
-    {
-     "event": {
-      "type": "modelCall",
-      "inputTokens": 60000
-     }
-    },
-    {
-     "event": {
-      "type": "toolStarted",
-      "id": "t28"
-     }
-    },
-    {
-     "event": {
-      "type": "safePoint"
-     }
-    },
-    {
-     "event": {
-      "type": "toolEnded",
-      "id": "t28",
-      "state": "succeeded"
-     }
-    },
-    {
-     "event": {
-      "type": "modelCall",
-      "inputTokens": 60000
-     }
-    },
-    {
-     "event": {
-      "type": "toolStarted",
-      "id": "t29"
-     }
-    },
-    {
-     "event": {
-      "type": "safePoint"
-     }
-    },
-    {
-     "event": {
-      "type": "toolEnded",
-      "id": "t29",
-      "state": "succeeded"
-     }
-    },
-    {
-     "event": {
-      "type": "modelCall",
-      "inputTokens": 60000
-     }
-    },
-    {
-     "event": {
-      "type": "toolStarted",
-      "id": "t30"
-     }
-    },
-    {
-     "event": {
-      "type": "safePoint"
-     }
-    },
-    {
-     "event": {
-      "type": "toolEnded",
-      "id": "t30",
-      "state": "succeeded"
-     }
-    },
-    {
-     "event": {
-      "type": "modelCall",
-      "inputTokens": 60000
-     }
-    },
-    {
-     "event": {
-      "type": "toolStarted",
-      "id": "t31"
-     }
-    },
-    {
-     "event": {
-      "type": "safePoint"
-     }
-    },
-    {
-     "event": {
-      "type": "toolEnded",
-      "id": "t31",
-      "state": "succeeded"
-     }
-    },
-    {
-     "event": {
-      "type": "modelCall",
-      "inputTokens": 60000
-     }
-    },
-    {
-     "event": {
-      "type": "toolStarted",
-      "id": "t32"
-     }
-    },
-    {
-     "event": {
-      "type": "safePoint"
-     }
-    },
-    {
-     "event": {
-      "type": "toolEnded",
-      "id": "t32",
-      "state": "succeeded"
-     }
-    },
-    {
-     "event": {
-      "type": "modelCall",
-      "inputTokens": 60000
-     }
-    },
-    {
-     "event": {
-      "type": "toolStarted",
-      "id": "t33"
-     }
-    },
-    {
-     "event": {
-      "type": "safePoint"
-     }
-    },
-    {
-     "event": {
-      "type": "toolEnded",
-      "id": "t33",
-      "state": "succeeded"
-     }
-    },
-    {
-     "event": {
-      "type": "modelCall",
-      "inputTokens": 60000
-     }
-    },
-    {
-     "event": {
-      "type": "toolStarted",
-      "id": "t34"
-     }
-    },
-    {
-     "event": {
-      "type": "safePoint"
-     }
-    },
-    {
-     "event": {
-      "type": "toolEnded",
-      "id": "t34",
-      "state": "succeeded"
-     }
-    },
-    {
-     "event": {
-      "type": "modelCall",
-      "inputTokens": 60000
-     }
-    },
-    {
-     "event": {
-      "type": "toolStarted",
-      "id": "t35"
-     }
-    },
-    {
-     "event": {
-      "type": "safePoint"
-     }
-    },
-    {
-     "event": {
-      "type": "toolEnded",
-      "id": "t35",
-      "state": "succeeded"
-     }
-    },
-    {
-     "event": {
-      "type": "modelCall",
-      "inputTokens": 60000
-     }
-    },
-    {
-     "event": {
-      "type": "toolStarted",
-      "id": "t36"
-     }
-    },
-    {
-     "event": {
-      "type": "safePoint"
-     }
-    },
-    {
-     "event": {
-      "type": "toolEnded",
-      "id": "t36",
-      "state": "succeeded"
-     }
-    },
-    {
-     "event": {
-      "type": "modelCall",
-      "inputTokens": 60000
-     }
-    },
-    {
-     "event": {
-      "type": "toolStarted",
-      "id": "t37"
-     }
-    },
-    {
-     "event": {
-      "type": "safePoint"
-     }
-    },
-    {
-     "event": {
-      "type": "toolEnded",
-      "id": "t37",
-      "state": "succeeded"
-     }
-    },
-    {
-     "event": {
-      "type": "modelCall",
-      "inputTokens": 60000
-     }
-    },
-    {
-     "event": {
-      "type": "toolStarted",
-      "id": "t38"
-     }
-    },
-    {
-     "event": {
-      "type": "safePoint"
-     }
-    },
-    {
-     "event": {
-      "type": "toolEnded",
-      "id": "t38",
-      "state": "succeeded"
-     }
-    },
-    {
-     "event": {
-      "type": "modelCall",
-      "inputTokens": 60000
-     }
-    },
-    {
-     "event": {
-      "type": "toolStarted",
-      "id": "t39"
-     }
-    },
-    {
-     "event": {
-      "type": "safePoint"
-     }
-    },
-    {
-     "event": {
-      "type": "toolEnded",
-      "id": "t39",
-      "state": "succeeded"
-     }
-    },
-    {
-     "event": {
-      "type": "modelCall",
       "inputTokens": 181000
      }
     },
     {
      "event": {
       "type": "toolStarted",
-      "id": "t40"
+      "id": "t25"
      }
     },
     {
@@ -7055,7 +6695,7 @@
     {
      "event": {
       "type": "toolEnded",
-      "id": "t40",
+      "id": "t25",
       "state": "succeeded"
      }
     },
@@ -7098,7 +6738,7 @@
     {
      "event": {
       "type": "toolStarted",
-      "id": "t41"
+      "id": "t26"
      }
     },
     {
@@ -7109,7 +6749,7 @@
     {
      "event": {
       "type": "toolEnded",
-      "id": "t41",
+      "id": "t26",
       "state": "succeeded"
      }
     },
@@ -7122,7 +6762,7 @@
     {
      "event": {
       "type": "toolStarted",
-      "id": "t42"
+      "id": "t27"
      }
     },
     {
@@ -7133,7 +6773,7 @@
     {
      "event": {
       "type": "toolEnded",
-      "id": "t42",
+      "id": "t27",
       "state": "succeeded"
      }
     },
@@ -7146,7 +6786,7 @@
     {
      "event": {
       "type": "toolStarted",
-      "id": "t43"
+      "id": "t28"
      }
     },
     {
@@ -7157,7 +6797,7 @@
     {
      "event": {
       "type": "toolEnded",
-      "id": "t43",
+      "id": "t28",
       "state": "succeeded"
      }
     },
@@ -7170,7 +6810,7 @@
     {
      "event": {
       "type": "toolStarted",
-      "id": "t44"
+      "id": "t29"
      }
     },
     {
@@ -7181,7 +6821,7 @@
     {
      "event": {
       "type": "toolEnded",
-      "id": "t44",
+      "id": "t29",
       "state": "succeeded"
      }
     },
@@ -7194,7 +6834,7 @@
     {
      "event": {
       "type": "toolStarted",
-      "id": "t45"
+      "id": "t30"
      }
     },
     {
@@ -7205,7 +6845,7 @@
     {
      "event": {
       "type": "toolEnded",
-      "id": "t45",
+      "id": "t30",
       "state": "succeeded"
      }
     },
@@ -7229,9 +6869,9 @@
    "segments": [
     {
      "index": 0,
-     "toolCalls": 40,
-     "modelCalls": 40,
-     "inputTokens": 2521000,
+     "toolCalls": 25,
+     "modelCalls": 25,
+     "inputTokens": 1621000,
      "firstContextTokens": 60000,
      "peakContextTokens": 181000,
      "wallMS": 0,

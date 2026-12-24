@@ -34,7 +34,7 @@ export interface CheckpointPolicy {
 export const DEFAULT_CHECKPOINT_POLICY: CheckpointPolicy = {
   enabled: true,
   contextTokens: 180_000,
-  minToolCalls: 40,
+  minToolCalls: 25,
   toolCalls: 150,
   inputTokens: 40_000_000,
   wallSeconds: 3600,
@@ -87,6 +87,8 @@ export const CHECKPOINT_TOOL_NAME = "Cantrip checkpoint";
 export const CHECKPOINT_SECTIONS = ["Goal", "State", "Open waits", "Next steps", "Evidence", "Workspace", "Unresolved"];
 export const CHECKPOINT_REQUIRED = CHECKPOINT_SECTIONS.slice(0, 4);
 export const CHECKPOINT_ORIGINAL_LIMIT = 48_000;
+/** The size the agent is asked to keep a checkpoint under. A request, never a cut. */
+export const CHECKPOINT_NOTE_TARGET = "8,000";
 
 export const CHECKPOINT_REASON_PHRASES: Record<CheckpointReason, string> = {
   context: "its context has grown large",
@@ -185,10 +187,17 @@ export function checkpointRequestNote(reason: CheckpointReason): string {
       + "anything, and don't start a background agent or command before you stop; if one is still "
       + "running, let it finish first.",
     "",
+    `Every later step sends the checkpoint again too, so keep it short: under about ${CHECKPOINT_NOTE_TARGET} characters. `
+      + "The new context can open files. What is already in a file, a commit or a log (your notes, "
+      + "results, plans) stays there: give its path or hash and a line on what it holds, and don't "
+      + "copy it. The original request is sent again in full, so don't restate it. Finished work "
+      + "needs a line each. Write out in full only what is written nowhere else and the next steps "
+      + "need: constraints the user added, IDs of open waits, decisions, numbers you have not noted.",
+    "",
     "Write exactly this block, each part on its own line or lines:",
     "",
     `\`\`\`${CHECKPOINT_FENCE}`,
-    "Goal: what the user asked for, what done means, and the constraints they set",
+    "Goal: the goal in a sentence or two, and every constraint or decision that is not in the original request",
     "State: what is finished and verified, and what is half done (files, commits, branches)",
     "Open waits: every wait, scheduled step, background job, watcher or lease still open, with "
       + "its ID or title and what to do when it ends; \"none\" if there are none",
@@ -243,7 +252,8 @@ export function checkpointContinuationPrompt(original: string, checkpointText: s
       + `part ${segment + 1} of the same turn, not a new request. Nothing of the earlier context is `
       + "here except what follows: you wrote the checkpoint below just before the switch. Trust it, "
       + "check the state it describes before you build on it (git status, the files and waits it "
-      + "names), then carry on from its next steps. Don't redo finished work, don't start over, "
+      + "names), then carry on from its next steps. Open a file it points to when a step needs it. "
+      + "Don't redo finished work, don't start over, "
       + "don't ask the user to repeat anything and don't summarise the checkpoint back.)",
     `What Cantrip knows about this tab right now:\n${known.join("\n")}`,
     `Your checkpoint:\n\`\`\`${CHECKPOINT_FENCE}\n${checkpointText}\n\`\`\``,

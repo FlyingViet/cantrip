@@ -1271,7 +1271,7 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "a long turn on the real ChatSession continues in a fresh backend session from its checkpoint as one run "
               "and one telemetry turn with its segments; a held lease, background work, an unsupported backend and the "
               "setting put it off; an incomplete checkpoint is asked for once more and never costs the context, and one "
-              "the agent worked past is not used; Home, "
+              "the agent worked past is not used; a continued session carries only the tab's last earlier turn; Home, "
               "Familiar and agents are exempt; a resume right after a checkpoint carries it"),
         suite("suite-reply-checkpoints", ["ReplyCheckpointsXCTests"],
               "a reply's checkpoints are taken out of its text as numbered markers at every moment of being written, "
@@ -1281,7 +1281,8 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               ["TurnContractConformanceXCTests", "BackendCheckpointConformanceXCTests"],
               "the normalized turn-event contract, capability table, shared fixture replay and per-backend checkpoint "
               "conformance across Claude Code, Codex, Copilot, Antigravity (MCP relay toolResult fallback) and ACP "
-              "(host terminal toolResult fallback + estimated context)"),
+              "(host terminal toolResult fallback + estimated context); three recorded long turns are cut near the "
+              "context limit, for at least a tenth fewer tokens than with the 40-call minimum"),
         suite("suite-backend-contract", ["BackendContractXCTests"],
               "one contract (text, thinking, tools, usage, limits, stop reason, error, steering, images) replayed from "
               "sanitized wire through the real adapters of Copilot, Claude Code, Codex, Antigravity and Local Model; a "

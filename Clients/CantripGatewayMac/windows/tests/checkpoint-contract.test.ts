@@ -67,6 +67,8 @@ describe("turn-event contract v1 on the Windows host", () => {
       const note = checkpointRequestNote(reason as keyof typeof CHECKPOINT_REASON_PHRASES);
       expect(note).toContain(contract.checkpoint.reasonPhrases[reason]);
       for (const section of contract.checkpoint.sections) expect(note).toContain(`\n${section}: `);
+      expect(note).toContain(`under about ${contract.checkpoint.noteTarget} characters`);
+      expect(note).toContain("give its path or hash");
     }
   });
 
@@ -104,6 +106,50 @@ describe("turn-event contract v1 on the Windows host", () => {
     }
     // Printed so a run's output shows which fixtures were decided, next to the Swift run's.
     console.log(`turn-event fixtures replayed (TypeScript): ${replayed.length} turns; checkpoints ${replayed.join(" ")}`);
+  });
+
+  it("cuts three recorded long turns near the context limit, for the recorded tokens", () => {
+    const block = "```cantrip-checkpoint\nGoal: g\nState: s\nOpen waits: none\nNext steps: n\n```";
+    const replay = (start: number, calls: number[], minToolCalls: number) => {
+      const engine = new CheckpointEngine(WINDOWS_TURN_CAPABILITIES["claude-code"] ?? Object.values(WINDOWS_TURN_CAPABILITIES).find(supportsCheckpoints)!,
+        { minToolCalls, inputTokens: Number.MAX_SAFE_INTEGER });
+      const cost = { modelCalls: 1, segments: 1, inputTokens: 0, medianPeak: 0 };
+      const peaks: number[] = [];
+      let context = start;
+      let tool = 0;
+      const feed = (event: TurnEvent) => engine.handle(event, 0).map((decision) => decision.type);
+      const call = () => {
+        feed({ type: "modelCall", inputTokens: context } as TurnEvent);
+        cost.inputTokens += context;
+      };
+      call();
+      for (let index = 0; index < calls.length; index += 2) {
+        for (let n = 0; n < calls[index + 1]; n++) feed({ type: "toolStarted", id: `t${++tool}` } as TurnEvent);
+        context += calls[index];
+        call();
+        cost.modelCalls += 1;
+        if (!feed({ type: "safePoint" } as TurnEvent).includes("request")) continue;
+        feed({ type: "noteDelivery", state: "sent" } as TurnEvent);
+        call();
+        feed({ type: "text", text: block } as TurnEvent);
+        expect(feed({ type: "turnEnded" } as TurnEvent)).toEqual(["switch"]);
+        feed({ type: "sessionReset" } as TurnEvent);
+        peaks.push(context);
+        context = start;
+        call();
+        cost.modelCalls += 2;
+        cost.segments += 1;
+      }
+      peaks.sort((a, b) => a - b);
+      cost.medianPeak = peaks.length ? peaks[Math.floor((peaks.length - 1) / 2)] : 0;
+      return cost;
+    };
+    for (const turn of read("long-turns.json").turns) {
+      expect(replay(turn.startTokens, turn.calls, 40)).toEqual(turn.expected["40"]);
+      const now = replay(turn.startTokens, turn.calls, DEFAULT_CHECKPOINT_POLICY.minToolCalls);
+      expect(now).toEqual(turn.expected["25"]);
+      expect(now.inputTokens).toBeLessThan(turn.expected["40"].inputTokens * 0.9);
+    }
   });
 
   it("reads checkpoint blocks and estimates context as the fixtures say", () => {

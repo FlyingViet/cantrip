@@ -507,7 +507,8 @@ CONTRACTS = [
            "self.switchContext(at: index, reason: reason, block: block, facts: facts, backend: backend)",
            "backend.reset()",
            "feedContextCheckpoint(.sessionReset, capabilities: backend.turnCapabilities)",
-           "previousTurns: completedConversationTurns(upTo: runStart), compactReplay: true"])],
+           "previousTurns: completedConversationTurns(upTo: runStart).suffix(ContextCheckpoint.carriedTurns),",
+           "compactReplay: true)"])],
         ("Sources/Cantrip/Session/ChatSessionCouncil.swift", "if continueAfterContextCheckpoint() { return }", ""),
     ),
     Contract(

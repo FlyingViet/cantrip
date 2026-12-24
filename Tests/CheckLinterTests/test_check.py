@@ -837,7 +837,7 @@ class TurnContractCheckTests(unittest.TestCase):
             # Drift TypeScript policy default away from contract.
             ts_engine = root / "Clients/CantripGatewayMac/windows/src/main/host/checkpointEngine.ts"
             ts_orig = ts_engine.read_text(encoding="utf-8")
-            ts_engine.write_text(ts_orig.replace("minToolCalls: 40,", "minToolCalls: 99,"), encoding="utf-8")
+            ts_engine.write_text(ts_orig.replace("minToolCalls: 25,", "minToolCalls: 99,"), encoding="utf-8")
             findings = chk.check_turn_contract(root)
             self.assertTrue(any("minToolCalls" in f.message for f in findings), findings)
             ts_engine.write_text(ts_orig, encoding="utf-8")

@@ -300,12 +300,12 @@ def scenarios():
              "The setting is off: nothing is asked.",
              s, ["finish"], policy={**SMALL, "enabled": False})
 
-    s = Stream().steps_at(60000, 39)
-    s.step(181000).sent().end_tool()               # tool call 40 at 181K tokens
+    s = Stream().steps_at(60000, 24)
+    s.step(181000).sent().end_tool()               # tool call 25 at 181K tokens
     s.text(GOOD).end().reset()
     s.steps_at(45000, 5).text("Finished.").end()
     scenario("defaults-at-scale",
-             "The contract's own thresholds: 40 tool calls and a 180,000-token context.",
+             "The contract's own thresholds: 25 tool calls and a 180,000-token context.",
              s, ["request:context:midTurn", "switch:context:1", "checkpointWritten:context:1", "finish"], policy={}, checkpoints=1)
 
     s = Stream()

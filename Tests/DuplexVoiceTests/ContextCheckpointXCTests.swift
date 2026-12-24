@@ -49,6 +49,8 @@ final class ContextCheckpointXCTests: XCTestCase {
 
         /// Per session: the prompts it was sent, and the context of each of its model calls.
         private(set) var sessionPrompts: [[String]] = []
+        /// The earlier turns each new session was given.
+        private(set) var carriedTurns: [[ConversationTurn]] = []
         private(set) var sessionContexts: [[Int]] = []
         private(set) var notes: [String] = []
         private(set) var resets = 0
@@ -74,6 +76,7 @@ final class ContextCheckpointXCTests: XCTestCase {
                 needsSession = false
                 sessionPrompts.append([])
                 sessionContexts.append([])
+                carriedTurns.append(request.previousTurns)
                 characters = 0
                 results = 0
             }
@@ -258,16 +261,16 @@ final class ContextCheckpointXCTests: XCTestCase {
     func testASegmentIsDueByItsContextAndOnlyOnceItIsLong() {
         let standard = Policy()
         XCTAssertEqual(standard.contextTokens, 180_000)
-        XCTAssertEqual(standard.minToolCalls, 40)
+        XCTAssertEqual(standard.minToolCalls, 25)
         XCTAssertEqual(standard.toolCalls, 150)
         XCTAssertEqual(standard.inputTokens, 40_000_000)
         XCTAssertEqual(standard.wallSeconds, 3_600)
         func segment(_ tools: Int, _ context: Int?, input: Int = 0, wall: TimeInterval = 0) -> Policy.Segment {
             .init(toolCalls: tools, inputTokens: input, contextTokens: context, wallSeconds: wall)
         }
-        XCTAssertNil(standard.due(segment(39, 360_000)), "a short turn on a large context is left alone")
-        XCTAssertEqual(standard.due(segment(40, 180_000)), .context)
-        XCTAssertNil(standard.due(segment(40, 179_999)))
+        XCTAssertNil(standard.due(segment(24, 360_000)), "a short turn on a large context is left alone")
+        XCTAssertEqual(standard.due(segment(25, 180_000)), .context)
+        XCTAssertNil(standard.due(segment(25, 179_999)))
         XCTAssertNil(standard.due(segment(400, nil)), "no context reported: nothing to go by")
         XCTAssertEqual(standard.due(segment(150, 100_000)), .toolCalls)
         XCTAssertNil(standard.due(segment(150, 99_999)), "the backstops need a context worth replacing")
@@ -282,7 +285,7 @@ final class ContextCheckpointXCTests: XCTestCase {
         (tight.contextTokens, tight.minToolCalls, tight.floorTokens) = (60_000, 8, 30_000)
         var rows: [[String: Any]] = []
         for (name, policy) in [("standard", standard), ("tight", tight), ("off", off)] {
-            for tools in [0, 7, 8, 39, 40, 41, 149, 150, 151, 400] {
+            for tools in [0, 7, 8, 24, 25, 26, 149, 150, 151, 400] {
                 for context in [nil, 20_000, 30_000, 59_999, 60_000, 99_999, 100_000, 179_999, 180_000, 365_000] as [Int?] {
                     for input in [0, 39_999_999, 40_000_000] {
                         for wall in [0.0, 3_599, 3_600] {
@@ -322,7 +325,7 @@ final class ContextCheckpointXCTests: XCTestCase {
         defaults.set(5, forKey: Policy.Key.contextTokens)
         defaults.set(0, forKey: Policy.Key.minToolCalls)
         XCTAssertEqual(Policy.standard(defaults).contextTokens, 180_000)
-        XCTAssertEqual(Policy.standard(defaults).minToolCalls, 40)
+        XCTAssertEqual(Policy.standard(defaults).minToolCalls, 25)
     }
 
     func testACheckpointIsReadFromTheReplyAndNeedsItsFourParts() throws {
@@ -364,6 +367,24 @@ final class ContextCheckpointXCTests: XCTestCase {
     }
 
     // MARK: - A long turn
+
+    /// The tab's earlier turns: the first session gets them as before; a continued one gets only the
+    /// last, because its checkpoint carries the rest and every step would send them again.
+    @MainActor
+    func testAContinuedSessionCarriesOnlyTheTabsLastTurn() async throws {
+        let backend = LongTurnBackend(totalSteps: 45)
+        let tab = makeTab(backend)
+        defer { tab.cancel() }
+        for turn in 1...4 { tab.appendLocalExchange(prompt: "Earlier question \(turn)", reply: "Earlier answer \(turn)") }
+        let known = tab.completedConversationTurns().count
+        XCTAssertGreaterThanOrEqual(known, 4)
+        try await run(tab, "Run all 45 steps of the sweep.")
+        XCTAssertGreaterThanOrEqual(backend.carriedTurns.count, 2)
+        XCTAssertEqual(backend.carriedTurns.first?.count, known)
+        for carried in backend.carriedTurns.dropFirst() {
+            XCTAssertEqual(carried.map(\.user), ["Earlier question 4"])
+        }
+    }
 
     /// The turn the handoff asked for: one request, 45 steps, a context ceiling passed several
     /// times. It ends as one run in several segments, each new one starting from the checkpoint.

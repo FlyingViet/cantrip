@@ -239,7 +239,7 @@ tab's turn that runs for hours makes hundreds of calls, each carrying everything
 the turn has read so far, and the tab's next turn inherits that context. On the
 day this was measured, five such turns used 41% of the day's input tokens.
 
-When a turn has run at least 40 tool calls and its context is at
+When a turn has run at least 25 tool calls and its context is at
 180,000 tokens or more, Cantrip asks the agent at its next tool step to write a
 checkpoint and end the turn:
 
@@ -268,6 +268,28 @@ that a new session saves nothing. Count and time alone are not the trigger
 because Claude Code compacts its own context near its limit, so on the measured
 day those three limits alone would have saved about 4% of input tokens against
 about 20% for the context ceiling.
+
+What decides the cost of a long turn, measured on three recorded ones (15 hours,
+5 hours and 94 minutes; 428M, 70M and 43M input tokens):
+
+- **When the cut comes.** Their contexts passed 180,000 tokens after 20 to 26
+  tool calls. While the minimum was 40 calls, every segment ran on to 234,000
+  tokens or more. `Specs/turn-events/long-turns.json` holds those turns as
+  numbers, and both hosts replay them: with a minimum of 25 the same calls cost
+  11%, 13% and 15% fewer tokens, extra checkpoints included.
+- **What the new session starts with.** The checkpoint goes out again with every
+  later step. The request for it asks for about 8,000 characters and for the path
+  or commit of anything already written down, not a copy. A longer checkpoint is
+  still carried whole. Two recorded project segments answered with 9,369 and
+  8,322 characters where they had written 36,921 and 41,351, in 53 and 34 seconds
+  instead of 140 and 138. Fresh sessions given the short ones named the same open
+  waits, limits and next work.
+- **Earlier turns.** Only the tab's last turn goes with a continued run. The
+  checkpoint carries whatever else the run needs from before it.
+
+Cutting off long tool output was measured too and left alone: if three in ten
+shortened results are looked up again, a limit of 8,000 characters costs more
+tokens than it saves.
 
 A checkpoint is never taken:
 

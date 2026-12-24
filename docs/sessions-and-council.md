@@ -774,7 +774,7 @@ Remote fields.
 
 ### Checkpoints in long turns
 
-A Claude Code tab's turn that has grown large (40 tool calls and a 180,000-token
+A Claude Code tab's turn that has grown large (25 tool calls and a 180,000-token
 context by default) writes a checkpoint and continues in a fresh context, as the
 same turn: the transcript shows "Checkpoint N: continued in a fresh context".
 Open waits, leases, the branch and unresolved findings are carried over, and no
