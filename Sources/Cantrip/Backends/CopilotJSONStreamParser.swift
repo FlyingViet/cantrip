@@ -421,7 +421,8 @@ struct CopilotJSONStreamParser {
             } else if let content = result?["content"] {
                 output = content
             } else {
-                output = result
+                // A call that failed before it had a result says why only in `error`.
+                output = result ?? (eventData?["error"] as? [String: Any])?["message"]
             }
             let success = eventData?["success"] as? Bool ?? false
             let mcpStart = mcpCalls.removeValue(forKey: id)
