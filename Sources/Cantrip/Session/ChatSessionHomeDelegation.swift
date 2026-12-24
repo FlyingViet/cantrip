@@ -205,3 +205,18 @@ extension ChatSession {
         }
     }
 }
+
+extension ChatSession {
+    /// APNs bundle topics that receive completion and input alerts for this session.
+    /// Specialist Agents (and scheduled tasks they own) follow their per-agent `notificationTarget`
+    /// (`familiar` default, `cantrip`, or `both`) to avoid double pushes.
+    var pushTopics: [String] {
+        if let agent = specialistAgent {
+            return agent.notificationTarget.pushTopics
+        }
+        if isFamiliar {
+            return [RemotePushTopic.familiar]
+        }
+        return [RemotePushTopic.cantripAgent]
+    }
+}
