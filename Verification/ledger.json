@@ -212,7 +212,7 @@
   "suite-release-train": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ReleaseTrainXCTests: on a real repository with an origin and the real gate engine, three child branches board one train in finish order; the two good ones land on origin/main in one fast-forward push after one combined check and one build invocation, each gate whose inputs did not change in combination keeps its stamp, and the child whose test fails only on top of another is taken off at its gate with the failing test named and its branch untouched; a failure only the combined check sees is traced by halving to the child that brought it in and the rest ship after a re-check; a target that fails by itself blames no child and gets no push; a conflict with a child ahead returns the later child; the config is read from the target branch and used only once trusted, and a shell is not a train command; the install step runs only with no wait, lease, saved or fleet hold and not on a stale fleet answer"},
   "suite-release-train-child-tabs": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ChildTabTrainXCTests: on the real ChildTabCoordinator and store, three finished children that push to origin/main board one train (one combined check, one build); the two good ones' records end merged and the third returned with the failing test in its status line and the failing output kept for its tab; while a deploy hold is active the install is not called and the merged cards say what it waits for, and it is called once when the hold ends, a build that waits being saved for a relaunch; a retry of the returned child with its branch unchanged runs no train; after a fix on its branch it ships with the next train; with no trusted config on the target nothing is checked, built or pushed by a train; this Mac's own config with neither build nor install merges without building; a target that fails by itself is not checked again until it moves; the repository's own .cantrip/release-train.json decodes and its commands resolve"},
   "suite-wait-parked-queue": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ChildTabWaitQueueXCTests: on the real SessionManager, HomeUpcoming, ChildTabCoordinator and CantripHomeDelegations, a project tab parked on a running wait auto-forks independent Home handoffs into child tabs in their own git worktrees up to ChildTabCapacity (and starts a queued independent handoff when a child slot frees while the parent still waits, or when the queue planner rated it after-current-task), while a handoff marked dependsOn that wait stays queued with the wait named on its row, and explicit user Queue messages, exclusive deploy waits and dirty-file overlaps stay queued; on a tab whose waits follow each other, a handoff that depends on none of them, or only on one that ended, joins the running turn (or starts, between turns) once they held it 30 minutes, and one that depends on a running wait or on something unknown is still held after 6 hours"},
-  "suite-done-when-landing": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "DoneWhenLandingXCTests: on the real CantripHomeDelegations and a real repository with an origin, a completed child-tab handoff graded not met because its commit wasn't on origin/main is not re-checked while the child hasn't landed, nor when its record says merged but the commit isn't on origin/main; once the commit is pushed, one re-check runs whose last reply is Cantrip's git-verified fact, the handoff ends met with a re-check history entry and doneWhenLanded set, no send-back and no tab opened, and later refreshes check nothing again; a child with no repository is found by the commit hashes its replies name (a year is not a hash) on a repository's origin default branch only once pushed"},
+  "suite-done-when-landing": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "a child tab's handoff is first checked once Cantrip has landed its commits, with that fact, and is met on the first try; one that can't land by itself is checked as it stands; a child tab's handoff graded not met only because its commit wasn't on origin/main is re-checked once, with git's word that it is there now, and ends met with nothing sent to any tab; nothing is re-checked while the commit isn't on the remote branch, whatever the record says"},
   "suite-done-when-grading": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "DoneWhenGradingXCTests: on the real input builder, routers (scripted CLIs and a local HTTP server) and verdict rules, proof before the 3,000-character cut grades met when it is in the Outcome block, only a labelled block is read past the cut, an archived child's whole reply is read; an approval typed in the tab grades met and one only claimed in a reply grades not met; with every cloud router failing the local model grades, its invented proof is refused, its missing proof outweighs a reason to wait, and public servers and cloud models are refused; a restart keeps the cards still to be re-checked"},
   "contract-deploy-holds-keep-installs-away": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Headless's idle count restarts under a deploy hold, GracefulRestart refuses --now and returns before relaunch while one is active, and PendingUpdate keeps a staged build staged at launch under one"},
   "contract-done-when-reads-outcome-block": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the Done when input looks for the closing Outcome block in the whole reply, not only in its last characters"},
@@ -2058,6 +2058,23 @@
     "suite-maintenance-command-exit",
     "suite-host-fast"
    ]
+  },
+  {
+   "id": "child-handoff-checked-before-its-commits-landed",
+   "title": "A child tab's handoff was checked when its turn ended, before Cantrip had landed its commits, so proof of a landed commit couldn't exist yet and the first check failed or came back undecided",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-23: 119 handoffs in 7 days failed their first finish check or left it undecided; the largest cause was proof that only exists after the turn (29 of them, 13 of the 29 since the checker fix of 2026-12-23 02:00 UTC), mostly a child tab's own merge. Negative control: on the code before the fix 3 of the 6 tests in DoneWhenLandingXCTests fail (the check runs before the merge: missingEvidence, then met only on a later one)."
+   },
+   "obligations": [
+    "suite-done-when-landing"
+   ]
   }
  ],
  "unresolved_failures": [
@@ -2546,7 +2563,15 @@
   {"id": "antigravity-cached-tokens-pending-install", "entry": "antigravity-cached-above-input", "kind": "external wait", "summary": "No installed host counts Antigravity's cached tokens as input yet.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "After an install, no new turn record has cached tokens above input."},
   {"id": "tabs-publish-spaces-pending-install", "entry": "tabs-publish-spaces", "kind": "external wait", "summary": "No installed host lets an allowed tab publish a Space yet, and no installed app shows which tabs may.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "After an install, an allowed tab updates a Space with `cantrip space publish` and the phone reloads it without a block from Home."},
   {"id": "cluster-member-founds-second-cluster-pending-install", "entry": "cluster-member-founds-second-cluster", "kind": "external wait", "summary": "No installed Mac host sends a join to its coordinator yet; a member still founds a second cluster.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "A host with this change is installed."},
-  {"id": "host-command-forged-tab-pending-install", "entry": "host-command-forged-tab", "kind": "external wait", "summary": "No installed host refuses a tab ID forged below a command Cantrip runs for itself yet.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "A host with this change is installed."}
+  {"id": "host-command-forged-tab-pending-install", "entry": "host-command-forged-tab", "kind": "external wait", "summary": "No installed host refuses a tab ID forged below a command Cantrip runs for itself yet.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "A host with this change is installed."},
+  {
+   "id": "child-handoff-first-check-pending-install",
+   "entry": "child-handoff-checked-before-its-commits-landed",
+   "kind": "external wait",
+   "summary": "No installed host waits for a child's commits to land before the first check yet; the first-pass rate over 72 hours after the install is not measured.",
+   "evidence": "2026-12-23: not in an installed build.",
+   "closes_when": "A host with this change is installed and `cantrip telemetry` shows a first-pass rate above 21% over the next 72 hours."
+  }
  ],
  "referenced_suites": ["ios-fuzz-and-transcript", "watch-fuzz", "make-test", "feature-map"],
  "assumptions": [

@@ -851,9 +851,9 @@ final class CantripHomeDelegations {
                                       target: target, waitsForAnswer: waitsForAnswer)
         }
         let child = children[moved.tabID]
-        return startDoneWhenCheck(Self.evaluateInChild(moved, child: child, target: target, now: now,
-                                                       waitsForAnswer: waitsForAnswer),
-                                  target: target, child: child, waitsForAnswer: waitsForAnswer)
+        let read = Self.evaluateInChild(moved, child: child, target: target, now: now, waitsForAnswer: waitsForAnswer)
+        if let landing = awaitingLanding(read, child: child, target: target, now: now, attended: waitsForAnswer) { return landing }
+        return startDoneWhenCheck(read, target: target, child: child, waitsForAnswer: waitsForAnswer)
     }
 
     /// A handoff whose queued request moved into a child tab (Run in Child Tab, or auto-fork)
@@ -917,7 +917,8 @@ final class CantripHomeDelegations {
             next.childState = child.state
             next.childStatus = child.statusLine
         }
-        guard next.isActive else { return next }
+        // The check of the finished result is still running, in an open child or an archived one.
+        guard next.isActive, next.doneWhenState != .checking else { return next }
         func finish(_ status: CantripHomeDelegation.Status, error: String? = nil) {
             next.status = status
             next.error = error
@@ -1068,6 +1069,7 @@ final class CantripHomeDelegations {
         let id = next.id
         let hookCtx = target?.hookContext() ?? CantripHookContext(tabID: next.tabID, workdir: child?.worktree ?? child?.repoRoot ?? NSHomeDirectory(), backend: "handoff", tabKind: child != nil ? "child" : "regular")
         Task { @MainActor [weak self] in
+            let input = await self?.withLanding(input, handoff: next, child: child, replies: replies) ?? input
             let verdict = await CantripHomeDoneWhen.checkWithStopHooks(input, provider: provider, hookContext: hookCtx)
             guard let self else { return }
             self.doneWhenChecks.remove(id)
@@ -1078,6 +1080,8 @@ final class CantripHomeDelegations {
 
     /// Re-checks running now (handoff IDs).
     var doneWhenRechecksRunning: Set<UUID> = []
+    /// Handoffs finished in a child tab whose commits haven't landed yet, by when that was first seen.
+    var landingWaits: [UUID: Date] = [:]
     /// When each child tab's landing was last looked for (`CantripHomeLanding`), by handoff and child state.
     var landingProbes: [String: Date] = [:]
     /// Later proofs being graded now (item IDs; CantripHomeProvedLaterChecks).
@@ -1560,7 +1564,9 @@ final class CantripHomeDelegations {
         the check at the end of the turn grades only doneWhen and never sends a tab back over a
         provedLater item; the card shows it as waiting, and Cantrip checks each one itself at
         checkAfter (listed in Upcoming) from what the tab says by then. Keep required
-        external outcomes pending until proven; never replace them with a status report.
+        external outcomes pending until proven; never replace them with a status report. Cantrip
+        lands a child tab's commits itself after its turn and checks doneWhen once they're in: ask
+        that tab for the commit hash and passing checks, not for the push or merge.
         Specialist Agents — each active Specialist Agent listed below owns a domain or review
         specialty. Automatically route matching requests to the matching Specialist Agent(s) with
         `cantrip-delegate` using `"agentID":"agent UUID from the Active Specialist Agents list"`

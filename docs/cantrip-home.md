@@ -237,13 +237,17 @@ Done when: met after a later turn" when the proof arrived. Each handoff is
 checked again at most three times, and only after a new reply, so it costs one
 small model call per later turn. Handoffs checked by an older version of
 Cantrip are never re-checked. A restart keeps the cards of handoffs still to be
-re-checked, however many messages followed them in Home's chat. A child tab's handoff is checked when the child
-finishes its turn, before its commits are pushed; if it isn't met then,
-Cantrip looks for the landing itself with git (the child's merge commit on its
-remote branch, or for a child with no repository the commits its replies name
-on a repository's `origin` default branch) and, once it finds the work there,
-checks the handoff once more with that fact beside the child's replies. It is
-never sent back. The first check reads only the handoff's own
+re-checked, however many messages followed them in Home's chat. A child tab can't push or merge: Cantrip lands its
+commits after its turn. So its handoff's first check waits until they land (the
+card says *Done in its child tab. Checked against Done when once its commits land on
+origin/main*) and reads that fact, which Cantrip finds itself with git (the child's
+merge commit on its remote branch, or on the parent's branch for a local merge),
+beside the child's replies. It doesn't wait for a merge that needs somebody (a
+conflict, or merge checks to approve), for work with nothing to merge, or longer than 2 hours
+(30 minutes for a background run's handoff): the check then reads what the child said,
+and runs once more if the work lands later. A child with no repository of its own is
+checked at the end of its turn, and once more when the commits its replies name
+are on a repository's `origin` default branch. It is never sent back. The first check reads only the handoff's own
 turn, so a request the tab took up right after it doesn't count as its result.
 Each handoff asks the tab to end its final reply with an `Outcome:` block: a
 sentence or two, then one proof line per Done when item. The checker reads that

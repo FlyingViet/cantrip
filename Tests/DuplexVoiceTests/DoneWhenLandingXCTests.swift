@@ -74,6 +74,7 @@ final class DoneWhenLandingXCTests: XCTestCase {
         manager.upcoming = upcoming
         let delegations = CantripHomeDelegations.shared
         delegations.attach(manager: manager)
+        delegations.landingProbes = [:]
         let checker = Checker()
         CantripHomeDoneWhen.check = { input, _ in checker.answer(input) }
         return World(home: home, manager: manager, delegations: delegations, checker: checker)
@@ -196,6 +197,165 @@ final class DoneWhenLandingXCTests: XCTestCase {
         world.delegations.refresh()
         try await Task.sleep(nanoseconds: 400_000_000)
         XCTAssertEqual(world.checker.inputs.count, 1)
+    }
+
+    // MARK: The first check
+
+    /// A child whose turn just ended, its commit not landed: a repository with an origin, or none.
+    private func finishedChild(remote: Bool) throws -> (child: ChildTab, repo: URL, commit: String) {
+        let repo = directory.appendingPathComponent("repo")
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        try git(["init", "-q", "-b", "main"], in: repo)
+        try git(["config", "user.name", "Landing Test"], in: repo)
+        try git(["config", "user.email", "landing@example.com"], in: repo)
+        try "one\n".write(to: repo.appendingPathComponent("ci.yml"), atomically: true, encoding: .utf8)
+        try git(["add", "-A"], in: repo)
+        try git(["commit", "-q", "-m", "Start"], in: repo)
+        if remote {
+            let origin = directory.appendingPathComponent("origin.git")
+            try git(["init", "-q", "--bare", "-b", "main", origin.path], in: directory)
+            try git(["remote", "add", "origin", origin.path], in: repo)
+            try git(["push", "-q", "-u", "origin", "main"], in: repo)
+        }
+        try git(["checkout", "-q", "-b", "cantrip/child/fix-ci"], in: repo)
+        try "two\n".write(to: repo.appendingPathComponent("ci.yml"), atomically: true, encoding: .utf8)
+        try git(["commit", "-q", "-am", "Fix CI"], in: repo)
+        let commit = try git(["rev-parse", "HEAD"], in: repo)
+        try git(["checkout", "-q", "main"], in: repo)
+        let prompt = try CantripHomeHandoffBrief(goal: "Fix CI", context: [], constraints: [],
+                                                 doneWhen: "The fix commit is on main.", provedLater: [])
+            .composed(origin: .home(request: nil))
+        var child = ChildTab(id: UUID(), parentID: UUID(), queueItemID: UUID(), title: "Fix CI", prompt: prompt,
+                             parentTitle: "Cantrip", createdAt: Date(), updatedAt: Date())
+        child.repoRoot = repo.path
+        child.remote = remote ? "origin" : nil
+        child.baseBranch = "main"
+        child.branch = "cantrip/child/fix-ci"
+        child.state = .finished
+        child.summary = "Fixed CI in \(commit.prefix(8)); all 12 tests pass."
+        child.commits = ["\(commit.prefix(7)) Fix CI"]
+        return (child, repo, commit)
+    }
+
+    /// The handoff as it is while its child works: running, never checked.
+    private func running(_ world: World, child: ChildTab) -> UUID {
+        let id = handoff(world, child: child, prompt: child.prompt).id
+        world.delegations.update(id) {
+            $0.status = .running
+            $0.finishedAt = nil
+            $0.doneWhenState = nil
+            $0.doneWhenNote = nil
+            $0.doneWhenHistory = nil
+        }
+        return id
+    }
+
+    /// Runs `body` in a fresh world with `child`'s record stored, and puts everything back after.
+    private func inWorld(_ child: ChildTab, _ body: (World) async throws -> Void) async throws {
+        let savedCheck = CantripHomeDoneWhen.check
+        let world = world()
+        let store = world.delegations.childStore
+        store.upsert(child)
+        defer {
+            CantripHomeDoneWhen.check = savedCheck
+            store.remove(child.id)
+            world.home.cancel()
+        }
+        try await body(world)
+    }
+
+    /// The most common first check that wasn't met (12-16 to 12-23): it ran before Cantrip had
+    /// landed the child's commit, which the child can't do itself.
+    func testTheFirstCheckWaitsForTheChildsCommitAndIsMetOnTheFirstTry() async throws {
+        var (child, repo, commit) = try finishedChild(remote: true)
+        try await inWorld(child) { world in
+            let id = running(world, child: child)
+            for state in [ChildTab.State.finished, .merging] {
+                child.state = state
+                world.delegations.childStore.upsert(child)
+                world.delegations.refresh()
+                try await Task.sleep(nanoseconds: 300_000_000)
+                let waiting = try XCTUnwrap(current(world, id))
+                XCTAssertTrue(world.checker.inputs.isEmpty, "\(state): nothing is checked before Cantrip lands the commit")
+                XCTAssertEqual(waiting.status, .running)
+                XCTAssertNil(waiting.doneWhenHistory)
+                XCTAssertTrue(waiting.latestStatus?.contains("once its commits land on origin/main") == true, "\(waiting.latestStatus ?? "nil")")
+            }
+            try git(["push", "-q", "origin", "\(commit):refs/heads/main"], in: repo)
+            child.state = .merged
+            child.mergeCommit = commit
+            world.delegations.childStore.upsert(child)
+            world.delegations.refresh()
+            try await waitUntil { self.current(world, id)?.isActive == false }
+            let after = try XCTUnwrap(current(world, id))
+            print("first check: \(after.doneWhenHistory?.map(\.state) ?? []) after \(world.checker.inputs.count) call")
+            XCTAssertEqual(after.doneWhenState, .met, after.doneWhenNote ?? "")
+            XCTAssertEqual(after.doneWhenHistory?.map(\.state), ["met"], "met on the first try")
+            XCTAssertEqual(after.doneWhenHistory?.first?.recheck, false)
+            XCTAssertEqual(after.doneWhenLanded, commit, "it isn't looked for again")
+            XCTAssertEqual(world.checker.inputs.count, 1)
+            XCTAssertTrue(world.checker.inputs[0].replies.first?.contains("all 12 tests pass") == true, "the child's own proof is still read")
+        }
+    }
+
+    /// Waiting is no pass: a record that says merged while the commit isn't on the branch adds no
+    /// fact, and the check reads only the child's words, as before.
+    func testAMergedRecordWithoutTheCommitOnTheBranchAddsNoFact() async throws {
+        var (child, _, commit) = try finishedChild(remote: true)
+        child.state = .merged
+        child.mergeCommit = commit
+        try await inWorld(child) { world in
+            let id = running(world, child: child)
+            world.delegations.refresh()
+            try await waitUntil { self.current(world, id)?.isActive == false }
+            XCTAssertEqual(current(world, id)?.doneWhenState, .notMet)
+            XCTAssertNil(current(world, id)?.doneWhenLanded)
+            XCTAssertFalse(world.checker.inputs.flatMap(\.replies).contains { $0.contains("(Cantrip, not the tab") })
+        }
+    }
+
+    /// A merge that needs somebody is never waited for, and a slow one only so long.
+    func testWhatCantLandByItselfIsCheckedAsItStands() async throws {
+        var (child, _, _) = try finishedChild(remote: true)
+        for state in [ChildTab.State.conflict, .unmerged, .noChanges] {
+            child.state = state
+            try await inWorld(child) { world in
+                let id = running(world, child: child)
+                world.delegations.refresh()
+                try await waitUntil { self.current(world, id)?.isActive == false }
+                XCTAssertEqual(current(world, id)?.doneWhenState, .notMet, "\(state)")
+                XCTAssertEqual(world.checker.inputs.count, 1, "\(state)")
+            }
+        }
+        child.state = .finished
+        try await inWorld(child) { world in
+            let id = running(world, child: child)
+            let start = Date()
+            world.delegations.refresh(now: start)
+            world.delegations.refresh(now: start.addingTimeInterval(CantripHomeLanding.firstCheckLimit - 60))
+            XCTAssertEqual(current(world, id)?.status, .running)
+            XCTAssertNil(current(world, id)?.doneWhenState)
+            world.delegations.refresh(now: start.addingTimeInterval(CantripHomeLanding.firstCheckLimit + 1))
+            try await waitUntil { self.current(world, id)?.isActive == false }
+            XCTAssertEqual(current(world, id)?.doneWhenState, .notMet)
+            XCTAssertNil(current(world, id)?.doneWhenLanded, "still re-checked when it lands later")
+        }
+        // Its merge checks wait for the user's approval on a card.
+        child.lastGateLabel = GatesApproval.label
+        child.note = "Approve this repository's merge checks."
+        XCTAssertFalse(CantripHomeLanding.isLanding(child, idle: true))
+    }
+
+    /// A child merged into the parent's own checkout: the fact says where, and that it isn't pushed.
+    func testALocalMergeIsAFactToo() async throws {
+        var (child, repo, commit) = try finishedChild(remote: false)
+        child.state = .merged
+        child.mergeCommit = commit
+        XCTAssertNil(CantripHomeLanding.probe(child, replies: []), "not merged yet, whatever the record says")
+        try git(["merge", "-q", "--ff-only", commit], in: repo)
+        let landed = try XCTUnwrap(CantripHomeLanding.probe(child, replies: []))
+        XCTAssertEqual(landed.tip, commit)
+        XCTAssertTrue(CantripHomeLanding.fact(landed, child: "Fix CI", at: Date()).contains("main in this Mac's checkout (not pushed) now"))
     }
 
     /// A child with no repository of its own pushed from a checkout of one: the commits its reply

@@ -1537,6 +1537,8 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
         suite("suite-done-when-landing", ["DoneWhenLandingXCTests"],
               "a child tab's handoff graded not met only because its commit wasn't on origin/main is re-checked once, "
               "with git's word that it is there now, and ends met with nothing sent to any tab; nothing is re-checked "
+              "a child tab's handoff is first checked once Cantrip has landed its commits, with that fact, and is met on "
+              "the first try; one that can't land by itself is checked as it stands; "
               "while the commit isn't on the remote branch, whatever the record says"),
         suite("suite-done-when-grading", ["DoneWhenGradingXCTests"],
               "the Done when check on real replies and real router processes: proof in a closing Outcome block grades "
