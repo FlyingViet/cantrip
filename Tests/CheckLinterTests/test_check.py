@@ -849,5 +849,65 @@ class TurnContractCheckTests(unittest.TestCase):
             self.assertTrue(any("does not exist" in f.message for f in findings), findings)
 
 
+class BackendContractCheckTests(unittest.TestCase):
+    """Rule 12b: a backend can't be missing from the contract, and a failed replay fails `make check`."""
+
+    def setUp(self) -> None:
+        import shutil
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        shutil.copytree(REPO_ROOT / "Specs/turn-events", self.root / "Specs/turn-events")
+        for rel in ("Scripts/backend_contract.py", "Sources/Cantrip/Settings.swift", "BACKEND-ONBOARDING.md"):
+            (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(REPO_ROOT / rel, self.root / rel)
+
+    def _edit(self, rel: str, change) -> str:
+        path = self.root / rel
+        before = path.read_text(encoding="utf-8")
+        value = json.loads(before)
+        change(value)
+        path.write_text(json.dumps(value), encoding="utf-8")
+        messages = " ".join(f.message for f in chk.check_backend_contract(self.root)[0])
+        path.write_text(before, encoding="utf-8")
+        return messages
+
+    def test_files_that_do_not_add_up_fail(self) -> None:
+        self.assertEqual(chk.check_backend_contract(self.root), ([], []))
+        codex, table = "Specs/turn-events/fixtures/backends/codex.json", "Specs/turn-events/capabilities.v1.json"
+        self.assertIn("No recorded case for tool.fails", self._edit(codex, lambda v: v["cases"].pop("tool.fails")))
+        self.assertIn("empty wire", self._edit(codex, lambda v: v["cases"]["tool.fails"].update(wire=[])))
+        self.assertIn("doesn't say where", self._edit(codex, lambda v: v["cases"]["tool.fails"].update(source="guess")))
+        self.assertIn("doesn't declare `images`", self._edit(table, lambda v: v["backendContract"]["backends"]["Codex"].pop("images")))
+        self.assertIn("leaves out `text`", self._edit(table, lambda v: v["backendContract"]["backends"]["Codex"].update(text="can't")))
+        self.assertIn("each backend once", self._edit(table, lambda v: v["backendContract"]["notCovered"].pop("ACP")))
+        self.assertIn("Codex steering", self._edit(table, lambda v: v["backendContract"]["backends"]["Codex"].update(steering="can't")))
+        (self.root / codex).unlink()
+        self.assertTrue(any("Fixtures exist for" in f.message for f in chk.check_backend_contract(self.root)[0]))
+
+    def test_a_failed_replay_fails_and_only_a_pass_is_remembered(self) -> None:
+        from unittest import mock
+        contract = chk._backend_contract(self.root)
+        failed = "BACKEND CONTRACT FAIL Codex tool.fails: no tool\nBACKEND CONTRACT FAILED cases: Codex 11/12\n"
+        passed = "| Item | Codex |\n|---|---|\n| tool | pass |\nBACKEND CONTRACT PASS cases: Codex 12/12\n"
+        runs = [(1, failed), (0, "Executed 0 tests\n"), (1, "x.swift:1:1: error: no such name\n"), (1, passed), (0, passed)]
+        with mock.patch.dict("os.environ", {"CANTRIP_BACKEND_CONTRACT_CACHE": str(self.root / "cache")}), \
+                mock.patch.object(chk, "_backend_contract", return_value=contract), \
+                mock.patch.object(contract, "can_run", return_value=True), \
+                mock.patch.object(contract.subprocess, "run") as run:
+            os.environ.pop("CANTRIP_BACKEND_CONTRACT_IN_GATE", None)
+            run.side_effect = [mock.Mock(returncode=code, stdout=text) for code, text in runs]
+            for expected in ("Codex tool.fails: no tool", "no result", "no such name", "swift test ended with status 1"):
+                findings, _ = chk.check_backend_contract(self.root, run_swift=True)
+                self.assertTrue(any(expected in f.message for f in findings), findings)
+            self.assertEqual(chk.check_backend_contract(self.root, run_swift=True), ([], ["BACKEND CONTRACT PASS cases: Codex 12/12"]))
+            self.assertIn("unchanged since", chk.check_backend_contract(self.root, run_swift=True)[1][0])
+            self.assertEqual(run.call_count, 5)
+            with (self.root / "Specs/turn-events/replay_agent.py").open("a") as file:
+                file.write("# changed\n")
+            run.side_effect = [mock.Mock(returncode=1, stdout=failed)]
+            self.assertTrue(chk.check_backend_contract(self.root, run_swift=True)[0])
+
+
 if __name__ == "__main__":
     unittest.main()

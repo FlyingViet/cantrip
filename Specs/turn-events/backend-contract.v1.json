@@ -1,0 +1,30 @@
+{
+  "contract": "cantrip.backend-contract",
+  "version": 1,
+  "about": "What Cantrip expects from any agent backend, whichever CLI, SDK or server is behind it. Every backend replays every case (fixtures/backends/<backend>.json holds its own wire for the same story) through its real adapter, and BackendContractXCTests checks the BackendEvents that come out against `expect`. What a backend truly lacks is declared in capabilities.v1.json (`backendContract`); its case still runs and must match `whenUnsupported`, and must not match `expect`.",
+  "items": {
+    "text": "Reply text arrives once, in order, with a blank line between messages",
+    "thinking": "Reasoning arrives as thinking, never inside the reply",
+    "tool": "A tool call starts as running and ends under the same ID with its state and output",
+    "usage": "A turn's tokens add up: input includes its cached part",
+    "limits": "A used-up plan is reported in a structured event, with the time it lifts, before the failure",
+    "stopReason": "One terminal event, last: done only when the agent finished its turn",
+    "error": "A refused request fails with the provider's own message",
+    "steering": "A message sent during a turn reaches the agent in that turn",
+    "images": "An attached image reaches the agent in a form it can open"
+  },
+  "cases": [
+    {"id": "text.streamed", "item": "text", "expect": {"terminal": "done", "text": "The check ran."}},
+    {"id": "text.paragraphs", "item": "text", "expect": {"terminal": "done", "text": "Running the check.\n\nThe check ran."}},
+    {"id": "thinking.streamed", "item": "thinking", "expect": {"terminal": "done", "thinking": "Checking the number first.", "text": "The check ran."}},
+    {"id": "tool.succeeds", "item": "tool", "expect": {"terminal": "done", "tool": {"command": "echo contract-check", "state": "succeeded", "outputContains": "contract-check"}}},
+    {"id": "tool.fails", "item": "tool", "expect": {"terminal": "done", "tool": {"state": "failed", "outputContains": "No such file"}}},
+    {"id": "usage.turn", "item": "usage", "expect": {"terminal": "done", "usage": {"input": 3000, "cached": 2000, "output": 90}}},
+    {"id": "limits.reached", "item": "limits", "expect": {"terminal": "failure", "usageLimit": true}, "whenUnsupported": {"terminal": "failure"}},
+    {"id": "stop.completed", "item": "stopReason", "expect": {"terminal": "done", "text": "The check ran."}},
+    {"id": "stop.cutShort", "item": "stopReason", "expect": {"terminal": "failure"}},
+    {"id": "error.refused", "item": "error", "expect": {"terminal": "failure", "failureContains": "no-such-model"}},
+    {"id": "steering.midTurn", "item": "steering", "steer": "Also check the second file.", "expect": {"terminal": "done", "steered": true, "text": "Working on it.\n\nBoth files are checked."}, "whenUnsupported": {"terminal": "done", "steered": false}},
+    {"id": "images.attached", "item": "images", "image": true, "expect": {"terminal": "done", "imageReadable": true}, "whenUnsupported": {"terminal": "done", "imageReadable": false}}
+  ]
+}

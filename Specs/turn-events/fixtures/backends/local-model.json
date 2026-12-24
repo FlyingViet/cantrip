@@ -1,0 +1,101 @@
+{
+  "backend": "Local Model",
+  "sources": {
+    "documented": "The chat completions event stream as local model servers document it (usage only when `stream_options.include_usage` asks for it); not recorded from a server"
+  },
+  "cases": {
+    "text.streamed": {"source": "documented", "wire": [
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"content": "The check "}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"content": "ran."}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+      "[DONE]"
+    ]},
+    "text.paragraphs": {"source": "documented", "wire": [
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"content": "Running "}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"content": "the check."}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "id": "call-1", "type": "function", "function": {"name": "run_shell", "arguments": ""}}]}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "function": {"arguments": "{\"command\": \"echo contract-check\"}"}}]}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]},
+      "[DONE]",
+      {"$nextResponse": true},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"content": "The check "}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"content": "ran."}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+      "[DONE]"
+    ]},
+    "thinking.streamed": {"source": "documented", "wire": [
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"reasoning_content": "Checking the "}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"reasoning_content": "number first."}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"content": "The check "}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"content": "ran."}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+      "[DONE]"
+    ]},
+    "tool.succeeds": {"source": "documented", "wire": [
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "id": "call-1", "type": "function", "function": {"name": "run_shell", "arguments": ""}}]}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "function": {"arguments": "{\"command\": \"echo contract-check\"}"}}]}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]},
+      "[DONE]",
+      {"$nextResponse": true},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"content": "The check "}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"content": "ran."}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+      "[DONE]"
+    ]},
+    "tool.fails": {"source": "documented", "wire": [
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "id": "call-1", "type": "function", "function": {"name": "run_shell", "arguments": ""}}]}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "function": {"arguments": "{\"command\": \"cat missing-file.txt\"}"}}]}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]},
+      "[DONE]",
+      {"$nextResponse": true},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"content": "The file is missing."}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+      "[DONE]"
+    ]},
+    "usage.turn": {"source": "documented", "wire": [
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"content": "The check "}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"content": "ran."}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [], "usage": {"prompt_tokens": 3000, "completion_tokens": 90, "total_tokens": 3090, "prompt_tokens_details": {"cached_tokens": 2000}}},
+      "[DONE]"
+    ]},
+    "limits.reached": {"source": "documented", "wire": [
+      {"$http": 429, "body": {"error": {"message": "Too many requests", "type": "rate_limit_error", "code": "rate_limit_exceeded"}}}
+    ]},
+    "stop.completed": {"source": "documented", "wire": [
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"content": "The check "}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"content": "ran."}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+      "[DONE]"
+    ]},
+    "stop.cutShort": {"source": "documented", "wire": [
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"role": "assistant", "content": "The check "}, "finish_reason": null}]}
+    ]},
+    "error.refused": {"source": "documented", "wire": [
+      {"$http": 404, "body": {"error": {"message": "The model `no-such-model` does not exist.", "type": "NotFoundError", "code": 404}}}
+    ]},
+    "steering.midTurn": {"source": "documented", "wire": [
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"content": "Working on it."}, "finish_reason": null}]},
+      {"$pause": 1},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"content": "Both files "}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"content": "are checked."}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+      "[DONE]"
+    ]},
+    "images.attached": {"source": "documented", "wire": [
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"content": "The check "}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"content": "ran."}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+      "[DONE]"
+    ]}
+  }
+}

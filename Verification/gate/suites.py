@@ -45,12 +45,13 @@ SWIFT_FILTER = "|".join([
     "AntigravityCachedTokensXCTests", "AnswerOnlyCommandsXCTests",
     "ClaudeTurnCostXCTests",
     "ClaudeHomeBackgroundXCTests",
+    "BackendContractXCTests",
 ])
 TRACE_FILES = ("limit_classification.json", "replay_window.json", "sse_traces.json", "failover_traces.json",
                "prompt_traces.json", "relay_decisions.json", "relay_traces.json", "log_write_failures.json",
                "engine_recovery.json", "familiar_roundups.json",
                "familiar_approvals.json", "space_publishing.json", "host_command_caller.json", "handoff_proved_later.json", "context_checkpoints.json",
-               "turn_contract.json", "model_scoped_limits.json", "reply_checkpoints.json")
+               "turn_contract.json", "model_scoped_limits.json", "reply_checkpoints.json", "backend_contract.json")
 
 
 @dataclass
@@ -138,7 +139,8 @@ def run_swift_host(root: Path, work: Path) -> dict:
 
 def run_make_check(root: Path, work: Path) -> dict:
     log = work / "make-check.log"
-    code = _run(["make", "check"], root, log, timeout=1800)
+    # The Swift suite beside this one replays the backend contract; two builds would share one folder.
+    code = _run(["make", "check"], root, log, env={"CANTRIP_BACKEND_CONTRACT_IN_GATE": "1"}, timeout=1800)
     return {"passed": code == 0, "exit": code, "detail": "make check " + ("passed" if code == 0 else f"exit {code}"),
             "artifacts": {}, "log_tail": "" if code == 0 else _tail(log, 40)}
 

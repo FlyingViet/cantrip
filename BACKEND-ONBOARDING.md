@@ -125,7 +125,7 @@ branch that quietly treats an unknown backend as Copilot, so the compiler won't 
 Search for an existing backend and decide each hit by hand:
 
 ```sh
-grep -rn "\.antigravity\b" Sources Tests windows/src
+grep -rn "\.antigravity\b" Sources Tests Clients/CantripGatewayMac/windows/src
 grep -rn "default:" Sources/Cantrip/ClaudeModels.swift Sources/Cantrip/SessionModelSettings.swift
 ```
 
@@ -479,6 +479,47 @@ either matches or the gap goes in section 9.
 
 ## 7. Tests and live verification
 
+### The backend contract
+
+What Cantrip expects of any agent backend is in one place,
+[`Specs/turn-events/backend-contract.v1.json`](Specs/turn-events/backend-contract.v1.json), next to the
+turn-event contract. `BackendContractXCTests` replays each of its 12 cases through every backend's real
+adapter, from the sanitized wire in `Specs/turn-events/fixtures/backends/`: no model call, token or
+network. It runs in `make check` on a Mac, in CI and in the verification gate; `make test-backend-contract`
+runs it alone. Linux checks only that the files belong together. The suite's own table, 2026-12-23:
+
+<!-- backend-contract-table -->
+| Item | Copilot | Claude Code | Codex | Antigravity | Local Model |
+|---|---|---|---|---|---|
+| text | pass | pass | pass | pass | pass |
+| thinking | pass | pass | pass | pass | pass |
+| tool | pass | pass | pass | pass | pass |
+| usage | pass | pass | pass | pass | pass |
+| limits | pass | pass | pass | unsupported | unsupported |
+| stopReason | pass | pass | pass | pass | pass |
+| error | pass | pass | pass | pass | pass |
+| steering | pass | pass | pass | unsupported | unsupported |
+| images | pass | pass | pass | pass | unsupported |
+<!-- /backend-contract-table -->
+
+`tool` covers a tool's start and its result, both succeeding and failing. *Unsupported* is declared, with
+the reason, under `backendContract` in
+[`capabilities.v1.json`](Specs/turn-events/capabilities.v1.json); nothing is skipped. An item declared
+unsupported that turns out to work fails too. Copilot Remote and ACP are in `notCovered` there, with why.
+
+For a new backend, or a new CLI version whose wire changed:
+
+1. Add `Specs/turn-events/fixtures/backends/<backend>.json` with a wire for every case. `source` says
+   where each came from: `recorded` from a real run, the vendor's `schema`, a shape already in the `repo`, or
+   `documented`. Prefer recorded. Never commit a raw recording: replace names, paths, IDs and prompts.
+2. Declare every item in `backendContract.backends`: `true`, or the reason the backend can't. `make check`
+   fails while a `BackendKind` is in neither `backends` nor `notCovered`.
+3. If its transport is new, add a role to `Specs/turn-events/replay_agent.py`.
+4. Run `make test-backend-contract`, fix the adapter rather than the case, and copy the table here
+   (`make check` compares its rows with the declarations).
+
+### Other tests
+
 Add unit tests next to the existing ones in `Tests/SessionTabTests/` (`ClaudeBackendTests`,
 `Antigravity*Tests`, `UsageLimitFallbackTests`), and register them in its `main.swift`:
 
@@ -551,6 +592,7 @@ Checked against `main` on 2026-10-31; Copilot SDK compatibility updated for 1.0.
 | Claude Code | Stopping one foreground Task subagent (the CLI can stop only background agents); Delete Message scrubs only the tab's current session file, not earlier sessions' files or subagent transcripts; build cards get no `[n/m]` steps and transfer cards move only when the agent reads a background shell (`BashOutput`) or the command ends (stream-json sends no command output until the step ends) |
 | Codex | Delete Message scrubs only the tab's current thread's rollout file; `watch-`/`side-` background agents and wake-up turns (Codex's agents end with the turn); stopping one subagent (no API); Auto routing, queue plans, Done-when checks and memory upkeep (no tool-free one-shot mode wired); idle process release (each tab's app server stays up); shared servers that sign in through Cantrip's relay not yet run live (local `-c` servers were); Windows still runs `codex exec`; build cards not yet checked live |
 | Commit attribution | Codex adds `Co-authored-by: Codex <noreply address>` when the account's server-side `commit_attribution_enabled` is on (`codex-rs/ext/git-attribution/src/policy.rs`); there's no `config.toml` key or `-c` override, and its injected instruction overrides prompts that disable it. Turn it off in the Codex/ChatGPT workspace settings; until then the commit-msg hook rejects those commits at commit time. Copilot adds the signed-in user's `…@users.noreply.github.com` co-author, which the scan allows. Antigravity's CLI has no attribution text. Repositories without `Scripts/git-hooks/commit-msg`, and a repository that already has its own commit-msg hook, get no hook |
+| Backend contract | Local Model has no steering, no images (attachments are left out for it) and no limits; Antigravity has no steering and no structured limit. Local Model's fixtures follow the documented OpenAI stream, not a recording. Normal turns of Codex, Copilot and Antigravity follow vendor schemas and shapes already in the repo; their limits and Antigravity's refused model are recorded. Copilot Remote, ACP and the Windows host's own adapters aren't replayed |
 | Copilot, Codex, Antigravity, ACP | `.processExit`: a failed run's exit status and stderr aren't saved as a `backend_exit` session event (only Claude Code sends it); an empty turn is still caught by `emptyTurnFailure` when it reports 0 output tokens |
 | Failover (all backends) | Context windows come only from the Copilot and Claude Code catalogs (`BackendCapacity`): Codex, Antigravity, ACP and a local model in the fallback order have none, so they're never skipped for size (a local model needs a window setting before it joins the order); failed-attempt telemetry covers tabs (Home, child and project tabs), not tab ask, `cantrip` CLI runs, :11439 or voice, which log their attempts only |
 | Usage-limit lifting (all backends) | A usage read lifts only a limit whose refusal named its window. These name none and wait for their reset time or the one-hour default cooldown, unless a later read shows a window full and extends the limit to its reset: Antigravity's whole-backend limit from "Individual quota reached" when the last read showed the model's group with room (agy sends no error code or group); a Codex refusal whose rate-limit snapshot shows no full window; Copilot's `rate_limit` codes (the read shows only the allowance); Claude's `billing_error` and a `rate_limit` message with no rejected rate-limit event; every limit matched by wording alone. Copilot Remote's limits are never read. A window that disappears from the read after a plan change (a per-model weekly limit the new plan doesn't have) counts as missing data, not room. After a run is refused on a window a read had lifted, a second plan change inside the same window is picked up only at the reset time or with "Try every backend again". Not checked against live provider reads: how far each usage endpoint trails a refusal, and whether 5% is the right margin for each |

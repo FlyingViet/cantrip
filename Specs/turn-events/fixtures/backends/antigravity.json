@@ -1,0 +1,88 @@
+{
+  "backend": "Antigravity",
+  "sources": {
+    "recorded": "agy 1.6.4 stream-json, a real used-up quota and a real refused model; IDs, paths and tool lists removed",
+    "repo": "The stream and transcript shapes this repo's Antigravity tests already replay, with the transcript keys seen in agy's own files: no normal turn could be recorded while the quota was used up"
+  },
+  "cases": {
+    "text.streamed": {"source": "repo", "wire": [
+      {"event": "init", "conversation_id": "conversation-1", "init": {"model": "gemini-3.1-pro-high"}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 1, "state": "ACTIVE", "step_type": "agent_response", "text_delta": "The check "}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 1, "state": "DONE", "step_type": "agent_response", "text_delta": "ran."}},
+      {"event": "result", "result": {"conversation_id": "conversation-1", "status": "SUCCESS", "response": "The check ran.", "duration_seconds": 1, "num_turns": 1, "usage": {"input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 0}}}
+    ]},
+    "text.paragraphs": {"source": "repo", "wire": [
+      {"event": "init", "conversation_id": "conversation-1", "init": {"model": "gemini-3.1-pro-high"}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 1, "state": "ACTIVE", "step_type": "agent_response", "text_delta": "Running "}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 1, "state": "DONE", "step_type": "agent_response", "text_delta": "the check."}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 2, "state": "ACTIVE", "step_type": "tool", "tool_info": {"name": "run_command", "parameters": {"CommandLine": "echo contract-check", "Cwd": "/work"}}}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 2, "state": "DONE", "step_type": "tool", "tool_info": {"name": "run_command", "parameters": {"CommandLine": "echo contract-check", "Cwd": "/work"}, "output": "contract-check\n"}}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 3, "state": "ACTIVE", "step_type": "agent_response", "text_delta": "The check "}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 3, "state": "DONE", "step_type": "agent_response", "text_delta": "ran."}},
+      {"event": "result", "result": {"conversation_id": "conversation-1", "status": "SUCCESS", "response": "The check ran.", "duration_seconds": 1, "num_turns": 1, "usage": {"input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 0}}}
+    ]},
+    "thinking.streamed": {"source": "repo", "wire": [
+      {"event": "init", "conversation_id": "conversation-1", "init": {"model": "gemini-3.1-pro-high"}},
+      {"$transcript": {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "content": "Run the check."}},
+      {"$transcript": {"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "content": "The check ran.", "thinking": "Checking the number first."}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 1, "state": "ACTIVE", "step_type": "agent_response", "text_delta": "The check "}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 1, "state": "DONE", "step_type": "agent_response", "text_delta": "ran."}},
+      {"event": "result", "result": {"conversation_id": "conversation-1", "status": "SUCCESS", "response": "The check ran.", "duration_seconds": 1, "num_turns": 1, "usage": {"input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 0}}}
+    ]},
+    "tool.succeeds": {"source": "repo", "wire": [
+      {"event": "init", "conversation_id": "conversation-1", "init": {"model": "gemini-3.1-pro-high"}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 1, "state": "ACTIVE", "step_type": "tool", "tool_info": {"name": "run_command", "parameters": {"CommandLine": "echo contract-check", "Cwd": "/work"}}}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 1, "state": "DONE", "step_type": "tool", "tool_info": {"name": "run_command", "parameters": {"CommandLine": "echo contract-check", "Cwd": "/work"}, "output": "contract-check\n"}}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 2, "state": "ACTIVE", "step_type": "agent_response", "text_delta": "The check "}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 2, "state": "DONE", "step_type": "agent_response", "text_delta": "ran."}},
+      {"event": "result", "result": {"conversation_id": "conversation-1", "status": "SUCCESS", "response": "The check ran.", "duration_seconds": 1, "num_turns": 1, "usage": {"input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 0}}}
+    ]},
+    "tool.fails": {"source": "repo", "wire": [
+      {"event": "init", "conversation_id": "conversation-1", "init": {"model": "gemini-3.1-pro-high"}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 1, "state": "ACTIVE", "step_type": "tool", "tool_info": {"name": "run_command", "parameters": {"CommandLine": "cat missing-file.txt", "Cwd": "/work"}}}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 1, "state": "ERROR", "step_type": "tool", "tool_info": {"name": "run_command", "parameters": {"CommandLine": "cat missing-file.txt", "Cwd": "/work"}, "error": {"message": "cat: missing-file.txt: No such file or directory"}}}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 2, "state": "DONE", "step_type": "agent_response", "text_delta": "The file is missing."}},
+      {"event": "result", "result": {"conversation_id": "conversation-1", "status": "SUCCESS", "response": "The file is missing.", "duration_seconds": 1, "num_turns": 1, "usage": {"input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 0}}}
+    ]},
+    "usage.turn": {"source": "repo", "wire": [
+      {"event": "init", "conversation_id": "conversation-1", "init": {"model": "gemini-3.1-pro-high"}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 1, "state": "ACTIVE", "step_type": "agent_response", "text_delta": "The check "}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 1, "state": "DONE", "step_type": "agent_response", "text_delta": "ran."}},
+      {"event": "result", "result": {"conversation_id": "conversation-1", "status": "SUCCESS", "response": "The check ran.", "duration_seconds": 1, "num_turns": 1, "usage": {"input_tokens": 1000, "output_tokens": 90, "thinking_tokens": 0, "cache_read_tokens": 2000, "total_tokens": 3090}}}
+    ]},
+    "limits.reached": {"source": "recorded", "wire": [
+      {"event": "init", "conversation_id": "conversation-1", "init": {"model": "gemini-3.1-pro-high"}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 0, "state": "DONE", "step_type": "user_input"}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 1, "state": "DONE", "step_type": "error_message"}},
+      {"event": "result", "result": {"conversation_id": "conversation-1", "status": "ERROR", "response": "", "duration_seconds": 1, "num_turns": 1, "usage": {"input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 0}, "error": "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 46h36m50s.", "finished_reason": "error"}}
+    ]},
+    "stop.completed": {"source": "repo", "wire": [
+      {"event": "init", "conversation_id": "conversation-1", "init": {"model": "gemini-3.1-pro-high"}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 1, "state": "ACTIVE", "step_type": "agent_response", "text_delta": "The check "}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 1, "state": "DONE", "step_type": "agent_response", "text_delta": "ran."}},
+      {"event": "result", "result": {"conversation_id": "conversation-1", "status": "SUCCESS", "response": "The check ran.", "duration_seconds": 1, "num_turns": 1, "usage": {"input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 0}}}
+    ]},
+    "stop.cutShort": {"source": "repo", "wire": [
+      {"event": "init", "conversation_id": "conversation-1", "init": {"model": "gemini-3.1-pro-high"}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 1, "state": "ACTIVE", "step_type": "agent_response", "text_delta": "The check "}},
+      {"$exit": 0}
+    ]},
+    "error.refused": {"source": "recorded", "wire": [
+      {"event": "result", "result": {"conversation_id": "", "status": "ERROR", "response": "", "error": "invalid model selection (--model \"no-such-model\" --effort \"\"): model no-such-model is not recognized as a known model or custom model in settings"}}
+    ]},
+    "steering.midTurn": {"source": "repo", "wire": [
+      {"event": "init", "conversation_id": "conversation-1", "init": {"model": "gemini-3.1-pro-high"}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 1, "state": "DONE", "step_type": "agent_response", "text_delta": "Working on it."}},
+      {"$pause": 1},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 2, "state": "ACTIVE", "step_type": "agent_response", "text_delta": "Both files "}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 2, "state": "DONE", "step_type": "agent_response", "text_delta": "are checked."}},
+      {"event": "result", "result": {"conversation_id": "conversation-1", "status": "SUCCESS", "response": "Both files are checked.", "duration_seconds": 1, "num_turns": 1, "usage": {"input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 0}}}
+    ]},
+    "images.attached": {"source": "repo", "wire": [
+      {"event": "init", "conversation_id": "conversation-1", "init": {"model": "gemini-3.1-pro-high"}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 1, "state": "ACTIVE", "step_type": "agent_response", "text_delta": "The check "}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 1, "state": "DONE", "step_type": "agent_response", "text_delta": "ran."}},
+      {"event": "result", "result": {"conversation_id": "conversation-1", "status": "SUCCESS", "response": "The check ran.", "duration_seconds": 1, "num_turns": 1, "usage": {"input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 0}}}
+    ]}
+  }
+}

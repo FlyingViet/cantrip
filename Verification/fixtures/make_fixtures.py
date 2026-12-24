@@ -148,6 +148,33 @@ def build() -> dict:
         "recorded_bug": {"running_after_s": None, "repairs": []},
         "corrected": {"repairs": ["reregister"], "running_within_s": 50},
     }
+    files["backend_contract_defects.json"] = {
+        "id": "fixture-backend-contract",
+        "title": "What the backend adapters gave on the contract's cases before their fixes",
+        "provenance": "The contract suite's first run on the unfixed adapters, 2026-12-23. `outcome` holds only "
+                      "the parts that were wrong; the wire is the synthetic one in Specs/turn-events/fixtures/backends.",
+        "defects": [
+            {"ledger_entry": entry, "backend": backend, "case": case, "outcome": outcome}
+            for entry, backend, case, outcome in (
+                ("claude-thinking-empty", "Claude Code", "thinking.streamed", {"thinking": ""}),
+                ("copilot-failed-tool-without-reason", "Copilot", "tool.fails", {"tools": [
+                    {"id": "call", "state": "running", "command": None, "output": None},
+                    {"id": "call", "state": "failed", "command": None, "output": None}]}),
+                ("codex-limit-without-lift-time", "Codex", "limits.reached",
+                 {"limits": [{"code": "usageLimitExceeded", "lifts": False, "beforeEnd": True}]}),
+                ("attached-image-note-not-recognised", "Codex", "images.attached", {"image": "path"}),
+                ("attached-image-note-not-recognised", "Antigravity", "images.attached", {"image": "path"}),
+                ("antigravity-exit-without-result-was-success", "Antigravity", "stop.cutShort",
+                 {"ends": [{"kind": "done", "message": ""}]}),
+                ("local-model-usage-missing", "Local Model", "usage.turn", {"usage": []}),
+                ("local-model-paragraphs-run-together", "Local Model", "text.paragraphs",
+                 {"text": "Running the check.The check ran."}),
+                ("local-model-cut-stream-was-success", "Local Model", "stop.cutShort",
+                 {"ends": [{"kind": "done", "message": ""}]}),
+                ("local-model-error-without-reason", "Local Model", "error.refused",
+                 {"ends": [{"kind": "failure", "message": "Server returned HTTP 404"}]}),
+            )],
+    }
     return files
 
 

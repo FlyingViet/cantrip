@@ -97,6 +97,8 @@
   "suite-context-checkpoints": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ContextCheckpointXCTests: on the real ChatSession a long turn continues in a fresh backend session from its checkpoint as one run, one reply and one telemetry turn with its segments, as cantrip telemetry turns --json prints it; a held lease, background work, an unsupported backend and the setting put it off; an incomplete checkpoint is asked for once more and never costs the context; a checkpoint the agent worked past is not used; a task that finishes instead ends the turn; Home, Familiar and agents are exempt; a resume right after a checkpoint carries it"},
   "diff-reply-checkpoint-rows": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real Swift and browser splitters give the reference's text and numbered checkpoint rows on the shared replies (finished, still streaming, unclosed, quoted); clients that show the raw block, or fold it only once closed, are rejected"},
   "diff-turn-contract-fixtures": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real Swift ContextCheckpointMonitor replays all 23 shared normalized turn-event fixtures (Specs/turn-events/fixtures/turns.json) with the exact decisions, segments and checkpoint counts of the contract's independent reference engine"},
+  "fixture-backend-contract": {"tier": "REPLAY FIXTURE", "exercises": "real-code", "summary": "what the real Copilot, Claude Code, Codex, Antigravity and Local Model adapters made of the 12 cases, as BackendContractXCTests recorded it, judged again by an independent reference; the 10 outcomes the adapters gave before their fixes, put back one at a time, are each rejected"},
+  "suite-backend-contract": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "BackendContractXCTests: the 12 cases of Specs/turn-events/backend-contract.v1.json replayed through the real Copilot, Claude Code, Codex, Antigravity and Local Model adapters from Specs/turn-events/fixtures/backends/; each case passes or its item is declared unsupported in capabilities.v1.json, and a declared-unsupported item that works also fails. Negative controls in the suite: a missing case, an undeclared item, a wrong declaration and renamed protocol words"},
   "suite-turn-contract-conformance": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "TurnContractConformanceXCTests and BackendCheckpointConformanceXCTests: the checked-in turn-event contract and capability table match Swift's types and declarations, every event round-trips, the shared fixtures replay identically, and Claude Code, Codex, Copilot, Antigravity (MCP relay toolResult fallback) and ACP (host terminal toolResult fallback + estimated context) each pass their checkpoint conformance test"},
   "suite-tab-checks-running": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "TabChecksXCTests: on a real repository, a child's pre-merge gate marks the child and the parent whose queue it holds as Checks running while it runs, clears on failure and on a pass, a retry's card shows the running state instead of the failure it replaces, and a relaunch drops a stale running line"},
   "suite-handoff-proved-later": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "HandoffProvedLaterXCTests: on the real delegations, sessions and Upcoming a handoff with its finish line proved and later proofs open ends met plus waiting with nothing sent back; each proof has one Upcoming step however often Home refreshes; a due step runs Cantrip's own check of that one proof once and delivers no message; a cancelled step tells the handoff; stored items decode leniently; telemetry counts a waiting handoff apart from a failed one with first pass over graded handoffs only; cantrip handoffs --json has the Done when notes unless --no-notes"},
@@ -1437,9 +1439,98 @@
     "suite-closed-tab-upcoming",
     "contract-closed-tab-rehomes-upcoming"
    ]
+  },
+  {
+   "id": "claude-thinking-empty",
+   "title": "Claude Code's thinking steps were empty: the CLI sends thinking blocks without text unless `showThinkingSummaries` is on",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "fixed",
+   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-23, the suite on the old code: BACKEND CONTRACT FAIL Claude Code thinking.streamed: thinking is \"\", not \"Checking the number first.\". On the fixed code the case passes."},
+   "obligations": ["fixture-backend-contract", "suite-backend-contract"]
+  },
+  {
+   "id": "copilot-failed-tool-without-reason",
+   "title": "A Copilot tool call that failed before it had a result showed no reason: the SDK puts it only in `error.message`",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "fixed",
+   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-23, the suite on the old code: BACKEND CONTRACT FAIL Copilot tool.fails: the output is nil, without \"No such file\" (57 of 57 saved real failures had this shape). On the fixed code the case passes."},
+   "obligations": ["fixture-backend-contract", "suite-backend-contract"]
+  },
+  {
+   "id": "codex-limit-without-lift-time",
+   "title": "A Codex usage limit had no lift time when no rate-limit window was full, though the error said \"try again at …\"; Cantrip waited the default hour instead",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "fixed",
+   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-23, the suite on the old code: BACKEND CONTRACT FAIL Codex limits.reached: the usage limit doesn't say when it lifts, and the provider did. On the fixed code the case passes."},
+   "obligations": ["fixture-backend-contract", "suite-backend-contract"]
+  },
+  {
+   "id": "attached-image-note-not-recognised",
+   "title": "Codex and Antigravity missed attached pictures: the note Cantrip writes goes on after the path, so Codex got a path as text and Antigravity's copy was never made",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "fixed",
+   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-23, the suite on the old code: BACKEND CONTRACT FAIL Codex images.attached: the image went as path, declared image; Antigravity images.attached: the image went as path, declared copy. On the fixed code the case passes."},
+   "obligations": ["fixture-backend-contract", "suite-backend-contract"]
+  },
+  {
+   "id": "antigravity-exit-without-result-was-success",
+   "title": "An agy process that ended with status 0 before its result counted as a finished turn, so a cut-off reply looked complete",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "fixed",
+   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-23, the suite on the old code: BACKEND CONTRACT FAIL Antigravity stop.cutShort: ended with done , not failure. On the fixed code the case passes."},
+   "obligations": ["fixture-backend-contract", "suite-backend-contract"]
+  },
+  {
+   "id": "local-model-usage-missing",
+   "title": "Local Model turns reported no token usage: servers count a streamed reply only when asked with `stream_options.include_usage`",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "fixed",
+   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-23, the suite on the old code: BACKEND CONTRACT FAIL Local Model usage.turn: no usage was reported. On the fixed code the case passes."},
+   "obligations": ["fixture-backend-contract", "suite-backend-contract"]
+  },
+  {
+   "id": "local-model-paragraphs-run-together",
+   "title": "Local Model text before and after a tool call ran together in one sentence",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "fixed",
+   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-23, the suite on the old code: BACKEND CONTRACT FAIL Local Model text.paragraphs: text is \"Running the check.The check ran.\". On the fixed code the case passes."},
+   "obligations": ["fixture-backend-contract", "suite-backend-contract"]
+  },
+  {
+   "id": "local-model-cut-stream-was-success",
+   "title": "A Local Model stream that broke off before `[DONE]` or a finish reason counted as a finished reply",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "fixed",
+   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-23, the suite on the old code: BACKEND CONTRACT FAIL Local Model stop.cutShort: ended with done , not failure. On the fixed code the case passes."},
+   "obligations": ["fixture-backend-contract", "suite-backend-contract"]
+  },
+  {
+   "id": "local-model-error-without-reason",
+   "title": "A refusal from the local server showed only its HTTP status, not what the server said",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "fixed",
+   "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-23, the suite on the old code: BACKEND CONTRACT FAIL Local Model error.refused: the failure is \"Server returned HTTP 404\", without \"no-such-model\". On the fixed code the case passes."},
+   "obligations": ["fixture-backend-contract", "suite-backend-contract"]
+  },
+  {
+   "id": "backends-drifted-unnoticed",
+   "title": "Nothing said what every agent backend must do, so backends drifted apart unnoticed: one contract, one capability table and one replay now cover Copilot, Claude Code, Codex, Antigravity and Local Model (test infrastructure; also keeps tests out of the real `~/.gemini/config/hooks.json`)",
+   "refs": {"handoffs": [], "commits": []},
+   "status": "fixed",
+   "install": {"host": "n/a", "clients": "n/a", "evidence": "2026-12-23: the first run found 9 defects in 5 backends (Copilot 11/12, Claude Code 11/12, Codex 10/12, Local Model 8/12; Antigravity 7/12, of which 3 were the replay not asking the tool hook). An early run also wrote a test path into the real agy hook file; it was restored and testTheHookFileIsTheTestsOwn covers it."},
+   "obligations": ["fixture-backend-contract", "suite-backend-contract", "suite-make-check"]
   }
  ],
  "unresolved_failures": [
+  {"id": "claude-thinking-empty-pending-install", "entry": "claude-thinking-empty", "kind": "external wait", "summary": "The installed host still shows no thinking text from Claude Code.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "After an install, a Claude Code turn with thinking shows its summary."},
+  {"id": "copilot-failed-tool-without-reason-pending-install", "entry": "copilot-failed-tool-without-reason", "kind": "external wait", "summary": "The installed host still shows a failed Copilot tool without its reason.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "After an install, a failed Copilot tool step shows the error text."},
+  {"id": "codex-limit-without-lift-time-pending-install", "entry": "codex-limit-without-lift-time", "kind": "external wait", "summary": "The installed host still uses the default cooldown for such a limit.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "After an install, a real Codex refusal that names a time is lifted at that time."},
+  {"id": "attached-image-note-not-recognised-pending-install", "entry": "attached-image-note-not-recognised", "kind": "external wait", "summary": "The installed host still sends attached pictures to Codex and Antigravity as a path.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "After an install, a picture attached in a Codex tab arrives as an image."},
+  {"id": "antigravity-exit-without-result-was-success-pending-install", "entry": "antigravity-exit-without-result-was-success", "kind": "external wait", "summary": "The installed host still ends such a turn as finished.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "After an install, a run that ends early shows as failed."},
+  {"id": "local-model-usage-missing-pending-install", "entry": "local-model-usage-missing", "kind": "external wait", "summary": "The installed host still shows no usage for Local Model turns.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "After an install, a turn on a real local server shows its tokens."},
+  {"id": "local-model-paragraphs-run-together-pending-install", "entry": "local-model-paragraphs-run-together", "kind": "external wait", "summary": "The installed host still joins the two texts.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "After an install, a Local Model reply with a tool call has two paragraphs."},
+  {"id": "local-model-cut-stream-was-success-pending-install", "entry": "local-model-cut-stream-was-success", "kind": "external wait", "summary": "The installed host still shows a cut-off reply as finished.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "After an install, stopping the local server mid-reply shows a failure."},
+  {"id": "local-model-error-without-reason-pending-install", "entry": "local-model-error-without-reason", "kind": "external wait", "summary": "The installed host still shows only the status.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "After an install, a wrong model name shows the server's own message."},
   {"id": "closed-tab-steps-pending-install", "entry": "closed-tab-orphans-its-steps", "kind": "external wait", "summary": "The installed host still sends a closed child tab's scheduled steps to Home without its name.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "After an install, a step scheduled by a child tab that closed after its merge reaches the parent tab with the child's name and branch."},
   {"id": "queue-wait-limit-pending-install", "entry": "queue-starved-by-back-to-back-waits", "kind": "external wait", "summary": "The installed host still holds independent queued handoffs for as long as a tab has a wait running.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "After an install, a handoff that depends on no running wait leaves the queue of a tab with back-to-back waits within about half an hour (host log: 'was held by this tab's waits')."},
   {"id": "steering-notes-pending-install", "entry": "steering-notes-lost-at-checkpoint", "kind": "external wait", "summary": "The installed host still drops a steering note that arrives while a checkpoint is being written.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "After an install, a real steering note shows in cantrip tab read with whether it was read, and in the next checkpoint's context."},

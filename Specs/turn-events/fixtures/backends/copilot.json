@@ -1,0 +1,104 @@
+{
+  "backend": "Copilot",
+  "sources": {
+    "recorded": "Copilot CLI 1.0.129, a real used-up quota; request IDs removed",
+    "schema": "Copilot's own session-events schema (1.0.129), with the field sets seen in saved sessions: no normal turn could be recorded while the quota was used up",
+    "repo": "The connection loss Cantrip's session bridge watches for"
+  },
+  "cases": {
+    "text.streamed": {"source": "schema", "wire": [
+      {"type": "assistant.turn_start", "id": "event-1", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"turnId": "0"}},
+      {"type": "assistant.message_delta", "id": "event-2", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-1", "deltaContent": "The check "}},
+      {"type": "assistant.message_delta", "id": "event-3", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-1", "deltaContent": "ran."}},
+      {"type": "assistant.message", "id": "event-4", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-1", "content": "The check ran.", "toolRequests": []}},
+      {"type": "session.idle", "id": "event-5", "timestamp": "2026-01-01T00:00:00.000Z", "data": {}}
+    ]},
+    "text.paragraphs": {"source": "schema", "wire": [
+      {"type": "assistant.turn_start", "id": "event-6", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"turnId": "0"}},
+      {"type": "assistant.message_delta", "id": "event-7", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-1", "deltaContent": "Running "}},
+      {"type": "assistant.message_delta", "id": "event-8", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-1", "deltaContent": "the check."}},
+      {"type": "assistant.message", "id": "event-9", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-1", "content": "Running the check.", "toolRequests": []}},
+      {"type": "tool.execution_start", "id": "event-10", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"toolCallId": "call-1", "toolName": "bash", "arguments": {"command": "echo contract-check", "description": "Run the check"}}},
+      {"type": "tool.execution_complete", "id": "event-11", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"toolCallId": "call-1", "success": true, "result": {"content": "contract-check\n<exited with exit code 0>", "detailedContent": "contract-check\n<exited with exit code 0>"}}},
+      {"type": "assistant.message_delta", "id": "event-12", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-2", "deltaContent": "The check "}},
+      {"type": "assistant.message_delta", "id": "event-13", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-2", "deltaContent": "ran."}},
+      {"type": "assistant.message", "id": "event-14", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-2", "content": "The check ran.", "toolRequests": []}},
+      {"type": "session.idle", "id": "event-15", "timestamp": "2026-01-01T00:00:00.000Z", "data": {}}
+    ]},
+    "thinking.streamed": {"source": "schema", "wire": [
+      {"type": "assistant.turn_start", "id": "event-16", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"turnId": "0"}},
+      {"type": "assistant.reasoning_delta", "id": "event-17", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"reasoningId": "r-1", "deltaContent": "Checking the "}},
+      {"type": "assistant.reasoning_delta", "id": "event-18", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"reasoningId": "r-1", "deltaContent": "number first."}},
+      {"type": "assistant.reasoning", "id": "event-19", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"reasoningId": "r-1", "content": "Checking the number first."}},
+      {"type": "assistant.message_delta", "id": "event-20", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-1", "deltaContent": "The check "}},
+      {"type": "assistant.message_delta", "id": "event-21", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-1", "deltaContent": "ran."}},
+      {"type": "assistant.message", "id": "event-22", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-1", "content": "The check ran.", "toolRequests": []}},
+      {"type": "session.idle", "id": "event-23", "timestamp": "2026-01-01T00:00:00.000Z", "data": {}}
+    ]},
+    "tool.succeeds": {"source": "schema", "wire": [
+      {"type": "assistant.turn_start", "id": "event-24", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"turnId": "0"}},
+      {"type": "tool.execution_start", "id": "event-25", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"toolCallId": "call-1", "toolName": "bash", "arguments": {"command": "echo contract-check", "description": "Run the check"}}},
+      {"type": "tool.execution_complete", "id": "event-26", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"toolCallId": "call-1", "success": true, "result": {"content": "contract-check\n<exited with exit code 0>", "detailedContent": "contract-check\n<exited with exit code 0>"}}},
+      {"type": "assistant.message_delta", "id": "event-27", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-1", "deltaContent": "The check "}},
+      {"type": "assistant.message_delta", "id": "event-28", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-1", "deltaContent": "ran."}},
+      {"type": "assistant.message", "id": "event-29", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-1", "content": "The check ran.", "toolRequests": []}},
+      {"type": "session.idle", "id": "event-30", "timestamp": "2026-01-01T00:00:00.000Z", "data": {}}
+    ]},
+    "tool.fails": {"source": "schema", "wire": [
+      {"type": "assistant.turn_start", "id": "event-31", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"turnId": "0"}},
+      {"type": "tool.execution_start", "id": "event-32", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"toolCallId": "call-1", "toolName": "view", "arguments": {"path": "missing-file.txt"}}},
+      {"type": "tool.execution_complete", "id": "event-33", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"toolCallId": "call-1", "success": false, "error": {"message": "missing-file.txt: No such file or directory", "code": "failure"}}},
+      {"type": "assistant.message_delta", "id": "event-34", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-1", "deltaContent": "The file is missing."}},
+      {"type": "assistant.message", "id": "event-35", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-1", "content": "The file is missing.", "toolRequests": []}},
+      {"type": "session.idle", "id": "event-36", "timestamp": "2026-01-01T00:00:00.000Z", "data": {}}
+    ]},
+    "usage.turn": {"source": "schema", "wire": [
+      {"type": "assistant.turn_start", "id": "event-37", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"turnId": "0"}},
+      {"type": "assistant.usage", "id": "event-38", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"model": "gpt-5.6-sol", "inputTokens": 1200, "outputTokens": 40, "cacheReadTokens": 800}},
+      {"type": "tool.execution_start", "id": "event-39", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"toolCallId": "call-1", "toolName": "bash", "arguments": {"command": "echo contract-check", "description": "Run the check"}}},
+      {"type": "tool.execution_complete", "id": "event-40", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"toolCallId": "call-1", "success": true, "result": {"content": "contract-check\n<exited with exit code 0>", "detailedContent": "contract-check\n<exited with exit code 0>"}}},
+      {"type": "assistant.usage", "id": "event-41", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"model": "gpt-5.6-sol", "inputTokens": 1800, "outputTokens": 50, "cacheReadTokens": 1200}},
+      {"type": "assistant.message_delta", "id": "event-42", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-1", "deltaContent": "The check "}},
+      {"type": "assistant.message_delta", "id": "event-43", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-1", "deltaContent": "ran."}},
+      {"type": "assistant.message", "id": "event-44", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-1", "content": "The check ran.", "toolRequests": []}},
+      {"type": "session.idle", "id": "event-45", "timestamp": "2026-01-01T00:00:00.000Z", "data": {}}
+    ]},
+    "limits.reached": {"source": "recorded", "wire": [
+      {"type": "assistant.turn_start", "id": "event-46", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"turnId": "0"}},
+      {"type": "session.error", "id": "event-47", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"errorType": "quota", "errorCode": "quota_exceeded", "statusCode": 402, "message": "You have exceeded your monthly quota", "providerErrorCode": "quota_exceeded", "providerErrorType": "websocket_error"}}
+    ]},
+    "stop.completed": {"source": "schema", "wire": [
+      {"type": "assistant.turn_start", "id": "event-48", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"turnId": "0"}},
+      {"type": "assistant.message_delta", "id": "event-49", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-1", "deltaContent": "The check "}},
+      {"type": "assistant.message_delta", "id": "event-50", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-1", "deltaContent": "ran."}},
+      {"type": "assistant.message", "id": "event-51", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-1", "content": "The check ran.", "toolRequests": []}},
+      {"type": "session.idle", "id": "event-52", "timestamp": "2026-01-01T00:00:00.000Z", "data": {}}
+    ]},
+    "stop.cutShort": {"source": "repo", "wire": [
+      {"type": "assistant.turn_start", "id": "event-53", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"turnId": "0"}},
+      {"type": "assistant.message_delta", "id": "event-54", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-1", "deltaContent": "The check "}},
+      {"$exit": 0}
+    ]},
+    "error.refused": {"source": "schema", "wire": [
+      {"type": "assistant.turn_start", "id": "event-55", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"turnId": "0"}},
+      {"type": "session.error", "id": "event-56", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"errorType": "query", "statusCode": 400, "message": "The requested model no-such-model is not supported."}}
+    ]},
+    "steering.midTurn": {"source": "schema", "wire": [
+      {"type": "assistant.turn_start", "id": "event-57", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"turnId": "0"}},
+      {"type": "assistant.message_delta", "id": "event-58", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-1", "deltaContent": "Working on it."}},
+      {"type": "assistant.message", "id": "event-59", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-1", "content": "Working on it.", "toolRequests": []}},
+      {"$await": "steer"},
+      {"type": "assistant.message_delta", "id": "event-60", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-2", "deltaContent": "Both files "}},
+      {"type": "assistant.message_delta", "id": "event-61", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-2", "deltaContent": "are checked."}},
+      {"type": "assistant.message", "id": "event-62", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-2", "content": "Both files are checked.", "toolRequests": []}},
+      {"type": "session.idle", "id": "event-63", "timestamp": "2026-01-01T00:00:00.000Z", "data": {}}
+    ]},
+    "images.attached": {"source": "schema", "wire": [
+      {"type": "assistant.turn_start", "id": "event-64", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"turnId": "0"}},
+      {"type": "assistant.message_delta", "id": "event-65", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-1", "deltaContent": "The check "}},
+      {"type": "assistant.message_delta", "id": "event-66", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-1", "deltaContent": "ran."}},
+      {"type": "assistant.message", "id": "event-67", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-1", "content": "The check ran.", "toolRequests": []}},
+      {"type": "session.idle", "id": "event-68", "timestamp": "2026-01-01T00:00:00.000Z", "data": {}}
+    ]}
+  }
+}

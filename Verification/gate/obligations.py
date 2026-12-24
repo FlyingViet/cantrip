@@ -22,7 +22,7 @@ VERIFICATION = Path(__file__).resolve().parent.parent
 if str(VERIFICATION) not in sys.path:
     sys.path.insert(0, str(VERIFICATION))
 
-from reference import (context_checkpoints, duo_sdk_settings, engine_recovery, familiar_approvals,  # noqa: E402
+from reference import (backend_contract, context_checkpoints, duo_sdk_settings, engine_recovery, familiar_approvals,  # noqa: E402
                        familiar_roundups, handoff_proved_later, host_command_caller, limit_phrases, model_scoped_limits, replay_window,
                        reply_checkpoints, space_publishing, turn_contract)
 from specs import engine  # noqa: E402
@@ -929,6 +929,26 @@ def replay_fixtures(swift: Optional[dict]) -> List[Result]:
     except (OSError, ValueError, KeyError, TypeError) as error:
         results.append(Result("fixture-engine-stale-launch-constraint", "REPLAY FIXTURE", False, f"fixture unusable: {error}",
                               Control("the incident as it went", False, "fixture unusable")))
+
+    oid, title = "fixture-backend-contract", "each outcome the adapters gave before their fixes, put back into the recording"
+    try:
+        fixture = _load("backend_contract_defects.json")
+        specs = VERIFICATION.parent / "Specs" / "turn-events"
+        contract = json.loads((specs / "backend-contract.v1.json").read_text())
+        table = json.loads((specs / "capabilities.v1.json").read_text())["backendContract"]
+        outcomes = (((swift or {}).get("artifacts") or {}).get("backend_contract.json") or {}).get("outcomes") or {}
+        bad = backend_contract.problems(contract, table, outcomes) if outcomes else ["no recording of the real adapters"]
+        defects = fixture["defects"]
+        missed = backend_contract.accepted_defects(contract, table, outcomes, defects)
+        results.append(Result(
+            oid, "REPLAY FIXTURE", not bad,
+            f"{len(contract['cases'])} cases through the real adapters of {', '.join(outcomes)}: every outcome is what the "
+            f"contract expects or the capability table declares" if not bad else "; ".join(bad[:5]),
+            Control(title, bool(defects) and not missed,
+                    f"all {len(defects)} rejected, each at its own backend and case" if not missed else "; ".join(missed[:5])),
+            suite="swift-host"))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        results.append(Result(oid, "REPLAY FIXTURE", False, f"fixture unusable: {error}", Control(title, False, "fixture unusable")))
     return results
 
 
@@ -1099,6 +1119,10 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "the normalized turn-event contract, capability table, shared fixture replay and per-backend checkpoint "
               "conformance across Claude Code, Codex, Copilot, Antigravity (MCP relay toolResult fallback) and ACP "
               "(host terminal toolResult fallback + estimated context)"),
+        suite("suite-backend-contract", ["BackendContractXCTests"],
+              "one contract (text, thinking, tools, usage, limits, stop reason, error, steering, images) replayed from "
+              "sanitized wire through the real adapters of Copilot, Claude Code, Codex, Antigravity and Local Model; a "
+              "missing case, an undeclared item, a wrong declaration and renamed protocol words are each caught"),
         suite("suite-tab-checks-running", ["TabChecksXCTests"],
               "a child's merge gate on a real repository marks the child and the parent it holds as Checks running "
               "while it runs, clears on failure and on a pass, and a retry's card shows the running state instead of "

@@ -1,0 +1,121 @@
+{
+ "defects": [
+  {
+   "backend": "Claude Code",
+   "case": "thinking.streamed",
+   "ledger_entry": "claude-thinking-empty",
+   "outcome": {
+    "thinking": ""
+   }
+  },
+  {
+   "backend": "Copilot",
+   "case": "tool.fails",
+   "ledger_entry": "copilot-failed-tool-without-reason",
+   "outcome": {
+    "tools": [
+     {
+      "command": null,
+      "id": "call",
+      "output": null,
+      "state": "running"
+     },
+     {
+      "command": null,
+      "id": "call",
+      "output": null,
+      "state": "failed"
+     }
+    ]
+   }
+  },
+  {
+   "backend": "Codex",
+   "case": "limits.reached",
+   "ledger_entry": "codex-limit-without-lift-time",
+   "outcome": {
+    "limits": [
+     {
+      "beforeEnd": true,
+      "code": "usageLimitExceeded",
+      "lifts": false
+     }
+    ]
+   }
+  },
+  {
+   "backend": "Codex",
+   "case": "images.attached",
+   "ledger_entry": "attached-image-note-not-recognised",
+   "outcome": {
+    "image": "path"
+   }
+  },
+  {
+   "backend": "Antigravity",
+   "case": "images.attached",
+   "ledger_entry": "attached-image-note-not-recognised",
+   "outcome": {
+    "image": "path"
+   }
+  },
+  {
+   "backend": "Antigravity",
+   "case": "stop.cutShort",
+   "ledger_entry": "antigravity-exit-without-result-was-success",
+   "outcome": {
+    "ends": [
+     {
+      "kind": "done",
+      "message": ""
+     }
+    ]
+   }
+  },
+  {
+   "backend": "Local Model",
+   "case": "usage.turn",
+   "ledger_entry": "local-model-usage-missing",
+   "outcome": {
+    "usage": []
+   }
+  },
+  {
+   "backend": "Local Model",
+   "case": "text.paragraphs",
+   "ledger_entry": "local-model-paragraphs-run-together",
+   "outcome": {
+    "text": "Running the check.The check ran."
+   }
+  },
+  {
+   "backend": "Local Model",
+   "case": "stop.cutShort",
+   "ledger_entry": "local-model-cut-stream-was-success",
+   "outcome": {
+    "ends": [
+     {
+      "kind": "done",
+      "message": ""
+     }
+    ]
+   }
+  },
+  {
+   "backend": "Local Model",
+   "case": "error.refused",
+   "ledger_entry": "local-model-error-without-reason",
+   "outcome": {
+    "ends": [
+     {
+      "kind": "failure",
+      "message": "Server returned HTTP 404"
+     }
+    ]
+   }
+  }
+ ],
+ "id": "fixture-backend-contract",
+ "provenance": "The contract suite's first run on the unfixed adapters, 2026-12-23. `outcome` holds only the parts that were wrong; the wire is the synthetic one in Specs/turn-events/fixtures/backends.",
+ "title": "What the backend adapters gave on the contract's cases before their fixes"
+}

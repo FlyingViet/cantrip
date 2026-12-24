@@ -2238,6 +2238,30 @@
       }
     },
     {
+      "id": "macos-backend-contract",
+      "platform": "macos",
+      "title": "Every Agent Backend Keeps One Contract (Text, Thinking, Tools, Usage, Limits, Stop, Errors, Steering, Images)",
+      "ownerPaths": [
+        "Specs/turn-events/backend-contract.v1.json",
+        "Specs/turn-events/capabilities.v1.json",
+        "Specs/turn-events/replay_agent.py",
+        "Tests/DuplexVoiceTests/BackendContractXCTests.swift",
+        "Scripts/backend_contract.py",
+        "Sources/Cantrip/Backends/OpenAICompatibleBackend.swift"
+      ],
+      "navigation": "make test-backend-contract prints the table of contract items by backend and one summary line with each backend's case count.",
+      "driver": "shell-test",
+      "spec": {
+        "command": ["python3", "Scripts/backend_contract.py"]
+      },
+      "proof": {
+        "assertions": [
+          "The 12 contract cases replay through the real Copilot, Claude Code, Codex, Antigravity and Local Model adapters; each passes or its item is declared unsupported with a reason",
+          "A missing case, an undeclared item, a wrong declaration or a renamed protocol word fails the suite and make check"
+        ]
+      }
+    },
+    {
       "id": "macos-handoff-resume",
       "platform": "macos",
       "title": "Home Handoffs Follow a Failed Run's Resume (Record, Card, History & Done-When)",

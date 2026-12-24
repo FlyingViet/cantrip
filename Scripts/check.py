@@ -1756,6 +1756,47 @@ def check_turn_contract(root: Path) -> list[Finding]:
 
 
 # ---------------------------------------------------------------------------
+# Rule 12b: One contract for every agent backend (`backend-contract`)
+# ---------------------------------------------------------------------------
+BACKEND_CONTRACT_FIX = (
+    "Fix the adapter, or record the backend's new wire in Specs/turn-events/fixtures/backends/. Declare an item unsupported in "
+    "`capabilities.v1.json` only if the backend truly lacks it (BACKEND-ONBOARDING.md, section 7)."
+)
+
+
+def _backend_contract(root: Path):
+    import importlib.util
+
+    path = root / "Scripts/backend_contract.py"
+    spec = importlib.util.spec_from_file_location("cantrip_backend_contract", path)
+    if not path.exists() or spec is None or spec.loader is None:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def check_backend_contract(root: Path, run_swift: bool = False) -> tuple[list[Finding], list[str]]:
+    """The contract's files everywhere, and the replay through the real adapters where Swift runs."""
+    if not (root / TURN_CONTRACT).exists():
+        return [], []
+    contract = _backend_contract(root)
+    if contract is None:
+        return [Finding("backend-contract", "Scripts/backend_contract.py", None, "The backend contract check is missing.", BACKEND_CONTRACT_FIX)], []
+    findings = [Finding("backend-contract", path, None, problem, BACKEND_CONTRACT_FIX) for path, problem in contract.static_problems(root)]
+    if findings or not run_swift:
+        return findings, []
+    if not contract.can_run(root):
+        return [], ["backend contract: files checked; the replay needs macOS"]
+    if os.environ.get("CANTRIP_BACKEND_CONTRACT_IN_GATE") == "1":
+        return [], ["backend contract: replayed by the gate's own suite-backend-contract"]
+    passed, _, summary, failures = contract.run_suite(root)
+    if passed:
+        return [], [summary]
+    return [Finding("backend-contract", contract.SUITE, None, line, BACKEND_CONTRACT_FIX) for line in failures + ([summary] if summary else [])], []
+
+
+# ---------------------------------------------------------------------------
 # Rule 13: A tuple binding whose closure reads a name the binding declares
 # ---------------------------------------------------------------------------
 
@@ -1825,6 +1866,7 @@ def run_all_checks(
     require_typecheck_deps: bool = False,
     run_privacy: bool = True,
     privacy_script: Path | None = None,
+    run_swift: bool = False,
 ) -> tuple[list[Finding], list[str]]:
     findings: list[Finding] = []
     notes: list[str] = []
@@ -1841,6 +1883,9 @@ def run_all_checks(
     findings.extend(check_macos_fullsize_window_init(root))
     findings.extend(check_voice_mic_startup_auth(root))
     findings.extend(check_turn_contract(root))
+    bc_findings, bc_notes = check_backend_contract(root, run_swift=run_swift)
+    findings.extend(bc_findings)
+    notes.extend(bc_notes)
     findings.extend(check_swift_self_shadow(root))
     findings.extend(check_retired_mac_app(root))
 
@@ -1896,6 +1941,7 @@ def main(argv: Iterable[str] | None = None) -> int:
         force_typecheck=args.typecheck or os.environ.get("CANTRIP_CHECK_TYPECHECK") == "1",
         require_typecheck_deps=args.require_typecheck,
         run_privacy=not args.no_privacy,
+        run_swift=True,
     )
     elapsed_ms = int((time.monotonic() - t0) * 1000)
 

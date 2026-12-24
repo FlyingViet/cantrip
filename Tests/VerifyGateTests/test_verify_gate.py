@@ -265,7 +265,7 @@ class TraceConformanceTests(unittest.TestCase):
     def test_committed_fixtures_replay_as_recorded(self):
         for result in obligations.replay_fixtures(None):
             if result.id in ("fixture-individual-quota-phrase", "fixture-log-write-enospc",
-                             "fixture-engine-stale-launch-constraint"):
+                             "fixture-engine-stale-launch-constraint", "fixture-backend-contract"):
                 continue  # needs the Swift recording
             self.assertTrue(result.ok, f"{result.id}: {result.detail} / {result.control.detail}")
 
@@ -282,6 +282,48 @@ class TraceConformanceTests(unittest.TestCase):
         by_id = {r.id: r for r in obligations.replay_fixtures({"artifacts": {"log_write_failures.json": survived}})}
         self.assertTrue(by_id["fixture-log-write-enospc"].ok)
         self.assertFalse({r.id: r for r in obligations.replay_fixtures(None)}["fixture-log-write-enospc"].passed)
+
+    def test_backend_contract_judge_accepts_the_contract_and_rejects_every_old_defect(self):
+        specs = ROOT / "Specs/turn-events"
+        contract = json.loads((specs / "backend-contract.v1.json").read_text())
+        table = json.loads((specs / "capabilities.v1.json").read_text())["backendContract"]
+
+        def outcome(case, declared):
+            """An outcome that keeps the contract, written from the contract itself."""
+            want = case["expect"] if declared[case["item"]] is True else case["whenUnsupported"]
+            tool, steered = want.get("tool"), want.get("steered")
+            return {
+                "text": want.get("text", ""), "thinking": want.get("thinking", ""), "endsLast": True,
+                "ends": [{"kind": want["terminal"], "message": want.get("failureContains", "It stopped.")}],
+                "tools": [{"id": "1", "state": state, "command": tool.get("command"), "output": tool["outputContains"]}
+                          for state in ("running", tool["state"])] if tool else [],
+                "usage": [dict(want["usage"], complete=True)] if "usage" in want else [],
+                "limits": [{"code": "limit", "lifts": True, "beforeEnd": True}] if want.get("usageLimit") else [],
+                "steer": None if steered is None else "accepted" if steered else "notSent",
+                "image": declared["imageDelivery"] if want.get("imageReadable") else None,
+            }
+
+        outcomes = {name: {case["id"]: outcome(case, declared) for case in contract["cases"]}
+                    for name, declared in table["backends"].items()}
+
+        def run(rows):
+            swift = {"artifacts": {"backend_contract.json": {"outcomes": rows}}}
+            return {r.id: r for r in obligations.replay_fixtures(swift)}["fixture-backend-contract"]
+
+        self.assertTrue(run(outcomes).ok, run(outcomes).detail + run(outcomes).control.detail)
+        self.assertIn("all 10 rejected", run(outcomes).control.detail)
+        # A missing backend, a missing case and a declared gap that works after all each fail.
+        self.assertIn("Codex text.streamed: no recorded outcome", run({k: v for k, v in outcomes.items() if k != "Codex"}).detail)
+        lost = dict(outcomes, Copilot={k: v for k, v in outcomes["Copilot"].items() if k != "usage.turn"})
+        self.assertIn("Copilot usage.turn: no recorded outcome", run(lost).detail)
+        works = dict(outcomes, Antigravity=dict(outcomes["Antigravity"], **{"steering.midTurn": outcomes["Codex"]["steering.midTurn"]}))
+        self.assertIn("declared unsupported, but it works", run(works).detail)
+        self.assertFalse({r.id: r for r in obligations.replay_fixtures(None)}["fixture-backend-contract"].passed)
+        # Every bug the ledger calls fixed through this fixture has its old outcome in it.
+        defects = json.loads((ROOT / "Verification/fixtures/traces/backend_contract_defects.json").read_text())["defects"]
+        named = {e["id"] for e in json.loads((ROOT / "Verification/ledger.json").read_text())["entries"]
+                 if "fixture-backend-contract" in e["obligations"]}
+        self.assertEqual({d["ledger_entry"] for d in defects} | {"backends-drifted-unnoticed"}, named)
 
     def test_engine_recovery_reference_recovers_from_the_incident_and_the_old_rule_does_not(self):
         fixture = json.loads((ROOT / "Verification/fixtures/traces/engine_stale_launch_constraint.json").read_text())

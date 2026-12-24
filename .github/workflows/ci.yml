@@ -11,6 +11,7 @@ on:
       - "Tests/**"
       - "Clients/**"
       - "Scripts/**"
+      - "Specs/**"
       - "docs/**"
       - "Makefile"
       - "Package.swift"
@@ -23,6 +24,7 @@ on:
       - "Tests/**"
       - "Clients/**"
       - "Scripts/**"
+      - "Specs/**"
       - "docs/**"
       - "Makefile"
       - "Package.swift"
@@ -60,6 +62,8 @@ jobs:
         run: swift --version
       - name: Run SwiftPM host XCTests (DuplexVoice, MascotLibrary, WatchRoute)
         run: swift test
+      - name: Replay the backend contract (Copilot, Claude Code, Codex, Antigravity, Local Model)
+        run: make test-backend-contract
       - name: Run fast deterministic host suites
         run: make test-host-fast
 

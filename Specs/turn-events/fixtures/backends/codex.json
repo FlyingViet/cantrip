@@ -1,0 +1,95 @@
+{
+  "backend": "Codex",
+  "sources": {
+    "recorded": "codex-cli 0.180.0 app-server, a real used-up plan; IDs removed, the year in its message moved to 2100",
+    "schema": "Codex's own app-server protocol schema (codex-cli 0.180.0, v2): no normal turn could be recorded while the plan was used up",
+    "repo": "The shape this repo's Codex tests already replay"
+  },
+  "cases": {
+    "text.streamed": {"source": "schema", "wire": [
+      {"method": "item/agentMessage/delta", "params": {"threadId": "thread-1", "turnId": "turn-1", "itemId": "msg-1", "delta": "The check "}},
+      {"method": "item/agentMessage/delta", "params": {"threadId": "thread-1", "turnId": "turn-1", "itemId": "msg-1", "delta": "ran."}},
+      {"method": "item/completed", "params": {"threadId": "thread-1", "turnId": "turn-1", "item": {"type": "agentMessage", "id": "msg-1", "text": "The check ran."}}},
+      {"method": "turn/completed", "params": {"threadId": "thread-1", "turn": {"id": "turn-1", "items": [], "itemsView": "notLoaded", "status": "completed", "error": null}}}
+    ]},
+    "text.paragraphs": {"source": "schema", "wire": [
+      {"method": "item/agentMessage/delta", "params": {"threadId": "thread-1", "turnId": "turn-1", "itemId": "msg-1", "delta": "Running "}},
+      {"method": "item/agentMessage/delta", "params": {"threadId": "thread-1", "turnId": "turn-1", "itemId": "msg-1", "delta": "the check."}},
+      {"method": "item/completed", "params": {"threadId": "thread-1", "turnId": "turn-1", "item": {"type": "agentMessage", "id": "msg-1", "text": "Running the check."}}},
+      {"method": "item/started", "params": {"threadId": "thread-1", "turnId": "turn-1", "item": {"type": "commandExecution", "id": "exec-1", "command": "/bin/zsh -lc 'echo contract-check'", "commandActions": [], "cwd": "/work", "status": "inProgress", "aggregatedOutput": null, "exitCode": null}}},
+      {"method": "item/completed", "params": {"threadId": "thread-1", "turnId": "turn-1", "item": {"type": "commandExecution", "id": "exec-1", "command": "/bin/zsh -lc 'echo contract-check'", "commandActions": [], "cwd": "/work", "status": "completed", "aggregatedOutput": "contract-check\n", "exitCode": 0}}},
+      {"method": "item/agentMessage/delta", "params": {"threadId": "thread-1", "turnId": "turn-1", "itemId": "msg-2", "delta": "The check "}},
+      {"method": "item/agentMessage/delta", "params": {"threadId": "thread-1", "turnId": "turn-1", "itemId": "msg-2", "delta": "ran."}},
+      {"method": "item/completed", "params": {"threadId": "thread-1", "turnId": "turn-1", "item": {"type": "agentMessage", "id": "msg-2", "text": "The check ran."}}},
+      {"method": "turn/completed", "params": {"threadId": "thread-1", "turn": {"id": "turn-1", "items": [], "itemsView": "notLoaded", "status": "completed", "error": null}}}
+    ]},
+    "thinking.streamed": {"source": "schema", "wire": [
+      {"method": "item/reasoning/summaryTextDelta", "params": {"threadId": "thread-1", "turnId": "turn-1", "itemId": "rs-1", "summaryIndex": 0, "delta": "Checking the "}},
+      {"method": "item/reasoning/summaryTextDelta", "params": {"threadId": "thread-1", "turnId": "turn-1", "itemId": "rs-1", "summaryIndex": 0, "delta": "number first."}},
+      {"method": "item/completed", "params": {"threadId": "thread-1", "turnId": "turn-1", "item": {"type": "reasoning", "id": "rs-1", "summary": ["Checking the number first."]}}},
+      {"method": "item/agentMessage/delta", "params": {"threadId": "thread-1", "turnId": "turn-1", "itemId": "msg-1", "delta": "The check "}},
+      {"method": "item/agentMessage/delta", "params": {"threadId": "thread-1", "turnId": "turn-1", "itemId": "msg-1", "delta": "ran."}},
+      {"method": "item/completed", "params": {"threadId": "thread-1", "turnId": "turn-1", "item": {"type": "agentMessage", "id": "msg-1", "text": "The check ran."}}},
+      {"method": "turn/completed", "params": {"threadId": "thread-1", "turn": {"id": "turn-1", "items": [], "itemsView": "notLoaded", "status": "completed", "error": null}}}
+    ]},
+    "tool.succeeds": {"source": "schema", "wire": [
+      {"method": "item/started", "params": {"threadId": "thread-1", "turnId": "turn-1", "item": {"type": "commandExecution", "id": "exec-1", "command": "/bin/zsh -lc 'echo contract-check'", "commandActions": [], "cwd": "/work", "status": "inProgress", "aggregatedOutput": null, "exitCode": null}}},
+      {"method": "item/completed", "params": {"threadId": "thread-1", "turnId": "turn-1", "item": {"type": "commandExecution", "id": "exec-1", "command": "/bin/zsh -lc 'echo contract-check'", "commandActions": [], "cwd": "/work", "status": "completed", "aggregatedOutput": "contract-check\n", "exitCode": 0}}},
+      {"method": "item/agentMessage/delta", "params": {"threadId": "thread-1", "turnId": "turn-1", "itemId": "msg-1", "delta": "The check "}},
+      {"method": "item/agentMessage/delta", "params": {"threadId": "thread-1", "turnId": "turn-1", "itemId": "msg-1", "delta": "ran."}},
+      {"method": "item/completed", "params": {"threadId": "thread-1", "turnId": "turn-1", "item": {"type": "agentMessage", "id": "msg-1", "text": "The check ran."}}},
+      {"method": "turn/completed", "params": {"threadId": "thread-1", "turn": {"id": "turn-1", "items": [], "itemsView": "notLoaded", "status": "completed", "error": null}}}
+    ]},
+    "tool.fails": {"source": "schema", "wire": [
+      {"method": "item/started", "params": {"threadId": "thread-1", "turnId": "turn-1", "item": {"type": "commandExecution", "id": "exec-1", "command": "/bin/zsh -lc 'cat missing-file.txt'", "commandActions": [], "cwd": "/work", "status": "inProgress", "aggregatedOutput": null, "exitCode": null}}},
+      {"method": "item/completed", "params": {"threadId": "thread-1", "turnId": "turn-1", "item": {"type": "commandExecution", "id": "exec-1", "command": "/bin/zsh -lc 'cat missing-file.txt'", "commandActions": [], "cwd": "/work", "status": "failed", "aggregatedOutput": "cat: missing-file.txt: No such file or directory\n", "exitCode": 1}}},
+      {"method": "item/agentMessage/delta", "params": {"threadId": "thread-1", "turnId": "turn-1", "itemId": "msg-1", "delta": "The file is missing."}},
+      {"method": "item/completed", "params": {"threadId": "thread-1", "turnId": "turn-1", "item": {"type": "agentMessage", "id": "msg-1", "text": "The file is missing."}}},
+      {"method": "turn/completed", "params": {"threadId": "thread-1", "turn": {"id": "turn-1", "items": [], "itemsView": "notLoaded", "status": "completed", "error": null}}}
+    ]},
+    "usage.turn": {"source": "schema", "wire": [
+      {"method": "thread/tokenUsage/updated", "params": {"threadId": "thread-1", "turnId": "turn-1", "tokenUsage": {"last": {"inputTokens": 1200, "cachedInputTokens": 800, "outputTokens": 40, "reasoningOutputTokens": 0, "totalTokens": 1240}, "total": {"inputTokens": 1200, "cachedInputTokens": 800, "outputTokens": 40, "reasoningOutputTokens": 0, "totalTokens": 1240}, "modelContextWindow": 258400}}},
+      {"method": "item/started", "params": {"threadId": "thread-1", "turnId": "turn-1", "item": {"type": "commandExecution", "id": "exec-1", "command": "/bin/zsh -lc 'echo contract-check'", "commandActions": [], "cwd": "/work", "status": "inProgress", "aggregatedOutput": null, "exitCode": null}}},
+      {"method": "item/completed", "params": {"threadId": "thread-1", "turnId": "turn-1", "item": {"type": "commandExecution", "id": "exec-1", "command": "/bin/zsh -lc 'echo contract-check'", "commandActions": [], "cwd": "/work", "status": "completed", "aggregatedOutput": "contract-check\n", "exitCode": 0}}},
+      {"method": "thread/tokenUsage/updated", "params": {"threadId": "thread-1", "turnId": "turn-1", "tokenUsage": {"last": {"inputTokens": 1800, "cachedInputTokens": 1200, "outputTokens": 50, "reasoningOutputTokens": 0, "totalTokens": 1850}, "total": {"inputTokens": 1800, "cachedInputTokens": 1200, "outputTokens": 50, "reasoningOutputTokens": 0, "totalTokens": 1850}, "modelContextWindow": 258400}}},
+      {"method": "item/agentMessage/delta", "params": {"threadId": "thread-1", "turnId": "turn-1", "itemId": "msg-1", "delta": "The check "}},
+      {"method": "item/agentMessage/delta", "params": {"threadId": "thread-1", "turnId": "turn-1", "itemId": "msg-1", "delta": "ran."}},
+      {"method": "item/completed", "params": {"threadId": "thread-1", "turnId": "turn-1", "item": {"type": "agentMessage", "id": "msg-1", "text": "The check ran."}}},
+      {"method": "turn/completed", "params": {"threadId": "thread-1", "turn": {"id": "turn-1", "items": [], "itemsView": "notLoaded", "status": "completed", "error": null}}}
+    ]},
+    "limits.reached": {"source": "recorded", "wire": [
+      {"method": "account/rateLimits/updated", "params": {"rateLimits": {"limitId": "premium", "limitName": null, "primary": null, "secondary": null, "credits": {"hasCredits": false, "unlimited": false, "balance": null}, "planType": null, "rateLimitReachedType": null}}},
+      {"method": "error", "params": {"threadId": "thread-1", "turnId": "turn-1", "error": {"message": "You’ve hit your usage limit. To continue using Codex, start a free trial of Plus today (https://chatgpt.com/explore/plus), or try again at Jan 9th, 2100 10:53 AM.", "codexErrorInfo": "usageLimitExceeded", "additionalDetails": null}, "willRetry": false}},
+      {"method": "turn/completed", "params": {"threadId": "thread-1", "turn": {"id": "turn-1", "items": [], "itemsView": "notLoaded", "status": "failed", "error": {"message": "You’ve hit your usage limit. To continue using Codex, start a free trial of Plus today (https://chatgpt.com/explore/plus), or try again at Jan 9th, 2100 10:53 AM.", "codexErrorInfo": "usageLimitExceeded", "additionalDetails": null}}}}
+    ]},
+    "stop.completed": {"source": "schema", "wire": [
+      {"method": "item/agentMessage/delta", "params": {"threadId": "thread-1", "turnId": "turn-1", "itemId": "msg-1", "delta": "The check "}},
+      {"method": "item/agentMessage/delta", "params": {"threadId": "thread-1", "turnId": "turn-1", "itemId": "msg-1", "delta": "ran."}},
+      {"method": "item/completed", "params": {"threadId": "thread-1", "turnId": "turn-1", "item": {"type": "agentMessage", "id": "msg-1", "text": "The check ran."}}},
+      {"method": "turn/completed", "params": {"threadId": "thread-1", "turn": {"id": "turn-1", "items": [], "itemsView": "notLoaded", "status": "completed", "error": null}}}
+    ]},
+    "stop.cutShort": {"source": "repo", "wire": [
+      {"method": "item/agentMessage/delta", "params": {"threadId": "thread-1", "turnId": "turn-1", "itemId": "msg-1", "delta": "The check "}},
+      {"$exit": 0}
+    ]},
+    "error.refused": {"source": "schema", "wire": [
+      {"method": "error", "params": {"threadId": "thread-1", "turnId": "turn-1", "error": {"message": "The model `no-such-model` does not exist or you do not have access to it.", "codexErrorInfo": "badRequest", "additionalDetails": null}, "willRetry": false}},
+      {"method": "turn/completed", "params": {"threadId": "thread-1", "turn": {"id": "turn-1", "items": [], "itemsView": "notLoaded", "status": "failed", "error": {"message": "The model `no-such-model` does not exist or you do not have access to it.", "codexErrorInfo": "badRequest", "additionalDetails": null}}}}
+    ]},
+    "steering.midTurn": {"source": "schema", "wire": [
+      {"method": "item/agentMessage/delta", "params": {"threadId": "thread-1", "turnId": "turn-1", "itemId": "msg-1", "delta": "Working on it."}},
+      {"method": "item/completed", "params": {"threadId": "thread-1", "turnId": "turn-1", "item": {"type": "agentMessage", "id": "msg-1", "text": "Working on it."}}},
+      {"$await": "steer"},
+      {"method": "item/agentMessage/delta", "params": {"threadId": "thread-1", "turnId": "turn-1", "itemId": "msg-2", "delta": "Both files "}},
+      {"method": "item/agentMessage/delta", "params": {"threadId": "thread-1", "turnId": "turn-1", "itemId": "msg-2", "delta": "are checked."}},
+      {"method": "item/completed", "params": {"threadId": "thread-1", "turnId": "turn-1", "item": {"type": "agentMessage", "id": "msg-2", "text": "Both files are checked."}}},
+      {"method": "turn/completed", "params": {"threadId": "thread-1", "turn": {"id": "turn-1", "items": [], "itemsView": "notLoaded", "status": "completed", "error": null}}}
+    ]},
+    "images.attached": {"source": "schema", "wire": [
+      {"method": "item/agentMessage/delta", "params": {"threadId": "thread-1", "turnId": "turn-1", "itemId": "msg-1", "delta": "The check "}},
+      {"method": "item/agentMessage/delta", "params": {"threadId": "thread-1", "turnId": "turn-1", "itemId": "msg-1", "delta": "ran."}},
+      {"method": "item/completed", "params": {"threadId": "thread-1", "turnId": "turn-1", "item": {"type": "agentMessage", "id": "msg-1", "text": "The check ran."}}},
+      {"method": "turn/completed", "params": {"threadId": "thread-1", "turn": {"id": "turn-1", "items": [], "itemsView": "notLoaded", "status": "completed", "error": null}}}
+    ]}
+  }
+}
