@@ -30,6 +30,31 @@ enum ReplyVisibility {
     """
 }
 
+/// The pictures a prompt names, as the notes in it write them.
+enum AttachedImageNote {
+    private static let forms: [(prefix: String, ends: [String])] = [
+        // `ChatSession.consumeStagedContext` and `RemoteImageAttachments` go on after the path.
+        ("(Attached image: ", [" — view this image file", " - view this image file", ")"]),
+        ("[Attached image — read this file with your Read/view tool: ", ["]"]),
+    ]
+
+    /// Where each attached picture's path is in `prompt`, for the files that exist, in order.
+    static func pathRanges(in prompt: String) -> [Range<String.Index>] {
+        var found: [Range<String.Index>] = []
+        for form in forms {
+            var from = prompt.startIndex
+            while let start = prompt.range(of: form.prefix, range: from..<prompt.endIndex) {
+                from = start.upperBound
+                let line = prompt[from...].prefix { !$0.isNewline }
+                let path = form.ends.lazy.compactMap { line.range(of: $0) }.map { line.startIndex..<$0.lowerBound }
+                    .first { FileManager.default.fileExists(atPath: String(prompt[$0])) }
+                if let path { found.append(path) }
+            }
+        }
+        return found.sorted { $0.lowerBound < $1.lowerBound }
+    }
+}
+
 enum ToolActivityState: Equatable {
     case running
     case succeeded

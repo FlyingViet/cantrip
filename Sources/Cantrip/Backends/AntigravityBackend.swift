@@ -1454,42 +1454,25 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
         stateLock.withLock { sessionID ?? outputSessionKey }
     }
 
+    /// Copies the prompt's pictures into the session's output folder and names the copies instead.
     func stagePromptAttachments(in prompt: String, workdir: String) -> String {
-        let prefixes = [
-            "[Attached image — read this file with your Read/view tool: ",
-            "(Attached image: ",
-        ]
-        guard prefixes.contains(where: { prompt.contains($0) }) else { return prompt }
+        let paths = AttachedImageNote.pathRanges(in: prompt)
+        guard !paths.isEmpty else { return prompt }
         let fm = FileManager.default
         let destinationDir = RemoteGeneratedImages.sourceRoot
             .appendingPathComponent("agy-attachments/\(outputFolderID())", isDirectory: true)
         try? fm.createDirectory(at: destinationDir, withIntermediateDirectories: true)
 
         var rewritten = prompt
-        for (prefix, closeToken) in [
-            ("[Attached image — read this file with your Read/view tool: ", "]"),
-            ("(Attached image: ", ")"),
-        ] {
-            var searchRange = rewritten.startIndex..<rewritten.endIndex
-            while let prefixRange = rewritten.range(of: prefix, range: searchRange),
-                  let closeRange = rewritten.range(of: closeToken, range: prefixRange.upperBound..<rewritten.endIndex) {
-                let sourcePath = String(rewritten[prefixRange.upperBound..<closeRange.lowerBound])
-                let sourceURL = URL(fileURLWithPath: sourcePath)
-                if fm.fileExists(atPath: sourcePath) {
-                    let targetURL = destinationDir.appendingPathComponent(sourceURL.lastPathComponent)
-                    if sourceURL.standardizedFileURL != targetURL.standardizedFileURL {
-                        try? fm.removeItem(at: targetURL)
-                        try? fm.copyItem(at: sourceURL, to: targetURL)
-                    }
-                    if fm.fileExists(atPath: targetURL.path) {
-                        rewritten.replaceSubrange(prefixRange.upperBound..<closeRange.lowerBound, with: targetURL.path)
-                        let advance = rewritten.index(prefixRange.upperBound, offsetBy: targetURL.path.count, limitedBy: rewritten.endIndex) ?? rewritten.endIndex
-                        searchRange = advance..<rewritten.endIndex
-                        continue
-                    }
-                }
-                searchRange = closeRange.upperBound..<rewritten.endIndex
+        // Last first, so the earlier ranges stay valid.
+        for range in paths.reversed() {
+            let sourceURL = URL(fileURLWithPath: String(prompt[range]))
+            let targetURL = destinationDir.appendingPathComponent(sourceURL.lastPathComponent)
+            if sourceURL.standardizedFileURL != targetURL.standardizedFileURL {
+                try? fm.removeItem(at: targetURL)
+                try? fm.copyItem(at: sourceURL, to: targetURL)
             }
+            if fm.fileExists(atPath: targetURL.path) { rewritten.replaceSubrange(range, with: targetURL.path) }
         }
         return rewritten
     }

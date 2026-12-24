@@ -850,21 +850,9 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
 
     // MARK: - Helpers
 
-    private static let imagePrefixes = [("[Attached image — read this file with your Read/view tool: ", "]"), ("(Attached image: ", ")")]
-
     /// Images attached to the prompt, sent to Codex as images rather than paths to read.
     static func imagePaths(in prompt: String) -> [String] {
-        var paths: [String] = []
-        for (prefix, close) in imagePrefixes {
-            var range = prompt.startIndex..<prompt.endIndex
-            while let start = prompt.range(of: prefix, range: range),
-                  let end = prompt.range(of: close, range: start.upperBound..<prompt.endIndex) {
-                let path = String(prompt[start.upperBound..<end.lowerBound])
-                if FileManager.default.fileExists(atPath: path) { paths.append(path) }
-                range = end.upperBound..<prompt.endIndex
-            }
-        }
-        return paths
+        AttachedImageNote.pathRanges(in: prompt).map { String(prompt[$0]) }
     }
 
     static func textWithoutImages(_ prompt: String) -> String { prompt }
