@@ -43,6 +43,8 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
     private var finishReason: String?
     /// The server said its reply is complete (`[DONE]`; `finishReason` says it too).
     private var streamDone = false
+    /// The start of an error answer's body, which says what the server refused.
+    private var errorBody = Data()
     /// This turn has shown text, so a later message in it starts a new paragraph.
     private var turnHasText = false
     /// Tool-call fragments accumulated across SSE deltas, keyed by index.
@@ -157,6 +159,7 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
         sseBuffer = ""
         finishReason = nil
         streamDone = false
+        errorBody = Data()
         pendingToolCalls = [:]
 
         let base = (baseURLOverride ?? settings.localBaseURL).trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
@@ -281,6 +284,10 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
     // MARK: - URLSessionDataDelegate (SSE parsing)
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        if let http = dataTask.response as? HTTPURLResponse, http.statusCode >= 400 {
+            if errorBody.count < 65_536 { errorBody.append(data) }
+            return
+        }
         guard let chunk = String(data: data, encoding: .utf8) else { return }
         sseBuffer += chunk
         while let range = sseBuffer.range(of: "\n") {
@@ -350,7 +357,8 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
             return
         }
         if let http = task.response as? HTTPURLResponse, http.statusCode >= 400 {
-            onEvent?(.failure("Server returned HTTP \(http.statusCode)"))
+            let detail = Self.errorMessage(in: errorBody).map { ": \($0)" } ?? ""
+            onEvent?(.failure("Server returned HTTP \(http.statusCode)\(detail)"))
             return
         }
         if !sseBuffer.isEmpty { // a last line without its newline
@@ -389,6 +397,15 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
             history.append(["role": "assistant", "content": assistantAccumulator])
         }
         onEvent?(.done)
+    }
+
+    /// What an error answer says, in the shapes OpenAI-compatible servers use.
+    static func errorMessage(in body: Data) -> String? {
+        guard let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { return nil }
+        let nested = object["error"] as? [String: Any]
+        let message = [nested?["message"], object["error"], object["message"], object["detail"]].lazy.compactMap { $0 as? String }.first
+        let trimmed = message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? nil : String(trimmed.prefix(600))
     }
 
     // MARK: - Tool execution loop
