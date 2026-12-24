@@ -401,4 +401,64 @@ final class ClusterTabRulesXCTests: XCTestCase {
         let mine = await denied()
         XCTAssertEqual([leftover, mine], [true, false])
     }
+
+    /// A wait that ends and a step that comes due start a turn by themselves: neither may outlive the tab's stay on this device.
+    func testATabThatMayRunNothingHereLosesItsWaitsAndSteps() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("cluster-waits-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let s = AppSettings.shared, before = (s.backend, s.memoryEnabled, s.voiceMode, s.attachScreen, s.childTabsAutoFork)
+        (s.backend, s.memoryEnabled, s.voiceMode, s.attachScreen, s.childTabsAutoFork) = (.claudeCode, false, false, false, false)
+        let log = folder.appendingPathComponent("prompts.jsonl")
+        func session(_ id: UUID) -> ChatSession {
+            let backend = ScriptedBackend(log: log, tab: id), made = ChatSession(id: id, backendOverrides: Dictionary(uniqueKeysWithValues: BackendKind.allCases.map { ($0, backend as Backend) }))
+            made.workdir = folder.path
+            return made
+        }
+        let manager = SessionManager(homeSession: session(ChatSession.cantripHomeID), familiarSession: session(ChatSession.familiarID), homeBackgroundSession: session(ChatSession.cantripHomeBackgroundID))
+        let removed = session(UUID()), taken = session(UUID()), own = session(UUID())
+        manager.sessions = [removed, taken, own]
+        let upcoming = HomeUpcoming(), runner = ClusterRunner()
+        upcoming.store = UpcomingStore(url: folder.appendingPathComponent("upcoming.json"))
+        upcoming.start(manager: manager)
+        (runner.folder, runner.manager, runner.upcoming) = ({ folder }, { manager }, { upcoming })
+        var waiters: [Process] = []
+        defer {
+            upcoming.stop()
+            for w in waiters where w.isRunning { w.terminate() }
+            for t in manager.sessions + [manager.homeSession, removed, taken] { t.cancel() }
+            TabPlacements.setGuests([:]); TabPlacements.setLeft([:]); TabPlacements.setUnconfirmed([])
+            for id in [removed.id, taken.id, own.id] { TabDefaults.removeAll(for: id); StateStore.shared.unrevokeSession(id) }
+            (s.backend, s.memoryEnabled, s.voiceMode, s.attachScreen, s.childTabsAutoFork) = before
+            try? FileManager.default.removeItem(at: folder)
+        }
+        for tab in [removed, taken, own] {
+            let p = Process()
+            (p.executableURL, p.arguments) = (URL(fileURLWithPath: "/bin/sleep"), ["300"])
+            try p.run()
+            waiters.append(p)
+            var wait = RegisteredWait(title: "The build ends", pid: p.processIdentifier, processStart: try XCTUnwrap(HomeUpcoming.processStart(p.processIdentifier)))
+            wait.tabID = tab.id
+            _ = try upcoming.addWait(wait)
+            _ = try upcoming.addStep(ScheduledStep(title: "Later", message: "Go on", tabID: tab.id, runAt: Date().addingTimeInterval(600)))
+        }
+        try runner.change { for tab in [removed, taken] { $0.hosted[tab.id.uuidString] = .init(epoch: 1) } }
+        // Another device took this one over; then this device is removed from the cluster.
+        _ = try await runner.perform("retire", ["id": taken.id.uuidString, "epoch": 2, "device": "main"])
+        XCTAssertEqual(upcoming.registeredWaits.compactMap(\.tabID), [removed.id, own.id])
+        runner.leaveCluster()
+        XCTAssertEqual(upcoming.registeredWaits.compactMap(\.tabID), [own.id], "control: a tab of this device keeps its wait")
+        XCTAssertEqual(upcoming.records.steps.filter { $0.status == .scheduled }.map(\.tabID), [own.id])
+        let stop = Date().addingTimeInterval(5)
+        while waiters.prefix(2).contains(where: \.isRunning), Date() < stop { try await Task.sleep(for: .milliseconds(20)) } // check:allow-timer: polls the state under test
+        XCTAssertEqual(waiters.map(\.isRunning), [false, false, true], "what they waited with stops too")
+        upcoming.now = { Date().addingTimeInterval(700) }
+        waiters[2].terminate(); waiters[2].waitUntilExit()
+        upcoming.tick()
+        let end = Date().addingTimeInterval(10)
+        while ScriptedBackend.prompts(log).isEmpty, Date() < end { try await Task.sleep(for: .milliseconds(50)) } // check:allow-timer: polls the state under test
+        try await Task.sleep(for: .milliseconds(500)) // check:allow-timer: gives a turn that must not start the time to
+        XCTAssertFalse(own.messages.isEmpty, "control: the tab that stays is woken")
+        XCTAssertFalse(removed.isStreaming)
+        XCTAssertEqual([removed, manager.homeSession].map { $0.messages.filter { $0.role == .user }.count + $0.queued.count }, [0, 0], "neither the stopped tab nor Home goes on")
+    }
 }

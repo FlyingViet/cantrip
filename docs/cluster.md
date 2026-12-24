@@ -218,8 +218,8 @@ asks you first. The device itself stops when it is back: it starts nothing until
 still its own, and keeps what it did in the project at `refs/cantrip/orphan/`. An idle tab waits for its device; choose the main device to
 bring it home from its copy. A tab that read private data has no copy and waits: before it
 acts outside its device its last copy goes, also one that is still arriving, so the main device can't repeat that. Remove a device
-and its tabs reopen as they were when they left. The device stops them when it hears of that, also after a restart, and
-nothing their last turn still tries leaves it: no push, deploy, message or changing tool. Until it hears, the main device refuses those.
+and its tabs reopen as they were when they left. The device stops them when it hears of that, also after a restart, with their waits
+and scheduled steps, and nothing their last turn still tries leaves it: no push, deploy, message or changing tool. Until it hears, the main device refuses those.
 
 **Private takes everything back.** Switch a tab that runs elsewhere to Private, and the main device deletes its copy and
 what it had kept of the conversation from before the tab left: messages, saved steps, attachments and the tab's name. The list

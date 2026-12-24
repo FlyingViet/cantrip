@@ -299,6 +299,29 @@ final class HomeUpcoming {
         CantripHomeDelegations.shared.refresh(now: now())
     }
 
+    /// These tabs may start nothing more here (another device has them, or this one left its cluster): their waits
+    /// stop and their steps are cancelled. Nobody is woken, no tab and not Home. Returns how many there were.
+    @discardableResult
+    func dropAll(ofTabs tabs: Set<UUID>) -> Int {
+        let waits = records.waits.filter { $0.tabID.map(tabs.contains) == true }
+        let steps = records.steps.indices.filter { tabs.contains(records.steps[$0].tabID) && records.steps[$0].status == .scheduled }
+        guard !waits.isEmpty || !steps.isEmpty else { return 0 }
+        let running = waits.filter(Self.isRunning)
+        records.waits.removeAll { wait in waits.contains { $0.id == wait.id } }
+        noteEnded(waits)
+        for index in steps { (records.steps[index].status, records.steps[index].finishedAt) = (.cancelled, now()) }
+        persist() // First: what a stopped waiter still does finds no wait and no step.
+        if !running.isEmpty {
+            let rows = processes(fresh: true)
+            for wait in running { Self.stop(pid: wait.pid, ownGroup: wait.ownGroup, rows: rows) }
+        }
+        for check in steps.compactMap({ records.steps[$0].handoffCheck }) { cancelledHandoffCheck(check) }
+        Log.write("upcoming: dropped \(waits.count) wait(s) and \(steps.count) step(s) of tabs that run nothing here any more")
+        notifyTabWaitsChanged(for: waits.compactMap(\.tabID))
+        CantripHomeDelegations.shared.refresh(now: now())
+        return waits.count + steps.count
+    }
+
     // MARK: Ending waits
 
     /// How long a waiter may run past its `until` before Cantrip stops it (its own give-up comes first).

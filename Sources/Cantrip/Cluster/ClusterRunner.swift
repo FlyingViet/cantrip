@@ -82,6 +82,8 @@ final class ClusterRunner: @unchecked Sendable {
     }
     @MainActor var makeSession: (UUID) -> ChatSession = { ChatSession(id: $0) }
     @MainActor var manager: () -> SessionManager? = { RemoteControlServer.activeServer?.manager ?? HostServices.running?.manager }
+    /// Waits and scheduled steps, which would start a turn by themselves.
+    @MainActor var upcoming: () -> HomeUpcoming = { .shared }
     /// The coordinator's list changes in the same main-thread turn as the tab goes or comes.
     @MainActor var onDetach: (UUID, _ index: Int, UUID?) -> Void = { _, _, _ in }
     @MainActor var onAttach: (UUID) -> Void = { _ in }
@@ -168,6 +170,7 @@ final class ClusterRunner: @unchecked Sendable {
         let mine = Set(state.hosted.keys.compactMap(UUID.init(uuidString:)))
         guard !mine.isEmpty else { return }
         OutsideActions.fence(mine)
+        upcoming().dropAll(ofTabs: mine) // Before the stop: a wait that ends would start a turn, also in a paused tab.
         for s in manager()?.sessions ?? [] where mine.contains(s.id) {
             s.queuePaused = true
             s.stop()
@@ -551,6 +554,7 @@ final class ClusterRunner: @unchecked Sendable {
             }
             // The user pressed Stop on the way: the copy that goes on over there stops too.
             let stopped = exported?.parked == true && !session.isParkedForMove
+            if orphan { upcoming().dropAll(ofTabs: [id]) } // Else they would go to this device's Home.
             _ = manager.detach(id)
             onDetach(id, index, section)
             Log.write("cluster-move: \(id.uuidString.prefix(8)) left (epoch \(epoch))")
