@@ -23,6 +23,10 @@ extension SessionTabTests {
         try await testOpenEndedPrompt()
         let backend = InputBackendFixture()
         let chat = ChatSession(copilotBackend: backend)
+        /// Everything saved of this chat's runs, as text (the journal is in the state store).
+        func journalText() throws -> String {
+            String(decoding: try JSONEncoder().encode(RunJournal.loadSQLiteEvents(sessionID: chat.id)), as: UTF8.self)
+        }
         chat.submitRemote("Input lifecycle fixture")
         try await waitForJournalTest { backend.events != nil }
         var answers: [InputRequestAnswer] = [], alerts = 0
@@ -44,7 +48,8 @@ extension SessionTabTests {
         chat.receiveInput(secret)
         try chat.respondToInput(id: secret.snapshot.id, answer: .init(decision: .submit, text: "fixture-secret-not-history"))
         try await chat.flushJournal()
-        let journal = try String(contentsOf: RunJournal.defaultDirectory.appendingPathComponent("\(chat.id).jsonl"), encoding: .utf8)
+        let journal = try journalText()
+        precondition(journal.contains("Input lifecycle fixture"), "The run's history is what's read here")
         precondition(!journal.contains("fixture-secret-not-history"))
         precondition(!chat.messages.contains { $0.text.contains("fixture-secret-not-history") })
         let queueCount = chat.queued.count
@@ -57,7 +62,7 @@ extension SessionTabTests {
         precondition(answers.last?.text?.contains("/tmp/question-fixture.png") == true)
         precondition(chat.messages.contains { $0.role == .user && $0.text.contains("Here is the screenshot") })
         try await chat.flushJournal()
-        let questionJournal = try String(contentsOf: RunJournal.defaultDirectory.appendingPathComponent("\(chat.id).jsonl"), encoding: .utf8)
+        let questionJournal = try journalText()
         precondition(questionJournal.contains("Here is the screenshot") && !questionJournal.contains("fixture-secret-not-history"))
         do { try chat.respondInChat(id: question.snapshot.id, text: "late reply"); preconditionFailure() }
         catch InputRequestError.unavailable {}

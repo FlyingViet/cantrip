@@ -48,6 +48,8 @@ SWIFT_FILTER = "|".join([
     "ClaudeHomeBackgroundXCTests",
     "BackendContractXCTests",
     "SpendingGuardrailXCTests", "MessageRuleXCTests", "PublicPushScanXCTests", "FirewallExitStatusXCTests",
+    "SmartTierClassifierCostXCTests", "WatchInternetRouteXCTests", "PairingTokenReplacementXCTests",
+    "FailoverSummaryXCTests", "MuseDemoXCTests",
 ])
 TRACE_FILES = ("limit_classification.json", "replay_window.json", "sse_traces.json", "failover_traces.json",
                "prompt_traces.json", "relay_decisions.json", "relay_traces.json", "log_write_failures.json",
@@ -180,9 +182,10 @@ def run_host_fast(root: Path, work: Path) -> dict:
     caught = (broken.read_text() != makefile
               and _run(["make", "-f", str(broken), "test-cantrip-paths"], root, control_log, timeout=600) != 0
               and "cannot find 'ClaudeCostLedger' in scope" in control_log.read_text(errors="replace"))
+    tab_runner = [line for line in log.read_text(errors="replace").splitlines() if line.startswith("Session tab runner")]
     return {"passed": code == 0, "exit": code,
             "detail": "Cantrip CI's small host suites " + ("passed" if code == 0 else f"exit {code}"),
-            "artifacts": {"missing_source_caught": caught}, "log_tail": "" if code == 0 else _tail(log, 40)}
+            "artifacts": {"missing_source_caught": caught, "tab_runner": tab_runner},"log_tail": "" if code == 0 else _tail(log, 40)}
 
 
 def _shell_suite(command: str, timeout: int = 5400):

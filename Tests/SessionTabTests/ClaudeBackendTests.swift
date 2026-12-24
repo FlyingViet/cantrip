@@ -54,7 +54,10 @@ extension SessionTabTests {
         backend.send(BackendRequest(prompt: "args", userMessage: "args", previousTurns: []),
                      workdir: directory.path, onEvent: turn.record)
         try await waitForJournalTest { turn.finished }
-        precondition(turn.text.contains("rules=1") && turn.text.contains("settings={\"claudeMdExcludes\":[\"\(directory.path)/CLAUDE.md\"]}"),
+        let passed = turn.text.components(separatedBy: "settings=").last?.split(separator: "\n").first ?? ""
+        let launchSettings = try JSONSerialization.jsonObject(with: Data(passed.utf8)) as? [String: Any]
+        precondition(turn.text.contains("rules=1")
+                     && launchSettings?["claudeMdExcludes"] as? [String] == ["\(directory.path)/CLAUDE.md"],
                      "The folder's rules are in the system prompt and its mirror is skipped: \(turn.text)")
     }
 

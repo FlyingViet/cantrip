@@ -72,9 +72,17 @@ extension SessionTabTests {
         let store = CantripHomeStore.shared
         let previousConfig = store.runner.shadowConfig, previousRoot = store.runner.shadowRoot
         let previousMakeSession = store.runner.makeSession
+        // The Privacy Gate would hold the real run until a classifier answers (testPrivacyGate).
+        let policy = PrivacyGate.shared.policy
+        PrivacyGate.shared.policy = {
+            var off = policy()
+            off.privacyGate.enabled = false
+            return off
+        }
         let fixture = try PrivateOllamaFixture()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("cantrip-shadow-\(UUID().uuidString)")
         defer {
+            PrivacyGate.shared.policy = policy
             settings.memoryEnabled = memory
             settings.cantripHomeEnabled = homeEnabled
             settings.backend = backend

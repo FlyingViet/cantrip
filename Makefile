@@ -11,7 +11,7 @@ CERT_NAME = AgentSpotlight Dev
 # Never pollute working trees or child worktrees with Python bytecode during make recipes.
 export PYTHONDONTWRITEBYTECODE := 1
 
-.PHONY: all build home-window cluster-store check test-backend-contract check-formal verify verify-gate verify-stamp test test-check test-verify test-verify-gate test-ci-rerun test-cli-routing test-mcp-relay test-prune test-host-fast prune-builds test-architectures test-tool-path test-process-runner test-iso-date test-cantrip-paths test-context test-features test-copilot-parser test-package-tracking test-recovery test-run-journal test-state-store test-acp test-message-deletion test-remote-images test-mac-context test-github-auth test-remote-routing test-message-routing test-session-tabs test-settings-manifest test-claude-model-names test-per-model-limits test-maintenance test-release-updater test-github-builds test-mcp-on-demand test-cli-routing test-consolidation test-voice-vocabulary test-backend-commands test-web-slash test-storage-upkeep test-build-caches test-simulator-pool test-sim-watch test-browser-preview test-browser-preview-live test-rich-cards test-agent-policy test-specialist-agents test-skills test-secrets test-environments test-upcoming test-gateway-mac-build test-ios-release-launch test-ios-ui-smoothness cert artwork icon app run clean test-memory-index
+.PHONY: all build home-window cluster-store check test-backend-contract check-formal verify verify-gate verify-stamp test test-check test-verify test-verify-gate test-ci-rerun test-cli-routing test-mcp-relay test-prune test-host-fast prune-builds test-architectures test-tool-path test-process-runner test-iso-date test-cantrip-paths test-context test-features test-copilot-parser test-package-tracking test-recovery test-run-journal test-state-store test-acp test-message-deletion test-remote-images test-mac-context test-github-auth test-remote-routing test-message-routing test-session-tabs test-session-tabs-runner test-settings-manifest test-claude-model-names test-per-model-limits test-maintenance test-release-updater test-github-builds test-mcp-on-demand test-cli-routing test-consolidation test-voice-vocabulary test-backend-commands test-web-slash test-storage-upkeep test-build-caches test-simulator-pool test-sim-watch test-browser-preview test-browser-preview-live test-rich-cards test-agent-policy test-specialist-agents test-skills test-secrets test-environments test-upcoming test-gateway-mac-build test-ios-release-launch test-ios-ui-smoothness cert artwork icon app run clean test-memory-index
 
 all: app
 
@@ -108,7 +108,7 @@ test-iso-date:
 # dependency breaks it without breaking the app's build; the verification gate runs them too.
 test-host-fast: test-iso-date test-cantrip-paths test-process-runner test-context \
 	test-copilot-parser test-agent-policy test-message-routing \
-	test-rich-cards test-mcp-on-demand test-web-slash test-cli-routing
+	test-rich-cards test-mcp-on-demand test-web-slash test-cli-routing test-session-tabs-runner
 
 test-cantrip-paths:
 	@BIN="/tmp/cantrip-paths-tests-$$$$"; H="$$(mktemp -d)"; \
@@ -126,6 +126,12 @@ test-session-tabs:
 	@BIN="/tmp/cantrip-session-tab-tests-$$$$"; \
 	trap 'rm -f "$$BIN"' EXIT; \
 	swiftc -parse-as-library $(CANTRIP_LIB_SOURCES) Tests/SessionTabTests/*.swift -o "$$BIN" && "$$BIN"
+
+# The runner of test-session-tabs with stand-in tests: a failing one never hides the ones after it.
+test-session-tabs-runner:
+	@BIN="/tmp/cantrip-session-tab-runner-tests-$$$$"; \
+	trap 'rm -f "$$BIN"' EXIT; \
+	swiftc Tests/SessionTabTests/SuiteRunner.swift Tests/SessionTabRunnerTests/main.swift -o "$$BIN" && "$$BIN"
 
 # A view refreshing 4 tool sources at once through the real relay, 50 times, built optimized like
 # the app: the Swift 6.4 task-body miscompile it guards against (docs/views.md) only shows with -O.

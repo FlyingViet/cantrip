@@ -90,7 +90,9 @@ extension SessionTabTests {
 
         // A Home task cut off mid-run isn't retried, so a queued or running one blocks restart too.
         homeRuns = 1
-        precondition(service.snapshot().busySessions == 1)
+        let busy = manager.sessions.filter { $0.isStreaming || !$0.queued.isEmpty || $0.shell.isRunning }
+        precondition(service.snapshot().busySessions == 1, "Only the Home task is busy, but so are: "
+                     + busy.map { "\($0.title) (streaming \($0.isStreaming), queued \($0.queued.count))" }.joined(separator: ", "))
         do {
             _ = try service.start(action(.restart))
             preconditionFailure("A Home task must block restart")

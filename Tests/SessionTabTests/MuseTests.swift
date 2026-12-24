@@ -224,7 +224,8 @@ extension SessionTabTests {
         try tab.updateTab(name: "Errands")
         tab.submitRemote("@muse plan my week, please", fromUser: true)
         func museMessage(_ session: ChatSession) -> ChatMessage? { session.messages.last { $0.muse != nil } }
-        try await wait { museMessage(tab)?.muse?.state == .replied }
+        try await wait { museMessage(tab)?.muse.map { ![.checking, .sending].contains($0.state) } == true }
+        precondition(museMessage(tab)?.muse?.state == .replied, "\(String(describing: museMessage(tab)?.muse))")
         var muse = try requireHome(museMessage(tab))
         precondition(muse.role == .handoff && muse.author == "Muse" && muse.text.contains("> plan my week, please")
                      && muse.text.contains("Your week, at a glance"), muse.text)

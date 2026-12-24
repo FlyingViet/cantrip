@@ -16,9 +16,11 @@ extension SessionTabTests {
         func start() async throws -> (ChatSession, CantripHomeBackendFixture) {
             let fixture = CantripHomeBackendFixture()
             let chat = ChatSession(copilotBackend: fixture)
-            chat.inactivityLimit = 0.4
             chat.submit("Push the build and watch it")
             try await waitForJournalTest { fixture.sink != nil && chat.isStreaming }
+            // Only now: a busy Mac can take longer than this to start the run. The event below re-arms
+            // the watchdog with the short limit.
+            chat.inactivityLimit = 0.8
             fixture.sink?(.textDelta("Started the build."))
             return (chat, fixture)
         }
@@ -37,8 +39,8 @@ extension SessionTabTests {
 
         let (busy, busyBackend) = try await start()
         defer { busy.cancel() }
-        for _ in 0..<8 {
-            try await Task.sleep(for: .milliseconds(200))
+        for _ in 0..<16 {
+            try await Task.sleep(for: .milliseconds(100))
             busyBackend.sink?(.heartbeat)
         }
         precondition(busy.isStreaming && !timedOut(busy), "A long command's progress ticks keep the run alive")

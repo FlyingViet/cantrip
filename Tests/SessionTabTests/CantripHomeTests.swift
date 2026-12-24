@@ -264,7 +264,8 @@ extension SessionTabTests {
                      && tabPrompt.hasPrefix("(Handed off by Cantrip Home.")
                      && tabPrompt.contains(handoffPrompt)
                      && tabPrompt.contains("> Can you fix the Bass Compass lineup sorting?")
-                     && tabPrompt.hasSuffix("Cantrip Home reads it to report back."),
+                     && tabPrompt.hasSuffix(CantripHomeHandoffBrief.homeClosing)
+                     && CantripHomeHandoffBrief.homeClosing.contains("End your final reply with an \"Outcome:\" block"),
                      "The project tab must own a composed, standalone brief with the user's words: \(tabPrompt)")
         let liveHome = try await call("/api/v1/home")
         let liveMessages = try requireHome(

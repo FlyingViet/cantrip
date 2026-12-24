@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -907,6 +908,33 @@ class BackendContractCheckTests(unittest.TestCase):
                 file.write("# changed\n")
             run.side_effect = [mock.Mock(returncode=1, stdout=failed)]
             self.assertTrue(chk.check_backend_contract(self.root, run_swift=True)[0])
+
+
+class SessionTabSuiteTests(unittest.TestCase):
+    """Until 2026-12-23 one failing test ended `make test-session-tabs`, and CI ran only a subset of it."""
+
+    WHOLE_SUITE = "        run: make test-session-tabs\n"
+    SUBSET = "        run: CANTRIP_TAB_TEST_ONLY=child-busy-merge make test-session-tabs\n"
+
+    def test_ci_runs_the_whole_suite(self) -> None:
+        workflow = (REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertIn(self.WHOLE_SUITE, workflow)
+        self.assertNotIn(self.WHOLE_SUITE, self.SUBSET, "the subset CI ran before doesn't count")
+
+    @staticmethod
+    def _outside_the_runner(source: str) -> list[str]:
+        """Lines of the full suite that call a test without the runner, or under another test's name."""
+        body = source.split("var suite = SuiteRunner()\n", 1)[1].split("try suite.finish()", 1)[0]
+        wrapped = re.compile(r'\s*try await suite\.run\("(test\w+)"\) \{ (?:try )?(?:await )?\1\([^)]*\) \}$')
+        return [line for line in body.splitlines() if "test" in line and not wrapped.match(line)]
+
+    def test_every_test_goes_through_the_runner(self) -> None:
+        source = (REPO_ROOT / "Tests/SessionTabTests/main.swift").read_text(encoding="utf-8")
+        self.assertEqual(self._outside_the_runner(source), [])
+        line = '        try await suite.run("testPromptPaging") { try testPromptPaging() }\n'
+        self.assertIn(line, source)
+        for broken in ("        try testPromptPaging()\n", line.replace('"testPromptPaging"', '"testClaudeUsage"')):
+            self.assertEqual(len(self._outside_the_runner(source.replace(line, broken))), 1, broken)
 
 
 if __name__ == "__main__":

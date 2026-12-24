@@ -118,7 +118,8 @@ extension SessionTabTests {
         try journal.append(started, durable: true)
         let restoredActive = ChatSession(id: restoredRunSessionID)
         precondition(restoredActive.currentRunIdentifier == restoredRunID)
-        restoredActive.submitRemote("! /usr/bin/printf superseded")
+        // A plain message waits behind the interrupted run; only a redirect takes its place.
+        restoredActive.submitRemote("! /usr/bin/printf superseded", mode: .interrupt)
         precondition(restoredActive.lastRunOutcome?.status != .stopped,
                      "beginRun's superseded cancellation must not record Stop")
         try await waitForJournalTest { !restoredActive.isStreaming }

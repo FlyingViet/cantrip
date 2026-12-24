@@ -165,6 +165,8 @@ extension SessionTabTests {
     @MainActor
     private static func testDesktopWeb() throws {
         let source = try String(contentsOfFile: "Sources/Cantrip/RemoteControl/RemoteWebApp.swift", encoding: .utf8)
+            .replacingOccurrences(of: "__CONNECTOR_SCRIPT__", with: "")
+            .replacingOccurrences(of: "__SETTINGS_WEB_SCRIPT__", with: "")
         let start = source.range(of: "    let desktopState")!
         let end = source.range(of: "    function safeURL", range: start.upperBound..<source.endIndex)!
         let context = JSContext()!

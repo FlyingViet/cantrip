@@ -1,6 +1,7 @@
 import Foundation
 import ImageIO
 import JavaScriptCore
+import os
 import UniformTypeIdentifiers
 
 @main
@@ -70,30 +71,43 @@ struct SessionTabTests {
                 precondition(!account.buckets.isEmpty)
                 print("Live Copilot account: \(account.primary?.summary ?? "No primary allowance")")
             }
-            let home = FileManager.default.temporaryDirectory
-                .appendingPathComponent("cantrip-tab-tests-\(UUID().uuidString)")
-            try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-            // Always a private copy: a binary in a folder macOS reads as a bundle (a checkout with an
-            // Info.plist) takes that bundle's ID, and Cantrip's would point every test at Cantrip's
-            // real settings. The copy's folder holds nothing else, so the run's settings are its own.
-            let source = (Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0]))
-                .resolvingSymlinksInPath()
-            let binary = home.appendingPathComponent(".bin", isDirectory: true)
-                .appendingPathComponent(source.lastPathComponent)
-            try FileManager.default.createDirectory(at: binary.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try FileManager.default.copyItem(at: source, to: binary)
-            let process = Process()
-            process.executableURL = binary
-            var environment = ProcessInfo.processInfo.environment
-            environment["CFFIXED_USER_HOME"] = home.path
-            environment["HOME"] = home.path
-            environment["CANTRIP_TAB_TEST_HOME"] = home.path
-            process.environment = environment
-            try process.run()
-            process.waitUntilExit()
-            removeTestPreferences(domain: binary.lastPathComponent)
-            try? FileManager.default.removeItem(at: home)
-            exit(process.terminationStatus)
+            func start(_ extra: [String: String]) throws -> (Process, () -> Void) {
+                let home = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("cantrip-tab-tests-\(UUID().uuidString)")
+                try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+                // Always a private copy: a binary in a folder macOS reads as a bundle (a checkout with an
+                // Info.plist) takes that bundle's ID, and Cantrip's would point every test at Cantrip's
+                // real settings. The copy's folder holds nothing else, so the run's settings are its own.
+                let source = (Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0]))
+                    .resolvingSymlinksInPath()
+                // Preferences go by the binary's name and a temporary HOME doesn't move them, so two
+                // runs of one binary would share, and delete, each other's settings.
+                let binary = home.appendingPathComponent(".bin", isDirectory: true)
+                    .appendingPathComponent("\(source.lastPathComponent)-\(getpid())")
+                try FileManager.default.createDirectory(at: binary.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try FileManager.default.copyItem(at: source, to: binary)
+                let process = Process()
+                process.executableURL = binary
+                var environment = ProcessInfo.processInfo.environment
+                environment["CFFIXED_USER_HOME"] = home.path
+                environment["HOME"] = home.path
+                environment["CANTRIP_TAB_TEST_HOME"] = home.path
+                process.environment = environment.merging(extra) { $1 }
+                try process.run()
+                return (process, {
+                    removeTestPreferences(domain: binary.lastPathComponent)
+                    try? FileManager.default.removeItem(at: home)
+                })
+            }
+            guard ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == nil else {
+                let (process, cleanUp) = try start([:])
+                process.waitUntilExit()
+                cleanUp()
+                exit(process.terminationStatus)
+            }
+            let outcome = try SuiteRunner.runAll(start: start)
+            print(outcome.summary)
+            exit(outcome.failed.isEmpty ? 0 : 1)
         }
         let home = ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_HOME"]!
         // A stand-in for a tab's `cantrip schedule wait -- …` (UpcomingWaitTests): start the waiter, print it, exit.
@@ -607,14 +621,14 @@ struct SessionTabTests {
             $0.id == empty.id && $0.title == "Empty saved tab" && $0.isLocked
         })
         empty.isPrivate = true
-        try empty.updateTab(name: "Secret name")
+        try empty.updateTab(name: "Unsaved name")
         precondition(SessionTabMetadata.load(id: empty.id).customTitle == nil)
         precondition(!FileManager.default.fileExists(
             atPath: SessionManager.chatsDir.appendingPathComponent("\(empty.id).json").path
         ))
-        precondition(empty.title == "Secret name" && empty.isLocked)
+        precondition(empty.title == "Unsaved name" && empty.isLocked)
         empty.isPrivate = false
-        precondition(ChatSession(id: empty.id).title == "Secret name")
+        precondition(ChatSession(id: empty.id).title == "Unsaved name")
 
         let historyID = UUID()
         let historyURL = SessionManager.chatsDir.appendingPathComponent("\(historyID).json")
@@ -626,146 +640,151 @@ struct SessionTabTests {
         let preservedHistory = try Data(contentsOf: historyURL)
         precondition(preservedHistory == historyData, "Metadata changes must not truncate existing transcripts")
 
-        try testWebTabControls()
-        try testNativeTabDragging()
-        try await testPanelStaysOpenForAttachedConfirmation()
-        try await testTabReordering()
-        try await testTabSections()
-        try await testChildTabs()
-        try await testChildConversationAndMessageReplies()
-        try await testTabListPreviews()
-        try await testRemoteLANPort()
-        try testPromptPaging()
-        try await testPromptPreparation()
-        try await testCopilotUsage()
-        try await testClaudeUsage()
-        try await testAntigravityUsage()
-        try await testCopilotModels()
-        try await testSessionModelSettings()
-        try await testTabBackend()
-        try await testClaudeModelNames()
-        try await testStartFresh()
-        try await testDeleteMessage()
-        try await testHeadless()
-        try await testRemoteInput()
-        try await testRemoteDesktop()
-        try await testPrivateLocal()
-        try await testRemoteRequestIsolation()
-        try await testRemoteMessageIdempotency()
-        try await testGoalEngineAndResourceLeases()
-        try await testAutonomyPhase2()
-        try await testCantripHooks()
-        try await testRemoteHistory()
-        try await testRemoteCompression()
-        try await testRemoteEntityTags()
-        try await testRemoteStepSummaries()
-        try await testRemoteLiveCardsSeparate()
-        try testRemoteWebRevalidation()
-        try await testRemoteMemory()
-        try await testRemoteVoiceVocabulary()
-        try await testVoiceTurns()
-        try await testWatchDevices()
-        try await testWatchSurfaces()
-        try await testRemoteMaintenance()
-        try await testRemoteMaintenanceRelease()
-        try await testRemoteNotifications()
-        try await testRemoteBadges()
-        try await testSharedAPNsToken()
-        try await testLiveStatus()
-        try await testRemoteVideos()
-        try await testRemoteFiles()
-        try await testRemoteGeneratedImages()
-        try await testJournalDelivery()
-        try await testCopilotSteering()
-        try await testCopilotRuntimeRecovery()
-        try await testCopilotDiscoveryCache()
-        try testCopilotRuntimeActivity()
-        try await testRunContinuity()
-        try await testModelTiers()
-        try await testUsageLimitFallback()
-        try await testSilentBackendRuns()
-        try testSettingsIdentity()
-        try testCLIPathRepair()
-        try await testSettingsManifest()
-        try await testBackendStatus()
-        try await testBackendUpdates()
-        try await testOpenAIEndpoint()
-        try await testStopPausesTheQueue()
-        try await testMCPSharing()
-        try testCopilotMemoryLimits()
-        try testCantripHomeTaskServers()
-        try testFolderRulesReachEveryBackend()
-        try await testSkillsAPI()
-        await testMCPSettingsFitThePane()
-        try await testRunWatchdog()
-        try await testRemoteTerminal()
-        try await testMCPAppTranscripts()
-        try await testMCPAppRemote()
-        try await testRichCardsRemote()
-        try await testWeatherCardsRemote()
-        try await testCardDocuments()
-        try await testBuildCards()
-        try await testHomeCards()
-        try await testHomeViews()
-        try await testHomeSpacesAndSuggestions()
-        try await testDuplexVoiceGateway()
-        try testCantripHomeSchedules()
-        try testCantripHomeMonthlySchedules()
-        try await testCantripHome()
-        try await testCantripHomeArtifactThumbnails()
-        try await testPanelArtifacts()
-        try await testMemorySearchIndexRetrieval()
-        try await testMemoryFollowUpQueries()
-        try await testCantripHomeBuilds()
-        try await testCantripHomeGuardrails()
-        try await testAgentPolicyGate()
-        try await testAgentPolicyRemote()
-        try await testAntigravityModels()
-        try await testAntigravityIntermediateSteps()
-        try await testCantripHomeHandoffResults()
-        try await testHandoffReport()
-        try testComposerKeys()
-        try await testCantripHomeDoneWhen()
-        try await testDoneWhenRouterFallback()
-        try await testGatewayFailover()
-        try await testCantripHomeDoneWhenRechecks()
-        try await testCantripHomeProvedLater()
-        try await testCantripHomeHandoffResume()
-        try await testCantripHomeNewTabs()
-        try await testCantripHomeListsEveryOpenTab()
-        try testHomeLocalProfile()
-        try testHomeRepeatedData()
-        try await testPrivacyGate()
-        try await testPrivacyContentRouting()
-        try await testCantripHomeShadow()
-        try await testPrivateLocalTools()
-        try await testCodeMode()
-        try await testMuse()
-        try testBuildQueue()
-        try testAutomatedNotices()
-        try await testThreadTags()
-        try testCantripHomeRunSummaries()
-        try testSubagentPlacement()
-        try await testReplyWorkSplit()
-        try testLauncherFollowScroll()
-        try await testSubagentMonitor()
-        try await testBackgroundWatcherContinuation()
-        try await testQueuedHandoffAtPause()
-        try await testUpdateHoldNotice()
-        try await testWaitNoticesDuringTurn()
-        try await testSubagentJournalDeltas()
-        try await testJournalRecoversAfterDiskFull()
-        try await testHeldQueueDoesNotHoldUpdate()
-        try await testBackgroundRuntimeWake()
-        try await testQueueSendNow()
-        try await testQueueManagementAndGracefulRestart()
-        try await testParallelRequestRouting()
-        try await testQueueGrouping()
-        try await testPromptUsage()
-        try await testUpcomingWaits()
-        try await testRemoteClientLocation()
-        try await testHostProtection(manager: manager)
-        print("Session tab persistence, protection, privacy, and web controls passed")
+        // Most fixtures stand in for Copilot, which isn't the backend new tabs start with.
+        AppSettings.shared.backend = .copilot
+        var suite = SuiteRunner()
+        try await suite.run("testWebTabControls") { try testWebTabControls() }
+        try await suite.run("testNativeTabDragging") { try testNativeTabDragging() }
+        try await suite.run("testPanelStaysOpenForAttachedConfirmation") { try await testPanelStaysOpenForAttachedConfirmation() }
+        try await suite.run("testTabReordering") { try await testTabReordering() }
+        try await suite.run("testTabSections") { try await testTabSections() }
+        try await suite.run("testChildTabs") { try await testChildTabs() }
+        try await suite.run("testChildConversationAndMessageReplies") { try await testChildConversationAndMessageReplies() }
+        try await suite.run("testTabListPreviews") { try await testTabListPreviews() }
+        try await suite.run("testRemoteLANPort") { try await testRemoteLANPort() }
+        try await suite.run("testPromptPaging") { try testPromptPaging() }
+        try await suite.run("testPromptPreparation") { try await testPromptPreparation() }
+        try await suite.run("testCopilotUsage") { try await testCopilotUsage() }
+        try await suite.run("testClaudeUsage") { try await testClaudeUsage() }
+        try await suite.run("testAntigravityUsage") { try await testAntigravityUsage() }
+        try await suite.run("testCopilotModels") { try await testCopilotModels() }
+        try await suite.run("testSessionModelSettings") { try await testSessionModelSettings() }
+        try await suite.run("testTabBackend") { try await testTabBackend() }
+        try await suite.run("testClaudeModelNames") { try await testClaudeModelNames() }
+        try await suite.run("testStartFresh") { try await testStartFresh() }
+        try await suite.run("testDeleteMessage") { try await testDeleteMessage() }
+        try await suite.run("testHeadless") { try await testHeadless() }
+        try await suite.run("testRemoteInput") { try await testRemoteInput() }
+        try await suite.run("testRemoteDesktop") { try await testRemoteDesktop() }
+        try await suite.run("testPrivateLocal") { try await testPrivateLocal() }
+        try await suite.run("testRemoteRequestIsolation") { try await testRemoteRequestIsolation() }
+        try await suite.run("testRemoteMessageIdempotency") { try await testRemoteMessageIdempotency() }
+        try await suite.run("testGoalEngineAndResourceLeases") { try await testGoalEngineAndResourceLeases() }
+        try await suite.run("testAutonomyPhase2") { try await testAutonomyPhase2() }
+        try await suite.run("testCantripHooks") { try await testCantripHooks() }
+        try await suite.run("testRemoteHistory") { try await testRemoteHistory() }
+        try await suite.run("testRemoteCompression") { try await testRemoteCompression() }
+        try await suite.run("testRemoteEntityTags") { try await testRemoteEntityTags() }
+        try await suite.run("testRemoteStepSummaries") { try await testRemoteStepSummaries() }
+        try await suite.run("testRemoteLiveCardsSeparate") { try await testRemoteLiveCardsSeparate() }
+        try await suite.run("testRemoteWebRevalidation") { try testRemoteWebRevalidation() }
+        try await suite.run("testRemoteMemory") { try await testRemoteMemory() }
+        try await suite.run("testRemoteVoiceVocabulary") { try await testRemoteVoiceVocabulary() }
+        try await suite.run("testVoiceTurns") { try await testVoiceTurns() }
+        try await suite.run("testWatchDevices") { try await testWatchDevices() }
+        try await suite.run("testWatchSurfaces") { try await testWatchSurfaces() }
+        try await suite.run("testRemoteMaintenance") { try await testRemoteMaintenance() }
+        try await suite.run("testRemoteMaintenanceRelease") { try await testRemoteMaintenanceRelease() }
+        try await suite.run("testRemoteNotifications") { try await testRemoteNotifications() }
+        try await suite.run("testRemoteBadges") { try await testRemoteBadges() }
+        try await suite.run("testSharedAPNsToken") { try await testSharedAPNsToken() }
+        try await suite.run("testLiveStatus") { try await testLiveStatus() }
+        try await suite.run("testRemoteVideos") { try await testRemoteVideos() }
+        try await suite.run("testRemoteFiles") { try await testRemoteFiles() }
+        try await suite.run("testRemoteGeneratedImages") { try await testRemoteGeneratedImages() }
+        try await suite.run("testJournalDelivery") { try await testJournalDelivery() }
+        try await suite.run("testCopilotSteering") { try await testCopilotSteering() }
+        try await suite.run("testCopilotRuntimeRecovery") { try await testCopilotRuntimeRecovery() }
+        try await suite.run("testCopilotDiscoveryCache") { try await testCopilotDiscoveryCache() }
+        try await suite.run("testCopilotRuntimeActivity") { try testCopilotRuntimeActivity() }
+        try await suite.run("testRunContinuity") { try await testRunContinuity() }
+        try await suite.run("testModelTiers") { try await testModelTiers() }
+        try await suite.run("testUsageLimitFallback") { try await testUsageLimitFallback() }
+        try await suite.run("testSilentBackendRuns") { try await testSilentBackendRuns() }
+        try await suite.run("testSettingsIdentity") { try testSettingsIdentity() }
+        try await suite.run("testCLIPathRepair") { try testCLIPathRepair() }
+        try await suite.run("testSettingsManifest") { try await testSettingsManifest() }
+        try await suite.run("testBackendStatus") { try await testBackendStatus() }
+        try await suite.run("testBackendUpdates") { try await testBackendUpdates() }
+        try await suite.run("testOpenAIEndpoint") { try await testOpenAIEndpoint() }
+        try await suite.run("testStopPausesTheQueue") { try await testStopPausesTheQueue() }
+        try await suite.run("testMCPSharing") { try await testMCPSharing() }
+        try await suite.run("testCopilotMemoryLimits") { try testCopilotMemoryLimits() }
+        try await suite.run("testCantripHomeTaskServers") { try testCantripHomeTaskServers() }
+        try await suite.run("testFolderRulesReachEveryBackend") { try testFolderRulesReachEveryBackend() }
+        try await suite.run("testSkillsAPI") { try await testSkillsAPI() }
+        try await suite.run("testMCPSettingsFitThePane") { await testMCPSettingsFitThePane() }
+        try await suite.run("testRunWatchdog") { try await testRunWatchdog() }
+        try await suite.run("testRemoteTerminal") { try await testRemoteTerminal() }
+        try await suite.run("testMCPAppTranscripts") { try await testMCPAppTranscripts() }
+        try await suite.run("testMCPAppRemote") { try await testMCPAppRemote() }
+        try await suite.run("testRichCardsRemote") { try await testRichCardsRemote() }
+        try await suite.run("testWeatherCardsRemote") { try await testWeatherCardsRemote() }
+        try await suite.run("testCardDocuments") { try await testCardDocuments() }
+        try await suite.run("testBuildCards") { try await testBuildCards() }
+        try await suite.run("testHomeCards") { try await testHomeCards() }
+        try await suite.run("testHomeViews") { try await testHomeViews() }
+        try await suite.run("testHomeSpacesAndSuggestions") { try await testHomeSpacesAndSuggestions() }
+        try await suite.run("testDuplexVoiceGateway") { try await testDuplexVoiceGateway() }
+        try await suite.run("testCantripHomeSchedules") { try testCantripHomeSchedules() }
+        try await suite.run("testCantripHomeMonthlySchedules") { try testCantripHomeMonthlySchedules() }
+        try await suite.run("testCantripHome") { try await testCantripHome() }
+        try await suite.run("testCantripHomeArtifactThumbnails") { try await testCantripHomeArtifactThumbnails() }
+        try await suite.run("testPanelArtifacts") { try await testPanelArtifacts() }
+        try await suite.run("testMemorySearchIndexRetrieval") { try await testMemorySearchIndexRetrieval() }
+        try await suite.run("testMemoryFollowUpQueries") { try await testMemoryFollowUpQueries() }
+        try await suite.run("testCantripHomeBuilds") { try await testCantripHomeBuilds() }
+        try await suite.run("testCantripHomeGuardrails") { try await testCantripHomeGuardrails() }
+        try await suite.run("testAgentPolicyGate") { try await testAgentPolicyGate() }
+        try await suite.run("testAgentPolicyRemote") { try await testAgentPolicyRemote() }
+        try await suite.run("testAntigravityModels") { try await testAntigravityModels() }
+        try await suite.run("testAntigravityIntermediateSteps") { try await testAntigravityIntermediateSteps() }
+        try await suite.run("testCantripHomeHandoffResults") { try await testCantripHomeHandoffResults() }
+        try await suite.run("testHandoffReport") { try await testHandoffReport() }
+        try await suite.run("testComposerKeys") { try testComposerKeys() }
+        try await suite.run("testCantripHomeDoneWhen") { try await testCantripHomeDoneWhen() }
+        try await suite.run("testDoneWhenRouterFallback") { try await testDoneWhenRouterFallback() }
+        try await suite.run("testGatewayFailover") { try await testGatewayFailover() }
+        try await suite.run("testCantripHomeDoneWhenRechecks") { try await testCantripHomeDoneWhenRechecks() }
+        try await suite.run("testCantripHomeProvedLater") { try await testCantripHomeProvedLater() }
+        try await suite.run("testCantripHomeHandoffResume") { try await testCantripHomeHandoffResume() }
+        try await suite.run("testCantripHomeNewTabs") { try await testCantripHomeNewTabs() }
+        try await suite.run("testCantripHomeListsEveryOpenTab") { try await testCantripHomeListsEveryOpenTab() }
+        try await suite.run("testHomeLocalProfile") { try testHomeLocalProfile() }
+        try await suite.run("testHomeRepeatedData") { try testHomeRepeatedData() }
+        try await suite.run("testPrivacyGate") { try await testPrivacyGate() }
+        try await suite.run("testPrivacyContentRouting") { try await testPrivacyContentRouting() }
+        try await suite.run("testCantripHomeShadow") { try await testCantripHomeShadow() }
+        try await suite.run("testPrivateLocalTools") { try await testPrivateLocalTools() }
+        try await suite.run("testCodeMode") { try await testCodeMode() }
+        try await suite.run("testMuse") { try await testMuse() }
+        try await suite.run("testBuildQueue") { try testBuildQueue() }
+        try await suite.run("testAutomatedNotices") { try testAutomatedNotices() }
+        try await suite.run("testThreadTags") { try await testThreadTags() }
+        try await suite.run("testCantripHomeRunSummaries") { try testCantripHomeRunSummaries() }
+        try await suite.run("testSubagentPlacement") { try testSubagentPlacement() }
+        try await suite.run("testReplyWorkSplit") { try await testReplyWorkSplit() }
+        try await suite.run("testLauncherFollowScroll") { try testLauncherFollowScroll() }
+        try await suite.run("testSubagentMonitor") { try await testSubagentMonitor() }
+        try await suite.run("testBackgroundWatcherContinuation") { try await testBackgroundWatcherContinuation() }
+        try await suite.run("testQueuedHandoffAtPause") { try await testQueuedHandoffAtPause() }
+        try await suite.run("testUpdateHoldNotice") { try await testUpdateHoldNotice() }
+        try await suite.run("testWaitNoticesDuringTurn") { try await testWaitNoticesDuringTurn() }
+        try await suite.run("testSubagentJournalDeltas") { try await testSubagentJournalDeltas() }
+        try await suite.run("testJournalRecoversAfterDiskFull") { try await testJournalRecoversAfterDiskFull() }
+        try await suite.run("testHeldQueueDoesNotHoldUpdate") { try await testHeldQueueDoesNotHoldUpdate() }
+        try await suite.run("testBackgroundRuntimeWake") { try await testBackgroundRuntimeWake() }
+        try await suite.run("testQueueSendNow") { try await testQueueSendNow() }
+        try await suite.run("testQueueManagementAndGracefulRestart") { try await testQueueManagementAndGracefulRestart() }
+        try await suite.run("testParallelRequestRouting") { try await testParallelRequestRouting() }
+        try await suite.run("testQueueGrouping") { try await testQueueGrouping() }
+        try await suite.run("testPromptUsage") { try await testPromptUsage() }
+        try await suite.run("testUpcomingWaits") { try await testUpcomingWaits() }
+        try await suite.run("testRemoteClientLocation") { try await testRemoteClientLocation() }
+        try await suite.run("testChildTabBusyMerge") { try await testChildTabBusyMerge() }
+        try await suite.run("testChildTabPreMergeCheckGate") { try await testChildTabPreMergeCheckGate() }
+        try await suite.run("testHostProtection") { try await testHostProtection(manager: manager) }
+        try suite.finish()
     }
 
     static func testPromptPaging() throws {
@@ -826,10 +845,22 @@ struct SessionTabTests {
 
         let text = String(repeating: "swift actor network ", count: 50_000) + "End."
         let chat = ChatSession()
-        let start = Date()
+        // Memory can't be read while its queue is held, so a submission that waited for it would
+        // only return once the queue is let go. No clock: a busy Mac doesn't change the answer.
+        // (What the main thread pays per character is SmartTierRoutingXCTests' business.)
+        let letGo = OSAllocatedUnfairLock(initialState: false)
+        MemoryStore.preparationQueue.suspend()
+        let rescue = DispatchWorkItem {
+            letGo.withLock { $0 = true }
+            MemoryStore.preparationQueue.resume()
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 60, execute: rescue)
         chat.submitRemote(text)
-        precondition(Date().timeIntervalSince(start) < 0.5, "Submission must yield before memory retrieval")
-        precondition(chat.statusText == "Preparing context..." && chat.isStreaming)
+        precondition(!letGo.withLock { $0 }, "Submission must yield before memory retrieval")
+        rescue.cancel()
+        MemoryStore.preparationQueue.resume()
+        precondition(chat.preparationTask != nil && chat.statusText == "Preparing context..." && chat.isStreaming,
+                     "Memory is prepared after the submission returns")
         precondition(chat.messages.first?.text == text)
         chat.submitRemote("Additional details", mode: .inject)
         precondition(chat.queued.first?.text == "Additional details")

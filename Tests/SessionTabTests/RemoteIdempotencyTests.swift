@@ -170,7 +170,8 @@ extension SessionTabTests {
         precondition(data1.count < 1024, "Compact ACK must stay small (< 1 KB), got \(data1.count) bytes")
         let acceptedID = obj1["messageID"] as? String
         precondition(acceptedID != nil && UUID(uuidString: acceptedID!) != nil)
-        precondition(backend.prompts.count == 1)
+        // The 202 comes before the backend gets the prompt, so the counts below start from its arrival.
+        try await waitForJournalTest { backend.prompts.count == 1 }
 
         // Exact retry returns deduplicated=true with same messageID and does NOT re-submit.
         let (s2, obj2, _) = try await sendJSONRequest(
@@ -244,20 +245,27 @@ extension SessionTabTests {
         precondition(!persistedAfterPrivate.contains(privateKey), "Private Local idempotency records must remain memory-only")
 
         // Backward compatibility: omitting ?ack=compact returns full {"session": {...}} and still deduplicates.
+        // The queued follow-up starts when the first turn ends; let it arrive before counting.
         backend.finish()
+        try await waitForJournalTest { backend.prompts.count == 2 && session.queued.isEmpty && session.isStreaming }
         let fullKey = UUID().uuidString
         let (sf1, of1, _) = try await sendJSONRequest(
             path: "/api/v1/sessions/\(session.id.uuidString)/messages",
             body: ["text": "Legacy full response send", "mode": "auto", "clientMessageID": fullKey]
         )
         precondition(sf1 == 202 && of1["session"] is [String: Any])
-        let promptsAfterFull = backend.prompts.count
+        // Sent while the follow-up runs, so it waits in the queue: a double send would be a second entry.
+        func copies() -> Int {
+            session.queued.filter { $0.text == "Legacy full response send" }.count
+                + backend.prompts.filter { $0.contains("Legacy full response send") }.count
+        }
+        precondition(copies() == 1, "The first full-response send is accepted once, got \(copies())")
         let (sf2, of2, _) = try await sendJSONRequest(
             path: "/api/v1/sessions/\(session.id.uuidString)/messages",
             body: ["text": "Legacy full response send", "mode": "auto", "clientMessageID": fullKey]
         )
         precondition(sf2 == 202 && of2["session"] is [String: Any])
-        precondition(backend.prompts.count == promptsAfterFull, "Full-response send must still deduplicate by clientMessageID")
+        precondition(copies() == 1, "Full-response send must still deduplicate by clientMessageID")
 
         // Restart persistence: a newly instantiated store reading the same file deduplicates msgKey1!
         let reloadedStore = RemoteMessageIdempotencyStore(fileURL: storeFile)

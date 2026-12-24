@@ -235,22 +235,26 @@ extension SessionTabTests {
 
         var rendered = ""
         var pinnedLeft = false
-        var afterText = false
+        var withText = false
         for _ in 0..<60 {
-            rendered = try await webView.evaluateJavaScript(
-                "document.querySelector('#messages .subagent')?.textContent || ''") as? String ?? ""
+            // A finished agent is a row in its reply's Activity, which opens on a click.
+            rendered = try await webView.evaluateJavaScript("""
+                (()=>{const strip=document.querySelector('#messages .activity-strip');
+                if(strip&&strip.getAttribute('aria-expanded')==='false')strip.click();
+                return document.querySelector('#messages .reasoning-inline-step[data-event-id="subagent:task-1"]')?.textContent||''})()
+                """) as? String ?? ""
             pinnedLeft = try await webView.evaluateJavaScript(
                 "document.getElementById('liveSubagents').classList.contains('hidden') && !document.querySelector('#liveSubagents .subagent')") as? Bool ?? false
-            afterText = try await webView.evaluateJavaScript("""
-                (()=>{const card=document.querySelector('#messages .subagent'),prose=card?.closest('.message')?.querySelector(':scope>.prose');
-                return Boolean(card&&prose&&prose.textContent.includes('Waiting on the explorer.')&&(prose.compareDocumentPosition(card)&Node.DOCUMENT_POSITION_FOLLOWING))})()
+            withText = try await webView.evaluateJavaScript("""
+                Boolean(document.querySelector('#messages .reasoning-inline-step[data-event-id="subagent:task-1"]')
+                ?.closest('.message')?.textContent.includes('Waiting on the explorer.'))
                 """) as? Bool ?? false
-            if rendered.contains("Stopped") && pinnedLeft && afterText { break }
+            if rendered.contains("Stopped") && pinnedLeft && withText { break }
             try await Task.sleep(for: .milliseconds(100))
         }
-        precondition(rendered.contains("Stopped") && !rendered.contains("Now:") && pinnedLeft,
-                     "the stopped card should move back into its reply: \(rendered) pinnedLeft=\(pinnedLeft)")
-        precondition(afterText, "the stopped card should follow the text written before it ended")
+        precondition(rendered.contains("Find tests") && rendered.contains("Stopped") && !rendered.contains("Now:") && pinnedLeft,
+                     "the stopped agent should move back into its reply: \(rendered) pinnedLeft=\(pinnedLeft)")
+        precondition(withText, "the stopped agent should be in the reply that started it")
         let settled = try await call("api/v1/sessions/\(chat.id)")
         let settledAgent = ((settled.1["session"] as? [String: Any])?["messages"] as? [[String: Any]])?
             .compactMap { $0["subagents"] as? [[String: Any]] }.first?.first

@@ -97,6 +97,17 @@ jobs:
       - name: Run child-tab busy-merge & pre-merge check gate tests
         run: CANTRIP_TAB_TEST_ONLY=child-busy-merge make test-session-tabs
 
+  host-session-tabs:
+    name: macOS Session Tab Suite
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - name: Swift toolchain version
+        run: swift --version
+      - name: Run the whole session tab suite (a failing test is named and the later ones still run)
+        run: make test-session-tabs
+
   cluster-contract:
     name: Cluster contract with the previous release (macOS)
     runs-on: macos-latest

@@ -68,9 +68,9 @@ extension SessionTabTests {
         server.start(port: port, token: "settings-test-token")
         defer { server.stop() }
         try await Task.sleep(for: .milliseconds(250))
-        let client = URLSession(configuration: .ephemeral)
+        var client = URLSession(configuration: .ephemeral)
         defer { client.invalidateAndCancel() }
-        let token = "settings-test-token"
+        var token = "settings-test-token"
         func call(_ method: String = "GET", _ body: [String: Any]? = nil, local: Bool = false, key: String? = nil,
                   path: String = "/api/v1/settings") async throws -> (Int, [String: Any]) {
             var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)\(path)")!)
@@ -177,11 +177,17 @@ extension SessionTabTests {
         precondition(rotated.0 == 200 && newToken.count == 43 && rotated.1["pending"] != nil, "\(rotated)")
         try await waitForJournalTest { (try? RemoteTokenFile.load()) == newToken }
         try await waitForJournalTest { (try? RemoteTokenFile.load()) == "settings-test-token" }
+        // Changing the token back closed every open connection, this client's included.
+        client.invalidateAndCancel()
+        client = URLSession(configuration: .ephemeral)
         let rotatedLocally = try await call("POST", ["action": "rotatePairingToken"], local: true)
         let replaced = try RemoteTokenFile.load()
         precondition(rotatedLocally.0 == 200 && (rotatedLocally.1["result"] as? [String: Any])?["pairingToken"] == nil
                      && rotatedLocally.1["pending"] == nil && replaced != "settings-test-token",
                      "The Mac's own window replaces it outright and never gets the token")
+        let revoked = try await call()
+        precondition(revoked.0 == 401, "The replaced token stops working at once")
+        token = replaced ?? ""
         let missing = try await call("POST", ["action": "nope"])
         let appOnly = try await call("POST", ["action": "showPairingCode"])
         precondition(missing.0 == 422 && appOnly.0 == 422, "Paired devices can't show the pairing code")

@@ -219,9 +219,16 @@ extension SessionTabTests {
         try await waitForJournalTest { chat.deliveryStatus?.contains("Context accepted") == true }
         var detail = URLRequest(url: url.deletingLastPathComponent())
         detail.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let (data, _) = try await client.data(for: detail)
-        let snapshot = (try JSONSerialization.jsonObject(with: data) as! [String: Any])["session"] as! [String: Any]
-        precondition((snapshot["deliveryStatus"] as? String)?.contains("Context accepted") == true)
+        // Reads come from the published snapshot, which follows the tab within its publish interval.
+        var snapshot: [String: Any] = [:]
+        let deadline = Date().addingTimeInterval(5)
+        repeat {
+            let (data, _) = try await client.data(for: detail)
+            snapshot = (try JSONSerialization.jsonObject(with: data) as! [String: Any])["session"] as! [String: Any]
+            if (snapshot["deliveryStatus"] as? String)?.contains("Context accepted") == true { break }
+            try await Task.sleep(for: .milliseconds(20))
+        } while Date() < deadline
+        precondition((snapshot["deliveryStatus"] as? String)?.contains("Context accepted") == true, "\(snapshot["deliveryStatus"] ?? "none")")
         precondition(snapshot["isStreaming"] as? Bool == true && backend.cancellations == 0)
     }
 

@@ -381,11 +381,13 @@ extension SessionTabTests {
         let changedTag = try requireHome(field(after.head, "ETag"))
         precondition(changedTag != before)
 
-        // Only successful JSON reads are tagged: not errors, writes or the web page.
+        // Only successful reads are tagged, the web page included: not errors or writes.
         let missing = await get("/api/v1/sessions/\(UUID().uuidString)", ifNoneMatch: "*")
         precondition(missing.head.hasPrefix("HTTP/1.1 404") && field(missing.head, "ETag") == nil)
         let page = await get("/")
-        precondition(page.head.hasPrefix("HTTP/1.1 200") && field(page.head, "ETag") == nil)
+        precondition(page.head.hasPrefix("HTTP/1.1 200") && field(page.head, "ETag") == RemoteStaticPage.webApp.entityTag)
+        let heldPage = await get("/", ifNoneMatch: RemoteStaticPage.webApp.entityTag)
+        precondition(heldPage.head.hasPrefix("HTTP/1.1 304") && heldPage.body.isEmpty, "a browser that holds the page gets no body")
         let written = await rawHTTP(port: port, target: "/api/v1/sessions/\(chat.id)/metadata", token: token,
                                     acceptGzip: false, method: "POST", body: Data(#"{"customTitle":"Tagged"}"#.utf8),
                                     headers: ["If-None-Match": "*"])

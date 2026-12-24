@@ -65,7 +65,7 @@
   "contract-maintenance-gates-build": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "paired-device rebuild and update run make verify-gate before make app (the order make test-maintenance runs for real)"},
 
   "suite-make-check": {"tier": "EXISTING SUITE", "exercises": "suite", "summary": "make check (linters, parity, guards, privacy scan)"},
-  "suite-host-fast": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "make test-host-fast: ten small host suites Cantrip CI runs, each compiled from its own list of sources, and the command routing test: every command the app handles reaches it through the cantrip script"},
+  "suite-host-fast": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "make test-host-fast: the small host suites Cantrip CI runs, each compiled from its own list of sources, the web client's checks, and the command routing test: every command the app handles reaches it through the cantrip script"},
   "suite-fuzz-child-tab-merge": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ChildTabMergeFuzzXCTests (seeded state-machine fuzz with shrinking)"},
   "suite-sse-regressions": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "RemoteSSECatchUpPlanXCTests and RemoteSSEResyncXCTests"},
   "suite-relay-identity-regressions": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "MCPRelayBackendIdentityXCTests"},
@@ -123,6 +123,13 @@
   "contract-cleanup-asks-who-uses-package-clones": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the cleanup asks who uses a checkout's SwiftPM folder before removing it, clones are repaired to use their own files, and gate runs restore packages first"},
   "suite-storage-upkeep-xcrun-off-main": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "StorageUpkeepMainThreadXCTests: the real free-space check (StorageUpkeepStatus.checkFreeSpace) looks for simctl zero times on the main thread, and each real cleanup looks once off it, so Xcode being installed or removed is still noticed"},
   "contract-storage-upkeep-xcrun-off-main": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "StorageUpkeep.Configuration.standard() runs no command; run() asks for simctl when it reaches the simulator step"},
+  "suite-session-tab-runner": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "make test-session-tabs-runner: the runner of make test-session-tabs names a stand-in test that fails, hangs, exits or throws, and still runs the ones after it"},
+  "contract-session-tabs-use-the-runner": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "make test-session-tabs runs its tests through SuiteRunner and exits with an error when one failed"},
+  "suite-smart-tier-classifier-cost": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SmartTierClassifierCostXCTests: the real classifier takes a small part of the character search's CPU time on a prompt of a million characters, with the same decision for over 1,000 prompts"},
+  "suite-watch-internet-route": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "WatchInternetRouteXCTests: turning off the watch's internet route on a running server also closes the connections that came in on it"},
+  "suite-pairing-token-replacement": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "PairingTokenReplacementXCTests: a running server answers the request that replaces the pairing token before the old token's connections close"},
+  "suite-failover-summary": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "FailoverSummaryXCTests: a resumed run that fails again on its only backend shows that backend's error, not that every backend failed"},
+  "suite-muse-demo-send": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "MuseDemoXCTests: Muse's demo script takes the arguments the real bridge passes to send"},
   "suite-main-thread-work-named": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "MainThreadWorkXCTests: steps of 0.25 s or longer on the main thread are reported by name, quick ones and ones off it aren't, and a real Home run retired while another writer holds the database names the delete step that waited"},
   "suite-remote-snapshot-publish": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "RemoteSnapshotPublishXCTests: 50 publishes of an unchanged Home list encode it zero times; both variants are byte for byte the main-actor route's, reused or new; no homeRevisions tick leaves before the list it names is in the snapshot, with the encoding held back and overtaken; about 2,000 schedule calls in a second stay within the cap and the last state is published; streamed text is readable when its turn ends while a publish waits"},
   "contract-remote-snapshot-home-list-off-main": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "publishMVCCSnapshot hands the Home lists to RemoteHomeTasksPublisher, which reuses or encodes them on its queue and sends homeRevisions only with a snapshot that has the list"},
@@ -2025,6 +2032,30 @@
     "evidence": "2026-12-24, reproduced in one process (swift build --build-system native): after ClosedTabUpcomingXCTests, testATabThatMayRunNothingHereLosesItsWaitsAndSteps finds that suite's step in Home ([0, 1]); after ClusterTwoDevicesXCTests, testRestartWaitsForADeployHold is held by two restored tabs with queued messages. With both starting empty they pass in the same order."
    },
    "obligations": ["contract-tests-ignore-earlier-tests-tabs", "suite-cluster-tab-rules"]
+  },
+  {
+   "id": "session-tab-suite-stopped-at-first-failure",
+   "title": "make test-session-tabs stopped at its 11th test and hid the 128 after it, unnoticed by the gate and CI: sending a very long message held the main thread for half a second while the tier classifier searched it, right at the test's limit, and one process ran every test",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-23, Mac mini. Reproduced at 6e4faba8: 'Submission must yield before memory retrieval', exit 5, load 4. Sending 1,000,000 characters took 0.489 to 0.500 s at load 6 and grew with the length; 92% of the samples were in SmartTierClassifier.classify, added 2026-12-13; before it the same send took 0.024 s at load 4.5. The classifier now takes 0.077 s of CPU time against 0.473 s, with the same decision for over 1,000 prompts. The hidden tests then showed defects in the app: the watch's internet route kept its connections after it was turned off, replacing the pairing token closed the Settings window's connection unanswered, a resumed run on one backend said every backend failed, Muse's demo couldn't send, and Browser Remote called a stopped step finished and kept its spinner while disconnected. On the old app code every one of the new tests fails. Each suite test now gets a process and a home of its own, so a failure, hang or exit is named and the later ones still run, and nothing an earlier test left can fail a later one: in the shared home a saved tab with a queued message made testRemoteMaintenance count a second busy tab, and testCantripHomeShadow passed only because an earlier test had left the Privacy Gate off; the old way, kept as the control, never ran 7 of 9 stand-in tests."
+   },
+   "obligations": [
+    "suite-smart-tier-classifier-cost",
+    "suite-session-tab-runner",
+    "contract-session-tabs-use-the-runner",
+    "suite-watch-internet-route",
+    "suite-pairing-token-replacement",
+    "suite-failover-summary",
+    "suite-muse-demo-send",
+    "suite-host-fast"
+   ]
   }
  ],
  "unresolved_failures": [
@@ -2049,6 +2080,9 @@
   {"id": "local-model-paragraphs-run-together-pending-install", "entry": "local-model-paragraphs-run-together", "kind": "external wait", "summary": "The installed host still joins the two texts.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "After an install, a Local Model reply with a tool call has two paragraphs."},
   {"id": "local-model-cut-stream-was-success-pending-install", "entry": "local-model-cut-stream-was-success", "kind": "external wait", "summary": "The installed host still shows a cut-off reply as finished.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "After an install, stopping the local server mid-reply shows a failure."},
   {"id": "local-model-error-without-reason-pending-install", "entry": "local-model-error-without-reason", "kind": "external wait", "summary": "The installed host still shows only the status.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "After an install, a wrong model name shows the server's own message."},
+  {"id": "session-tab-suite-fixes-pending-install", "entry": "session-tab-suite-stopped-at-first-failure", "kind": "external wait", "summary": "The installed host still has the defects the hidden tests showed, and still holds the main thread while it sends a very long message.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "A host with these changes is installed."},
+  {"id": "session-tab-suite-outside-stamp", "entry": "session-tab-suite-stopped-at-first-failure", "kind": "missing proof", "summary": "The stamp proves the suite's runner, not the whole suite: that takes several minutes and runs in CI's macOS Session Tab Suite job, which hasn't run yet.", "evidence": "2026-12-23: the job is new in ci.yml; make test-check fails without it.", "closes_when": "The job passes on main on GitHub's runner within its 60 minutes."},
+  {"id": "session-tab-subset-only-tests", "entry": "session-tab-suite-stopped-at-first-failure", "kind": "missing proof", "summary": "About 27 tests that need no real account run only through a named CANTRIP_TAB_TEST_ONLY subset, so neither the whole suite nor CI runs them.", "evidence": "2026-12-23: counted in Tests/SessionTabTests/main.swift.", "closes_when": "Each is in the whole suite, or its subset says why it can't be."},
   {"id": "closed-tab-steps-pending-install", "entry": "closed-tab-orphans-its-steps", "kind": "external wait", "summary": "The installed host still sends a closed child tab's scheduled steps to Home without its name.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "After an install, a step scheduled by a child tab that closed after its merge reaches the parent tab with the child's name and branch."},
   {"id": "queue-wait-limit-pending-install", "entry": "queue-starved-by-back-to-back-waits", "kind": "external wait", "summary": "The installed host still holds independent queued handoffs for as long as a tab has a wait running.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "After an install, a handoff that depends on no running wait leaves the queue of a tab with back-to-back waits within about half an hour (host log: 'was held by this tab's waits')."},
   {"id": "steering-notes-pending-install", "entry": "steering-notes-lost-at-checkpoint", "kind": "external wait", "summary": "The installed host still drops a steering note that arrives while a checkpoint is being written.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "After an install, a real steering note shows in cantrip tab read with whether it was read, and in the next checkpoint's context."},

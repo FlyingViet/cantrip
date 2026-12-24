@@ -4,6 +4,11 @@ extension SessionTabTests {
     /// Result cards Home posts when a handed-off tab finishes, fails, stops or needs the user.
     @MainActor
     static func testCantripHomeHandoffResults() async throws {
+        // The fixtures stand in for Copilot, which isn't the backend new tabs start with.
+        let settings = AppSettings.shared
+        let saved = (settings.backend, settings.memoryEnabled)
+        (settings.backend, settings.memoryEnabled) = (.copilot, false)
+        defer { (settings.backend, settings.memoryEnabled) = saved }
         // A tab's outcome, shortened to plain text.
         let labelled = """
         I'll start with the notes, then read the code.

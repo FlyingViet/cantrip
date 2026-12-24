@@ -571,6 +571,11 @@ extension SessionTabTests {
             server: { name in servers.first { $0.name == name } },
             refusal: { hello, _ in hello.tab == "blocked-tab" ? "Switched off for this tab." : nil },
             secrets: secrets, signIns: signIns, transport: transport,
+            streamTransport: { request in
+                let (data, response) = try await transport(request)
+                let body = AsyncThrowingStream<Data, Error> { $0.yield(data); $0.finish() }
+                return MCPStreamableHTTP.Response(response: response, body: body, cancel: {})
+            },
             onSignInProblem: { name, _ in problems.append(name) })
         let socketPath = "/tmp/cantrip-relay-test-\(getpid()).sock"
         let relay = MCPRelay(environment: environment, path: socketPath)

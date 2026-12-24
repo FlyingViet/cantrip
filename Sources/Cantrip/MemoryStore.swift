@@ -5,7 +5,7 @@ import Foundation
 /// read before acting and update after learning a working procedure.
 final class MemoryStore {
     static let shared = MemoryStore()
-    private static let preparationQueue = DispatchQueue(label: "cantrip.memory-preparation", qos: .userInitiated)
+    static let preparationQueue = DispatchQueue(label: "cantrip.memory-preparation", qos: .userInitiated)
     private let directory: URL?
     private init(directory: URL? = nil) { self.directory = directory }
 

@@ -193,7 +193,15 @@ extension SessionTabTests {
         let backend = AppSettings.shared.backend
         AppSettings.shared.cantripHomeEnabled = false
         AppSettings.shared.backend = .copilot
+        // The Privacy Gate would ask before sending a message about job applications (testPrivacyGate).
+        let policy = PrivacyGate.shared.policy
+        PrivacyGate.shared.policy = {
+            var observing = policy()
+            observing.privacyGate.mode = .observe
+            return observing
+        }
         defer {
+            PrivacyGate.shared.policy = policy
             AppSettings.shared.cantripHomeEnabled = wasEnabled
             AppSettings.shared.backend = backend
         }

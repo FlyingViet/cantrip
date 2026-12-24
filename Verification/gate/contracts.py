@@ -1166,6 +1166,14 @@ CONTRACTS = [
                            "requeueUnreadSteeringNotes()"])],
         (CHECKPOINT_SESSION, "        carryNotes(into: &facts)\n", ""),
     ),
+    Contract(
+        "contract-session-tabs-use-the-runner",
+        "make test-session-tabs runs its tests through SuiteRunner and exits with an error when one failed",
+        [("Tests/SessionTabTests/main.swift",
+          ["let outcome = try SuiteRunner.runAll(start: start)", "exit(outcome.failed.isEmpty ? 0 : 1)",
+           "var suite = SuiteRunner()", "try suite.finish()"])],
+        ("Tests/SessionTabTests/main.swift", "exit(outcome.failed.isEmpty ? 0 : 1)", "exit(0)"),
+    ),
 ]
 
 

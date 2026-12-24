@@ -199,7 +199,7 @@ extension SessionTabTests {
               root.scrollTop=240;
               check(nav.scrollTop===savedTop,"Reading the conversation does not move the tab list");
               selected=tabs[2].id;renderSessions(tabs);
-              check(visible(nav.children[2])&&root.scrollTop===240,"Revealing a selected tab scrolls only the sidebar");
+              check(visible(Array.from(nav.children).find(n=>n.dataset.sessionId===tabs[2].id))&&root.scrollTop===240,"Revealing a selected tab scrolls only the sidebar");
               $("messages").style.minHeight="";root.scrollTop=0;
               selected=null;renderSessions([]);
             }
@@ -245,8 +245,10 @@ extension SessionTabTests {
           check(initial.messages.length===(sidebarLayout?9:18),"Mac starts with three complete exchanges; browser retains its existing window");
           check($("messages").querySelectorAll("article").length===initial.messages.length,"Every retained prompt and reply renders");
           check(initial.messages[0].id===(sidebarLayout?"p3":"p0"),"The recent window starts at a prompt");
-          const updated=cacheSession({...session,historyRevision:"r2",messages:[...group(4),...group(5),...group(6)]});
-          check(updated.messages[0].id===(sidebarLayout?"p4":"p0"),"Unexpanded polling rolls the Mac window to the newest three exchanges");
+          const next={...session,historyRevision:"r2",messages:[...group(4),...group(5),...group(6)]};
+          check(cacheSession(next).messages[0].id===(sidebarLayout?"p3":"p0"),"Polling the open tab keeps the exchanges already on screen");
+          selected="another";const updated=cacheSession(next);selected=session.id;
+          check(updated.messages[0].id===(sidebarLayout?"p4":"p0"),"Polling a tab in the background rolls the Mac window to the newest three exchanges");
           render(updated);await settle();
           if(sidebarLayout){
             let reads=0;
@@ -693,15 +695,15 @@ extension SessionTabTests {
           const thoughtful={...current,id:"reasoning",hasOlderMessages:false,messages:[{id:"ask",role:"user",text:"Why?",activities:[]},
             {id:"why",role:"assistant",text:"Because.",thinking:"",reasoning:[{title:"Plan"}],reasoningBytes:5000,activities:[]}]};
           selected=thoughtful.id;renderSessions([thoughtful]);render(cacheSession(thoughtful));await settle();
-          const reasoningDetails=()=>Array.from($("messages").querySelectorAll("details")).find(d=>d.querySelector("summary")?.textContent==="Reasoning");
+          const reasoningChip=()=>$("messages").querySelector(".reasoning-chip"),reasoningBody=()=>$(reasoningChip().getAttribute("aria-controls"));
           let reasoningReads=0;
           api=async path=>{reasoningReads++;check(path.startsWith("/api/v1/sessions/reasoning/messages/why/reasoning"),`Reasoning loads from its route: ${path}`);
             return {reasoning:[{title:"Plan",text:"The full plan, loaded on open"}],reasoningBytes:5000}};
-          check(reasoningDetails()&&reasoningReads===0,"Summarized reasoning shows collapsed without a download");
-          reasoningDetails().open=true;await settle();
-          check(reasoningReads===1&&reasoningDetails().textContent.includes("The full plan, loaded on open"),"Opening the reasoning loads its text");
+          check(reasoningChip()?.textContent.includes("Reasoning")&&reasoningChip().getAttribute("aria-expanded")==="false"&&reasoningBody().classList.contains("hidden")&&reasoningReads===0,"Summarized reasoning shows collapsed without a download");
+          reasoningChip().click();await settle();
+          check(reasoningReads===1&&reasoningBody().textContent.includes("The full plan, loaded on open"),"Opening the reasoning loads its text");
           render(cacheSession(thoughtful));await settle();
-          check(reasoningReads===1&&reasoningDetails().open&&reasoningDetails().textContent.includes("The full plan, loaded on open"),"Polls keep the loaded reasoning open without reading it again");
+          check(reasoningReads===1&&!reasoningBody().classList.contains("hidden")&&reasoningBody().textContent.includes("The full plan, loaded on open"),"Polls keep the loaded reasoning open without reading it again");
         }finally{
           api=originalAPI;token=originalToken;window.requestAnimationFrame=originalFrame;
           if(timer)clearTimeout(timer);timer=null;historyCache.clear();expandedHistory.clear();
@@ -806,16 +808,17 @@ extension SessionTabTests {
           check(getComputedStyle(pinnedMascot).visibility==="visible"&&canvasAlpha(pinnedMascot,0,0)===0&&hasVisiblePixels(pinnedMascot),"Current progress has a visible transparent thinking mascot");
           check(!$("messages").querySelector(".run-status .spinner")&&!$("messages").querySelector(".run-status .mascot-thinking-indicator"),"Mac progress is pinned rather than duplicated at the transcript bottom");
           check(!$("stop").classList.contains("hidden"),"Stop remains available while working");
-          const tool=$("messages").querySelector(".steps");
-          tool.open=true;await settle();
-          check(tool.querySelector(".status-icon.running")&&tool.textContent.includes("Running focused tests"),"Detailed tool activity stays available");
+          const tool=()=>$("messages").querySelector(".activity-strip"),toolSpinner=()=>tool().querySelector(".activity-strip-glyph.running .spinner");
+          if(tool().getAttribute("aria-expanded")==="false")tool().click(); // The page remembers it between window sizes.
+          await settle();
+          check(toolSpinner()&&$(tool().getAttribute("aria-controls")).textContent.includes("Running focused tests"),"Detailed tool activity stays available");
           $("draft").value="Keep my draft";button.focus();
           const textNode=status.firstChild,pinnedText=label.firstChild;
           for(let index=0;index<10;index++){renderSessions([{...running},{...ready}]);render({...running})}
           check(button===nav.firstElementChild.children[0]&&mascot===button.querySelector(".mascot-thinking-indicator"),"Polling preserves controls and running animation nodes");
           check(status.firstChild===textNode&&label.firstChild===pinnedText,"Unchanged polls do not rewrite or reannounce progress text");
           check(document.activeElement===button&&$("draft").value==="Keep my draft","Progress polling preserves focus and drafts");
-          check($("messages").querySelector(".steps").open,"Progress polling preserves open tool details");
+          check(tool().getAttribute("aria-expanded")==="true"&&$(tool().getAttribute("aria-controls")).textContent.includes("Running focused tests"),"Progress polling preserves open tool details");
           $("messages").style.minHeight="2000px";document.scrollingElement.scrollTop=160;await settle();
           const bounds=progress.getBoundingClientRect();
           check(bounds.top>=0&&bounds.bottom<=innerHeight&&bounds.left>=$("sessionSidebar").getBoundingClientRect().right,"Pinned progress remains visible and separate from the sidebar while reading older output");
@@ -824,7 +827,7 @@ extension SessionTabTests {
           check(label.textContent==="Reconnecting… Last known: Running focused tests · 2 queued","Disconnect labels stale progress explicitly");
           check(status.textContent.startsWith("Last known:")&&button.getAttribute("aria-label").includes("Last known:"),"Background tab status also marks stale data");
           check(getComputedStyle(mascot).animationName==="none"&&getComputedStyle(pinnedMascot).animationName==="none","Disconnect pauses activity animation");
-          check(getComputedStyle(tool.querySelector(".status-icon.running")).animationName==="none","Stale tool activity must not keep animating");
+          check(getComputedStyle(toolSpinner()).animationName==="none","Stale tool activity must not keep animating");
           render(running);connection(true);
           check(label.textContent==="Running focused tests · 2 queued"&&!status.textContent.includes("Last known:"),"Reconnect restores identical snapshots without waiting for a transcript change");
           const preparing={...running,status:"Preparing context...",queuedCount:0};
@@ -864,7 +867,9 @@ extension SessionTabTests {
           }
           check(!$("resume").classList.contains("hidden"),"Paused work retains Resume");
           renderSessions([running,ready]);
-          nav.children[1].children[0].click();
+          const readyRow=()=>Array.from(nav.children).find(n=>n.dataset.sessionId===ready.id);
+          if(!readyRow())nav.querySelector("[data-idle-group-id]").children[0].click();
+          readyRow().children[0].click();
           check(selected===ready.id&&label.textContent==="Ready","Selecting another tab immediately switches progress");
           renderSessions([running,ready]);render(ready);
           check(nav.firstElementChild.dataset.streaming==="true"&&progress.dataset.streaming==="false","Background work remains visible without marking the selected tab busy");
