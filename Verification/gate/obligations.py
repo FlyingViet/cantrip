@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -754,6 +755,26 @@ def release_build_vouched(root: Path) -> Result:
         "compiles nothing for sources without a stamp" if passed else f"stamped sources: {good}; unstamped sources: {blocked}",
         Control("the script as it was, without the gate's steps, and one that never records the signed binary", caught,
                 f"{bug}; {half}"))
+
+
+def cluster_commands_routed(root: Path) -> Result:
+    """2026-12-23: `cantrip cluster join`, `leave` and `service` went to an agent as a question, not to the app."""
+    oid = "exec-cluster-commands-reach-the-app"
+    usage = (root / "Sources" / "Cantrip" / "Cluster" / "ClusterCLI.swift").read_text()
+    verbs = sorted(set(re.findall(r"^      ([a-z]+(?:-[a-z]+)*)(?= )", usage, re.M)))
+    text = (root / "Scripts" / "cantrip").read_text()
+
+    def lost(script: str) -> List[str]:
+        scope: Dict[str, object] = {"__name__": "cantrip_script", "__file__": str(root / "Scripts" / "cantrip")}
+        exec(compile(script, "cantrip", "exec"), scope)
+        return [v for v in verbs if not scope["is_host_command"](["cluster", v])]
+
+    missing, before = lost(text), lost(text.replace('"migrate", "join", "leave", "service", "upgrade",', '"migrate",'))
+    return Result(
+        oid, "DIFFERENTIAL", len(verbs) > 10 and not missing,
+        f"all {len(verbs)} cluster commands the app lists reach it through the cantrip script" if not missing
+        else f"sent to an agent as a question: {', '.join(missing)}",
+        Control("the script's list as it was", {"join", "leave", "service"} <= set(before), f"sent to an agent: {', '.join(before)}"))
 
 
 # --- REPLAY FIXTURE ---------------------------------------------------------------------------

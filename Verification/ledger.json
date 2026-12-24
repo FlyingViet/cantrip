@@ -103,6 +103,7 @@
   "suite-home-prefix-counts-own-turns": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "HomeFTS5RetrievalXCTests in the gate's own test process, after HandoffProvedLaterXCTests, which leaves a Home transcript behind: the prefix test saves a leftover Home transcript itself, the new Home session restores it, and the two turns it sends are the only user turns counted, each with its prompt usage"},
   "contract-home-prefix-test-starts-empty": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the Home prefix test saves a leftover Home transcript, creates the Home session and empties its messages before the first turn, in that order"},
   "suite-home-run-blob-cleanup-off-main": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "HomeRunBlobCleanupXCTests: retiring a real Home background run (discardCantripHomeRun) returns with the run's rows deleted and its blob still on disk while the maintenance queue is held, and the cleanup removes it once the queue runs; a full cleanup started from another thread between a session event's blob being indexed and its row being written deletes nothing, and the blob still loads"},
+  "exec-cluster-commands-reach-the-app": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "every cluster command the app's own help lists is sent to the app by the real cantrip script; negative control: the list as it was sends join, leave and service to an agent"},
   "exec-release-build-carries-stamp": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real release-mac.sh, with compiling and signing stubbed, makes an app that --check-app verifies and refuses sources without a stamp; negative controls: the script without the gate's steps, and without the build record"},
   "diff-streaming-ui-gate-ignores-load": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real iOS streaming UI gate script gives the wanted verdict for 10 recorded or altered runs: hitch time and frozen-frame runs (which follow machine load) never fail it; anchor drift, scroll jumps and reversals, flicker, blank spans, a crash and a probe that never ran do"},
   "contract-home-run-blob-prune-deferred": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "deleteSession queues the unreferenced-blob cleanup instead of running it inline, and a session event's blob is stored inside the transaction that references it"},
@@ -1264,6 +1265,23 @@
    ]
   },
   {
+   "id": "cluster-commands-to-an-agent",
+   "title": "cantrip cluster join, leave and service were sent to an agent as a question instead of to the app",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "unresolved",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-23: Tests/CLIRoutingTests and exec-cluster-commands-reach-the-app; the control is the script's list as it was."
+   },
+   "obligations": [
+    "exec-cluster-commands-reach-the-app"
+   ]
+  },
+  {
    "id": "cluster-coordinator-failover",
    "title": "The cluster has one coordinator and nothing takes over when it stops",
    "refs": {
@@ -1901,6 +1919,7 @@
   {"id": "cluster-services-coordinator-dies", "entry": "cluster-services", "kind": "open gap", "summary": "A service's address is on the coordinator. When the coordinator itself fails, not drains, its services stop answering until it is back: that takeover is phase 3.", "evidence": "docs/distributed-control-plane.md, section 16, phase 4.", "closes_when": "Phase 3's coordinator failover is built and a test kills the coordinator with a service on it."},
   {"id": "devices-page-jumps-pending-install", "entry": "devices-page-jumps", "kind": "external wait", "summary": "No installed client has the fix yet.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "The owner's iPhone and iPad have a build with the fix."},
   {"id": "devices-look-refuses-taps-pending-install", "entry": "devices-look-refuses-taps", "kind": "external wait", "summary": "No installed client has the fix yet.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "The owner's iPhone and iPad have a build with the fix."},
+  {"id": "cluster-commands-to-an-agent-pending-install", "entry": "cluster-commands-to-an-agent", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "A host with this change is installed and cantrip cluster service list prints the app's answer."},
   {"id": "cluster-relay-silent-device-pending-install", "entry": "cluster-relay-silent-device", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-23: not in an installed build yet.", "closes_when": "The Mac that runs the cluster has a build with the fix."},
   {"id": "antigravity-cached-tokens-pending-install", "entry": "antigravity-cached-above-input", "kind": "external wait", "summary": "No installed host counts Antigravity's cached tokens as input yet.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "After an install, no new turn record has cached tokens above input."},
   {"id": "tabs-publish-spaces-pending-install", "entry": "tabs-publish-spaces", "kind": "external wait", "summary": "No installed host lets an allowed tab publish a Space yet, and no installed app shows which tabs may.", "evidence": "2026-12-22: not in an installed build yet.", "closes_when": "After an install, an allowed tab updates a Space with `cantrip space publish` and the phone reloads it without a block from Home."},
