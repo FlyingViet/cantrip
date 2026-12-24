@@ -1339,7 +1339,8 @@ enum SettingsManifest {
             }
             Log.write("settings: \(local ? "Cantrip's Settings window" : "a paired device") replaced the pairing token")
             if local {
-                guard s.replaceRemoteControlToken(with: token) else {
+                // The window's own connection stays open for this answer; every other one closes.
+                guard s.replaceRemoteControlToken(with: token, except: connection) else {
                     throw SettingsManifestError(status: 500, message: s.remoteControlError ?? "Couldn't save the new pairing token.")
                 }
                 return ["message": "Replaced. Pair your devices again."]
