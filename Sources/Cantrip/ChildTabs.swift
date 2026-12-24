@@ -57,6 +57,9 @@ struct ChildTab: Codable, Equatable, Identifiable {
     var cleanFileCount = 0
     /// Why a merge is waiting or stopped, in plain words.
     var note: String?
+    /// Why this child stays open though it has nothing to merge (its handoff isn't met yet;
+    /// `ChildTabCoordinator.keepOpenReason`), and its `note` while it does. Nil otherwise.
+    var keepOpen: String?
     /// The parent was asked to resolve a conflict (its next idle point checks the branch).
     var resolveRequested = false
     /// The parent's model has been told how this child ended (one line, once).
@@ -116,7 +119,7 @@ struct ChildTab: Codable, Equatable, Identifiable {
         switch state {
         case .working, .needsInput: return ["open", "requeue", "discard"]
         // Waiting to merge (the parent's checkout is busy or dirty): its work may already be in elsewhere.
-        case .finished: return note == nil ? ["open"] : ["retry", "discard", "open"]
+        case .finished: return note == nil ? ["open"] : keepOpen != nil ? ["open", "discard"] : ["retry", "discard", "open"]
         case .merging: return ["open"]
         case .merged, .noChanges, .discarded, .requeued: return ["open"]
         case .conflict: return ["resolve", "keepParent", "keepChild", "leave", "open"]

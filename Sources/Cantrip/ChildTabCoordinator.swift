@@ -23,7 +23,7 @@ final class ChildTabCoordinator {
     /// The Mac's load, disk and Simulator leases for auto-fork (tests substitute fixed values).
     var sampleResources: @Sendable (URL) -> ChildTabCapacity.Resources = { ChildTabCapacity.sample(volume: $0) }
 
-    private var childSubscriptions: [UUID: [AnyCancellable]] = [:]
+    var childSubscriptions: [UUID: [AnyCancellable]] = [:]
     private var parentSubscriptions: [UUID: AnyCancellable] = [:]
     private var parentModeSubscriptions: [UUID: AnyCancellable] = [:]
     private var turnStatus: [UUID: String] = [:]
@@ -442,6 +442,7 @@ final class ChildTabCoordinator {
         if child.isStreaming || !child.queued.isEmpty {
             record.state = (inputs ?? child.pendingInputs.count) > 0 ? .needsInput : .working
             record.note = nil
+            record.keepOpen = nil
         } else if status == "succeeded", let waiting = openWaitNote(child) {
             resources.release(child.id)
             record.state = .working
@@ -455,7 +456,10 @@ final class ChildTabCoordinator {
             record.summary = result.summary
             record.replies = result.replies
             record.mergesWhenIdle = parent(of: record)?.mergesChildTabsWhenIdle == true ? true : nil
-            if record.repoRoot == nil, record.state == .finished { record.state = .noChanges }
+            if record.repoRoot == nil, record.state == .finished {
+                record.keepOpen = keepOpenReason(record)
+                record = ChildTabMerge.nothingToMerge(record)
+            }
         }
         guard record != store.record(child.id) else { return }
         save(record)
@@ -545,6 +549,7 @@ final class ChildTabCoordinator {
     // MARK: - Merging
 
     func queueMerge(_ id: UUID, option: String? = nil) {
+        if option == nil, let record = store.record(id), isStillKeptOpen(record) { return scheduleWaitingRetry() }
         if let index = pendingMerges.firstIndex(where: { $0.id == id }) {
             pendingMerges[index].option = option ?? pendingMerges[index].option
         } else {
@@ -553,7 +558,7 @@ final class ChildTabCoordinator {
         pumpMerges()
     }
 
-    private func parent(of record: ChildTab) -> ChatSession? {
+    func parent(of record: ChildTab) -> ChatSession? {
         manager?.sessions.first { $0.id == record.parentID }
     }
 
@@ -591,6 +596,7 @@ final class ChildTabCoordinator {
         // A child that pushes leaves with its repository's release train when it has one.
         if !checkingResolution, boardTrain(record, option: entry.option, quietly: retrying) { return pumpMerges() }
         let before = record
+        record.keepOpen = keepOpenReason(record)
         if !retrying {
             record.state = .merging
             save(record)
@@ -617,6 +623,7 @@ final class ChildTabCoordinator {
             if !whileBusy, merged.heldSignature?.hasPrefix(ChildTabMerge.preMergeCheckSignaturePrefix) != true {
                 merged.heldSignature = nil
             }
+            merged.dropStaleKeepOpen()
             guard let self else { return }
             self.mergeRunning = false
             self.mergingParent = nil
@@ -645,6 +652,7 @@ final class ChildTabCoordinator {
     func finishMerge(_ result: ChildTab, from expected: ChildTab.State = .merging) {
         guard var record = store.record(result.id), record.state == expected else { return }
         record = result
+        record.dropStaleKeepOpen()
         if record.state != .merging { record.resolveRequested = false }
         save(record)
         Log.write("child-tabs: \"\(record.title)\" -> \(record.state.rawValue)"
@@ -768,17 +776,6 @@ final class ChildTabCoordinator {
               let parent = manager?.sessions.first(where: { $0.id == parentID }), parent.childMergeHold else { return }
         parent.childMergeHold = false
         parent.resumeQueueAfterChildMerge()
-    }
-
-    /// A settled child leaves the tab list; its card still replays its full conversation.
-    private func archive(_ record: ChildTab) {
-        resources.release(record.id)
-        childSubscriptions[record.id] = nil
-        guard let manager, let child = manager.sessions.first(where: { $0.id == record.id }) else { return }
-        child.workdir = parent(of: record)?.workdir ?? AppSettings.shared.claudeWorkdir
-        child.clearChildTabPolicy()
-        child.persistTranscript()
-        manager.close(record.id)
     }
 
     // MARK: - Card actions
@@ -1649,10 +1646,7 @@ enum ChildTabMerge {
     static func perform(_ record: ChildTab, option: String? = nil) -> ChildTab {
         if let remote = record.remote { return performRemote(record, remote: remote, option: option) }
         var record = record
-        guard let repo = record.repoRoot, let branch = record.branch, let base = record.baseCommit else {
-            record.state = .noChanges
-            return record
-        }
+        guard let repo = record.repoRoot, let branch = record.branch, let base = record.baseCommit else { return nothingToMerge(record) }
         if let worktree = record.worktree {
             if ChildTabGit.indexLocked(worktree) {
                 record.state = .finished
@@ -1670,12 +1664,11 @@ enum ChildTabMerge {
         }
         record.files = ChildTabGit.numstat(repo: repo, base: base, branch: branch)
         if ChildTabGit.commitsAhead(repo: repo, base: base, branch: branch) == 0 {
-            guard ChildTabGit.cleanup(repo: repo, worktree: record.worktree, branch: branch, force: false) else {
+            guard record.keepOpen != nil
+                    || ChildTabGit.cleanup(repo: repo, worktree: record.worktree, branch: branch, force: false) else {
                 return kept(record)
             }
-            record.state = .noChanges
-            record.note = nil
-            return record
+            return nothingToMerge(record)
         }
         if ChildTabGit.isMerged(repo: repo, branch: branch) {
             return merged(record, commit: ChildTabGit.head(repo), repo: repo, branch: branch)
@@ -1935,10 +1928,7 @@ enum ChildTabMerge {
     static func performRemote(_ record: ChildTab, remote: String, option: String?) -> ChildTab {
         var record = record
         guard let repo = record.repoRoot, let branch = record.branch, let base = record.baseCommit,
-              let baseBranch = record.baseBranch else {
-            record.state = .noChanges
-            return record
-        }
+              let baseBranch = record.baseBranch else { return nothingToMerge(record) }
         let target = ChildTabGit.RemoteBranch(remote: remote, branch: baseBranch)
         if let stopped = remotePreflight(record, repo: repo, branch: branch, base: base) { return stopped }
         guard let worktree = record.worktree else { return record }
@@ -2040,10 +2030,9 @@ enum ChildTabMerge {
         }
         record.files = ChildTabGit.numstat(repo: worktree, base: base, branch: branch)
         guard ChildTabGit.commitsAhead(repo: worktree, base: base, branch: branch) == 0 else { return nil }
-        guard ChildTabGit.cleanup(repo: repo, worktree: worktree, branch: branch, force: false) else { return kept(record) }
-        record.state = .noChanges
-        record.note = nil
-        return record
+        guard record.keepOpen != nil
+                || ChildTabGit.cleanup(repo: repo, worktree: worktree, branch: branch, force: false) else { return kept(record) }
+        return nothingToMerge(record)
     }
 
     /// After the parent was asked to resolve a conflict: merged now, still waiting, or back to the question.

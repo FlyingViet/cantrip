@@ -919,6 +919,17 @@ CONTRACTS = [
          "records.waits.contains { $0.tabID == tab && Self.isRunning($0) }"),
     ),
     Contract(
+        "contract-child-tab-keeps-open-for-handoff",
+        "a child tab with nothing to merge closes only without a reason to stay open, a handoff that isn't confirmed "
+        "is one, and Home's handoff changes are looked at so that a met one lets it close",
+        [("Sources/Cantrip/ChildTabKeepOpen.swift",
+          ["if isActive { return true }", "doneWhenState == .notMet || doneWhenState == .unchecked",
+           "record.state = record.keepOpen == nil ? .noChanges : .finished"]),
+         ("Sources/Cantrip/CantripHomeDelegation.swift", ["manager.childTabs?.handoffsChanged()"])],
+        ("Sources/Cantrip/ChildTabKeepOpen.swift", "record.state = record.keepOpen == nil ? .noChanges : .finished",
+         "record.state = .noChanges"),
+    ),
+    Contract(
         "contract-done-when-approval-is-typed",
         "a Done when verdict that relies on an approval is refused unless the user typed it, and only messages marked "
         "as typed count",

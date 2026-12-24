@@ -133,8 +133,7 @@ enum ChildTabTrain {
         for car in departure.cars {
             var record = car.record
             guard let branch = record.branch, let base = record.baseCommit else {
-                record.state = .noChanges
-                arrival.records.append(record)
+                arrival.records.append(ChildTabMerge.nothingToMerge(record))
                 continue
             }
             if let stopped = ChildTabMerge.remotePreflight(record, repo: repo, branch: branch, base: base) {
@@ -426,6 +425,7 @@ extension ChildTabCoordinator {
                 }
                 continue
             }
+            record.keepOpen = keepOpenReason(record)
             if expected == .merging { record.train?.phase = "verifying" }
             cars.append(ChildTabTrain.Car(record: record, quiet: expected == .finished))
         }

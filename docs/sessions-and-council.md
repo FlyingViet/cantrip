@@ -351,6 +351,13 @@ match ([details](updating-and-troubleshooting.md#new-worktrees-reuse-installed-p
   · until 5:14 PM*) and the wait's end starts the child's next turn. If the
   wait is cancelled, the child finishes at Cantrip's next check, within 15
   seconds. So a child must never wait for its own commits to land.
+- **Stays open for its handoff:** a child with nothing to merge also stays
+  while a Cantrip Home handoff in it still runs or is being checked, and while
+  its Done when isn't confirmed (*Nothing to merge; open because its handoff's
+  Done when isn't confirmed*), for up to 72 hours. You or Home can continue it
+  there with its context. It closes by itself once the handoff is met, or when
+  you close the tab. A child with commits merges as below whatever the check
+  says, because a Done when often asks for the merge itself.
 - **Merge back:** when the child finishes, Cantrip commits anything it left
   uncommitted and merges it right away, even while the parent is mid-turn, so
   branches land while they're fresh. A merge into a busy parent's checkout runs

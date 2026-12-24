@@ -79,7 +79,8 @@ the result card reports the child's reply, checked against Done when like any
 handoff. The result card's last line then follows the child's branch: waiting
 to merge, merged, a merge conflict or no code changes. A missed Done when in a
 child tab is reported rather than sent back, because its branch may already be
-merging. A child that's discarded or closed before it finishes says so on the
+merging. A child tab with nothing to merge stays open until its handoff is
+met, for up to 72 hours, so the work can continue there. A child that's discarded or closed before it finishes says so on the
 card, and **Run in this tab instead** puts the handoff back in the parent's
 queue with its request. Only removing the queued message itself reads as
 stopped. A handoff to a busy tab starts in a child tab on its own (auto-fork)

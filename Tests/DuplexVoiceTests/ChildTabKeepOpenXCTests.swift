@@ -226,4 +226,99 @@ final class ChildTabKeepOpenXCTests: XCTestCase {
         XCTAssertEqual(world.record?.state, .merged)
         XCTAssertTrue(try git(["log", "--format=%s"], in: world.repo).contains("Use less memory"))
     }
+
+    // MARK: Handoffs
+
+    /// A Home handoff that is working in the child, graded by `met`.
+    private func handOff(_ world: World, met: @escaping () -> Bool) throws -> CantripHomeDelegation {
+        let saved = CantripHomeDoneWhen.check
+        addTeardownBlock { @MainActor in CantripHomeDoneWhen.check = saved }
+        CantripHomeDoneWhen.check = { _, _ in
+            met() ? .init(met: true, evidence: ["Peak memory 5,100 MiB"])
+                : .init(met: false, missing: "The run's result isn't shown.", confidence: 0.9, issue: .missingEvidence)
+        }
+        let prompt = try CantripHomeHandoffBrief(goal: "Use less memory", context: [], constraints: [],
+                                                 doneWhen: "The run's peak memory is quoted.", provedLater: [])
+            .composed(origin: .home(request: nil))
+        var handoff = CantripHomeDelegation(tabID: world.child.id, tabTitle: "Memory fix", summary: "Memory", prompt: prompt,
+                                            createdAt: Date(), anchorMessageID: nil)
+        handoff.parentTabID = world.parent.id
+        handoff.parentTabTitle = "Port"
+        handoff.status = .running
+        var message = ChatMessage(role: .assistant, text: "Handing this over.")
+        message.delegations = [handoff]
+        world.home.messages.append(message)
+        return handoff
+    }
+
+    private func current(_ world: World, _ handoff: CantripHomeDelegation) -> CantripHomeDelegation? {
+        world.home.messages.flatMap(\.delegations).first { $0.id == handoff.id }
+    }
+
+    func testAChildWithNothingToMergeStaysOpenUntilItsHandoffIsMet() async throws {
+        for repository in [true, false] {
+            let world = try makeWorld(repository: repository)
+            var met = false
+            let handoff = try handOff(world) { met }
+            await startTurn(world, handoff.prompt)
+            world.agent.finish("The change is made.\n\nSummary: Changed.")
+            await waitUntil("the check") { self.current(world, handoff)?.doneWhenState == .notMet }
+            await waitUntil("the reason") { world.record?.statusLine == "Nothing to merge; open because its handoff's Done when isn't confirmed" }
+            world.manager.childTabs.queueMerge(world.child.id)
+            await settle()
+            XCTAssertTrue(world.isOpen, "closed with its handoff not met")
+            XCTAssertEqual(world.record?.state, .finished)
+            XCTAssertEqual(world.record?.actions, ["open", "discard"])
+            XCTAssertTrue(FileManager.default.fileExists(atPath: world.worktree.path), "its checkout stays")
+
+            // A later turn there brings the proof: the re-check finds it met, and the tab closes.
+            met = true
+            await startTurn(world, "Quote the run's peak memory.")
+            await waitUntil("the child to work again") { world.record?.statusLine == "Working" }
+            world.agent.finish("Peak memory 5,100 MiB.\n\nSummary: Quoted.")
+            await waitUntil("the child to close") { !world.isOpen }
+            XCTAssertEqual(current(world, handoff)?.doneWhenState, .met)
+            XCTAssertEqual(world.record?.state, .noChanges)
+        }
+    }
+
+    func testAChildWhoseHandoffIsMetClosesByItself() async throws {
+        let world = try makeWorld()
+        let handoff = try handOff(world) { true }
+        await startTurn(world, handoff.prompt)
+        world.agent.finish("Peak memory 5,100 MiB.\n\nSummary: Quoted.")
+        await waitUntil("the child to close") { !world.isOpen }
+        XCTAssertEqual(current(world, handoff)?.status, .completed)
+        XCTAssertEqual(current(world, handoff)?.doneWhenState, .met)
+        XCTAssertEqual(world.record?.statusLine, "Done · no code changes")
+    }
+
+    func testAChildWithCommitsMergesWhateverItsHandoffsCheckSays() async throws {
+        let world = try makeWorld()
+        let handoff = try handOff(world) { false }
+        await startTurn(world, handoff.prompt)
+        try "two\n".write(to: world.worktree.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
+        try git(["commit", "-q", "-am", "Use less memory"], in: world.worktree)
+        world.agent.finish("Committed.\n\nSummary: Less memory.")
+        await waitUntil("the merge") { !world.isOpen }
+        XCTAssertEqual(world.record?.state, .merged)
+        XCTAssertNil(world.record?.keepOpen)
+    }
+
+    func testAKeptOpenChildClosesWithItsTabAndAfterTheRecheckWindow() throws {
+        let world = try makeWorld()
+        var handoff = try handOff(world) { false }
+        let coordinator = try XCTUnwrap(world.manager.childTabs)
+        let record = try XCTUnwrap(world.record)
+        XCTAssertEqual(coordinator.keepOpenReason(record), "Nothing to merge; open until its handoff is done")
+        world.manager.sessions.removeAll { $0.id == world.child.id }
+        XCTAssertNil(coordinator.keepOpenReason(record), "a tab closed by hand isn't kept")
+        handoff.status = .completed
+        handoff.doneWhenState = .unchecked
+        handoff.finishedAt = Date()
+        XCTAssertTrue(handoff.keepsChildOpen(now: Date()))
+        XCTAssertFalse(handoff.keepsChildOpen(now: Date().addingTimeInterval(CantripHomeDoneWhen.recheckWindow + 60)))
+        handoff.doneWhenState = .met
+        XCTAssertFalse(handoff.keepsChildOpen(now: Date()))
+    }
 }

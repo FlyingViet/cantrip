@@ -2463,6 +2463,7 @@
           "An independent handoff on a wait-parked tab starts in a child tab while a dependsOn one stays queued",
           "On a tab whose waits follow each other, a handoff that depends on none still running joins the turn after 30 minutes, and one that does depend stays queued",
           "A child tab with no changes whose turn ends on a wait stays open, and that wait starts its next turn; without a wait it closes",
+          "A child tab with nothing to merge stays open while its handoff's Done when isn't confirmed, and closes once it is met",
           "A closed child tab's scheduled step and running wait go to its parent tab, any other tab's to Home, naming the tab",
           "A child-tab handoff not met only because its commit wasn't on origin/main is met after it lands, with no send-back"
         ]

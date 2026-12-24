@@ -459,7 +459,7 @@ final class CantripHomeDelegations {
         // A child tab that stopped, failed or waits to merge would restart outside the child-tab
         // caps, and its finished run would merge on its own.
         if ChildTabStore.shared.isActiveChild(target.id), let child = ChildTabStore.shared.record(target.id),
-           !child.state.isRunning {
+           !child.state.isRunning, child.keepOpen == nil {
             throw CantripHomeError(
                 409, "“\(target.title)” is a child tab that isn't running (\(child.statusLine.lowercased())), "
                     + "so it can't take a handoff. Hand the work to its parent tab instead."
@@ -625,6 +625,7 @@ final class CantripHomeDelegations {
         // A child tab's handoff checked before its commits reached the remote: checked once more
         // when Cantrip sees them there.
         refreshLandingRechecks(handoffs, now: now)
+        manager.childTabs?.handoffsChanged()
         for id in observers.keys where !activeTabs.contains(id) {
             observers[id] = nil
         }
