@@ -1195,6 +1195,13 @@ CONTRACTS = [
         ("Sources/Cantrip/ChatSession.swift", "requeued = true\n                    self.pendingInjections.remove(item.id)", ""),
     ),
     Contract(
+        "contract-build-queue-test-waits-for-its-builds",
+        "the build queue test waits until the other builds have queued, and holds the first one until then, instead of sleeping fixed times",
+        [("Tests/SessionTabTests/BuildQueueTests.swift",
+          ["waitForTickets(1)", "waitForTickets(2)", "try Data().write(to: finish)"])],
+        ("Tests/SessionTabTests/BuildQueueTests.swift", "waitForTickets(2)", "Thread.sleep(forTimeInterval: 0.3)"),
+    ),
+    Contract(
         "contract-first-check-waits-for-landing",
         "a finished child's handoff waits for its commits to land before its first Done when check, and the check reads the landing",
         [(HOME_DELEGATION,

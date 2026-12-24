@@ -215,12 +215,13 @@ extension SessionTabTests {
         // 2. Active tool/thinking/heartbeat progress resets the inactivity watchdog and lets the copy finish.
         let active = InsightFixtureBackend()
         TabAskChild.makeBackend = { _ in active }
-        TabAskChild.timeLimit = 3.0
-        TabAskChild.inactivityLimit = 0.25
+        // The steps take longer together than the limit, and each far less, also on a busy Mac.
+        TabAskChild.timeLimit = 30
+        TabAskChild.inactivityLimit = 1.5
         let activeAsk = try manager.tabAsks.ask(tab.id.uuidString, question: "Deep audit?", from: nil, steer: false)
         try await waitForJournalTest { active.prompts.count == 1 }
         for step in 1...4 {
-            try await Task.sleep(nanoseconds: 110_000_000)
+            try await Task.sleep(nanoseconds: 450_000_000)
             active.sink?(.activity(ToolActivity(id: "s\(step)", title: "Reading file \(step)", toolName: "view", state: .running,
                                                 input: nil, output: nil, fileChanges: [], terminalCommand: nil)))
             active.sink?(.thinkingDelta("checking…"))
@@ -248,8 +249,8 @@ extension SessionTabTests {
         // 4. Hard total ceiling still stops runaway loops even while heartbeats keep arriving.
         let runaway = InsightFixtureBackend()
         TabAskChild.makeBackend = { _ in runaway }
-        TabAskChild.timeLimit = 0.45
-        TabAskChild.inactivityLimit = 0.3
+        TabAskChild.timeLimit = 2
+        TabAskChild.inactivityLimit = 1.5
         let runawayAsk = try manager.tabAsks.ask(tab.id.uuidString, question: "Runaway?", from: nil, steer: false)
         try await waitForJournalTest { runaway.prompts.count == 1 }
         let pinger = Task { @MainActor in

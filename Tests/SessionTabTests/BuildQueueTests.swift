@@ -145,11 +145,11 @@ extension SessionTabTests {
         // waiting tab goes before a background run that asked earlier.
         let queue = root.appendingPathComponent("queue")
         let log = root.appendingPathComponent("log.txt")
-        func helper(_ name: String, priority: BuildQueue.Priority, seconds: Double) throws -> (Process, Pipe) {
+        func helper(_ name: String, priority: BuildQueue.Priority, work: String) throws -> (Process, Pipe) {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
             process.arguments = ["--build-queue-run", queue.path, "1", String(priority.rawValue), "--", "/bin/sh", "-c",
-                                 "echo \"start \(name) $\(BuildQueue.slotVariable)\" >> '\(log.path)'; sleep \(seconds); echo \"end \(name)\" >> '\(log.path)'"]
+                                 "echo \"start \(name) $\(BuildQueue.slotVariable)\" >> '\(log.path)'; \(work); echo \"end \(name)\" >> '\(log.path)'"]
             let errors = Pipe()
             process.standardError = errors
             try process.run()
@@ -157,16 +157,24 @@ extension SessionTabTests {
         }
         let store = BuildQueue.Store(directory: queue)
         try store.prepare()
-        let first = try helper("first", priority: .tab, seconds: 1.0)
+        // The first build runs until told to finish, so a slow Mac can't end it before both others wait.
+        let finish = root.appendingPathComponent("finish-first")
+        func waitForTickets(_ count: Int) {
+            let deadline = Date().addingTimeInterval(20)
+            while store.tickets().count < count, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+            precondition(store.tickets().count == count, "\(count) waiting: \(store.tickets())")
+        }
+        let first = try helper("first", priority: .tab, work: "while [ ! -e '\(finish.path)' ]; do sleep 0.05; done")
         while !((try? String(contentsOf: log, encoding: .utf8)) ?? "").contains("start first") { Thread.sleep(forTimeInterval: 0.05) }
         precondition(store.holders().count == 1 && store.holders().first?.priority == .tab)
-        let background = try helper("background", priority: .background, seconds: 0.2)
-        Thread.sleep(forTimeInterval: 0.4)
-        let mine = try helper("mine", priority: .tab, seconds: 0.2)
-        Thread.sleep(forTimeInterval: 0.3)
+        let background = try helper("background", priority: .background, work: "sleep 0.2")
+        waitForTickets(1)
+        let mine = try helper("mine", priority: .tab, work: "sleep 0.2")
+        waitForTickets(2)
         let status = BuildQueue.statusText(store: store, policy: .init(slots: 1), enabled: true, resources: calm)
         precondition(status.contains("Running:\n  fake") && status.contains("1. fake") && status.contains("a tab")
                      && status.contains("2. fake") && status.contains("a Home background run"), status)
+        try Data().write(to: finish)
         for (process, _) in [first, background, mine] { process.waitUntilExit() }
         let order = ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").map {
             $0.split(separator: " ").prefix(2).joined(separator: " ")
