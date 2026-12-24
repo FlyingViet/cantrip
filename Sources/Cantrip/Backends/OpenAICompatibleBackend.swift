@@ -232,11 +232,12 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
             "model": modelOverride ?? settings.localModel,
             "messages": messages,
             "stream": true,
+            // Servers count a streamed reply's tokens only when asked.
+            "stream_options": ["include_usage": true],
         ]
         if !tools.isEmpty { body["tools"] = tools }
         if let shadow {
             let config = shadow.run.config
-            body["stream_options"] = ["include_usage": true]
             if !config.priority.isEmpty { body["priority"] = config.priority }
             if let temperature = config.temperature { body["temperature"] = temperature }
             if !config.reasoningEffort.isEmpty { body["reasoning_effort"] = config.reasoningEffort }
