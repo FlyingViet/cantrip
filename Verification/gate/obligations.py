@@ -1228,6 +1228,9 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "lost a tab can't say it acts for it while the new one hears that an action may repeat; a copy is kept only "
               "whole and only from the device that runs the tab, and a private tab on a member still asks before it acts, which ends its copy first, also one still on its way; "
               "waits and scheduled steps of a tab that was taken over or whose device was removed wake nobody, an event number no tab has is refused, a tab can't turn private while its copy is on its way, and one pinned after a take-over still asks about what was done before"),
+        suite("suite-process-input", ["ProcessRunnerInputXCTests"],
+              "twice as many commands as cores, all started from the shared worker threads, each get their input at once; "
+              "one larger than a pipe arrives whole, and one that is never read harms nothing"),
         suite("suite-cluster-pake", ["ClusterPAKEXCTests"],
               "the code exchange for adopting a device reproduces the CPace draft's vectors, and the same proofs and "
               "sealed messages as the Windows host; a wrong code, another context, swapped labels, a reflected or "

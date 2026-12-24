@@ -129,7 +129,8 @@ enum ProcessRunner {
         if let input, let writer = inputPipe?.fileHandleForWriting {
             // A command that exits without reading its input must not take Cantrip down with SIGPIPE.
             _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
-            DispatchQueue.global(qos: .utility).async {
+            // A thread of its own: the shared ones may all be waiting right here for a command, and that command for its input.
+            Thread.detachNewThread {
                 try? writer.write(contentsOf: input)
                 try? writer.close()
             }
