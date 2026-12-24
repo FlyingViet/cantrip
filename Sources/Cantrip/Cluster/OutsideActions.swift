@@ -28,6 +28,8 @@ enum OutsideActions {
     static func fence(_ tabs: Set<UUID>) { lock.withLock { fenced.formUnion(tabs) } }
     static func turnStarted(_ tab: UUID) { lock.withLock { if !fenced.isEmpty { fenced.remove(tab) } } }
 
+    static var isMember: Bool { lock.withLock { if case .member = role { return true }; return false } }
+
     static func setRole(_ new: Role?) { lock.withLock { role = new; if new == nil { open = [:] } } }
 
     static func key(_ tab: UUID, _ text: String) -> String { ClusterCrypto.hashHex("\(tab.uuidString)\n\(text)") }

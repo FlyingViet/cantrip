@@ -2517,6 +2517,7 @@
           "After any lost answer the tab runs on exactly one device.",
           "The quick panel, mentions, live status, /api/v1/ready, cantrip tab and the open approvals show a tab that runs on another device.",
           "A working tab moves at its next step, goes on when its device is lost or sleeps, and a client that reconnects misses nothing.",
+          "A removed device stops its tabs, also when it was off as it was removed, and nothing they still try leaves it.",
           "With automatic placement on, a new tab starts on the device with the most room; private and pinned tabs stay.",
           "What agent programs take is measured only while tabs are shared, per working tab."
         ]

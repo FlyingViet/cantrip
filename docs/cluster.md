@@ -217,7 +217,8 @@ copy doesn't have are lost here. If not even your last message is in it, the tab
 asks you first. The device itself stops when it is back: it starts nothing until the main device says that a tab is
 still its own, and keeps what it did in the project at `refs/cantrip/orphan/`. An idle tab waits for its device; choose the main device to
 bring it home from its copy. A tab that read private data has no copy and waits. Remove a device
-and its tabs reopen as they were when they left; the device stops them.
+and its tabs reopen as they were when they left. The device stops them when it hears of that, also after a restart, and
+nothing their last turn still tries leaves it: no push, deploy, message or changing tool. Until it hears, the main device refuses those.
 
 **Closing a laptop's lid hands its working tabs over first.** When macOS says that a device is about to sleep, it
 asks the main device to take the tabs that are working there; each goes on here from its next step. macOS waits

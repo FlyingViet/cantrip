@@ -891,6 +891,41 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
         XCTAssertTrue(record.allSatisfy { ["known", "unknown"].contains($0.state) }, "this device asks before any of it happens again: \(record.map(\.state))")
     }
 
+    /// Steps that stay on the device ask nobody, so only the stop itself ends them.
+    func testARemovedDeviceAlsoStopsWorkThatAsksNobody() async throws {
+        let name = "inside-\(UUID().uuidString.prefix(6))", tab = try device.tab(in: try repository(name)), id = tab.id
+        defer { Self.shared?.end(); Self.shared = nil } // The next test needs a cluster with two devices.
+        let workdir = try await working(id, name, "Do the six steps inside, stoppable, for \(name)", copies: 60)
+        _ = try await SettingsManifest.handle(["action": "cluster.remove.desk-b"], local: true)
+        try await wait("its tab to be its own") { !self.hostedThere(id) }
+        let done = lines(workdir)
+        XCTAssertLessThan(done.count, 5, "control: it was in the middle")
+        try await Task.sleep(for: .seconds(3)) // check:allow-timer: gives steps that must not run the time to
+        XCTAssertLessThanOrEqual(lines(workdir).count, done.count + 1, "at most the step that ran ends")
+    }
+
+    /// Removed while it was off, in the middle of a turn: started again, it hears of it and goes on with nothing.
+    func testADeviceRemovedWhileItWasOffGoesOnWithNothing() async throws {
+        let name = "gone-\(UUID().uuidString.prefix(6))", tab = try device.tab(in: try repository(name)), id = tab.id
+        defer { Self.shared?.end(); Self.shared = nil } // The next test needs a cluster with two devices.
+        let workdir = try await working(id, name, "Do the six steps for \(name)", copies: 60)
+        try await wait("a step") { self.lines(workdir).count >= 1 }
+        Self.shared!.kill()
+        let done = lines(workdir), asked = sent("b", name).count
+        XCTAssertLessThan(done.count, 6, "control: it was in the middle")
+        _ = try await SettingsManifest.handle(["action": "cluster.remove.desk-b"], local: true)
+        XCTAssertTrue(hostedThere(id), "control: it doesn't know yet")
+        try Self.shared!.start()
+        let membership = there.appendingPathComponent("cantrip-xctest-home-b/Library/Application Support/Cantrip/cluster/membership.json").path
+        try await wait("the device to hear it") { !FileManager.default.fileExists(atPath: membership) }
+        try await wait("its tab to be its own") { !self.hostedThere(id) }
+        try await Task.sleep(for: .seconds(3)) // check:allow-timer: gives a run that must not start the time to
+        XCTAssertEqual(lines(workdir), done, "no step more")
+        XCTAssertEqual(sent("b", name).count, asked, "its interrupted turn didn't go on")
+        XCTAssertTrue(lines(workdir, "refused.txt").isEmpty, "it didn't even try")
+        XCTAssertTrue(device.manager.sessions.contains { $0.id == id }, "the tab is the main device's again")
+    }
+
     /// A member can't start work here: a run nobody asked for through this device waits for Continue.
     func testARunOnlyTheMemberKnowsWaitsAtHome() async throws {
         let name = "own-\(UUID().uuidString.prefix(6))", tab = try device.tab(in: try repository(name)), id = tab.id

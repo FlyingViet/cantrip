@@ -161,6 +161,8 @@ final class ClusterRunner: @unchecked Sendable {
     /// ran here stops. The tabs stay, as this device's own: nothing goes on in them unless the user says so.
     @MainActor
     func leaveCluster() {
+        // Also what a turn of a tab that had moved on still tries here: without a cluster nobody else refuses it.
+        if OutsideActions.isMember { OutsideActions.fence(Set(state.left.keys.compactMap(UUID.init(uuidString:)))) }
         let mine = Set(state.hosted.keys.compactMap(UUID.init(uuidString:)))
         guard !mine.isEmpty else { return }
         OutsideActions.fence(mine)

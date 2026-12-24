@@ -365,5 +365,14 @@ final class ClusterTabRulesXCTests: XCTestCase {
         OutsideActions.turnStarted(id)
         let again = await denied()
         XCTAssertEqual([free, fenced, again], [false, true, false])
+        // A tab that had moved on before this device was removed: its last turn's leftovers stay refused too.
+        OutsideActions.setRole(.member(b.agent, runner))
+        try runner.change { $0.left[id.uuidString] = .init(epoch: epoch + 1, device: "main", index: 0, sectionID: nil, files: nil) }
+        runner.leaveCluster()
+        OutsideActions.setRole(nil)
+        let leftover = await denied()
+        OutsideActions.turnStarted(id)
+        let mine = await denied()
+        XCTAssertEqual([leftover, mine], [true, false])
     }
 }

@@ -10,7 +10,7 @@ final class ScriptedBackend: Backend, @unchecked Sendable {
 
     /// Steps of a long task already done by this backend's session; a note lands between two of them.
     private let lock = NSLock()
-    private var live = false, asked = false
+    private var live = false, asked = false, stopped = false
     var turnCapabilities: BackendTurnCapabilities { .init(noteDelivery: .midTurn, contextUsage: .estimated, sessionReset: .native, backgroundWork: .tracked) }
     var supportsMidTurnInjection: Bool { lock.withLock { live } }
     func injectMidTurn(_ text: String) -> Bool { lock.withLock { if live, text.contains("```cantrip-checkpoint") { asked = true }; return live } }
@@ -25,11 +25,12 @@ final class ScriptedBackend: Backend, @unchecked Sendable {
 
     /// Six steps, each a line in `steps.txt`. It goes on after the lines that are there, as an agent does that checks what is done.
     /// `inside`: none of them does anything outside the device.
-    private func longTask(_ workdir: String, inside: Bool, _ onEvent: @escaping (BackendEvent) -> Void) {
-        lock.withLock { (live, asked) = (true, false) }
+    private func longTask(_ workdir: String, stoppable: Bool, inside: Bool, _ onEvent: @escaping (BackendEvent) -> Void) {
+        lock.withLock { (live, asked, stopped) = (true, false, false) }
         let file = URL(fileURLWithPath: workdir).appendingPathComponent("steps.txt")
         let done = ((try? String(contentsOf: file, encoding: .utf8)) ?? "").split(separator: "\n").count
         for step in (done + 1)...max(done + 1, 6) where step <= 6 {
+            if stoppable, lock.withLock({ stopped }) { return lock.withLock { live = false } }
             let command = inside ? "echo step \(step)" : Self.command(step), verdict = mayRun(command, workdir)
             guard case .allow = verdict else {
                 try? "\(verdict)".write(to: file.deletingLastPathComponent().appendingPathComponent("refused.txt"), atomically: true, encoding: .utf8)
@@ -60,7 +61,7 @@ final class ScriptedBackend: Backend, @unchecked Sendable {
             let line = (try? JSONSerialization.data(withJSONObject: ["prompt": request.prompt, "user": request.userMessage, "workdir": workdir, "previousTurns": turns])) ?? Data()
             let old = (try? Data(contentsOf: log)) ?? Data()
             try? (old + line + Data("\n".utf8)).write(to: log)
-            if (request.prompt + request.userMessage).contains("six steps") { return longTask(workdir, inside: request.prompt.contains("inside") || request.userMessage.contains("inside"), onEvent) }
+            if (request.prompt + request.userMessage).contains("six steps") { return longTask(workdir, stoppable: (request.prompt + request.userMessage).contains("stoppable"), inside: request.prompt.contains("inside") || request.userMessage.contains("inside"), onEvent) }
             let step = { Thread.sleep(forTimeInterval: 0.12) } // A real turn takes time, so its frames aren't one burst.
             onEvent(.status("Thinking")); step()
             onEvent(.thinkingDelta("Looking at the folder.")); step()
@@ -77,7 +78,8 @@ final class ScriptedBackend: Backend, @unchecked Sendable {
             onEvent(.done)
         }
     }
-    func cancel() {}
+    /// Only a task that says "stoppable" heeds it; the others play an agent whose last step still tries to act.
+    func cancel() { lock.withLock { stopped = true } }
     func reset() {}
 
     static func prompts(_ log: URL) -> [[String: Any]] {
