@@ -991,7 +991,8 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
         defer { (TabMoves.shared.graceSeconds, TabMoves.shared.settleSeconds) = (180, 60) }
         let name = "asleep-\(UUID().uuidString.prefix(6))", folder = try repository(name), tab = try device.tab(in: folder), id = tab.id
         let workdir = try await working(id, name, "Do the six steps for \(name)", copies: 0.2)
-        try await wait("a copy with a step in it") { self.lines(workdir).count >= 2 && self.ship(id)?.running == true }
+        // It sleeps between two steps. One that was asking for its next step would hear nothing in time, and end the turn over that.
+        try await wait("a copy, and the steps it may do") { self.lines(workdir).count == 4 && self.ship(id)?.running == true }
         Self.shared!.sleep()
         defer { Self.shared!.wake() }
         let slept = Date(), there = lines(workdir)

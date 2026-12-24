@@ -1640,6 +1640,21 @@
     "evidence": "2026-12-24: on GitHub's 3-core Mac a restarted device with three tabs stayed offline for two minutes (runs 51673638959 and 51679531780; the second has the sample). Negative control seen: with Git on the shared threads, testCopiesOfManyTabsLeaveRoomForTheHeartbeat fails (0 of 20 copies under way and no heartbeat while they wait); with a queue of its own per copy it passes."
    },
    "obligations": ["suite-cluster-tab-rules", "suite-cluster-two-devices"]
+  },
+  {
+   "id": "two-device-sleep-test-timing",
+   "title": "The test of a device that falls asleep could stop it in the middle of a request; the request then timed out, and the turn ended for another reason than the one the test checks",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "n/a",
+    "clients": "n/a",
+    "evidence": "2026-12-24: at background priority the old test failed in 3 of 6 runs; the second device's log says 'github refused: The request timed out'. Asleep between two steps, it passed in 4 of 4 such runs."
+   },
+   "obligations": ["suite-cluster-two-devices"]
   }
  ],
  "unresolved_failures": [
