@@ -883,6 +883,13 @@ seconds on a slow link. The **Reasoning** section loads the text when opened fro
 opened. Clients that don't ask keep receiving complete reasoning.
 Older hosts that return previews retain the **Load full message and details** fallback.
 
+A message whose turn didn't end normally carries `turnEnd` (`{"reason", "label"?, "code"?}`): why it
+ended, as the backend stated it. `reason` is a value of `TurnEnd.Reason` (`usageLimit`, `refusal`,
+`cancelled`, `timedOut`, `denied`, `crashed`, …), `label` is what every client shows and `code` is the
+backend's own code. The message's `text` stays the backend's own words. A cause the backend didn't state is
+`unknown`, without a label. A normal finish has no `turnEnd`; older clients ignore the field, and a
+client that doesn't know a `reason` shows its `label`.
+
 Automatic reads request `?history=recent`, including mutation acknowledgements.
 The host targets 30 recent messages and a 192 KiB encoded message page (at least
 one complete message), then extends the start back to the first response's user

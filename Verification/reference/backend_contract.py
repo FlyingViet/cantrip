@@ -5,7 +5,8 @@ came to (`backend_contract.json`); this judges those outcomes again, from the co
 capability table, without the suite's own code. A case passes when its outcome meets `expect`, or,
 where the table gives a reason instead of `true`, meets `whenUnsupported` and not `expect`.
 
-An outcome: {"text", "thinking", "ends": [{"kind", "message"}], "endsLast", "tools": [{"id",
+An outcome: {"text", "thinking", "ends": [{"kind", "message"}], "endsLast", "reasons":
+[{"reason", "code", "message", "beforeEnd"}], "tools": [{"id",
 "state", "command", "output"}], "usage": [{"input", "cached", "output", "complete"}], "limits":
 [{"code", "lifts", "beforeEnd"}], "steer", "image"}.
 """
@@ -15,18 +16,39 @@ from __future__ import annotations
 from typing import Dict, List, Optional
 
 
+def _reason_broken(expect: dict, kind: str, reasons: List[dict]) -> Optional[str]:
+    """One reason for the end, right before it, that says what the case expects."""
+    if len(reasons) != 1:
+        return f"{len(reasons)} reasons for the end, not one"
+    given = reasons[0]
+    if not given["beforeEnd"]:
+        return "the reason isn't right before the end"
+    want = expect.get("reason", "finished" if expect.get("terminal") == "done" else None)
+    if want is not None and given["reason"] not in ([want] if isinstance(want, str) else want):
+        return f"the reason is {given['reason']}, not {want}"
+    if kind == "failure" and (given["reason"] == "finished" or not given["message"].strip()):
+        return "the failure is called finished, or its reason has no message"
+    if expect.get("reasonText", "") not in given["message"]:
+        return f"the reason's message is \"{given['message'][:120]}\", without \"{expect['reasonText']}\""
+    return None
+
+
 def _broken(expect: dict, outcome: dict, delivery: Optional[str]) -> Optional[str]:
     """The first part of `expect` the outcome doesn't meet."""
     ends = outcome["ends"]
-    if [e["kind"] for e in ends] != [expect["terminal"]]:
-        return f"ended with {[e['kind'] for e in ends]}, not one {expect['terminal']}"
+    kinds = [e["kind"] for e in ends]
+    if len(kinds) != 1 or kinds[0] != expect.get("terminal", kinds[0]):
+        return f"ended with {kinds}, not one {expect.get('terminal', 'end')}"
     if not outcome["endsLast"]:
         return "events came after the end"
     message = ends[0]["message"]
-    if expect["terminal"] == "failure" and not message.strip():
+    if kinds == ["failure"] and not message.strip():
         return "the failure says nothing"
     if expect.get("failureContains", "") not in message:
         return f"the failure is \"{message[:120]}\", without \"{expect['failureContains']}\""
+    why = _reason_broken(expect, kinds[0], outcome.get("reasons") or [])
+    if why:
+        return why
     for field in ("text", "thinking"):
         if field in expect and outcome[field] != expect[field]:
             return f"{field} is {outcome[field]!r}, not {expect[field]!r}"
@@ -46,7 +68,7 @@ def _broken(expect: dict, outcome: dict, delivery: Optional[str]) -> Optional[st
         if not reports or sums != expect["usage"] or not all(r["complete"] for r in reports):
             return f"usage adds up to {sums} in {len(reports)} reports, not {expect['usage']}"
     limits = outcome["limits"]
-    if len(limits) != (1 if expect.get("usageLimit") else 0):
+    if expect.get("reason") != "usageLimit" and len(limits) != (1 if expect.get("usageLimit") else 0):
         return f"{len(limits)} usage limit reports"
     if limits and not (limits[0]["code"] and limits[0]["lifts"] and limits[0]["beforeEnd"]):
         return "the usage limit has no code or lift time, or came after the end"

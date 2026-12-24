@@ -159,10 +159,16 @@ enum BackendFailureKind: Equatable {
 /// Deterministic classifier distinguishing failover-eligible provider/model outages and usage limits
 /// from non-failover errors (context limit, policy denial, user cancel, or local offline state).
 enum BackendFailoverClassifier {
-    private static let nonFailoverPhrases = [
+    private static let contextFullPhrases = [
         "context limit", "context_limit", "context length exceeded", "maximum context length",
         "prompt is too long", "input is too long", "too many tokens", "request too large",
+    ]
+
+    private static let cancelledPhrases = [
         "cancelled by user", "stopped by user", "the request was cancelled", "the task was cancelled",
+    ]
+
+    private static let nonFailoverPhrases = contextFullPhrases + cancelledPhrases + [
         "act on my behalf", "cantrip didn't check", "stop hook held", "private local",
         "no cloud fallback", "set to local only", "already has a running turn",
         "run history could not be saved", "could not prepare secure", "could not deliver",
@@ -260,6 +266,47 @@ enum BackendFailoverClassifier {
     /// The outage cooldown for a failure: shorter when nothing recognised it (nil: the default).
     static func outageCooldown(for errorText: String, isOnline: Bool = true) -> TimeInterval? {
         isUnrecognised(errorText, isOnline: isOnline) ? unrecognisedCooldown : nil
+    }
+
+    /// What a message states in words Cantrip knows, for a backend that gives no code for it.
+    /// `unknown` for anything else: the phrases that only hint at an outage aren't a stated reason.
+    static func reason(statedIn message: String) -> TurnEnd.Reason {
+        let lowered = message.lowercased()
+        if contextFullPhrases.contains(where: { lowered.contains($0) }) { return .contextFull }
+        if cancelledPhrases.contains(where: { lowered.contains($0) }) { return .cancelled }
+        switch classifyKnown(errorText: message, usageLimitReport: nil, isOnline: true) {
+        case .usageLimit: return .usageLimit
+        case .modelUnavailable: return .modelUnavailable
+        case .providerOutage where ConsolidationBackend.isAuthenticationFailure(message) || BackendProbes.saysSignedOut(message):
+            return .unauthorized
+        case .providerOutage, .nonFailover: return .unknown
+        }
+    }
+
+    /// Routes a failed turn by its stated reason. A reason that doesn't settle it (`unknown`, a
+    /// refusal, a denial, a cancel Cantrip didn't ask for) is still read from its message.
+    static func classify(_ end: TurnEnd, usageLimitReport: UsageLimitReport? = nil,
+                         isOnline: Bool = true, failClosed: Bool = false) -> BackendFailureKind {
+        if let usageLimitReport { return .usageLimit(usageLimitReport) }
+        switch end.reason {
+        case .usageLimit: return .usageLimit(nil)
+        case .modelUnavailable: return .modelUnavailable(reason: shortReason(end.message))
+        case .contextFull: return .nonFailover
+        case .network where !isOnline: return .nonFailover
+        case .timedOut, .crashed, .unauthorized, .serverError, .network:
+            return isExplicitNonFailover(end.message, isOnline: isOnline) ? .nonFailover
+                : .providerOutage(reason: shortReason(end.message))
+        case .finished, .refusal, .cancelled, .denied, .outputLimit, .turnLimit, .unknown:
+            return classify(errorText: end.message, isOnline: isOnline, failClosed: failClosed)
+        }
+    }
+
+    /// The outage cooldown for a failed turn: shorter only when neither its reason nor its message explains it.
+    static func outageCooldown(for end: TurnEnd, isOnline: Bool = true) -> TimeInterval? {
+        switch end.reason {
+        case .timedOut, .crashed, .unauthorized, .serverError, .network, .modelUnavailable, .usageLimit: nil
+        default: outageCooldown(for: end.message, isOnline: isOnline)
+        }
     }
 
     private static func isExplicitNonFailover(_ errorText: String, isOnline: Bool) -> Bool {

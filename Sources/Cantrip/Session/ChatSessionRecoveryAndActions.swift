@@ -8,11 +8,19 @@ extension ChatSession {
     /// A run died mid-flight (watchdog timeout or backend failure). Record the error, then pause
     /// on it until the user taps Continue there. Tabs nobody watches (child tabs, Home handoffs)
     /// wait out network drops and auto-resume once instead, then pause the same way.
-    func handleRunInterruption(errorText: String) {
+    /// `end` is the backend's stated reason, or Cantrip's own for a turn it stopped itself.
+    func handleRunInterruption(errorText: String, end stated: TurnEnd? = nil) {
+        let end = stated ?? .stated(nil, message: errorText)
+        /// What the tab shows for this failure, with its reason.
+        func failure(_ text: String) -> ChatMessage {
+            var message = ChatMessage(role: .error, text: text)
+            message.turnEnd = end
+            return message
+        }
         // A sign-in error is remembered on the backend's status and checked right away
         // (skip when Privacy Gate routed the turn locally so local errors don't blame cloud).
         if !isLocalPrivate, privacyRoutedBackend == nil, let kind = runningBackendKind ?? currentRunBackend {
-            BackendStatusMonitor.shared.runFailed(kind, message: errorText)
+            BackendStatusMonitor.shared.runFailed(kind, message: errorText, end: end)
         }
         // Orphan any late events from the dead run (a backend can emit a
         // trailing .done/.failure after the first failure) and make sure
@@ -37,19 +45,18 @@ extension ChatSession {
             // Individual agent cards are already visible; record any outage/limit for subsequent turns
             // without pausing the user's queue or retrying in a loop.
             if allowsCloudFailover, let kind = runningBackendKind ?? currentRunBackend, kind != .localModel {
-                recordFailureInTracker(kind: kind, model: runModel(for: kind), errorText: errorText,
-                                       report: reportedUsageLimit)
+                recordFailureInTracker(kind: kind, model: runModel(for: kind), end: end, report: reportedUsageLimit)
             }
             reportedUsageLimit = nil
             Log.write("agent-consolidation: failed: \(errorText.prefix(160))")
-            appendRunMessage(ChatMessage(role: .error, text: "Could not consolidate agent summaries: \(errorText)"))
+            appendRunMessage(failure("Could not consolidate agent summaries: \(errorText)"))
             completeRun(status: "failed", summary: errorText)
             finishStream()
             return
         }
         let resumable = currentRunPrompt != nil && lastRunHadProgress
-        let failover = automaticFailover(after: errorText)
-        recordInterruption(errorText)
+        let failover = automaticFailover(after: errorText, end: end)
+        recordInterruption(errorText, end: end)
         let failedKind = runningBackendKind ?? currentRunBackend
         switch failover {
         case .switchTo(let fallback, let isUsageLimit, let failedLabel):
@@ -62,7 +69,7 @@ extension ChatSession {
             } else {
                 note = errorText + "\n\nContinuing this task with \(run.label) (fallback after \(failedLabel) error)."
             }
-            appendRunMessage(ChatMessage(role: .error, text: note))
+            appendRunMessage(failure(note))
             if let fallbackKind = fallback.kind {
                 Log.write("resume: \(failedLabel) \(isUsageLimit ? "hit its usage limit" : "failed") — continuing on \(run.label)")
                 if fallbackKind == .antigravity, let source = failedKind, source != .antigravity, run.tier == nil {
@@ -77,7 +84,7 @@ extension ChatSession {
                 return
             }
         case .exhausted(let summary):
-            appendRunMessage(ChatMessage(role: .error, text: summary))
+            appendRunMessage(failure(summary))
             if isCantripHomeRun || isCantripHomeBackground || runsUnattended {
                 completeRun(status: "failed", summary: summary)
                 finishStream()
@@ -87,7 +94,7 @@ extension ChatSession {
             }
             return
         case .none:
-            appendRunMessage(ChatMessage(role: .error, text: errorText))
+            appendRunMessage(failure(errorText))
         }
         if !runsUnattended, !isCantripHomeBackground, currentRunPrompt != nil, currentRunMode == .single,
            journalError == nil {
@@ -97,7 +104,7 @@ extension ChatSession {
             pauseUntilContinued()
             return
         }
-        if waitForNetworkThenResume(after: errorText) { return }
+        if waitForNetworkThenResume(after: end) { return }
         guard resumable else {
             completeRun(status: "failed", summary: errorText)
             finishStream()
@@ -320,12 +327,12 @@ extension ChatSession {
     }
 
     @discardableResult
-    func recordFailureInTracker(kind: BackendKind, model: String, errorText: String,
+    func recordFailureInTracker(kind: BackendKind, model: String, end: TurnEnd,
                                 report initialReport: UsageLimitReport?) -> BackendFailureKind {
         var report = initialReport
         let online = NetworkMonitor.shared.isOnline
         let classification = BackendFailoverClassifier.classify(
-            errorText: errorText,
+            end,
             usageLimitReport: report,
             isOnline: online,
             failClosed: true
@@ -337,19 +344,19 @@ extension ChatSession {
                 report = scoped
             }
             if report == nil {
-                Log.write("usage-limit: \(kind.rawValue) matched by wording only: \(errorText.prefix(120))")
+                Log.write("usage-limit: \(kind.rawValue) reported no window (\(end.code ?? "wording only")): \(end.message.prefix(120))")
             }
-            BackendLimitTracker.shared.markLimited(kind, model: model, message: errorText, report: report)
+            BackendLimitTracker.shared.markLimited(kind, model: model, message: end.message, report: report)
             return .usageLimit(report)
         case .modelUnavailable(let reason):
             BackendLimitTracker.shared.markOutage(kind, model: model, modelSpecific: true, reason: reason)
             return .modelUnavailable(reason: reason)
         case .providerOutage(let reason):
-            let unrecognised = BackendFailoverClassifier.isUnrecognised(errorText, isOnline: online)
-            if unrecognised { Log.write("failover: \(kind.rawValue) failed with an unrecognised error: \(reason.prefix(120))") }
+            let cooldown = BackendFailoverClassifier.outageCooldown(for: end, isOnline: online)
+            if cooldown != nil { Log.write("failover: \(kind.rawValue) failed with an unrecognised error: \(reason.prefix(120))") }
             BackendLimitTracker.shared.markOutage(
                 kind, model: model, modelSpecific: false, reason: reason,
-                cooldown: unrecognised ? BackendFailoverClassifier.unrecognisedCooldown : BackendLimitTracker.defaultOutageCooldown)
+                cooldown: cooldown ?? BackendLimitTracker.defaultOutageCooldown)
             return .providerOutage(reason: reason)
         case .nonFailover:
             return .nonFailover
@@ -359,7 +366,8 @@ extension ChatSession {
     /// Classifies a backend failure (usage limit, model-unavailable error, HTTP 5xx, CLI crash,
     /// timeout, auth failure, or upstream outage while online), records cooldown state app-wide,
     /// and picks the next healthy fallback strictly in configured fallback-model order.
-    func automaticFailover(after errorText: String) -> FailoverDecision {
+    func automaticFailover(after errorText: String, end stated: TurnEnd? = nil) -> FailoverDecision {
+        let end = stated ?? .stated(nil, message: errorText)
         let report = reportedUsageLimit
         reportedUsageLimit = nil
         guard allowsCloudFailover,
@@ -367,29 +375,13 @@ extension ChatSession {
         let model = runModel(for: failedKind)
         let attemptedLabel = model.isEmpty ? failedKind.rawValue
             : "\(failedKind.rawValue) · \(settings.fallbackModelLabel(failedKind, model))"
-        let failureKind: BackendFailureKind
-        if failedKind == .localModel {
-            // A local model backup in the chain can still fail over to subsequent cloud entries if configured,
-            // while Private Local / localOnly tabs are already blocked by `allowsCloudFailover` above.
-            let classified = BackendFailoverClassifier.classify(
-                errorText: errorText, usageLimitReport: nil, isOnline: NetworkMonitor.shared.isOnline, failClosed: true
-            )
-            if case .usageLimit = classified { return .none }
-            failureKind = classified
-            if case .providerOutage(let reason) = classified {
-                BackendLimitTracker.shared.markOutage(.localModel, model: model, modelSpecific: false, reason: reason)
-            } else if case .modelUnavailable(let reason) = classified {
-                BackendLimitTracker.shared.markOutage(.localModel, model: model, modelSpecific: true, reason: reason)
-            }
-        } else {
-            failureKind = recordFailureInTracker(kind: failedKind, model: model, errorText: errorText, report: report)
-        }
+        let failureKind = recordFailureInTracker(kind: failedKind, model: model, end: end, report: report)
         guard failureKind != .nonFailover else { return .none }
         let isUsageLimit: Bool
         if case .usageLimit = failureKind { isUsageLimit = true } else { isUsageLimit = false }
         let shortError = BackendFailoverClassifier.shortReason(errorText)
         let duration = currentAttemptStartedAt.map { Date().timeIntervalSince($0) } ?? 0
-        let category = FailoverAttempt.category(failureKind, errorText: errorText)
+        let category = FailoverAttempt.category(failureKind, end: end)
         currentRunAttempts.append(FailoverAttempt(backend: failedKind, model: model, label: attemptedLabel, reason: shortError,
                                                   category: category, duration: duration))
         Log.write("failover-attempt: \(attemptedLabel) failed (\(category)) after \(String(format: "%.1f", duration))s: \(shortError.prefix(120))")
@@ -490,11 +482,11 @@ extension ChatSession {
     /// A dropped network ends a run with an error that isn't the task's fault. Rather than failing
     /// the run (and starting the queue behind it, which would fail too), wait until the network is
     /// back, then continue the same run. Returns false when this failure isn't a network one.
-    func waitForNetworkThenResume(after errorText: String) -> Bool {
+    func waitForNetworkThenResume(after end: TurnEnd) -> Bool {
         let offline = !NetworkMonitor.shared.isOnline
         // A local model server needs no internet, and hidden Home runs have their own retry.
         let localModel = isLocalPrivate || (runningBackendKind ?? currentRunBackend) == .localModel
-        guard offline || Self.isNetworkError(errorText), !localModel,
+        guard offline || end.reason == .network || Self.isNetworkError(end.message), !localModel,
               !isCantripHomeRun, !isCantripHomeBackground,
               networkRetries < Self.networkRetryDelays.count,
               currentRunPrompt != nil, currentRunMode == .single, !councilMode,
@@ -1408,6 +1400,7 @@ extension ChatSession {
             pendingAgentConsolidations.removeAll()
         } // only explicit Stop aborts the whole queue
         finalizeRunningActivities(as: .cancelled)
+        noteTurnEnd(TurnEnd(reason: .cancelled, message: "cancelled by user"))
         cancelRun(reason: "cancelled by user")
         // Stop/redirect takes effect immediately. Its remote acknowledgement
         // still waits for the journal, and no success notification is emitted.

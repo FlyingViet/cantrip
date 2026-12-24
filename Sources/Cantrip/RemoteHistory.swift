@@ -49,6 +49,8 @@ enum RemoteHistory {
            let notice = message.automatedNotice ?? AutomatedNotice.parse(message.text)?.metadata {
             result["automatedNotice"] = notice.snapshot
         }
+        // Additive: why the turn ended, with the label every client shows. `text` keeps the backend's words.
+        if let end = message.turnEnd?.snapshot { result["turnEnd"] = end }
         if let privacy = message.privacy {
             result["privacy"] = ["route": privacy.route, "mode": privacy.mode, "applied": privacy.applied,
                                  "label": privacy.label, "detail": privacy.detail]

@@ -240,6 +240,8 @@ final class ChatSession: ObservableObject {
     var currentRunStartedOnBackup = false
     /// The backend's own usage-limit report for the attempt that's about to fail, if it sent one.
     var reportedUsageLimit: UsageLimitReport?
+    /// Why the turn ended, from the backend, until its terminal event.
+    var turnEnd = PendingTurnEnd()
     struct FailoverAttempt: Equatable {
         let backend: BackendKind
         let model: String

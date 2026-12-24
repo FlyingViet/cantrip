@@ -96,6 +96,34 @@
       {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"content": "ran."}, "finish_reason": null}]},
       {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
       "[DONE]"
+    ]},
+    "reason.usageLimit": {"source": "documented", "wire": [
+      {"$http": 429, "body": {"error": {"message": "Too many requests", "type": "rate_limit_error", "code": "rate_limit_exceeded"}}}
+    ]},
+    "reason.refusal": {"source": "documented", "wire": [
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"content": "The check "}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"content": "ran."}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {}, "finish_reason": "content_filter"}]},
+      "[DONE]"
+    ]},
+    "reason.cancelled": {"source": "documented", "wire": [
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"content": "The check "}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {}, "finish_reason": "abort"}]},
+      "[DONE]"
+    ]},
+    "reason.timedOut": {"source": "documented", "wire": [
+      {"$http": 504, "body": {"error": {"message": "The upstream request took too long.", "type": "timeout_error", "code": 504}}}
+    ]},
+    "reason.denied": {"source": "documented", "actions": false, "wire": [
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "id": "call-1", "type": "function", "function": {"name": "run_shell", "arguments": ""}}]}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "function": {"arguments": "{\"command\": \"echo contract-check\"}"}}]}, "finish_reason": null}]},
+      {"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": "local", "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]},
+      "[DONE]"
+    ]},
+    "reason.unknown": {"source": "documented", "wire": [
+      {"$http": 400, "body": {"error": {"message": "Something unexpected happened: quokka-7.", "type": "invalid_request_error", "code": null}}}
     ]}
   }
 }

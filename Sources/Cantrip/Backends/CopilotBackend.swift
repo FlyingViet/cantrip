@@ -93,6 +93,8 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
         /// When a start that hasn't replied counts as stalled. Moves once the CLI probe finishes.
         var startupDeadline: Date?
     }
+    /// Why the turn that is finishing ended.
+    private var turnEnd = TurnEnd.finished
     private var attempt: Attempt?
     /// The Copilot session this tab last ran, and the one to resume in the next new runtime.
     private var agentSessionID: String?
@@ -394,7 +396,8 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
         queue.async { [weak self] in
             guard let self else { return }
             guard self.runID == nil else {
-                onEvent(.failure("Copilot already has a running turn. Queue this message instead."))
+                let message = "Copilot already has a running turn. Queue this message instead."
+                BackendEvent.ending(TurnEnd(reason: .unknown, message: message), failure: message).forEach(onEvent)
                 return
             }
             self.releaseDelay = releaseDelay
@@ -481,7 +484,7 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
             try write(command)
             armStartupTimer(id, number: number, limit: newRuntime ? newRuntimeStartupLimit : reusedStartupLimit)
         } catch {
-            fail("Could not start Copilot: \(error.localizedDescription)")
+            fail(.crashed("Could not start Copilot: \(error.localizedDescription)"))
         }
     }
 
@@ -494,7 +497,7 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
                   self.attempt?.startupDeadline == deadline,
                   !self.ready, self.inputRequests.isEmpty else { return }
             self.runtimeLost("no reply to the prompt within \(Int(limit)) s",
-                             otherwise: Self.startupFailure)
+                             otherwise: TurnEnd(reason: .timedOut, message: Self.startupFailure))
         }
     }
 
@@ -505,10 +508,10 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
     /// reached the turn, it is replaced once and the prompt resent in the same Copilot session;
     /// otherwise the turn ends now (rather than waiting out the stall timer), and the next prompt
     /// resumes the session in a new runtime.
-    private func runtimeLost(_ reason: String, otherwise message: String) {
+    private func runtimeLost(_ reason: String, otherwise end: TurnEnd) {
         guard let id = runID, let current = attempt else {
             Log.write("copilot: runtime lost outside a turn (\(reason))")
-            return fail(message)
+            return fail(end)
         }
         let session = agentSessionID
         if current.number == 1, !current.visibleOutput, inputRequests.isEmpty, deliveries.isEmpty {
@@ -525,7 +528,7 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
         }
         Log.write("copilot: runtime lost (\(reason)); attempt \(current.number), output \(current.visibleOutput)")
         if let session { resumeTarget = (session, current.config) }
-        fail(current.accepted && current.visibleOutput ? Self.lostMidReply : message)
+        fail(current.accepted && current.visibleOutput ? TurnEnd(reason: .crashed, code: end.code, message: Self.lostMidReply) : end)
     }
 
     /// Runs `body` on the queue once `process` has exited (or after a bounded wait), so a resumed
@@ -564,7 +567,7 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
                 self.deliveries.removeValue(forKey: id)?(.uncertain(
                     "Copilot's input channel failed; delivery could not be confirmed."
                 ))
-                self.fail("Copilot's input channel failed: \(error.localizedDescription)")
+                self.fail(.crashed("Copilot's input channel failed: \(error.localizedDescription)"))
                 return
             }
             self.queue.asyncAfter(deadline: .now() + 30) { [weak self] in
@@ -827,7 +830,8 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
                         ? "signal \(proc.terminationStatus)" : "status \(proc.terminationStatus)"
                     if self.runID != nil {
                         self.runtimeLost("session bridge exited with \(reason)",
-                                         otherwise: "Copilot session disconnected (\(reason)). Check Node.js, the Copilot CLI version, and CLI sign-in on the Mac.")
+                                         otherwise: TurnEnd(reason: .crashed, code: reason, message:
+                                            "Copilot session disconnected (\(reason)). Check Node.js, the Copilot CLI version, and CLI sign-in on the Mac."))
                     } else {
                         self.rememberLostIdleRuntime("session bridge exited with \(reason)")
                     }
@@ -853,7 +857,7 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
                                          "decision": approved ? "approve" : "deny"]
             if let feedback { answer["text"] = feedback }
             do { try self.write(answer) }
-            catch { self.fail("Could not deliver Cantrip's decision to Copilot. It was not retried.") }
+            catch { self.fail(.crashed("Could not deliver Cantrip's decision to Copilot. It was not retried.")) }
         }
         guard let request = CantripHomeActionRequest(copilotJSON: detail) else {
             return reply(false, "Cantrip couldn't read this tool request, so it was not run.")
@@ -974,7 +978,8 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
                 if kind == "runtimeExited" {
                     let detail = String((object["detail"] as? String ?? "unknown").prefix(120))
                     if runID != nil {
-                        runtimeLost("runtime exited (\(detail))", otherwise: Self.startupFailure)
+                        runtimeLost("runtime exited (\(detail))",
+                                    otherwise: TurnEnd(reason: .crashed, code: detail, message: Self.startupFailure))
                     } else {
                         rememberLostIdleRuntime("runtime exited (\(detail))")
                     }
@@ -1045,7 +1050,7 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
                                                           "decision": answer.decision.rawValue]
                                 if let text = answer.text { reply["text"] = text }
                                 try self.write(reply)
-                            } catch { self.fail("Could not deliver your response to Copilot. It was not retried.") }
+                            } catch { self.fail(.crashed("Could not deliver your response to Copilot. It was not retried.")) }
                         }
                     }
                     inputRequests[id] = request
@@ -1132,6 +1137,8 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
                 case "done":
                     idle = true
                     ready = false
+                    turnEnd = object["aborted"] as? Bool == true ? TurnEnd(reason: .cancelled, code: "aborted")
+                        : .finished(object["finishReason"] as? String)
                     finishIfIdle()
                 case "usageLimit":
                     let message = object["message"] as? String ?? ""
@@ -1151,6 +1158,8 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
                     }
                 case "failure":
                     let message = object["message"] as? String ?? "Copilot session failed."
+                    let end = Self.turnEnd(errorType: object["errorType"] as? String, statusCode: object["statusCode"] as? Int,
+                                           code: object["code"] as? String, message: message)
                     let upstreamError = BackendFailoverClassifier.isUpstreamSessionError(
                         errorType: object["errorType"] as? String,
                         errorCode: object["errorCode"] as? String,
@@ -1161,21 +1170,21 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
                     // A usage limit or upstream server/model/auth outage isn't a local runtime bug: fail fast
                     // so Cantrip immediately fails over to the next configured fallback subscription.
                     if let current = attempt, !current.newRuntime, !current.accepted, !current.usageLimited, !upstreamError {
-                        runtimeLost("reused runtime rejected the prompt: \(message.prefix(200))", otherwise: message)
+                        runtimeLost("reused runtime rejected the prompt: \(message.prefix(200))", otherwise: end)
                         return
                     }
                     // `copilot --version` never answered (a loaded Mac): one new runtime tries again,
                     // then the bridge's own explanation ends the turn.
                     if object["code"] as? String == CopilotRuntime.probeTimeoutCode, attempt?.accepted == false {
-                        runtimeLost("Copilot CLI didn't answer --version", otherwise: message)
+                        runtimeLost("Copilot CLI didn't answer --version", otherwise: end)
                         return
                     }
-                    fail(message)
+                    fail(end)
                 default:
                     throw CocoaError(.coderReadCorrupt)
                 }
             } catch {
-                fail("Invalid response from Copilot session bridge: \(error.localizedDescription)")
+                fail(.crashed("Invalid response from Copilot session bridge: \(error.localizedDescription)"))
                 return
             }
         }
@@ -1195,13 +1204,14 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
             seenTurns = attempt.request.previousTurns.count + 1
             saveSession()
         }
-        let sink = onEvent
+        let sink = onEvent, end = turnEnd
+        turnEnd = .finished
         runID = nil
         onEvent = nil
         attempt = nil
         lastTurnEnded = Date()
         scheduleIdleRelease(after: releaseDelay)
-        sink?(.done)
+        BackendEvent.ending(end).forEach { sink?($0) }
     }
 
     /// Stops a runtime left idle for `releaseDelay` so its memory is returned; the next prompt
@@ -1283,10 +1293,22 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
         }
     }
 
-    private func fail(_ message: String) {
+    private func fail(_ end: TurnEnd) {
         let sink = onEvent
         teardown()
-        sink?(.failure(message))
+        BackendEvent.ending(end, failure: end.message).forEach { sink?($0) }
+    }
+
+    /// Why Copilot failed a turn: the `errorType` of its `session.error`, else its message and HTTP
+    /// status. `query` and the like only say that a model call failed.
+    static func turnEnd(errorType: String?, statusCode: Int?, code: String?, message: String) -> TurnEnd {
+        let known: TurnEnd.Reason? = switch errorType {
+        case "quota", "rate_limit": .usageLimit
+        case "authentication", "authorization": .unauthorized
+        case "context_limit": .contextFull
+        default: code == CopilotRuntime.probeTimeoutCode ? .timedOut : nil
+        }
+        return .stated(known, httpStatus: statusCode, code: known != nil || statusCode == nil ? errorType ?? code : nil, message: message)
     }
 
     private func teardown() {
@@ -1343,7 +1365,7 @@ private extension BackendEvent {
     var isVisibleOutput: Bool {
         switch self {
         case .textDelta, .thinkingDelta, .activity, .approval, .inputRequired: true
-        case .status, .usage, .context, .backgroundWake, .commandFinished, .usageLimit, .heartbeat, .inputRead, .turnContinues, .processExit, .done,
+        case .status, .usage, .context, .backgroundWake, .commandFinished, .usageLimit, .heartbeat, .inputRead, .turnContinues, .processExit, .turnEnd, .done,
              .failure: false
         }
     }

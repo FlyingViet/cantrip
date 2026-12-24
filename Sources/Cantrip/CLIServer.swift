@@ -588,6 +588,7 @@ final class CLIServer {
         let attemptLabel = entry.map { settings.fallbackRun(for: $0).label } ?? kind.rawValue
         var reportedLimit: UsageLimitReport?
         var emittedOutput = false
+        var turnEnd = PendingTurnEnd()
         let request = BackendRequest(prompt: text, userMessage: text, previousTurns: [])
         backend.send(request, workdir: cwd) { [weak self] event in
             guard let self, latch.acceptsEvent(generation: gen) else { return }
@@ -610,6 +611,8 @@ final class CLIServer {
                 break // reasoning isn't part of the CLI's output contract
             case .usageLimit(let report):
                 reportedLimit = report
+            case .turnEnd(let end):
+                turnEnd.note(end)
             case .status(let status):
                 self.send(["status": status], on: connection, close: false)
             case .activity(let activity):
@@ -670,11 +673,12 @@ final class CLIServer {
                 guard latch.claimAttemptFailure(generation: gen) else { return }
                 backend.cancel()
                 let limit = reportedLimit
+                let end = turnEnd.fail(message)
                 let hadOutput = emittedOutput
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
                         let classification = BackendFailoverClassifier.classify(
-                            errorText: message, usageLimitReport: limit, isOnline: NetworkMonitor.shared.isOnline, failClosed: true
+                            end, usageLimitReport: limit, isOnline: NetworkMonitor.shared.isOnline, failClosed: true
                         )
                         switch classification {
                         case .usageLimit(let report):
@@ -683,7 +687,7 @@ final class CLIServer {
                             BackendLimitTracker.shared.markOutage(kind, model: model, modelSpecific: true, reason: reason)
                         case .providerOutage(let reason):
                             BackendLimitTracker.shared.markOutage(kind, model: model, modelSpecific: false, reason: reason,
-                                                                  cooldown: BackendFailoverClassifier.outageCooldown(for: message))
+                                                                  cooldown: BackendFailoverClassifier.outageCooldown(for: end))
                         case .nonFailover:
                             break
                         }
@@ -709,6 +713,7 @@ final class CLIServer {
                             : message
                         var interruption = RunJournal.Event(sessionID: self.journalSessionID, runID: runID, kind: .interruption)
                         interruption.reason = finalMessage
+                        interruption.turnEnd = end
                         self.appendRunEvent(interruption, durable: true)
                         self.recordTerminal(runID: runID, status: "failed", startedAt: startedAt,
                                             summary: finalMessage) { result in

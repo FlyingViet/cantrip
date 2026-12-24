@@ -99,6 +99,36 @@
       {"type": "assistant.message_delta", "id": "event-66", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-1", "deltaContent": "ran."}},
       {"type": "assistant.message", "id": "event-67", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-1", "content": "The check ran.", "toolRequests": []}},
       {"type": "session.idle", "id": "event-68", "timestamp": "2026-01-01T00:00:00.000Z", "data": {}}
+    ]},
+    "reason.usageLimit": {"source": "recorded", "wire": [
+      {"type": "assistant.turn_start", "id": "event-69", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"turnId": "0"}},
+      {"type": "session.error", "id": "event-70", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"errorType": "quota", "errorCode": "quota_exceeded", "statusCode": 402, "message": "You have exceeded your monthly quota", "providerErrorCode": "quota_exceeded", "providerErrorType": "websocket_error"}}
+    ]},
+    "reason.refusal": {"source": "schema", "wire": [
+      {"type": "assistant.turn_start", "id": "event-71", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"turnId": "0"}},
+      {"type": "assistant.message_delta", "id": "event-72", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-1", "deltaContent": "I can't help with that."}},
+      {"type": "assistant.message", "id": "event-73", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-1", "content": "I can't help with that.", "toolRequests": []}},
+      {"type": "assistant.usage", "id": "event-74", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"model": "gpt-5.6-sol", "inputTokens": 1200, "outputTokens": 40, "cacheReadTokens": 800, "finishReason": "content_filter"}},
+      {"type": "session.idle", "id": "event-75", "timestamp": "2026-01-01T00:00:00.000Z", "data": {}}
+    ]},
+    "reason.cancelled": {"source": "schema", "wire": [
+      {"type": "assistant.turn_start", "id": "event-76", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"turnId": "0"}},
+      {"type": "assistant.message_delta", "id": "event-77", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-1", "deltaContent": "The check "}},
+      {"type": "session.idle", "id": "event-78", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"aborted": true}}
+    ]},
+    "reason.timedOut": {"source": "schema", "wire": [
+      {"type": "assistant.turn_start", "id": "event-79", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"turnId": "0"}},
+      {"type": "session.error", "id": "event-80", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"errorType": "query", "statusCode": 504, "message": "The upstream request took too long."}}
+    ]},
+    "reason.denied": {"source": "schema", "wire": [
+      {"type": "assistant.turn_start", "id": "event-81", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"turnId": "0"}},
+      {"type": "assistant.message_delta", "id": "event-82", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-1", "deltaContent": "I wasn't allowed to run that."}},
+      {"type": "assistant.message", "id": "event-83", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"messageId": "msg-1", "content": "I wasn't allowed to run that.", "toolRequests": []}},
+      {"type": "session.idle", "id": "event-84", "timestamp": "2026-01-01T00:00:00.000Z", "data": {}}
+    ]},
+    "reason.unknown": {"source": "schema", "wire": [
+      {"type": "assistant.turn_start", "id": "event-85", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"turnId": "0"}},
+      {"type": "session.error", "id": "event-86", "timestamp": "2026-01-01T00:00:00.000Z", "data": {"errorType": "query", "message": "Something unexpected happened: quokka-7."}}
     ]}
   }
 }

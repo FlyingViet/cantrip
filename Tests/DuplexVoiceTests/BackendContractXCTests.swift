@@ -32,6 +32,9 @@ final class BackendContractXCTests: XCTestCase {
         var limits: [(index: Int, report: UsageLimitReport)] {
             events.enumerated().compactMap { if case .usageLimit(let report) = $1 { ($0, report) } else { nil } }
         }
+        var turnEnds: [(index: Int, end: TurnEnd)] {
+            events.enumerated().compactMap { if case .turnEnd(let end) = $1 { ($0, end) } else { nil } }
+        }
         /// `done` or `failure`, with where it came in the stream.
         var terminals: [(index: Int, kind: String, message: String)] {
             events.enumerated().compactMap { index, event in
@@ -88,6 +91,13 @@ final class BackendContractXCTests: XCTestCase {
         var failures: [String] = []
         /// What each case came to, for the verification gate's own judge.
         var outcomes: Object = [:]
+
+        mutating func add(_ other: Row) {
+            states.merge(other.states) { $0 == "FAIL" ? $0 : $1 }
+            passed += other.passed
+            failures += other.failures
+            outcomes.merge(other.outcomes) { $1 }
+        }
     }
 
     private static func cases() throws -> [Case] {
@@ -107,9 +117,16 @@ final class BackendContractXCTests: XCTestCase {
         try XCTUnwrap(try read("fixtures/backends/\(fixtures[kind] ?? "").json")["cases"] as? [String: Object])
     }
 
+    /// The cases of a backend that run with "Act on my behalf" off. That setting is the whole app's,
+    /// so they run after the backends' other cases, one at a time.
+    private static func withoutActions(_ wires: [String: Object]) -> Set<String> {
+        Set(wires.filter { $0.value["actions"] as? Bool == false }.keys)
+    }
+
     /// Replays `cases` through one backend, against what `declared` says it can do.
     @MainActor
-    private func check(_ kind: BackendKind, _ cases: [Case], declared: Object, wires: [String: Object]) async throws -> Row {
+    private func check(_ kind: BackendKind, _ cases: [Case], declared: Object, wires: [String: Object],
+                       change: @escaping (BackendEvent) -> BackendEvent? = { $0 }) async throws -> Row {
         var row = Row()
         let name = kind.rawValue
         for entry in cases {
@@ -118,7 +135,7 @@ final class BackendContractXCTests: XCTestCase {
             if !supported, (declared[entry.item] as? String ?? "").isEmpty {
                 problems = ["`\(entry.item)` is not declared"]
             } else if let wire = wires[entry.id]?["wire"] as? [Any], !wire.isEmpty {
-                let outcome = try await replay(kind, entry, wire: wire)
+                let outcome = try await replay(kind, entry, wire: wire, change: change)
                 row.outcomes[entry.id] = Self.recording(outcome)
                 let delivery = declared["imageDelivery"] as? String
                 problems = Self.problems(entry.expect, outcome, imageDelivery: delivery)
@@ -152,10 +169,19 @@ final class BackendContractXCTests: XCTestCase {
         let tasks = try Self.order.map { kind in
             let wires = try Self.wires(kind)
             XCTAssertEqual(Set(wires.keys), Set(cases.map(\.id)), "\(kind.rawValue) has exactly the contract's cases")
-            return Task { @MainActor in try await self.check(kind, cases, declared: declared[kind.rawValue] ?? [:], wires: wires) }
+            let later = Self.withoutActions(wires)
+            return Task { @MainActor in
+                try await self.check(kind, cases.filter { !later.contains($0.id) }, declared: declared[kind.rawValue] ?? [:], wires: wires)
+            }
         }
         var rows: [Row] = []
         for task in tasks { rows.append(try await task.value) }
+        set(\.allowActions, false)
+        for (index, kind) in Self.order.enumerated() {
+            let wires = try Self.wires(kind), later = Self.withoutActions(wires)
+            rows[index].add(try await check(kind, cases.filter { later.contains($0.id) }, declared: declared[kind.rawValue] ?? [:], wires: wires))
+        }
+        set(\.allowActions, true)
 
         var order: [String] = []
         for item in cases.map(\.item) where !order.contains(item) { order.append(item) }
@@ -187,6 +213,10 @@ final class BackendContractXCTests: XCTestCase {
             "text": outcome.text, "thinking": outcome.thinking, "steer": steer, "image": pictureForm(outcome) ?? NSNull(),
             "ends": terminals.map { ["kind": $0.kind, "message": $0.message] },
             "endsLast": terminals.last?.index == outcome.events.count - 1,
+            "reasons": outcome.turnEnds.map { index, end in
+                ["reason": end.reason.rawValue, "code": end.code ?? NSNull(), "message": end.message,
+                 "beforeEnd": terminals.first?.index == index + 1] as Object
+            },
             "tools": outcome.tools.map {
                 ["id": "\($0.id)", "state": "\($0.state)", "command": $0.terminalCommand ?? NSNull(), "output": $0.output ?? NSNull()] as Object
             },
@@ -258,6 +288,29 @@ final class BackendContractXCTests: XCTestCase {
         }
     }
 
+    /// Negative control for the reasons: a backend that turns a used-up plan into a plain failure,
+    /// or calls every end the same, fails, whichever backend it is.
+    @MainActor
+    func testAUsageLimitMappedToAPlainFailureFails() async throws {
+        let cases = try Self.cases().filter { $0.id == "reason.usageLimit" }
+        let declared = try Self.declarations().backends
+        for kind in Self.order {
+            let table = declared[kind.rawValue] ?? [:]
+            let failures = try await check(kind, cases, declared: table, wires: Self.wires(kind), change: { event in
+                switch event {
+                case .usageLimit: nil
+                case .turnEnd(let end): .turnEnd(TurnEnd(reason: .unknown, message: end.message))
+                default: event
+                }
+            }).failures
+            failures.forEach { print("NEGATIVE CONTROL: BACKEND CONTRACT FAIL \($0)") }
+            let wanted = table["limitReason"] as? Bool == true ? "usageLimit" : "serverError"
+            XCTAssertEqual(failures.count, 1, "\(kind.rawValue): \(failures)")
+            XCTAssertTrue(failures.first?.hasPrefix("\(kind.rawValue) reason.usageLimit: the reason is unknown") == true
+                && failures.first?.hasSuffix("not \(wanted)") == true, "\(kind.rawValue): \(failures)")
+        }
+    }
+
     // MARK: - The shared expectations
 
     private static func problems(_ expect: Object, _ outcome: Outcome, imageDelivery: String?) -> [String] {
@@ -265,8 +318,8 @@ final class BackendContractXCTests: XCTestCase {
         let terminals = outcome.terminals
         if terminals.count != 1 { out.append("\(terminals.count) terminal events (\(terminals.map(\.kind))), not one") }
         if let terminal = terminals.first {
-            if terminal.kind != expect["terminal"] as? String {
-                out.append("ended with \(terminal.kind) \(terminal.message.prefix(160)), not \(expect["terminal"] ?? "?")")
+            if let wanted = expect["terminal"] as? String, terminal.kind != wanted {
+                out.append("ended with \(terminal.kind) \(terminal.message.prefix(160)), not \(wanted)")
             }
             if terminal.index != outcome.events.count - 1 { out.append("events came after the terminal one") }
             if terminal.kind == "failure", terminal.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -276,6 +329,7 @@ final class BackendContractXCTests: XCTestCase {
                 out.append("the failure is \"\(terminal.message.prefix(160))\", without \"\(wanted)\"")
             }
         }
+        out += reasonProblems(expect, outcome)
         if let text = expect["text"] as? String, outcome.text != text { out.append("text is \(outcome.text.debugDescription), not \(text.debugDescription)") }
         if let thinking = expect["thinking"] as? String, outcome.thinking != thinking {
             out.append("thinking is \(outcome.thinking.debugDescription), not \(thinking.debugDescription)")
@@ -297,7 +351,7 @@ final class BackendContractXCTests: XCTestCase {
                 if limit.report.resetsAt.map({ $0 > Date() }) != true { out.append("the usage limit doesn't say when it lifts, and the provider did") }
                 if let terminal = terminals.first, limit.index > terminal.index { out.append("the usage limit came after the failure") }
             }
-        } else if !limits.isEmpty {
+        } else if !limits.isEmpty, expect["reason"] as? String != "usageLimit" {
             out.append("reported a usage limit: \(limits[0].report.code)")
         }
         if let steered = expect["steered"] as? Bool {
@@ -311,6 +365,30 @@ final class BackendContractXCTests: XCTestCase {
             let found = pictureForm(outcome)
             if (found != nil) != readable { out.append(readable ? "the image didn't reach the agent" : "the image reached the agent as \(found ?? "?")") }
             else if readable, found != imageDelivery { out.append("the image went as \(found ?? "?"), declared \(imageDelivery ?? "nothing")") }
+        }
+        return out
+    }
+
+    /// One `turnEnd`, right before the terminal event, that says what the case expects. A turn that
+    /// simply finished needs no `reason` in the contract; a failure is never called finished.
+    private static func reasonProblems(_ expect: Object, _ outcome: Outcome) -> [String] {
+        let ends = outcome.turnEnds
+        guard ends.count == 1, let (index, end) = ends.first else { return ["\(ends.count) reasons for the end (turnEnd), not one"] }
+        var out: [String] = []
+        let terminal = outcome.terminals.first
+        if terminal?.index != index + 1 { out.append("the reason isn't right before the terminal event") }
+        let wanted = expect["reason"] as? [String] ?? (expect["reason"] as? String).map { [$0] }
+            ?? (expect["terminal"] as? String == "done" ? ["finished"] : [])
+        let reason = end.reason.rawValue
+        if !wanted.isEmpty, !wanted.contains(reason) {
+            out.append("the reason is \(reason) (\(end.message.prefix(80))), not \(wanted.joined(separator: " or "))")
+        }
+        if terminal?.kind == "failure" {
+            if end.reason == .finished { out.append("the failure is called finished") }
+            if end.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { out.append("the reason dropped the backend's message") }
+        }
+        if let text = expect["reasonText"] as? String, !end.message.contains(text) {
+            out.append("the reason's message is \"\(end.message.prefix(160))\", without \"\(text)\"")
         }
         return out
     }
@@ -374,7 +452,8 @@ final class BackendContractXCTests: XCTestCase {
     }
 
     @MainActor
-    private func replay(_ kind: BackendKind, _ entry: Case, wire: [Any]) async throws -> Outcome {
+    private func replay(_ kind: BackendKind, _ entry: Case, wire: [Any],
+                        change: @escaping (BackendEvent) -> BackendEvent?) async throws -> Outcome {
         let folder = directory.appendingPathComponent("\(Self.fixtures[kind] ?? "")-\(entry.id)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let log = folder.appendingPathComponent("received.jsonl")
@@ -393,7 +472,7 @@ final class BackendContractXCTests: XCTestCase {
             prompt = tab.consumeStagedContext(onto: prompt, backendKind: kind)
         }
         let recorder = Recorder()
-        backend.send(BackendRequest(prompt: prompt, userMessage: prompt, previousTurns: []), workdir: folder.path) { recorder.add($0) }
+        backend.send(BackendRequest(prompt: prompt, userMessage: prompt, previousTurns: []), workdir: folder.path) { event in change(event).map { recorder.add($0) } }
         let deadline = Date().addingTimeInterval(60)
         var steered = false
         while !recorder.ended, Date() < deadline {

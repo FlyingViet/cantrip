@@ -755,6 +755,7 @@ extension ChatSession {
         currentRunFallback = nil
         currentRunStartedOnBackup = false
         reportedUsageLimit = nil
+        turnEnd = PendingTurnEnd()
         currentRunAttempts = []
         currentAttempt = 1
         currentRunCostUSD = 0
@@ -979,7 +980,7 @@ extension ChatSession {
         appendRunEvent(event, durable: true)
     }
 
-    func recordInterruption(_ reason: String) {
+    func recordInterruption(_ reason: String, end: TurnEnd? = nil) {
         remoteCompletion = nil
         guard let runID = currentRunID else { return }
         turnProfiler?.interrupt()
@@ -991,7 +992,16 @@ extension ChatSession {
         )
         event.attemptNumber = currentAttempt
         event.reason = reason
+        event.turnEnd = end
         appendRunEvent(event, durable: true)
+    }
+
+    /// Why the reply being written ended, when it didn't simply finish: a refusal, a cut-off, a Stop.
+    func noteTurnEnd(_ end: TurnEnd) {
+        guard end.reason != .finished, let runID = currentRunID,
+              let index = messages.lastIndex(where: { $0.runID == runID && $0.role == .assistant }) else { return }
+        Log.write("turn-end: \(end.reason.rawValue) (\(end.code ?? "-"))")
+        messages[index].turnEnd = end
     }
 
     /// Saves how a backend's process ended a turn (exit status, stderr, the CLI's reason and what
@@ -1049,6 +1059,7 @@ extension ChatSession {
             max(0, Int(Date().timeIntervalSince($0) * 1_000))
         }
         event.summaryDigest = RunJournal.digest(summary)
+        event.turnEnd = messages.last { $0.runID == runID && ($0.role == .assistant || $0.role == .error) }?.turnEnd
         appendRunEvent(event, durable: true)
         recordHarnessTurn(runID, status: status, at: finishedAt)
         pendingTurnCompletion = (runID, status, summary)
@@ -1199,6 +1210,7 @@ extension ChatSession {
         currentRunCostUnknown = false
         currentRunOutputTokens = nil
         reportedUsageLimit = nil
+        turnEnd = PendingTurnEnd()
         currentRunAttempts = []
         currentAttempt = 0
         runningBackendKind = nil

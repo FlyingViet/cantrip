@@ -5,15 +5,14 @@ import Foundation
 /// conversation is passed over while a fallback can run. Docs: BACKEND-ONBOARDING.md.
 extension ChatSession.FailoverAttempt {
     /// A fixed category for telemetry: never the error's own text.
-    static func category(_ kind: BackendFailureKind, errorText: String) -> String {
-        let lowered = errorText.lowercased()
-        if lowered.contains("finished without an answer") { return "empty" }
-        if lowered.hasPrefix("no response for") { return "stall" }
+    static func category(_ kind: BackendFailureKind, end: TurnEnd) -> String {
+        if end.message.lowercased().contains("finished without an answer") { return "empty" }
+        if end.code == ChatSession.watchdogCode { return "stall" }
         switch kind {
         case .usageLimit: return "usageLimit"
         case .modelUnavailable: return "modelUnavailable"
         case .providerOutage:
-            return BackendFailoverClassifier.isUnrecognised(errorText) ? "unrecognised" : "outage"
+            return BackendFailoverClassifier.outageCooldown(for: end) != nil ? "unrecognised" : "outage"
         case .nonFailover: return "nonFailover"
         }
     }

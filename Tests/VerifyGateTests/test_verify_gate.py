@@ -292,9 +292,13 @@ class TraceConformanceTests(unittest.TestCase):
             """An outcome that keeps the contract, written from the contract itself."""
             want = case["expect"] if declared[case["item"]] is True else case["whenUnsupported"]
             tool, steered = want.get("tool"), want.get("steered")
+            kind = want.get("terminal", "failure")
+            reason = want.get("reason", "finished" if kind == "done" else "unknown")
             return {
                 "text": want.get("text", ""), "thinking": want.get("thinking", ""), "endsLast": True,
-                "ends": [{"kind": want["terminal"], "message": want.get("failureContains", "It stopped.")}],
+                "ends": [{"kind": kind, "message": want.get("failureContains", "It stopped.")}],
+                "reasons": [{"reason": reason if isinstance(reason, str) else reason[0], "code": None, "beforeEnd": True,
+                             "message": want.get("reasonText", "It stopped.")}],
                 "tools": [{"id": "1", "state": state, "command": tool.get("command"), "output": tool["outputContains"]}
                           for state in ("running", tool["state"])] if tool else [],
                 "usage": [dict(want["usage"], complete=True)] if "usage" in want else [],
@@ -311,7 +315,7 @@ class TraceConformanceTests(unittest.TestCase):
             return {r.id: r for r in obligations.replay_fixtures(swift)}["fixture-backend-contract"]
 
         self.assertTrue(run(outcomes).ok, run(outcomes).detail + run(outcomes).control.detail)
-        self.assertIn("all 10 rejected", run(outcomes).control.detail)
+        self.assertIn("all 15 rejected", run(outcomes).control.detail)
         # A missing backend, a missing case and a declared gap that works after all each fail.
         self.assertIn("Codex text.streamed: no recorded outcome", run({k: v for k, v in outcomes.items() if k != "Codex"}).detail)
         lost = dict(outcomes, Copilot={k: v for k, v in outcomes["Copilot"].items() if k != "usage.turn"})

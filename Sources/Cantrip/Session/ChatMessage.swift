@@ -92,6 +92,8 @@ struct ChatMessage: Identifiable, Equatable, Codable {
     /// Additive presentation metadata for automated wake-up prompts (`cantrip schedule wait` / `add`);
     /// never alters `text` sent to the model.
     var automatedNotice: AutomatedNoticeMetadata? = nil
+    /// Why the turn behind this error or reply ended, when it didn't simply finish.
+    var turnEnd: TurnEnd? = nil
     /// Non-intrusive shadow-index git checkpoint recorded when this coding turn edited files.
     var checkpoint: TurnCheckpointSummary? = nil
     /// Notes steered into the turn while it wrote this reply, and whether it read them.
@@ -108,7 +110,7 @@ struct ChatMessage: Identifiable, Equatable, Codable {
         case id, role, text, createdAt, completedAt, author, runID, apps, promptUsage, delegations, handoffResult, freshStart, childResult
         case agentConsolidationCompletedAt, consolidatedFromMessageID, consolidatedLocalOnly
         case threadID, replyTo, continuesRunID, linkPreviews, placeCard, weatherCard, cards, inlineCanvases, watchSurface, builds, privacy, muse, museRequest, actionCard
-        case toolMarks, toolCalls, reasoningTimes, activityTimeline, nextTimelineSequence, activityOwnerMessageID, automatedNotice, checkpoint, typedByUser, steeringNotes
+        case toolMarks, toolCalls, reasoningTimes, activityTimeline, nextTimelineSequence, activityOwnerMessageID, automatedNotice, turnEnd, checkpoint, typedByUser, steeringNotes
     }
 }
 
@@ -267,6 +269,7 @@ extension ChatMessage {
         nextTimelineSequence = (try? container.decodeIfPresent(Int.self, forKey: .nextTimelineSequence)) ?? activityTimeline.map(\.sequence).max() ?? 0
         activityOwnerMessageID = try? container.decodeIfPresent(UUID.self, forKey: .activityOwnerMessageID)
         automatedNotice = try? container.decodeIfPresent(AutomatedNoticeMetadata.self, forKey: .automatedNotice)
+        turnEnd = try? container.decodeIfPresent(TurnEnd.self, forKey: .turnEnd)
         checkpoint = try? container.decodeIfPresent(TurnCheckpointSummary.self, forKey: .checkpoint)
         steeringNotes = (try? container.decodeIfPresent([SteeringNote].self, forKey: .steeringNotes)) ?? []
         // A saved build still running was cut off (Cantrip restarted): nothing will finish it.
@@ -332,6 +335,7 @@ extension ChatMessage {
         if nextTimelineSequence > 0 { try container.encode(nextTimelineSequence, forKey: .nextTimelineSequence) }
         try container.encodeIfPresent(activityOwnerMessageID, forKey: .activityOwnerMessageID)
         try container.encodeIfPresent(automatedNotice, forKey: .automatedNotice)
+        try container.encodeIfPresent(turnEnd, forKey: .turnEnd)
         try container.encodeIfPresent(checkpoint, forKey: .checkpoint)
         if !steeringNotes.isEmpty { try container.encode(steeringNotes, forKey: .steeringNotes) }
     }

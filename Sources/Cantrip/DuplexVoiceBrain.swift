@@ -1088,6 +1088,7 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
     private var activeTurnCallback: (@Sendable (DuplexVoiceBrainEvent) -> Void)?
     private var activeTurnEmittedText = false
     private var activeTurnUsageLimit: UsageLimitReport?
+    private var activeTurnEnd = PendingTurnEnd()
     private var activeTurnSeenActivities = Set<String>()
     private var activeTurnCompletedToolOutputs = Set<String>()
 
@@ -1225,6 +1226,7 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
             activeTurnCallback = nil
             activeTurnEmittedText = false
             activeTurnUsageLimit = nil
+            activeTurnEnd = PendingTurnEnd()
             activeTurnSeenActivities.removeAll()
             activeTurnCompletedToolOutputs.removeAll()
             return (activeBackend, hadActive, cb)
@@ -1248,6 +1250,7 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
             activeTurnCallback = nil
             activeTurnEmittedText = false
             activeTurnUsageLimit = nil
+            activeTurnEnd = PendingTurnEnd()
             activeTurnSeenActivities.removeAll()
             activeTurnCompletedToolOutputs.removeAll()
             return (b, cb)
@@ -1273,6 +1276,7 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
             activeTurnCallback = onEvent
             activeTurnEmittedText = false
             activeTurnUsageLimit = nil
+            activeTurnEnd = PendingTurnEnd()
             activeTurnSeenActivities.removeAll()
             activeTurnCompletedToolOutputs.removeAll()
             return (prevB, prevCB, nextToken, false)
@@ -1412,12 +1416,17 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
         case .processExit:
             break // its `.failure` (if any) follows
 
+        case .turnEnd(let end):
+            stateLock.withLock { activeTurnEnd.note(end) }
+
         case .done:
+            _ = stateLock.withLock { activeTurnEnd.finish() }
             limitTracker.clearOutage(target.backend, model: target.model)
             clearTurn(token: token)
             onEvent(.finished)
 
         case .failure(let message):
+            let end = stateLock.withLock { activeTurnEnd.fail(message) }
             let failover = stateLock.withLock { () -> (canFailover: Bool, limit: UsageLimitReport?, nextIdx: Int) in
                 let limit = activeTurnUsageLimit
                 let emitted = activeTurnEmittedText
@@ -1426,6 +1435,7 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
                 if shouldRetry {
                     targetIndex = nextIdx
                     activeTurnUsageLimit = nil
+                    activeTurnEnd = PendingTurnEnd()
                     activeTurnSeenActivities.removeAll()
                     activeTurnCompletedToolOutputs.removeAll()
                 }
@@ -1437,7 +1447,7 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
                 let tracker = limitTracker
                 Task { @MainActor in
                     guard NetworkMonitor.shared.isOnline else { return }
-                    switch BackendFailoverClassifier.classify(errorText: message, usageLimitReport: nil, isOnline: true) {
+                    switch BackendFailoverClassifier.classify(end) {
                     case .modelUnavailable(let reason):
                         tracker.markOutage(backend, model: model, modelSpecific: true, reason: reason)
                     case .providerOutage(let reason):
@@ -1476,6 +1486,7 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
             activeTurnCallback = nil
             activeTurnEmittedText = false
             activeTurnUsageLimit = nil
+            activeTurnEnd = PendingTurnEnd()
             activeTurnSeenActivities.removeAll()
             activeTurnCompletedToolOutputs.removeAll()
         }

@@ -90,6 +90,31 @@
       {"method": "item/agentMessage/delta", "params": {"threadId": "thread-1", "turnId": "turn-1", "itemId": "msg-1", "delta": "ran."}},
       {"method": "item/completed", "params": {"threadId": "thread-1", "turnId": "turn-1", "item": {"type": "agentMessage", "id": "msg-1", "text": "The check ran."}}},
       {"method": "turn/completed", "params": {"threadId": "thread-1", "turn": {"id": "turn-1", "items": [], "itemsView": "notLoaded", "status": "completed", "error": null}}}
+    ]},
+    "reason.usageLimit": {"source": "recorded", "wire": [
+      {"method": "account/rateLimits/updated", "params": {"rateLimits": {"limitId": "premium", "limitName": null, "primary": null, "secondary": null, "credits": {"hasCredits": false, "unlimited": false, "balance": null}, "planType": null, "rateLimitReachedType": null}}},
+      {"method": "error", "params": {"threadId": "thread-1", "turnId": "turn-1", "error": {"message": "You’ve hit your usage limit. To continue using Codex, start a free trial of Plus today (https://chatgpt.com/explore/plus), or try again at Jan 9th, 2100 10:53 AM.", "codexErrorInfo": "usageLimitExceeded", "additionalDetails": null}, "willRetry": false}},
+      {"method": "turn/completed", "params": {"threadId": "thread-1", "turn": {"id": "turn-1", "items": [], "itemsView": "notLoaded", "status": "failed", "error": {"message": "You’ve hit your usage limit. To continue using Codex, start a free trial of Plus today (https://chatgpt.com/explore/plus), or try again at Jan 9th, 2100 10:53 AM.", "codexErrorInfo": "usageLimitExceeded", "additionalDetails": null}}}}
+    ]},
+    "reason.refusal": {"source": "schema", "wire": [
+      {"method": "error", "params": {"threadId": "thread-1", "turnId": "turn-1", "error": {"message": "This request was declined under the usage policy.", "codexErrorInfo": "cyberPolicy", "additionalDetails": null}, "willRetry": false}},
+      {"method": "turn/completed", "params": {"threadId": "thread-1", "turn": {"id": "turn-1", "items": [], "itemsView": "notLoaded", "status": "failed", "error": {"message": "This request was declined under the usage policy.", "codexErrorInfo": "cyberPolicy", "additionalDetails": null}}}}
+    ]},
+    "reason.cancelled": {"source": "schema", "wire": [
+      {"method": "item/agentMessage/delta", "params": {"threadId": "thread-1", "turnId": "turn-1", "itemId": "msg-1", "delta": "The check "}},
+      {"method": "turn/completed", "params": {"threadId": "thread-1", "turn": {"id": "turn-1", "items": [], "itemsView": "notLoaded", "status": "interrupted", "error": null}}}
+    ]},
+    "reason.timedOut": {"source": "schema", "wire": [
+      {"method": "error", "params": {"threadId": "thread-1", "turnId": "turn-1", "error": {"message": "The upstream request took too long.", "codexErrorInfo": {"responseStreamConnectionFailed": {"httpStatusCode": 504}}, "additionalDetails": null}, "willRetry": false}},
+      {"method": "turn/completed", "params": {"threadId": "thread-1", "turn": {"id": "turn-1", "items": [], "itemsView": "notLoaded", "status": "failed", "error": {"message": "The upstream request took too long.", "codexErrorInfo": {"responseStreamConnectionFailed": {"httpStatusCode": 504}}, "additionalDetails": null}}}}
+    ]},
+    "reason.denied": {"source": "schema", "wire": [
+      {"method": "error", "params": {"threadId": "thread-1", "turnId": "turn-1", "error": {"message": "The turn stopped after repeated denied actions.", "codexErrorInfo": "tooManyDenials", "additionalDetails": null}, "willRetry": false}},
+      {"method": "turn/completed", "params": {"threadId": "thread-1", "turn": {"id": "turn-1", "items": [], "itemsView": "notLoaded", "status": "failed", "error": {"message": "The turn stopped after repeated denied actions.", "codexErrorInfo": "tooManyDenials", "additionalDetails": null}}}}
+    ]},
+    "reason.unknown": {"source": "schema", "wire": [
+      {"method": "error", "params": {"threadId": "thread-1", "turnId": "turn-1", "error": {"message": "Something unexpected happened: quokka-7.", "codexErrorInfo": "other", "additionalDetails": null}, "willRetry": false}},
+      {"method": "turn/completed", "params": {"threadId": "thread-1", "turn": {"id": "turn-1", "items": [], "itemsView": "notLoaded", "status": "failed", "error": {"message": "Something unexpected happened: quokka-7.", "codexErrorInfo": "other", "additionalDetails": null}}}}
     ]}
   }
 }

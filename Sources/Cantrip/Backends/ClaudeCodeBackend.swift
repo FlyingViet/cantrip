@@ -33,6 +33,11 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
     /// Claude's own code for a usage limit this turn: the assistant message's `error`, or a
     /// `rate_limit_event` whose status is `rejected` (with its reset time).
     private var usageLimitReport: UsageLimitReport?
+    /// The `error` and `stop_reason` of the root's latest message, which the `result` leaves out.
+    private var rootError: String?
+    private var rootStopReason: String?
+    /// Why the root turn ended, kept while the run stays open for background work.
+    private var rootEnd = TurnEnd.finished
     /// A turn is running and owes exactly one terminal `result` event.
     private var turnInFlight = false
     /// This turn's request, so a turn whose saved session is gone can be sent again in a new one.
@@ -156,6 +161,9 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
             self.hasEmittedThinking = false
             self.usageLimitText = nil
             self.usageLimitReport = nil
+            self.rootError = nil
+            self.rootStopReason = nil
+            self.rootEnd = .finished
             self.idleRelease?.cancel()
             self.endBackgroundWait()
             if self.process?.isRunning != true || self.processWorkdir != workdir
@@ -365,7 +373,7 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
         ]
         guard let handle = stdinHandle,
               var data = try? JSONSerialization.data(withJSONObject: message) else {
-            currentOnEvent?(.failure("Claude process has no input channel."))
+            fail(.crashed("Claude process has no input channel."))
             return
         }
         data.append(0x0A)
@@ -373,7 +381,7 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
             try handle.write(contentsOf: data)
             turnInFlight = true
         } catch {
-            currentOnEvent?(.failure("Could not write message to Claude: \(error.localizedDescription)"))
+            fail(.crashed("Could not write message to Claude: \(error.localizedDescription)"))
         }
     }
 
@@ -489,7 +497,7 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
             onEvent(.turnContinues)
             scheduleLateInputFallback()
         } else {
-            onEvent(.done)
+            BackendEvent.ending(rootEnd).forEach(onEvent)
             scheduleIdleRelease()
         }
     }
@@ -503,7 +511,7 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
             Log.write("claude: the queued messages started no turn; ending the run")
             self.awaitingLateInput = false
             self.queuedInputs.removeAll()
-            self.currentOnEvent?(.done)
+            BackendEvent.ending(self.rootEnd).forEach { self.currentOnEvent?($0) }
             self.scheduleIdleRelease()
         }
         wakeFallback = work
@@ -520,7 +528,7 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
             Log.write("claude: background work finished without a wake turn; ending the run")
             self.waitingOnBackground = false
             self.finishedBackground.removeAll()
-            self.currentOnEvent?(.done)
+            BackendEvent.ending(self.rootEnd).forEach { self.currentOnEvent?($0) }
             self.scheduleIdleRelease()
         }
         wakeFallback = work
@@ -964,7 +972,7 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
             data.append(10)
             try handle.write(contentsOf: data)
         } catch {
-            currentOnEvent?(.failure("Could not deliver your response to Claude. It was not retried."))
+            fail(.crashed("Could not deliver your response to Claude. It was not retried."))
         }
     }
 
@@ -1027,7 +1035,7 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
     private func startProcess(workdir: String) {
         guard let claudePath = resolveClaudePath() else {
             Log.write("claude CLI not found")
-            currentOnEvent?(.failure("Couldn't find the `claude` CLI. Set its path in Settings."))
+            fail(.crashed("Couldn't find the `claude` CLI. Set its path in Settings."))
             return
         }
         let sandboxMode = WorkspaceSandboxRuntimeRegistry.shared.resolution(for: tabID, workdir: workdir).effectiveMode
@@ -1035,7 +1043,7 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
             do {
                 try WorkspaceSandbox.validateLaunch(mode: sandboxMode, backend: .claudeCode, workdir: workdir)
             } catch {
-                currentOnEvent?(.failure(error.localizedDescription))
+                fail(TurnEnd(reason: .denied, message: error.localizedDescription))
                 return
             }
         }
@@ -1127,7 +1135,7 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
                 extraAllowedEnvKeys.formUnion(broker.environment.keys)
                 askpass = broker
             } catch {
-                currentOnEvent?(.failure("Could not prepare secure Claude input. The process was not started."))
+                fail(.crashed("Could not prepare secure Claude input. The process was not started."))
                 return
             }
         }
@@ -1155,7 +1163,7 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
                     profileDigest: wrapped.materializedProfile.profile.sha256
                 )
             } catch {
-                currentOnEvent?(.failure("Seatbelt sandbox failed closed for Claude Code: \(error.localizedDescription)"))
+                fail(TurnEnd(reason: .denied, message: "Seatbelt sandbox failed closed for Claude Code: \(error.localizedDescription)"))
                 return
             }
         } else {
@@ -1244,8 +1252,48 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
             Log.write("claude started, pid=\(p.processIdentifier)")
         } catch {
             Log.write("launch failed: \(error.localizedDescription)")
-            currentOnEvent?(.failure("Failed to launch claude: \(error.localizedDescription)"))
+            fail(.crashed("Failed to launch claude: \(error.localizedDescription)"))
         }
+    }
+
+    private func fail(_ end: TurnEnd) { fail(end, to: currentOnEvent) }
+
+    private func fail(_ end: TurnEnd, to onEvent: ((BackendEvent) -> Void)?) {
+        BackendEvent.ending(end, failure: end.message).forEach { onEvent?($0) }
+    }
+
+    /// Why a turn ended, from its `result` and the root's last message: `terminal_reason` says who
+    /// stopped it, `error` and `api_error_status` what the API answered, `stop_reason` how the
+    /// model's own reply ended. A name that says nothing more than "it failed" leaves the message to speak.
+    static func turnEnd(_ result: [String: Any], error: String?, stopReason: String?, usageLimited: Bool, message: String) -> TurnEnd {
+        let terminal = result["terminal_reason"] as? String
+        let stop = result["stop_reason"] as? String ?? stopReason
+        let status = result["api_error_status"] as? Int
+        func end(_ reason: TurnEnd.Reason, _ code: String?) -> TurnEnd { TurnEnd(reason: reason, code: code, message: message) }
+        if usageLimited { return end(.usageLimit, error ?? "rate_limit") }
+        switch terminal {
+        case "aborted_streaming", "aborted_tools": return end(.cancelled, terminal)
+        case "hook_stopped", "stop_hook_prevented": return end(.denied, terminal)
+        case "max_turns": return end(.turnLimit, terminal)
+        case "blocking_limit", "prompt_too_long", "rapid_refill_breaker": return end(.contextFull, terminal)
+        default: break
+        }
+        switch error {
+        case "rate_limit", "billing_error": return end(.usageLimit, error)
+        case "authentication_failed", "oauth_org_not_allowed": return end(.unauthorized, error)
+        case "model_not_found": return end(.modelUnavailable, error)
+        case "max_output_tokens": return end(.outputLimit, error)
+        case "server_error" where status == nil, "overloaded" where status == nil: return end(.serverError, error)
+        default: break
+        }
+        switch stop {
+        case "refusal": return end(.refusal, stop)
+        case "max_tokens": return end(.outputLimit, stop)
+        case "model_context_window_exceeded": return end(.contextFull, stop)
+        default: break
+        }
+        guard result["is_error"] as? Bool == true else { return .finished }
+        return .stated(nil, httpStatus: status, code: status == nil ? error ?? terminal : nil, message: message)
     }
 
     /// Claude Code couldn't start a turn: an error `result` with no reply text and the CLI's reason
@@ -1318,18 +1366,20 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
             onEvent?(.processExit(ended))
             let detail = ended.stderr.isEmpty || failure.message.contains(ended.stderr) ? failure.message
                 : failure.message + "\n" + ended.stderr
-            onEvent?(.failure("Claude Code exited with status \(status) before starting the turn: \(detail)"))
+            fail(.crashed(code: failure.reason ?? "exit/\(status)", "Claude Code exited with status \(status) before starting the turn: \(detail)"), to: onEvent)
         } else if status != 0, proc.terminationReason != .uncaughtSignal {
             onEvent?(.processExit(ended))
-            onEvent?(.failure(ended.stderr.isEmpty ? "claude exited with status \(status)" : ended.stderr))
+            fail(.crashed(code: "exit/\(status)", ended.stderr.isEmpty ? "claude exited with status \(status)" : ended.stderr), to: onEvent)
         } else if turnInFlight, proc.terminationReason == .exit {
             // It quit by itself in the middle of a turn without its `result`: never a silent success.
             turnInFlight = false
             onEvent?(.processExit(ended))
-            onEvent?(.failure("Claude Code exited with status 0 before finishing the turn"
-                + (ended.stderr.isEmpty ? "." : ": \(ended.stderr)")))
+            fail(.crashed(code: "exit/0", "Claude Code exited with status 0 before finishing the turn"
+                + (ended.stderr.isEmpty ? "." : ": \(ended.stderr)")), to: onEvent)
         } else {
-            onEvent?(.done) // exited cleanly, or cancelled by the user
+            // Exited cleanly between turns, or a signal ended it: the user's Stop.
+            let end: TurnEnd = proc.terminationReason == .uncaughtSignal ? TurnEnd(reason: .cancelled, code: "signal/\(status)") : .finished
+            BackendEvent.ending(end).forEach { onEvent?($0) }
         }
     }
 
@@ -1492,6 +1542,10 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
             guard let message = obj["message"] as? [String: Any],
                   let content = message["content"] as? [[String: Any]] else { return }
             let parentID = obj["parent_tool_use_id"] as? String
+            if parentID == nil {
+                rootError = obj["error"] as? String
+                rootStopReason = message["stop_reason"] as? String
+            }
             if parentID == nil, let limit = Self.usageLimitMessage(obj) {
                 usageLimitText = limit.text
                 if usageLimitReport == nil { usageLimitReport = limit.report }
@@ -1631,10 +1685,11 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
                let result = (obj["result"] as? String).flatMap({ $0.isEmpty ? nil : $0 }) ?? startupFailure?.message {
                 // An error with no reply text (its reasons in `errors`) is a failure too, never a silent done.
                 if let report = usageLimitReport { onEvent(.usageLimit(report)) }
-                onEvent(.failure(result))
+                fail(Self.turnEnd(obj, error: rootError, stopReason: rootStopReason, usageLimited: usageLimitReport != nil, message: result), to: onEvent)
             } else if let limit = usageLimitText, !hasEmittedText {
                 if let report = usageLimitReport { onEvent(.usageLimit(report)) }
-                onEvent(.failure(UsageLimit.isLimitError(limit) ? limit : "Claude usage limit reached: \(limit)"))
+                fail(TurnEnd(reason: .usageLimit, code: usageLimitReport?.code ?? rootError,
+                             message: UsageLimit.isLimitError(limit) ? limit : "Claude usage limit reached: \(limit)"), to: onEvent)
             } else {
                 // Local slash commands (/context, /cost, ...) answer with a synthetic message and
                 // no streamed text; their output is only in the result.
@@ -1646,6 +1701,7 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
                 // Turn complete — the process stays alive for the next
                 // message, so "result" is now the end-of-turn signal.
                 commitSeenTurns()
+                rootEnd = Self.turnEnd(obj, error: rootError, stopReason: rootStopReason, usageLimited: false, message: "")
                 finishRootTurn(onEvent)
             }
         case "tool_progress":

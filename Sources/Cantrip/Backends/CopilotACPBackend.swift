@@ -321,7 +321,7 @@ final class CopilotACPBackend: Backend, CantripHomeGuardedBackend {
             self.promptInFlight = false
             self.promptRequestID = nil
             if let error {
-                self.fail("Copilot ACP: \(Self.errorText(error))")
+                self.fail("Copilot ACP: \(Self.errorText(error))", otherwise: .unknown)
                 return
             }
             // Any stopReason ends the turn; the transcript already has
@@ -332,7 +332,7 @@ final class CopilotACPBackend: Backend, CantripHomeGuardedBackend {
                     self.currentOnEvent?(.status("Stopped: \(reason)"))
                 }
             }
-            self.currentOnEvent?(.done)
+            BackendEvent.ending(.finished(acpStopReason: result?["stopReason"] as? String)).forEach { self.currentOnEvent?($0) }
         }
     }
 
@@ -652,10 +652,10 @@ final class CopilotACPBackend: Backend, CantripHomeGuardedBackend {
         })
     }
 
-    private func fail(_ message: String) {
+    private func fail(_ message: String, otherwise: TurnEnd.Reason = .network) {
         cancelInputs()
         promptInFlight = false
-        currentOnEvent?(.failure(message))
+        BackendEvent.ending(.stated(nil, otherwise: otherwise, message: message), failure: message).forEach { currentOnEvent?($0) }
         currentOnEvent = nil
     }
 

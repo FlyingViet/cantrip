@@ -83,6 +83,36 @@
       {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 1, "state": "ACTIVE", "step_type": "agent_response", "text_delta": "The check "}},
       {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 1, "state": "DONE", "step_type": "agent_response", "text_delta": "ran."}},
       {"event": "result", "result": {"conversation_id": "conversation-1", "status": "SUCCESS", "response": "The check ran.", "duration_seconds": 1, "num_turns": 1, "usage": {"input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 0}}}
+    ]},
+    "reason.usageLimit": {"source": "recorded", "wire": [
+      {"event": "init", "conversation_id": "conversation-1", "init": {"model": "gemini-3.1-pro-high"}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 0, "state": "DONE", "step_type": "user_input"}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 1, "state": "DONE", "step_type": "error_message"}},
+      {"event": "result", "result": {"conversation_id": "conversation-1", "status": "ERROR", "response": "", "duration_seconds": 1, "num_turns": 1, "usage": {"input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 0}, "error": "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 46h36m50s.", "finished_reason": "error"}}
+    ]},
+    "reason.refusal": {"source": "repo", "wire": [
+      {"event": "init", "conversation_id": "conversation-1", "init": {"model": "gemini-3.1-pro-high"}},
+      {"event": "result", "result": {"conversation_id": "conversation-1", "status": "ERROR", "response": "", "duration_seconds": 1, "num_turns": 1, "usage": {"input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 0}, "error": "The model declined to answer.", "finished_reason": "error"}}
+    ]},
+    "reason.cancelled": {"source": "repo", "wire": [
+      {"event": "init", "conversation_id": "conversation-1", "init": {"model": "gemini-3.1-pro-high"}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 1, "state": "ACTIVE", "step_type": "agent_response", "text_delta": "The check "}},
+      {"event": "result", "result": {"conversation_id": "conversation-1", "status": "CANCELED", "response": "", "duration_seconds": 1, "num_turns": 1, "usage": {"input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 0}, "finished_reason": "interrupted"}}
+    ]},
+    "reason.timedOut": {"source": "repo", "wire": [
+      {"event": "init", "conversation_id": "conversation-1", "init": {"model": "gemini-3.1-pro-high"}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 1, "state": "ACTIVE", "step_type": "agent_response", "text_delta": "The check "}},
+      {"event": "result", "result": {"conversation_id": "conversation-1", "status": "ERROR", "response": "", "duration_seconds": 1, "num_turns": 1, "usage": {"input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 0}, "error": "The reply took too long.", "finished_reason": "print_timeout"}}
+    ]},
+    "reason.denied": {"source": "repo", "wire": [
+      {"event": "init", "conversation_id": "conversation-1", "init": {"model": "gemini-3.1-pro-high"}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 1, "state": "ACTIVE", "step_type": "agent_response", "text_delta": "The check "}},
+      {"event": "step_update", "step_update": {"conversation_id": "conversation-1", "step_index": 1, "state": "DONE", "step_type": "agent_response", "text_delta": "ran."}},
+      {"event": "result", "result": {"conversation_id": "conversation-1", "status": "SUCCESS", "response": "The check ran.", "duration_seconds": 1, "num_turns": 1, "usage": {"input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 0}}}
+    ]},
+    "reason.unknown": {"source": "repo", "wire": [
+      {"event": "init", "conversation_id": "conversation-1", "init": {"model": "gemini-3.1-pro-high"}},
+      {"event": "result", "result": {"conversation_id": "conversation-1", "status": "ERROR", "response": "", "duration_seconds": 1, "num_turns": 1, "usage": {"input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 0}, "error": "Something unexpected happened: quokka-7.", "finished_reason": "error"}}
     ]}
   }
 }

@@ -1,7 +1,7 @@
 {
   "contract": "cantrip.backend-contract",
   "version": 1,
-  "about": "What Cantrip expects from any agent backend, whichever CLI, SDK or server is behind it. Every backend replays every case (fixtures/backends/<backend>.json holds its own wire for the same story) through its real adapter, and BackendContractXCTests checks the BackendEvents that come out against `expect`. What a backend truly lacks is declared in capabilities.v1.json (`backendContract`); its case still runs and must match `whenUnsupported`, and must not match `expect`.",
+  "about": "What Cantrip expects from any agent backend, whichever CLI, SDK or server is behind it. Every backend replays every case (fixtures/backends/<backend>.json holds its own wire for the same story) through its real adapter, and BackendContractXCTests checks the BackendEvents that come out against `expect`. Every turn sends one `turnEnd` right before its terminal event: `reason` (one of several where a list is given; `finished` when only `terminal: done` is expected) is a value of `TurnEnd.Reason`, and `reasonText` is what its message keeps of the backend's own words. What a backend truly lacks is declared in capabilities.v1.json (`backendContract`); its case still runs and must match `whenUnsupported`, and must not match `expect`.",
   "items": {
     "text": "Reply text arrives once, in order, with a blank line between messages",
     "thinking": "Reasoning arrives as thinking, never inside the reply",
@@ -10,6 +10,12 @@
     "limits": "A used-up plan is reported in a structured event, with the time it lifts, before the failure",
     "stopReason": "One terminal event, last: done only when the agent finished its turn",
     "error": "A refused request fails with the provider's own message",
+    "limitReason": "A used-up plan ends the turn with the reason usageLimit",
+    "refusal": "A model or safety policy that declines ends the turn with the reason refusal",
+    "cancel": "A turn somebody stopped ends with the reason cancelled",
+    "timeout": "A provider or CLI that gave up waiting ends the turn with the reason timedOut",
+    "denied": "A permission or policy that ends the turn gives the reason denied",
+    "unknownReason": "A cause the backend doesn't name stays unknown, with its own words kept",
     "steering": "A message sent during a turn reaches the agent in that turn",
     "images": "An attached image reaches the agent in a form it can open"
   },
@@ -22,8 +28,14 @@
     {"id": "usage.turn", "item": "usage", "expect": {"terminal": "done", "usage": {"input": 3000, "cached": 2000, "output": 90}}},
     {"id": "limits.reached", "item": "limits", "expect": {"terminal": "failure", "usageLimit": true}, "whenUnsupported": {"terminal": "failure"}},
     {"id": "stop.completed", "item": "stopReason", "expect": {"terminal": "done", "text": "The check ran."}},
-    {"id": "stop.cutShort", "item": "stopReason", "expect": {"terminal": "failure"}},
-    {"id": "error.refused", "item": "error", "expect": {"terminal": "failure", "failureContains": "no-such-model"}},
+    {"id": "stop.cutShort", "item": "stopReason", "expect": {"terminal": "failure", "reason": "crashed"}},
+    {"id": "error.refused", "item": "error", "expect": {"terminal": "failure", "failureContains": "no-such-model", "reason": ["modelUnavailable", "unknown"], "reasonText": "no-such-model"}},
+    {"id": "reason.usageLimit", "item": "limitReason", "expect": {"terminal": "failure", "reason": "usageLimit"}, "whenUnsupported": {"terminal": "failure", "reason": "serverError"}},
+    {"id": "reason.refusal", "item": "refusal", "expect": {"reason": "refusal"}, "whenUnsupported": {"reason": "unknown", "reasonText": "declined"}},
+    {"id": "reason.cancelled", "item": "cancel", "expect": {"reason": "cancelled"}},
+    {"id": "reason.timedOut", "item": "timeout", "expect": {"terminal": "failure", "reason": "timedOut"}},
+    {"id": "reason.denied", "item": "denied", "expect": {"reason": "denied"}, "whenUnsupported": {"terminal": "done", "reason": "finished"}},
+    {"id": "reason.unknown", "item": "unknownReason", "expect": {"terminal": "failure", "reason": "unknown", "reasonText": "quokka-7", "failureContains": "quokka-7"}},
     {"id": "steering.midTurn", "item": "steering", "steer": "Also check the second file.", "expect": {"terminal": "done", "steered": true, "text": "Working on it.\n\nBoth files are checked."}, "whenUnsupported": {"terminal": "done", "steered": false}},
     {"id": "images.attached", "item": "images", "image": true, "expect": {"terminal": "done", "imageReadable": true}, "whenUnsupported": {"terminal": "done", "imageReadable": false}}
   ]

@@ -113,9 +113,77 @@
      }
     ]
    }
+  },
+  {
+   "backend": "Claude Code",
+   "case": "reason.usageLimit",
+   "ledger_entry": "turn-end-without-reason",
+   "outcome": {
+    "reasons": [
+     {
+      "beforeEnd": true,
+      "code": null,
+      "message": "You've hit your limit",
+      "reason": "unknown"
+     }
+    ]
+   }
+  },
+  {
+   "backend": "Copilot",
+   "case": "reason.usageLimit",
+   "ledger_entry": "turn-end-without-reason",
+   "outcome": {
+    "reasons": [
+     {
+      "beforeEnd": true,
+      "code": null,
+      "message": "You've hit your limit",
+      "reason": "unknown"
+     }
+    ]
+   }
+  },
+  {
+   "backend": "Codex",
+   "case": "reason.usageLimit",
+   "ledger_entry": "turn-end-without-reason",
+   "outcome": {
+    "reasons": [
+     {
+      "beforeEnd": true,
+      "code": null,
+      "message": "You've hit your limit",
+      "reason": "unknown"
+     }
+    ]
+   }
+  },
+  {
+   "backend": "Antigravity",
+   "case": "reason.usageLimit",
+   "ledger_entry": "turn-end-without-reason",
+   "outcome": {
+    "reasons": [
+     {
+      "beforeEnd": true,
+      "code": null,
+      "message": "You've hit your limit",
+      "reason": "unknown"
+     }
+    ]
+   }
+  },
+  {
+   "backend": "Local Model",
+   "case": "reason.timedOut",
+   "ledger_entry": "turn-end-without-reason",
+   "outcome": {
+    "reasons": []
+   }
   }
  ],
  "id": "fixture-backend-contract",
- "provenance": "The contract suite's first run on the unfixed adapters, 2026-12-23. `outcome` holds only the parts that were wrong; the wire is the synthetic one in Specs/turn-events/fixtures/backends.",
+ "provenance": "The contract suite's first runs on the unfixed adapters, 2026-12-23 and 24. `outcome` holds only the parts that were wrong; the wire is the synthetic one in Specs/turn-events/fixtures/backends.",
  "title": "What the backend adapters gave on the contract's cases before their fixes"
 }

@@ -62,7 +62,7 @@ working or deliberately unsupported with a clear message.
 
 | Cantrip feature | What the backend must provide | Where Cantrip does it | Reference |
 |---|---|---|---|
-| Streaming reply | `BackendEvent`s: `.textDelta`, `.thinkingDelta`, `.status`, then exactly one `.done` or `.failure` | `Backends/Backend.swift` | every backend |
+| Streaming reply | `BackendEvent`s: `.textDelta`, `.thinkingDelta`, `.status`, then one `.turnEnd` with the reason and exactly one `.done` or `.failure` (`BackendEvent.ending`) | `Backends/Backend.swift` | every backend |
 | Tool steps | `.activity(ToolActivity)` via `ToolActivityFactory`, with an honest final state | `Backend.swift`, the backend's parser | `ClaudeCodeBackend`, `AntigravityBackend` |
 | Token usage and context | `.usage` per turn (convert cumulative totals to deltas), `.context` with the breakdown if reported | backend | b343e18; `AntigravityBackend.handleResult` |
 | Conversation resume | Session ID under a per-tab `persistKey`; `reset()` clears it | `TabDefaults.swift`, `ChatSession.backendKeepsSession` | all CLI backends |
@@ -483,10 +483,10 @@ either matches or the gap goes in section 9.
 
 What Cantrip expects of any agent backend is in one place,
 [`Specs/turn-events/backend-contract.v1.json`](Specs/turn-events/backend-contract.v1.json), next to the
-turn-event contract. `BackendContractXCTests` replays each of its 12 cases through every backend's real
+turn-event contract. `BackendContractXCTests` replays each of its 18 cases through every backend's real
 adapter, from the sanitized wire in `Specs/turn-events/fixtures/backends/`: no model call, token or
 network. It runs in `make check` on a Mac, in CI and in the verification gate; `make test-backend-contract`
-runs it alone. Linux checks only that the files belong together. The suite's own table, 2026-12-23:
+runs it alone. Linux checks only that the files belong together. The suite's own table, 2026-12-24:
 
 <!-- backend-contract-table -->
 | Item | Copilot | Claude Code | Codex | Antigravity | Local Model |
@@ -498,6 +498,12 @@ runs it alone. Linux checks only that the files belong together. The suite's own
 | limits | pass | pass | pass | unsupported | unsupported |
 | stopReason | pass | pass | pass | pass | pass |
 | error | pass | pass | pass | pass | pass |
+| limitReason | pass | pass | pass | pass | unsupported |
+| refusal | pass | pass | pass | unsupported | pass |
+| cancel | pass | pass | pass | pass | pass |
+| timeout | pass | pass | pass | pass | pass |
+| denied | unsupported | pass | pass | unsupported | pass |
+| unknownReason | pass | pass | pass | pass | pass |
 | steering | pass | pass | pass | unsupported | unsupported |
 | images | pass | pass | pass | pass | unsupported |
 <!-- /backend-contract-table -->
@@ -506,6 +512,15 @@ runs it alone. Linux checks only that the files belong together. The suite's own
 the reason, under `backendContract` in
 [`capabilities.v1.json`](Specs/turn-events/capabilities.v1.json); nothing is skipped. An item declared
 unsupported that turns out to work fails too. Copilot Remote and ACP are in `notCovered` there, with why.
+
+`limitReason` to `unknownReason` cover why a turn ended. An adapter ends every turn with
+`BackendEvent.ending(_:failure:)`, which sends one `.turnEnd(TurnEnd)` just before `.done` or `.failure`:
+
+- `reason` is one of `TurnEnd.Reason` (`Backends/TurnEnd.swift`). Map the backend's own code, status or
+  finish reason to it; `code` keeps that code and `message` the backend's own words, unchanged.
+- A cause the backend doesn't state is `unknown`. Don't guess one: `unknown` with the raw text is right.
+- Retry, failover, limits, the queue and the clients act on `reason`; none of them should read the wording.
+- A new reason is added to the enum, never renamed: the raw values are saved and on the wire.
 
 For a new backend, or a new CLI version whose wire changed:
 
@@ -592,7 +607,7 @@ Checked against `main` on 2026-10-31; Copilot SDK compatibility updated for 1.0.
 | Claude Code | Stopping one foreground Task subagent (the CLI can stop only background agents); Delete Message scrubs only the tab's current session file, not earlier sessions' files or subagent transcripts; build cards get no `[n/m]` steps and transfer cards move only when the agent reads a background shell (`BashOutput`) or the command ends (stream-json sends no command output until the step ends) |
 | Codex | Delete Message scrubs only the tab's current thread's rollout file; `watch-`/`side-` background agents and wake-up turns (Codex's agents end with the turn); stopping one subagent (no API); Auto routing, queue plans, Done-when checks and memory upkeep (no tool-free one-shot mode wired); idle process release (each tab's app server stays up); shared servers that sign in through Cantrip's relay not yet run live (local `-c` servers were); Windows still runs `codex exec`; build cards not yet checked live |
 | Commit attribution | Codex adds `Co-authored-by: Codex <noreply address>` when the account's server-side `commit_attribution_enabled` is on (`codex-rs/ext/git-attribution/src/policy.rs`); there's no `config.toml` key or `-c` override, and its injected instruction overrides prompts that disable it. Turn it off in the Codex/ChatGPT workspace settings; until then the commit-msg hook rejects those commits at commit time. Copilot adds the signed-in user's `…@users.noreply.github.com` co-author, which the scan allows. Antigravity's CLI has no attribution text. Repositories without `Scripts/git-hooks/commit-msg`, and a repository that already has its own commit-msg hook, get no hook |
-| Backend contract | Local Model has no steering, no images (attachments are left out for it) and no limits; Antigravity has no steering and no structured limit. Local Model's fixtures follow the documented OpenAI stream, not a recording. Normal turns of Codex, Copilot and Antigravity follow vendor schemas and shapes already in the repo; their limits and Antigravity's refused model are recorded. Copilot Remote, ACP and the Windows host's own adapters aren't replayed |
+| Backend contract | Local Model has no steering, no images (attachments are left out for it) and no limits; Antigravity has no steering and no structured limit. Local Model's fixtures follow the documented OpenAI stream, not a recording. Normal turns of Codex, Copilot and Antigravity follow vendor schemas and shapes already in the repo; their limits and Antigravity's refused model are recorded. Copilot and Antigravity don't say when a denial ended the turn, Antigravity doesn't say when the model refused, and Local Model has no plan limit to report: those ends stay `unknown` with the raw text. Except for the recorded usage limits, the wires for why a turn ended follow vendor schemas, changelogs and docs. Copilot Remote and ACP send a reason but aren't replayed; the Windows host's own adapters send none yet |
 | Copilot, Codex, Antigravity, ACP | `.processExit`: a failed run's exit status and stderr aren't saved as a `backend_exit` session event (only Claude Code sends it); an empty turn is still caught by `emptyTurnFailure` when it reports 0 output tokens |
 | Failover (all backends) | Context windows come only from the Copilot and Claude Code catalogs (`BackendCapacity`): Codex, Antigravity, ACP and a local model in the fallback order have none, so they're never skipped for size (a local model needs a window setting before it joins the order); failed-attempt telemetry covers tabs (Home, child and project tabs), not tab ask, `cantrip` CLI runs, :11439 or voice, which log their attempts only |
 | Usage-limit lifting (all backends) | A usage read lifts only a limit whose refusal named its window. These name none and wait for their reset time or the one-hour default cooldown, unless a later read shows a window full and extends the limit to its reset: Antigravity's whole-backend limit from "Individual quota reached" when the last read showed the model's group with room (agy sends no error code or group); a Codex refusal whose rate-limit snapshot shows no full window; Copilot's `rate_limit` codes (the read shows only the allowance); Claude's `billing_error` and a `rate_limit` message with no rejected rate-limit event; every limit matched by wording alone. Copilot Remote's limits are never read. A window that disappears from the read after a plan change (a per-model weekly limit the new plan doesn't have) counts as missing data, not room. After a run is refused on a window a read had lifted, a second plan change inside the same window is picked up only at the reset time or with "Try every backend again". Not checked against live provider reads: how far each usage endpoint trails a refusal, and whether 5% is the right margin for each |

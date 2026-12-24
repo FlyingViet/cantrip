@@ -382,6 +382,7 @@ final class TabAskChild {
     private var usedTool = false
     private var attemptGeneration = 0
     private var reportedUsageLimit: UsageLimitReport?
+    private var turnEnd = PendingTurnEnd()
     private var savedPrompt = ""
     private var savedQuestion = ""
     private var savedTurns: [ConversationTurn] = []
@@ -458,7 +459,7 @@ final class TabAskChild {
             try? await Task.sleep(nanoseconds: UInt64(idleLimit * 1_000_000_000)) // check:allow-timer: bounded inactivity watchdog for temporary tab-ask copy
             guard !Task.isCancelled else { return }
             guard let self, self.attemptGeneration == gen else { return }
-            self.handleAttemptFailure("It went quiet for \(Self.minutes(idleLimit)) without answering, so its temporary copy was stopped and deleted.")
+            self.handleAttemptFailure("It went quiet for \(Self.minutes(idleLimit)) without answering, so its temporary copy was stopped and deleted.", reason: .timedOut)
         }
     }
 
@@ -526,7 +527,10 @@ final class TabAskChild {
             request.cancel()
         case .usageLimit(let report):
             reportedUsageLimit = report
+        case .turnEnd(let end):
+            turnEnd.note(end)
         case .done:
+            _ = turnEnd.finish()
             let answer = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if usedTool {
                 stoppedManually = true
@@ -539,14 +543,16 @@ final class TabAskChild {
                 finish(.success(answer))
             }
         case .failure(let message):
-            handleAttemptFailure(String(message.prefix(300)))
+            handleAttemptFailure(String(message.prefix(300)), end: turnEnd.fail(message))
         default:
             break
         }
     }
 
-    private func handleAttemptFailure(_ message: String) {
+    /// `reason` is for a failure Cantrip itself decided on; `end` is what the backend said.
+    private func handleAttemptFailure(_ message: String, reason: TurnEnd.Reason? = nil, end stated: TurnEnd? = nil) {
         guard !finished else { return }
+        let end = stated ?? .stated(reason, message: message)
         profiler?.interrupt()
         let report = reportedUsageLimit
         reportedUsageLimit = nil
@@ -554,7 +560,7 @@ final class TabAskChild {
         let attemptLabel = effectiveModel.isEmpty ? activeSpec.kind.rawValue
             : "\(activeSpec.kind.rawValue) · \(AppSettings.shared.fallbackModelLabel(activeSpec.kind, effectiveModel))"
         let classification = BackendFailoverClassifier.classify(
-            errorText: message, usageLimitReport: report, isOnline: NetworkMonitor.shared.isOnline, failClosed: true
+            end, usageLimitReport: report, isOnline: NetworkMonitor.shared.isOnline, failClosed: true
         )
         switch classification {
         case .usageLimit(let lim):
@@ -563,7 +569,7 @@ final class TabAskChild {
             BackendLimitTracker.shared.markOutage(activeSpec.kind, model: effectiveModel, modelSpecific: true, reason: reason)
         case .providerOutage(let reason):
             BackendLimitTracker.shared.markOutage(activeSpec.kind, model: effectiveModel, modelSpecific: false, reason: reason,
-                                                  cooldown: BackendFailoverClassifier.outageCooldown(for: message))
+                                                  cooldown: BackendFailoverClassifier.outageCooldown(for: end))
         case .nonFailover:
             break
         }

@@ -327,7 +327,8 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
         onEvent: @escaping (BackendEvent) -> Void
     ) {
         guard let executable = resolveExecutable() else {
-            onEvent(.failure("Antigravity CLI (`agy`) not found. Install Antigravity or set its path in Settings."))
+            let message = "Antigravity CLI (`agy`) not found. Install Antigravity or set its path in Settings."
+            BackendEvent.ending(TurnEnd(reason: .crashed, message: message), failure: message).forEach(onEvent)
             return
         }
 
@@ -438,7 +439,7 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
         do {
             try ensureProcess(executable: executable, workdir: workdir)
         } catch {
-            finishTurn(with: .failure("Failed to launch Antigravity CLI: \(error.localizedDescription)"))
+            finishTurn(.crashed, failure: "Failed to launch Antigravity CLI: \(error.localizedDescription)")
             return
         }
 
@@ -450,7 +451,7 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: userFrame),
               let handle = stateLock.withLock({ stdinHandle }) else {
-            finishTurn(with: .failure("Failed to encode message for Antigravity CLI."))
+            finishTurn(.crashed, failure: "Failed to encode message for Antigravity CLI.")
             return
         }
 
@@ -461,7 +462,7 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
             ensureTurnPollTimer()
         } catch {
             stopProcessAndCleanUp()
-            finishTurn(with: .failure("Failed to write prompt to Antigravity CLI: \(error.localizedDescription)"))
+            finishTurn(.crashed, failure: "Failed to write prompt to Antigravity CLI: \(error.localizedDescription)")
         }
     }
 
@@ -711,16 +712,20 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
         let status = process.terminationStatus
         let reason = process.terminationReason
         if reason == .uncaughtSignal && (status == SIGINT || status == SIGTERM) {
-            finishTurn(with: .done)
+            finishTurn(.cancelled)
             return
         }
         // A finished turn has had its `result`. Without one, even exit 0 is never a silent success.
         let detail = !stderrText.isEmpty ? stderrText : status == 0
             ? "Antigravity exited with code 0 before finishing the turn." : "Antigravity exited with code \(status)."
-        finishTurn(with: .failure(detail))
+        finishTurn(.crashed(code: "exit/\(status)", detail), failure: detail)
     }
 
-    private func finishTurn(with terminalEvent: BackendEvent) {
+    private func finishTurn(_ reason: TurnEnd.Reason, code: String? = nil, failure: String? = nil) {
+        finishTurn(TurnEnd(reason: reason, code: code, message: failure ?? ""), failure: failure)
+    }
+
+    private func finishTurn(_ end: TurnEnd, failure: String? = nil) {
         stopTurnPollTimer()
         cancelPendingInputRequests()
         stateLock.lock()
@@ -763,7 +768,7 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
             }
             callback(.activity(Self.subagentActivity(for: sub, children: children)))
         }
-        callback(terminalEvent)
+        BackendEvent.ending(end, failure: failure).forEach(callback)
     }
 
     private func stopProcessAndCleanUp() {
@@ -1433,16 +1438,29 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
         }
 
         let status = (result["status"] as? String ?? "SUCCESS").uppercased()
+        let finishedReason = (result["finished_reason"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         switch status {
         case "SUCCESS", "CANCELED", "INTERRUPTED":
-            finishTurn(with: .done)
+            finishTurn(Self.turnEnd(status: status, finishedReason: finishedReason, message: result["error"] as? String ?? ""))
         case "WAITING", "RUNNING":
             break
         default:
             let errText = (result["error"] as? String)
                 ?? (result["response"] as? String)
                 ?? "Antigravity ended with status \(status)."
-            finishTurn(with: .failure(errText))
+            finishTurn(Self.turnEnd(status: status, finishedReason: finishedReason, message: errText), failure: errText)
+        }
+    }
+
+    /// Why agy says the turn ended. `finished_reason` is print_timeout, interrupted or error, and
+    /// left out on a normal finish; `error` alone says nothing more than its message does.
+    static func turnEnd(status: String, finishedReason: String?, message: String) -> TurnEnd {
+        let code = finishedReason ?? (status == "SUCCESS" ? nil : status)
+        switch (finishedReason, status) {
+        case ("print_timeout", _): return TurnEnd(reason: .timedOut, code: code, message: message)
+        case ("interrupted", _), (_, "CANCELED"), (_, "INTERRUPTED"): return TurnEnd(reason: .cancelled, code: code, message: message)
+        case (nil, "SUCCESS"): return .finished
+        default: return .stated(nil, code: code, message: message)
         }
     }
 
@@ -1488,10 +1506,10 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
         guard bypassed else { return }
         Log.write("antigravity: \(toolName) ran without a PreToolUse hook request; stopping")
         stopProcessAndCleanUp()
-        finishTurn(with: .failure(
+        finishTurn(.denied, failure:
             "Antigravity ran \(toolName) without asking Cantrip first, so Cantrip stopped it. Check that "
                 + "\(AntigravityHook.configFile.path) still has an enabled \"\(AntigravityHook.entryName)\" entry."
-        ))
+        )
     }
 
     private func stopHookServer() {

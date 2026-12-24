@@ -164,7 +164,7 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
 
         let base = (baseURLOverride ?? settings.localBaseURL).trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
         guard let url = URL(string: base + "/chat/completions") else {
-            onEvent?(.failure("Invalid base URL: \(baseURLOverride ?? settings.localBaseURL)"))
+            end(.unknown, failure: "Invalid base URL: \(baseURLOverride ?? settings.localBaseURL)")
             return
         }
 
@@ -218,7 +218,7 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
             let before = (history.count, history.filter { $0["content"] as? String == Self.leftOut }.count)
             guard Self.fit(&history, budget: budget - fixed, replayed: &replayedMessages) else {
                 Log.write("local run: over its \(budget)-token budget even after leaving out earlier output; stopped")
-                onEvent?(.failure("This local run reached its \(budget)-token budget for the model's window. Nothing was sent to a cloud model."))
+                end(.contextFull, failure: "This local run reached its \(budget)-token budget for the model's window. Nothing was sent to a cloud model.")
                 return
             }
             let leftOut = history.filter { $0["content"] as? String == Self.leftOut }.count - before.1
@@ -350,15 +350,18 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
         defer { self.task = nil }
         if let error {
             if (error as NSError).code == NSURLErrorCancelled {
-                onEvent?(.done)
+                end(.cancelled)
             } else {
-                onEvent?(.failure(error.localizedDescription))
+                let error = error as NSError
+                let end = TurnEnd.stated(TurnEnd.reason(error), code: "\(error.domain)/\(error.code)", message: error.localizedDescription)
+                BackendEvent.ending(end, failure: end.message).forEach { onEvent?($0) }
             }
             return
         }
         if let http = task.response as? HTTPURLResponse, http.statusCode >= 400 {
             let detail = Self.errorMessage(in: errorBody).map { ": \($0)" } ?? ""
-            onEvent?(.failure("Server returned HTTP \(http.statusCode)\(detail)"))
+            let end = Self.turnEnd(httpStatus: http.statusCode, body: errorBody, message: "Server returned HTTP \(http.statusCode)\(detail)")
+            BackendEvent.ending(end, failure: end.message).forEach { onEvent?($0) }
             return
         }
         if !sseBuffer.isEmpty { // a last line without its newline
@@ -368,7 +371,7 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
         }
         // A stream cut off mid-reply is never a finished answer, nor a tool call to run.
         guard streamDone || finishReason != nil else {
-            onEvent?(.failure("The local server's stream ended unexpectedly, before the reply was finished."))
+            end(.crashed, failure: "The local server's stream ended unexpectedly, before the reply was finished.")
             return
         }
 
@@ -396,7 +399,25 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
         if !assistantAccumulator.isEmpty {
             history.append(["role": "assistant", "content": assistantAccumulator])
         }
-        onEvent?(.done)
+        BackendEvent.ending(.finished(finishReason)).forEach { onEvent?($0) }
+    }
+
+    /// Ends the turn for a reason Cantrip itself knows.
+    private func end(_ reason: TurnEnd.Reason, failure: String? = nil) {
+        BackendEvent.ending(TurnEnd(reason: reason, message: failure ?? ""), failure: failure).forEach { onEvent?($0) }
+    }
+
+    /// Why a refused request was refused: the error's own code or type, else the HTTP status.
+    static func turnEnd(httpStatus: Int, body: Data, message: String) -> TurnEnd {
+        let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+        let error = object?["error"] as? [String: Any]
+        let codes = [error?["code"], error?["type"]].compactMap { $0 as? String }
+        let known: [String: TurnEnd.Reason] = [
+            "insufficient_quota": .usageLimit, "context_length_exceeded": .contextFull, "model_not_found": .modelUnavailable,
+            "content_policy_violation": .refusal, "content_filter": .refusal,
+        ]
+        let stated = codes.first { known[$0] != nil }
+        return .stated(stated.flatMap { known[$0] }, httpStatus: httpStatus, code: stated, message: message)
     }
 
     /// What an error answer says, in the shapes OpenAI-compatible servers use.
@@ -412,13 +433,13 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
 
     private func executeToolCallsAndContinue() {
         guard settings.allowActions || shadow != nil || voiceReadOnlyMCPTools else {
-            onEvent?(.failure("Model requested tool use, but \"Act on my behalf\" is off."))
+            end(.denied, failure: "Model requested tool use, but \"Act on my behalf\" is off.")
             return
         }
         iterations += 1
         let cap = shadow?.run.config.maxSteps ?? maxIterations
         guard iterations <= cap else {
-            onEvent?(.failure("Tool loop exceeded \(cap) iterations — stopping."))
+            end(.turnLimit, failure: "Tool loop exceeded \(cap) iterations — stopping.")
             return
         }
         shadow?.run.noteStep()

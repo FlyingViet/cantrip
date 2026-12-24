@@ -562,12 +562,12 @@ final class BackendStatusMonitor: ObservableObject {
 
     /// A run failed: a sign-in error is remembered and checked right away (at most every two minutes);
     /// a CLI too old for its service is updated (`BackendUpdater`).
-    func runFailed(_ kind: BackendKind, message: String) {
+    func runFailed(_ kind: BackendKind, message: String, end: TurnEnd? = nil) {
         if checksEnabled, self === Self.shared, let backend = MonitoredBackend(kind: kind), BackendUpdater.saysOutdated(message) {
             onMain { BackendUpdater.shared.request(backend, .outdated) }
         }
         guard let backend = MonitoredBackend(kind: kind),
-              ConsolidationBackend.isAuthenticationFailure(message) || BackendProbes.saysSignedOut(message) else { return }
+              end?.reason == .unauthorized || ConsolidationBackend.isAuthenticationFailure(message) || BackendProbes.saysSignedOut(message) else { return }
         onMain {
             let now = self.clock()
             self.saved.lastAuthError[backend.rawValue] = BackendStatus.Event(

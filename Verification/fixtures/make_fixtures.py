@@ -151,7 +151,7 @@ def build() -> dict:
     files["backend_contract_defects.json"] = {
         "id": "fixture-backend-contract",
         "title": "What the backend adapters gave on the contract's cases before their fixes",
-        "provenance": "The contract suite's first run on the unfixed adapters, 2026-12-23. `outcome` holds only "
+        "provenance": "The contract suite's first runs on the unfixed adapters, 2026-12-23 and 24. `outcome` holds only "
                       "the parts that were wrong; the wire is the synthetic one in Specs/turn-events/fixtures/backends.",
         "defects": [
             {"ledger_entry": entry, "backend": backend, "case": case, "outcome": outcome}
@@ -173,6 +173,11 @@ def build() -> dict:
                  {"ends": [{"kind": "done", "message": ""}]}),
                 ("local-model-error-without-reason", "Local Model", "error.refused",
                  {"ends": [{"kind": "failure", "message": "Server returned HTTP 404"}]}),
+                # Before turns carried a reason: a used-up plan was a failure like any other.
+                *(("turn-end-without-reason", backend, "reason.usageLimit", {"reasons": [
+                    {"reason": "unknown", "code": None, "message": "You've hit your limit", "beforeEnd": True}]})
+                  for backend in ("Claude Code", "Copilot", "Codex", "Antigravity")),
+                ("turn-end-without-reason", "Local Model", "reason.timedOut", {"reasons": []}),
             )],
     }
     return files

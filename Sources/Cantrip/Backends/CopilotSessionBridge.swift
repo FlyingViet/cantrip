@@ -8,6 +8,8 @@ enum CopilotSessionBridge {
     let client, session, runID, stopping = false, sending = 0, idle = false;
     // The CLI's `assistant.idle` ends the root turn while `session.idle` waits for every
     // background agent and shell; the runtime then wakes the root for each completion itself.
+    // How the root's last model call ended, and whether the turn was aborted: Cantrip reads why it ended.
+    let finishReason = null, aborted = false;
     let turnIdle = false, nativeIdle = false, waitEpoch = 0, announcedWait = '', lastCompletedKind = '';
     const rootTurnTypes = new Set(['system.notification', 'user.message', 'assistant.turn_start',
       'assistant.message_start', 'assistant.message', 'tool.execution_start']);
@@ -156,7 +158,7 @@ enum CopilotSessionBridge {
       const completed = runID;
       runID = undefined;
       resetBackgroundWait();
-      emit({ kind: 'done', runID: completed });
+      emit({ kind: 'done', runID: completed, finishReason, aborted });
     }
     function resetBackgroundWait() {
       turnIdle = false;
@@ -260,6 +262,8 @@ enum CopilotSessionBridge {
         slashTurnSeen = true;
       }
       const watcherChanged = observeWatcher(event);
+      if (!event.agentId && event.type === 'assistant.usage') finishReason = event.data?.finishReason ?? null;
+      if (!event.agentId && (event.type === 'session.idle' || event.type === 'assistant.idle')) aborted = event.data?.aborted === true;
       // Subagents share this stream: only the root agent's idle or error ends the turn.
       if (event.type === 'session.idle' && !event.agentId) {
         idle = true;
@@ -524,6 +528,8 @@ enum CopilotSessionBridge {
         if (runID) throw new Error('A Copilot turn is already running.');
         runID = command.runID;
         idle = false;
+        finishReason = null;
+        aborted = false;
         resetBackgroundWait();
         sending++;
         try {

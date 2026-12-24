@@ -664,6 +664,9 @@ enum BackendEvent {
     /// The backend's process ended a turn abnormally: its exit status and stderr, saved to the
     /// run's history. Sent before the `.failure` it explains, or alone when the backend recovered.
     case processExit(BackendProcessExit)
+    /// Why the turn ended: the backend's stated reason, code and message. Sent once, right before
+    /// each `done` or `failure`.
+    case turnEnd(TurnEnd)
     case done                      // stream finished successfully
     case failure(String)           // error message
 }

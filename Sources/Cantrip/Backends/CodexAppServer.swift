@@ -8,6 +8,7 @@ final class CodexAppServer: @unchecked Sendable {
     struct Failure: LocalizedError {
         let message: String
         var code: Int?
+        var timedOut = false
         var errorDescription: String? { message }
     }
 
@@ -127,7 +128,7 @@ final class CodexAppServer: @unchecked Sendable {
         write(["jsonrpc": "2.0", "id": id, "method": method, "params": params])
         DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [weak self] in
             guard let waiting = self?.lock.withLock({ self?.pending.removeValue(forKey: id) }) else { return }
-            waiting(.failure(Failure(message: "Codex didn't answer \(method) in \(Int(timeout)) seconds.")))
+            waiting(.failure(Failure(message: "Codex didn't answer \(method) in \(Int(timeout)) seconds.", timedOut: true)))
         }
     }
 

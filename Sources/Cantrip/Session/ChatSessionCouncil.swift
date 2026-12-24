@@ -226,7 +226,7 @@ extension ChatSession {
             }
         case .usage(let usage):
             recordUsage(usage)
-        case .context, .backgroundWake, .commandFinished, .usageLimit, .heartbeat, .inputRead, .turnContinues:
+        case .context, .backgroundWake, .commandFinished, .usageLimit, .heartbeat, .inputRead, .turnContinues, .turnEnd:
             break // several models share the prompt
         case .processExit(let exit):
             recordBackendExit(exit)
@@ -333,6 +333,8 @@ extension ChatSession {
                     self.recordUsage(usage)
                 case .context, .backgroundWake, .commandFinished, .usageLimit, .heartbeat, .inputRead, .turnContinues:
                     break
+                case .turnEnd(let end):
+                    self.turnEnd.note(end)
                 case .processExit(let exit):
                     self.recordBackendExit(exit)
                 case .approval(let approval):
@@ -340,6 +342,7 @@ extension ChatSession {
                 case .done:
                     self.turnProfiler?.backendDone()
                     self.streamGeneration += 1 // orphan chair double-terminals
+                    self.noteTurnEnd(self.turnEnd.finish())
                     self.councilRunning = false
                     self.finalizeRunningActivities(as: .succeeded)
                     let summary = self.messages.first(where: { $0.id == messageID })?.text ?? ""
@@ -348,10 +351,9 @@ extension ChatSession {
                 case .failure(let message):
                     self.streamGeneration += 1
                     self.councilRunning = false
-                    self.appendRunMessage(ChatMessage(
-                        role: .error,
-                        text: "Synthesis failed: \(message)"
-                    ))
+                    var failure = ChatMessage(role: .error, text: "Synthesis failed: \(message)")
+                    failure.turnEnd = self.turnEnd.fail(message)
+                    self.appendRunMessage(failure)
                     self.completeRun(status: "failed", summary: message)
                     self.finishStream()
                 }
@@ -766,6 +768,8 @@ extension ChatSession {
         }
     }
 
+    static let watchdogCode = "cantrip/watchdog"
+
     /// Re-armed on every backend event; fires only if the stream goes
     /// completely silent, so long tool runs are fine.
     func armWatchdog() {
@@ -798,8 +802,9 @@ extension ChatSession {
                         self.messages[idx].text += "\n```"
                     }
                 }
+                let message = "No response for \(Int(self.inactivityLimit / 60)) minutes — request cancelled."
                 self.handleRunInterruption(
-                    errorText: "No response for \(Int(self.inactivityLimit / 60)) minutes — request cancelled.")
+                    errorText: message, end: TurnEnd(reason: .timedOut, code: Self.watchdogCode, message: message))
             }
         }
     }
@@ -820,6 +825,7 @@ extension ChatSession {
             pauseDeliveryAwaitingResume = false
             acknowledgeSteeringIfNeeded()
             if let idx = messages.lastIndex(where: { $0.role == .assistant }) {
+                if messages[idx].turnEnd != nil { messages[idx].turnEnd = nil } // the reply goes on after all
                 // Text after a tool call starts its own paragraph, so notes and the answer
                 // never share one (`workSplit` splits at paragraphs).
                 if messages[idx].breaksBeforeText, !delta.isEmpty {
@@ -985,25 +991,31 @@ extension ChatSession {
             break // armWatchdog() above is the point
         case .usageLimit(let report):
             reportedUsageLimit = report
+        case .turnEnd(let end):
+            turnEnd.note(end)
         case .turnContinues:
             continueForLateInput()
         case .processExit(let exit):
             recordBackendExit(exit)
             if exit.recovery != nil { statusText = "Starting a new session…" }
         case .done:
+            let end = turnEnd.finish()
             reportedUsageLimit = nil
             isWaitingOnBackgroundWatchers = false
             if !pendingInjections.isEmpty {
+                turnEnd.note(end)
                 deferredInjectionDone = true
                 return
             }
             if let emptyTurn = emptyTurnFailure() {
+                if end.reason != .finished { turnEnd.note(TurnEnd(reason: end.reason, code: end.code, message: emptyTurn)) }
                 handle(.failure(emptyTurn))
                 return
             }
             if continueAfterContextCheckpoint() { return }
             if continueWithCantripHomeCorrection() { return }
             requeueUnreadSteeringNotes()
+            noteTurnEnd(end)
             turnProfiler?.backendDone()
             finalizeRunningActivities(as: .succeeded)
             let summary = messages.last(where: { $0.role == .assistant })?.text ?? ""
@@ -1075,7 +1087,7 @@ extension ChatSession {
             if !isLocalPrivate {
                 CantripHookEngine.shared.fireAsync(event: .onFailure, context: hookContext(), error: message)
             }
-            handleRunInterruption(errorText: message)
+            handleRunInterruption(errorText: message, end: turnEnd.fail(message))
         }
     }
 

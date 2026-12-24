@@ -67,7 +67,7 @@ CONTRACTS = [
         "contract-failover-fail-closed-last-resort",
         "automaticFailover classifies fail-closed and asks for the next backup with the last-resort rule",
         [(RECOVERY, ["func recordFailureInTracker", "failClosed: true",
-                     "func automaticFailover(after errorText: String)",
+                     "func automaticFailover(after errorText: String, end stated: TurnEnd? = nil)",
                      "BackendFallback.next(after: failedKind", "excluding: attemptedTargetKeys", "lastResort: true"])],
         (RECOVERY, "lastResort: true", "lastResort: false"),
     ),

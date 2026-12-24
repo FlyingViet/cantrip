@@ -274,7 +274,7 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
             let result = try await server.request("turn/start", params, timeout: 60)
             if let id = (result["turn"] as? [String: Any])?["id"] as? String { lock.withLock { turnID = id } }
         } catch {
-            finish(.failure(Self.launchFailureText(error)))
+            finish(Self.launchEnd(error), failure: Self.launchFailureText(error))
         }
     }
 
@@ -421,7 +421,8 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
                 self.loadedThread = nil
             }
             Log.write("codex: app server exited (\(status))")
-            self.finish(.failure(tail.isEmpty ? "Codex stopped unexpectedly (status \(status))." : String(tail.suffix(600))))
+            let message = tail.isEmpty ? "Codex stopped unexpectedly (status \(status))." : String(tail.suffix(600))
+            self.finish(.crashed(code: "exit/\(status)", message), failure: message)
         }
         try server.start()
         try await server.handshake()
@@ -443,8 +444,8 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
         askpass = nil
     }
 
-    /// Exactly one terminal event per turn.
-    private func finish(_ event: BackendEvent?) {
+    /// Exactly one terminal event per turn, with its reason before it; none (nil) when Cantrip stopped it.
+    private func finish(_ end: TurnEnd?, failure: String? = nil) {
         let (callback, open) = lock.withLock { () -> (((BackendEvent) -> Void)?, [ToolActivity]) in
             guard !finished else { return (nil, []) }
             finished = true
@@ -457,7 +458,7 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
         }
         guard let callback else { return }
         for activity in open { callback(.activity(activity.finishing(as: .cancelled))) }
-        if let event { callback(event) }
+        if let end { BackendEvent.ending(end, failure: failure).forEach(callback) }
     }
 
     private func emit(_ event: BackendEvent) {
@@ -546,14 +547,41 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
         case "failed":
             let error = turn["error"] as? [String: Any] ?? [:]
             reportLimit(error)
-            finish(.failure(error["message"] as? String ?? "Codex couldn't finish this turn."))
+            let message = error["message"] as? String ?? "Codex couldn't finish this turn."
+            finish(Self.turnEnd(error, message: message), failure: message)
         case "interrupted":
-            finish(.failure("Codex interrupted the turn before completion."))
+            let message = "Codex interrupted the turn before completion."
+            finish(TurnEnd(reason: .cancelled, code: "interrupted", message: message), failure: message)
         default:
             if persistsSession, let seen = pendingSeenTurns { UserDefaults.standard.set(seen, forKey: seenTurnsKey) }
             pendingSeenTurns = nil
-            finish(.done)
+            finish(.finished)
         }
+    }
+
+    /// Why a failed turn failed: `codexErrorInfo` is a name, or a name holding the HTTP status of the
+    /// request it's about (`CodexErrorInfo` in the app server's own schema). A name that says nothing
+    /// (`other`, `badRequest`, one this build doesn't know) leaves the message to speak.
+    static func turnEnd(_ error: [String: Any], message: String) -> TurnEnd {
+        let info = error["codexErrorInfo"]
+        let detailed = (info as? [String: Any])?.first
+        let code = info as? String ?? detailed?.key
+        let status = (detailed?.value as? [String: Any])?["httpStatusCode"] as? Int
+        let known: TurnEnd.Reason? = switch code {
+        case "usageLimitExceeded", "rateLimitExceeded", "apiKeySpendLimitExceeded", "projectSpendLimitExceeded",
+             "organizationSpendLimitExceeded", "gatewaySpendLimitExceeded": .usageLimit
+        case "sessionBudgetExceeded": .turnLimit
+        case "contextWindowExceeded": .contextFull
+        case "modelNotFound": .modelUnavailable
+        case "serverOverloaded", "flexUnavailable", "policyCapacityUnavailable", "internalServerError": .serverError
+        case "cyberPolicy", "bioPolicy", "misalignmentPolicyViolation": .refusal
+        case "tooManyDenials", "inferenceHookDenied": .denied
+        case "unauthorized": .unauthorized
+        case "httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected":
+            status == nil ? .network : nil
+        default: nil
+        }
+        return .stated(known, httpStatus: status, code: code.map { name in status.map { "\(name)/\($0)" } ?? name }, message: message)
     }
 
     /// Once per turn: Codex sends the error, then fails the turn with the same one.
@@ -687,7 +715,8 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
         guard !Self.isKnownRead(command) else { return }
         Log.write("codex: a command ran without Cantrip's check under Home; stopping the turn")
         interruptServerTurn()
-        finish(.failure("Codex ran a command Cantrip didn't check (\(command.prefix(80))), so this run stopped."))
+        let message = "Codex ran a command Cantrip didn't check (\(command.prefix(80))), so this run stopped."
+        finish(TurnEnd(reason: .denied, message: message), failure: message)
     }
 
     /// Commands Codex runs without asking under `untrusted` are reads; this recognizes them so
@@ -863,6 +892,13 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
               let end = message.range(of: "\"", range: start.upperBound..<message.endIndex) else { return nil }
         let tool = String(message[start.upperBound..<end.lowerBound])
         return tool.isEmpty ? nil : tool
+    }
+
+    /// Why a turn couldn't start: the app server's own words when they say, else that it didn't.
+    static func launchEnd(_ error: Error) -> TurnEnd {
+        let failure = error as? CodexAppServer.Failure
+        return .stated(TurnEnd.reason(error), otherwise: failure?.timedOut == true ? .timedOut : failure?.code == nil ? .crashed : .unknown,
+                       code: failure?.code.map { "rpc/\($0)" }, message: launchFailureText(error))
     }
 
     static func launchFailureText(_ error: Error) -> String {

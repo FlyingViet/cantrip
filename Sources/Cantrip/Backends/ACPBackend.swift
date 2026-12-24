@@ -401,11 +401,11 @@ final class ACPBackend: Backend, CantripHomeGuardedBackend, CantripHomeProtocolC
 
     private func runTurn(_ request: BackendRequest, workdir: String, generation gen: Int) async {
         guard let profile = resolvedProfile() else {
-            finish(.failure("No ACP agent profile is configured. Add one in Settings › Models › ACP Agents."))
+            finish(failure: "No ACP agent profile is configured. Add one in Settings › Models › ACP Agents.")
             return
         }
         guard let executable = ACPAgentProfileStore.resolveExecutable(profile.executable) else {
-            finish(.failure("ACP agent “\(profile.name)” executable not found at “\(profile.executable)”. Check Settings › Models › ACP Agents."))
+            finish(failure: "ACP agent “\(profile.name)” executable not found at “\(profile.executable)”. Check Settings › Models › ACP Agents.")
             return
         }
 
@@ -418,7 +418,7 @@ final class ACPBackend: Backend, CantripHomeGuardedBackend, CantripHomeProtocolC
             } catch {
                 queue.sync {
                     if self.generation == gen {
-                        self.finish(.failure("ACP profile working directory rejected: \(error.localizedDescription)"))
+                        self.finish(failure: "ACP profile working directory rejected: \(error.localizedDescription)", otherwise: .denied)
                     }
                 }
                 return
@@ -474,7 +474,7 @@ final class ACPBackend: Backend, CantripHomeGuardedBackend, CantripHomeProtocolC
         } catch {
             queue.sync {
                 guard self.generation == gen else { return }
-                self.finish(.failure("\(profile.name) (ACP): \(error.localizedDescription)"))
+                self.finish(failure: "\(profile.name) (ACP): \(error.localizedDescription)")
             }
         }
     }
@@ -485,7 +485,7 @@ final class ACPBackend: Backend, CantripHomeGuardedBackend, CantripHomeProtocolC
         promptRequestID = nil
         switch result {
         case .failure(let error):
-            finish(.failure("ACP prompt failed: \(error.localizedDescription)"))
+            finish(failure: "ACP prompt failed: \(error.localizedDescription)", otherwise: .unknown)
         case .success(let payload):
             if let usage = payload["usage"] as? [String: Any] {
                 emitUsage(usage)
@@ -500,7 +500,7 @@ final class ACPBackend: Backend, CantripHomeGuardedBackend, CantripHomeProtocolC
                 UserDefaults.standard.set(seen, forKey: seenTurnsKey)
             }
             pendingSeenTurns = nil
-            finish(.done)
+            finish(.finished(acpStopReason: payload["stopReason"] as? String))
         }
     }
 
@@ -603,7 +603,7 @@ final class ACPBackend: Backend, CantripHomeGuardedBackend, CantripHomeProtocolC
                 let detail = tail.isEmpty
                     ? "\(profile.name) stopped unexpectedly (status \(status))."
                     : "\(profile.name) stopped (status \(status)): \(String(tail.suffix(400)))"
-                self.finish(.failure(detail))
+                self.finish(failure: detail)
             }
         }
 
@@ -1755,7 +1755,12 @@ final class ACPBackend: Backend, CantripHomeGuardedBackend, CantripHomeProtocolC
         lock.withLock { finished ? nil : currentOnEvent }?(event)
     }
 
-    private func finish(_ terminalEvent: BackendEvent?) {
+    /// A failure Cantrip saw itself is a crash or a failed start unless `otherwise` says more.
+    private func finish(failure message: String, otherwise: TurnEnd.Reason = .crashed) {
+        finish(.stated(nil, otherwise: otherwise, message: message), failure: message)
+    }
+
+    private func finish(_ end: TurnEnd?, failure: String? = nil) {
         let (callback, openActivities) = lock.withLock { () -> (((BackendEvent) -> Void)?, [ToolActivity]) in
             guard !finished else { return (nil, []) }
             finished = true
@@ -1767,11 +1772,9 @@ final class ACPBackend: Backend, CantripHomeGuardedBackend, CantripHomeProtocolC
         }
         guard let callback else { return }
         for act in openActivities {
-            callback(.activity(act.finishing(as: terminalEvent == nil ? .cancelled : .succeeded)))
+            callback(.activity(act.finishing(as: end == nil ? .cancelled : .succeeded)))
         }
-        if let terminalEvent {
-            callback(terminalEvent)
-        }
+        if let end { BackendEvent.ending(end, failure: failure).forEach(callback) }
     }
 
     private static func extractText(_ content: Any?) -> String? {

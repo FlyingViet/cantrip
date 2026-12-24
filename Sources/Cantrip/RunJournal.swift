@@ -140,6 +140,8 @@ final class RunJournal {
         var nativeMessageID: String?
         var attemptNumber: Int?
         var reason: String?
+        /// `interruption` and `result`: why the turn ended, when it didn't simply finish.
+        var turnEnd: TurnEnd?
         var usage: Usage?
         var tool: String?
         var decision: String?

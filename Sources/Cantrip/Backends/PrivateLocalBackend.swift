@@ -144,7 +144,7 @@ final class PrivateLocalClient: NSObject, URLSessionTaskDelegate {
         guard completed else {
             throw SessionModelSettingsError(502, "Your \(api.serverName) disconnected before finishing. No cloud fallback was used.")
         }
-        onEvent(.done)
+        BackendEvent.ending(.finished).forEach(onEvent)
     }
 
     static let earlierResult = "(earlier output not kept)"
@@ -231,7 +231,8 @@ final class PrivateLocalClient: NSObject, URLSessionTaskDelegate {
             }
             let requested = calls.sorted { $0.key < $1.key }.map(\.value).filter { !$0.name.isEmpty }
             guard !requested.isEmpty, finish != "stop" || text.isEmpty, steps < PrivateLocalTools.maxSteps else {
-                onEvent(.done)
+                BackendEvent.ending(steps >= PrivateLocalTools.maxSteps && !requested.isEmpty && text.isEmpty
+                    ? TurnEnd(reason: .turnLimit) : .finished(finish)).forEach(onEvent)
                 return
             }
             steps += 1
@@ -418,7 +419,8 @@ final class PrivateLocalBackend: Backend {
                 return
             } catch {
                 guard !Task.isCancelled else { return }
-                onEvent(.failure("Private Local: \(error.localizedDescription) No cloud fallback is available."))
+                let end = TurnEnd.stated(TurnEnd.reason(error), message: "Private Local: \(error.localizedDescription) No cloud fallback is available.")
+                BackendEvent.ending(end, failure: end.message).forEach(onEvent)
             }
         }
     }
