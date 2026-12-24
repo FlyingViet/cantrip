@@ -1328,6 +1328,8 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "the handoffs report and the tab and queue commands on a closed tab leave the main thread free while other threads hold both database connections, and the report and tab text are byte for byte those of the direct path"),
         suite("suite-gates-approval", ["GatesApprovalXCTests"],
               "two worktrees on an older and a newer approved gates.json both pass the trust check, a version nobody approved is refused, a new version on the target branch raises one card with the diff and both waiting child merges land after the owner approves it, a child's own edit is refused without a card, a declined version isn't asked about again, and no agent path proposes, answers or approves one"),
+        suite("suite-gate-busy-limit", ["GateBusyLimitXCTests"],
+              "the real gate engine on a scratch repository: a light check that needs longer than its limit passes on a busy Mac, one stopped by its limit there after it printed that it passed is put off and runs again, at most four times, a check's own failing exit status stays a failure, and on a quiet Mac or in another lane the limit fails it at once"),
         suite("suite-gate-package-clones", ["GatePackageClonesXCTests"],
               "the real cleanup keeps a SwiftPM folder a gate snapshot points into or a snapshot or worktree has a "
               "used copy of, and removes an unused one; a real gate run restores missing package files before it "

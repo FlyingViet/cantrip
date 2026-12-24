@@ -127,6 +127,7 @@ final class SchedulingTieredGatesXCTests: XCTestCase {
         engine.snapshotRoot = tempRoot.appendingPathComponent("snapshots", isDirectory: true)
         engine.buildSlots = { _, _, _, _ in GateBuildSlots.Hold(index: 0, descriptors: []) }
         engine.headroomSampler = { _ in GateHeadroomSample(cpuBusy: 0.05, memoryPressure: 1, load: 1, cores: 10) }
+        engine.loadPerCore = { 0.1 }
         engine.headroomPolicy = GateHeadroomPolicy(maxCPUBusy: 0.6, consecutiveSamples: 2, sampleWindow: 0.01)
         engine.leaseSimulator = { _, _, _, _ in nil }
         engine.releaseSimulatorLeases = { _ in }

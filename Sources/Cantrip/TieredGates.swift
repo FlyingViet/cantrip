@@ -463,6 +463,8 @@ final class TieredGatesEngine: @unchecked Sendable {
     var fleetEnvironment: GateFleetEnvironment = .live
     var headroomPolicy: GateHeadroomPolicy = .standard
     var headroomSampler: @Sendable (TimeInterval) -> GateHeadroomSample = { GateHeadroom.sample(window: $0) }
+    /// How busy this Mac is, for the limit of a light gate (`GateBusyLimit`).
+    var loadPerCore: @Sendable () -> Double = { BuildQueue.Resources.current().loadPerCore }
     /// Waits for a build slot (`exclusive`: every slot) for up to `budget` seconds; nil when none came.
     var buildSlots: @Sendable (_ gateID: String, _ exclusive: Bool, _ budget: TimeInterval,
                                _ log: @escaping (String) -> Void) -> GateBuildSlots.Hold? = TieredGatesEngine.defaultBuildSlots

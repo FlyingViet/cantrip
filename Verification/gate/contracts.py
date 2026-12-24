@@ -729,6 +729,12 @@ CONTRACTS = [
          "true else"),
     ),
     Contract(
+        "contract-gate-busy-limit",
+        "a light gate's limit is stretched by the Mac's load before it starts, and only a timeout, only in the light lane and only on a busy Mac puts it off",
+        [("Sources/Cantrip/TieredGates+Scheduling.swift", ["let limited = GateBusyLimit.stretched(gate, loadPerCore: load)", "let raw = executeCommandGate(limited,", "} else if raw.timedOut, outcome.status == .failed, lane == .light, GateBusyLimit.isBusy(max(load, loadPerCore())),"])],
+        ("Sources/Cantrip/TieredGates+Scheduling.swift", "let raw = executeCommandGate(limited,", "let raw = executeCommandGate(gate,"),
+    ),
+    Contract(
         "contract-action-card-dialog-off-main",
         "the Mac's approval dialog has one caller, which runs it on a background queue, and the route opens it only for confirm: mac",
         [("Sources/Cantrip/ActionBroker.swift", ["DispatchQueue.global(qos: .userInitiated).async { done.resume(returning: prompt(card)) }", "var presencePrompt: @Sendable (ActionBrokerCard) -> Bool = ActionBroker.defaultMacPresencePrompt"]),

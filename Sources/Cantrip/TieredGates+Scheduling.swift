@@ -487,11 +487,13 @@ struct GateWarmth {
 
     private var warmFile: URL { folder.appendingPathComponent("\(name).warm") }
     private var coldFile: URL { folder.appendingPathComponent("\(name).cold") }
+    private var busyFile: URL { folder.appendingPathComponent("\(name).busy") }
 
     var isWarm: Bool { FileManager.default.fileExists(atPath: warmFile.path) }
 
     /// The gate finished (pass or fail): its build folders hold a build now.
     func markWarm() {
+        try? FileManager.default.removeItem(at: busyFile)
         guard !isWarm else { return }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try? Data().write(to: warmFile)
@@ -502,11 +504,33 @@ struct GateWarmth {
     /// gate is warm or has used its tries, and the timeout is a failure.
     func noteColdTimeout() -> Int? {
         guard !isWarm else { return nil }
-        let used = Int((try? String(contentsOf: coldFile, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") ?? 0
+        return count(coldFile)
+    }
+
+    /// The same for timeouts of a light gate while the Mac was busy; the gate finishing starts the count again.
+    func noteBusyTimeout() -> Int? { count(busyFile) }
+
+    private func count(_ file: URL) -> Int? {
+        let used = Int((try? String(contentsOf: file, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") ?? 0
         guard used < Self.coldTimeoutsAllowed else { return nil }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try? String(used + 1).write(to: coldFile, atomically: true, encoding: .utf8)
+        try? String(used + 1).write(to: file, atomically: true, encoding: .utf8)
         return used + 1
+    }
+}
+
+/// A light gate runs beside other work without a build slot, so a busy Mac slows it down. Its limit
+/// is for a quiet one: it grows with the load, and what still runs out of time then says nothing about the code.
+enum GateBusyLimit {
+    static let most = 4.0
+
+    static func isBusy(_ loadPerCore: Double) -> Bool { loadPerCore >= BuildQueue.Policy.busyLoadPerCore }
+
+    static func stretched(_ gate: TieredCommandGate, loadPerCore: Double) -> TieredCommandGate {
+        guard isBusy(loadPerCore) else { return gate }
+        var gate = gate
+        gate.timeoutSeconds = Int(gate.effectiveTimeout * min(loadPerCore / BuildQueue.Policy.busyLoadPerCore, most))
+        return gate
     }
 }
 
@@ -919,7 +943,12 @@ extension TieredGatesEngine {
         // may have been long and one starting up is a burst of work, so this is the check that counts.
         if lane == .timing, let reason = busyReason() { return putOff(reason) }
         let waited = Date().timeIntervalSince(waitStart)
-        let raw = executeCommandGate(gate, repoRoot: snapshot.path, tier: tier, baseCommit: baseCommit, verbose: verbose,
+        let load = lane == .light ? loadPerCore() : 0
+        let limited = GateBusyLimit.stretched(gate, loadPerCore: load)
+        if limited.effectiveTimeout > gate.effectiveTimeout {
+            log("[\(gate.id)] gets \(Int(limited.effectiveTimeout)) s instead of \(Int(gate.effectiveTimeout)) s: load \(String(format: "%.1f", load)) per core")
+        }
+        let raw = executeCommandGate(limited, repoRoot: snapshot.path, tier: tier, baseCommit: baseCommit, verbose: verbose,
                                      sandboxModeOverride: sandboxMode, extraEnvironment: extra)
         var outcome = finish(gate, outcome: raw, snapshot: checkSnapshot ? snapshot : nil, machine: localName)
         // A build that starts from nothing in the verification checkout may not fit a timeout sized
@@ -929,6 +958,15 @@ extension TieredGatesEngine {
         if raw.timedOut, outcome.status == .failed, let attempt = warmth.noteColdTimeout() {
             let reason = "timed out after \(Int(gate.effectiveTimeout)) s while its build folders in the verification checkout were still cold "
                 + "(try \(attempt) of \(GateWarmth.coldTimeoutsAllowed) before that is a failure); the build carries on from here next time"
+            log("[\(gate.id)] deferred: \(reason)")
+            outcome = CommandExecOutcome(status: .deferred, durationMS: outcome.durationMS, exitCode: Self.deferredExitCode,
+                                         summary: "… [\(gate.id)] deferred: \(reason)", output: outcome.output,
+                                         rawLogPath: outcome.rawLogPath)
+        } else if raw.timedOut, outcome.status == .failed, lane == .light, GateBusyLimit.isBusy(max(load, loadPerCore())),
+                  let attempt = warmth.noteBusyTimeout() {
+            // Also when it was stopped just as it finished: whether it had passed is unknown, so it runs again.
+            let reason = "timed out after \(Int(limited.effectiveTimeout)) s while \(localName) was busy "
+                + "(try \(attempt) of \(GateWarmth.coldTimeoutsAllowed) before that is a failure)"
             log("[\(gate.id)] deferred: \(reason)")
             outcome = CommandExecOutcome(status: .deferred, durationMS: outcome.durationMS, exitCode: Self.deferredExitCode,
                                          summary: "… [\(gate.id)] deferred: \(reason)", output: outcome.output,
