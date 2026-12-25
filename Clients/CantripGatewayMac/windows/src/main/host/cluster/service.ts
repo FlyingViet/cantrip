@@ -5,6 +5,8 @@ import { randomUUID } from "node:crypto";
 import { ClusterError, ClusterKernel, type DeviceRecord } from "./kernel";
 import { CLUSTER_PROTOCOL_VERSION, CLUSTER_ROUTE_PREFIX, requestAuthText, type DeviceTier, type Role } from "./protocol";
 import { hashHex } from "./crypto";
+import { coordinatorEpoch, deposedId, heardDeposed, leaderClaim, standbyId } from "./standby";
+import { candidates } from "./succession";
 import { sortedJSON } from "./valueText";
 
 export { CLUSTER_ROUTE_PREFIX };
@@ -23,6 +25,8 @@ export interface ClusterServiceOptions {
   /** Tailscale-verified node of the caller, if the request came over the tailnet. */
   tailnetNode?(remoteAddress: string): string | undefined;
   now?(): number;
+  /** Signs with this device's key: only the coordinator can say that it is. */
+  sign?(text: string): string;
   /** The Devices page may look different now. */
   onChange?(): void;
 }
@@ -75,7 +79,7 @@ export class ClusterService {
     return { protocol: CLUSTER_PROTOCOL_VERSION, clusterId: k.clusterId, memberRevision: k.epoch, leader: k.coordinatorId };
   }
 
-  private authenticate(k: ClusterKernel, method: string, path: string, headers: SignedHeaders, rawBody: string): DeviceRecord {
+  authenticate(k: ClusterKernel, method: string, path: string, headers: SignedHeaders, rawBody: string): DeviceRecord {
     const ts = Number(headers.ts);
     const now = this.now();
     if (!headers.device || !headers.signature || !headers.nonce || !Number.isFinite(ts)) throw new ClusterError("unsigned", "Signed request required.", 401);
@@ -148,6 +152,13 @@ export class ClusterService {
       };
     }
 
+    // "I coordinate", with proof, for a device that lost its coordinator. It says nothing a member doesn't know.
+    if (method === "GET" && sub.startsWith("leader/") && this.opts.sign) {
+      const nonce = sub.slice("leader/".length);
+      if (!/^[a-z0-9-]{16,64}$/.test(nonce)) throw new ClusterError("bad-request", "Malformed question.");
+      return { status: 200, body: { ...leaderClaim(k, nonce, this.opts.sign) } };
+    }
+
     const device = this.authenticate(k, method, path, headers, rawBody);
     const now = this.now();
 
@@ -173,7 +184,8 @@ export class ClusterService {
       const me = k.device(device.id)!;
       const secrets = k.secretList().filter((s) => s.recipients.includes(device.id)).map((s) => ({ name: s.name, version: s.version }));
       const members = k.devices().map((d) => ({ id: d.id, publicKey: d.publicKey, state: d.state }));
-      const full: Record<string, unknown> = {};
+      const full: Record<string, unknown> = { coordinatorEpoch: coordinatorEpoch(k), successors: candidates(k), standby: standbyId(k) === device.id };
+      if (deposedId(k) === device.id) heardDeposed(k);
       if (k.takeProbeRequest(device.id)) full.probe = true;
       // Settings, approval keys and commands go to full members only.
       if (me.tier === "member") {

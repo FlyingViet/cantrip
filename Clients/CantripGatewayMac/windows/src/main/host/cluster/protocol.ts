@@ -6,6 +6,8 @@
 export const CLUSTER_PROTOCOL_VERSION = 1;
 export const CLUSTER_ROUTE_PREFIX = "/cluster/v1/";
 export const JOIN_REQUEST_TTL_MS = 5 * 60_000;
+/** Signer IDs of paired clients (a phone, a tablet, a PC) whose own key an owner device enrolled. */
+export const CLIENT_PREFIX = "client:";
 
 export type DeviceTier = "member" | "linux-member";
 export type Role = "coordinator" | "runner" | "executor" | "service" | "storage";

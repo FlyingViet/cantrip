@@ -2728,6 +2728,43 @@
       }
     },
     {
+      "id": "windows-cluster-standby",
+      "platform": "windows",
+      "title": "Windows host: keeps a standby's copy of the cluster, takes over by hand and steps down when another device has; a Linux member follows",
+      "ownerPaths": [
+        "Clients/CantripGatewayMac/windows/src/main/host/cluster/leader.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/cluster/standby.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/cluster/standbyFeed.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/cluster/succession.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/cluster/member.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/cluster/hostCluster.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/cluster/clusterCli.ts",
+        "Clients/CantripGatewayMac/windows/tests/cluster-standby-hosts.test.ts",
+        "Clients/CantripGatewayMac/windows/tests/cluster-standby.test.ts"
+      ],
+      "navigation": "On the main PC's console run cantrip cluster standby <device>. When the main device is lost, run cantrip cluster promote on that device's console.",
+      "driver": "shell-test",
+      "spec": {
+        "command": [
+          "npm",
+          "--prefix",
+          "Clients/CantripGatewayMac/windows",
+          "test",
+          "--",
+          "--run",
+          "tests/cluster-standby-hosts.test.ts",
+          "tests/cluster-standby.test.ts"
+        ]
+      },
+      "proof": {
+        "assertions": [
+          "The standby has every change within seconds, and only its owner at its console makes it take over.",
+          "Another Windows host and a Linux member follow the new main device; one that only says it coordinates is refused.",
+          "The last main device stops, joins again as the standby and keeps its own changes sealed for review; none is applied."
+        ]
+      }
+    },
+    {
       "id": "windows-cluster-phase1",
       "platform": "windows",
       "title": "Windows Host and cantrip-member: cluster kernel, join, probe, sealed secrets and single-device parity",

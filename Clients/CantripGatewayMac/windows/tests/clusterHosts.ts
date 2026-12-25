@@ -100,6 +100,11 @@ export class TestHost {
     return this;
   }
 
+  /** Switched off, with its files as they are: `start` is the same device again. */
+  async kill(): Promise<void> {
+    await this.server.stop();
+  }
+
   async stop(): Promise<void> {
     await this.server.stop();
     rmSync(this.dir, { recursive: true, force: true });

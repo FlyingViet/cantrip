@@ -10,10 +10,13 @@ import { ClusterError } from "./errors";
 import type { DeviceKeyStore } from "./keyStore";
 import type { Approver, SettingRow } from "./kernel";
 import { isSignedSetting } from "./kernel";
+import { memberAddress } from "./leader";
 import { MemberAgent, writePrivate, type Fetch, type Membership } from "./member";
 import type { ProbeReport } from "./probe";
+import { type CopyMember, StandbyCopy } from "./standbyFeed";
 import { ClusterTrust } from "./trust";
 import { BUNDLE_LABELS, MCP_KEY, type Managed } from "./bundles";
+export { memberAddress };
 
 export const SEED_PREFIX = "seed.";
 const HEARTBEAT_MS = 2000;
@@ -42,25 +45,11 @@ export interface HostMemberLocal {
   applyBundle(key: string, body: string, managed: Managed): string[];
 }
 
-export function memberAddress(text: string): string {
-  const trimmed = text.trim().replace(/\/+$/, "");
-  const full = trimmed.includes("://") ? trimmed : `https://${trimmed}`;
-  let url: URL | null = null;
-  try {
-    url = new URL(full);
-  } catch {
-    url = null;
-  }
-  const loopback = url?.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
-  if (!trimmed || !url?.hostname || url.username || url.password || url.search || url.hash || (url.protocol !== "https:" && !loopback)) {
-    throw new ClusterError("bad-address", "Use the other device's https address, such as https://desk-a.example.ts.net.");
-  }
-  return full;
-}
-
 const emptyState = (): AppliedState => ({ settingsRevision: 0, applied: {}, values: {}, seeded: false, managed: { servers: [], skills: [] }, bundles: {}, steps: {} });
 
-export class HostMember extends MemberAgent {
+export class HostMember extends MemberAgent implements CopyMember {
+  /** The copy of the cluster's records, on the standby. */
+  readonly copy = new StandbyCopy(this);
   local: HostMemberLocal | null = null;
   onChange: (() => void) | null = null;
   online = false;
@@ -134,6 +123,7 @@ export class HostMember extends MemberAgent {
     mkdirSync(this.stateDir, { recursive: true, mode: 0o700 });
     writePrivate(adoptablePath(this.stateDir), JSON.stringify({ allowed: false }));
     super.eraseClusterMaterial();
+    this.copy.drop();
     this.removeFile(this.statePath);
     this.cachedState = null;
     this.online = false;
@@ -150,6 +140,26 @@ export class HostMember extends MemberAgent {
   stop(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    this.copy.stop();
+  }
+
+  /** Nothing the last coordinator signed counts any more: the next one signed everything again. */
+  protected override followed(): void {
+    this.copy.stop();
+    Object.assign(this.state, { applied: {}, settingsRevision: 0 });
+    writePrivate(this.statePath, JSON.stringify(this.state));
+    this.sentSettings = "";
+    this.wantsProbe = true;
+    this.onChange?.();
+  }
+
+  /** This device coordinates now: it is no member any more, and its key stays. */
+  forgetMembership(): void {
+    this.stop();
+    this.removeFile(this.membershipPath);
+    this.removeFile(this.statePath);
+    this.cachedState = null;
+    this.online = false;
   }
 
   probeSoon(): void {
@@ -160,7 +170,7 @@ export class HostMember extends MemberAgent {
     if (this.beating) return "busy";
     this.beating = true;
     try {
-      let outcome = await this.exchange();
+      let outcome = await this.orNext(await this.exchange(), () => this.exchange());
       // A finished command answers right away, not a beat later.
       if (outcome === "ok" && this.results.length) outcome = await this.exchange();
       return outcome;
@@ -218,6 +228,7 @@ export class HostMember extends MemberAgent {
       state: String(json.state ?? m.state),
       secrets: (json.secrets as Membership["secrets"]) ?? [],
       cluster: { ...m.cluster, name: String(json.clusterName ?? m.cluster.name), coordinatorName: String(json.coordinatorName ?? m.cluster.coordinatorName) },
+      ...this.succession(m, json),
     };
     if (json.probe === true) this.wantsProbe = true;
     await this.applySettings(json, next, state, local, stays);
@@ -238,6 +249,7 @@ export class HostMember extends MemberAgent {
       this.results.push({ ...(await local.run(command)), id });
       if (!stays()) return this.left();
     }
+    if (typeof json.standby === "boolean" && this.timer) this.copy.set(json.standby);
     if (next.state === "draining") await this.signed(next, "POST", "/cluster/v1/drained", "{}");
     if (visible) this.onChange?.();
     return "ok";
@@ -249,9 +261,13 @@ export class HostMember extends MemberAgent {
     return "not-member";
   }
 
-  private async signed(m: Membership, method: string, path: string, body = ""): Promise<{ status: number; json: Record<string, unknown> } | null> {
+  request(m: Membership, method: string, path: string, body: string, init: Pick<Parameters<Fetch>[1], "timeoutMs" | "signal">): ReturnType<HostMember["signed"]> {
+    return this.signed(m, method, path, body, init);
+  }
+
+  private async signed(m: Membership, method: string, path: string, body = "", init: Pick<Parameters<Fetch>[1], "timeoutMs" | "signal"> = {}): Promise<{ status: number; json: Record<string, unknown> } | null> {
     try {
-      const res = await this.http(`${m.address.replace(/\/+$/, "")}${path}`, { method, headers: await this.signedHeaders(m.deviceId, method, path, body), ...(body ? { body } : {}) });
+      const res = await this.http(`${m.address.replace(/\/+$/, "")}${path}`, { method, headers: await this.signedHeaders(m.deviceId, method, path, body), ...(body ? { body } : {}), ...init });
       return { status: res.status, json: ((await res.json()) ?? {}) as Record<string, unknown> };
     } catch {
       return null;

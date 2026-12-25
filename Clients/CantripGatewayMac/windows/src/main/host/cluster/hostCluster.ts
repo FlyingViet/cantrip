@@ -6,15 +6,17 @@ import type { HostMCPStore, HostSkillsStore } from "../hostExtras";
 import type { AgentPolicyStore } from "../policyAndHooks";
 import { HostBundles } from "./bundles";
 import { clusterPaths, hostKeyStore } from "./clusterCli";
-import { cryptoReady } from "./crypto";
+import { cryptoReady, sign } from "./crypto";
 import { HostMember } from "./hostMember";
 import { ClusterError, ClusterKernel } from "./kernel";
 import { type DeviceKeyStore, loadOrCreate } from "./keyStore";
-import { sanitizeId } from "./member";
+import { defaultFetch, sanitizeId } from "./member";
 import { type ConfirmOwner, windowsHello } from "./ownerPresence";
 import type { ProbeReport } from "./probe";
 import { ClusterService } from "./service";
 import { ClusterSettings, type ClusterSettingsDeps } from "./settings";
+import { StandbyFeed } from "./standbyFeed";
+import { databaseFiles, outdatedRole, removeFiles, stepDown, SuccessionWatch } from "./succession";
 import { clusterStatus, memberStatus, singleDeviceStatus } from "./status";
 
 export { SettingsRefusal } from "./settings";
@@ -43,6 +45,7 @@ export interface HostCluster {
   readonly service: ClusterService;
   readonly settings: ClusterSettings;
   readonly member: HostMember;
+  readonly feed: StandbyFeed;
   kernel(): ClusterKernel | null;
   status(now: number): unknown;
   /** `cantrip cluster` changed the files from its own process. */
@@ -72,13 +75,47 @@ export async function createHostCluster(options: HostClusterOptions): Promise<Ho
     return k;
   };
   const member = new HostMember(paths.dir, keys);
+  member.log = member.copy.log = options.log;
+  /** Ends this device's own kernel. */
+  const retire = (): void => {
+    kernel?.close();
+    kernel = null;
+    removeFiles(...databaseFiles(paths.kernel));
+  };
+  /** A change of role that was cut off: the newer of the two counts. */
+  const settleRole = (): void => {
+    const m = member.membership(), k = m && open();
+    const old = k ? outdatedRole(k, m) : null;
+    if (old === "kernel") retire();
+    else if (old === "membership") member.forgetMembership();
+  };
+  settleRole();
   let settings: ClusterSettings | null = null;
   const service = new ClusterService({ kernel: open, found: () => {
       const m = member.membership();
       // One device is in one cluster: joins go to its coordinator.
       if (m) throw new ClusterError("member", `This device is in a cluster coordinated by ${m.cluster?.coordinatorName ?? "another device"}. Join there.`, 409);
       return found();
-    }, onChange: () => settings?.refresh() });
+    }, sign: (text) => sign(text, loadOrCreate(keys).secretKey), onChange: () => settings?.refresh() });
+  const feed = new StandbyFeed({ kernel: open, service, key: () => loadOrCreate(keys), log: options.log });
+  const watch = new SuccessionWatch({
+    http: defaultFetch,
+    kernel: open,
+    isHeard: () => feed.isHeard,
+    log: options.log,
+    stepDown: (claim, address) => {
+      const m = stepDown(open()!, paths.dir, loadOrCreate(keys), claim, address, Date.now());
+      feed.close();
+      retire();
+      member.reload();
+      options.log?.(`cluster-leader: ${claim.holder} coordinates since epoch ${claim.epoch}; ${m.deviceId} stepped down and kept its own changes as a snapshot`);
+      settings?.refresh();
+    },
+  });
+  const watchStandby = (): void => {
+    if (!member.membership() && open()) watch.start();
+    else watch.stop();
+  };
   settings = new ClusterSettings({
     config: options.config,
     bundles: new HostBundles(options.policy, options.mcp, options.skills),
@@ -101,10 +138,12 @@ export async function createHostCluster(options: HostClusterOptions): Promise<Ho
     log: options.log,
   });
   settings.refresh();
+  watchStandby();
   return {
     service,
     settings,
     member,
+    feed,
     kernel: open,
     status: (now) => {
       const m = member.membership();
@@ -114,9 +153,14 @@ export async function createHostCluster(options: HostClusterOptions): Promise<Ho
     },
     reload: () => {
       member.reload();
+      settleRole();
+      if (!member.membership()) member.copy.drop();
       settings.refresh();
+      watchStandby();
     },
     close: () => {
+      watch.stop();
+      feed.close();
       settings.close();
       kernel?.close();
       kernel = null;

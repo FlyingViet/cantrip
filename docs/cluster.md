@@ -274,7 +274,7 @@ Home's handoffs and its tab blocks don't reach a tab on another device: they are
 
 ## Keep a standby
 
-With two always-on Macs, one can keep a copy of the cluster and take over when you say so. It needs
+With two always-on computers (Macs or Windows PCs), one can keep a copy of the cluster and take over when you say so. It needs
 no third device, no NAS and nothing else installed. Two devices can't do this by themselves: when
 they can't reach each other, neither can tell whether the other is off or only cut off, so a person decides.
 
@@ -294,6 +294,11 @@ cantrip cluster promote             # on desk-b, when the main device is lost
   What it changed alone meanwhile is applied nowhere: it keeps that sealed for 30 days.
   `cantrip cluster snapshot` lists it, `snapshot show <id>` says what it was, `snapshot forget <id>` removes it.
 - Its tabs go on on the new main device from their last copy. A tab opened alone on the old one stays its own.
+
+- A Windows PC keeps the cluster's records but runs no tabs. If it takes over from a Mac, tabs that ran on
+  that Mac wait until the Mac is back; tabs on other Macs go on.
+- A Linux member follows the new main device too. One that joined with an older version does after its first
+  contact with a main device that has this version.
 
 `cantrip cluster voters` explains why two devices can't replace each other automatically.
 

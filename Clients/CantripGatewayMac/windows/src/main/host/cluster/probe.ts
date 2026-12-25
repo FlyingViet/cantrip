@@ -30,6 +30,8 @@ export interface ProbeReport {
     pendingManualSteps: string[];
     /** The Cantrip that runs there. */
     build?: string;
+    /** Where the other devices reach it. */
+    address?: string;
   };
 }
 

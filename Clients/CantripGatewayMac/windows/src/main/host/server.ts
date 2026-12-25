@@ -480,13 +480,9 @@ export class WindowsHostServer {
           const v = req.headers[name];
           return Array.isArray(v) ? v[0] : v;
         };
-        const reply = (await this.loadCluster()).service.handle(
-          method,
-          pathname,
-          { device: header("x-cantrip-device"), ts: header("x-cantrip-ts"), nonce: header("x-cantrip-nonce"), signature: header("x-cantrip-signature") },
-          raw,
-          req.socket.remoteAddress ?? "",
-        );
+        const signed = { device: header("x-cantrip-device"), ts: header("x-cantrip-ts"), nonce: header("x-cantrip-nonce"), signature: header("x-cantrip-signature") };
+        const cluster = await this.loadCluster();
+        const reply = cluster.feed.takes(pathname) ? await cluster.feed.handle(method, pathname, signed, raw) : cluster.service.handle(method, pathname, signed, raw, req.socket.remoteAddress ?? "");
         this.sendJSON(req, res, reply.status, reply.body);
         return;
       }

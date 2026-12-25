@@ -13,6 +13,10 @@ import { clusterStatus, memberStatus, renderStatus, singleDeviceStatus } from ".
 import { HostMember } from "./hostMember";
 import { sanitizeId, type Fetch } from "./member";
 import { migrateWorkers } from "./migration";
+import { logHead } from "./kernelLog";
+import * as standby from "./standby";
+import { COPY_CAPABILITY } from "./standbyFeed";
+import { databaseFiles, forgetSnapshot, openSnapshot, outdatedRole, removeFiles, SNAPSHOT_KEEP_MS, snapshotItems, snapshots } from "./succession";
 
 export interface ClusterCliIO {
   out(line: string): void;
@@ -88,9 +92,10 @@ export async function runClusterCli(args: string[], paths: ClusterPaths, io: Clu
   const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && !rest[i - 1].includes("=")));
   const json = args.includes("--json");
   const now = io.now();
-  const hasKernel = ClusterKernel.exists(paths.kernel);
   const keys = io.keyStore ?? fileKeyStore(paths.key);
   const member = new HostMember(paths.dir, keys, io.http);
+  settleRole(paths, member);
+  const hasKernel = ClusterKernel.exists(paths.kernel);
   const membership = member.membership();
 
   try {
@@ -131,6 +136,50 @@ export async function runClusterCli(args: string[], paths: ClusterPaths, io: Clu
       io.out(`Left. This PC's cluster key is erased; its settings keep their last values. Remove it in Settings › Devices on ${membership.cluster?.coordinatorName ?? "the coordinator"} too.`);
       return 0;
     }
+    if (sub === "promote") {
+      if (!membership) throw new ClusterError("not-member", hasKernel ? "This PC already coordinates its cluster." : "This PC isn't in a cluster.");
+      if (positional[0] && positional[0] !== membership.deviceId) throw new ClusterError("wrong-device", `Run this on ${positional[0]} itself: only the standby can take over.`);
+      const position = member.copy.position;
+      if (!position) throw new ClusterError("no-copy", "This device keeps no copy of the cluster, so it can't take over.");
+      const refusal = ownerConsoleRefusal(io);
+      if (refusal) {
+        io.err(refusal.replace(" on the coordinator", " on this device"));
+        return 2;
+      }
+      const from = membership.cluster?.coordinatorName ?? "the main device";
+      io.out(`This device takes over from ${from}, with everything up to change ${position.seq}.`);
+      io.out(`First make sure that ${from} is off or can't be reached. If it still runs somewhere, what it changes from now on won't count: it keeps that as a snapshot for you when it is back.`);
+      if ((await io.prompt('Type "take over" to go on: ')).trim().toLowerCase() !== "take over") throw new ClusterError("not-confirmed", "Not confirmed; nothing changed.");
+      const key = loadOrCreate(keys);
+      const p = member.copy.promotion(membership.deviceId, io.now(), { epoch: membership.epoch, revoked: [] });
+      await member.copy.promote({ ...p, signature: sign(standby.promotionText(p), key.secretKey) }, paths.kernel, io.now());
+      settleRole(paths, member);
+      await io.announce?.();
+      member.copy.drop();
+      io.out(`This device coordinates ${membership.cluster?.name ?? "the cluster"} now. Its other devices follow within a minute, and ${from} joins again as the standby when it is back.`);
+      return 0;
+    }
+    if (sub === "snapshot") {
+      const all = snapshots(paths.dir, now);
+      const day = (at: number) => new Date(at).toLocaleString();
+      if (!positional[0]) {
+        if (!all.length) io.out("No snapshots: this device changed nothing alone.");
+        for (const s of all) io.out(`${s.id}  ${day(s.at)}, when ${s.holderName} had taken over. Goes on ${day(s.at + SNAPSHOT_KEEP_MS)}.`);
+        return 0;
+      }
+      if (positional[0] === "show") {
+        const s = all.find((x) => x.id === positional[1]);
+        if (!s) throw new ClusterError("no-snapshot", "No such snapshot.", 404);
+        const items = snapshotItems(openSnapshot(s, loadOrCreate(keys)));
+        io.out(items.length ? `Changed here alone. None of it was applied anywhere; do again on ${s.holderName} what you still want.` : "Nothing that matters changed here alone.");
+        for (const i of items) io.out(`  ${i.kind.padEnd(16)}${i.what}`);
+        return 0;
+      }
+      if (positional[0] !== "forget") throw new ClusterError("usage", "Use snapshot, snapshot show <id> or snapshot forget <id>.");
+      forgetSnapshot(paths.dir, positional[1] ?? "");
+      io.out("Forgotten.");
+      return 0;
+    }
     if (sub === "status" && membership) {
       const status = memberStatus(membership, member.state.steps, hostname());
       io.out(json ? JSON.stringify(status, null, 2) : renderStatus(status));
@@ -139,6 +188,10 @@ export async function runClusterCli(args: string[], paths: ClusterPaths, io: Clu
     if (sub === "status") {
       const status = hasKernel ? withKernel(paths, (k) => clusterStatus(k, now)) : singleDeviceStatus(hostname());
       io.out(json ? JSON.stringify(status, null, 2) : renderStatus(status));
+      if (hasKernel && !json) {
+        const line = withKernel(paths, (k) => (standby.standbyId(k) ? standbyLine(k, now) : null));
+        if (line) io.out(line);
+      }
       return 0;
     }
     if (sub === "migrate") {
@@ -183,6 +236,40 @@ export async function runClusterCli(args: string[], paths: ClusterPaths, io: Clu
           await io.announce?.();
           if (!k.hasRecoveryKey()) io.out("Next: create the offline recovery key with `cantrip cluster recovery-key --out <file>` and keep it in your password manager.");
           return 0;
+        }
+        case "standby": {
+          const target = positional[0];
+          if (!target) {
+            io.out(standbyLine(k, now));
+            return 0;
+          }
+          const d = target === "off" ? null : k.device(target);
+          if (target !== "off" && !d) throw new ClusterError("unknown-device", "No such device.");
+          if (d && !d.capabilities.includes(COPY_CAPABILITY)) throw new ClusterError("old-version", `Update Cantrip on ${d.name} first: its version can't keep a copy.`);
+          if (!(await needOwner())) return 2;
+          if (d) {
+            const confirm = (await io.prompt(`Let ${d.name} keep a copy of this cluster and coordinate it one day? Type the device name to confirm: `)).trim();
+            if (confirm !== d.name) throw new ClusterError("not-confirmed", "Not confirmed; nothing changed.");
+            if (!standby.successors(k).some((g) => g.deviceId === d.id)) {
+              const g = standby.grantFor(k, d.id, [...new Set<Role>([...d.roles, "coordinator"])], self!.id);
+              standby.grantRoles(k, { ...g, signature: sign(standby.roleGrantText(g, k.clusterId ?? ""), ownerKey.secretKey) });
+            }
+          }
+          standby.setStandby(k, d?.id ?? null);
+          await io.announce?.();
+          if (!d) {
+            io.out("No device keeps a copy any more.");
+            return 0;
+          }
+          io.out(`${d.name} keeps a copy from now on. If ${self!.name} is lost, run \`cantrip cluster promote\` on ${d.name}.`);
+          const old = k.devices().filter((x) => x.id !== d.id && x.id !== self!.id && x.tier === "member" && !x.capabilities.includes(COPY_CAPABILITY));
+          if (old.length) io.out(`These won't follow ${d.name} until Cantrip on them is updated: ${old.map((x) => x.name).join(", ")}.`);
+          return 0;
+        }
+        case "voters": {
+          // Automatic failover needs a majority (design section 4.3).
+          const full = k.devices().filter((d) => d.tier === "member").length;
+          throw new ClusterError("voters", standby.votersRefusal(full) ?? "This version can't run a voter store yet. Use `cantrip cluster standby <device>`.");
         }
         case "cordon":
         case "uncordon": {
@@ -282,7 +369,26 @@ export async function runClusterCli(args: string[], paths: ClusterPaths, io: Clu
   } catch (e) {
     io.err(e instanceof Error ? e.message : String(e));
     return 1;
+  } finally {
+    member.copy.stop();
   }
+}
+
+/** A change of role that was cut off before its last file went: the newer of the two counts. */
+function settleRole(paths: ClusterPaths, member: HostMember): void {
+  const m = member.membership();
+  if (!m || !ClusterKernel.exists(paths.kernel)) return;
+  const old = withKernel(paths, (k) => outdatedRole(k, m));
+  if (old === "kernel") removeFiles(...databaseFiles(paths.kernel));
+  else if (old === "membership") member.forgetMembership();
+}
+
+function standbyLine(k: ClusterKernel, now: number): string {
+  const d = k.device(standby.standbyId(k) ?? ""), heard = standby.standbyHeard(k);
+  if (!d) return "No standby. If this device is lost, the cluster waits for it. Choose one with `cantrip cluster standby <device>`.";
+  if (!heard) return `${d.name} keeps a copy: it hasn't asked for one yet.`;
+  const ago = Math.max(0, now - heard.at);
+  return `${d.name} keeps a copy: asked ${ago < 60_000 ? `${Math.floor(ago / 1000)} s` : `${Math.floor(ago / 60_000)} min`} ago, ${Math.max(0, (logHead(k)?.seq ?? 0) - heard.seq)} change(s) behind.`;
 }
 
 function withKernel<T>(paths: ClusterPaths, fn: (k: ClusterKernel) => T): T {

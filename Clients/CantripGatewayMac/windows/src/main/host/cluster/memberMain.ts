@@ -106,6 +106,7 @@ export async function memberMain(argv: string[]): Promise<number> {
   await cryptoReady();
   const dir = process.env.CANTRIP_MEMBER_DIR ?? "/data";
   const agent = new MemberAgent(dir, "linux-member");
+  agent.log = log;
   const cmd = argv[0] ?? "run";
   if (cmd === "probe") {
     process.stdout.write(`${JSON.stringify(await probeLocal({ tier: "linux-member", diskPath: dir }), null, 2)}\n`);

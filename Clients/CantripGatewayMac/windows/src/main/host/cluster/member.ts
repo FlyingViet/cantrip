@@ -2,7 +2,7 @@
 // scoped secret delivery and the local health endpoint. Used by the standalone
 // Linux member (`cantrip-member`, the seed of the phase 3 `cantrip-witness`).
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { hostname } from "node:os";
 import { join } from "node:path";
@@ -11,6 +11,9 @@ import { fileKeyStore, loadOrCreate, type DeviceKeyStore } from "./keyStore";
 import { openEnvelope, type SecretEnvelope } from "./secrets";
 import { CLUSTER_PROTOCOL_VERSION, requestAuthText, type DeviceTier, type Role } from "./protocol";
 import { probeLocal, type ProbeReport } from "./probe";
+import { askLeader, readCandidates, type Candidate } from "./leader";
+import { writePrivate } from "./privateFile";
+export { writePrivate };
 
 export interface Membership {
   address: string;
@@ -27,26 +30,36 @@ export interface Membership {
   lastHeartbeat: number;
   /** Full members only: who coordinates, with its key pinned at the join (hostMember.ts). */
   cluster?: { name: string; coordinatorId: string; coordinatorName: string; coordinatorKey: string };
+  /** The Linux member's own, pinned at the join or with its first answer. */
+  leader?: { id: string; name: string; key: string };
+  // For the day the coordinator is lost. All absent in older files.
+  /** How often the cluster had changed its coordinator by the one this device follows. */
+  coordinatorEpoch?: number;
+  /** Who else may coordinate, and where to ask them. */
+  candidates?: Candidate[];
+  /** Keys of the coordinators this device followed before, by ID: their grants lead to the next one. */
+  followed?: Record<string, string>;
 }
 
-export type Fetch = (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => Promise<{ status: number; json(): Promise<unknown> }>;
+const leaderOf = (m: Membership) => (m.cluster ? { id: m.cluster.coordinatorId, name: m.cluster.coordinatorName, key: m.cluster.coordinatorKey } : m.leader);
 
-const defaultFetch: Fetch = async (url, init) => {
-  const res = await fetch(url, { ...init, signal: AbortSignal.timeout(10_000) });
+export type Fetch = (url: string, init: { method: string; headers: Record<string, string>; body?: string; timeoutMs?: number; signal?: AbortSignal }) => Promise<{ status: number; json(): Promise<unknown> }>;
+
+export const defaultFetch: Fetch = async (url, { timeoutMs, signal, ...init }) => {
+  const timeout = AbortSignal.timeout(timeoutMs ?? 10_000);
+  const res = await fetch(url, { ...init, signal: signal ? AbortSignal.any([timeout, signal]) : timeout });
   return { status: res.status, json: () => res.json() };
 };
-
-export function writePrivate(path: string, text: string): void {
-  const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, text, { mode: 0o600 });
-  renameSync(tmp, path);
-}
 
 export class MemberAgent {
   readonly keyPath: string;
   readonly membershipPath: string;
   private key: DeviceKeyPair | null = null;
   private erasures = 0;
+  /** Heartbeats without an answer, and since when. */
+  private misses = 0;
+  private lostAt = 0;
+  log?: (line: string) => void;
   private server: Server | null = null;
   lastProbe: ProbeReport | null = null;
   protected readonly keys: DeviceKeyStore;
@@ -165,7 +178,8 @@ export class MemberAgent {
         secrets: [],
         seen: {},
         lastHeartbeat: 0,
-        ...(this.tier === "member" ? { cluster: { name: json.clusterName ?? "Cantrip", coordinatorId: json.coordinator ?? "", coordinatorName: json.coordinatorName ?? json.coordinator ?? "", coordinatorKey: json.coordinatorKey ?? "" } } : {}),
+        ...(this.tier === "member" ? { cluster: { name: json.clusterName ?? "Cantrip", coordinatorId: json.coordinator ?? "", coordinatorName: json.coordinatorName ?? json.coordinator ?? "", coordinatorKey: json.coordinatorKey ?? "" } }
+          : json.coordinator && json.coordinatorKey ? { leader: { id: json.coordinator, name: json.coordinatorName ?? json.coordinator, key: json.coordinatorKey } } : {}),
       });
       rmSync(pendingPath, { force: true });
     } else if (state !== "pending") {
@@ -176,6 +190,62 @@ export class MemberAgent {
 
   /** One heartbeat: sends the probe, learns the epoch, revocations, holds and its scoped secret names. */
   async heartbeat(withProbe = true): Promise<"ok" | "removed" | "unreachable" | "not-member"> {
+    return this.orNext(await this.report(withProbe), () => this.report(true));
+  }
+
+  /** An outcome, or when the coordinator is gone and another one is found, that one's. */
+  protected async orNext<T extends string>(outcome: T, again: () => Promise<T>): Promise<T> {
+    if (outcome === "ok") this.misses = this.lostAt = 0;
+    return outcome === "unreachable" && (await this.followNext()) ? again() : outcome;
+  }
+
+  /** The coordinator didn't answer. After a few tries this device asks the others that may coordinate, and follows one that proves it does. */
+  private async followNext(): Promise<boolean> {
+    this.misses += 1;
+    this.lostAt ||= this.clock();
+    const m = this.membership(), last = m && leaderOf(m);
+    if ((this.misses < 3 && this.clock() - this.lostAt <= 6_000) || !m || !last?.key) return false;
+    const stays = this.staying(m);
+    const trusted = { ...m.followed, [last.id]: last.key };
+    for (const c of m.candidates ?? []) {
+      if (c.id === m.deviceId || c.id === last.id) continue;
+      const claim = await askLeader(this.http, c.address, { clusterId: m.clusterId, rank: { epoch: m.coordinatorEpoch ?? 1, holder: last.id }, trusted, revoked: m.revoked }, this.log);
+      if (!stays()) return false;
+      if (claim?.holder !== c.id || claim.publicKey !== c.key) continue;
+      const next: Membership = {
+        ...m,
+        address: c.address,
+        coordinatorEpoch: claim.epoch,
+        followed: trusted,
+        candidates: [...(m.candidates ?? []).filter((x) => x.id !== c.id), { ...last, address: m.address }],
+        ...(m.cluster ? { cluster: { ...m.cluster, coordinatorId: claim.holder, coordinatorName: claim.name, coordinatorKey: claim.publicKey } } : { leader: { id: claim.holder, name: claim.name, key: claim.publicKey } }),
+      };
+      this.save(next);
+      this.misses = this.lostAt = 0;
+      this.log?.(`cluster-leader: ${last.id} is gone; following ${claim.holder}, epoch ${claim.epoch}`);
+      this.followed();
+      return true;
+    }
+    return false;
+  }
+
+  /** Another device coordinates from now on. */
+  protected followed(): void {}
+
+  /** What a heartbeat's answer says about the next coordinator. Removals only add up, so a coordinator that missed one can't undo it here. */
+  protected succession(m: Membership, json: Record<string, unknown>): Partial<Membership> {
+    if (!Array.isArray(json.successors)) return {};
+    const revoked = Array.isArray(json.revoked) ? (json.revoked as unknown[]).filter((x): x is string => typeof x === "string") : [];
+    const lead = m.cluster || m.leader ? null : ((json.members as Membership["members"]) ?? []).find((x) => x.id === json.coordinator);
+    return {
+      coordinatorEpoch: Number.isInteger(json.coordinatorEpoch) ? (json.coordinatorEpoch as number) : m.coordinatorEpoch,
+      candidates: readCandidates(json.successors),
+      revoked: [...new Set([...m.revoked, ...revoked])].sort(),
+      ...(lead ? { leader: { id: lead.id, name: lead.id, key: lead.publicKey } } : {}),
+    };
+  }
+
+  private async report(withProbe: boolean): Promise<"ok" | "removed" | "unreachable" | "not-member"> {
     const m = this.membership();
     if (!m) return "not-member";
     const stays = this.staying(m);
@@ -206,6 +276,7 @@ export class MemberAgent {
       roles: json.roles ?? m.roles,
       state: json.state ?? m.state,
       secrets: json.secrets ?? [],
+      ...this.succession(m, json as Record<string, unknown>),
       lastHeartbeat: this.clock(),
     };
     this.save(next);

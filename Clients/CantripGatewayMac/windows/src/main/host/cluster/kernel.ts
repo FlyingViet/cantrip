@@ -11,6 +11,7 @@ import {
   approverText,
   auditText,
   checkProtocol,
+  CLIENT_PREFIX,
   CLUSTER_PROTOCOL_VERSION,
   JOIN_REQUEST_TTL_MS,
   removalText,
@@ -49,6 +50,7 @@ export const JOIN_CODE_ATTEMPTS = 3;
 
 import { ClusterError } from "./errors";
 export { ClusterError } from "./errors";
+export { CLIENT_PREFIX } from "./protocol";
 
 export interface DeviceRecord {
   id: string;
@@ -126,8 +128,6 @@ export function isSignedSetting(key: string): boolean {
 
 type Row = Record<string, unknown>;
 
-/** Signer IDs of paired clients (a phone, a tablet, a PC) whose own key an owner device enrolled. */
-export const CLIENT_PREFIX = "client:";
 export const APPROVER_REQUEST_TTL_MS = 10 * 60_000;
 
 export interface Approver {

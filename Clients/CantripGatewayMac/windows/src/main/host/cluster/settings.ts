@@ -18,6 +18,7 @@ import { probeLocal, type ProbeReport } from "./probe";
 import { approvalText, approverRevokeText, approverText, CLUSTER_PROTOCOL_VERSION, type JoinApproval, removalText, settingText } from "./protocol";
 import { isClusterScope, scopeOf, SCOPES, UNLISTED } from "./scopes";
 import type { ClusterService } from "./service";
+import { COPY_CAPABILITY } from "./standbyFeed";
 import { parseValue, sortedJSON, valueText } from "./valueText";
 
 export const SIGNED_LABELS: Record<string, string> = { allowActions: "Act on my behalf" };
@@ -341,8 +342,11 @@ export class ClusterSettings implements ClusterSettingsView {
     const report = await (this.d.probe ?? (() => probeLocal({ tier: "member", diskPath: this.d.diskPath, extraCapabilities: ["service-host"] })))();
     const signins = { ...report.signins, ...this.signins() };
     const caps = [...report.capabilities, ...Object.entries(signins).filter(([, s]) => s === "verified").map(([id]) => `backend:${id}`)];
+    // Where the other devices find this one, should it coordinate one day.
+    const address = this.d.adoption?.address?.() ?? this.d.listener().tailscaleURL;
+    if (address) report.details.address = address;
     if (this.d.version) report.details.build = `v${this.d.version}`;
-    return { ...report, signins, capabilities: [...new Set(caps)].sort() };
+    return { ...report, signins, capabilities: [...new Set([...caps, COPY_CAPABILITY])].sort() };
   }
 
   async probeSelf(): Promise<void> {
