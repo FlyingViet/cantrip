@@ -380,6 +380,22 @@ def differential(swift: Optional[dict]) -> List[Result]:
                 if caught and unseen else "no disagreement"),
         json.dumps(bad[0], sort_keys=True) if bad else "", "swift-host"))
 
+    pushes = (artifacts.get("push_scans.json") or {}).get("rows") or []
+    bad = [r for r in pushes if r["asks"] != (r["kind"] != "clean")]
+    # Before: only the names in the push were looked up, and a branch the same line makes isn't there yet.
+    asked = [r for r in pushes if r["kind"] == "clean" and not r["named"]]
+    missed = [r for r in pushes if r["kind"] == "found" and r["named"]]
+    complete = {r["kind"] for r in pushes} == {"clean", "found", "unread"}
+    results.append(Result(
+        "diff-new-branch-push-scans", "DIFFERENTIAL", complete and not bad,
+        f"{len(pushes)} first pushes of a branch in real repositories: the real gate lets the ones with clean commits run and "
+        f"asks for the ones with a private detail and the ones it can't read"
+        if complete and not bad else (f"{len(bad)} decisions differ from their label" if complete else "no recording"),
+        Control("the scan before (only the names in the push)", bool(asked) and bool(missed),
+                f"{len(asked)} clean pushes would ask and {len(missed)} with a private detail would run"
+                if asked and missed else "no disagreement"),
+        json.dumps(bad[0], sort_keys=True) if bad else "", "swift-host"))
+
     approval_rows = (artifacts.get("familiar_approvals.json") or {}).get("rows") or []
     bad = familiar_approvals.mismatches(approval_rows)
     caught = familiar_approvals.mismatches(approval_rows, honor_edits=False)
@@ -1275,6 +1291,10 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "the built-in message rule from a saved policy file, through the real gate: AppleScripts that only read, opening "
               "Mail and another program called Mail don't ask; sends by AppleScript (also over several lines), keystroke or click, the Unix mail senders "
               "by any path or link, messages-send and scripts that can't be read whole ask, each time anew"),
+        suite("suite-new-branch-push-scan", ["PublicPushScanXCTests"],
+              "a branch's first push through the real gate and real repositories, also when the same command line makes the "
+              "branch: clean commits run, a private detail asks and is shown, and a line that commits, builds, merges, "
+              "switches or uses a variable first asks, since what it would send can't be read yet"),
         suite("suite-process-input", ["ProcessRunnerInputXCTests"],
               "twice as many commands as cores, all started from the shared worker threads, each get their input at once; "
               "one larger than a pipe arrives whole, and one that is never read harms nothing"),

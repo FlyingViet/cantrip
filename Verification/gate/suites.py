@@ -46,7 +46,7 @@ SWIFT_FILTER = "|".join([
     "ClaudeTurnCostXCTests",
     "ClaudeHomeBackgroundXCTests",
     "BackendContractXCTests",
-    "SpendingGuardrailXCTests", "MessageRuleXCTests",
+    "SpendingGuardrailXCTests", "MessageRuleXCTests", "PublicPushScanXCTests",
 ])
 TRACE_FILES = ("limit_classification.json", "replay_window.json", "sse_traces.json", "failover_traces.json",
                "prompt_traces.json", "relay_decisions.json", "relay_traces.json", "log_write_failures.json",
@@ -54,7 +54,7 @@ TRACE_FILES = ("limit_classification.json", "replay_window.json", "sse_traces.js
                "familiar_approvals.json", "space_publishing.json", "host_command_caller.json", "handoff_proved_later.json", "context_checkpoints.json",
                "turn_contract.json", "model_scoped_limits.json", "reply_checkpoints.json", "backend_contract.json",
                "harmless_commands.json", "spending_commands.json",
-               "message_reads.json", "message_sends.json")
+               "message_reads.json", "message_sends.json", "push_scans.json")
 
 
 @dataclass

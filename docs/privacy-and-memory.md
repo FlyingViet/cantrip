@@ -83,6 +83,10 @@ A rule matches any of these, limited by optional `hours` (`"21:45-22:50"`),
   every outgoing commit and finds nothing (or there's nothing to send), the push
   runs without asking, and `~/Library/Logs/Cantrip.log` records it with the
   scan's summary ("policy: … auto-approved … after a clean privacy scan").
+  A new branch is scanned too, also when the same command line makes it
+  (`git switch -c fix && git push -u origin fix`). A line that commits before it
+  pushes to a new branch asks, because its commits don't exist yet when it is
+  checked: commit first, then push in a command of its own.
   When it finds something, can't run, or there are more than 50 outgoing
   commits, the approval card asks and shows what it found. Any other rule that
   matches the push still applies.

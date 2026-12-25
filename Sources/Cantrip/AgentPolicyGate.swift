@@ -349,7 +349,9 @@ enum AgentPolicyGate {
         // and the call is checked again without that rule; findings or a scan that can't finish ask.
         var cleared: [String] = []
         while user.verdict == .ask, user.rule?.privacyScan == true, let folder = user.directory {
-            let scan = AgentPolicyPrivacyScan.scan(folder: folder, push: user.words, privateTerms: document.privateTerms)
+            let scan = AgentPolicyPrivacyScan.scan(
+                folder: folder, push: user.words, privateTerms: document.privateTerms,
+                newBranches: AgentPolicyPrivacyScan.newBranches(before: user.words, in: request, folder: folder, context: context))
             guard scan.isClean else {
                 Log.write("policy: \(user.ruleID) privacy scan isn't clean (\(scan.logLine)); asking before \(user.action)")
                 return .ask(title: "\(label) wants to \(user.action)",
@@ -539,11 +541,64 @@ enum AgentPolicyPrivacyScan {
         return PushRange(revisions: revisions, remote: remote)
     }
 
+    /// Branches the same command line makes before it pushes (`git switch -c fix && git push -u origin fix`),
+    /// with where each starts: the push is checked before the line runs, so they don't exist yet. Empty when
+    /// anything else runs first, since that could commit or move a branch and the scan would miss it.
+    static func newBranches(before push: [String], in request: CantripHomeActionRequest, folder: String,
+                            context: AgentPolicyContext) -> [String: String] {
+        guard request.kind == .shell, !request.taskInput,
+              request.command.range(of: #"\b(for|while|until|function|trap|alias)\b|\(\s*\)"#, options: .regularExpression) == nil
+        else { return [:] }
+        let runs = AgentPolicyMatcher(request: request, context: context).runs
+        guard let last = runs.firstIndex(where: { AgentPolicyMatcher.variants($0.words).contains(push) }) else { return [:] }
+        var branches: [String: String] = [:]
+        for run in runs[..<last] {
+            guard !run.isCompletedElsewhere, !run.segment.contains("$"),
+                  ShellCommandText.redirectTargets(run.segment).allSatisfy({ $0 == "/dev/null" || $0.hasPrefix("&") }),
+                  let name = run.words.first else { return [:] }
+            if ["cd", "echo", "printf", "date", "pwd", "true"].contains(name) { continue }
+            guard name == "git", run.words.count > 1 else { return [:] }
+            // `-qb` is `-q -b`.
+            let options = run.words.dropFirst(2).filter { $0.hasPrefix("-") }
+                .flatMap { $0.hasPrefix("--") || $0.count == 2 ? [$0] : $0.dropFirst().map { "-\($0)" } }
+            var names = run.words.dropFirst(2).filter { !$0.hasPrefix("-") }
+            // `-` and `@{-1}` are the branch before this one, which the line may have changed.
+            guard !run.words.contains(where: { $0 == "-" || $0.contains("@{") }) else { return [:] }
+            let ignored: Set<String> = ["-q", "--quiet", "-t", "--track", "--no-track"]
+            switch run.words[1] {
+            case "status", "rev-parse":
+                continue
+            case "checkout" where options.filter({ !ignored.contains($0) }) == ["-b"],
+                 "switch" where [["-c"], ["--create"]].contains(options.filter { !ignored.contains($0) }),
+                 "branch" where !names.isEmpty && options.allSatisfy(ignored.contains):
+                guard run.directory == folder, (1...2).contains(names.count) else { return [:] }
+                let branch = names.removeFirst()
+                // Made twice, only one of them counts, and which one isn't known here.
+                guard branches[branch] == nil else { return [:] }
+                branches[branch] = names.first ?? "HEAD"
+            default:
+                return [:]
+            }
+        }
+        // One made from another starts where that one does.
+        for _ in branches { branches = branches.mapValues { branches[$0] ?? $0 } }
+        return branches
+    }
+
     /// Scans the commits `push` (a `git push` command's words; empty: a plain `git push`) would
     /// send from `folder`: those reachable from what it pushes and not yet on the remote's branches.
-    static func scan(folder: String, push: [String] = [], privateTerms: [String]) -> Result {
-        let range = pushRange(push)
+    /// `newBranches`: branches the push's own command line makes first, with where each starts.
+    static func scan(folder: String, push: [String] = [], privateTerms: [String], newBranches: [String: String] = [:]) -> Result {
+        var range = pushRange(push)
         guard !range.revisions.isEmpty else { return Result() }
+        if !newBranches.isEmpty {
+            // Where they start is read whatever the push names: `HEAD` is the new branch by then.
+            range.revisions = range.revisions.filter { revision in
+                let name = revision.hasPrefix("refs/heads/") ? String(revision.dropFirst("refs/heads/".count)) : revision
+                return newBranches[name] == nil
+                    || AgentPolicyGit.git(["rev-parse", "--verify", "--quiet", "refs/heads/\(name)"], in: folder) != nil
+            } + Set(newBranches.values).sorted()
+        }
         var remote = range.remote
         if remote == nil {
             let upstream = AgentPolicyGit.git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], in: folder)

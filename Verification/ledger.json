@@ -215,6 +215,8 @@
   "suite-cluster-workspace": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterWorkspaceXCTests: uncommitted work travels between real repositories; ignored files, credentials and unsafe remotes don't, nothing is pushed or overwritten, and a member's tab returns in place only with the commits that were there"},
   "diff-message-rule-decisions": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real gate, with a rule saved by an older host, asks for every command labelled as sending and for none labelled as only reading; the rule before asks for the reading ones too"},
   "suite-message-rule": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "MessageRuleXCTests, through the real gate and a policy file saved by an older host: AppleScripts that only read, open -g -a Mail and other programs called Mail don't ask; sends, keystrokes, clicks, the Unix senders by any path or link, messages-send and scripts that can't be read whole ask with a new scope each time; negative controls: excusing nothing or everything fails"},
+  "diff-new-branch-push-scans": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real gate on real repositories: first pushes with clean commits run, ones with a private detail or that can't be read ask; the scan before, of only the names in the push, asks for clean ones and clears one with a private detail"},
+  "suite-new-branch-push-scan": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "PublicPushScanXCTests, through the real gate: 7 first pushes of a clean branch run, 6 with an address ask and show it, 15 that can't be read before the line runs ask"},
   "diff-spending-guardrail-decisions": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real compiled policy asks for each of 54 commands labelled as able to spend and for none of 24 labelled harmless; the rule before, a payment word anywhere, asks for the harmless ones too"},
   "suite-spending-guardrail": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SpendingGuardrailXCTests, through the real rule library, agent store and compiled policy: 24 commands that only mention a payment word in text, a search, a path or a git command don't ask, though the word alone finds each; 54 that can spend, or can't be read, still ask, wrapped in bash -c, env, pipes, substitutions, variables or files too; look-up tools don't ask and spending tools do"},
   "suite-cluster-tab-rules": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterTabRulesXCTests: what pins a tab, what counts as a running benchmark, a tool server's paths on another Mac, what the relay believes, that no copy from before a private action is kept or gone on from, that an event number no tab has is refused, that a tab can't turn private while its copy is on its way, that a tab pinned after a take-over still asks about what was done before, that a tab which may run nothing here loses its waits and steps, and that copies of more tabs than there are cores leave a thread for the heartbeat"},
@@ -242,6 +244,21 @@
    "contract-claude-home-context-signals": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Claude reports the session of each turn and every compaction, stopped turns' too, and a message for another session goes in full"}
  },
  "entries": [
+  {
+   "id": "new-branch-push-asked-without-a-finding",
+   "title": "The push check asked for the first push of a branch made by the same command line, since the branch wasn't there to scan; and git switch -c x other && git push origin HEAD was cleared by a scan of the old HEAD",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-24: negative control seen: a scan of only the names in the push, as before, asks for 4 of the clean pushes and clears one with a private detail. A line that also commits before it pushes still asks: its commits don't exist when it is checked."
+   },
+   "obligations": ["diff-new-branch-push-scans", "suite-new-branch-push-scan"]
+  },
   {
    "id": "message-rule-missed-multi-line-sends",
    "title": "An AppleScript that sent through Messages or Mail over several lines, or from a heredoc, ran without the approval every message needs: the rule read one line at a time",
@@ -1781,6 +1798,7 @@
   }
  ],
  "unresolved_failures": [
+  {"id": "new-branch-push-pending-install", "entry": "new-branch-push-asked-without-a-finding", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "After an install, git switch -c x && git push -u origin x of clean commits to a public repository is logged as auto-approved."},
   {"id": "multi-line-sends-pending-install", "entry": "message-rule-missed-multi-line-sends", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "A host with this change is installed."},
   {"id": "message-rule-pending-install", "entry": "message-rule-asks-for-reads", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "After an install, a read-only osascript count of Mail's accounts runs with no approval in the host log."},
   {"id": "spending-guardrail-pending-install", "entry": "spending-guardrail-asks-for-text", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "After an install, an unattended run of an agent with this guardrail echoes text with the word checkout and the host log shows no ask for it."},
