@@ -48,7 +48,8 @@ def evaluate(root: Path, payloads: Dict[str, dict], manifest: Optional[Dict[str,
     results.append(obligations.witness_smoke_test(root))
     results += obligations.replay_fixtures(swift)
     results += contracts.run_all(root)
-    results += obligations.existing_suites(swift, check, payloads.get("host-fast"), payloads.get("witness"))
+    results += obligations.existing_suites(swift, check, payloads.get("host-fast"), payloads.get("witness"),
+                                           payloads.get("mail-refresh"))
     results += clients.recorded_suites(root, manifest)
     results.append(clients.inputs_complete(root, manifest))
     results.append(obligations.fixtures_current())

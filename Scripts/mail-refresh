@@ -7,31 +7,48 @@
 # stops changing. Callers that arrive while a refresh is running wait for it, and any caller
 # within --max-age (default 180s) of the last refresh reuses it instead of asking again.
 # Mail's index should then be read read-only (sqlite "file:...?mode=ro").
+#
+# A frozen Mail is force-quit and opened again, at most once an hour: only when the request
+# times out and the index has not changed for 45 minutes. Each relaunch is logged in
+# ~/.cache/Cantrip/mail-refresh/relaunch.log. Exit 0 means Mail was refreshed.
 set -u
 
 MAX_AGE=180
 SETTLE_TIMEOUT=45
+FROZEN_AFTER=2700
+RELAUNCH_EVERY=3600
 while [ $# -gt 0 ]; do
     case "$1" in
         --max-age) MAX_AGE="${2:?}"; shift 2 ;;
         --settle-timeout) SETTLE_TIMEOUT="${2:?}"; shift 2 ;;
-        -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
         *) echo "mail-refresh: unknown option $1" >&2; exit 64 ;;
     esac
 done
 
 STATE_DIR="${CANTRIP_MAIL_REFRESH_DIR:-$HOME/.cache/Cantrip/mail-refresh}"
 STAMP="$STATE_DIR/last-refresh"
+RELAUNCH_STAMP="$STATE_DIR/last-relaunch"
+RELAUNCH_LOG="$STATE_DIR/relaunch.log"
 LOCK="$STATE_DIR/lock"
 INDEX="${CANTRIP_MAIL_INDEX:-$HOME/Library/Mail/V10/MailData/Envelope Index}"
+# Tests stand in for Mail with these: the request, the app, how it is opened, how long it may take to answer.
 CHECK_COMMAND="${CANTRIP_MAIL_CHECK_COMMAND:-}"
+MAIL_APP="${CANTRIP_MAIL_APP:-/System/Applications/Mail.app}"
+OPEN_COMMAND="${CANTRIP_MAIL_OPEN_COMMAND:-}"
+# With the 60s request before it and the wait for the index after it, this ends inside the 180s callers allow.
+ANSWER_WAIT="${CANTRIP_MAIL_ANSWER_WAIT:-40}"
 
 mkdir -p "$STATE_DIR" && chmod 700 "$STATE_DIR"
 
-age() {
-    [ -f "$STAMP" ] || { echo 999999; return; }
-    echo $(( $(date +%s) - $(stat -f %m "$STAMP") ))
+# Seconds since a file was modified; nothing when it can't be read.
+file_age() {
+    local modified
+    modified="$(stat -f %m "$1" 2>/dev/null)" || return 1
+    echo $(( $(date +%s) - modified ))
 }
+
+age() { file_age "$STAMP" || echo 999999; }
 
 if [ "$(age)" -lt "$MAX_AGE" ]; then
     echo "Mail was refreshed $(age)s ago by another job; using that refresh."
@@ -39,8 +56,8 @@ if [ "$(age)" -lt "$MAX_AGE" ]; then
 fi
 
 if [ "${CANTRIP_MAIL_REFRESH_LOCKED:-}" != 1 ]; then
-    # Wait for a refresh already in progress rather than starting a second one.
-    CANTRIP_MAIL_REFRESH_LOCKED=1 exec /usr/bin/lockf -k -t $((SETTLE_TIMEOUT + 90)) "$LOCK" \
+    # Wait for a refresh already in progress, a relaunch included, rather than starting a second one.
+    CANTRIP_MAIL_REFRESH_LOCKED=1 exec /usr/bin/lockf -k -t $((SETTLE_TIMEOUT + 125)) "$LOCK" \
         "$0" --max-age "$MAX_AGE" --settle-timeout "$SETTLE_TIMEOUT"
 fi
 
@@ -53,14 +70,104 @@ signature() {
     stat -f '%m:%z' "$INDEX" "$INDEX-wal" 2>/dev/null | tr '\n' ' '
 }
 
+# Asks Mail to check for new mail, waiting at most $1 seconds. PROBLEM is what it said if it failed.
+PROBLEM=""
+request() {
+    if [ -n "$CHECK_COMMAND" ]; then
+        PROBLEM="$(/bin/bash -c "$CHECK_COMMAND" 2>&1)"
+    else
+        PROBLEM="$(/usr/bin/osascript -e "with timeout of $1 seconds" \
+            -e 'tell application "Mail" to check for new mail' -e 'end timeout' 2>&1)"
+    fi
+}
+
+# Seconds since Mail last wrote its index; nothing when that can't be read.
+index_age() {
+    local main wal
+    main="$(file_age "$INDEX")" || main=""
+    wal="$(file_age "$INDEX-wal")" || wal=""
+    if [ -n "$main" ] && [ -n "$wal" ]; then
+        echo $(( main < wal ? main : wal ))
+    else
+        echo "$main$wal"
+    fi
+}
+
+# This user's processes whose executable really is Mail's, not just named like it.
+mail_pids() {
+    local pid
+    for pid in $(/usr/bin/pgrep -U "$(id -u)" -x Mail); do
+        [ "$(/usr/sbin/lsof -a -p "$pid" -d txt -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)" \
+            = "$MAIL_APP/Contents/MacOS/Mail" ] && echo "$pid"
+    done
+}
+
+log_relaunch() {
+    echo "$(date '+%Y-%m-%d %H:%M:%S') $1" >> "$RELAUNCH_LOG"
+    echo "mail-refresh: $1" >&2
+}
+
+fail() {
+    [ -n "$PROBLEM" ] && echo "$PROBLEM" >&2
+    echo "mail-refresh: $1" >&2
+    exit 1
+}
+
+# Mail failed the request. Returns only once a relaunched Mail has answered; exits otherwise.
+relaunch_if_frozen() {
+    local idle since pids waited opened
+    # Only an AppleEvent timeout means it doesn't answer. Missing permission (-1743) and the rest don't.
+    case "$PROBLEM" in *"(-1712)"*) ;; *) fail "Mail did not accept the refresh request" ;; esac
+    # A stand-in for the request says nothing about the real Mail.
+    [ -n "$CHECK_COMMAND" ] && [ -z "${CANTRIP_MAIL_APP:-}" ] && fail "check command failed"
+
+    idle="$(index_age)"
+    [ -n "$idle" ] || fail "Mail did not answer. Not relaunching it: its index can't be read, so it may be working"
+    [ "$idle" -ge "$FROZEN_AFTER" ] \
+        || fail "Mail did not answer. Not relaunching it: its index changed $((idle / 60))m ago, so it may be working"
+    since="$(file_age "$RELAUNCH_STAMP")" || since=$RELAUNCH_EVERY
+    [ "$since" -ge "$RELAUNCH_EVERY" ] \
+        || fail "Mail is still not answering. It was already relaunched $((since / 60))m ago (at most once an hour); open Mail on this Mac to see why"
+    pids="$(mail_pids)"
+    [ -n "$pids" ] || fail "Mail did not answer, and no running process is $MAIL_APP"
+
+    # Counted before the kill, so an interrupted run can't lead to a second one.
+    touch "$RELAUNCH_STAMP" || fail "Mail is frozen. Not relaunching it: $RELAUNCH_STAMP can't be written"
+    log_relaunch "Mail is frozen (no answer, index unchanged for $((idle / 60))m): relaunching it (pid $(echo $pids))"
+    # A frozen Mail can't handle Quit.
+    kill -9 $pids 2>/dev/null
+    waited=0
+    while [ -n "$(mail_pids)" ]; do
+        [ "$waited" -lt 10 ] || { log_relaunch "Mail did not exit after kill -9"; exit 1; }
+        sleep 1
+        waited=$((waited + 1))
+    done
+
+    opened=$(date +%s)
+    if [ -n "$OPEN_COMMAND" ]; then
+        /bin/bash -c "$OPEN_COMMAND"
+    else
+        /usr/bin/open -g -a "$MAIL_APP"
+    fi || { log_relaunch "Mail was force-quit but could not be opened again"; exit 1; }
+    while :; do
+        sleep 2
+        request 15 && break
+        if [ $(( $(date +%s) - opened )) -ge "$ANSWER_WAIT" ]; then
+            [ -n "$PROBLEM" ] && echo "$PROBLEM" >&2
+            log_relaunch "Mail is still not answering $(( $(date +%s) - opened ))s after a relaunch; open Mail on this Mac to see why"
+            exit 1
+        fi
+    done
+    log_relaunch "Mail answered $(( $(date +%s) - opened ))s after the relaunch"
+}
+
 before="$(signature)"
 started=$(date +%s)
-if [ -n "$CHECK_COMMAND" ]; then
-    /bin/bash -c "$CHECK_COMMAND" || { echo "mail-refresh: check command failed" >&2; exit 1; }
-else
-    /usr/bin/osascript -e 'with timeout of 60 seconds' \
-        -e 'tell application "Mail" to check for new mail' -e 'end timeout' >/dev/null \
-        || { echo "mail-refresh: Mail did not accept the refresh request" >&2; exit 1; }
+relaunched=""
+if ! request 60; then
+    relaunch_if_frozen
+    started=$(date +%s)
+    relaunched=" after relaunching a frozen Mail"
 fi
 
 # Mail syncs in the background: wait until the index has been quiet for 5 seconds.
@@ -80,4 +187,4 @@ done
 touch "$STAMP"
 changed="no new index writes"
 [ "$(signature)" != "$before" ] && changed="index updated"
-echo "Mail refreshed in $(( $(date +%s) - started ))s ($changed)."
+echo "Mail refreshed in $(( $(date +%s) - started ))s$relaunched ($changed)."

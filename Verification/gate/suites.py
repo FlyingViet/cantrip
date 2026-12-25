@@ -12,8 +12,10 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, Optional, Tuple
@@ -189,6 +191,43 @@ def run_host_fast(root: Path, work: Path) -> dict:
             "artifacts": {"missing_source_caught": caught, "tab_runner": tab_runner},"log_tail": "" if code == 0 else _tail(log, 40)}
 
 
+# Broken variants of Scripts/mail-refresh, each with the test that must fail on it. None of them touches
+# the check of the process's path, so a variant can't reach the real Mail either.
+MAIL_REFRESH_BREAKS = (
+    ("a frozen Mail is only reported, as before 2026-12-24", "    relaunch_if_frozen\n",
+     '    fail "Mail did not accept the refresh request"\n',
+     "test_a_frozen_mail_is_relaunched_once_and_the_refresh_succeeds"),
+    ("no answer alone is enough", "FROZEN_AFTER=2700", "FROZEN_AFTER=0",
+     "test_a_mail_that_wrote_its_index_within_45_minutes_is_left_alone"),
+    ("no hourly limit", "RELAUNCH_EVERY=3600", "RELAUNCH_EVERY=0",
+     "test_a_second_freeze_within_the_hour_is_not_relaunched"),
+    ("any error counts as no answer", '*"(-1712)"*) ;;', "*) ;;",
+     "test_missing_automation_permission_never_relaunches"),
+)
+
+
+def run_mail_refresh(root: Path, work: Path) -> dict:
+    tests, log = "Tests/MailRefreshTests/test_mail_refresh.py", work / "mail-refresh.log"
+    code = _run([sys.executable, tests], root, log, timeout=600)
+    source = (root / "Scripts/mail-refresh").read_text()
+
+    def missed(index: int) -> str:
+        title, old, new, test = MAIL_REFRESH_BREAKS[index]
+        if source.count(old) != 1:
+            return f"{title}: nothing to break"
+        broken, control_log = work / f"mail-refresh-broken-{index}", work / f"control-{index}.log"
+        broken.write_text(source.replace(old, new))
+        broken.chmod(0o755)
+        failed = _run([sys.executable, tests, f"MailRefreshTests.{test}"], root, control_log,
+                      env={"MAIL_REFRESH_SCRIPT": str(broken)}, timeout=300) != 0
+        return "" if failed and "FAILED (failures=1)" in control_log.read_text(errors="replace") else title
+
+    with ThreadPoolExecutor(4) as pool:
+        accepted = [title for title in pool.map(missed, range(len(MAIL_REFRESH_BREAKS))) if title]
+    return {"passed": code == 0, "exit": code, "detail": _tail(log, 1) if code == 0 else f"mail-refresh tests exit {code}",
+            "artifacts": {"accepted_breaks": accepted}, "log_tail": "" if code == 0 else _tail(log, 40)}
+
+
 def _shell_suite(command: str, timeout: int = 5400):
     def run(root: Path, work: Path) -> dict:
         log = work / "referenced.log"
@@ -222,6 +261,8 @@ SUITES = [
     Suite("host-fast", "Cantrip CI's small host suites (make test-host-fast)", None, run_host_fast),
     Suite("witness", "cantrip-witness (go vet, go test)",
           ("Witness/", "Scripts/cluster-store", "Tests/Fixtures/cluster/", RUNNER), run_witness),
+    Suite("mail-refresh", "mail-refresh on a stand-in Mail (make test-mail-refresh)",
+          ("Scripts/mail-refresh", "Tests/MailRefreshTests/", RUNNER), run_mail_refresh),
     # Referenced suites: simulators and full builds. `--full` runs them; the stamp doesn't need them.
     # Both go through Scripts/cantrip-verify, which leases and releases the simulator.
     Suite("ios-fuzz-and-transcript",

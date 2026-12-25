@@ -1166,8 +1166,20 @@ def swift_inputs_complete() -> Result:
 
 # --- EXISTING SUITES --------------------------------------------------------------------------
 
+def mail_refresh_relaunch(payload: Optional[dict]) -> Result:
+    accepted = ((payload or {}).get("artifacts") or {}).get("accepted_breaks")
+    return Result(
+        "suite-mail-refresh-relaunch", "EXISTING SUITE", bool(payload and payload.get("passed")),
+        (payload or {}).get("detail", "the mail-refresh tests did not run"),
+        Control("mail-refresh that only reports a frozen Mail, relaunches without a stale index, has no hourly limit, "
+                "or takes a missing permission for a freeze", accepted == [],
+                "each fails its test" if accepted == [] else "accepted: " + ", ".join(accepted or ["did not run"])),
+        suite="mail-refresh")
+
+
 def existing_suites(swift: Optional[dict], make_check: Optional[dict],
-                    host_fast: Optional[dict] = None, witness: Optional[dict] = None) -> List[Result]:
+                    host_fast: Optional[dict] = None, witness: Optional[dict] = None,
+                    mail_refresh: Optional[dict] = None) -> List[Result]:
     classes = ((swift or {}).get("artifacts") or {}).get("classes") or {}
 
     def suite(oid: str, names: List[str], what: str) -> Result:
@@ -1211,6 +1223,7 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "Muse's demo script takes the arguments the bridge passes to send"),
         suite("suite-maintenance-command-exit", ["MaintenanceCommandExitXCTests"],
               "a git or make command of Update, Rebuild or Check ends when it exits, also after its output was handed on"),
+        mail_refresh_relaunch(mail_refresh),
         suite("suite-fuzz-child-tab-merge", ["ChildTabMergeFuzzXCTests"], "seeded child-tab merge fuzz"),
         suite("suite-sse-regressions", ["RemoteSSECatchUpPlanXCTests", "RemoteSSEResyncXCTests"], "SSE catch-up and resync regressions"),
         suite("suite-relay-identity-regressions", ["MCPRelayBackendIdentityXCTests"], "MCP relay identity regressions"),

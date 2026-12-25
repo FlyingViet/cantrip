@@ -234,6 +234,7 @@
   "contract-release-train-blames-and-holds": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "ReleaseTrainDeploy.step installs only when clear, the train halves to find the child that brought a failure in and tests the target alone before blaming the first child, ChildTabTrain needs the config trusted and skips a returned child's unchanged branch"},
   "suite-closed-tab-upcoming": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClosedTabUpcomingXCTests: closing a tab on the real SessionManager with a scheduled step or a running wait sends them to its open parent tab (a child tab, also after a restart) or to Home, naming the tab, its branch or that its work was discarded, and how to read it; a wait that moved wakes its new owner without holding that tab's queue"},
   "contract-closed-tab-rehomes-upcoming": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "closing a tab hands its scheduled steps and waits on before it leaves the list, and a wait that moved holds no queue"},
+  "suite-mail-refresh-relaunch": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "make test-mail-refresh: the real Scripts/mail-refresh on a stand-in Mail that is paused: it is relaunched once and the refresh succeeds, not again within the hour or by jobs at the same time, and a Mail that is still dead is an error; a quiet Mail that answers, an index written within 45 minutes or unreadable, a missing permission and another program named Mail are left alone"},
   "suite-child-tab-keeps-open": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ChildTabKeepOpenXCTests: on the real SessionManager, child-tab coordinator, Upcoming and git, a child tab without changes whose turn ends on a wait stays open with its checkout on four backends and that wait starts its own next turn; with commits it merges only after that; with nothing to merge it stays open while its handoff's Done when isn't confirmed and closes once met; a cancelled wait, or nothing open, closes it as before"},
   "contract-child-tab-keeps-open-for-waits": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a child tab is checked for open waits before it counts as finished, a wait counts until its end was delivered, and Upcoming's check looks at parked children again"},
   "contract-child-tab-keeps-open-for-handoff": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a child tab with nothing to merge closes only without a reason to stay open, an unconfirmed handoff is one, and handoff changes are looked at so that a met one lets it close"},
@@ -2181,6 +2182,23 @@
     "suite-claude-turn-cost",
     "contract-telemetry-cost-says-its-coverage"
    ]
+  },
+  {
+   "id": "mail-refresh-frozen-mail",
+   "title": "Apple Mail froze and mail-refresh failed every hour without anything acting on it, so mail went stale until someone force-quit Mail",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-24: Mail deadlocked in WTF::MemoryPressureHandler::uninstall at about 13:36; mail-refresh failed with an AppleEvent timeout (-1712) at 14:35 and 15:37; kill -9 and open brought Mail back at 15:52. Broken implementations, caught: four variants of the script, each failing its test on every gate run."
+   },
+   "obligations": [
+    "suite-mail-refresh-relaunch"
+   ]
   }
  ],
  "unresolved_failures": [
@@ -2193,6 +2211,7 @@
   {"id": "claude-message-lost-pending-install", "entry": "claude-message-lost-to-a-missing-session", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "A host with this change is installed."},
   {"id": "cluster-device-silent-pending-install", "entry": "cluster-device-silent-while-it-copies", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "The Macs of the cluster have a build with the fix."},
   {"id": "process-input-waits-pending-install", "entry": "process-input-waits-for-a-shared-thread", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "A host with this change is installed."},
+  {"id": "mail-refresh-relaunch-pending-install", "entry": "mail-refresh-frozen-mail", "kind": "external wait", "summary": "The copy of Scripts/mail-refresh that scheduled jobs run doesn't relaunch a frozen Mail yet.", "evidence": "2026-12-24: the script in the installed checkout is from before this change.", "closes_when": "The installed checkout's Scripts/mail-refresh is this version."},
   {"id": "child-tab-handoff-pending-install", "entry": "child-tab-closed-with-its-handoff-unmet", "kind": "external wait", "summary": "The installed host still closes a child tab with nothing to merge before its handoff's Done when is confirmed.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "After an install, a child tab with nothing to merge whose handoff isn't met stays in the tab list with that reason on its card."},
   {"id": "child-tab-waits-pending-install", "entry": "child-tab-closed-with-its-wait-open", "kind": "external wait", "summary": "The installed host still closes a child tab without changes in its own checkout while a wait it started is open.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "After an install, a child tab whose work is in another repository ends a turn on a wait and the host log shows 'delivered the end of wait … to its tab' for it."},
   {"id": "turn-end-without-reason-pending-install", "entry": "turn-end-without-reason", "kind": "external wait", "summary": "The installed host sends no reason for a turn's end, and no installed client shows one.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "After an install, a real turn that ends on a usage limit shows the reason in the tab and in the clients."},

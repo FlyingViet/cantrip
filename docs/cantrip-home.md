@@ -533,7 +533,11 @@ the repositories it works in) is handed to that tab's queue instead, using
 Home's handoff cards and a notification; an incident whose file is already
 resolved is skipped. Hidden runs follow the same handoff rules for change work
 they discover. Concurrent jobs refresh Apple Mail through
-`Scripts/mail-refresh`, which shares one refresh between them.
+`Scripts/mail-refresh`, which shares one refresh between them. If Mail doesn't
+answer it and hasn't written its index for 45 minutes, Mail is frozen: the script
+force-quits it, opens it again and finishes the refresh, at most once an hour. It
+logs each relaunch in `~/.cache/Cantrip/mail-refresh/relaunch.log` and fails with
+an error if Mail still doesn't answer.
 
 Results appear in the Background list (with per-run Stop; the browser Remote's Background panel lists runs and opens the background log; both also list the Mac's long jobs, builds taking turns and other long work, each with the step of its pipeline it's on, see [Heavy builds take turns](updating-and-troubleshooting.md#heavy-builds-take-turns), and each tab's running background tasks, see [Tabs' background tasks](#tabs-background-tasks)), task run summaries,
 workspaces and completion notifications (which open the run's report in Home's
