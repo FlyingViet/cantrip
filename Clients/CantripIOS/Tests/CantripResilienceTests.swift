@@ -75,6 +75,11 @@ private final class ResilienceTestURLProtocol: URLProtocol {
     }
 }
 
+private extension URLSession {
+    /// Not `invalidateAndCancel`: a read that the app begins after a test would then crash the whole run.
+    func cancelRequests() { getAllTasks { $0.forEach { $0.cancel() } } }
+}
+
 @MainActor
 final class CantripResilienceTests: XCTestCase {
     private let sessionID = "11111111-1111-1111-1111-111111111111"
@@ -209,7 +214,7 @@ final class CantripResilienceTests: XCTestCase {
         XCTAssertTrue(CantripRemoteAPI.cellularContentSession.configuration.waitsForConnectivity)
 
         let client = makeClient()
-        defer { client.invalidateAndCancel() }
+        defer { client.cancelRequests() }
         var observedTimeouts: [TimeInterval] = []
         var getAttempts = 0
         ResilienceTestURLProtocol.handler = { [unowned self] request in
@@ -258,7 +263,7 @@ final class CantripResilienceTests: XCTestCase {
 
     func testSmartBackgroundSocketFlushAvoidsChurnOnBriefSwitch() async throws {
         let client = makeClient()
-        defer { client.invalidateAndCancel() }
+        defer { client.cancelRequests() }
         ResilienceTestURLProtocol.handler = { [unowned self] _ in
             .init(status: 200, body: self.sessionsListingJSON())
         }
@@ -296,7 +301,7 @@ final class CantripResilienceTests: XCTestCase {
 
     func testCellularPollBlipsAbsorbedQuietlyBeforeFlashingError() async throws {
         let client = makeClient()
-        defer { client.invalidateAndCancel() }
+        defer { client.cancelRequests() }
         var shouldFail = false
         ResilienceTestURLProtocol.handler = { [unowned self] request in
             if shouldFail { throw URLError(.timedOut) }
@@ -349,7 +354,7 @@ final class CantripResilienceTests: XCTestCase {
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
 
         let client = makeClient()
-        defer { client.invalidateAndCancel() }
+        defer { client.cancelRequests() }
 
         let monitor = CantripNetworkMonitor(startMonitoring: false)
         monitor.setProfileOverride(.cellular)
@@ -467,7 +472,7 @@ final class CantripResilienceTests: XCTestCase {
 
     func testCompactAckDecodesLegacyFullSessionFallbackCleanly() async throws {
         let client = makeClient()
-        defer { client.invalidateAndCancel() }
+        defer { client.cancelRequests() }
         let msgID = "44444444-4444-4444-4444-444444444444"
         ResilienceTestURLProtocol.handler = { [unowned self] _ in
             .init(status: 202, body: self.sessionJSON(
@@ -495,7 +500,7 @@ final class CantripResilienceTests: XCTestCase {
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
 
         let client = makeClient()
-        defer { client.invalidateAndCancel() }
+        defer { client.cancelRequests() }
         ResilienceTestURLProtocol.handler = { _ in throw URLError(.notConnectedToInternet) }
 
         let model = try await makeModel(client: client, outboxDirectory: folder)
@@ -576,7 +581,7 @@ final class CantripResilienceTests: XCTestCase {
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
 
         let client = makeClient()
-        defer { client.invalidateAndCancel() }
+        defer { client.cancelRequests() }
 
         let acceptedID = "99999999-9999-9999-9999-999999999999"
         let prevID = "88888888-8888-8888-8888-888888888888"
@@ -661,7 +666,7 @@ final class CantripResilienceTests: XCTestCase {
 
     func testOutboxWriteLaneBypassesStalledRequestGateGetPollInFIFOOrder() async throws {
         let client = makeClient()
-        defer { client.invalidateAndCancel() }
+        defer { client.cancelRequests() }
 
         let model = try await makeModel(client: client)
         model.appIsActive = true
@@ -717,7 +722,7 @@ final class CantripResilienceTests: XCTestCase {
 
     func testHedgedOutboxSendFailsOverWithIdenticalClientMessageID() async throws {
         let client = makeClient()
-        defer { client.invalidateAndCancel() }
+        defer { client.cancelRequests() }
 
         let suite = "CantripResilienceTests.Hedge.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -801,7 +806,7 @@ final class CantripResilienceTests: XCTestCase {
 
     func testOutboxBackgroundTaskAssertionBeginsEndsAndHandlesExpirationCleanly() async throws {
         let client = makeClient()
-        defer { client.invalidateAndCancel() }
+        defer { client.cancelRequests() }
         let model = try await makeModel(client: client)
         model.appIsActive = true
         model.apply(try JSONDecoder().decode(CantripSessionResponse.self, from: sessionJSON()).session)
@@ -906,7 +911,7 @@ final class CantripResilienceTests: XCTestCase {
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
 
         let client = makeClient()
-        defer { client.invalidateAndCancel() }
+        defer { client.cancelRequests() }
         let model = try await makeModel(client: client, outboxDirectory: folder)
         model.appIsActive = true
         model.connectionState = .connected
