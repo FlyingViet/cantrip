@@ -50,6 +50,16 @@ export interface ClientHost {
 export const clientId = (publicKey: string): string => APP_PREFIX + createHash("sha256").update(publicKey, "utf8").digest("hex").slice(0, 32);
 export const tokenGrant = (token: string): string => hashHex(`cantrip-pairing-grant|${token}`).slice(0, 24);
 
+/** As a browser writes it in `Origin`; null for an address without encryption, except this machine's own. */
+export function pageOrigin(url: string): string | null {
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" || (u.protocol === "http:" && u.hostname === "127.0.0.1") ? u.origin : null;
+  } catch {
+    return null;
+  }
+}
+
 export function clientEnrollText(e: { cluster: string; member: string; name: string; kind: string; publicKey: string; challenge: string }): string {
   return canonical("client-enroll", [["cluster", e.cluster], ["member", e.member], ["name", e.name], ["kind", e.kind], ["key", e.publicKey], ["challenge", e.challenge]]);
 }
@@ -215,6 +225,12 @@ export class ClusterClients {
   get offers(): boolean {
     const r = this.role();
     return r !== null && r.leader === r.me && r.hosts.length > 1;
+  }
+
+  /** Whether a browser page at `origin` came from a full member of this cluster. */
+  isPage(origin: string): boolean {
+    const hosts = this.role()?.hosts ?? [];
+    return hosts.length > 1 && hosts.some((h) => pageOrigin(h.url) === origin);
   }
 
   private need(): Role {

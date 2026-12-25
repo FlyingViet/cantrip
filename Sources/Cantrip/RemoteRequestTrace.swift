@@ -193,6 +193,8 @@ final class RemoteRequestConnection {
     var client: String? { caller.flatMap { $0.hasPrefix("app:") ? $0 : nil } }
     /// `X-Cantrip-Coordinator` for such a client: who coordinates, as this device knows it.
     var coordinator: String?
+    /// Header lines that let the page of another member of the cluster read this answer; empty for every other request.
+    var crossOrigin = ""
     /// Invoked on `queue` with the socket when a stream takes it over.
     var onDetached: ((NWConnection) -> Void)?
 

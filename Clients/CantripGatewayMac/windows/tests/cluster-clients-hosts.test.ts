@@ -147,6 +147,24 @@ describe("paired clients of a cluster", () => {
     console.log(`followed a live hand-over in ${Date.now() - from} ms`);
   }, 60_000);
 
+  it("answers the page of another device of the cluster, and no other page", async () => {
+    const a = await host("desk-a"), b = await host("desk-b");
+    const page = (h: TestHost, origin: string, method = "OPTIONS") => fetch(`${h.base}/api/v1/clients/challenge`, { method, headers: { origin, ...(method === "POST" ? { "content-type": "application/json" } : {}) }, ...(method === "POST" ? { body: "{}" } : {}) });
+    const allowed = (r: Response) => r.headers.get("access-control-allow-origin");
+    expect(allowed(await page(a, a.base))).toBeNull(); // A single device names nobody.
+    await join2(b, a);
+    await until(() => (b.cluster.member.membership()!.hosts?.filter((h) => h.url).length ?? 0) > 1, "desk-b knows both addresses");
+    for (const h of [a, b]) {
+      const other = h === a ? b.base : a.base, first = await page(h, other), then = await page(h, other, "POST");
+      expect([first.status, allowed(first), allowed(then), then.status]).toEqual([200, other, other, 200]);
+      expect(first.headers.get("access-control-allow-headers")).toContain("Authorization");
+      expect(then.headers.get("access-control-expose-headers")).toContain("X-Cantrip-Coordinator");
+      for (const stranger of ["https://example.com", "null", other.replace("127.0.0.1", "localhost"), `${other}.example.com`]) {
+        expect([allowed(await page(h, stranger)), allowed(await page(h, stranger, "POST"))]).toEqual([null, null]);
+      }
+    }
+  });
+
   it("removes one client everywhere and leaves the others connected", async () => {
     const a = await host("desk-a"), b = await host("desk-b");
     await join2(b, a);

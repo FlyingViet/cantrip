@@ -256,6 +256,7 @@ final class RemoteSSEBroker: @unchecked Sendable {
         sessionID: UUID,
         connection: NWConnection,
         requestID: String,
+        crossOrigin: String = "",
         lastEventID: UInt64? = nil,
         initialStatus: [String: Any],
         initialBroadcasts: [(event: String, payloadJSON: Data)] = []
@@ -272,7 +273,7 @@ final class RemoteSSEBroker: @unchecked Sendable {
             "Referrer-Policy: no-referrer",
             "Connection: keep-alive",
         ]
-        let headers = Data((headerLines.joined(separator: "\r\n") + "\r\n\r\n").utf8)
+        let headers = Data((headerLines.joined(separator: "\r\n") + "\r\n" + crossOrigin + "\r\n").utf8)
 
         let preSubscribeGen = currentRevocationGeneration(for: sessionID)
         return queue.sync {
@@ -355,11 +356,11 @@ final class RemoteSSEBroker: @unchecked Sendable {
 
     /// A client's stream for a tab another device runs. Its frames come from there; keepalives and
     /// host-wide ticks are this host's own. Nil when there are too many streams.
-    func subscribeRelayed(sessionID: UUID, connection: NWConnection, requestID: String, initialBroadcasts: [(event: String, payloadJSON: Data)],
+    func subscribeRelayed(sessionID: UUID, connection: NWConnection, requestID: String, crossOrigin: String = "", initialBroadcasts: [(event: String, payloadJSON: Data)],
                           onClose: @escaping () -> Void) -> (send: (Data) -> Void, close: () -> Void)? {
         let head = ["HTTP/1.1 200 OK", "Content-Type: text/event-stream; charset=utf-8", "Cache-Control: no-cache, no-store", "X-Accel-Buffering: no",
                     "Transfer-Encoding: chunked", "X-Cantrip-Request-ID: \(requestID)", "X-Content-Type-Options: nosniff",
-                    "Referrer-Policy: no-referrer", "Connection: keep-alive"].joined(separator: "\r\n") + "\r\n\r\n"
+                    "Referrer-Policy: no-referrer", "Connection: keep-alive"].joined(separator: "\r\n") + "\r\n" + crossOrigin + "\r\n"
         return queue.sync {
             guard totalSubscribers < maxSubscribers else { return nil }
             let subscriber = Subscriber(sessionID: sessionID, socket: connection, queue: queue,

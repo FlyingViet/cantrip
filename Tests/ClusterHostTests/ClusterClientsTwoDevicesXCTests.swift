@@ -28,6 +28,38 @@ final class ClusterClientsTwoDevicesXCTests: TwoDevicesTestCase {
         XCTAssertEqual(done.status, 200, "\(done.json)")
     }
 
+    /// The browser page of one device reads the other's answers after a takeover; a page from anywhere else can't.
+    func testEachDeviceAnswersTheOthersPageAndNoOther() async throws {
+        let a = "http://127.0.0.1:\(device.port)"
+        try ClusterHost.shared.withKernel { try $0.requestProbe(self.other) }
+        var b = ""
+        try await wait("both addresses") {
+            b = ClusterHost.shared.withKernel { $0.clientHosts().first { $0.id == self.other }?.url } ?? nil ?? ""
+            return !b.isEmpty && ClusterHost.shared.withKernel { $0.clientHosts().allSatisfy { !$0.url.isEmpty } } == true
+        }
+        func page(_ base: String, _ method: String, _ path: String, _ origin: String) async throws -> HTTPURLResponse {
+            var r = URLRequest(url: URL(string: base + path)!, timeoutInterval: 20)
+            r.httpMethod = method
+            r.setValue(origin, forHTTPHeaderField: "Origin")
+            if method == "POST" { r.httpBody = Data("{}".utf8) }
+            return try await URLSession.shared.data(for: r).1 as! HTTPURLResponse
+        }
+        let origin = try XCTUnwrap(ClusterClients.origin(b)), challenge = "/api/v1/clients/challenge"
+        for method in ["OPTIONS", "POST"] {
+            let known = try await page(a, method, challenge, origin), stranger = try await page(a, method, challenge, "https://example.com")
+            XCTAssertEqual(known.statusCode, 200)
+            XCTAssertEqual(known.value(forHTTPHeaderField: "Access-Control-Allow-Origin"), origin)
+            XCTAssertNil(stranger.value(forHTTPHeaderField: "Access-Control-Allow-Origin"))
+        }
+        let worker = try await page(a, "GET", "/remote-page.js", origin)
+        XCTAssertEqual(worker.statusCode, 200)
+        let index = try await page(a, "GET", "/", origin), policy = index.value(forHTTPHeaderField: "Content-Security-Policy") ?? ""
+        XCTAssertTrue(policy.contains("connect-src 'self' http://127.0.0.1:*;") && policy.contains("worker-src 'self'"), policy)
+        XCTAssertFalse(policy.contains(other), "the page names no device")
+        XCTAssertEqual(ClusterClients.origin("https://Desk-B.example.ts.net:443/x"), "https://desk-b.example.ts.net")
+        XCTAssertNil(ClusterClients.origin("http://desk-b.example"))
+    }
+
     /// A client's request for a tab on desk-b goes through desk-a, which says for whom; desk-b takes none without that.
     func testAForwardedRequestNeedsAPairedClient() async throws {
         let a = "http://127.0.0.1:\(device.port)", app = ClientApp(name: "Tablet")

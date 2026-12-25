@@ -80,6 +80,12 @@ final class ClusterClientKeys: @unchecked Sendable {
 
     var isActive: Bool { role() != nil }
 
+    /// Whether a browser page at `origin` came from a full member of this cluster.
+    func isPage(_ origin: String) -> Bool {
+        guard let r = role(), r.hosts.count > 1 else { return false }
+        return r.hosts.contains { ClusterClients.origin($0.url) == origin }
+    }
+
     private func need() throws -> Role {
         guard let r = role() else { throw ClusterError(code: "no-cluster", message: "This device has no cluster.", status: 404) }
         return r

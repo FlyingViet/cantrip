@@ -1494,5 +1494,87 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
         "Merging · running checks (iOS launch gate) | Checks running", "the Mac's line, else the label");
 }
 
+// A cluster (webAppClusterScript): the page goes on with the device that takes over, against two devices that
+// answer as told. Same rules as cluster-app.test.ts and CantripClusterFollowerTests.
+{
+    const make = vm.runInNewContext(`(${swiftUnescape(webAppPart("webAppClusterScript")).match(/function clusterFollower\(d\)\{[\s\S]*?\n    \}?.*get saved\(\)\{return saved\}\}\}/)[0]})`,
+        { URL, TextEncoder, AbortSignal, setTimeout, btoa, console, Date, Promise, Map, Set, TypeError, Error });
+    const homeURL = "https://desk-a.example.ts.net", nextURL = "https://desk-b.example.ts.net";
+    function world({ member = nextURL, clients = true } = {}) {
+        const w = { token: "pairing-token", stored: null, moves: [], seen: [], lose: null, refuses: {},
+            devices: { "desk-a": { url: homeURL, up: true, epoch: 1, leader: "desk-a", leads: true }, "desk-b": { url: member, up: true, epoch: 1, leader: "desk-a", leads: false } } };
+        w.takeOver = () => { w.devices["desk-a"].up = false; Object.assign(w.devices["desk-b"], { epoch: 2, leader: "desk-b", leads: true }); };
+        const reply = (status, body, headers = {}) => new Response(JSON.stringify(body), { status, headers });
+        w.fetch = async (target, options = {}) => {
+            const url = new URL(target, homeURL), id = Object.keys(w.devices).find(k => new URL(w.devices[k].url).origin === url.origin), d = w.devices[id];
+            if (!d?.up) throw new TypeError("Failed to fetch");
+            const bearer = (options.headers?.Authorization || "").replace("Bearer ", ""), body = options.body ? JSON.parse(options.body) : {}, method = options.method || "GET";
+            w.seen.push({ id, method, path: url.pathname, bearer });
+            if (w.lose === `${method} ${url.pathname}`) { w.lose = null; w.takeOver(); throw new TypeError("Failed to fetch"); }
+            if (url.pathname.startsWith("/api/v1/clients") && !clients) return reply(404, { error: "none" });
+            if (url.pathname.endsWith("/challenge")) return reply(200, { cluster: "c", member: id, challenge: "1.a.b" });
+            if (url.pathname === "/api/v1/clients") {
+                const signed = `cantrip-cluster/client-enroll/v1\ncluster=c\nmember=${id}\nname=${body.name}\nkind=browser\nkey=${body.publicKey}\nchallenge=1.a.b`;
+                w.key = await crypto.subtle.importKey("raw", Buffer.from(body.publicKey, "base64"), { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+                if (bearer !== w.token || !await verified(w.key, body.signature, signed)) return reply(401, { error: "no" });
+                return reply(200, { client: "app:1", cluster: "c", member: id, main: true });
+            }
+            if (url.pathname.endsWith("/session")) {
+                if (w.refuses[id]) return reply(401, { error: "Refused.", code: w.refuses[id] });
+                if (!await verified(w.key, body.signature, `cantrip-cluster/client-session/v1\ncluster=c\nmember=${id}\nclient=app:1\nchallenge=1.a.b`)) return reply(401, { error: "no", code: "bad-signature" });
+                return reply(200, { pass: `pass-${id}`, seconds: 3600, epoch: d.epoch, leader: d.leader, leads: d.leads, digest: "d",
+                    members: Object.entries(w.devices).map(([k, x]) => ({ id: k, name: k, url: x.url, direct: [] })) });
+            }
+            if (bearer !== `pass-${id}` && !(bearer === w.token && id === "desk-a")) return reply(401, { error: "Not paired." });
+            return reply(200, { by: id }, bearer === w.token ? {} : { "X-Cantrip-Coordinator": `${d.epoch};${d.leader};d` });
+        };
+        w.open = () => make({ home: homeURL, fetch: w.fetch, crypto, token: () => w.token, name: "Safari\non Mac", settle: 20,
+            load: async () => w.stored, save: async value => { w.stored = value && { ...value, members: [...value.members] }; }, moved: name => w.moves.push(name) });
+        w.count = (id, method, path) => w.seen.filter(x => x.id === id && x.method === method && x.path === path).length;
+        return w;
+    }
+    const verified = (key, signature, text) => crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, Buffer.from(signature, "base64"), new TextEncoder().encode(text));
+    const auth = { headers: { Authorization: "Bearer pairing-token" } }, post = { method: "POST", ...auth, body: "{}" }, tabs = "/api/v1/sessions";
+    const by = async (page, options = auth) => (await (await page.request(tabs, options)).json()).by;
+    const fails = async work => { try { await work(); return false; } catch { return true; } };
+    async function paired(w) { const page = w.open(); await by(page); page.offered(true); await page.settled(); return page; }
+
+    let w = world(), page = w.open();
+    await by(page); page.offered(false); await page.settled(); await by(page);
+    same([w.seen.length, w.seen.every(x => x.path === tabs && x.bearer === w.token)], [2, true], "a single device gets no extra request");
+
+    w = world(); page = await paired(w);
+    same([w.stored?.main, w.stored?.key?.extractable, page.device()], [true, false, null], "the page keeps a key that can't be read out");
+    w.devices["desk-a"].up = false;
+    expect(await fails(() => by(page)), "nobody coordinates yet");
+    w.takeOver();
+    same([await by(page), page.device(), w.stored.epoch, w.moves], ["desk-b", "desk-b", 2, ["desk-b"]], "one read reaches the next device");
+    w.devices["desk-a"].up = true; w.devices["desk-b"].up = false;
+    expect(await fails(() => by(page)), "it doesn't go back to a device with an older epoch");
+    same(w.stored.at, "desk-b", "and stays with the newer one");
+    w.devices["desk-b"].up = true;
+    same([await by(page), await by(w.open())], ["desk-b", "desk-b"], "also when the page is opened again");
+    expect(!w.seen.some(x => x.id === "desk-b" && x.bearer === w.token), "the pairing token never reaches another device");
+
+    w = world(); page = await paired(w); w.lose = `POST ${tabs}`;
+    expect(await fails(() => page.request(tabs, post)), "a change whose answer was lost fails");
+    same([w.count("desk-b", "POST", tabs), await by(page), w.count("desk-b", "POST", tabs)], [0, "desk-b", 0], "and isn't made again on the next device");
+
+    w = world(); page = await paired(w);
+    Object.assign(w.devices["desk-a"], { epoch: 2, leader: "desk-b", leads: false }); Object.assign(w.devices["desk-b"], { epoch: 2, leader: "desk-b", leads: true });
+    await by(page); await page.settled();
+    same(page.device(), "desk-b", "it moves when the device in use names another coordinator");
+
+    w = world({ member: "http://desk-b.example" }); page = await paired(w); w.takeOver();
+    expect(await fails(() => by(page)), "no address without encryption is used");
+    expect(!w.seen.some(x => x.id === "desk-b"), "not even asked");
+
+    w = world(); page = await paired(w); w.refuses["desk-a"] = "revoked";
+    const again = w.open();
+    same([await by(again), w.stored, w.seen.at(-1).bearer], ["desk-a", null, w.token], "a removed page is back to its token on the device it paired with");
+    again.offered(true); await again.settled();
+    same([w.stored, w.count("desk-a", "POST", "/api/v1/clients")], [null, 1], "and doesn't enrol again by itself");
+}
+
 console.log(failures === 0 ? `Web slash command tests passed (${passes})` : `${failures} web slash command tests failed`);
 process.exit(failures === 0 ? 0 : 1);

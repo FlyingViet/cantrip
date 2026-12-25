@@ -552,7 +552,7 @@ extension RemoteControlServer {
     const sidebarLayout=Boolean(window.webkit?.messageHandlers?.cantripRemoteUnpair||window.cantripGateway?.sidebarLayout);
     var mascotThinkingReady=false;
     if(sidebarLayout){document.documentElement.classList.add("remote-sidebar");$("sessionSidebar").classList.remove("hidden");$("sessionSidebar").append($("sessions"));$("sessionSidebarHeader").append($("newSection"),$("newSession"));$("sessionProgress").prepend(thinkingMascotIndicator(),hourglassIndicator())}
-    function connection(active){document.documentElement.dataset.cantripConnected=active?"true":"false";const label=document.querySelector(".connection-label");if(label)label.textContent=active?"Connected":"Reconnecting…";updateProgressConnection();renderPersonalMascot()}
+    function connection(active){document.documentElement.dataset.cantripConnected=active?"true":"false";const label=document.querySelector(".connection-label");if(label)label.textContent=active?(cluster.device()?`Connected through ${cluster.device()}`:"Connected"):"Reconnecting…";updateProgressConnection();renderPersonalMascot()}
     function thinkingMascotIndicator(isLocalPrivate=false){const canvas=document.createElement("canvas");canvas.className="mascot-thinking-indicator";canvas.setAttribute("aria-hidden","true");canvas.dataset.localPrivate=String(Boolean(isLocalPrivate));if(mascotThinkingReady)paintThinkingMascot(canvas);return canvas}
     function syncThinkingMascot(container,isLocalPrivate){const canvas=container?.querySelector(".mascot-thinking-indicator");if(!canvas)return;const next=String(Boolean(isLocalPrivate));if(canvas.dataset.localPrivate!==next){canvas.dataset.localPrivate=next;if(mascotThinkingReady)paintThinkingMascot(canvas)}}
     function setText(node,text){if(node.textContent!==text)node.textContent=text}
@@ -600,7 +600,7 @@ extension RemoteControlServer {
     function keepRead(path,response,text,keptTag){const etag=response.headers?.get?.("ETag")||keptTag;revalidatedReads.delete(path);
       if(!etag||!(response.ok||keptTag)||!text||text.length>revalidatedMaxChars)return;revalidatedReads.set(path,{etag,text});
       while(revalidatedReads.size>revalidatedLimit)revalidatedReads.delete(revalidatedReads.keys().next().value)}
-    async function api(path,options={}){options.headers={...(options.headers||{}),Authorization:`Bearer ${token}`};if(options.body)options.headers["Content-Type"]="application/json";
+    \(RemoteControlServer.webAppClusterScript);async function api(path,options={}){options.headers={...(options.headers||{}),Authorization:`Bearer ${token}`};if(options.body)options.headers["Content-Type"]="application/json";
       if(uiNavigating)throw Error("Remote is updating; this request was not sent.");
       path+=(path.includes("?")?"&":"?")+"history=recent&steps=summary&reasoning=summary";
       const controller=(!options.method||options.method==="GET")?new AbortController():null;
@@ -611,7 +611,7 @@ extension RemoteControlServer {
       if(externalSignal?.aborted)abort();else externalSignal?.addEventListener("abort",abort,{once:true});
       const deadline=controller?setTimeout(()=>controller.abort(),historyRead||options.wait?20000:8000):null;if(controller)options.signal=controller.signal;
       if(!controller)uiActiveWrites++;
-      try{const response=await fetch(path,options),notModified=response.status===304&&Boolean(kept),text=notModified?kept.text:await response.text();
+      try{const response=await cluster.request(path,options),notModified=response.status===304&&Boolean(kept),text=notModified?kept.text:await response.text();
         if(controller)keepRead(path,response,text,notModified?kept.etag:null);const data=JSON.parse(text);if(!response.ok&&!notModified){const error=new Error(data.error||`HTTP ${response.status}`);error.status=response.status;error.data=data;throw error}return data}
       catch(error){if(!controller)uiMutationWarning=`A Remote action failed: ${error.message}. Check the conversation before retrying; it was not resent.`;throw error}
       finally{externalSignal?.removeEventListener("abort",abort);if(deadline!==null)clearTimeout(deadline);if(!controller){uiActiveWrites--;scheduleUIReload()}}}
@@ -704,11 +704,11 @@ extension RemoteControlServer {
         if(session.messages.some(m=>m.subagents?.some(stale)))session={...session,messages:session.messages.map(m=>m.subagents?.some(stale)?{...m,subagents:m.subagents.map(a=>stale(a)?{...a,status:"completed",canCancel:false}:a)}:m)}}
       historyCache.delete(session.id);historyCache.set(session.id,session);while(historyCache.size>5){const id=historyCache.keys().next().value;historyCache.delete(id);expandedHistory.delete(id);historyPaused.delete(id);if(typeof sseLastIDs!=="undefined")sseLastIDs.delete(id);if(typeof forceFullResync!=="undefined")forceFullResync.delete(id);if(typeof unreconciledSSEMessages!=="undefined")unreconciledSSEMessages.delete(id)}return session}
     function scheduleRefresh(){if(timer)clearTimeout(timer);timer=null;if(!token||document.hidden||uiNavigating)return;
-      // Relax polling to a 45s safety heartbeat while SSE is healthy (multiplexing sidebar + Home revisions);
+      // Relax polling to a 45s safety heartbeat while SSE is healthy (multiplexing sidebar + Home revisions) (20s in a cluster);
       // immediately fall back to 1.5s busy / 5s idle polling whenever SSE disconnects.
       const selectedAgent=agentSessionMap.get(selected),busy=sessionItems.some(s=>s.id===selected&&(s.isStreaming||s.queuedCount))||(selectedAgent&&(selectedAgent.isStreaming||selectedAgent.queuedCount))||$("historyError").textContent||document.documentElement.dataset.cantripConnected!=="true";
       const sseLive=sseConnectedID&&sseConnectedID===selected&&!$("historyError").textContent&&document.documentElement.dataset.cantripConnected==="true";
-      timer=setTimeout(refresh,sseLive?45000:(busy?1500:5000))}
+      timer=setTimeout(refresh,sseLive?(cluster.saved?.main?20000:45000):(busy?1500:5000))}
     let sseAbort=null,sseTargetKey=null,sseConnectedID=null,sseUnsupported=false,sseRetryTimer=null,webHomeRevisions=null;const sseLastIDs=new Map();
     function stopWebSSE(resetUnsupported=false){finishWebReply();if(sseRetryTimer){clearTimeout(sseRetryTimer);sseRetryTimer=null}if(sseAbort){sseAbort.abort();sseAbort=null}sseTargetKey=null;sseConnectedID=null;if(resetUnsupported){sseUnsupported=false;sseLastIDs.clear();webHomeRevisions=null}}
     function applyWebSSEEvent(sessionID,eventName,payload){if(!payload||sessionID!==selected)return;
@@ -741,7 +741,7 @@ extension RemoteControlServer {
       const key=`${token}:${sessionID}`;if(sseTargetKey===key&&sseAbort)return;stopWebSSE();sseTargetKey=key;
       const ctrl=new AbortController();sseAbort=ctrl;const headers={Authorization:`Bearer ${token}`,Accept:"text/event-stream"};
       const lastID=Math.max(Number(sseLastIDs.get(sessionID))||0,summary?.latestSeq||0);if(lastID)headers["Last-Event-ID"]=String(lastID);
-      (async()=>{try{const res=await fetch(`/api/v1/sessions/${encodeURIComponent(sessionID)}/events`,{headers,signal:ctrl.signal,cache:"no-store"});
+      (async()=>{try{const res=await cluster.request(`/api/v1/sessions/${encodeURIComponent(sessionID)}/events`,{headers,signal:ctrl.signal,cache:"no-store"});
         if(sseAbort!==ctrl||sessionID!==selected)return;
         if(res.status===404||res.status===405){sseUnsupported=true;stopWebSSE();return}
         if(!res.ok||!res.body)throw new Error(`HTTP ${res.status}`);
@@ -758,7 +758,7 @@ extension RemoteControlServer {
     function refresh(){refreshRequested=true;if(refreshTask)return refreshTask;
       refreshTask=(async()=>{while(refreshRequested&&token){refreshRequested=false;const requestedID=selected,requestToken=token,orderRevision=tabOrderRevision,mascotEpoch=personalConnectionEpoch;
         let listedSuccessfully=false,requestSelection=requestedID;
-        try{const listed=await api("/api/v1/sessions");if(token!==requestToken||orderRevision!==tabOrderRevision||mascotEpoch!==personalConnectionEpoch)continue;connection(true);listedSuccessfully=true;observePersonalMascot(listed);observeUIRevision(listed.uiRevision);if(typeof noteMacSettings==="function")noteMacSettings(listed);if(typeof noteApprovals==="function")noteApprovals(listed.approvalsRevision);tabSections=listed.sections||[];sectionsSupported=listed.supportsTabSections===true;clusterDevices=listed.devices||[];$("newSection").classList.toggle("hidden",!sectionsSupported);renderHomeInputs(listed.homeInputs||[]);
+        try{const listed=await api("/api/v1/sessions");if(token!==requestToken||orderRevision!==tabOrderRevision||mascotEpoch!==personalConnectionEpoch)continue;connection(true);listedSuccessfully=true;observePersonalMascot(listed);clusterListed(listed);observeUIRevision(cluster.device()?uiRevision:listed.uiRevision);if(typeof noteMacSettings==="function")noteMacSettings(listed);if(typeof noteApprovals==="function")noteApprovals(listed.approvalsRevision);tabSections=listed.sections||[];sectionsSupported=listed.supportsTabSections===true;clusterDevices=listed.devices||[];$("newSection").classList.toggle("hidden",!sectionsSupported);renderHomeInputs(listed.homeInputs||[]);
           agentSessionMap=new Map(Object.values(listed.agentSessions||{}).map(s=>[s.id,s]));
           // Cantrip Home is pinned first when the Mac has it on; it is never closed or moved.
           const sessions=listed.home?[listed.home,...listed.sessions]:listed.sessions;$("homeTasks").classList.toggle("hidden",!listed.home);$("homeArtifacts").classList.toggle("hidden",!listed.home);$("homeBackground").classList.toggle("hidden",!listed.home);
@@ -1640,7 +1640,7 @@ extension RemoteControlServer {
       let cursor=live.firstChild;for(const node of nodes){if(node===cursor){cursor=cursor.nextSibling;continue}live.insertBefore(node,cursor)}
       for(const [key,state] of mcpApps)if(!state.element.isConnected){state.stopped=true;mcpApps.delete(key)}}
     async function mcpFetch(path,options={}){const headers={Authorization:`Bearer ${token}`};if(options.body)headers["Content-Type"]="application/json";
-      const response=await fetch(path,{...options,headers}),data=await response.json().catch(()=>({}));if(!response.ok)throw Error(data.error||`HTTP ${response.status}`);return data}
+      const response=await cluster.request(path,{...options,headers}),data=await response.json().catch(()=>({}));if(!response.ok)throw Error(data.error||`HTTP ${response.status}`);return data}
     function mcpAppElement(sessionID,app){const key=`${sessionID}:${app.id}`;let state=mcpApps.get(key);if(state)return state.element;
       const figure=document.createElement("figure"),caption=document.createElement("figcaption"),status=document.createElement("div"),label=`${app.serverName||"MCP app"} · ${app.title||app.toolName}`;
       figure.className="mcp-app";caption.textContent=label;caption.title=`Interactive view from ${app.serverName||"an MCP server"}, shown in a sandbox`;status.className="mcp-app-status";status.textContent="Loading view…";status.setAttribute("role","status");figure.append(caption,status);
@@ -2266,7 +2266,7 @@ extension RemoteControlServer {
     async function action(name,body){if(!selected)return;await api(`/api/v1/sessions/${selected}/${name}`,{method:"POST",body:body?JSON.stringify(body):undefined});await refresh()}
     async function closeSession(id){$("actionError").textContent="";try{const data=await api(`/api/v1/sessions/${id}/close`,{method:"POST"});if(selected===id)selectTab(data.session.id);renderedPayload="";await refresh()}
       catch(error){$("actionError").textContent=`Close failed: ${error.message}`}}
-    $("pairButton").onclick=async()=>{resetPersonalMascot();if(desktopState)await endDesktop();clearUIReloadState();historyCache.clear();clearMacImages();expandedHistory.clear();historyPaused.clear();forceFullResync.clear();unreconciledSSEMessages.clear();tabDrafts.clear();tabReplyTargets.clear();childConversations.clear();selected=null;$("draft").value="";renderReplyBanner();tokenHandoff=null;token=$("token").value.trim();try{await api("/api/v1/sessions");localStorage.cantripToken=token;connection(true);pair(false);refresh()}
+    $("pairButton").onclick=async()=>{resetPersonalMascot();if(desktopState)await endDesktop();clearUIReloadState();historyCache.clear();clearMacImages();expandedHistory.clear();historyPaused.clear();forceFullResync.clear();unreconciledSSEMessages.clear();tabDrafts.clear();tabReplyTargets.clear();childConversations.clear();selected=null;$("draft").value="";renderReplyBanner();tokenHandoff=null;clusterForget();token=$("token").value.trim();try{await api("/api/v1/sessions");localStorage.cantripToken=token;connection(true);pair(false);refresh()}
       catch(error){$("pairError").textContent=error.message}};
     // Location: off by default. While on, each message carries this device's location (about 1 km
     // unless Precise) and time zone; a fix is reused for up to 15 minutes. Needs a secure (https) page.
@@ -2457,7 +2457,7 @@ extension RemoteControlServer {
     addEventListener("resize",placeMentionPopover);window.visualViewport?.addEventListener("resize",placeMentionPopover);
     $("draft").onkeydown=event=>{if(mentionKeydown(event))return;if(slashKeydown(event))return;if(event.key==="Enter"&&!event.shiftKey){event.preventDefault();$("send").click()}};
     $("stop").onclick=()=>action("cancel");$("resume").onclick=()=>action("resume");$("newSession").onclick=async()=>{const data=await api("/api/v1/sessions",{method:"POST"});selectTab(data.session.id);refresh()};
-    $("forget").onclick=async()=>{resetPersonalMascot();if(desktopState)await endDesktop();clearUIReloadState();localStorage.removeItem("cantripToken");artifactThumbs.clear();viewThumbs.clear();if($("artifactsPanel").open)$("artifactsPanel").close();historyCache.clear();clearMacImages();expandedHistory.clear();forceFullResync.clear();unreconciledSSEMessages.clear();tabDrafts.clear();tabMentionLists.clear();renderMentionChips();selected=null;$("draft").value="";token="";tokenHandoff=null;connection(false);pair(true);window.webkit?.messageHandlers?.cantripRemoteUnpair?.postMessage(null);window.cantripGateway?.unpair?.()};
+    $("forget").onclick=async()=>{resetPersonalMascot();if(desktopState)await endDesktop();clearUIReloadState();localStorage.removeItem("cantripToken");artifactThumbs.clear();viewThumbs.clear();if($("artifactsPanel").open)$("artifactsPanel").close();historyCache.clear();clearMacImages();expandedHistory.clear();forceFullResync.clear();unreconciledSSEMessages.clear();tabDrafts.clear();tabMentionLists.clear();renderMentionChips();selected=null;$("draft").value="";token="";tokenHandoff=null;clusterForget();connection(false);pair(true);window.webkit?.messageHandlers?.cantripRemoteUnpair?.postMessage(null);window.cantripGateway?.unpair?.()};
     // Home Tasks: the task list, each workspace's records (grouped when its list declares a groupField) and record details.
     const appleEpochSeconds=978307200,workspaceGroupsKey="cantrip.workspaceGroups.",otherGroupID=String.fromCharCode(1)+"other";
     let tasksState=null;
@@ -2908,7 +2908,7 @@ extension RemoteControlServer {
     async function downloadArtifact(artifact,folder,control){const state=artifactsState;if(!state||state.opening)return;const label=folder?`the ${folder} folder`:artifact.title;
       state.opening=artifact.id;control?.setAttribute("aria-busy","true");setText($("artifactsError"),"");setText($("artifactsStatus"),`Downloading ${label}…`);
       try{let blob;
-        if(state.supportsDownloads){const response=await fetch(`/api/v1/home/artifacts/${artifact.id}/${folder?"folder":"file"}`,{headers:{Authorization:`Bearer ${token}`}});
+        if(state.supportsDownloads){const response=await cluster.request(`/api/v1/home/artifacts/${artifact.id}/${folder?"folder":"file"}`,{headers:{Authorization:`Bearer ${token}`}});
           if(!response.ok){const data=await response.json().catch(()=>({}));throw Error(data.error||`HTTP ${response.status}`)}
           blob=await response.blob()}
         else{const data=await mcpFetch(`/api/v1/home/artifacts/${artifact.id}`),binary=atob(data.data),bytes=new Uint8Array(binary.length);for(let index=0;index<binary.length;index++)bytes[index]=binary.charCodeAt(index);

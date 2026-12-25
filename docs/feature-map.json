@@ -2822,6 +2822,26 @@
       }
     },
     {
+      "id": "web-cluster-follow",
+      "platform": "macos",
+      "title": "The browser page goes on with the device that takes over a cluster",
+      "ownerPaths": [
+        "Sources/Cantrip/RemoteControl/RemoteWebApp+Cluster.swift",
+        "Tests/WebSlashCommandTests/run.mjs"
+      ],
+      "navigation": "Open the main device's address in a browser; after a takeover the header says Connected through the new device.",
+      "driver": "shell-test",
+      "spec": {
+        "command": ["node", "Tests/WebSlashCommandTests/run.mjs"]
+      },
+      "proof": {
+        "assertions": [
+          "One read after a takeover comes from the next main device; a change whose answer was lost isn't made again.",
+          "The pairing token reaches no other device, no address without encryption is used, and a single device gets no extra request."
+        ]
+      }
+    },
+    {
       "id": "windows-cluster-clients",
       "platform": "windows",
       "title": "Windows host and app: a paired PC has its own key and follows the main device after a takeover",

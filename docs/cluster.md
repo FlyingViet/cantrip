@@ -130,7 +130,9 @@ The iPhone and iPad apps, Familiar, the Home window and the Windows app do this 
 - A change that may already have reached the old device isn't made again. A message in that state stays in the tab with a note: check the tab, then tap Retry.
 - An app only uses a device's HTTPS address, or its encrypted port on the local network.
 
-Not yet: the browser page, widgets, Live Activities and the Watch still use the device they were paired with.
+The browser page goes on with the new main device too, without a reload, when both devices use their Tailscale addresses. It keeps a copy of itself, so a reload also works while the device it came from is away. Its key can't be read out of the browser.
+
+Not yet: the Familiar page in a browser, widgets, Live Activities and the Watch still use the device they were paired with.
 
 ## Settings scopes
 

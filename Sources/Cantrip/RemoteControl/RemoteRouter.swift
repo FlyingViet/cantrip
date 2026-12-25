@@ -41,7 +41,7 @@ extension RemoteControlServer {
             return
         }
         if request.method == "GET", request.path == "/" {
-            send(page: .webApp, on: connection)
+            send(page: .webApp, policy: webAppPolicy(request), on: connection)
             return
         }
         if request.method == "GET", request.path == "/familiar" {

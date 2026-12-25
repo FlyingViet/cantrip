@@ -547,6 +547,20 @@ export class WindowsHostServer {
         return;
       }
 
+      // The page of a Mac in the cluster goes on with this device after a takeover, from the address it was opened at. Its
+      // browser lets it read an answer only when this device names that address; its pass decides what it may do.
+      const origin = req.headers.origin;
+      if (origin && this.cluster?.clients.isPage(origin)) {
+        res.setHeader("access-control-allow-origin", origin);
+        res.setHeader("access-control-expose-headers", "ETag, X-Cantrip-Coordinator");
+        res.setHeader("vary", "Origin");
+        if (method === "OPTIONS") {
+          res.writeHead(200, { "access-control-allow-methods": "GET, POST, PUT, DELETE", "access-control-allow-headers": "Authorization, Content-Type, If-None-Match, Last-Event-ID", "access-control-max-age": "600", "content-length": "0" });
+          res.end();
+          return;
+        }
+      }
+
       if (await this.handleClients(req, res, pathname, () => this.readJSON(req, 8 * 1024))) return;
 
       // The shared pairing token, or a pass that a client's own key got (cluster/clients.ts).

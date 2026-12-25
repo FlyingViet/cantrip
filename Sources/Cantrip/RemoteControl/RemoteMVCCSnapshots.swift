@@ -1043,6 +1043,7 @@ extension RemoteControlServer {
             sessionID: session.id,
             connection: socket,
             requestID: connection.trace.id,
+            crossOrigin: connection.crossOrigin,
             lastEventID: lastEventID,
             initialStatus: initialStatus,
             initialBroadcasts: initialBroadcasts

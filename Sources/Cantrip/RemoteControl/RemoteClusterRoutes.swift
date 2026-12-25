@@ -16,9 +16,37 @@ extension RemoteControlServer {
 
     func clientLANKeys() -> [String: String] { ClusterHost.shared.clients.lanKeys() }
 
+    /// The page of one member goes on with another one after a takeover, from the address it was opened at. Its browser
+    /// asks first, and lets it read an answer only when this device names that address. What the request may do is
+    /// decided by its pass, as for every other client.
+    private func clusterPageTakes(_ request: HTTPRequest, on connection: RemoteRequestConnection) -> Bool {
+        let clients = ClusterHost.shared.clients
+        if request.method == "GET", request.path == "/remote-page.js", clients.isActive {
+            send(status: 200, contentType: "text/javascript; charset=utf-8", body: Data(Self.webAppPageWorker.utf8), on: connection)
+            return true
+        }
+        guard let origin = request.headers["origin"], request.path.hasPrefix("/api/v1/"), clients.isPage(origin) else { return false }
+        connection.crossOrigin = "Access-Control-Allow-Origin: \(origin)\r\nAccess-Control-Expose-Headers: ETag, X-Cantrip-Coordinator\r\nVary: Origin\r\n"
+        guard request.method == "OPTIONS" else { return false }
+        connection.crossOrigin += "Access-Control-Allow-Methods: GET, POST, PUT, DELETE\r\nAccess-Control-Allow-Headers: Authorization, Content-Type, If-None-Match, Last-Event-ID\r\nAccess-Control-Max-Age: 600\r\n"
+        send(status: 200, contentType: "text/plain; charset=utf-8", body: Data(), on: connection)
+        return true
+    }
+
+    /// In a cluster the page may also reach the other devices of this tailnet. It names the tailnet the browser used to
+    /// get here, never a device: anyone who can open the page can read this.
+    func webAppPolicy(_ request: HTTPRequest) -> String {
+        let host = (request.headers["host"] ?? "").lowercased().split(separator: ":").first.map(String.init) ?? "", labels = host.split(separator: ".")
+        let tailnet = labels.count == 4 && host.hasSuffix(".ts.net") && host.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == ".") }
+        guard tailnet || host == "127.0.0.1", ClusterHost.shared.clients.isActive else { return Self.pagePolicy() }
+        return Self.pagePolicy(connect: tailnet ? " https://*." + labels.dropFirst().joined(separator: ".") : " http://127.0.0.1:*", more: "; worker-src 'self'")
+    }
+
     /// Notes whose request this is, and answers what paired clients with a key of their own ask about it.
     func clientTakes(_ request: HTTPRequest, on connection: RemoteRequestConnection) -> Bool {
-        let path = request.path, header = request.headers["authorization"], clients = ClusterHost.shared.clients, shared = holdsToken(header)
+        let path = request.path, header = request.headers["authorization"], clients = ClusterHost.shared.clients
+        if clusterPageTakes(request, on: connection) { return true }
+        let shared = holdsToken(header)
         let own = shared ? nil : clients.admitted(Self.bearer(header))
         if shared {
             connection.caller = LocalClientKey.matches(request.headers[LocalClientKey.header]) ? nil : Self.tokenCaller
@@ -202,7 +230,7 @@ extension RemoteControlServer {
                     if let status = snap.sessionsStatusJSON { ticks.append(("sessionsStatus", status)) }
                     if snap.cantripHomeEnabled, let home = snap.homeRevisionsJSON { ticks.append(("homeRevisions", home)) }
                 }
-                answer.stream = self.sseBroker.subscribeRelayed(sessionID: id, connection: socket, requestID: requestID, initialBroadcasts: ticks) {
+                answer.stream = self.sseBroker.subscribeRelayed(sessionID: id, connection: socket, requestID: requestID, crossOrigin: connection.crossOrigin, initialBroadcasts: ticks) {
                     answer.closed = true
                     ClusterRelay.shared.stop(answer.call)
                 }
@@ -222,6 +250,7 @@ extension RemoteControlServer {
     #else
     func holdsPass(_ header: String?) -> Bool { false }
     func clientLANKeys() -> [String: String] { [:] }
+    func webAppPolicy(_ request: HTTPRequest) -> String { Self.pagePolicy() }
     func clientTakes(_ request: HTTPRequest, on connection: RemoteRequestConnection) -> Bool {
         if holdsToken(request.headers["authorization"]) { connection.caller = Self.tokenCaller }
         return false

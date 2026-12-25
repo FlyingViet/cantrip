@@ -1453,6 +1453,13 @@ it (`Sources/Cantrip/RemoteControlServer.swift:572-576`, `:1033-1037`).
   only if it certainly never left the app; a queued message that may have
   arrived is held for the owner to look at, because the new coordinator can't
   tell whether the old one had it.
+- **The browser page** (`RemoteWebApp+Cluster.swift`) follows by the same rules
+  and stays at the address it was opened at. Its key is one the browser doesn't
+  give out. A host lets the page of another full member read its answers (it
+  names that one origin, never `*`), and the page's policy lets it ask addresses
+  in the same tailnet only. What a request may do still depends on its pass. A
+  service worker keeps the page for a reload while its device is away. A change
+  whose answer was lost is never repeated: a browser can't tell whether it left.
 - **Owner identity is a set of owner devices**, not a property of the leader.
   Approvals are signatures any node can verify.
 - **Push follows the coordinator.** The push key becomes a cluster secret sealed

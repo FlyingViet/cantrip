@@ -51,6 +51,14 @@ public enum ClusterClients {
         prefix + SHA256.hash(data: Data(publicKey.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// As a browser writes it in `Origin`; nil for an address without encryption, except this machine's own.
+    public static func origin(_ url: String) -> String? {
+        guard let c = URLComponents(string: url), let scheme = c.scheme?.lowercased(), let host = c.host?.lowercased(), !host.isEmpty,
+              scheme == "https" || (scheme == "http" && host == "127.0.0.1") else { return nil }
+        let port = c.port.flatMap { $0 == (scheme == "https" ? 443 : 80) ? nil : ":\($0)" } ?? ""
+        return "\(scheme)://\(host)\(port)"
+    }
+
     public static func grant(_ token: String) -> String { String(ClusterCrypto.hashHex("cantrip-pairing-grant|\(token)").prefix(24)) }
 
     public static func enrollText(cluster: String, member: String, name: String, kind: String, publicKey: String, challenge: String) throws -> String {

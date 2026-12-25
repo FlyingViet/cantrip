@@ -1028,6 +1028,7 @@ final class RemoteControlServer {
                 }
                 connection.caller = nil
                 connection.coordinator = nil
+                connection.crossOrigin = ""
                 if !voiceOnly, !pairExchangeOnly, self.clientTakes(request, on: connection) { return }
                 if !voiceOnly, !pairExchangeOnly, self.clusterTakes(request, on: connection) { return }
                 if !voiceOnly, !pairExchangeOnly, request.method == "GET",
@@ -1260,6 +1261,7 @@ final class RemoteControlServer {
             sessionID: session.id,
             connection: socket,
             requestID: connection.trace.id,
+            crossOrigin: connection.crossOrigin,
             lastEventID: lastEventID,
             initialStatus: initialStatus,
             initialBroadcasts: initialBroadcasts
@@ -1301,6 +1303,7 @@ final class RemoteControlServer {
                 + "X-Content-Type-Options: nosniff\r\n"
                 + "X-Cantrip-Request-ID: \(connection.trace.id)\r\n"
                 + "Content-Security-Policy: default-src 'none'; sandbox; frame-ancestors 'none'\r\n"
+                + connection.crossOrigin
                 + "Referrer-Policy: no-referrer\r\n"
                 + "Connection: close\r\n\r\n"
             connection.sendStream(head: Data(head.utf8), body: body, status: 200)
@@ -1311,7 +1314,7 @@ final class RemoteControlServer {
         status: Int,
         contentType: String,
         body: Data,
-        contentSecurityPolicy: String = "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' https: data:; frame-ancestors 'none'",
+        contentSecurityPolicy: String = RemoteControlServer.pagePolicy(),
         prepared: RemoteStaticPage? = nil,
         on connection: RemoteRequestConnection
     ) {
@@ -1344,7 +1347,7 @@ final class RemoteControlServer {
         let connectionHeaders = useKeepAlive
             ? "Connection: keep-alive\r\nKeep-Alive: timeout=\(connection.keepAliveIdleTimeoutSeconds), max=\(connection.keepAliveRemainingRequests)\r\n\r\n"
             : "Connection: close\r\n\r\n"
-        let coordinator = connection.coordinator.map { "X-Cantrip-Coordinator: \($0)\r\n" } ?? ""
+        let coordinator = (connection.coordinator.map { "X-Cantrip-Coordinator: \($0)\r\n" } ?? "") + connection.crossOrigin
         let respond = {
             let entityTag = tagged ? prepared?.entityTag ?? HTTPEntityTag.tag(for: body) : nil
             if let entityTag, HTTPEntityTag.matches(connection.trace.ifNoneMatch, entityTag) {

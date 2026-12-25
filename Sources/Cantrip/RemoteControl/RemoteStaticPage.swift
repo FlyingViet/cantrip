@@ -55,7 +55,12 @@ struct RemoteStaticPage: Sendable {
 extension RemoteControlServer {
     /// A page whose bytes, gzip and tag are already made. A client that names the tag it holds
     /// gets `304 Not Modified` and no body, as for the JSON reads.
-    func send(page: RemoteStaticPage, on connection: RemoteRequestConnection) {
-        send(status: 200, contentType: RemoteStaticPage.contentType, body: page.body, prepared: page, on: connection)
+    func send(page: RemoteStaticPage, policy: String = RemoteControlServer.pagePolicy(), on connection: RemoteRequestConnection) {
+        send(status: 200, contentType: RemoteStaticPage.contentType, body: page.body, contentSecurityPolicy: policy, prepared: page, on: connection)
+    }
+
+    /// The Content-Security-Policy of the host's own pages. `connect`: more places a page may ask, each after a space.
+    static func pagePolicy(connect: String = "", more: String = "") -> String {
+        "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'\(connect); img-src 'self' https: data:; frame-ancestors 'none'\(more)"
     }
 }
