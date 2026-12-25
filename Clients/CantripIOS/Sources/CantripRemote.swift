@@ -965,6 +965,8 @@ final class CantripRemoteModel: ObservableObject {
             }
             body["environment"] = environment
             body["inputNeeded"] = true
+            // What this app knows its alerts by, also when another device of a cluster sends them.
+            body["mark"] = CantripLANProtocol.tokenFingerprint(token)
         }
         guard usageIdentity == identity, selectedServerID == serverID else { throw CancellationError() }
         let data = try JSONSerialization.data(withJSONObject: body)

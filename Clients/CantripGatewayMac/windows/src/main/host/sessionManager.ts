@@ -95,6 +95,20 @@ export interface HostQueuedItem {
   replyTo?: HostMessage["replyTo"];
 }
 
+/** What a paired phone is told while its app is closed. */
+export type HostAlert =
+  | { kind: "completion"; id: string; sessionID: string; title: string; summary: string }
+  | { kind: "input"; id: string; sessionID: string; expiresAt: number }
+  | { kind: "resolved"; id: string };
+
+/** The start of a reply without its Markdown, short enough for an alert. */
+export function alertPreview(text: string): string {
+  const plain = text.replace(/```[\s\S]*?```/g, "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/^\s{0,3}#{1,6}\s*/gm, "").replace(/[*_`]/g, "").split(/\s+/).filter(Boolean).join(" ");
+  if (!plain) return "The response is ready. Open the tab for details.";
+  const letters = [...plain];
+  return letters.length > 220 ? `${letters.slice(0, 217).join("")}...` : plain;
+}
+
 export interface HostInputRequest {
   id: string;
   kind: "approval" | "question" | "secret" | "login" | "localAction";
@@ -274,6 +288,7 @@ export class HostSession {
     private readonly monitor: HostBackendMonitor,
     private readonly onChanged: () => void,
     flags: { isCantripHome?: boolean; isCantripHomeBackground?: boolean } = {},
+    private readonly onAlert: (alert: HostAlert) => void = () => {},
   ) {
     this.id = meta.id;
     this.isCantripHome = Boolean(flags.isCantripHome);
@@ -949,6 +964,7 @@ export class HostSession {
             }
             this.touch();
             this.onRunSettled?.(true, replyMsg.text);
+            if (!this.queued.length) this.alert({ kind: "completion", id: runID.toUpperCase(), sessionID: this.id, title: this.customTitle || this.title, summary: alertPreview(replyMsg.text) });
             this.drainQueueIfReady();
             break;
           }
@@ -1043,6 +1059,7 @@ export class HostSession {
           this.statusText = "Thinking…";
         }
         this.touch(false);
+        this.alert({ kind: "resolved", id });
         resolvePromise(answer);
       };
       const timer = setTimeout(() => finish({ decision: "cancel" }), timeoutSec * 1000);
@@ -1063,6 +1080,7 @@ export class HostSession {
       });
       this.statusText = "Waiting for your input";
       this.touch(false);
+      this.alert({ kind: "input", id, sessionID: this.id, expiresAt });
     });
   }
 
@@ -1087,6 +1105,11 @@ export class HostSession {
     }
     req.resolve({ decision: answer.decision as "approve" | "deny" | "submit" | "cancel", text: answer.text });
     return { accepted: true };
+  }
+
+  /** For paired phones. A private tab and the background log raise none. */
+  private alert(alert: HostAlert): void {
+    if (!this.isLocalPrivate && !this.isCantripHomeBackground) this.onAlert(alert);
   }
 
   private cancelAllInputs(): void {
@@ -1782,6 +1805,7 @@ export class HostSessionManager {
   private readonly archivedChildren = new Map<string, { parentID: string; session: HostSession }>();
   private readonly indexPath: string;
   private onChange: (() => void) | null = null;
+  private onAlert: ((alert: HostAlert) => void) | null = null;
 
   constructor(
     private readonly hostDataDir: string,
@@ -1800,6 +1824,10 @@ export class HostSessionManager {
     if (this.tabs.length === 0) {
       this.createTab();
     }
+  }
+
+  setOnAlert(cb: (alert: HostAlert) => void): void {
+    this.onAlert = cb;
   }
 
   setOnChange(cb: (() => void) | null): void {
@@ -1841,6 +1869,7 @@ export class HostSessionManager {
       this.monitor,
       () => this.onChange?.(),
       flags,
+      (alert) => this.onAlert?.(alert),
     );
   }
 

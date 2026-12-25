@@ -65,6 +65,9 @@ struct RemotePushRegistration: Codable, Equatable {
     var inputNeeded: Bool? = nil
     /// App bundle identifier for APNs `apns-topic`; nil defaults to Cantrip Agent (`com.itzhoang.hermbot`).
     var topic: String? = nil
+    /// What the app recognises its alerts by, whichever device of a cluster sends them; nil from older apps, which
+    /// expect the fingerprint of this Mac's pairing token.
+    var mark: String? = nil
 
     var effectiveTopic: String { topic ?? RemotePushTopic.cantripAgent }
 
@@ -73,8 +76,18 @@ struct RemotePushRegistration: Codable, Equatable {
             && (topic == nil || RemotePushTopic.allowed.contains(topic!))
             && (32...200).contains(deviceToken.utf8.count)
             && deviceToken.utf8.count.isMultiple(of: 2)
-            && deviceToken.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+            && Self.isHex(deviceToken)
+            && (mark == nil || (mark!.utf8.count == 16 && Self.isHex(mark!)))
     }
+
+    private static func isHex(_ text: String) -> Bool { text.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) } }
+}
+
+/// Who hears from this Mac because it coordinates a cluster.
+struct RemoteClusterSubscribers {
+    var registrations: [String: RemotePushRegistration]
+    /// Clients the cluster's list speaks for: one that is here and not on it hears from another device, or not at all.
+    var clients: Set<String>
 }
 
 struct RemotePushError: LocalizedError {
@@ -83,15 +96,31 @@ struct RemotePushError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-struct RemotePushConfiguration {
+struct RemotePushConfiguration: Equatable {
+    static func == (a: Self, b: Self) -> Bool { a.keyID == b.keyID && a.teamID == b.teamID && a.key.rawRepresentation == b.key.rawRepresentation }
+
     let keyID: String
     let teamID: String
     let key: P256.Signing.PrivateKey
 
-    static let file = FileManager.default.homeDirectoryForCurrentUser
+    /// A test process has its own: its throwaway cluster must never be given this Mac's real key.
+    static let file = (CantripPaths.xctestHomeDirectory ?? FileManager.default.homeDirectoryForCurrentUser)
         .appendingPathComponent(".config/Cantrip/apns.json")
 
+    private static let clusterLock = NSLock()
+    private static var clusterKey: Self?
+    /// From the cluster this Mac coordinates, for a Mac without a file of its own.
+    static var fromCluster: Self? {
+        get { clusterLock.withLock { clusterKey } }
+        set { clusterLock.withLock { clusterKey = newValue } }
+    }
+
     static func load() throws -> Self {
+        if !FileManager.default.fileExists(atPath: file.path), let shared = fromCluster { return shared }
+        return try loadFile()
+    }
+
+    static func loadFile() throws -> Self {
         struct Settings: Decodable { let keyID: String; let teamID: String; let privateKeyPath: String }
         guard FileManager.default.fileExists(atPath: file.path) else {
             throw RemotePushError(status: 503, message: "Apple push is not configured on this Mac. Set up ~/.config/Cantrip/apns.json as described in the Cantrip README.")
@@ -179,6 +208,8 @@ actor RemoteNotifications {
     /// Questions and approvals still waiting, by request ID, with their tab and app topic
     /// (Mac-attention notices aren't a tab's, so they don't count toward the badge).
     private var badgeInputs: [UUID: (sessionID: UUID, askedAt: Date, topic: String)] = [:]
+    /// Tells the cluster that Apple no longer knows a client's address.
+    private var onInvalid: (@Sendable (_ client: String, _ deviceToken: String) -> Void)?
 
     init(file: URL = CantripPaths.cache("notifications/state.json"),
          configuration: @escaping () throws -> RemotePushConfiguration = RemotePushConfiguration.load,
@@ -211,6 +242,33 @@ actor RemoteNotifications {
     func remove(client: String) {
         guard var next = try? load(), next.subscribers.contains(where: { $0.client == client }) else { return }
         next.subscribers.removeAll { $0.client == client }
+        let revisions = Set(next.subscribers.map(\.revision))
+        next.deliveries.removeAll { !revisions.contains($0.subscriberRevision) }
+        do { try save(next) } catch { report(error.localizedDescription) }
+    }
+
+    /// Takes over the cluster's list of who hears from this Mac. `read` is asked here, so that a registration which
+    /// arrives meanwhile counts; nil leaves everything as it is.
+    func adopt(_ read: @Sendable () -> RemoteClusterSubscribers?, onInvalid: @escaping @Sendable (_ client: String, _ deviceToken: String) -> Void) {
+        self.onInvalid = onInvalid
+        guard let fingerprint, let list = read(), let now = try? load() else { return }
+        var next = now
+        next.subscribers.removeAll { s in s.client.map { list.clients.contains($0) && s.registration.mark != nil && list.registrations[$0] != s.registration } ?? false }
+        for (client, registration) in list.registrations.sorted(by: { $0.key < $1.key }) where registration.isValid {
+            if let i = next.subscribers.firstIndex(where: { $0.client == client && $0.registration == registration }) {
+                next.subscribers[i].fingerprint = fingerprint
+                continue
+            }
+            let opened = now.subscribers.first { $0.client == client }?.badgeClearedAt
+            // One alert for one phone, also when it is paired with this Mac itself.
+            next.subscribers.removeAll {
+                $0.registration.deviceToken == registration.deviceToken && $0.registration.environment == registration.environment
+                    && $0.registration.effectiveTopic == registration.effectiveTopic
+            }
+            next.subscribers.append(Subscriber(registration: registration, fingerprint: fingerprint, revision: UUID(), updatedAt: Date(),
+                                               client: client, badgeClearedAt: opened))
+        }
+        guard next.subscribers.map(\.revision) != now.subscribers.map(\.revision) || next.subscribers.map(\.fingerprint) != now.subscribers.map(\.fingerprint) else { return }
         let revisions = Set(next.subscribers.map(\.revision))
         next.deliveries.removeAll { !revisions.contains($0.subscriberRevision) }
         do { try save(next) } catch { report(error.localizedDescription) }
@@ -554,6 +612,7 @@ actor RemoteNotifications {
                 if invalidToken {
                     next.subscribers.removeAll { $0.revision == subscriber.revision }
                     next.deliveries.removeAll { $0.subscriberRevision == subscriber.revision }
+                    if let client = subscriber.client { onInvalid?(client, subscriber.registration.deviceToken) }
                 } else if let index = next.deliveries.firstIndex(where: { $0.id == delivery.id }) {
                     if retry && delivery.attempts < 4 {
                         next.deliveries[index].attempts += 1
@@ -636,7 +695,7 @@ actor RemoteNotifications {
             "eventID": completion.id.uuidString,
             "sessionID": completion.sessionID.uuidString,
             "serverID": registration.serverID.uuidString,
-            "fingerprint": fingerprint,
+            "fingerprint": registration.mark ?? fingerprint,
             "kind": notice ? (completion.kind ?? "completion") : input ? (completion.kind ?? "input") : "completion",
             "topic": topic,
         ]

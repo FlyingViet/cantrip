@@ -145,6 +145,7 @@ enum ClusterSettings {
         AgentMemory.run(isCoordinatorSharing())
         TabMoves.shared.refresh()
         WatchInternetRoute.shared.clusterChanged()
+        RemoteControlServer.activeServer?.syncClusterPush()
         RemoteControlServer.activeServer?.publishMVCCSnapshot()
     }
 

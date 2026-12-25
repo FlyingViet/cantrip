@@ -156,7 +156,14 @@ final class TestDevice {
         ClusterRunner.shared.makeSession = make
         ClusterRunner.shared.manager = { manager }
         ClusterRunner.shared.runningProcess = { names in names.isEmpty ? nil : protectedProcess() }
-        server = RemoteControlServer(manager: manager)
+        // Never Apple: what would be sent is a line in the device's folder.
+        let alerts = folder.appendingPathComponent("alerts.jsonl")
+        server = RemoteControlServer(manager: manager, notifications: RemoteNotifications(send: { request in
+            let old = (try? Data(contentsOf: alerts)) ?? Data()
+            try (old + Data("\(request.url!.lastPathComponent) ".utf8) + (request.httpBody ?? Data()) + Data("\n".utf8)).write(to: alerts, options: .atomic)
+            return (Data(), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }))
+        manager.onAnyRunFinished = { [weak server] in server?.notifyCompletion(for: $0) } // As HostServices does.
         server.advertisesLANService = false
         server.start(port: port, token: token, servesLAN: false)
         ServiceRunner.shared.makeEndpoint = {

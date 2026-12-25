@@ -2577,6 +2577,7 @@
         "Sources/CantripCluster/ClusterClients.swift",
         "Sources/Cantrip/Cluster/ClusterClientKeys.swift",
         "Sources/Cantrip/RemoteControl/RemoteClusterRoutes.swift",
+        "Sources/Cantrip/RemoteNotifications.swift",
         "Tests/ClusterKernelTests/ClusterClientsXCTests.swift",
         "Tests/ClusterHostTests/ClusterClientKeysXCTests.swift",
         "Tests/ClusterHostTests/ClusterClientsTwoDevicesXCTests.swift"
@@ -2596,7 +2597,8 @@
       "proof": {
         "assertions": [
           "A client that paired with the main device signs in on every full member with its own key.",
-          "Removing one client ends its connections on every device; the others stay connected."
+          "Removing one client ends its connections on every device; the others stay connected.",
+          "Alerts go on from the device that took over, and Apple's key is sealed only to devices that can take over."
         ]
       }
     },
@@ -2848,8 +2850,10 @@
       "ownerPaths": [
         "Clients/CantripGatewayMac/windows/src/main/clusterClient.ts",
         "Clients/CantripGatewayMac/windows/src/main/host/cluster/clients.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/cluster/push.ts",
         "Clients/CantripGatewayMac/windows/tests/cluster-app.test.ts",
-        "Clients/CantripGatewayMac/windows/tests/cluster-clients-hosts.test.ts"
+        "Clients/CantripGatewayMac/windows/tests/cluster-clients-hosts.test.ts",
+        "Clients/CantripGatewayMac/windows/tests/cluster-push.test.ts"
       ],
       "navigation": "Settings › Devices › Paired devices on the main PC.",
       "driver": "shell-test",
@@ -2862,13 +2866,15 @@
           "--",
           "--run",
           "tests/cluster-app.test.ts",
-          "tests/cluster-clients-hosts.test.ts"
+          "tests/cluster-clients-hosts.test.ts",
+          "tests/cluster-push.test.ts"
         ]
       },
       "proof": {
         "assertions": [
           "The app reaches the next main device with the pairing from before.",
-          "A removed client is refused everywhere and the others stay connected."
+          "A removed client is refused everywhere and the others stay connected.",
+          "Alerts go on from the device that took over, to who asked for them and nobody else."
         ]
       }
     },

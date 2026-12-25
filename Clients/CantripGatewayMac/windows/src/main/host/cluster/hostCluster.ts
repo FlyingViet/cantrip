@@ -14,6 +14,7 @@ import { type DeviceKeyStore, loadOrCreate } from "./keyStore";
 import { defaultFetch, sanitizeId } from "./member";
 import { type ConfirmOwner, windowsHello } from "./ownerPresence";
 import type { ProbeReport } from "./probe";
+import { ClusterPush } from "./push";
 import { ClusterService } from "./service";
 import { ClusterSettings, type ClusterSettingsDeps } from "./settings";
 import { StandbyFeed } from "./standbyFeed";
@@ -47,6 +48,8 @@ export interface HostClusterOptions {
   clientGone(id: string): void;
   /** Tests: several hosts in one process each have a store at an address of their own. */
   voter?: VoterStoreOptions;
+  /** Tests: where alerts go instead of to Apple. */
+  push?: { origin: string; retryMs?: number };
   log?: (line: string) => void;
 }
 
@@ -57,6 +60,7 @@ export interface HostCluster {
   readonly feed: StandbyFeed;
   readonly voting: ClusterVoting;
   readonly clients: ClusterClients;
+  readonly push: ClusterPush;
   kernel(): ClusterKernel | null;
   status(now: number): unknown;
   /** `cantrip cluster` changed the files from its own process. */
@@ -118,10 +122,10 @@ export async function createHostCluster(options: HostClusterOptions): Promise<Ho
     },
     changed: () => {
       member.reload();
-      settings?.refresh();
+      refreshed();
       watchStandby();
     },
-    onChange: () => settings?.refresh(),
+    onChange: () => refreshed(),
     log: options.log,
     store: options.voter,
   });
@@ -146,13 +150,28 @@ export async function createHostCluster(options: HostClusterOptions): Promise<Ho
     log: options.log,
   });
   member.clients = clients;
+  const push = new ClusterPush({
+    kernel: open,
+    leads: () => {
+      const k = member.membership() ? null : open();
+      return k !== null && (!k.isReplicated || voting.leads);
+    },
+    key: () => loadOrCreate(keys),
+    ...options.push,
+    log: options.log,
+  });
+  /** What a change of the cluster means for the rest of this host. */
+  const refreshed = (): void => {
+    settings?.refresh();
+    push.share();
+  };
   settleRole();
   const service = new ClusterService({ kernel: open, found: () => {
       const m = member.membership();
       // One device is in one cluster: joins go to its coordinator.
       if (m) throw new ClusterError("member", `This device is in a cluster coordinated by ${m.cluster?.coordinatorName ?? "another device"}. Join there.`, 409);
       return found();
-    }, sign: (text) => sign(text, loadOrCreate(keys).secretKey), heard: (id, said, k) => voting.heard(id, said, k), clients, onChange: () => settings?.refresh() });
+    }, sign: (text) => sign(text, loadOrCreate(keys).secretKey), heard: (id, said, k) => voting.heard(id, said, k), clients, onChange: refreshed });
   const feed = new StandbyFeed({ kernel: open, service, key: () => loadOrCreate(keys), log: options.log });
   const watch = new SuccessionWatch({
     http: defaultFetch,
@@ -198,7 +217,7 @@ export async function createHostCluster(options: HostClusterOptions): Promise<Ho
     canVote: () => voting.store.binary !== null,
     log: options.log,
   });
-  settings.refresh();
+  refreshed();
   watchStandby();
   voting.refresh();
   return {
@@ -208,6 +227,7 @@ export async function createHostCluster(options: HostClusterOptions): Promise<Ho
     feed,
     voting,
     clients,
+    push,
     kernel: open,
     status: (now) => {
       const m = member.membership();
@@ -222,12 +242,13 @@ export async function createHostCluster(options: HostClusterOptions): Promise<Ho
         member.copy.drop();
         if (!open()) voting.erase();
       }
-      settings.refresh();
+      refreshed();
       watchStandby();
       voting.refresh();
     },
     close: () => {
       closed = true;
+      push.close();
       watch.stop();
       feed.close();
       voting.halt();

@@ -101,6 +101,31 @@ final class ClusterClientsXCTests: XCTestCase {
         XCTAssertEqual(k.clients().filter { $0.revokedAt == nil }.map(\.id), [b.id])
     }
 
+    func testWhereAClientsAlertsGoIsItsOwnAndEndsWithIt() throws {
+        let k = try kernel(), first = App(name: "First"), second = App(name: "Second"), b = try ClusterKernel(path: ":memory:")
+        func push(_ token: String, server: String = "S1") -> ClientPush {
+            .init(installationID: "I", serverID: server, deviceToken: token, environment: "production", topic: "t", mark: "0123456789abcdef", inputNeeded: true)
+        }
+        for app in [first, second] { try k.enrollClient(app.enrolment, via: .init(member: "desk-a", grant: "g"), now: t0) }
+        XCTAssertEqual(code { try k.setClientPush("app:none", push("aa")) }, "no-client")
+        try k.setClientPush(first.id, push("aa"))
+        try k.setClientPush(second.id, push("aa", server: "S2"))
+        XCTAssertEqual(k.clientPush().count, 2, "one phone, two saved servers")
+        try k.setLogging(true) // there is a copy only for a standby
+        let copy = try XCTUnwrap(try k.copy(after: nil))
+        try b.apply(try XCTUnwrap(JSONSerialization.jsonObject(with: JSONSerialization.data(withJSONObject: copy)) as? [String: Any]))
+        XCTAssertEqual(b.clientPush(), k.clientPush(), "the next coordinator has them")
+        // Set up again, the app has a new key: its old one no longer brings the same alert twice.
+        try k.setClientPush(second.id, push("aa"))
+        XCTAssertEqual(Array(k.clientPush().keys), [second.id])
+        // Enrolling again keeps it; a removal ends it.
+        try k.enrollClient(second.enrolment, via: .init(member: "desk-a", grant: "g2"), now: t0 + 1)
+        XCTAssertEqual(k.clientPush()[second.id], push("aa"))
+        _ = try revoke(k, second)
+        XCTAssertTrue(k.clientPush().isEmpty)
+        XCTAssertEqual(code { try k.setClientPush(second.id, push("bb")) }, "no-client")
+    }
+
     /// The next coordinator knows them: they are in the copy a standby keeps.
     func testTheStandbysCopyHasTheClients() throws {
         let a = try kernel(), b = try ClusterKernel(path: ":memory:"), first = App(name: "First"), second = App(name: "Second")

@@ -279,6 +279,104 @@ final class ClusterClientKeysXCTests: XCTestCase {
         XCTAssertTrue(way.answers.allSatisfy { $0 == 404 } && !way.answers.isEmpty, "taken; that tab doesn't exist there: \(way.answers)")
     }
 
+    private func registration(_ token: String, mark: String? = "0123456789abcdef") -> RemotePushRegistration {
+        .init(installationID: UUID(), serverID: UUID(), deviceToken: String(repeating: token, count: 32), environment: "production", inputNeeded: true, topic: RemotePushTopic.cantripAgent, mark: mark)
+    }
+
+    /// Apple's key goes to the devices that can take over, and the cluster knows where each client's alerts go.
+    func testThePushKeyIsSealedOnlyToWhoCanTakeOver() async throws {
+        let b = try await c.join(), other = try await c.join("desk-c"), app = ClientApp(), own = ClientApp(name: "Kitchen")
+        let apple = RemotePushConfiguration(keyID: "TESTKEY123", teamID: "TESTTEAM12", key: P256.Signing.PrivateKey())
+        func envelope() -> SecretEnvelope? { c.host.withKernel { $0.envelope(ClusterClientKeys.pushSecret) } ?? nil }
+        XCTAssertNil(main.sharePushKey(own: nil))
+        XCTAssertEqual(main.sharePushKey(own: apple), apple)
+        XCTAssertNil(envelope(), "nobody can take over yet")
+        let key = try c.host.deviceKey(), me = try XCTUnwrap(c.host.withKernel { $0.coordinatorId } ?? nil)
+        try c.host.withKernel { k in
+            var g = try k.grantFor("desk-b", roles: Array(Set(k.device("desk-b")!.roles + [.coordinator])).sorted(), signerId: me)
+            g.signature = ClusterCrypto.sign(try ClusterText.roleGrant(g, clusterId: k.clusterId!), secretKey: key.secretKey)
+            try k.grantRoles(g)
+        }
+        XCTAssertEqual(main.sharePushKey(own: apple), apple)
+        let sealed = try XCTUnwrap(envelope())
+        XCTAssertEqual(sealed.sealed.keys.sorted(), [me, "desk-b"].sorted())
+        XCTAssertEqual(main.sharePushKey(own: nil), apple, "without a file of its own it uses the cluster's")
+        XCTAssertEqual(envelope(), sealed, "nothing new, nothing written")
+        let there = try b.host.deviceKey(), elsewhere = try other.host.deviceKey()
+        let text = try XCTUnwrap(c.host.withKernel { try $0.openSecret(ClusterClientKeys.pushSecret, reader: ("desk-b", there)) })
+        XCTAssertTrue(String(decoding: text, as: UTF8.self).contains("TESTKEY123"))
+        XCTAssertThrowsError(try c.host.withKernel { try $0.openSecret(ClusterClientKeys.pushSecret, reader: ("desk-c", elsewhere)) })
+        let changed = RemotePushConfiguration(keyID: "TESTKEY456", teamID: "TESTTEAM12", key: P256.Signing.PrivateKey())
+        XCTAssertEqual(main.sharePushKey(own: changed), changed)
+        XCTAssertGreaterThan(try XCTUnwrap(envelope()).version, sealed.version)
+
+        _ = try await enroll(app, main)
+        _ = try await enroll(own, b.host.clients, token: "token-b")
+        await b.agent.beat()
+        let it = registration("ab")
+        try main.keepPush(it, for: app.id)
+        XCTAssertEqual(main.subscribers()?.registrations, [app.id: it])
+        try main.keepPush(registration("cd", mark: nil), for: app.id)
+        XCTAssertEqual(main.subscribers()?.registrations, [app.id: it], "an older app's stays on the Mac it registered with")
+        let theirs = try XCTUnwrap(b.host.clients.subscribers())
+        XCTAssertTrue(theirs.registrations.isEmpty)
+        XCTAssertEqual(theirs.clients, [app.id], "its own client keeps hearing from it")
+        let there2 = await code { try b.host.clients.keepPush(it, for: app.id) }
+        XCTAssertEqual(there2, "elsewhere")
+        XCTAssertNoThrow(try b.host.clients.keepPush(it, for: own.id))
+        main.forgetPush(app.id, "an older address")
+        XCTAssertEqual(main.subscribers()?.registrations.count, 1)
+        main.forgetPush(app.id, it.deviceToken)
+        XCTAssertEqual(main.subscribers()?.registrations.count, 0)
+    }
+
+    private actor Apple {
+        var got: [(token: String, mark: String)] = [], status = 200
+        func answer(_ r: URLRequest) -> (Data, HTTPURLResponse) {
+            let json = (try? JSONSerialization.jsonObject(with: r.httpBody ?? Data())) as? [String: Any]
+            got.append((String(r.url!.lastPathComponent.prefix(2)), (json?["cantrip"] as? [String: String])?["fingerprint"] ?? ""))
+            return (Data(#"{"reason":"Unregistered"}"#.utf8), HTTPURLResponse(url: r.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+        }
+        func refuse() { status = 410 }
+        func take() -> [String] { defer { got = [] }; return got.map { "\($0.token) \($0.mark)" }.sorted() }
+    }
+
+    /// The sender on a Mac takes over the cluster's list, and gives it up again.
+    func testTheClustersClientsHearFromWhoeverCoordinates() async throws {
+        let apple = Apple(), key = RemotePushConfiguration(keyID: "TESTKEY123", teamID: "TESTTEAM12", key: P256.Signing.PrivateKey())
+        let push = RemoteNotifications(file: c.dir.appendingPathComponent("push.json"), configuration: { key }, send: { await apple.answer($0) })
+        await push.activate(fingerprint: "token-of-this-mac")
+        let shared = registration("aa", mark: nil), alone = registration("bb", mark: "bbbbbbbbbbbbbbbb"), phone = registration("cc", mark: "cccccccccccccccc")
+        try await push.register(shared, fingerprint: "token-of-this-mac")
+        try await push.register(alone, fingerprint: "token-of-this-mac", client: "app:alone")
+        let lost = Gone()
+        func adopt(_ list: RemoteClusterSubscribers?) async { await push.adopt({ list }, onInvalid: { lost.add("\($0) \($1.prefix(2))") }) }
+        func alerts(_ count: Int) async throws -> [String] {
+            await push.enqueue(RemoteCompletion(id: UUID(), sessionID: UUID(), title: "Tab", summary: "Done", completedAt: Date()))
+            for _ in 0..<300 { if await apple.got.count >= count { break }; try await Task.sleep(for: .milliseconds(10)) } // check:allow-timer: the alerts are on their way
+            try await Task.sleep(for: .milliseconds(100)) // check:allow-timer: nothing more should come
+            return await apple.take()
+        }
+        let own = ["aa token-of-this-mac", "bb bbbbbbbbbbbbbbbb"]
+        await adopt(.init(registrations: ["app:phone": phone], clients: ["app:phone"]))
+        var got = try await alerts(3)
+        XCTAssertEqual(got, own + ["cc cccccccccccccccc"], "each by what its app knows")
+        await adopt(nil)
+        got = try await alerts(3)
+        XCTAssertEqual(got.count, 3, "nobody known to coordinate: as it was")
+        await push.activate(fingerprint: "new-token")
+        got = try await alerts(2)
+        XCTAssertEqual(got, ["bb bbbbbbbbbbbbbbbb", "cc cccccccccccccccc"], "a new pairing token ends only what used the old one")
+        await adopt(.init(registrations: [:], clients: ["app:phone"]))
+        got = try await alerts(1)
+        XCTAssertEqual(got, ["bb bbbbbbbbbbbbbbbb"], "another device coordinates")
+        await apple.refuse()
+        got = try await alerts(1)
+        XCTAssertEqual([got.count, lost.all.count], [1, 1])
+        XCTAssertEqual(lost.all, ["app:alone bb"])
+        await push.activate(fingerprint: nil)
+    }
+
     func testARemovalTheNewCoordinatorMissedComesBackFromAMember() async throws {
         let b = try await c.join(), app = ClientApp(), kept = ClientApp(name: "Laptop")
         for a in [app, kept] { _ = try await enroll(a, main) }

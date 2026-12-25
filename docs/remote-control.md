@@ -814,6 +814,12 @@ retry with backoff, and invalid Apple device tokens are removed. Alerts expire
 after an hour. APNs acceptance is not proof of device delivery, and a lost
 acknowledgement can still cause a repeated presentation despite collapse IDs.
 
+In a [cluster](cluster.md#paired-devices) the main device also keeps where each
+paired device's alerts go in the cluster's records, and passes the APNs key,
+sealed, to the devices that can take over. After a takeover the new main device
+sends the alerts and the others stay silent. A Mac's own `apns.json` counts
+before the cluster's key.
+
 The Mac must stay running with Remote enabled and internet access to Apple;
 the phone needs connectivity for push and LAN/Tailscale access to open the
 conversation. Focus, notification settings and OS scheduling affect presentation.

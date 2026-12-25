@@ -1472,6 +1472,16 @@ it (`Sources/Cantrip/RemoteControlServer.swift:572-576`, `:1033-1037`).
 - **Push follows the coordinator.** The push key becomes a cluster secret sealed
   to coordinator-capable members, and subscriptions live in the kernel, so
   notifications continue after a failover.
+- **How the alerts are built** (December 2026, both hosts). Where a client's
+  alerts go is in its row, so a removed client's go with it. Apple's key is the
+  sealed secret `cantrip.apns`, readable by the coordinator and the devices that
+  can take over; it is sealed again when that list changes, and nothing is
+  sealed while no device can take over. The coordinator alone sends to the
+  clients paired with it; a member sends only to those paired with itself. An
+  alert carries the mark the app registered instead of the sending device's
+  token, so the app knows it whichever device sent it. The key enters the
+  cluster only while a Mac that has it in `apns.json` coordinates. A Windows
+  coordinator sends no badge count.
 - **Certificates.** Each member serves its own name. Nothing needs a certificate
   to move.
 

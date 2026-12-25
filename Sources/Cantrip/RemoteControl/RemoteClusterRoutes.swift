@@ -12,6 +12,26 @@ extension RemoteControlServer {
         ClusterHost.shared.clients.caller(Self.bearer(header)).map { !$0.limited } ?? false
     }
 
+    /// What the cluster knows about alerts reaches the sender: the key, and who asked for them.
+    func syncClusterPush() {
+        let clients = ClusterHost.shared.clients
+        guard clients.isActive else { return RemotePushConfiguration.fromCluster = nil }
+        RemotePushConfiguration.fromCluster = clients.sharePushKey(own: try? .loadFile())
+        afterNotificationActivation { [notifications] in
+            await notifications.adopt({ clients.subscribers() }, onInvalid: { clients.forgetPush($0, $1) })
+        }
+    }
+
+    /// After a paired client's app turned its alerts on, or off (nil).
+    func keepClusterPush(_ registration: RemotePushRegistration?, for client: String?) throws {
+        guard let client else { return }
+        do { try ClusterHost.shared.clients.keepPush(registration, for: client) } catch {
+            let e = error as? ClusterError
+            throw RemotePushError(status: e?.status ?? 503, message: e?.message ?? "The cluster couldn't save that. Try again in a moment.")
+        }
+        syncClusterPush()
+    }
+
     private static func bearer(_ header: String?) -> String { header.flatMap { $0.hasPrefix("Bearer ") ? String($0.dropFirst(7)) : nil } ?? "" }
 
     func clientLANKeys() -> [String: String] { ClusterHost.shared.clients.lanKeys() }
@@ -249,6 +269,8 @@ extension RemoteControlServer {
     }
     #else
     func holdsPass(_ header: String?) -> Bool { false }
+    func syncClusterPush() {}
+    func keepClusterPush(_ registration: RemotePushRegistration?, for client: String?) throws {}
     func clientLANKeys() -> [String: String] { [:] }
     func webAppPolicy(_ request: HTTPRequest) -> String { Self.pagePolicy() }
     func clientTakes(_ request: HTTPRequest, on connection: RemoteRequestConnection) -> Bool {

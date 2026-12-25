@@ -31,6 +31,16 @@ public struct ClusterClient: Codable, Equatable, Sendable {
     }
 }
 
+/// Where a client's app hears about its tabs, whichever device coordinates. `mark` is what it recognises its alerts by.
+public struct ClientPush: Codable, Equatable, Sendable {
+    public var installationID, serverID, deviceToken, environment, topic, mark: String
+    public var inputNeeded: Bool
+    public init(installationID: String, serverID: String, deviceToken: String, environment: String, topic: String, mark: String, inputNeeded: Bool) {
+        (self.installationID, self.serverID, self.deviceToken, self.environment) = (installationID, serverID, deviceToken, environment)
+        (self.topic, self.mark, self.inputNeeded) = (topic, mark, inputNeeded)
+    }
+}
+
 /// A full member as a client reaches it.
 public struct ClientHost: Codable, Equatable, Sendable {
     public var id, name, url: String
@@ -146,6 +156,27 @@ public extension ClusterKernel {
         try db.transaction {
             for c in clients() where c.revokedAt == nil && keys.contains(c.publicKey) { try bury(c, now: now) }
         }
+    }
+
+    /// One app holds one key, so it has one registration. Nil: no more alerts.
+    func setClientPush(_ id: String, _ push: ClientPush?) throws {
+        try db.transaction {
+            guard clients().contains(where: { $0.id == id && $0.revokedAt == nil }) else {
+                throw ClusterError(code: "no-client", message: "That device is no longer paired.", status: 404)
+            }
+            // An app that was set up again has a new key, and its old one would bring every alert twice.
+            if let push {
+                for (other, p) in clientPush() where other != id && p.deviceToken == push.deviceToken && p.topic == push.topic && p.serverID == push.serverID {
+                    try db.run("UPDATE clients SET push = NULL WHERE id = ?", [.text(other)])
+                }
+            }
+            try db.run("UPDATE clients SET push = ? WHERE id = ?", [push.map { .text(Self.json($0)) } ?? .null, .text(id)])
+        }
+    }
+
+    func clientPush() -> [String: ClientPush] {
+        let rows = (try? db.rows("SELECT id, push FROM clients WHERE revoked_at IS NULL AND push IS NOT NULL")) ?? []
+        return Dictionary(uniqueKeysWithValues: rows.compactMap { r in Self.decode(ClientPush.self, r["push"]!.string).map { (r["id"]!.string, $0) } })
     }
 
     func clientHosts() -> [ClientHost] {

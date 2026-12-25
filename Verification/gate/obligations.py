@@ -1323,7 +1323,7 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "good for one device and one use; removed only by an owner, for good, with the token it knew; in the "
               "standby's copy; a member that is cut off serves its own only; a forwarded request that names no "
               "paired client, or was changed after it was signed, is refused; each client's LAN key opens the port and no "
-              "other does"),
+              "other does; its alerts end with it, and Apple's key is sealed only to who can take over"),
         suite("suite-cluster-clients-two-devices", ["ClusterClientsTwoDevicesXCTests"],
               "over HTTP on two hosts: a client signs in on both with its key, and its removal ends its open stream and "
               "its passes on both while another client's stream goes on; a request forwarded to the other host needs its name"),

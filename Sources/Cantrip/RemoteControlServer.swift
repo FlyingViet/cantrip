@@ -292,6 +292,7 @@ final class RemoteControlServer {
     private func activatePush(_ token: String) {
         activatedToken = token
         updateNotificationActivation(fingerprint: RemoteLANProtocol.tokenFingerprint(token))
+        syncClusterPush()
         updateLiveStatusActivation(fingerprint: RemoteLANProtocol.tokenFingerprint(token))
     }
 
@@ -517,12 +518,17 @@ final class RemoteControlServer {
     }
 
     func updateNotificationActivation(fingerprint: String?) {
+        afterNotificationActivation { [notifications] in await notifications.activate(fingerprint: fingerprint) }
+    }
+
+    /// One after the other, before any alert that is raised from now on.
+    func afterNotificationActivation(_ next: @escaping @Sendable () async -> Void) {
         notificationLifecycleLock.lock()
         defer { notificationLifecycleLock.unlock() }
         let previous = notificationLifecycleTask
         notificationLifecycleTask = Task {
             await previous?.value
-            await notifications.activate(fingerprint: fingerprint)
+            await next()
         }
     }
 

@@ -38,6 +38,9 @@ final class ClusterClientKeys: @unchecked Sendable {
     private var lanSent: [String]?
     private var notLeading: UInt64?
 
+    /// Apple's key as it was last opened, by the signature of its envelope: opening it writes to the records.
+    private var openedPush: (envelope: String, key: RemotePushConfiguration)?
+
     private struct Role {
         var me, cluster: String
         var epoch: Int
@@ -220,6 +223,87 @@ final class ClusterClientKeys: @unchecked Sendable {
     func lanKeys() -> [String: String] {
         guard let r = role() else { return [:] }
         return Dictionary(uniqueKeysWithValues: r.clients.compactMap { c in (try? accepted(r, c.id)).flatMap { _ in lanKey(c.id) }.map { (c.id, $0) } })
+    }
+
+    // MARK: Alerts
+
+    static let pushSecret = "cantrip.apns"
+    private struct PushKey: Codable { var keyID, teamID, privateKey: String }
+
+    /// Who hears from this device. A member leaves the coordinator's clients to the coordinator, and keeps those
+    /// that paired with it alone.
+    func subscribers() -> RemoteClusterSubscribers? {
+        guard let r = role() else { return nil }
+        let main = Set(r.clients.filter(\.main).map(\.id))
+        if member?.membership != nil { return .init(registrations: [:], clients: main) }
+        guard r.leads, let rows = host.withKernel({ $0.clientPush() }) else { return nil }
+        return .init(registrations: rows.compactMapValues { p in
+            guard let app = UUID(uuidString: p.installationID), let server = UUID(uuidString: p.serverID) else { return nil }
+            let it = RemotePushRegistration(installationID: app, serverID: server, deviceToken: p.deviceToken, environment: p.environment,
+                                            inputNeeded: p.inputNeeded, topic: p.topic, mark: p.mark)
+            return it.isValid ? it : nil
+        }, clients: main.union(rows.keys))
+    }
+
+    /// The cluster keeps a client's registration, so that the next coordinator has it. Nil: no more alerts.
+    func keepPush(_ registration: RemotePushRegistration?, for client: String) throws {
+        guard let r = role(), registration == nil || registration?.mark != nil else { return }
+        let elsewhere = ClusterError(code: "elsewhere", message: "Another device coordinates the cluster now. Try again in a moment.", status: 503)
+        if member?.membership != nil {
+            // Paired with this member alone: nobody else needs to know.
+            guard r.clients.first(where: { $0.id == client })?.main != true else { throw elsewhere }
+            return
+        }
+        guard r.leads else { throw elsewhere }
+        _ = try host.withKernel { k in
+            try k.setClientPush(client, registration.map {
+                ClientPush(installationID: $0.installationID.uuidString, serverID: $0.serverID.uuidString, deviceToken: $0.deviceToken,
+                           environment: $0.environment, topic: $0.effectiveTopic, mark: $0.mark ?? "", inputNeeded: $0.inputNeeded == true)
+            })
+        }
+    }
+
+    /// Apple no longer knows this address. The app may have registered another one meanwhile.
+    func forgetPush(_ client: String, _ deviceToken: String) {
+        guard member?.membership == nil, role()?.leads == true else { return }
+        do {
+            _ = try host.withKernel { k in
+                if k.clientPush()[client]?.deviceToken == deviceToken { try k.setClientPush(client, nil) }
+            }
+        } catch { Log.write("cluster-push: an address Apple refused couldn't be removed: \(error.localizedDescription)") }
+    }
+
+    /// On the coordinator: Apple's key, sealed to it and to those that can take over, and to nobody else. `own` is
+    /// the one from this Mac's file, which counts first. Returns the one to use.
+    func sharePushKey(own: RemotePushConfiguration?) -> RemotePushConfiguration? {
+        guard member?.membership == nil, let r = role(), r.leads, let key = try? host.deviceKey() else { return own }
+        do {
+            return try host.withKernel { k -> RemotePushConfiguration? in
+                let me = (id: r.me, key: key), envelope = k.envelope(Self.pushSecret), others = k.successors().map(\.deviceId)
+                let held = envelope.flatMap { openPushKey($0, k, me) }
+                guard let value = own ?? held else { return nil }
+                let readers = Set([r.me] + others)
+                // Nothing to keep before another device can take over.
+                guard envelope != nil || !others.isEmpty, held != value || envelope.map({ Set($0.sealed.keys) }) != readers else { return value }
+                let text = try JSONEncoder().encode(PushKey(keyID: value.keyID, teamID: value.teamID, privateKey: value.key.pemRepresentation))
+                let sealed = try k.putSecret(Self.pushSecret, value: [UInt8](text), scope: SecretScope(devices: readers.sorted()), writer: me)
+                lock.withLock { openedPush = (sealed.signature, value) }
+                return value
+            } ?? own
+        } catch {
+            Log.write("cluster-push: the key couldn't be passed on: \(error.localizedDescription)")
+            return own
+        }
+    }
+
+    private func openPushKey(_ envelope: SecretEnvelope, _ k: ClusterKernel, _ me: (id: String, key: DeviceKeyPair)) -> RemotePushConfiguration? {
+        if let opened = lock.withLock({ openedPush }), opened.envelope == envelope.signature { return opened.key }
+        guard let bytes = try? k.openSecret(Self.pushSecret, reader: me), let p = try? JSONDecoder().decode(PushKey.self, from: Data(bytes)),
+              [p.keyID, p.teamID].allSatisfy({ $0.range(of: "^[0-9A-Z]{10}$", options: .regularExpression) != nil }),
+              let key = try? P256.Signing.PrivateKey(pemRepresentation: p.privateKey) else { return nil }
+        let value = RemotePushConfiguration(keyID: p.keyID, teamID: p.teamID, key: key)
+        lock.withLock { openedPush = (envelope.signature, value) }
+        return value
     }
 
     // MARK: Between the members

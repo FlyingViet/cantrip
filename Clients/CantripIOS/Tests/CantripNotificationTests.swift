@@ -121,6 +121,7 @@ final class CantripNotificationTests: XCTestCase {
                     XCTAssertEqual(body["environment"] as? String, "development")
                     XCTAssertEqual(body["inputNeeded"] as? Bool, true)
                     XCTAssertEqual(body["topic"] as? String, CantripNotifications.cantripAgentTopic)
+                    XCTAssertEqual(body["mark"] as? String, self.fingerprint("paired-a"), "what it takes alerts by, whichever device sends them")
                 }
             }
             return (200, self.ready)

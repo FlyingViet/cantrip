@@ -132,6 +132,8 @@ The iPhone and iPad apps, Familiar, the Home window and the Windows app do this 
 
 The browser page goes on with the new main device too, without a reload, when both devices use their Tailscale addresses. It keeps a copy of itself, so a reload also works while the device it came from is away. Its key can't be read out of the browser.
 
+Alerts go on too: the new main device sends them, without a new sign-up on the phone. For that the main device passes [Apple's key](remote-control.md) on, sealed, to the devices that can take over and to no other. A Mac with that key has to have been the main device once since they were added.
+
 Not yet: the Familiar page in a browser, widgets, Live Activities and the Watch still use the device they were paired with.
 
 ## Settings scopes

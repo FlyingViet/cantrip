@@ -5,6 +5,7 @@ import { generateKeyPairSync, randomUUID, sign as nodeSign } from "node:crypto";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { WindowsHostServer } from "../src/main/host/server";
+import type { HostBackendRuntime } from "../src/main/host/backends";
 import { addressBytes, isRefusedAddress } from "../src/main/host/cluster/adoption";
 import type { LocalAddress } from "../src/main/host/cluster/adoptionNetwork";
 import { runClusterCli, clusterPaths, type ClusterCliIO } from "../src/main/host/cluster/clusterCli";
@@ -63,6 +64,9 @@ export class TestHost {
   adoption: NonNullable<ClusterSettingsDeps["adoption"]> = {};
   /** Its vote, where a test wants voters: no store otherwise, whatever this computer has. */
   voter: VoterStoreOptions = { binary: null };
+  /** Who answers prompts, and where alerts go, where a test wants either. */
+  runtime?: HostBackendRuntime;
+  push?: { origin: string; retryMs?: number };
   /** Kept over a restart when it isn't 0. */
   port = 0;
   readonly logs: string[] = [];
@@ -85,6 +89,7 @@ export class TestHost {
       dataDir: this.dir,
       secretBox: plainBox,
       loopbackPortOverride: this.port,
+      ...(this.runtime ? { backendRuntime: this.runtime } : {}),
       log: (line) => void this.logs.push(line),
       detectTailscale: async () => {
         this.tailscaleAsked += 1;
@@ -94,6 +99,7 @@ export class TestHost {
       clusterOverrides: {
         adoption: this.adoption,
         voter: this.voter,
+        ...(this.push ? { push: this.push } : {}),
         keyStore: this.keyStore,
         workersFile: this.workersFile,
         confirmOwner: async (reason) => {

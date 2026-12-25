@@ -347,6 +347,7 @@ extension RemoteControlServer {
                         do { registration = try JSONDecoder().decode(RemotePushRegistration.self, from: request.body) }
                         catch { throw RemotePushError(status: 400, message: "Invalid notification registration.") }
                         try await notifications.register(registration, fingerprint: fingerprint, client: connection.client)
+                        try keepClusterPush(registration, for: connection.client)
                         statusTopic = registration.effectiveTopic
                     } else if request.method == "DELETE" {
                         struct Removal: Decodable { let installationID: UUID; let serverID: UUID; var topic: String? = nil }
@@ -360,6 +361,7 @@ extension RemoteControlServer {
                                                            serverID: removal.serverID,
                                                            fingerprint: fingerprint,
                                                            topic: removal.topic)
+                        try keepClusterPush(nil, for: connection.client)
                         statusTopic = removal.topic ?? statusTopic
                     }
                     let status = await notifications.status(topic: statusTopic)

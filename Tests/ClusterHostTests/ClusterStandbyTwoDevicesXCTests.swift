@@ -1,4 +1,5 @@
 import CantripCluster
+import CryptoKit
 import XCTest
 @testable import Cantrip
 
@@ -39,19 +40,57 @@ final class ClusterStandbyTwoDevicesXCTests: TwoDevicesTestCase {
         return ClusterKernel.exists(file) ? try? ClusterKernel(path: file) : nil
     }
 
+    /// The alerts a device has sent: whom to, and what the app recognises them by.
+    private func alerts(_ device: String) -> [(to: String, mark: String, body: String)] {
+        ((try? String(contentsOf: dir.appendingPathComponent("\(device)/alerts.jsonl"), encoding: .utf8)) ?? "").split(separator: "\n").compactMap { line in
+            guard let cut = line.firstIndex(of: " "), let json = try? JSONSerialization.jsonObject(with: Data(line[cut...].utf8)) as? [String: Any],
+                  let mark = (json["cantrip"] as? [String: String])?["fingerprint"] else { return nil }
+            return (String(line[..<cut]), mark, ((json["aps"] as? [String: Any])?["alert"] as? [String: String])?["body"] ?? "")
+        }
+    }
+
+    /// A phone pairs with this device and turns its alerts on.
+    private func phoneWithAlerts(_ address: String, mark: String) async throws {
+        let app = ClientApp()
+        func post(_ path: String, _ body: [String: Any], bearer: String) async throws -> [String: Any] {
+            var r = URLRequest(url: URL(string: "http://127.0.0.1:\(device.port)/api/v1/\(path)")!, timeoutInterval: 20)
+            (r.httpMethod, r.httpBody) = ("POST", try JSONSerialization.data(withJSONObject: body))
+            r.setValue("Bearer \(bearer)", forHTTPHeaderField: "authorization")
+            let (data, response) = try await URLSession.shared.data(for: r)
+            XCTAssertEqual((response as! HTTPURLResponse).statusCode, 200, "\(path): \(String(decoding: data, as: UTF8.self))")
+            return try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+        }
+        _ = try await post("clients", try app.enrolment(try await post("clients/challenge", [:], bearer: "")), bearer: device.token)
+        let session = try await post("clients/session", try app.session(try await post("clients/challenge", [:], bearer: "")), bearer: "")
+        let said = try await post("notifications", ["installationID": UUID().uuidString, "serverID": UUID().uuidString, "deviceToken": address, "environment": "production",
+                                                    "topic": RemotePushTopic.cantripAgent, "inputNeeded": true, "mark": mark], bearer: try XCTUnwrap(session["pass"] as? String))
+        XCTAssertEqual(said["configured"] as? Bool, true)
+    }
+
     func testTheStandbyTakesOverAndTheOldOneStepsDownWithItsOwnChangesKept() async throws {
         let me = me
+        let file = RemotePushConfiguration.file, pem = file.deletingLastPathComponent().appendingPathComponent("key.p8")
+        XCTAssertTrue(file.path.contains("cantrip-xctest-home-"), "never this Mac's own key")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try P256.Signing.PrivateKey().pemRepresentation.write(to: pem, atomically: true, encoding: .utf8)
+        try JSONSerialization.data(withJSONObject: ["keyID": "TESTKEY123", "teamID": "TESTTEAM12", "privateKeyPath": pem.path]).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let phone = String(repeating: "ab", count: 32), mark = "0123456789abcdef"
+        try await phoneWithAlerts(phone, mark: mark)
         XCTAssertFalse(host.withKernel { $0.isLogging }!, "no standby, nothing recorded")
         XCTAssertNil(read("standby.sqlite"))
         let tab = try device.tab(in: try repository("standby")), secret = try device.tab(in: try repository("private"))
         TabPin.pin(secret.id, "It used Mail, which stays on this device.")
         tab.submit("What do the notes say?")
         try await wait("the turn") { !tab.isStreaming && tab.messages.count >= 2 }
+        try await wait("its alert", seconds: 10) { self.alerts("a").contains { $0.to == phone && $0.mark == mark } }
 
         // The probe that says where desk-b is, then the copy.
         try host.withKernel { try $0.requestProbe(self.other) }
         try await wait("its address") { self.host.withKernel { $0.device(self.other).flatMap(Succession.address) } ?? nil != nil }
         try makeStandby(other)
+        XCTAssertEqual(host.withKernel { $0.envelope(ClusterClientKeys.pushSecret)?.sealed.keys.sorted() }, [me, other].sorted(), "Apple's key, for the two that can coordinate")
+        try FileManager.default.removeItem(at: file) // From here on only the cluster has it.
         await ClusterSettings.probeSelf()
         try await wait("the tab's copy there") { TabShips.manifest(self.host).keys.contains(tab.id.uuidString) && FileManager.default.fileExists(atPath: self.theirs.appendingPathComponent("standby/\(tab.id.uuidString)/ship.json").path) }
         XCTAssertNil(TabShips.manifest(host)[secret.id.uuidString], "what read private data never leaves")
@@ -71,6 +110,9 @@ final class ClusterStandbyTwoDevicesXCTests: TwoDevicesTestCase {
         try await wait("the promotion") { self.read("kernel.sqlite")?.coordinatorId == self.other }
         try await wait("the tab going on there", seconds: 60) { self.read("kernel.sqlite")?.session(tab.id.uuidString).deviceId == self.other }
         XCTAssertTrue(device.manager.sessions.contains { $0.id == tab.id })
+        XCTAssertTrue(alerts("b").isEmpty, "nothing finished there yet: \(alerts("b"))")
+        try JSONSerialization.data(withJSONObject: ["id": tab.id.uuidString, "send": "And now?"]).write(to: there.appendingPathComponent("change"), options: .atomic)
+        try await wait("an alert from desk-b", seconds: 30) { self.alerts("b").contains { $0.to == phone && $0.mark == mark && !$0.body.isEmpty } }
         let after = try XCTUnwrap(read("kernel.sqlite"))
         XCTAssertEqual(after.coordinatorEpoch, 2)
         XCTAssertEqual(after.holds(now: ClusterSettings.now()).map(\.reason), ["before the split"])
@@ -104,6 +146,9 @@ final class ClusterStandbyTwoDevicesXCTests: TwoDevicesTestCase {
         XCTAssertEqual(host.withKernel { $0.coordinatorEpoch }, 3)
         try await wait("the tab back here", seconds: 60) { self.device.manager.sessions.contains { $0.id == tab.id } }
         XCTAssertTrue(device.manager.sessions.first { $0.id == tab.id }!.messages.contains { $0.text.contains("remember standby") }, "with its conversation")
+        let sent = alerts("a").count
+        device.manager.sessions.first { $0.id == tab.id }!.submit("Still here?")
+        try await wait("an alert from desk-a, with the cluster's key", seconds: 30) { self.alerts("a").dropFirst(sent).contains { $0.to == phone && $0.mark == mark } }
         // Started again it asks first, and is a member before anything runs there.
         try Self.shared!.start()
         try await wait("desk-b to join again", seconds: 60) { ClusterRelay.shared.isOnline(self.other) && self.read("kernel.sqlite") == nil }

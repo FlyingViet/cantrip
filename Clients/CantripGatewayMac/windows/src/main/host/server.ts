@@ -60,7 +60,7 @@ export interface WindowsHostOptions {
   /** Tests: this computer's Tailscale address, instead of asking Tailscale. */
   detectTailscale?: typeof detectTailscaleDNSName;
   /** Tests: where the cluster keeps its key and who confirms, instead of Credential Manager and Windows Hello. */
-  clusterOverrides?: Partial<Pick<HostClusterOptions, "keyStore" | "confirmOwner" | "workersFile" | "probe" | "adoption" | "voter">>;
+  clusterOverrides?: Partial<Pick<HostClusterOptions, "keyStore" | "confirmOwner" | "workersFile" | "probe" | "adoption" | "voter" | "push">>;
   /** The window with this PC's adoption code, while it shows one. */
   showAdoption?: (state: ScreenState) => void;
   /** Tells the owner at this PC what a phone did from elsewhere. */
@@ -165,6 +165,7 @@ export class WindowsHostServer {
       runtime,
       this.monitor,
     );
+    this.sessions.setOnAlert((alert) => this.cluster?.push.tell(alert));
     this.autonomy = new HostAutonomyEngine(options.dataDir);
     this.home = new HostHomeEngine(
       options.dataDir,
@@ -574,6 +575,27 @@ export class WindowsHostServer {
       if (caller?.limited && !(method === "GET" && ["/api/v1/cluster/status", "/api/v1/cluster/members"].includes(pathname))) {
         this.sendJSON(req, res, 503, { error: `${this.configStore.current.hostName || hostname()} hasn't heard from the device that coordinates for a while, so it can't check that this device is still paired.`, code: "cut-off" });
         return;
+      }
+
+      if (pathname === "/api/v1/notifications" || pathname === "/api/v1/notifications/opened") {
+        // Only a coordinator with a cluster sends alerts from Windows, to clients with a key of their own.
+        const push = this.cluster?.clients.active ? this.cluster.push : null;
+        if (!push) return this.sendError(req, res, 404, "Not found.");
+        const clear = method === "DELETE", opened = pathname.endsWith("/opened");
+        if (method === "GET" && !opened) return this.sendJSON(req, res, 200, push.status());
+        if (method !== "POST" && (!clear || opened)) return this.sendError(req, res, 405, "Method not allowed.");
+        const body = await this.readJSON(req, 4096), { pushRegistration } = await import("./cluster/push.js");
+        if (opened) return this.sendJSON(req, res, 200, { badge: 0 });
+        if (!caller) return this.sendError(req, res, 409, "Update the app to get alerts from this PC.");
+        const to = clear ? null : pushRegistration(body);
+        if (!clear && !to) return this.sendError(req, res, 400, "Invalid notification registration.");
+        try {
+          push.register(caller.client.id, to);
+        } catch (e) {
+          const { status, message } = e as { status?: number; message: string };
+          return this.sendError(req, res, status ?? 503, status ? message : "The cluster couldn't save that. Try again in a moment.");
+        }
+        return this.sendJSON(req, res, 200, push.status());
       }
 
       if (pathname === "/api/v1/cluster/members" && method === "GET") {

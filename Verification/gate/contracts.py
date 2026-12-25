@@ -773,6 +773,15 @@ CONTRACTS = [
         ("Sources/Cantrip/Settings.swift", "CantripPaths.isXCTestHost || exists", "exists"),
     ),
     Contract(
+        "contract-tests-never-use-the-live-push-key",
+        "a test process looks for Apple's push key in its own scratch home, so a throwaway cluster is never given this "
+        "Mac's real one, and the test devices write their alerts to a file instead of sending them",
+        [("Sources/Cantrip/RemoteNotifications.swift",
+          ["static let file = (CantripPaths.xctestHomeDirectory ?? FileManager.default.homeDirectoryForCurrentUser)"]),
+         ("Tests/ClusterHostTests/TwoDevices.swift", ["notifications: RemoteNotifications(send: { request in"])],
+        ("Sources/Cantrip/RemoteNotifications.swift", "CantripPaths.xctestHomeDirectory ?? FileManager", "FileManager"),
+    ),
+    Contract(
         "contract-standby-hang-up-is-noticed",
         "both hosts drop a standby's waiting request when its connection closes, so the main device asks at once whether the standby took over; both live hand-over tests allow 15 seconds",
         [("Sources/Cantrip/Cluster/StandbyFeed.swift", ["onGone? { [weak self] in self?.forget(mine.id) }"]),

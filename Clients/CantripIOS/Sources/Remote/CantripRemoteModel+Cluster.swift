@@ -25,7 +25,12 @@ extension CantripRemoteModel {
                 api.proof = proof
                 return try await api.ask(path, body: body)
             },
-            save: { try? profiles.saveClusterPairing($0, for: id) },
+            save: { [weak self] pairing in
+                let first = pairing != nil && profiles.servers.first { $0.id == id }.map { profiles.clusterPairing(for: $0) == nil } == true
+                try? profiles.saveClusterPairing(pairing, for: id)
+                // Under its own key, the cluster keeps where to send this app's alerts.
+                if first { self?.refreshCompletionNotificationRegistration(force: true) }
+            },
             onMove: { [weak self] in self?.clusterMoved() }
         ))
         followedDevice = clusterFollower?.device
