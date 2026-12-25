@@ -186,6 +186,27 @@ final class RemoteRequestConnection {
     var onKeepAliveCycleComplete: (() -> Void)?
     /// Invoked on `queue` once the connection transitions to `.closed` so connection tables stay exact.
     var onClosed: (() -> Void)?
+    /// Whose request this is: a paired client's ID, "token" for the shared pairing token, nil for this Mac's own app
+    /// or nobody known. On `queue`, before the request is routed.
+    var caller: String?
+    /// The paired client's ID, when it came with a key of its own.
+    var client: String? { caller.flatMap { $0.hasPrefix("app:") ? $0 : nil } }
+    /// `X-Cantrip-Coordinator` for such a client: who coordinates, as this device knows it.
+    var coordinator: String?
+    /// Invoked on `queue` with the socket when a stream takes it over.
+    var onDetached: ((NWConnection) -> Void)?
+
+    /// Ends the connection. A request still at work gets its answer first: it may be the one that removed the client.
+    func closeAfterAnswer() {
+        queue.async { [self] in
+            guard idleTimer != nil || requestReadTimer != nil else {
+                keepAliveLock.withLock { _allowsKeepAlive = false }
+                closeRequested = true
+                return
+            }
+            closeImmediately()
+        }
+    }
 
     var allowsKeepAlive: Bool {
         keepAliveLock.withLock { _allowsKeepAlive }
@@ -471,6 +492,7 @@ final class RemoteRequestConnection {
             onKeepAliveCycleComplete = nil
             let closedHandler = onClosed
             onClosed = nil
+            onDetached?(socket)
             socket.stateUpdateHandler = nil
             trace.response(status: status, bytes: 0)
             trace.report(outcome: outcome, terminal: true)

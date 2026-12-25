@@ -1346,7 +1346,11 @@ Forwarding has rules of its own:
   The client's token is never used between members.
 - A forwarded request carries the client's identity as a claim signed by the
   member that authenticated it, and the receiver checks the client is still
-  paired. A member cannot invent requests on a client's behalf.
+  paired. The claim proves which member said so, not that the client asked: a
+  compromised full member could invent requests for a client it serves, and a
+  compromised coordinator for any client. Clients talk to the coordinator
+  directly whenever they reach it, which keeps such claims rare. *Not built
+  yet* (December 2026): members still forward with their own identity only.
 - The member-to-member listener is separate from the client API, bound only to
   the routes members use, and absent until a device has joined a cluster.
 - Joining a cluster never turns on remote control or the LAN listener on a
@@ -1410,6 +1414,20 @@ it (`Sources/Cantrip/RemoteControlServer.swift:572-576`, `:1033-1037`).
   device key the Watch already has, before any second member serves clients.
   That allows one device to be revoked without re-pairing the rest, and it is
   what signs a device-join approval ([section 10.2](#102-trust)).
+- **How it is built** (December 2026, both hosts). A client signs a challenge
+  that is good once, for one minute, on the device that gave it, and gets a pass
+  for that device that ends after an hour or with a restart. To enrol its key it
+  also shows the shared token of the device it paired with, so an updated client
+  does it by itself. Whoever holds the token can therefore still add a client
+  until the owner replaces the token; Settings › Devices lists every client.
+  Paired with the coordinator, a client may use every full member; paired with
+  another member, only that one, also after that member becomes the coordinator.
+- **Removing one client** takes an owner's signature. Its key is refused for
+  good, its connections and notifications end, and each device whose token it
+  knew replaces that token; clients with a key of their own notice nothing. A
+  member that missed the removal hears of it at its next check-in. A member that
+  hasn't heard its coordinator for five minutes stops serving the cluster's
+  clients except those paired with it, because it can't know who was removed.
 - **The shared token is not spread around.** Handing today's one token to every
   member would let a single compromised member act as any client and
   impersonate other members on the LAN. Through phases 1 and 2 only the one

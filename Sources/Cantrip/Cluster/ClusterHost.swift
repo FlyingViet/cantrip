@@ -20,6 +20,8 @@ final class ClusterHost: @unchecked Sendable {
     private let deviceName: () -> String
     /// This device's vote. Idle, without a file or a timer, until an owner wants voters.
     let voting = ClusterVoting()
+    /// Paired clients with a key of their own.
+    let clients = ClusterClientKeys()
 
     init(kernelPath: String = CantripPaths.appSupport("cluster/kernel.sqlite").path,
          keyStore: ClusterKeyStore = .standard,
@@ -28,6 +30,7 @@ final class ClusterHost: @unchecked Sendable {
         self.keyStore = keyStore
         self.deviceName = deviceName
         voting.host = self
+        clients.host = self
     }
 
     var hasCluster: Bool { ClusterKernel.exists(kernelPath) }
@@ -222,7 +225,19 @@ final class ClusterHost: @unchecked Sendable {
                   let got = try UpgradePackage.read(String(parts[1]), index) else { throw ClusterError(code: "no-build", message: "No such build.", status: 404) }
             return Reply(status: 200, body: ["data": got.data.base64EncodedString(), "parts": got.parts])
         }
+        var clientsChanged = false
+        defer { if clientsChanged { clients.changed() } } // After the lock: it reads the kernel again.
         return try lock.withLock {
+            // A client that paired with this member brings its key: it is taken on that member only.
+            if method == "POST", sub == "client" {
+                guard device.tier == .member else { throw ClusterError(code: "tier", message: "Only full members have paired devices.", status: 403) }
+                guard let grant = json["grant"] as? String, grant.range(of: "^[0-9a-f]{24}$", options: .regularExpression) != nil else {
+                    throw ClusterError(code: "bad-request", message: "Malformed request.")
+                }
+                try k.enrollClient(ClusterClients.checkEnroll(json, cluster: k.clusterId ?? "", member: device.id), via: .init(member: device.id, grant: grant), now: now)
+                clientsChanged = true
+                return Reply(status: 200, body: [:])
+            }
             if method == "POST", sub == "heartbeat" {
                 if let probe = json["probe"] as? [String: Any] {
                     let details = (try? JSONSerialization.data(withJSONObject: probe["details"] ?? [:])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
@@ -242,6 +257,7 @@ final class ClusterHost: @unchecked Sendable {
                     // Only the device the command was for can finish it.
                     if k.commandResult(id) != nil { finish(id, result) }
                 }
+                if device.tier == .member { clientsChanged = try clients.heard(device.id, json["clients"], k, now: now) }
                 try k.tick(now)
                 let me = k.device(device.id)!
                 let secrets = k.secretList().filter { $0.recipients.contains(device.id) }.map { ["name": $0.name, "version": $0.version] as [String: Any] }
@@ -268,6 +284,8 @@ final class ClusterHost: @unchecked Sendable {
                         ["key": row.key, "value": row.value, "revision": row.revision, "signerId": row.signerId ?? NSNull(), "signature": row.signature ?? NSNull()]
                     }
                     body["approvers"] = k.approvers().map { ["id": $0.id, "name": $0.name, "publicKey": $0.publicKey, "nonce": $0.nonce, "signerId": $0.signerId, "signature": $0.signature] }
+                    body["clients"] = k.clients().map(\.json)
+                    body["hosts"] = k.clientHosts().map(\.json)
                     body["commands"] = k.pendingCommands(device.id, now: now).compactMap { command -> [String: Any]? in
                         guard let inner = (try? JSONSerialization.jsonObject(with: Data(command.body.utf8))) as? [String: Any] else { return nil }
                         waitLock.withLock { delivered = delivered.suffix(50) + [command.id] }

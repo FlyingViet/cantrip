@@ -11,6 +11,7 @@ import { fileKeyStore, loadOrCreate, type DeviceKeyStore } from "./keyStore";
 import { openEnvelope, type SecretEnvelope } from "./secrets";
 import { CLUSTER_PROTOCOL_VERSION, requestAuthText, type DeviceTier, type Role } from "./protocol";
 import { probeLocal, type ProbeReport } from "./probe";
+import type { ClientHost, ClusterClient } from "./clients";
 import { askLeader, readCandidates, type Candidate } from "./leader";
 import { writePrivate } from "./privateFile";
 export { writePrivate };
@@ -39,6 +40,9 @@ export interface Membership {
   candidates?: Candidate[];
   /** Keys of the coordinators this device followed before, by ID: their grants lead to the next one. */
   followed?: Record<string, string>;
+  /** Full members only: the paired clients with a key of their own, removed ones too, and where clients find each member. */
+  clients?: ClusterClient[];
+  hosts?: ClientHost[];
 }
 
 const leaderOf = (m: Membership) => (m.cluster ? { id: m.cluster.coordinatorId, name: m.cluster.coordinatorName, key: m.cluster.coordinatorKey } : m.leader);

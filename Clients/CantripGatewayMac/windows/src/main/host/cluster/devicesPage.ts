@@ -2,6 +2,7 @@
 // with the fields it already has. `devicesSections` is pure; the macOS host's ClusterDevicesPage
 // builds the same sections and both are checked against Tests/Fixtures/cluster/devices-page.json.
 import { fingerprint } from "./crypto";
+import { type ClusterClient, clientsOf } from "./clients";
 import type { ClusterKernel } from "./kernel";
 import type { ServiceData } from "./services";
 import { upgradeIsOpen, type ClusterUpgrade, type UpgradeDevice } from "./upgrade";
@@ -28,6 +29,7 @@ export interface DevicesView {
   requests: Array<{ id: string; name: string; publicKey: string; tailnetNode: string; tier: string; roles: string[]; nonce: string; expiresAt: number }>;
   approvers: Array<{ id: string; name: string; publicKey: string }>;
   approverRequests: Array<{ id: string; name: string; publicKey: string; attested?: boolean }>;
+  clients?: ClusterClient[];
   secrets: Array<{ name: string; version: number; scope: { devices?: string[]; roles?: string[]; allMembers?: boolean }; recipients: string[]; pending: string[] }>;
   audit: Array<{ seq: number; secret: string; version: number; device: string; job: string; at: number }>;
   auditProblem: string;
@@ -316,6 +318,17 @@ export function devicesSections(v: DevicesView): Json[] {
   if (!v.local) approvers.push(signed("cluster.enroll", "Use This Device to Approve…", { kind: "enroll", host: coordinator }));
   if (approvers.length) sections.push({ id: "approvers", title: "Who can approve", footer: `${coordinator} can always approve. Another device signs with its own Face ID, Touch ID or Windows Hello key.`, fields: approvers, scopeLabel: "All devices" });
 
+  // Paired clients
+  if (v.clients?.length) {
+    const fields: Json[] = [];
+    for (const c of v.clients) {
+      const where = c.main ? "Reaches every device" : `Reaches ${c.via.map((x) => nameOf(x.member)).join(", ")}`;
+      fields.push(info(`cluster.client.${c.id}`, c.name, `${where} · paired ${ago(v.now - c.createdAt)} · key ${fingerprint(c.publicKey)}`));
+      fields.push(signed(`cluster.unpair.${c.id}`, `Remove ${c.name}…`, { kind: "revoke", id: c.id, name: c.name, publicKey: c.publicKey, epoch: v.epoch }, { destructive: true, help: "It can't connect any more. A device that hasn't been opened since the last update has to pair again; the others stay connected." }));
+    }
+    sections.push({ id: "clients", title: "Paired devices", footer: `These stay connected when another device takes over from ${coordinator}.`, fields, scopeLabel: "All devices" });
+  }
+
   // Secrets
   if (v.secrets.length || v.audit.length) {
     const scopeText = (s: DevicesView["secrets"][number]["scope"]) =>
@@ -381,6 +394,7 @@ export function devicesView(k: ClusterKernel, opts: { local: boolean; now: numbe
     requests: k.pendingRequests(opts.now).map((r) => ({ id: r.id, name: r.name, publicKey: r.publicKey, tailnetNode: r.tailnetNode, tier: r.tier, roles: r.requestedRoles, nonce: r.nonce, expiresAt: r.expiresAt })),
     approvers: k.approvers(),
     approverRequests: k.approverRequests(opts.now),
+    clients: clientsOf(k).filter((c) => !c.revokedAt),
     secrets: k.secretList(),
     audit: k.auditEntries().slice(-20).reverse(),
     auditProblem: problem ? `Entry ${problem.seq}: ${problem.reason}` : "",

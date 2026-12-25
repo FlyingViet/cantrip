@@ -34,7 +34,7 @@ SWIFT_FILTER = "|".join([
     "MainThreadWorkXCTests", "GatesApprovalXCTests", "GateBusyLimitXCTests", "GatePackageClonesXCTests", "SavedTabCommandsXCTests", "TranscriptSaveXCTests", "RemoteSnapshotPublishXCTests",
     "TabModelCLIXCTests", "TabChecksXCTests",
     "TurnContractConformanceXCTests", "BackendCheckpointConformanceXCTests", "ReplyCheckpointsXCTests",
-    "ClusterParityXCTests", "ClusterKernelXCTests", "ClusterKernelLogXCTests", "ClusterStandbyXCTests", "ClusterStandbyTwoDevicesXCTests", "ClusterStoreXCTests", "ClusterStoreSimulationXCTests", "ClusterTraceXCTests", "ClusterVotersXCTests", "ClusterVotersTwoDevicesXCTests", "RemoteLANTokenXCTests", "ClusterHostXCTests",
+    "ClusterParityXCTests", "ClusterKernelXCTests", "ClusterKernelLogXCTests", "ClusterStandbyXCTests", "ClusterStandbyTwoDevicesXCTests", "ClusterStoreXCTests", "ClusterStoreSimulationXCTests", "ClusterTraceXCTests", "ClusterVotersXCTests", "ClusterVotersTwoDevicesXCTests", "ClusterClientsXCTests", "ClusterClientKeysXCTests", "ClusterClientsTwoDevicesXCTests", "RemoteLANTokenXCTests", "RemoteLANClientKeysXCTests", "ClusterHostXCTests",
     "MainThreadWatchXCTests", "ProcessRunnerInputXCTests",
     "ClusterDevicesPageXCTests", "ClusterSettingsXCTests", "SingleDeviceSettingsParityXCTests",
     "VoiceDisplayXCTests", "VoiceDisplayRelayXCTests", "AnswerDisplayXCTests", "VoiceFoodXCTests", "NearMeTextXCTests", "UberEatsCardAddressXCTests",

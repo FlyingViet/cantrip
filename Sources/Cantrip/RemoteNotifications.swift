@@ -131,9 +131,11 @@ struct RemotePushConfiguration {
 actor RemoteNotifications {
     private struct Subscriber: Codable {
         let registration: RemotePushRegistration
-        let fingerprint: String
+        var fingerprint: String
         let revision: UUID
         let updatedAt: Date
+        /// The paired client's own ID, when it has a key of its own.
+        var client: String? = nil
         /// When this device last opened the app: its badge counts only alerts after it. Nil (apps
         /// before this, which never report opening) counts every unseen tab.
         var badgeClearedAt: Date? = nil
@@ -193,8 +195,25 @@ actor RemoteNotifications {
         worker?.cancel()
         sleeper?.cancel()
         worker = nil
+        if let old = self.fingerprint, let fingerprint, old != fingerprint { follow(old, fingerprint) }
         self.fingerprint = fingerprint
         if fingerprint != nil { startWorker() }
+    }
+
+    /// A new pairing token ends what was registered with the last one, except for clients with a key of their own.
+    private func follow(_ old: String, _ new: String) {
+        guard var next = try? load(), next.subscribers.contains(where: { $0.client != nil && $0.fingerprint == old }) else { return }
+        for i in next.subscribers.indices where next.subscribers[i].client != nil && next.subscribers[i].fingerprint == old { next.subscribers[i].fingerprint = new }
+        do { try save(next) } catch { report(error.localizedDescription) }
+    }
+
+    /// A paired client was removed.
+    func remove(client: String) {
+        guard var next = try? load(), next.subscribers.contains(where: { $0.client == client }) else { return }
+        next.subscribers.removeAll { $0.client == client }
+        let revisions = Set(next.subscribers.map(\.revision))
+        next.deliveries.removeAll { !revisions.contains($0.subscriberRevision) }
+        do { try save(next) } catch { report(error.localizedDescription) }
     }
 
     func status(topic: String = RemotePushTopic.cantripAgent) -> RemotePushStatus {
@@ -211,7 +230,7 @@ actor RemoteNotifications {
         }
     }
 
-    func register(_ registration: RemotePushRegistration, fingerprint: String) throws {
+    func register(_ registration: RemotePushRegistration, fingerprint: String, client: String? = nil) throws {
         guard registration.isValid else {
             throw RemotePushError(status: 400, message: "Invalid notification registration.")
         }
@@ -237,7 +256,7 @@ actor RemoteNotifications {
             throw RemotePushError(status: 409, message: "This Mac has reached its notification device limit.")
         }
         next.subscribers.append(Subscriber(registration: registration, fingerprint: fingerprint,
-                                          revision: revision, updatedAt: Date(),
+                                          revision: revision, updatedAt: Date(), client: client,
                                           badgeClearedAt: existing?.badgeClearedAt))
         let revisions = Set(next.subscribers.map(\.revision))
         next.deliveries.removeAll { !revisions.contains($0.subscriberRevision) }

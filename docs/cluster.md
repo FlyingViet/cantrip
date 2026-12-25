@@ -113,6 +113,19 @@ with their audit, leases and holds, a page for each [service](#services-that-fol
 needs you on each device. The browser shows
 it all but never approves.
 
+### Paired devices
+
+In a cluster each phone, tablet and computer gets a key of its own the first time an updated app connects. You don't pair again.
+**Settings › Devices › Paired devices** lists them.
+
+- A device that paired with the main device reaches every full member, so it stays connected when another one takes over.
+- A device that paired with another member reaches only that member.
+- **Remove** ends one device's connections and notifications at once and replaces the pairing token it knew. The others stay connected.
+  Cantrip names the devices that were paired with the same code; remove any you don't know. An app that hasn't been opened since the update has no key yet and has to pair again.
+- A member that hasn't heard from the main device for five minutes answers only the devices paired with it.
+
+So far the hosts and the Windows app do this. The iPhone, iPad, Familiar, Home window and browser still use the pairing token and don't follow a takeover by themselves.
+
 ## Settings scopes
 
 Each setting says where it applies:

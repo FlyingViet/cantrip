@@ -2570,6 +2570,37 @@
       }
     },
     {
+      "id": "cluster-clients",
+      "platform": "macos",
+      "title": "Paired devices have keys of their own in a cluster: they stay connected after a takeover, and one can be removed alone",
+      "ownerPaths": [
+        "Sources/CantripCluster/ClusterClients.swift",
+        "Sources/Cantrip/Cluster/ClusterClientKeys.swift",
+        "Sources/Cantrip/RemoteControl/RemoteClusterRoutes.swift",
+        "Tests/ClusterKernelTests/ClusterClientsXCTests.swift",
+        "Tests/ClusterHostTests/ClusterClientKeysXCTests.swift",
+        "Tests/ClusterHostTests/ClusterClientsTwoDevicesXCTests.swift"
+      ],
+      "navigation": "Settings › Devices › Paired devices on the main device.",
+      "driver": "shell-test",
+      "spec": {
+        "command": [
+          "swift",
+          "test",
+          "-j",
+          "3",
+          "--filter",
+          "ClusterClientsXCTests|ClusterClientKeysXCTests|ClusterClientsTwoDevicesXCTests|RemoteLAN(Token|ClientKeys)XCTests"
+        ]
+      },
+      "proof": {
+        "assertions": [
+          "A client that paired with the main device signs in on every full member with its own key.",
+          "Removing one client ends its connections on every device; the others stay connected."
+        ]
+      }
+    },
+    {
       "id": "cluster-voters",
       "platform": "macos",
       "title": "Three voters choose the next main device by themselves: three hosts, or two and a witness",
@@ -2763,6 +2794,37 @@
           "A device showing Ready to adopt is found on the local network, adopted with its six-digit code and listed; a wrong code, a new device on another network, a device already in a cluster and an agent are refused, each beside its accepted twin",
           "A paired iPhone on another network is set up as the first approver, adopts and approves a join with nobody at the main device; a phone Apple doesn't vouch for, a later phone and a cluster of two still need the main device",
           "An iPhone gets a new device's code encrypted for it; the code is in no log, settings answer, notice or capture, and the offer stops from anywhere and after 15 minutes"
+        ]
+      }
+    },
+    {
+      "id": "windows-cluster-clients",
+      "platform": "windows",
+      "title": "Windows host and app: a paired PC has its own key and follows the main device after a takeover",
+      "ownerPaths": [
+        "Clients/CantripGatewayMac/windows/src/main/clusterClient.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/cluster/clients.ts",
+        "Clients/CantripGatewayMac/windows/tests/cluster-app.test.ts",
+        "Clients/CantripGatewayMac/windows/tests/cluster-clients-hosts.test.ts"
+      ],
+      "navigation": "Settings › Devices › Paired devices on the main PC.",
+      "driver": "shell-test",
+      "spec": {
+        "command": [
+          "npm",
+          "--prefix",
+          "Clients/CantripGatewayMac/windows",
+          "test",
+          "--",
+          "--run",
+          "tests/cluster-app.test.ts",
+          "tests/cluster-clients-hosts.test.ts"
+        ]
+      },
+      "proof": {
+        "assertions": [
+          "The app reaches the next main device with the pairing from before.",
+          "A removed client is refused everywhere and the others stay connected."
         ]
       }
     },

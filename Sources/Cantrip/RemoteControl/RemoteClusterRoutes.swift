@@ -8,6 +8,61 @@ import CantripCluster
 /// everything about a tab another device runs.
 extension RemoteControlServer {
     #if canImport(CantripCluster)
+    func holdsPass(_ header: String?) -> Bool {
+        ClusterHost.shared.clients.caller(Self.bearer(header)).map { !$0.limited } ?? false
+    }
+
+    private static func bearer(_ header: String?) -> String { header.flatMap { $0.hasPrefix("Bearer ") ? String($0.dropFirst(7)) : nil } ?? "" }
+
+    func clientLANKeys() -> [String: String] { ClusterHost.shared.clients.lanKeys() }
+
+    /// Notes whose request this is, and answers what paired clients with a key of their own ask about it.
+    func clientTakes(_ request: HTTPRequest, on connection: RemoteRequestConnection) -> Bool {
+        let path = request.path, header = request.headers["authorization"], clients = ClusterHost.shared.clients, shared = holdsToken(header)
+        let own = shared ? nil : clients.admitted(Self.bearer(header))
+        if shared {
+            connection.caller = LocalClientKey.matches(request.headers[LocalClientKey.header]) ? nil : Self.tokenCaller
+        } else if let own {
+            connection.caller = own.caller.client.id
+            if own.caller.client.main { connection.coordinator = own.rank }
+        }
+        func reply(_ body: [String: Any]) { sendJSON(body, on: connection) }
+        func fail(_ error: Error) {
+            let e = error as? ClusterError
+            sendJSON(["error": e?.message ?? "The request failed.", "code": e?.code ?? "failed"], status: e?.status ?? 500, on: connection)
+        }
+        if request.method == "POST", ["/api/v1/clients", "/api/v1/clients/challenge", "/api/v1/clients/session"].contains(path) {
+            guard path != "/api/v1/clients" || shared else {
+                sendError(401, "invalid pairing token", on: connection)
+                return true
+            }
+            guard request.body.count <= 8 * 1024 else {
+                sendError(413, "request too large", on: connection)
+                return true
+            }
+            do {
+                guard clients.isActive else { throw ClusterError(code: "no-cluster", message: "This device has no cluster.", status: 404) }
+                guard let json = request.json else { throw ClusterError(code: "bad-request", message: "Send a JSON object.") }
+                if path.hasSuffix("challenge") {
+                    reply(try clients.challenge())
+                } else if path.hasSuffix("session") {
+                    reply(try clients.session(json))
+                } else {
+                    Task { do { reply(try await clients.enroll(json, token: Self.bearer(header))) } catch { fail(error) } }
+                }
+            } catch { fail(error) }
+            return true
+        }
+        let asksMembers = request.method == "GET" && path == "/api/v1/cluster/members"
+        if own?.caller.limited == true, !asksMembers {
+            fail(ClusterError(code: "cut-off", message: "\(ClusterHost.shared.ownName) hasn't heard from the device that coordinates for a while, so it can't check that this device is still paired.", status: 503))
+            return true
+        }
+        guard asksMembers, shared || own != nil else { return false }
+        do { reply(try clients.members(connection.client)) } catch { fail(error) }
+        return true
+    }
+
     func clusterTakes(_ request: HTTPRequest, on connection: RemoteRequestConnection) -> Bool {
         let path = request.path
         if ClusterRelay.takes(path) {
@@ -164,6 +219,13 @@ extension RemoteControlServer {
         Task { await notifications.enqueueInput(id: id, sessionID: session, expiresAt: expiresAt, topics: [RemotePushTopic.cantripAgent]) }
     }
     #else
+    func holdsPass(_ header: String?) -> Bool { false }
+    func clientLANKeys() -> [String: String] { [:] }
+    func clientTakes(_ request: HTTPRequest, on connection: RemoteRequestConnection) -> Bool {
+        if holdsToken(request.headers["authorization"]) { connection.caller = Self.tokenCaller }
+        return false
+    }
+
     func clusterTakes(_ request: HTTPRequest, on connection: RemoteRequestConnection) -> Bool {
         guard request.path.hasPrefix(ClusterHost.routePrefix) else { return false }
         let reply = ClusterHost.shared.handle(method: request.method, path: request.path, headers: request.headers, body: request.body)

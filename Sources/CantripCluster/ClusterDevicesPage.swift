@@ -99,6 +99,8 @@ public struct DevicesView: Codable {
     public var requests: [Request]
     public var approvers: [Client]
     public var approverRequests: [Client]
+    /// Paired clients with a key of their own.
+    public var clients: [ClusterClient]?
     public var secrets: [Secret]
     public var audit: [Audit]
     public var auditProblem: String
@@ -134,6 +136,7 @@ public struct DevicesView: Codable {
         }
         approvers = k.approvers().map { Client(id: $0.id, name: $0.name, publicKey: $0.publicKey) }
         approverRequests = k.approverRequests(now: now).map { Client(id: $0.id, name: $0.name, publicKey: $0.publicKey, attested: $0.attested) }
+        clients = k.clients().filter { $0.revokedAt == nil }
         secrets = k.secretList().map { Secret(name: $0.name, version: $0.version, scope: $0.scope, recipients: $0.recipients, pending: $0.pending) }
         audit = k.auditEntries().suffix(20).reversed().map { Audit(seq: $0.seq, secret: $0.secret, version: $0.version, device: $0.device, job: $0.job, at: $0.at) }
         auditProblem = k.verifyAudit().map { "Entry \($0.seq): \($0.reason)" } ?? ""
@@ -427,6 +430,16 @@ public enum ClusterDevicesPage {
         if !v.local { approvers.append(signed("cluster.enroll", "Use This Device to Approve…", ["kind": "enroll", "host": coordinator])) }
         if !approvers.isEmpty {
             section("approvers", "Who can approve", approvers, footer: "\(coordinator) can always approve. Another device signs with its own Face ID, Touch ID or Windows Hello key.")
+        }
+
+        // Paired clients
+        if let clients = v.clients, !clients.isEmpty {
+            section("clients", "Paired devices", clients.flatMap { c -> [[String: Any]] in
+                let reach = c.main ? "Reaches every device" : "Reaches \(c.via.map { nameOf($0.member) }.joined(separator: ", "))"
+                return [info("cluster.client.\(c.id)", c.name, "\(reach) · paired \(ago(v.now - c.createdAt)) · key \(ClusterCrypto.fingerprint(c.publicKey))"),
+                        signed("cluster.unpair.\(c.id)", "Remove \(c.name)…", ["kind": "revoke", "id": c.id, "name": c.name, "publicKey": c.publicKey, "epoch": v.epoch],
+                               help: "It can't connect any more. A device that hasn't been opened since the last update has to pair again; the others stay connected.", destructive: true)]
+            }, footer: "These stay connected when another device takes over from \(coordinator).")
         }
 
         // Secrets

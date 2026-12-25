@@ -346,7 +346,7 @@ extension RemoteControlServer {
                         let registration: RemotePushRegistration
                         do { registration = try JSONDecoder().decode(RemotePushRegistration.self, from: request.body) }
                         catch { throw RemotePushError(status: 400, message: "Invalid notification registration.") }
-                        try await notifications.register(registration, fingerprint: fingerprint)
+                        try await notifications.register(registration, fingerprint: fingerprint, client: connection.client)
                         statusTopic = registration.effectiveTopic
                     } else if request.method == "DELETE" {
                         struct Removal: Decodable { let installationID: UUID; let serverID: UUID; var topic: String? = nil }
@@ -392,7 +392,7 @@ extension RemoteControlServer {
                             throw RemotePushError(status: 400, message: "Invalid live status subscription.")
                         }
                         try await liveStatus.merge(RemoteLiveStatusSubscriptionUpdate(json: json),
-                                                   fingerprint: fingerprint)
+                                                   fingerprint: fingerprint, client: connection.client)
                     } else if request.method == "DELETE" {
                         guard let json = request.json else {
                             throw RemotePushError(status: 400, message: "Invalid live status subscription removal.")

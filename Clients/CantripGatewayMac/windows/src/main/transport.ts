@@ -5,6 +5,8 @@ import { gunzipSync } from "node:zlib";
 
 /** Shared with the Mac host's LAN listener (RemoteLANProtocol.swift). */
 export const PSK_IDENTITY = "cantrip-remote-v1";
+/** Followed by a paired client's ID in a cluster; the key is that client's own (host/cluster/clients.ts). */
+export const CLIENT_PSK_PREFIX = "cantrip-client-v1:";
 /** Ephemeral single-use ticket bootstrap identity (RemoteLANProtocol.swift). */
 export const TICKET_PSK_IDENTITY = "cantrip-ticket-v1";
 /**

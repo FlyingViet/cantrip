@@ -335,9 +335,11 @@ actor RemoteLiveStatus {
 
     private struct Subscriber: Codable {
         var subscription: RemoteLiveStatusSubscription
-        let fingerprint: String
+        var fingerprint: String
         let revision: UUID
         var updatedAt: Date
+        /// The paired client's own ID, when it has a key of its own.
+        var client: String? = nil
         var lastWidgetSignature: String?
         var lastWidgetSentAt: Date?
         var lastActivitySignature: String?
@@ -400,10 +402,13 @@ actor RemoteLiveStatus {
         worker?.cancel()
         sleeper?.cancel()
         worker = nil
+        let old = self.fingerprint
         self.fingerprint = fingerprint
         guard let fingerprint else { return }
         do {
             var next = try load()
+            // A new pairing token doesn't end what a client with a key of its own registered.
+            for i in next.subscribers.indices where next.subscribers[i].client != nil && next.subscribers[i].fingerprint == old { next.subscribers[i].fingerprint = fingerprint }
             next.subscribers.removeAll { $0.fingerprint != fingerprint }
             let revisions = Set(next.subscribers.map(\.revision))
             next.deliveries.removeAll { !revisions.contains($0.subscriberRevision) }
@@ -425,7 +430,16 @@ actor RemoteLiveStatus {
         }
     }
 
-    func merge(_ update: RemoteLiveStatusSubscriptionUpdate, fingerprint: String) throws {
+    /// A paired client was removed.
+    func remove(client: String) {
+        guard var next = try? load(), next.subscribers.contains(where: { $0.client == client }) else { return }
+        next.subscribers.removeAll { $0.client == client }
+        let revisions = Set(next.subscribers.map(\.revision))
+        next.deliveries.removeAll { !revisions.contains($0.subscriberRevision) }
+        do { try save(next) } catch { report(error.localizedDescription) }
+    }
+
+    func merge(_ update: RemoteLiveStatusSubscriptionUpdate, fingerprint: String, client: String? = nil) throws {
         var next = try load()
         removeExpiredSubscribers(&next)
         let staleRevisions = next.subscribers.filter {
@@ -463,6 +477,7 @@ actor RemoteLiveStatus {
         if let index {
             next.subscribers[index].subscription = subscription
             next.subscribers[index].updatedAt = now()
+            next.subscribers[index].client = client
             next.subscribers[index].idleSince = subscription.activityToken == nil ? nil : next.subscribers[index].idleSince
             if previousWidgetToken != subscription.widgetToken {
                 next.subscribers[index].lastWidgetSignature = nil
@@ -482,7 +497,7 @@ actor RemoteLiveStatus {
                 throw RemotePushError(status: 409, message: "This Mac has reached its live status device limit.")
             }
             next.subscribers.append(Subscriber(subscription: subscription, fingerprint: fingerprint,
-                                             revision: UUID(), updatedAt: now()))
+                                             revision: UUID(), updatedAt: now(), client: client))
         }
         try save(next)
         if let currentSnapshot { self.update(currentSnapshot) }

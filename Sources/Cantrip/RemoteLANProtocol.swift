@@ -7,6 +7,15 @@ enum RemoteLANProtocol {
     static let serviceType = "_cantrip-remote._tcp"
     static let remoteIdentity = "cantrip-remote-v1"
     static let ticketIdentity = "cantrip-ticket-v1"
+    /// Before the ID of a paired client with a key of its own.
+    static let clientIdentityPrefix = "cantrip-client-v1:"
+
+    /// A paired client's connection with its own LAN key.
+    static func parameters(client: String, secret: String) -> NWParameters {
+        parameters(secret: secret, identity: clientIdentityPrefix + client, cipherSuites: [
+            tls_ciphersuite_t(rawValue: UInt16(TLS_DHE_PSK_WITH_AES_128_GCM_SHA256))!,
+        ])
+    }
 
     static func parameters(token: String) -> NWParameters {
         parameters(secret: token, identity: remoteIdentity, cipherSuites: [
@@ -19,8 +28,9 @@ enum RemoteLANProtocol {
     /// clients (Electron, so the Windows app) support; they have neither the suite above nor
     /// the PSK-AES-GCM one Apple negotiates for it. Apple clients keep offering only the
     /// original suite, so their connections are unchanged.
-    static func listenerParameters(token: String) -> NWParameters {
-        parameters(secret: token, identity: remoteIdentity, cipherSuites: [
+    /// `clients`: the keys of a cluster's paired clients, by ID.
+    static func listenerParameters(token: String, clients: [String: String] = [:]) -> NWParameters {
+        parameters(secret: token, identity: remoteIdentity, others: clients.sorted { $0.key < $1.key }.map { (clientIdentityPrefix + $0.key, $0.value) }, cipherSuites: [
             tls_ciphersuite_t(rawValue: UInt16(TLS_DHE_PSK_WITH_AES_128_GCM_SHA256))!,
             tls_ciphersuite_t(rawValue: UInt16(TLS_ECDHE_PSK_WITH_CHACHA20_POLY1305_SHA256))!,
         ])
@@ -41,18 +51,20 @@ enum RemoteLANProtocol {
         ticketParameters(ticket: ticket)
     }
 
-    private static func parameters(secret: String, identity identityString: String, cipherSuites: [tls_ciphersuite_t]) -> NWParameters {
+    private static func parameters(secret: String, identity: String, others: [(identity: String, secret: String)] = [], cipherSuites: [tls_ciphersuite_t]) -> NWParameters {
         let tls = NWProtocolTLS.Options()
-        let derivedKey = Data(SHA256.hash(data: Data(secret.utf8)))
-        let key = derivedKey.withUnsafeBytes { DispatchData(bytes: $0) }
-        let identity = Data(identityString.utf8).withUnsafeBytes {
-            DispatchData(bytes: $0)
+        for (identityString, secret) in [(identity, secret)] + others {
+            let derivedKey = Data(SHA256.hash(data: Data(secret.utf8)))
+            let key = derivedKey.withUnsafeBytes { DispatchData(bytes: $0) }
+            let identity = Data(identityString.utf8).withUnsafeBytes {
+                DispatchData(bytes: $0)
+            }
+            sec_protocol_options_add_pre_shared_key(
+                tls.securityProtocolOptions,
+                key as dispatch_data_t,
+                identity as dispatch_data_t
+            )
         }
-        sec_protocol_options_add_pre_shared_key(
-            tls.securityProtocolOptions,
-            key as dispatch_data_t,
-            identity as dispatch_data_t
-        )
         sec_protocol_options_set_min_tls_protocol_version(
             tls.securityProtocolOptions,
             .TLSv12

@@ -7,7 +7,7 @@
     "meta": [
      {
       "key": "cluster_id",
-      "value": "2db8309f-61c7-4efa-94f1-21c32ad9cc13"
+      "value": "8f1b777b-4551-4154-92f1-b52ddd8bb81f"
      },
      {
       "key": "cluster_name",
@@ -75,10 +75,11 @@
     "repository_paths": [],
     "intents": [],
     "services": [],
-    "role_grants": []
+    "role_grants": [],
+    "clients": []
    }
   },
-  "digest": "35c8fb684589d69fddfda9ee6019791510449de6e5a3baf55b2cb28c64dab3dd"
+  "digest": "44f005cb389f74e29fd523147fa41604801f6b6754191db1af1fe1b3e18b321b"
  },
  {
   "copy": {
@@ -89,7 +90,7 @@
      "t": "holds",
      "o": "put",
      "r": {
-      "id": "03e24411-1aec-4ccd-93c5-5f275d468072",
+      "id": "c6c47515-631f-4fd5-8351-fd6ce3015137",
       "scope": "device:desk-b",
       "source": "person",
       "reason": "Grund “1” | ~\n",
@@ -133,7 +134,7 @@
     }
    ]
   },
-  "digest": "da828fb66a6780a1f78970a85034fcef25df52fdf1836f45b520cd76185232d6"
+  "digest": "a0041ea5306a918e8344dacf8c2cab3ce621312625a1c464ac60de5ca73625de"
  },
  {
   "copy": {
@@ -163,11 +164,11 @@
      "t": "holds",
      "o": "del",
      "r": {
-      "id": "03e24411-1aec-4ccd-93c5-5f275d468072"
+      "id": "c6c47515-631f-4fd5-8351-fd6ce3015137"
      }
     }
    ]
   },
-  "digest": "0232f65c395dd528501e47504dad443c0fa5c3b164591193f20498547759b43b"
+  "digest": "9aaffc5ead0701c76f6b7432bae87b680f7ba5dde4350faa9af0ab7a8c5adede"
  }
 ]

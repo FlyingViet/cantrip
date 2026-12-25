@@ -32,6 +32,8 @@ export interface ProbeReport {
     build?: string;
     /** Where the other devices reach it. */
     address?: string;
+    /** `host:port` of its encrypted LAN port, for paired clients. */
+    direct?: string[];
   };
 }
 

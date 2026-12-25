@@ -7,6 +7,7 @@ import { ClusterAdoption, type AdoptionDeps, type MainAdoptionDeps } from "./ado
 import type { HostBackendMonitor } from "../cliDiscovery";
 import { HOST_BACKENDS, type ClusterSettingsView, type HostBackendKind, type HostConfig, type HostConfigStore, type HostListenerStatus } from "../hostConfig";
 import { BUNDLE_LABELS, HostBundles, MCP_KEY, POLICY_KEY, SKILLS_KEY } from "./bundles";
+import { type ClusterClients, clientsOf, revokeClient } from "./clients";
 import { fingerprint, hashHex, sign, type DeviceKeyPair } from "./crypto";
 import { BACKEND_NAMES, devicesSections, devicesView, SIGNED_REASON, type Json, type ShareItem } from "./devicesPage";
 import { ClusterError } from "./errors";
@@ -56,6 +57,7 @@ export interface ClusterSettingsDeps {
   /** The window with the code, and what the tests replace. */
   adoption?: Pick<AdoptionDeps, "showScreen" | "interfaces" | "announce" | "attest" | "notify"> & Pick<MainAdoptionDeps, "browse" | "browseMs"> & { address?(): string };
   probe?: () => Promise<ProbeReport>;
+  clients: Pick<ClusterClients, "changed">;
   /** This build comes with the cluster's store. */
   canVote?: () => boolean;
   now?: () => number;
@@ -218,7 +220,7 @@ export class ClusterSettings implements ClusterSettingsView {
       sortedJSON([
         k.epoch, k.settingsRevision, k.hasRecoveryKey(),
         k.devices().map((d) => [d.id, d.state, d.roles, d.probe, d.signins, d.id !== k.coordinatorId && at - d.lastSeen > 60_000]),
-        k.pendingRequests(at).map((r) => r.id), k.approvers().map((a) => a.id), k.approverRequests(at).map((a) => a.id),
+        k.pendingRequests(at).map((r) => r.id), k.approvers().map((a) => a.id), k.approverRequests(at).map((a) => a.id), clientsOf(k).map((c) => [c.id, c.name, c.revokedAt]),
         k.secretList(), k.auditEntries().length, k.leases(at).map((l) => [l.resource, l.generation]), k.holds(at).map((h) => h.id), this.share(), ...(found ? [found] : []),
       ]),
     ).slice(0, 12);
@@ -350,6 +352,8 @@ export class ClusterSettings implements ClusterSettingsView {
     // Where the other devices find this one, should it coordinate one day.
     const address = this.d.adoption?.address?.() ?? this.d.listener().tailscaleURL;
     if (address) report.details.address = address;
+    const { lanPort, lanAddresses } = this.d.listener();
+    if (lanPort) report.details.direct = lanAddresses.map((a) => `${a}:${lanPort}`);
     if (this.d.version) report.details.build = `v${this.d.version}`;
     return { ...report, signins, capabilities: [...new Set([...caps, COPY_CAPABILITY, ...(this.d.canVote?.() ? ["voter"] : [])])].sort() };
   }
@@ -457,6 +461,16 @@ export class ClusterSettings implements ClusterSettingsView {
           await this.signatures(approval, local, `Stop ${a.name} from approving`, (me) => approverRevokeText(a.id, a.publicKey, epoch, me));
           k.revokeApprover(a.id, approval, now);
           return { message: `${a.name} can no longer approve.` };
+        }
+        case "unpair": {
+          const c = clientsOf(k).find((x) => x.id === target && !x.revokedAt);
+          if (!c) throw new SettingsRefusal(404, "That device is no longer paired.");
+          const epoch = k.epoch;
+          await this.signatures(approval, local, `Remove ${c.name} from your paired devices`, (me) => approverRevokeText(c.id, c.publicKey, epoch, me));
+          const others = revokeClient(k, c.id, approval, now);
+          this.d.clients.changed();
+          const also = others.map((x) => x.name).join(", ");
+          return { message: `Removed ${c.name}. It can't connect any more, and the pairing code it used was replaced.${also ? ` These were paired with the same code: ${also}. Remove any you don't know.` : ""}` };
         }
         case "enroll": {
           const who = json.approver as { id?: unknown; name?: unknown; publicKey?: unknown } | undefined;

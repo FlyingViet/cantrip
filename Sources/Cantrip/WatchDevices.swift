@@ -10,6 +10,8 @@ struct WatchDevice: Codable, Equatable, Identifiable {
     var publicKey: String
     var addedAt: Date
     var lastUsedAt: Date?
+    /// The paired client that added it, when that client has a key of its own: it is removed with it.
+    var client: String?
 }
 
 /// The signature a registered device puts on a request (`X-Cantrip-*` headers).
@@ -80,7 +82,7 @@ final class WatchDeviceRegistry: @unchecked Sendable {
     var all: [WatchDevice] { lock.withLock { devices } }
 
     /// Adds a watch, or returns the one already registered with this key.
-    func register(name: String, publicKey: String, now: Date = Date()) throws -> (device: WatchDevice, created: Bool) {
+    func register(name: String, publicKey: String, client: String? = nil, now: Date = Date()) throws -> (device: WatchDevice, created: Bool) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (1...60).contains(trimmed.count) else { throw Failure.invalidName }
         guard let key = DeviceSignature.publicKey(publicKey) else { throw Failure.invalidKey }
@@ -88,10 +90,11 @@ final class WatchDeviceRegistry: @unchecked Sendable {
         let result: (WatchDevice, Bool) = try lock.withLock {
             if let index = devices.firstIndex(where: { $0.publicKey == normalized }) {
                 devices[index].name = trimmed
+                devices[index].client = client
                 return (devices[index], false)
             }
             guard devices.count < Self.maximumDevices else { throw Failure.tooMany }
-            let device = WatchDevice(id: UUID(), name: trimmed, publicKey: normalized, addedAt: now, lastUsedAt: nil)
+            let device = WatchDevice(id: UUID(), name: trimmed, publicKey: normalized, addedAt: now, lastUsedAt: nil, client: client)
             devices.append(device)
             return (device, true)
         }
@@ -113,6 +116,11 @@ final class WatchDeviceRegistry: @unchecked Sendable {
             NotificationCenter.default.post(name: Self.changed, object: self)
         }
         return removed
+    }
+
+    /// The watches a removed client had added.
+    func remove(client: String) {
+        for watch in all where watch.client == client { _ = try? remove(watch.id) }
     }
 
     /// Whether `headers` (lowercased names) carry a signature at all.

@@ -46,6 +46,9 @@ final class ClusterMember: @unchecked Sendable {
         var followed: [String: String]?
         /// Every removal heard of. It only grows, so a coordinator that missed one can't undo it here.
         var revoked: [String]?
+        /// The paired clients with a key of their own, removed ones too, and where clients find each member.
+        var clients: [ClusterClient]?
+        var hosts: [ClientHost]?
     }
 
     private struct PendingJoin: Codable {
@@ -92,6 +95,8 @@ final class ClusterMember: @unchecked Sendable {
     private(set) var online = false
     /// Heartbeats without an answer, and since when.
     private var misses = 0, lostAt: Date?
+    /// When the coordinator last answered, on a clock that nobody sets.
+    private var heardAt: UInt64?
     /// The copy of the cluster's records, on the standby.
     private(set) lazy var copy = StandbyCopy(self)
     /// Another device coordinates from now on.
@@ -107,6 +112,13 @@ final class ClusterMember: @unchecked Sendable {
         self.host = host
         self.clock = clock
         self.send = send
+        host.clients.member = self
+    }
+
+    /// Milliseconds since the coordinator answered; nil when it hasn't since this start.
+    func silence() -> UInt64? {
+        let now = host.clients.ticks()
+        return lock.withLock { heardAt }.map { now - min(now, $0) }
     }
 
     static let http: Transport = { request in
@@ -321,6 +333,7 @@ final class ClusterMember: @unchecked Sendable {
                 (cached, loaded, misses, lostAt, sentSettings, wantsProbe) = (next, true, 0, nil, "", true)
                 return true
             }) else { return false }
+            host.clients.reportAgain()
             Log.write("cluster-leader: \(m.coordinatorId) is gone; following \(claim.holder), epoch \(claim.epoch)")
             copy.stop()
             onFollow?()
@@ -353,12 +366,14 @@ final class ClusterMember: @unchecked Sendable {
         if !services.isEmpty { body["services"] = services.mapValues(\.json) }
         if let said = await local.upgrades?.report() { body["upgrade"] = said }
         if let vote = host.voting.report(m.deviceId) { body["store"] = vote }
+        if let said = host.clients.report(m, probing: probeNow) { body["clients"] = said }
         guard let data = try? JSONSerialization.data(withJSONObject: body) else { return .unreachable }
         guard stays(m, mark) else { return left() } // Signing would make a new key.
         let answer = try? await request(m.address, "POST", "/cluster/v1/heartbeat", body: data, signedAs: m.deviceId)
         guard stays(m, mark) else { return left() }
         guard let reply = answer else {
             if probeNow { probeSoon() }
+            host.clients.reportAgain()
             return offline()
         }
         if reply.status == 401, reply.json["code"] as? String == "revoked" {
@@ -368,10 +383,12 @@ final class ClusterMember: @unchecked Sendable {
         }
         guard reply.status == 200 else {
             if probeNow { probeSoon() }
+            host.clients.reportAgain()
             return offline()
         }
         lock.withLock {
             sentSettings = own.revision
+            heardAt = host.clients.ticks()
             results.removeFirst(min(sending.count, results.count))
         }
         let before = m
@@ -389,6 +406,8 @@ final class ClusterMember: @unchecked Sendable {
             }
             m.revoked = Set(m.revoked ?? []).union(reply.json["revoked"] as? [String] ?? []).sorted()
         }
+        m.clients = Self.list(reply.json["clients"]) ?? m.clients
+        m.hosts = Self.list(reply.json["hosts"]) ?? m.hosts
         await applySettings(reply.json, &m, local, mark)
         guard stays(m, mark) else { return left() }
         if let runner = local.services {
@@ -399,6 +418,7 @@ final class ClusterMember: @unchecked Sendable {
         var visible = m != before
         m.lastHeartbeat = clock()
         guard keep(m, mark, write: visible) else { return left() }
+        if m.clients != before.clients || m.hosts != before.hosts || m.revoked != before.revoked { host.clients.changed() }
         if !online { visible = true }
         lock.withLock { online = erasures == mark }
         for command in reply.json["commands"] as? [[String: Any]] ?? [] {
@@ -411,6 +431,10 @@ final class ClusterMember: @unchecked Sendable {
         if m.state == "draining" { _ = try? await request(m.address, "POST", "/cluster/v1/drained", body: Data("{}".utf8), signedAs: m.deviceId) }
         if visible { onChange?() }
         return .ok
+    }
+
+    private static func list<T: Decodable>(_ json: Any?) -> [T]? {
+        (json as? [Any]).flatMap { try? JSONSerialization.data(withJSONObject: $0) }.flatMap { try? JSONDecoder().decode([T].self, from: $0) }
     }
 
     private func followUpgrade(_ json: Any?, _ m: Membership, _ local: Local) async {

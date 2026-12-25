@@ -4,6 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { ClusterError, ClusterKernel, type DeviceRecord } from "./kernel";
 import { CLUSTER_PROTOCOL_VERSION, CLUSTER_ROUTE_PREFIX, requestAuthText, type DeviceTier, type Role } from "./protocol";
+import { checkEnroll, clientHosts, clientsOf, enrollClient, type ClusterClients } from "./clients";
 import { hashHex } from "./crypto";
 import { coordinatorEpoch, deposedId, heardDeposed, leaderClaim, standbyId } from "./standby";
 import { candidates } from "./succession";
@@ -29,6 +30,7 @@ export interface ClusterServiceOptions {
   sign?(text: string): string;
   /** What a voter says about its store with a heartbeat, and what it should do next. */
   heard?(device: string, said: unknown, k: ClusterKernel): Record<string, unknown> | null;
+  clients?: Pick<ClusterClients, "heard" | "changed">;
   /** The Devices page may look different now. */
   onChange?(): void;
 }
@@ -189,6 +191,7 @@ export class ClusterService {
       const full: Record<string, unknown> = { coordinatorEpoch: coordinatorEpoch(k), successors: candidates(k), standby: standbyId(k) === device.id };
       const store = this.opts.heard?.(device.id, body.store, k);
       if (store) full.store = store;
+      if (device.tier === "member") this.opts.clients?.heard(k, device.id, body.clients);
       if (deposedId(k) === device.id) heardDeposed(k);
       if (k.takeProbeRequest(device.id)) full.probe = true;
       // Settings, approval keys and commands go to full members only.
@@ -199,6 +202,8 @@ export class ClusterService {
         full.settingsRevision = k.settingsRevision;
         full.settings = k.settingRows(since > k.settingsRevision ? 0 : since).map((r) => ({ ...r, signerId: r.signerId ?? null, signature: r.signature ?? null }));
         full.approvers = k.approvers();
+        full.clients = clientsOf(k);
+        full.hosts = clientHosts(k);
         full.commands = k.pendingCommands(device.id, now).map((c) => {
           this.delivered = [...this.delivered.slice(-50), c.id];
           return { ...(JSON.parse(c.body) as Record<string, unknown>), id: c.id };
@@ -208,6 +213,15 @@ export class ClusterService {
         status: 200,
         body: { ...full, epoch: k.epoch, members, state: me.state, roles: me.roles, revoked: k.revokedKeys(), holds: k.holdsFor(device.id, now), secrets, coordinator: k.coordinatorId, protocol: CLUSTER_PROTOCOL_VERSION },
       };
+    }
+
+    // A client that paired with this member brings its key: it is taken on that member only.
+    if (method === "POST" && sub === "client") {
+      if (device.tier !== "member") throw new ClusterError("tier", "Only full members have paired devices.", 403);
+      if (typeof body.grant !== "string" || !/^[0-9a-f]{24}$/.test(body.grant)) throw new ClusterError("bad-request", "Malformed request.");
+      enrollClient(k, checkEnroll(body, { cluster: k.clusterId, member: device.id }), { member: device.id, grant: body.grant }, now);
+      this.opts.clients?.changed();
+      return { status: 200, body: {} };
     }
 
     if (method === "GET" && sub.startsWith("secret/")) {

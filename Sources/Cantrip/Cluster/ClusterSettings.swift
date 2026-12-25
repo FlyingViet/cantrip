@@ -27,6 +27,7 @@ enum ClusterSettings {
     static var probe: () async -> ClusterProbe = {
         let signins = ClusterProbe.signins(BackendStatusMonitor.shared.statuses)
         let serves = RemoteControlServer.activeServer?.activePort != nil
+        let lanPort = AppSettings.shared.remoteLANStatus?.port
         return await Task.detached(priority: .utility) {
             var probe = ClusterProbe.run(signins: signins)
             // Clients reach a tab here through this device's own server.
@@ -34,6 +35,8 @@ enum ClusterSettings {
             probe.capabilities += ServiceRunner.shared.capabilities() + [StandbyFeed.capability] + (VoterStore.binary == nil ? [] : ["voter"])
             // Where the other devices find this one, should it coordinate one day.
             if serves, let address = await ownAddress() { probe.details["address"] = address }
+            // And paired clients its encrypted LAN port.
+            if let lanPort { probe.details["direct"] = RemoteLANAddresses.ipv4().map { "\($0):\(lanPort)" } }
             return probe
         }.value
     }
@@ -94,6 +97,12 @@ enum ClusterSettings {
             ClusterLink.shared.stop() // What it still waits for was the last coordinator's.
             ClusterLink.shared.start()
             TabShipper.shared.again()
+        }
+        host.clients.gone = { id in RemoteControlServer.activeServer?.forget(client: id) }
+        host.clients.tokens = { SettingsManifest.pairingTokens(s) }
+        host.clients.replaceToken = { SettingsManifest.replacePairingToken(s) }
+        host.clients.onChange = {
+            DispatchQueue.main.async { MainActor.assumeIsolated { RemoteControlServer.activeServer?.refreshClientLANKeys(); refresh(s) } }
         }
         host.onChange = changed
         member.onChange = changed
@@ -253,6 +262,7 @@ enum ClusterSettings {
                 lines.append("\(d.id)|\(d.state.rawValue)|\(d.roles.map(\.rawValue))|\(ClusterCrypto.hashHex(d.probeJSON))|\(d.signins.map { "\($0.key)=\($0.value.rawValue)" }.sorted())|\(d.id != k.coordinatorId && at - d.lastSeen > 60_000)")
             }
             lines += k.pendingRequests(now: at).map(\.id) + k.approvers().map(\.id) + k.approverRequests(now: at).map(\.id)
+            lines += k.clients().map { "\($0.id)|\($0.name)|\($0.revokedAt ?? 0)" }
             lines += k.secretList().map { "\($0.name)|\($0.version)|\($0.pending)" } + ["\(k.auditEntries().count)"]
             lines += k.leases(now: at).map { "\($0.resource)|\($0.generation)" } + k.holds(now: at).map(\.id)
             lines += shared.map { "\($0.key)|\($0.value)" }
@@ -537,6 +547,19 @@ enum ClusterSettings {
                 try kernel { try $0.revokeApprover(client.id, signerId: approval.signerId, signature: approval.signature, now: at) }
                 Log.write("cluster: \(approval.signerId) revoked approver \(client.id)")
                 return ["message": "\(client.name) can no longer approve."]
+            case "unpair":
+                let (client, epoch) = try kernel { k -> (ClusterClient, Int) in
+                    guard let c = k.clients().first(where: { $0.id == target && $0.revokedAt == nil }) else { throw ClusterError(code: "no-client", message: "That device is no longer paired.", status: 404) }
+                    return (c, k.epoch)
+                }
+                try await signatures(&approval, local: local, reason: "remove \(client.name) from your paired devices", { me in
+                    try ClusterText.approverRevoke(id: client.id, publicKey: client.publicKey, epoch: epoch, signerId: me)
+                }, also: [])
+                let others = try kernel { try $0.revokeClient(client.id, signerId: approval.signerId, signature: approval.signature, now: at) }
+                host.clients.changed()
+                Log.write("cluster: \(approval.signerId) removed the paired device \(client.id)")
+                let also = others.map(\.name).joined(separator: ", ")
+                return ["message": "Removed \(client.name). It can't connect any more, and the pairing code it used was replaced.\(also.isEmpty ? "" : " These were paired with the same code: \(also). Remove any you don't know.")"]
             case "enroll":
                 guard let who = json["approver"] as? [String: Any], let id = who["id"] as? String, let key = who["publicKey"] as? String else {
                     throw SettingsManifestError(status: 422, message: "Update Cantrip on this device to approve with it.")

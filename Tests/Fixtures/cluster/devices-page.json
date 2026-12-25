@@ -8560,9 +8560,9 @@
   }
  ],
  "p256": {
-  "publicKey": "BD1Q7D3V6RM/MTuKMxZAKHAUm1DH+iedp8O1PCnJFjiJC7eW4/9z/ttoVQ1wJ7f1RP3CfKpzdKoCAPdzoPKMW5U=",
+  "publicKey": "BHtzLmqJKsg9VBy1+hLjMbceOYikVlFBX+gvr5WUVpMlNifpS+4mc272OrQhuK4PsefSC8RsOtAC/iryD12pQKY=",
   "text": "cantrip-cluster/join-approval/v1\nrequest=r1\nkey=k\ntailnet=\ntier=member\nroles=runner\nnonce=n\nexpires=1\ncode=123456\nsigner=client:0a1b2c3d-0000",
-  "signature": "Nd88MZkfx7e6t16ELjBgYmHMn1GwTEIndCI3qpsQGmEm8W2a1TU7jrjb+WGLhmpt0VpUeIOLFNBS5J+6L/hcWA=="
+  "signature": "HT1PFP+Ny4GbWpYyzv26o1pCZHknGWk30AF9FeG/E6JxgHQxmyPgChbWBXKNhNUN9FApBcMM43Wsaq91udmS+Q=="
  },
  "approver": "cantrip-cluster/approver/v1\nid=client:0a1b2c3d-0000\nname=Phone\nkey=k\nnonce=n\nsigner=desk-a",
  "revoke": "cantrip-cluster/approver-revoke/v1\nid=client:0a1b2c3d-0000\nkey=k\nepoch=3\nsigner=desk-a"

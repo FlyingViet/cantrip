@@ -127,12 +127,16 @@ struct NamedModel: OneShotRunning {
 /// Everything it saves is in the scratch home `CantripPaths` gives a test process.
 @MainActor
 final class TestDevice {
-    let manager: SessionManager, server: RemoteControlServer, port: Int, token: String
+    let manager: SessionManager, server: RemoteControlServer, port: Int
+    /// The pairing token as Settings has it: removing a client replaces it.
+    var token: String { AppSettings.shared.remoteControlToken }
     var signins: [String: SigninState] = ["claude": .verified]
     var freeRamGB = 8.0
 
     init(folder: URL, name: String, port: Int, token: String, protectedProcess: @escaping () -> String?) throws {
-        (self.port, self.token) = (port, token)
+        self.port = port
+        precondition(RemoteTokenFile.inUse && RemoteTokenFile.url.path.contains("cantrip-xctest-home-"), "never this Mac's own pairing token")
+        try RemoteTokenFile.store(token)
         SecretRedaction.update([])
         TabAskChild.makeBackend = { ScriptedCopy($0) }
         let s = AppSettings.shared, stub = folder.appendingPathComponent("no-cli.sh"), projects = folder.appendingPathComponent("projects")

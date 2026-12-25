@@ -18,6 +18,20 @@ const server = (direct: string, name = "") => ({ name, url: "", directAddress: d
 const file = () => join(mkdtempSync(join(tmpdir(), "gw-store-")), "settings.json");
 
 describe("saved Macs", () => {
+  it("keeps this PC's key in a Mac's cluster encrypted, and forgets it when paired again", () => {
+    const path = file(), store = new SettingsStore(path, box);
+    const cluster = { client: "app:1", privateKey: "secret-key", cluster: "c", home: "desk-a", main: true, epoch: 1, at: "desk-a", members: [] };
+    const saved = store.add(server("192.0.2.10:8766"), token("a"));
+    store.setCluster(saved.id, cluster);
+    expect(store.load()?.cluster).toEqual(cluster);
+    const stored = JSON.parse(readFileSync(path, "utf8")).servers[0].cluster as string;
+    expect(Buffer.from(stored, "base64").toString()).toMatch(/^enc:/);
+    store.setToken(saved.id, token("b"));
+    expect(store.load()?.cluster).toEqual(cluster);
+    store.add(server("192.0.2.10:8766"), token("c"));
+    expect(store.load()?.cluster).toBeUndefined();
+  });
+
   it("migrates a version 1 pairing to the selected server", () => {
     const path = file();
     writeFileSync(path, JSON.stringify({ version: 1, server: server("192.168.0.10:55331", "Mini"), token: Buffer.from(`enc:${token("a")}`).toString("base64") }));

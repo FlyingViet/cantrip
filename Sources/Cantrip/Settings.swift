@@ -252,19 +252,19 @@ final class AppSettings: ObservableObject {
     /// Saves `token` as the pairing token (a new one, or the previous one when a paired device's
     /// replacement is undone) and immediately revokes the old token on the active remote server.
     @discardableResult
-    func replaceRemoteControlToken(with token: String, except keeping: RemoteRequestConnection? = nil) -> Bool {
+    func replaceRemoteControlToken(with token: String, except keeping: RemoteRequestConnection? = nil, sparingClients: Bool = false) -> Bool {
         PairingTicketStore.shared.revokeAll()
         let status = RemoteControlCredentials.store(token)
         if status == errSecSuccess {
             remoteControlError = nil
-            RemoteControlServer.activeServer?.revokeTokenImmediately(newToken: token, except: keeping)
+            RemoteControlServer.activeServer?.revokeTokenImmediately(newToken: token, except: keeping, sparingClients: sparingClients)
             remoteControlCredentialRevision += 1
             return true
         }
         if HostMode.isHeadless, !RemoteTokenFile.inUse {
             let saved = useRemoteTokenFile(because: "Keychain save failed (OSStatus \(status))", token: token) != nil
             if saved {
-                RemoteControlServer.activeServer?.revokeTokenImmediately(newToken: token, except: keeping)
+                RemoteControlServer.activeServer?.revokeTokenImmediately(newToken: token, except: keeping, sparingClients: sparingClients)
             }
             return saved
         }
@@ -1547,15 +1547,14 @@ final class AppSettings: ObservableObject {
 /// The pairing token as a file only this user can read: used when a headless host can't reach
 /// the Keychain (SSH-only Macs, later Linux). Once it exists, the app reads it too.
 enum RemoteTokenFile {
-    static var url: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Cantrip/remote-token")
-    }
+    static var url: URL { CantripPaths.appSupport("remote-token") }
 
-    static var inUse: Bool { FileManager.default.fileExists(atPath: url.path) }
+    private static var exists: Bool { FileManager.default.fileExists(atPath: url.path) }
+    /// A test always uses the file in its own scratch home: the Keychain item belongs to the live host.
+    static var inUse: Bool { CantripPaths.isXCTestHost || exists }
 
     static func load() throws -> String? {
-        guard inUse else { return nil }
+        guard exists else { return nil }
         // Never trust a token others could have read or replaced.
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
         let mode = (attributes[.posixPermissions] as? NSNumber)?.intValue ?? 0

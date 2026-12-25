@@ -17,7 +17,7 @@ public extension ClusterKernel {
     /// what each device last said about its own settings. They are short-lived or sent again.
     static let copiedTables = ["meta", "devices", "revoked_keys", "used_nonces", "recovery_keys", "leases", "lease_generations", "holds", "jobs", "drains",
                                "secrets", "seen_versions", "audit", "settings", "blobs", "approvers", "attached_workers", "sessions", "session_homes",
-                               "repositories", "repository_paths", "intents", "services", "role_grants"]
+                               "repositories", "repository_paths", "intents", "services", "role_grants", "clients"]
     /// Rows of `meta` that are this device's own.
     static let localMeta = "(key = 'schema' OR key LIKE 'local.%' OR key LIKE 'probe:%')"
     /// A copy further behind than this gets everything again.

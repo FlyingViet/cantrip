@@ -378,6 +378,18 @@ export class HostConfigStore {
     return this.pending;
   }
 
+  /** Every pairing token that counts or may count again: a guarded change can still be undone. */
+  pairingTokens(): string[] {
+    const before = this.pending?.previous.pairingToken;
+    return before ? [this.pairingToken, before] : [this.pairingToken];
+  }
+
+  /** For good: nothing brings an earlier token back. */
+  replacePairingToken(): void {
+    if (this.pending?.previous.pairingToken) this.clearPending();
+    this.update({}, { pairingToken: generatePairingToken() });
+  }
+
   keepPending(id: string): boolean {
     if (!this.pending || this.pending.id !== id) return false;
     clearTimeout(this.pending.timer);

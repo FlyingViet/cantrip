@@ -179,6 +179,8 @@ public final class ClusterKernel {
         CREATE TABLE IF NOT EXISTS device_commands (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, body TEXT NOT NULL, result TEXT, expires_at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS attached_workers (id TEXT PRIMARY KEY, entry TEXT NOT NULL, source TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS role_grants (device_id TEXT PRIMARY KEY, public_key TEXT NOT NULL, roles TEXT NOT NULL, epoch INTEGER NOT NULL, signer TEXT NOT NULL, signature TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS clients (id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, public_key TEXT NOT NULL UNIQUE, via TEXT NOT NULL, main INTEGER NOT NULL, push TEXT,
+          created_at INTEGER NOT NULL, revoked_at INTEGER);
         """)
         try db.exec(Self.sessionTables)
         try db.exec(Self.serviceTables)

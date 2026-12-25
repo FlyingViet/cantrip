@@ -3,6 +3,7 @@
 // paired client addressed to it. Nothing here runs, and no file exists, until a join is approved.
 import { join } from "node:path";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import type { ClientHost, ClusterClient, ClusterClients } from "./clients";
 import { adoptionError, type AdoptionInvitation } from "./adoption";
 import { adoptablePath } from "./adoptionPage";
 import { hashHex } from "./crypto";
@@ -55,7 +56,10 @@ export class HostMember extends MemberAgent implements CopyMember {
   onChange: (() => void) | null = null;
   /** This device's vote, in the app. `cantrip cluster` has none: the app does what it wrote down. */
   voting: Pick<ClusterVoting, "report" | "told" | "erase"> | null = null;
+  clients: Pick<ClusterClients, "report" | "changed"> | null = null;
   online = false;
+  /** When the coordinator last answered, on a clock that nobody sets. */
+  private heardAt: number | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private beating = false;
   private beats = 0;
@@ -166,6 +170,11 @@ export class HostMember extends MemberAgent implements CopyMember {
     this.online = false;
   }
 
+  /** Milliseconds since the coordinator answered; null when it hasn't since this start. */
+  silence(): number | null {
+    return this.heardAt === null ? null : performance.now() - this.heardAt;
+  }
+
   probeSoon(): void {
     this.wantsProbe = true;
   }
@@ -199,6 +208,8 @@ export class HostMember extends MemberAgent implements CopyMember {
     if (sending.length) body.results = sending;
     const vote = this.voting?.report(m.deviceId);
     if (vote) body.store = vote;
+    const clients = this.clients?.report(probing);
+    if (clients) body.clients = clients;
     if (own.revision !== this.sentSettings) body.settings = own;
     if (probing) {
       this.retryServers(state, local);
@@ -224,6 +235,7 @@ export class HostMember extends MemberAgent implements CopyMember {
     }
     const json = reply.json;
     this.sentSettings = own.revision;
+    this.heardAt = performance.now();
     this.results = this.results.slice(sending.length);
     const next: Membership = {
       ...m,
@@ -235,6 +247,8 @@ export class HostMember extends MemberAgent implements CopyMember {
       secrets: (json.secrets as Membership["secrets"]) ?? [],
       cluster: { ...m.cluster, name: String(json.clusterName ?? m.cluster.name), coordinatorName: String(json.coordinatorName ?? m.cluster.coordinatorName) },
       ...this.succession(m, json),
+      ...(Array.isArray(json.clients) ? { clients: json.clients as ClusterClient[] } : {}),
+      ...(Array.isArray(json.hosts) ? { hosts: json.hosts as ClientHost[] } : {}),
     };
     if (json.probe === true) this.wantsProbe = true;
     await this.applySettings(json, next, state, local, stays);
@@ -246,6 +260,7 @@ export class HostMember extends MemberAgent implements CopyMember {
       this.save(next);
     }
     if (changed) writePrivate(this.statePath, JSON.stringify(state));
+    if (changed) this.clients?.changed();
     const visible = changed || !this.online;
     this.online = true;
     for (const command of (json.commands as Array<Record<string, unknown>>) ?? []) {

@@ -763,6 +763,16 @@ CONTRACTS = [
          "refresh(): void {\n    if (this.closed) return;", "refresh(): void {"),
     ),
     Contract(
+        "contract-tests-never-touch-the-live-token",
+        "a test process keeps its pairing token in its own scratch home: a test that removes a client replaces the "
+        "token, and the Keychain item is the live host's",
+        [("Sources/Cantrip/Settings.swift",
+          ["static var url: URL { CantripPaths.appSupport(\"remote-token\") }",
+           "static var inUse: Bool { CantripPaths.isXCTestHost || exists }"]),
+         ("Tests/ClusterHostTests/TwoDevices.swift", ["precondition(RemoteTokenFile.inUse &&"])],
+        ("Sources/Cantrip/Settings.swift", "CantripPaths.isXCTestHost || exists", "exists"),
+    ),
+    Contract(
         "contract-standby-hang-up-is-noticed",
         "both hosts drop a standby's waiting request when its connection closes, so the main device asks at once whether the standby took over; both live hand-over tests allow 15 seconds",
         [("Sources/Cantrip/Cluster/StandbyFeed.swift", ["onGone? { [weak self] in self?.forget(mine.id) }"]),
@@ -975,7 +985,7 @@ CONTRACTS = [
         "the tests with a second device in a process of its own have a CI job of their own: what the host job skips "
         "is exactly what that job runs, from one list",
         [(".github/workflows/ci.yml",
-          ["ClusterTwoDevices|ClusterServicesTwoDevices|ClusterUpgradeRollout|ClusterStandbyTwoDevices|ClusterVotersTwoDevices",
+          ["ClusterTwoDevices|ClusterServicesTwoDevices|ClusterUpgradeRollout|ClusterStandbyTwoDevices|ClusterVotersTwoDevices|ClusterClientsTwoDevices",
            'swift test --skip "$TWO_DEVICE_SUITES"', 'swift test --filter "$TWO_DEVICE_SUITES"'])],
         (".github/workflows/ci.yml", 'swift test --filter "$TWO_DEVICE_SUITES"', "swift --version"),
     ),

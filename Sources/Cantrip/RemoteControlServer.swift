@@ -101,8 +101,12 @@ final class RemoteControlServer {
     }
     /// Active connections tracked on `queue` so `stop()`, connection caps, and token rotation close sockets cleanly.
     private var activeConnections: [ObjectIdentifier: WeakConnection] = [:]
-    /// Main queue: the token that the LAN port and push run with, and the port that was opened.
-    private var activatedToken = "", boundLANPort: Int?
+    /// Sockets that became streams, with whose they are. On `queue`.
+    private struct Stream { let caller: String; weak var socket: NWConnection? }
+    private var streams: [Stream] = []
+    static let tokenCaller = "token"
+    /// Main queue: the token that the LAN port and push run with, the clients' LAN keys, and the port they were opened on.
+    private var activatedToken = "", lanClients: [String: String] = [:], boundLANPort: Int?
     /// Thread-safe pairing token storage so off-`@MainActor` MVCC GET/SSE handlers authenticate without locking main.
     private let tokenLock = OSAllocatedUnfairLock(initialState: "")
     var token: String {
@@ -120,8 +124,10 @@ final class RemoteControlServer {
     /// Atomically replaces the active pairing token and immediately closes all SSE streams and
     /// active HTTP connections (optionally keeping `keeping` alive only long enough to flush its
     /// final `Connection: close` rotation reply).
-    func revokeTokenImmediately(newToken: String, except keeping: RemoteRequestConnection? = nil) {
+    /// `sparingClients`: those with a key of their own stay connected; a removed one knew the token.
+    func revokeTokenImmediately(newToken: String, except keeping: RemoteRequestConnection? = nil, sparingClients: Bool = false) {
         tokenLock.withLock { $0 = newToken }
+        if sparingClients { return endConnections(of: Self.tokenCaller) }
         sseBroker.closeAll(sendTerminator: true)
         keeping?.configureKeepAlive(allowed: false, remaining: 0, idleTimeoutSeconds: 0)
         closeActiveConnections(except: keeping)
@@ -613,8 +619,9 @@ final class RemoteControlServer {
     /// is retried briefly, then falls back to a dynamic port so Bonjour clients keep working.
     func startLANListener(token: String, pinnedPort: Int?, fallbackFrom: Int? = nil, attempt: Int = 0) {
         let generation = lanGeneration
+        lanClients = clientLANKeys()
         do {
-            let parameters = RemoteLANProtocol.listenerParameters(token: token)
+            let parameters = RemoteLANProtocol.listenerParameters(token: token, clients: lanClients)
             // Only its keys changed: clients that are connected keep the port busy, and the others know it.
             let kept = fallbackFrom == nil && (pinnedPort == nil || pinnedPort == boundLANPort) ? boundLANPort : nil
             if kept != nil { parameters.allowLocalEndpointReuse = true }
@@ -780,6 +787,10 @@ final class RemoteControlServer {
                                               sendTimeout: sendTimeout, log: requestLog)
         let key = ObjectIdentifier(request)
         activeConnections[key] = WeakConnection(request)
+        request.onDetached = { [weak self, weak request] socket in
+            guard let self, let caller = request?.caller else { return }
+            self.streams = self.streams.filter { $0.socket != nil } + [Stream(caller: caller, socket: socket)]
+        }
         request.onClosed = { [weak self] in
             self?.activeConnections.removeValue(forKey: key)
         }
@@ -795,6 +806,33 @@ final class RemoteControlServer {
             connection.markTerminated()
             self.sendError(408, "request timeout", on: connection)
         }
+    }
+
+    /// Ends the connections and streams of one paired client, or of everyone who uses the shared token.
+    func endConnections(of caller: String) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            for stream in self.streams where stream.caller == caller { stream.socket?.cancel() }
+            self.streams.removeAll { $0.socket == nil || $0.caller == caller }
+            for connection in self.activeConnections.values.compactMap(\.value) where connection.caller == caller { connection.closeAfterAnswer() }
+        }
+    }
+
+    /// A paired client was removed: nothing of it stays connected, and it hears nothing more.
+    func forget(client: String) {
+        endConnections(of: client)
+        DispatchQueue.main.async { [watchDevices] in watchDevices.remove(client: client) }
+        Task { [notifications, liveStatus] in
+            await notifications.remove(client: client)
+            await liveStatus.remove(client: client)
+        }
+    }
+
+    /// Main queue. The LAN port's keys are fixed when it opens, so it opens again when a client came or went.
+    func refreshClientLANKeys() {
+        guard lanListener != nil, !token.isEmpty, clientLANKeys() != lanClients else { return }
+        cancelLANListener()
+        startLANListener(token: token, pinnedPort: activeLANPort)
     }
 
     func closeActiveConnections(except keeping: RemoteRequestConnection? = nil) {
@@ -988,6 +1026,9 @@ final class RemoteControlServer {
                               body: ClusterHost.shared.healthBody(), on: connection)
                     return
                 }
+                connection.caller = nil
+                connection.coordinator = nil
+                if !voiceOnly, !pairExchangeOnly, self.clientTakes(request, on: connection) { return }
                 if !voiceOnly, !pairExchangeOnly, self.clusterTakes(request, on: connection) { return }
                 if !voiceOnly, !pairExchangeOnly, request.method == "GET",
                    self.tryHandleMVCCRead(request, on: connection) {
@@ -1096,7 +1137,12 @@ final class RemoteControlServer {
         }
     }
 
+    /// The shared pairing token, or a pass that a client's own key got.
     func authorized(_ header: String?) -> Bool {
+        holdsToken(header) || holdsPass(header)
+    }
+
+    func holdsToken(_ header: String?) -> Bool {
         guard let header, header.hasPrefix("Bearer ") else { return false }
         let candidate = String(header.dropFirst("Bearer ".count))
         let lhs = Array(candidate.utf8)
@@ -1298,6 +1344,7 @@ final class RemoteControlServer {
         let connectionHeaders = useKeepAlive
             ? "Connection: keep-alive\r\nKeep-Alive: timeout=\(connection.keepAliveIdleTimeoutSeconds), max=\(connection.keepAliveRemainingRequests)\r\n\r\n"
             : "Connection: close\r\n\r\n"
+        let coordinator = connection.coordinator.map { "X-Cantrip-Coordinator: \($0)\r\n" } ?? ""
         let respond = {
             let entityTag = tagged ? prepared?.entityTag ?? HTTPEntityTag.tag(for: body) : nil
             if let entityTag, HTTPEntityTag.matches(connection.trace.ifNoneMatch, entityTag) {
@@ -1308,6 +1355,7 @@ final class RemoteControlServer {
                     + "Cache-Control: no-store\r\n"
                     + "X-Content-Type-Options: nosniff\r\n"
                     + "X-Cantrip-Request-ID: \(connection.trace.id)\r\n"
+                    + coordinator
                     + "Referrer-Policy: no-referrer\r\n"
                     + connectionHeaders
                 connection.send(Data(header.utf8), status: 304, bodyBytes: 0, wireBytes: 0, keepAlive: useKeepAlive)
@@ -1332,6 +1380,7 @@ final class RemoteControlServer {
                 + "Cache-Control: no-store\r\n"
                 + "X-Content-Type-Options: nosniff\r\n"
                 + "X-Cantrip-Request-ID: \(connection.trace.id)\r\n"
+                + coordinator
                 + "Content-Security-Policy: \(contentSecurityPolicy)\r\n"
                 + "Referrer-Policy: no-referrer\r\n"
                 + connectionHeaders

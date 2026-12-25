@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { openSealed, randomKey, sealTo, secretboxDecrypt, secretboxEncrypt, wipe, type DeviceKeyPair } from "./crypto";
 import { ClusterError } from "./errors";
 import type { ClusterKernel, DeviceRecord } from "./kernel";
+import { clientHosts, clientsOf } from "./clients";
 import { askLeader, outranks, type Candidate, type LeaderClaim } from "./leader";
 import type { Fetch, Membership } from "./member";
 import { writePrivate } from "./privateFile";
@@ -141,6 +142,8 @@ export function stepDown(k: ClusterKernel, dir: string, key: DeviceKeyPair, clai
     coordinatorEpoch: claim.epoch,
     followed: coordinatorKeys(k),
     candidates: candidates(k).filter((c) => c.id !== claim.holder),
+    clients: clientsOf(k),
+    hosts: clientHosts(k),
   };
   // Its settings are the cluster's already; nothing it applied as a member long ago counts.
   writePrivate(join(dir, "applied.json"), JSON.stringify({ seeded: true }));

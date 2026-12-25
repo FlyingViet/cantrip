@@ -641,7 +641,7 @@ extension RemoteControlServer {
                 return
             }
             do {
-                let (device, created) = try watchDevices.register(name: name, publicKey: key)
+                let (device, created) = try watchDevices.register(name: name, publicKey: key, client: connection.client)
                 Log.write("watch: \(created ? "added" : "re-registered") \(device.id.uuidString.prefix(8))")
                 sendJSON(["device": WatchDeviceRegistry.json(device), "internet": internetVoiceURL ?? NSNull()],
                          status: created ? 201 : 200, on: connection)

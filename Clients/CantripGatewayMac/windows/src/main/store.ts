@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import type { ClusterPairing } from "./clusterClient";
 import { AccessServiceToken, normalizeFallbackURL, ServerConfig, validateAccessToken, validateServer, validateToken } from "./pairing";
 
 /** Electron's safeStorage (DPAPI on Windows, Keychain on macOS); injected so tests can fake it. */
@@ -17,6 +18,8 @@ export interface Pairing {
   token: string;
   /** Optional Cloudflare Access Service Token scoped strictly to `server.fallbackURL`. */
   accessToken?: AccessServiceToken | null;
+  /** This PC's own key in that Mac's cluster, when it has one. */
+  cluster?: ClusterPairing | null;
 }
 
 /** One saved Mac, like the Mac app's saved Cantrip Remote servers. */
@@ -39,6 +42,8 @@ interface StoredServer {
   token: string;
   /** base64 of encrypted JSON `{ clientID, clientSecret }`, strictly bound to `server.fallbackURL`. */
   accessToken?: string;
+  /** base64 of the encrypted `ClusterPairing`. Pairing again starts without it. */
+  cluster?: string;
 }
 
 interface StoredFileV1 {
@@ -106,11 +111,18 @@ export class SettingsStore {
             accessToken = null;
           }
         }
+        let cluster: ClusterPairing | null = null;
+        if (entry.cluster) {
+          try {
+            cluster = JSON.parse(this.box.decryptString(Buffer.from(entry.cluster, "base64"))) as ClusterPairing;
+          } catch { /* enrolled again */ }
+        }
         servers.push({
           id: String(entry.id),
           server,
           token,
           ...(accessToken ? { accessToken } : {}),
+          ...(cluster ? { cluster } : {}),
         });
       } catch {
         unreadable++;
@@ -128,7 +140,7 @@ export class SettingsStore {
     if (list.selectedID === LOCAL_HOST_ID) return null;
     const selected = list.servers.find((server) => server.id === list.selectedID);
     return selected
-      ? { server: selected.server, token: selected.token, ...(selected.accessToken ? { accessToken: selected.accessToken } : {}) }
+      ? { server: selected.server, token: selected.token, ...(selected.accessToken ? { accessToken: selected.accessToken } : {}), ...(selected.cluster ? { cluster: selected.cluster } : {}) }
       : null;
   }
 
@@ -221,6 +233,19 @@ export class SettingsStore {
     const updated = this.list().servers.find((item) => item.id === id);
     if (!updated) throw new Error("Could not read back the updated server.");
     return updated;
+  }
+
+  /** Saves or forgets this PC's own key in a saved Mac's cluster. */
+  setCluster(id: string, cluster: ClusterPairing | null): void {
+    const stored = this.readFile();
+    const entry = stored.servers.find((item) => item.id === id);
+    if (!entry) return;
+    if (!cluster) delete entry.cluster;
+    else {
+      if (!this.box.isEncryptionAvailable()) throw new Error("Windows can't encrypt this PC's key for this account, so it wasn't saved.");
+      entry.cluster = this.box.encryptString(JSON.stringify(cluster)).toString("base64");
+    }
+    this.writeFile(stored);
   }
 
   /** Replaces a saved Mac's token, keeping its addresses and ID (the Mac replaced its pairing token). */

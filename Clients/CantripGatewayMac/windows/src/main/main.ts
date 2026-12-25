@@ -20,7 +20,9 @@ import {
   validateAccessToken, validateServer, validateToken,
 } from "./pairing";
 import { approvalNotice } from "./approvalNotice";
-import { HostRouter, Route, describeRoute, routesFor } from "./router";
+import { hostname } from "node:os";
+import { ClusterClient, type Access } from "./clusterClient";
+import { Route, describeRoute, routesFor } from "./router";
 import { probeAllServers } from "./reachability";
 import { keepNewToken, settingsBridgeRequest, settingsRevisionInfo, takePairingToken } from "./settingsBridge";
 import { GATEWAY_CSP, SpaceFrameRegistry, shouldAllowSubframeNavigation } from "./spaceFrames";
@@ -69,7 +71,7 @@ let store: SettingsStore;
 let localHost: WindowsHostServer | null = null;
 let selectedIsLocal = false;
 let pairing: Pairing | null = null;
-let router: HostRouter | null = null;
+let router: ClusterClient | null = null;
 let mainWindow: BrowserWindow | null = null;
 let settingsWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -107,11 +109,12 @@ function routeAccessHeaders(route: Route, requestPath: string, server: ServerCon
   return scopedAccessHeaders(server.fallbackURL, targetURL, accessToken);
 }
 
-function sendRoute(route: Route, request: HostRequest, active: Pairing): Promise<HostResponse> {
-  if (route.kind === "direct") return sendOverPSK(route, active.token, request);
+function sendRoute({ route, psk }: Access, request: HostRequest, active: Pairing, headersTimeoutMs?: number): Promise<HostResponse> {
+  if (route.kind === "direct") return sendOverPSK(route, psk.secret, request, { pskIdentity: psk.identity, ...(headersTimeoutMs ? { idleTimeoutMs: headersTimeoutMs } : {}) });
   const extraHeaders = routeAccessHeaders(route, request.path, active.server, active.accessToken);
   return sendOverHTTPS(route.origin, request, net.fetch.bind(net), {
     extraHeaders,
+    ...(headersTimeoutMs ? { headersTimeoutMs } : {}),
     isFallbackOrAccessScoped: route.kind === "fallback",
     allowHTML: request.path.startsWith("/mcp-app/"),
   });
@@ -122,9 +125,10 @@ function discard(file: string): void {
   try { rmSync(file, { force: true }); } catch { /* left for the user */ }
 }
 
-function downloadRoute(route: Route, request: HostRequest, destination: string): Promise<DownloadResult> {
+function downloadRoute({ route, psk, bearer }: Access, plain: HostRequest, destination: string): Promise<DownloadResult> {
   if (!pairing) throw new Error("Not paired.");
-  if (route.kind === "direct") return downloadOverPSK(route, pairing.token, request, destination);
+  const request = { ...plain, headers: { ...plain.headers, authorization: `Bearer ${bearer}` } };
+  if (route.kind === "direct") return downloadOverPSK(route, psk.secret, request, destination, { pskIdentity: psk.identity });
   const extraHeaders = routeAccessHeaders(route, request.path, pairing.server, pairing.accessToken);
   return downloadOverHTTPS(route.origin, request, net.fetch.bind(net), destination, {
     extraHeaders,
@@ -160,22 +164,37 @@ function loadActiveSelection(): { pairing: Pairing | null; isLocal: boolean } {
 function configureRouter(): void {
   const selectedPairing = pairing;
   const isLocal = selectedIsLocal;
+  const selectedID = isLocal ? null : store.list().selectedID;
   router = selectedPairing
-    ? new HostRouter(routesFor(selectedPairing.server), (route, request) => sendRoute(route, request, selectedPairing), (route) => {
-      if (pairing !== selectedPairing) return;
-      log(`route: ${describeRoute(route)}`);
-      updateStatus({
-        route: isLocal ? `This PC (127.0.0.1:${localHost?.loopbackPort ?? ""})` : describeRoute(route),
-        isLocal,
-        isFallback: !isLocal && route.kind === "fallback",
-      });
+    ? new ClusterClient(isLocal ? null : selectedPairing.cluster ?? null, {
+      server: selectedPairing.server,
+      token: selectedPairing.token,
+      name: hostname(),
+      follow: !isLocal,
+      send: (access, request, timeoutMs) => sendRoute(access, request, selectedPairing, timeoutMs),
+      save: (cluster) => {
+        if (pairing !== selectedPairing || !selectedID) return;
+        selectedPairing.cluster = cluster;
+        try { store.setCluster(selectedID, cluster); } catch (error) { log(`cluster: ${error instanceof Error ? error.message : String(error)}`); }
+      },
+      onRoute: (route, device) => {
+        if (pairing !== selectedPairing) return;
+        log(`route: ${describeRoute(route)}`);
+        updateStatus({
+          route: isLocal ? `This PC (127.0.0.1:${localHost?.loopbackPort ?? ""})` : describeRoute(route),
+          server: device ?? displayName(selectedPairing.server),
+          isLocal,
+          isFallback: !isLocal && route.kind === "fallback",
+        });
+      },
+      log,
     })
     : null;
   status = {
     connected: false,
     route: isLocal && localHost ? `This PC (127.0.0.1:${localHost.loopbackPort})` : router ? describeRoute(router.current) : "",
     message: "",
-    server: pairing ? displayName(pairing.server) : "",
+    server: pairing ? router?.device ?? displayName(pairing.server) : "",
     connectionID: isLocal ? LOCAL_HOST_ID : (store.list().selectedID ?? ""),
     isLocal,
     isFallback: !isLocal && router?.current.kind === "fallback",
@@ -189,7 +208,7 @@ function updateStatus(change: Partial<typeof status>): void {
   if (mainWindow && pairing) {
     const label = status.isLocal ? "This PC" : "the Mac";
     const state = status.connected ? status.route : `Can't reach ${label}`;
-    mainWindow.setTitle(`Cantrip · ${displayName(pairing.server)} · ${state}`);
+    mainWindow.setTitle(`Cantrip · ${status.server || displayName(pairing.server)} · ${state}`);
   }
   mainWindow?.webContents.send("gateway:status", status);
   settingsWindow?.webContents.send("gateway:status", status);
@@ -879,7 +898,7 @@ function registerIPC(): void {
       method: "GET", path: request.path, headers: { accept: "*/*", authorization: `Bearer ${pairing.token}` },
     };
     try {
-      const result = await router.perform(true, (route) => downloadRoute(route, hostRequest, partial));
+      const result = await router.perform(true, (access) => downloadRoute(access, hostRequest, partial));
       updateStatus({ connected: true, route: describeRoute(router.current), message: "" });
       if (result.status < 200 || result.status >= 300) {
         discard(partial);

@@ -1176,6 +1176,17 @@ enum SettingsManifest {
         Log.write("settings: holding \(change.summary) until a paired device keeps it")
     }
 
+    /// Every pairing token that counts or may count again: a guarded change can still be undone.
+    static func pairingTokens(_ s: AppSettings) -> [String] { [s.remoteControlToken, pending?.previousToken ?? ""].filter { !$0.isEmpty } }
+
+    /// A removed client knew the token. For good: nothing brings an earlier one back. The other clients have keys of their own and stay connected.
+    static func replacePairingToken(_ s: AppSettings) {
+        if pending?.previousToken != nil { finishPending() }
+        guard let token = AppSettings.makePairingToken(), s.replaceRemoteControlToken(with: token, sparingClients: true) else {
+            return Log.write("settings: couldn't replace the pairing token a removed device knew")
+        }
+    }
+
     private static func finishPending() {
         revertWork?.cancel()
         revertWork = nil
@@ -1317,6 +1328,8 @@ enum SettingsManifest {
         if let reason = field.readOnlyReason(local: local) { throw SettingsManifestError(status: 422, message: reason) }
         switch key {
         case "rotatePairingToken":
+            // Its answer has the new token, which would outlast this client's own removal.
+            if connection?.client != nil { throw SettingsManifestError(status: 403, message: "Replace the pairing token on \(displayName).") }
             if !local, pending != nil {
                 throw SettingsManifestError(status: 409, message: "Keep or undo the last connection change first.")
             }

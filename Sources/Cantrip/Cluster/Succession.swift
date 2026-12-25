@@ -172,6 +172,8 @@ extension ClusterHost {
             m.coordinatorEpoch = claim.epoch
             m.followed = k.coordinatorKeys()
             m.revoked = k.revokedKeys()
+            m.clients = k.clients()
+            m.hosts = k.clientHosts()
             m.candidates = others.filter { $0.id != claim.holder }
             m.seeded = true
             try PrivateFile.write(m, to: folder.appendingPathComponent("membership.json"))

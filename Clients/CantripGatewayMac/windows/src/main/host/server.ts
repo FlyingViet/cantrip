@@ -1,9 +1,10 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import * as http from "node:http";
+import type { Socket } from "node:net";
 import * as tls from "node:tls";
 import { gzipSync } from "node:zlib";
 import type { SecretBox } from "../store";
-import { PSK_CIPHERS, PSK_IDENTITY, pskKey } from "../transport";
+import { CLIENT_PSK_PREFIX, PSK_CIPHERS, PSK_IDENTITY, pskKey } from "../transport";
 import { listPrivateLocalModels, scopedLocalAPIKey, StandardHostBackendRuntime, type HostBackendRuntime } from "./backends";
 import { HostAgentsEngine } from "./agentsEngine";
 import { HostAutonomyEngine } from "./autonomyEngine";
@@ -35,6 +36,7 @@ import { singleDeviceStatus } from "./cluster/status";
 
 export const LOCAL_CLIENT_KEY_HEADER = "x-cantrip-local-key";
 const MAX_JSON_BODY_BYTES = 8 * 1024 * 1024;
+const TOKEN_CALLER = "token";
 const MAX_CHUNK_BODY_BYTES = 16 * 1024 * 1024;
 
 export interface WindowsHostOptions {
@@ -95,6 +97,8 @@ export class WindowsHostServer {
   private httpServer: http.Server | null = null;
   private lanServer: tls.Server | null = null;
   private readonly lanSockets = new Set<tls.TLSSocket>();
+  /** Whose connection each one is: a paired client's ID, or `TOKEN_CALLER`. This PC's own window isn't listed. */
+  private readonly callers = new Map<Socket, { id: string; res: http.ServerResponse }>();
   private actualLoopbackPort = 0;
   private actualLANPort: number | null = null;
   private detectedTailscaleURL = "";
@@ -128,6 +132,14 @@ export class WindowsHostServer {
           workersFile: join(homedir(), ".cache", "Cantrip", "fleet", "workers.json"),
           version: this.options.appVersion,
           log: this.log,
+          pairing: {
+            tokens: () => this.configStore.pairingTokens(),
+            replace: () => {
+              this.configStore.replacePairingToken();
+              this.endConnections(TOKEN_CALLER);
+            },
+          },
+          clientGone: (id) => this.endConnections(id),
           ...this.options.clusterOverrides,
           adoption: { showScreen: this.options.showAdoption, notify: this.options.showNotice, ...this.options.clusterOverrides?.adoption },
         });
@@ -317,6 +329,8 @@ export class WindowsHostServer {
       minVersion: "TLSv1.2",
       maxVersion: "TLSv1.2",
       pskCallback: (_socket, identity) => {
+        const key = identity.startsWith(CLIENT_PSK_PREFIX) ? this.cluster?.clients.lanSecret(identity.slice(CLIENT_PSK_PREFIX.length)) : null;
+        if (key) return pskKey(key);
         if (identity !== PSK_IDENTITY) return null;
         return pskKey(this.configStore.token);
       },
@@ -378,10 +392,51 @@ export class WindowsHostServer {
 
   // MARK: - Auth & Helpers
 
+  private endConnections(caller: string): void {
+    for (const [socket, { id, res }] of this.callers) {
+      if (id !== caller) continue;
+      // A stream ends now. A request still at work gets its answer first: it may be the one that removed the client.
+      if (res.headersSent) socket.destroy();
+      else res.once("finish", () => socket.destroy());
+    }
+  }
+
+  private readonly known = new WeakSet<Socket>();
+
+  private remember(req: http.IncomingMessage, res: http.ServerResponse, id: string | null): void {
+    if (!this.known.has(req.socket)) req.socket.once("close", () => this.callers.delete(req.socket));
+    this.known.add(req.socket);
+    if (id) this.callers.set(req.socket, { id, res });
+    else this.callers.delete(req.socket);
+  }
+
+  private async clusterIfAny(): Promise<HostCluster | null> {
+    return this.cluster ?? (this.clusterFilesExist() ? this.loadCluster() : null);
+  }
+
+  /** Paired clients with a key of their own. True when the request was one of theirs. */
+  private async handleClients(req: http.IncomingMessage, res: http.ServerResponse, path: string, body: () => Promise<Record<string, unknown> | null>): Promise<boolean> {
+    if (!path.startsWith("/api/v1/clients")) return false;
+    const enrolls = path === "/api/v1/clients";
+    if (req.method !== "POST" || !(enrolls || ["/api/v1/clients/challenge", "/api/v1/clients/session"].includes(path))) return false;
+    if (enrolls && !this.isAuthorized(req)) {
+      this.sendError(req, res, 401, "invalid pairing token");
+      return true;
+    }
+    const json = await body(), clients = (await this.clusterIfAny())?.clients;
+    try {
+      if (!clients) throw Object.assign(new Error("This device has no cluster."), { code: "no-cluster", status: 404 });
+      if (!json) throw Object.assign(new Error("Send a JSON object."), { code: "bad-request", status: 400 });
+      this.sendJSON(req, res, 200, enrolls ? await clients.enroll(json) : path.endsWith("challenge") ? clients.challenge() : clients.session(json));
+    } catch (error) {
+      const e = error as { code?: string; status?: number; message: string };
+      this.sendJSON(req, res, typeof e.status === "number" ? e.status : 500, { error: typeof e.status === "number" ? e.message : "The request failed.", code: e.code });
+    }
+    return true;
+  }
+
   private isAuthorized(req: http.IncomingMessage): boolean {
-    const header = String(req.headers.authorization ?? "");
-    if (!header.startsWith("Bearer ")) return false;
-    const provided = header.slice(7).trim();
+    const provided = bearer(req);
     const expected = this.configStore.token;
     if (!provided || !expected) return false;
     const a = createHash("sha256").update(provided, "utf8").digest();
@@ -449,8 +504,8 @@ export class WindowsHostServer {
     });
   }
 
-  private async readJSON(req: http.IncomingMessage): Promise<Record<string, unknown> | null> {
-    const buf = await this.readBody(req, MAX_JSON_BODY_BYTES);
+  private async readJSON(req: http.IncomingMessage, limit = MAX_JSON_BODY_BYTES): Promise<Record<string, unknown> | null> {
+    const buf = await this.readBody(req, limit);
     if (!buf.length) return {};
     try {
       const parsed = JSON.parse(buf.toString("utf8"));
@@ -492,8 +547,25 @@ export class WindowsHostServer {
         return;
       }
 
-      if (!this.isAuthorized(req)) {
+      if (await this.handleClients(req, res, pathname, () => this.readJSON(req, 8 * 1024))) return;
+
+      // The shared pairing token, or a pass that a client's own key got (cluster/clients.ts).
+      const shared = this.isAuthorized(req), caller = shared ? null : this.cluster?.clients.caller(bearer(req)) ?? null;
+      if (!shared && !caller) {
         this.sendError(req, res, 401, "invalid pairing token");
+        return;
+      }
+      this.remember(req, res, caller?.client.id ?? (this.isLocalClient(req) ? null : TOKEN_CALLER));
+      if (caller?.client.main) res.setHeader("x-cantrip-coordinator", this.cluster!.clients.rank(caller.client.id));
+      if (caller?.limited && !(method === "GET" && ["/api/v1/cluster/status", "/api/v1/cluster/members"].includes(pathname))) {
+        this.sendJSON(req, res, 503, { error: `${this.configStore.current.hostName || hostname()} hasn't heard from the device that coordinates for a while, so it can't check that this device is still paired.`, code: "cut-off" });
+        return;
+      }
+
+      if (pathname === "/api/v1/cluster/members" && method === "GET") {
+        const cluster = await this.clusterIfAny();
+        if (!cluster?.clients.active) return this.sendError(req, res, 404, "This device has no cluster.");
+        this.sendJSON(req, res, 200, cluster.clients.members(caller?.client.id));
         return;
       }
 
@@ -1683,6 +1755,8 @@ export class WindowsHostServer {
         return;
       }
       if (body.action === "rotatePairingToken") {
+        // Its answer has the new token, which would outlast this client's own removal.
+        if (!this.isAuthorized(req)) return this.sendError(req, res, 403, `Replace the pairing token on ${this.configStore.current.hostName}.`);
         const oldToken = this.configStore.token;
         const newToken = generatePairingToken();
         if (local) {
@@ -1897,6 +1971,11 @@ export class WindowsHostServer {
 
     return { ok: false, error: `Unknown command '${command}'. Run 'cantrip help'.` };
   }
+}
+
+function bearer(req: http.IncomingMessage): string {
+  const header = String(req.headers.authorization ?? "");
+  return header.startsWith("Bearer ") ? header.slice(7).trim() : "";
 }
 
 function cleanTitle(raw: string): string {
