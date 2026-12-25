@@ -347,8 +347,13 @@ There are two first-class choices, and both ship in phase 3:
   before removing the old one so quorum stays at three). Removing a voter
   without a replacement transitions the remaining two hosts into a
   manual-standby pair (never a two-voter store), or back to single mode via
-  `cantrip cluster dissolve`, which copies the kernel back into local SQLite on
-  the remaining device.
+  `cantrip cluster voters off`, which moves the kernel back into local SQLite on
+  the main device.
+- **As built:** the owner names the voters (`cantrip cluster voters add`);
+  approving a device alone starts nothing. The coordinator signs the list,
+  numbers it, and gives it to one voter at a time, itself last of those that
+  vote already. If the first voters don't get their stores ready within two
+  minutes, the list is dropped and nothing has changed.
 
 ---
 
@@ -581,7 +586,9 @@ The epoch is the **fencing token**:
    (`Sources/Cantrip/Fleet/FleetRunnerAndCLI.swift:352-360`).
 
 Starting values, to be tuned by the spike: a 10-second lease renewed every 3
-seconds, so a dead coordinator is replaced within about 15 seconds. Liveness
+seconds, so a dead coordinator is replaced within about 15 seconds.
+As built, 20 kills in each layout: 9.9 s median, 11.9 s p95 with three hosts;
+13.5 s median, 17.0 s p95 with two hosts and a witness, on one Mac. Liveness
 heartbeats between devices stay in memory and are not written to the store; only
 state changes are.
 
@@ -1714,10 +1721,13 @@ The rules are model-checked (`Specs/tla/`), each with a variant the checker reje
 
 | Spec | Distinct states, no violation | Broken variant violates |
 |---|---|---|
-| `CoordinatorLease` | 2,921,344 | `OneCoordinatorPerEpoch` |
-| `StandbyPromotion` | 27,096 | `NoSilentLoss` |
+| `CoordinatorLease` | 317,252 | `OneCoordinatorPerEpoch` |
+| `StandbyPromotion` | 41,632 | `NoSilentLoss` |
 | `SessionOwnership` | 447,534 | `NoStaleAppend` |
 | `SSERemoteOwner` (phase 2) | 103,174 | `LiveClientHasTheTab` |
+
+The first two follow the built code since then: the gate replays seeded runs of
+the real lease, takeover, copy, promotion and step-down through them.
 
 Not measured: a Raspberry Pi-class board; two hosts on separate computers; the
 store on Windows (rqlite publishes `amd64` only, so `arm64` needs our own build);

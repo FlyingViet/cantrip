@@ -2570,6 +2570,45 @@
       }
     },
     {
+      "id": "cluster-voters",
+      "platform": "macos",
+      "title": "Three voters choose the next main device by themselves: three hosts, or two and a witness",
+      "ownerPaths": [
+        "Sources/CantripCluster/ClusterStore.swift",
+        "Sources/CantripCluster/ClusterVoters.swift",
+        "Sources/CantripCluster/CoordinatorSeat.swift",
+        "Sources/CantripCluster/RqliteDatabase.swift",
+        "Sources/Cantrip/Cluster/ClusterVoting.swift",
+        "Sources/Cantrip/Cluster/VoterStore.swift",
+        "Witness/witness.go",
+        "Witness/store.go",
+        "Scripts/cluster-store",
+        "Scripts/cluster-kill-lab",
+        "Tests/ClusterKernelTests/ClusterStoreXCTests.swift",
+        "Tests/ClusterKernelTests/ClusterStoreSimulationXCTests.swift",
+        "Tests/ClusterKernelTests/ClusterVotersXCTests.swift",
+        "Tests/ClusterHostTests/ClusterVotersTwoDevicesXCTests.swift",
+        "Tests/ClusterHostTests/ClusterKillLabXCTests.swift",
+        "Tests/Fixtures/cluster/voters.json"
+      ],
+      "navigation": "On the main device's console run cantrip cluster voters add <device> <device>. cantrip cluster voters says who votes and whether all of them do.",
+      "driver": "shell-test",
+      "spec": {
+        "command": [
+          "bash",
+          "-c",
+          "eval \"$(Scripts/cluster-store --env)\" && swift test -j 3 --filter 'ClusterStoreXCTests|ClusterStoreSimulationXCTests|ClusterVotersXCTests|ClusterVotersTwoDevicesXCTests'"
+        ]
+      },
+      "proof": {
+        "assertions": [
+          "When the main device is lost another one takes over by itself, and every confirmed change is there.",
+          "Without the witness everything goes on and the status says degraded; two voters alone are refused.",
+          "In 1,000 random fault schedules there are never two main devices in one epoch, and nothing is dispatched twice."
+        ]
+      }
+    },
+    {
       "id": "cluster-services",
       "platform": "macos",
       "title": "Services that follow health: a service keeps its address and moves to another device when its host drains or fails, from a page of its own",
@@ -2724,6 +2763,38 @@
           "A device showing Ready to adopt is found on the local network, adopted with its six-digit code and listed; a wrong code, a new device on another network, a device already in a cluster and an agent are refused, each beside its accepted twin",
           "A paired iPhone on another network is set up as the first approver, adopts and approves a join with nobody at the main device; a phone Apple doesn't vouch for, a later phone and a cluster of two still need the main device",
           "An iPhone gets a new device's code encrypted for it; the code is in no log, settings answer, notice or capture, and the offer stops from anywhere and after 15 minutes"
+        ]
+      }
+    },
+    {
+      "id": "windows-cluster-voters",
+      "platform": "windows",
+      "title": "Windows host: votes with other hosts or a witness, and takes over by itself",
+      "ownerPaths": [
+        "Clients/CantripGatewayMac/windows/src/main/host/cluster/store.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/cluster/seat.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/cluster/voters.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/cluster/voting.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/cluster/voterStore.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/cluster/rqlite.ts",
+        "Clients/CantripGatewayMac/windows/tests/cluster-store.test.ts",
+        "Clients/CantripGatewayMac/windows/tests/cluster-voters.test.ts",
+        "Clients/CantripGatewayMac/windows/tests/cluster-rqlite.test.ts",
+        "Clients/CantripGatewayMac/windows/tests/cluster-voters-hosts.test.ts"
+      ],
+      "navigation": "On the main PC's console run cantrip cluster voters add <device> <device>.",
+      "driver": "shell-test",
+      "spec": {
+        "command": [
+          "bash",
+          "-c",
+          "eval \"$(Scripts/cluster-store --env)\" && npm --prefix Clients/CantripGatewayMac/windows test -- --run tests/cluster-store.test.ts tests/cluster-voters.test.ts tests/cluster-rqlite.test.ts tests/cluster-voters-hosts.test.ts"
+        ]
+      },
+      "proof": {
+        "assertions": [
+          "Three hosts go on without the main device, twice, and nothing confirmed is lost.",
+          "A lost witness is replaced, and with fewer than three voters one device keeps the records again and no store is left."
         ]
       }
     },

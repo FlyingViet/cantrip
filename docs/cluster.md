@@ -300,7 +300,43 @@ cantrip cluster promote             # on desk-b, when the main device is lost
 - A Linux member follows the new main device too. One that joined with an older version does after its first
   contact with a main device that has this version.
 
-`cantrip cluster voters` explains why two devices can't replace each other automatically.
+## Let the devices choose the next main device themselves
+
+With three votes the cluster goes on without you: when the main device is lost, another one takes over, usually
+within 15 seconds. Three always-on Macs or PCs are enough. With two, add a **witness**: a small program on a
+Raspberry Pi, an old Mac, a PC, a Linux box or a NAS that only votes. Laptops never vote, because they sleep.
+
+```
+cantrip cluster voters add desk-b desk-c       # on the main device, at its console
+cantrip cluster voters                         # who votes, and whether all of them do
+cantrip cluster voters add desk-d --replace desk-c
+cantrip cluster voters remove desk-c           # with fewer than three, one device keeps the records again
+```
+
+- A change counts once most of the voters have it, so nothing that was confirmed is lost. With one voter
+  of three gone, everything goes on and the status says *degraded*; replace it, or bring it back. With two gone,
+  nothing can change until one is back; running work goes on.
+- Two of the voters must be Macs or PCs that run Cantrip. Two voters alone are refused: a majority of two is
+  two, so losing either would stop both. Keep a standby instead.
+- The voters reach each other on port 7788 with certificates of their own, over Tailscale or your network.
+  Each runs the cluster's store, a program that comes with Cantrip. A device that doesn't vote never starts it.
+- The first standby chosen this way takes over first. There is nothing to promote.
+
+### The witness
+
+`cantrip-witness` is one file beside its store. It holds the cluster's records: devices, settings, holds, where
+tabs run. It never holds a conversation, and it can't open a secret. It uses about 50 MB of memory.
+
+```
+CANTRIP_WITNESS_NAME=witness cantrip-witness join https://desk-a.example.ts.net   # shows a code
+cantrip cluster approve <request>              # on the main device, at its console
+cantrip-witness install                        # start it with the device (systemd, launchd or Task Scheduler)
+cantrip cluster voters add desk-b witness      # on the main device
+```
+
+In a container (`Witness/Dockerfile`), set `CANTRIP_WITNESS_ADDRESS` to the host's address and port 7788,
+because the other voters can't reach the container's own, and `CANTRIP_JOIN_ADDRESS` to the main device.
+`Scripts/cluster-store --witness` builds it for Linux, macOS and Windows.
 
 ## Services that follow health
 
@@ -425,6 +461,9 @@ phone Apple vouches for, a main device with no cluster yet and a new device whos
 
 `ClusterTwoDevicesXCTests` starts two Mac hosts as two processes, each with its own home, and moves test
 tabs between them with scripted replies. `ClusterServicesTwoDevicesXCTests` does the same with services.
+`ClusterVotersTwoDevicesXCTests` adds a real witness and loses the main device; it needs
+`eval "$(Scripts/cluster-store --env)"` first. `Scripts/cluster-kill-lab` kills the main device of a throwaway
+cluster 20 times while it writes and measures how long each takeover takes.
 `ClusterUpgradeRolloutXCTests` upgrades three such
 hosts with real app bundles, good and bad; `CANTRIP_UPGRADE_DEMO=<file> swift test --filter UpgradeDemoHost` keeps an open
 upgrade for `testAnUpgradeIsPausedGoesOnAndIsStopped`. `Scripts/cluster-contract-replay macos` (or `windows`) checks this

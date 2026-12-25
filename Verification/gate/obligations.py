@@ -27,12 +27,14 @@ from reference import (backend_contract, cluster_join, context_checkpoints, duo_
                        reply_checkpoints, space_publishing, turn_contract)
 from specs import engine  # noqa: E402
 from specs.backend_failover import BackendFailoverLifecycle  # noqa: E402
+from specs.coordinator_lease import CoordinatorLease  # noqa: E402
 from specs.prompt_delivery import InputPromptDelivery  # noqa: E402
 from specs.relay_identity import MCPRelayIdentity  # noqa: E402
 from specs.session_move import SessionMove  # noqa: E402
 from specs.session_ownership import SessionOwnership  # noqa: E402
 from specs.sse_remote_owner import SSERemoteOwner  # noqa: E402
 from specs.sse_resync import SSEResyncReplay  # noqa: E402
+from specs.standby_promotion import StandbyPromotion  # noqa: E402
 from specs.steering_note_delivery import SteeringNoteDelivery  # noqa: E402
 
 from .model import Control, Result  # noqa: E402
@@ -51,6 +53,9 @@ SPECS: Dict[str, Callable] = {
     "SessionOwnership": lambda c, **v: SessionOwnership(c.get("MaxEpoch", 4), c.get("MaxStep", 3), **v),
     "SSERemoteOwner": lambda c, **v: SSERemoteOwner(c.get("MaxEvents", 4), c.get("MaxOwners", 3), c.get("RingCap", 2),
                                                     c.get("MaxReplayGap", 3), c.get("Leap", 6), c.get("Lag", 1), **v),
+    "CoordinatorLease": lambda c, **v: CoordinatorLease(c.get("Devices", ("a", "b", "c")), c.get("Jobs", ("j",)),
+                                                        c.get("MaxEpoch", 3), c.get("MaxRenew", 0), **v),
+    "StandbyPromotion": lambda c, **v: StandbyPromotion(c.get("MaxEpoch", 4), c.get("Writes", (1, 2, 3)), **v),
 }
 BROKEN_INVARIANT = {
     "BackendFailoverLifecycle": "NoSilentEmptySuccess",
@@ -61,10 +66,10 @@ BROKEN_INVARIANT = {
     "SteeringNoteDelivery": "NoNoteLost",
     "SessionOwnership": "NoStaleAppend",
     "SSERemoteOwner": "LiveClientHasTheTab",
+    "CoordinatorLease": "OneCoordinatorPerEpoch",
+    "StandbyPromotion": "NoSilentLoss",
 }
 FOLDED_SPECS = ("DuplexVoiceLifecycle", "ChildTabMergeRollout")
-# Checked by TLC with a broken variant; no executable form until the code they describe exists.
-DESIGN_SPECS = ("CoordinatorLease", "StandbyPromotion")
 
 
 # --- MODEL CHECKED ----------------------------------------------------------------------------
@@ -74,13 +79,13 @@ def model_checked(tlc: Optional[dict]) -> List[Result]:
     specs = {s["spec"]: s for s in summary.get("specs", [])}
     controls = {c["spec"]: c for c in summary.get("negativeControls", [])}
     results = []
-    for name in list(SPECS) + list(DESIGN_SPECS) + list(FOLDED_SPECS):
+    for name in list(SPECS) + list(FOLDED_SPECS):
         checked = specs.get(name)
         passed = bool(checked) and checked.get("invariantViolations") == 0 and checked.get("distinctStates", 0) > 0
         detail = (f"TLC: {checked['distinctStates']} distinct states, {checked['statesGenerated']} generated, "
                   f"depth {checked['searchDepth']}, 0 invariant violations") if checked else "TLC did not report this spec"
         control = None
-        if name in SPECS or name in DESIGN_SPECS:
+        if name in SPECS:
             caught = controls.get(f"{name}Broken")
             control = Control(
                 f"Specs/tla/broken/{name}Broken.tla", bool(caught and caught.get("counterexampleFound")),
@@ -151,6 +156,10 @@ TRACE_OBLIGATIONS = [
     ("trace-prompt-host", "prompt_traces.json", "InputPromptDelivery", "ChatSession input requests"),
     ("trace-relay-registry", "relay_traces.json", "MCPRelayIdentity",
      "WorkspaceSandboxRuntimeRegistry and MCPRelay.authenticatePeer"),
+    ("trace-cluster-lease", "lease_traces.json", "CoordinatorLease",
+     "CoordinatorSeat, KernelStore and StoreCommitter under random faults"),
+    ("trace-cluster-standby", "standby_traces.json", "StandbyPromotion",
+     "ClusterKernel copies, promotions, step-downs and leader claims of a pair"),
 ]
 
 
@@ -1096,7 +1105,7 @@ def swift_inputs_complete() -> Result:
 # --- EXISTING SUITES --------------------------------------------------------------------------
 
 def existing_suites(swift: Optional[dict], make_check: Optional[dict],
-                    host_fast: Optional[dict] = None) -> List[Result]:
+                    host_fast: Optional[dict] = None, witness: Optional[dict] = None) -> List[Result]:
     classes = ((swift or {}).get("artifacts") or {}).get("classes") or {}
 
     def suite(oid: str, names: List[str], what: str) -> Result:
@@ -1299,6 +1308,18 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "that may leave and none that read private data; cut off, the standby is promoted and goes on with the tab; "
               "when the split heals the old main device stops, keeps what it did alone sealed for its owner and applies "
               "none of it; the way back works after a kill, and a killed coordinator asks before it runs anything"),
+        suite("suite-cluster-store", ["ClusterStoreXCTests", "ClusterStoreSimulationXCTests"],
+              "the replicated store's rules, one at a time and together in 1,000 random fault schedules: never two "
+              "coordinators in one epoch, no write of an old one, nothing dispatched twice; each of four rules, taken "
+              "away, breaks one of them"),
+        suite("suite-cluster-voters", ["ClusterVotersXCTests"],
+              "who votes and how that changes, one step at a time, as the Windows host and the witness answer from the "
+              "same file; a list its coordinator didn't sign, or changed on the way, is refused"),
+        suite("suite-cluster-voters-two-devices", ["ClusterVotersTwoDevicesXCTests"],
+              "two hosts and a real witness with the real store: the others go on by themselves when the main device or "
+              "the witness is lost, and nothing acknowledged is"),
+        Result("suite-cluster-witness", "EXISTING SUITE", bool(witness and witness.get("passed")),
+               "the witness: " + (witness or {}).get("detail", "its tests did not run"), suite="witness"),
         suite("suite-cluster-tab-rules", ["ClusterTabRulesXCTests"],
               "private tools pin a tab and ordinary ones don't, a benchmark's script counts under another program's "
               "name and an unreadable process list counts as one, a tool server's paths become this Mac's, a run this "

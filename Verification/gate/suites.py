@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -33,7 +34,7 @@ SWIFT_FILTER = "|".join([
     "MainThreadWorkXCTests", "GatesApprovalXCTests", "GateBusyLimitXCTests", "GatePackageClonesXCTests", "SavedTabCommandsXCTests", "TranscriptSaveXCTests", "RemoteSnapshotPublishXCTests",
     "TabModelCLIXCTests", "TabChecksXCTests",
     "TurnContractConformanceXCTests", "BackendCheckpointConformanceXCTests", "ReplyCheckpointsXCTests",
-    "ClusterParityXCTests", "ClusterKernelXCTests", "ClusterKernelLogXCTests", "ClusterStandbyXCTests", "ClusterStandbyTwoDevicesXCTests", "ClusterHostXCTests",
+    "ClusterParityXCTests", "ClusterKernelXCTests", "ClusterKernelLogXCTests", "ClusterStandbyXCTests", "ClusterStandbyTwoDevicesXCTests", "ClusterStoreXCTests", "ClusterStoreSimulationXCTests", "ClusterTraceXCTests", "ClusterVotersXCTests", "ClusterVotersTwoDevicesXCTests", "ClusterHostXCTests",
     "MainThreadWatchXCTests", "ProcessRunnerInputXCTests",
     "ClusterDevicesPageXCTests", "ClusterSettingsXCTests", "SingleDeviceSettingsParityXCTests",
     "VoiceDisplayXCTests", "VoiceDisplayRelayXCTests", "AnswerDisplayXCTests", "VoiceFoodXCTests", "NearMeTextXCTests", "UberEatsCardAddressXCTests",
@@ -54,7 +55,7 @@ TRACE_FILES = ("limit_classification.json", "replay_window.json", "sse_traces.js
                "familiar_approvals.json", "space_publishing.json", "host_command_caller.json", "handoff_proved_later.json", "cluster_join.json", "context_checkpoints.json",
                "turn_contract.json", "model_scoped_limits.json", "reply_checkpoints.json", "backend_contract.json",
                "harmless_commands.json", "spending_commands.json",
-               "message_reads.json", "message_sends.json", "push_scans.json")
+               "message_reads.json", "message_sends.json", "push_scans.json", "lease_traces.json", "standby_traces.json")
 
 
 @dataclass
@@ -108,16 +109,27 @@ def run_tlc(root: Path, work: Path) -> dict:
             "artifacts": {"summary": summary}, "log_tail": "" if code == 0 else _tail(log)}
 
 
+def store_programs(root: Path, work: Path) -> Dict[str, str]:
+    """The cluster's real store and witness for the tests with voters, which skip themselves without them.
+    Built outside the temporary home, where Go's downloads and the finished store are kept."""
+    log = work / "cluster-store.log"
+    if _run(["bash", "Scripts/cluster-store", "--env"], root, log, timeout=1200) != 0:
+        return {}
+    said = re.findall(r"(CANTRIP_(?:STORE|WITNESS)_BINARY)=(\S+)", log.read_text(errors="replace"))
+    return {name: shlex.split(path)[0] for name, path in said}
+
+
 def run_swift_host(root: Path, work: Path) -> dict:
     traces = work / "traces"
     traces.mkdir(parents=True, exist_ok=True)
     home = Path(tempfile.mkdtemp(prefix="cantrip-verify-home-"))
     log = work / "swift-host.log"
+    programs = store_programs(root, work)
     try:
         # A temporary home: the recorders and suites never touch the user's Cantrip state.
         code = _run(["swift", "test", "-j", "4", "--filter", SWIFT_FILTER], root, log,
                     env={"HOME": str(home), "CFFIXED_USER_HOME": str(home),
-                         "CANTRIP_VERIFY_TRACE_DIR": str(traces)})
+                         "CANTRIP_VERIFY_TRACE_DIR": str(traces), **programs})
     finally:
         shutil.rmtree(home, ignore_errors=True)
     text = log.read_text(errors="replace") if log.exists() else ""
@@ -138,6 +150,16 @@ def run_swift_host(root: Path, work: Path) -> dict:
             "detail": f"{total - failed}/{total} XCTest cases in {len(classes)} classes"
                       + (f"; missing recordings: {', '.join(missing)}" if missing else ""),
             "artifacts": artifacts, "log_tail": "" if code == 0 and not missing else _tail(log, 40)}
+
+
+def run_witness(root: Path, work: Path) -> dict:
+    log = work / "witness.log"
+    code = _run(["bash", "Scripts/cluster-store", "--test"], root, log, timeout=1200)
+    text = log.read_text(errors="replace") if log.exists() else ""
+    ran = {word: len(re.findall(rf"^--- {word}: ", text, re.M)) for word in ("PASS", "FAIL", "SKIP")}
+    return {"passed": code == 0 and ran["PASS"] > 0 and not ran["FAIL"] and not ran["SKIP"], "exit": code,
+            "detail": f"{ran['PASS']} of {sum(ran.values())} Go tests passed, {ran['SKIP']} skipped",
+            "artifacts": {}, "log_tail": "" if code == 0 else _tail(log, 40)}
 
 
 def run_make_check(root: Path, work: Path) -> dict:
@@ -189,10 +211,13 @@ SUITES = [
           ("Sources/Cantrip/", "Sources/CantripCluster/", "Tests/DuplexVoiceTests/", "Tests/ClusterHostTests/",
            "Tests/ClusterKernelTests/", "Tests/Fixtures/cluster/", "Package.swift", "Package.resolved",
            "Verification/fixtures/", "Specs/turn-events/", "Scripts/cantrip",
+           "Witness/", "Scripts/cluster-store",  # the tests with voters start both
            RUNNER),  # which suites run: a pass from before one was added doesn't cover it
           run_swift_host),
     Suite("make-check", "make check", None, run_make_check),
     Suite("host-fast", "Cantrip CI's small host suites (make test-host-fast)", None, run_host_fast),
+    Suite("witness", "cantrip-witness (go vet, go test)",
+          ("Witness/", "Scripts/cluster-store", "Tests/Fixtures/cluster/", RUNNER), run_witness),
     # Referenced suites: simulators and full builds. `--full` runs them; the stamp doesn't need them.
     # Both go through Scripts/cantrip-verify, which leases and releases the simulator.
     Suite("ios-fuzz-and-transcript",
