@@ -175,7 +175,7 @@ const querying = (s: StoreStatement, agreed: boolean) => posting(`/db/query?leve
  *  computer. These refusals come before a write is in its log, so asking again can't write twice. Any other error, such as
  *  "leadership lost while committing log", may have written. */
 const REFUSED = new Set(["leadership transfer in progress", "not leader", "store not ready"]);
-const AGAIN_MS = 50;
+const AGAIN_MS = 50, REFUSED_MS = 1_500;
 const isLeaderless = (a: Answer): boolean => a.status === 503 && a.text.trim() === "leader not found";
 function isRefused(a: Answer): boolean {
   if (a.status !== 200 || a.text.length > 1_000) return false;
@@ -185,10 +185,12 @@ function isRefused(a: Answer): boolean {
     return false;
   }
 }
-/** Whether to ask once more after this answer. Without a leader at all it is soon given up. */
+/** Whether to ask once more after this answer. Without a leader at all it is soon given up. The host stands still
+ *  meanwhile, so the rest is limited by time: on a slow computer each question takes longer. */
 function patience(): (a: Answer) => boolean {
-  let leaderless = 5, refused = 30;
-  return (a) => (isLeaderless(a) ? leaderless-- > 0 : isRefused(a) && refused-- > 0);
+  const until = performance.now() + REFUSED_MS;
+  let leaderless = 5;
+  return (a) => (isLeaderless(a) ? leaderless-- > 0 : isRefused(a) && performance.now() < until);
 }
 
 type Rows = Array<{ error?: string; rows_affected?: number; values?: StoreValue[][] }>;

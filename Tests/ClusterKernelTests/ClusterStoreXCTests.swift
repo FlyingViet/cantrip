@@ -47,14 +47,14 @@ final class MemoryStore: StoreDatabase, @unchecked Sendable {
 /// A voter that gives one answer to everything.
 private final class StubVoter: @unchecked Sendable {
     private let listener: NWListener, queue = DispatchQueue(label: "stub-voter")
-    private let status: Int, body: String, first: (body: String, times: Int)
+    private let status: Int, body: String, first: (body: String, times: Int), delay: Double
     private var count = 0
     /// How often it was asked.
     var asked: Int { queue.sync { count } }
 
     /// It says `first` that many times before it says `body`.
-    init(_ status: Int, _ body: String, first: (String, Int) = ("", 0)) throws {
-        (self.status, self.body, self.first) = (status, body, first)
+    init(_ status: Int, _ body: String, first: (String, Int) = ("", 0), delay: Double = 0) throws {
+        (self.status, self.body, self.first, self.delay) = (status, body, first, delay)
         let p = NWParameters.tcp
         p.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
         listener = try NWListener(using: p)
@@ -77,7 +77,7 @@ private final class StubVoter: @unchecked Sendable {
             count += 1
             let body = count <= first.times ? first.body : self.body
             let reply = "HTTP/1.1 \(status) X\r\nContent-Type: application/json\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
-            c.send(content: Data(reply.utf8), completion: .contentProcessed { _ in c.cancel() })
+            queue.asyncAfter(deadline: .now() + delay) { c.send(content: Data(reply.utf8), completion: .contentProcessed { _ in c.cancel() }) } // check:allow-timer: a slow store
         }
     }
 }
@@ -415,16 +415,17 @@ final class ClusterStoreXCTests: XCTestCase {
         let write = StoreStatement("UPDATE base SET seq = ?", [.int(1)]), done = #"{"results":[{"rows_affected":1}]}"#
         func refusal(_ text: String) -> String { #"{"results":[],"error":"\#(text)"}"# }
         for text in ["leadership transfer in progress", "not leader", "store not ready"] {
-            let voter = try StubVoter(200, done, first: (refusal(text), 8)), db = try voter.start()
+            let voter = try StubVoter(200, done, first: (refusal(text), 3)), db = try voter.start()
             defer { voter.stop() }
             XCTAssertEqual(try db.execute([write]), [1], text)
-            XCTAssertEqual(voter.asked, 9)
+            XCTAssertEqual(voter.asked, 4)
         }
         let unsure = try StubVoter(200, done, first: (refusal("leadership lost while committing log"), 1)), db = try unsure.start()
         defer { unsure.stop() }
         XCTAssertThrowsError(try db.execute([write]))
         XCTAssertEqual(unsure.asked, 1, "it may have been written")
-        let never = try StubVoter(200, refusal("not leader")), stuck = try never.start(), from = Date()
+        // Each answer takes 200 ms here: the host stands still, so the time counts and not the number of tries.
+        let never = try StubVoter(200, refusal("not leader"), delay: 0.2), stuck = try never.start(), from = Date()
         defer { never.stop() }
         XCTAssertThrowsError(try stuck.execute([write]))
         XCTAssertLessThan(Date().timeIntervalSince(from), 4)

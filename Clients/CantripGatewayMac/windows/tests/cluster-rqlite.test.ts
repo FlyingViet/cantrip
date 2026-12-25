@@ -31,6 +31,7 @@ const server = require("node:http").createServer((req, res) => {
       asked[text] = (asked[text] ?? 0) + 1;
       return asked[text] <= times ? say(200, { results: [], error: text }) : say(200, { results: [{ rows_affected: 1 }] });
     }
+    if (sql === "slow") return say(200, { results: [], error: all[0][1] }, 200);
     if (sql === "lost") return say(200, { results: [], error: "dial tcp: connection refused" });
     if (sql === "late") return say(200, { results: [{ rows_affected: 99 }] }, 3200);
     if (sql === "bad") return say(200, { results: [{ error: "near bad: syntax error" }] });
@@ -87,16 +88,17 @@ describe("the store's client", () => {
   it("asks again after each refusal of a hand-over that wrote nothing, and never after one that may have", async () => {
     const asked = (text: string) => db.execute([sql("asked", text)])[0];
     for (const text of ["leadership transfer in progress", "not leader", "store not ready"]) {
-      expect(db.execute([sql("refused", text, 8)]), text).toEqual([1]);
-      expect(await db.lease.execute([sql("refused", text, 12)]), text).toEqual([1]);
-      expect(asked(text)).toBe(13);
+      expect(db.execute([sql("refused", text, 3)]), text).toEqual([1]);
+      expect(await db.lease.execute([sql("refused", text, 6)]), text).toEqual([1]);
+      expect(asked(text)).toBe(7);
     }
     const unsure = "leadership lost while committing log";
     expect(() => db.execute([sql("refused", unsure, 9)])).toThrow(unsure);
     await expect(db.lease.execute([sql("refused", unsure, 9)])).rejects.toThrow(unsure);
     expect(asked(unsure)).toBe(2);
+    // Each answer takes 200 ms here: the host stands still, so the time counts and not the number of tries.
     const from = Date.now();
-    expect(() => db.execute([sql("refused", "not leader", 9_999)])).toThrow("not leader");
+    expect(() => db.execute([sql("slow", "not leader")])).toThrow("not leader");
     expect(Date.now() - from).toBeLessThan(4_000);
   });
 
