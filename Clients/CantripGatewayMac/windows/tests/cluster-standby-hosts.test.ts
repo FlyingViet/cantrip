@@ -131,7 +131,16 @@ describe("a pair of Windows hosts", () => {
     await slow(() => c.cluster.member.membership()?.cluster?.coordinatorId === "desk-a" && c.cluster.member.online, "desk-c follows back");
     // A pair needs no store (item 6): no device was asked for one, started one or keeps a folder for one.
     for (const h of hosts) expect([existsSync(join(h.dir, "cluster", "voter")), h.cluster.voting.votes, h.logs.filter((l) => l.includes("cluster-voter"))], h.name).toEqual([false, false, []]);
-    console.log(`copied in ${lag} ms; followed in ${followed} ms; stepped down ${fenced} ms after the start and ${back} ms after a live hand-over`);
+    // Once more, with no change afterwards that would end the long wait. desk-b hung up when it took over, so desk-a
+    // asks at once. It used to take that for a standby that is still there.
+    a.cluster.feed.waitMs = 40_000;
+    await slow(() => b.cluster.member.online, "desk-b joins again");
+    a.kernel.setHold({ scope: "cluster", source: "person", reason: "a last change", until: null });
+    await copied(a, b);
+    expect((await run(b, ["promote"], "take over")).status).toBe(0);
+    const quiet = await slow(() => a.cluster.member.membership()?.cluster?.coordinatorId === "desk-b", "desk-a steps down for it");
+    expect(quiet).toBeLessThan(15_000);
+    console.log(`copied in ${lag} ms; followed in ${followed} ms; stepped down ${fenced} ms after the start and ${back} ms and ${quiet} ms after a live hand-over`);
     rmSync(dir, { recursive: true, force: true });
   }, 120_000);
 

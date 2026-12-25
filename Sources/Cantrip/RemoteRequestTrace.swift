@@ -236,6 +236,22 @@ final class RemoteRequestConnection {
         keepAliveLock.withLock { _allowsKeepAlive = false }
     }
 
+    /// For an answer that may take long: `gone` runs on `queue` if the peer hangs up before it is sent. Nothing
+    /// reads the socket meanwhile, so nobody else would notice. The connection takes no further request, whose
+    /// first bytes this read would swallow.
+    func whenPeerHangsUp(_ gone: @escaping () -> Void) {
+        keepAliveLock.withLock { _allowsKeepAlive = false }
+        queue.async { [self] in
+            guard state == .active else { return }
+            closeRequested = true
+            socket.receive(minimumIncompleteLength: 1, maximumLength: 1) { [weak self] _, _, isComplete, error in
+                guard let self, self.state == .active, isComplete || error != nil else { return }
+                self.markPeerReadClosed()
+                gone()
+            }
+        }
+    }
+
     func start() {
         armWatchdog()
         socket.stateUpdateHandler = { [weak self] state in

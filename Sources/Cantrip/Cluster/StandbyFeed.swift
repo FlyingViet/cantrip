@@ -11,7 +11,7 @@ final class StandbyFeed: @unchecked Sendable {
     /// A device that can keep a copy and take over says so.
     static let capability = "kernel-copy"
 
-    private struct Waiter { var position: KernelPosition?, tabs: String, send: ([String: Any]) -> Void, timer: DispatchSourceTimer }
+    private struct Waiter { var id = UUID(), position: KernelPosition?, tabs: String, send: ([String: Any]) -> Void, timer: DispatchSourceTimer }
     var waitSeconds = 20.0
     private let lock = NSLock()
     private var waiter: Waiter?
@@ -32,12 +32,12 @@ final class StandbyFeed: @unchecked Sendable {
     }
 
     func handle(_ host: ClusterHost, method: String, path: String, headers: [String: String], body: Data, now: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
-                reply: @escaping (ClusterHost.Reply) -> Void) {
+                onGone: ((@escaping () -> Void) -> Void)? = nil, reply: @escaping (ClusterHost.Reply) -> Void) {
         do {
             guard let k = host.openKernel(), k.clusterId != nil else { throw ClusterError(code: "no-cluster", message: "This device has no cluster.", status: 404) }
             let device = try host.authenticate(k, method: method, path: path, headers: headers, body: body, now: now)
             guard host.withKernel({ $0.standbyId }) == device.id else { throw ClusterError(code: "not-standby", message: "This device isn't the standby.", status: 403) }
-            if method == "POST", path == Self.route { return try poll(host, device, (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:], now, reply) }
+            if method == "POST", path == Self.route { return try poll(host, device, (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:], now, onGone, reply) }
             let parts = path.dropFirst(Self.route.count).split(separator: "/").map(String.init) // tab/<id>/<part>/<index>/<hash>
             guard method == "GET", parts.count == 5, parts[0] == "tab", let id = UUID(uuidString: parts[1]), let index = Int(parts[3]), (0..<100_000).contains(index) else {
                 throw ClusterError(code: "not-found", message: "Unknown cluster route.", status: 404)
@@ -50,7 +50,7 @@ final class StandbyFeed: @unchecked Sendable {
         }
     }
 
-    private func poll(_ host: ClusterHost, _ device: DeviceRecord, _ json: [String: Any], _ now: Int64, _ reply: @escaping (ClusterHost.Reply) -> Void) throws {
+    private func poll(_ host: ClusterHost, _ device: DeviceRecord, _ json: [String: Any], _ now: Int64, _ onGone: ((@escaping () -> Void) -> Void)?, _ reply: @escaping (ClusterHost.Reply) -> Void) throws {
         guard let nonce = json["nonce"] as? String, nonce.count <= 128 else { throw ClusterError(code: "bad-request", message: "Malformed request.") }
         let position = (json["log"] as? String).flatMap { log in (json["seq"] as? NSNumber).map { KernelPosition(log: log, seq: $0.int64Value) } }
         let key = try host.deviceKey().secretKey
@@ -73,14 +73,28 @@ final class StandbyFeed: @unchecked Sendable {
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + waitSeconds)
         timer.setEventHandler { [weak self] in self?.answer([:]) }
+        let mine = Waiter(position: position, tabs: json["tabs"] as? String ?? "", send: send, timer: timer)
         let old = lock.withLock { () -> Waiter? in
-            defer { waiter = Waiter(position: position, tabs: json["tabs"] as? String ?? "", send: send, timer: timer) }
+            defer { waiter = mine }
             return waiter
         }
         old?.timer.cancel()
         old?.send([:])
         timer.resume()
+        // It hung up, as a standby does that takes over: waiting on would keep this device from asking whether it did.
+        onGone? { [weak self] in self?.forget(mine.id) }
         changed(host)
+    }
+
+    /// Not `heardAt`: a hang-up says nothing new about the standby.
+    private func forget(_ id: UUID) {
+        let gone = lock.withLock { () -> Waiter? in
+            guard waiter?.id == id else { return nil }
+            defer { waiter = nil }
+            return waiter
+        }
+        gone?.timer.cancel()
+        gone?.send([:])
     }
 
     private func answer(_ body: [String: Any]) {

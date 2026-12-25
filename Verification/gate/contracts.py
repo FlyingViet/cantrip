@@ -763,6 +763,17 @@ CONTRACTS = [
          "refresh(): void {\n    if (this.closed) return;", "refresh(): void {"),
     ),
     Contract(
+        "contract-standby-hang-up-is-noticed",
+        "both hosts drop a standby's waiting request when its connection closes, so the main device asks at once whether the standby took over; both live hand-over tests allow 15 seconds",
+        [("Sources/Cantrip/Cluster/StandbyFeed.swift", ["onGone? { [weak self] in self?.forget(mine.id) }"]),
+         ("Sources/Cantrip/RemoteControl/RemoteClusterRoutes.swift", ["onGone: connection.whenPeerHangsUp) { reply in"]),
+         ("Tests/ClusterHostTests/ClusterStandbyTwoDevicesXCTests.swift", ['wait("desk-a to step down for it", seconds: 15)']),
+         ("Clients/CantripGatewayMac/windows/src/main/host/cluster/standbyFeed.ts", ["onGone?.(() => {\n          if (this.waiter !== mine) return;"]),
+         ("Clients/CantripGatewayMac/windows/src/main/host/server.ts", ['(gone) => void res.once("close", gone)']),
+         ("Clients/CantripGatewayMac/windows/tests/cluster-standby-hosts.test.ts", ["a.cluster.feed.waitMs = 40_000;", "expect(quiet).toBeLessThan(15_000);"])],
+        ("Sources/Cantrip/RemoteControl/RemoteClusterRoutes.swift", "onGone: connection.whenPeerHangsUp) { reply in", "onGone: nil) { reply in"),
+    ),
+    Contract(
         "contract-linux-member-unreadable-reply-is-no-answer",
         "the Linux member reads a check-in's reply inside the step whose failure means no answer, so an empty or cut-off one is asked again; the packaged program is run against such replies by its test",
         [("Clients/CantripGatewayMac/windows/src/main/host/cluster/member.ts",

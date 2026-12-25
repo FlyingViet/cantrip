@@ -38,7 +38,7 @@ export class StandbyFeed {
     return this.waiter !== null || Date.now() - this.heardAt < 5_000;
   }
 
-  async handle(method: string, path: string, headers: SignedHeaders, rawBody: string): Promise<ClusterReply> {
+  async handle(method: string, path: string, headers: SignedHeaders, rawBody: string, onGone?: (gone: () => void) => void): Promise<ClusterReply> {
     try {
       const k = this.d.kernel();
       if (!k?.clusterId) throw new ClusterError("no-cluster", "This device has no cluster.", 404);
@@ -59,14 +59,21 @@ export class StandbyFeed {
       const key = this.d.key();
       return await new Promise<ClusterReply>((resolve) => {
         this.answer({}); // The one before this gave up.
-        this.waiter = {
+        const mine = (this.waiter = {
           position,
           until: now + this.waitMs,
           send: (body) => {
             const payload = JSON.stringify(body);
             resolve({ status: 200, body: { payload, signature: sign(feedText(device.id, nonce, payload), key.secretKey) } });
           },
-        };
+        });
+        // It hung up, as a standby does that takes over: waiting on would keep this device from asking whether it did.
+        onGone?.(() => {
+          if (this.waiter !== mine) return;
+          const before = this.heardAt;
+          this.answer({});
+          this.heardAt = before;
+        });
         // The counter is one small read, and it also shows what `cantrip cluster` changed from its own process.
         this.timer = setInterval(() => this.look(), LOOK_MS);
         this.timer.unref();

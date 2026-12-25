@@ -19,7 +19,8 @@ extension RemoteControlServer {
         }
         if StandbyFeed.takes(path) {
             if path == StandbyFeed.route { connection.trace.waitsOnPurpose() }
-            StandbyFeed.shared.handle(.shared, method: request.method, path: path, headers: request.headers, body: request.body) { reply in
+            StandbyFeed.shared.handle(.shared, method: request.method, path: path, headers: request.headers, body: request.body,
+                                      onGone: connection.whenPeerHangsUp) { reply in
                 self.send(status: reply.status, contentType: "application/json; charset=utf-8", body: reply.data, on: connection)
             }
             return true

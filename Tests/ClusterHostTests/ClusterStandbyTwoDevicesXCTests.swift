@@ -113,5 +113,17 @@ final class ClusterStandbyTwoDevicesXCTests: TwoDevicesTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: host.folder.appendingPathComponent("voter").path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: theirs.appendingPathComponent("voter").path))
         XCTAssertFalse(host.voting.votes)
+
+        // Handed over while this device runs. The new main device hung up its long wait, so this one asks at once.
+        // A last change begins a new wait, longer than the limit below: without the hang-up it would not end in time.
+        StandbyFeed.shared.waitSeconds = 40
+        defer { StandbyFeed.shared.waitSeconds = 20 }
+        _ = try host.withKernel { try $0.setHold(scope: "cluster", source: "person", reason: "a last change", until: nil) }
+        try await wait("the last change there", seconds: 5) { try self.read("standby.sqlite")?.contentDigest() == self.host.withKernel { try $0.contentDigest() } }
+        try JSONSerialization.data(withJSONObject: ["promote": true]).write(to: there.appendingPathComponent("change"), options: .atomic)
+        try await wait("the live hand-over") { self.read("kernel.sqlite")?.coordinatorId == self.other }
+        let handed = Date()
+        try await wait("desk-a to step down for it", seconds: 15) { !self.host.hasCluster && ClusterSettings.membership?.coordinatorId == self.other }
+        print("STANDBY: stepped down \(Int(Date().timeIntervalSince(handed) * 1000)) ms after a live hand-over")
     }
 }

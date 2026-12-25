@@ -231,6 +231,7 @@
   "suite-cluster-voters": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterVotersXCTests on Tests/Fixtures/cluster/voters.json, written by the Windows host: which lists of voters a device takes, which address and certificate one may name, and how the voters change one step at a time"},
   "suite-cluster-voters-two-devices": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterVotersTwoDevicesXCTests: two hosts and the real witness, each a process with the real store that Scripts/cluster-store builds; without those programs the test skips itself and this obligation fails"},
   "suite-cluster-witness": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "go vet and go test of cantrip-witness with three real stores: joins only as a witness, refuses work, roles, secrets, another signer's list and an older one, follows the next coordinator, erases itself when removed; a skipped test fails it"},
+  "contract-standby-hang-up-is-noticed": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "both hosts drop a standby's waiting request when its connection closes, so a main device that handed over live asks at once and steps down"},
   "contract-windows-stopped-host-stays-stopped": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a Windows host that has stopped starts neither its member nor its kernel again when a check-in's answer arrives after that"},
   "suite-cluster-tab-rules": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterTabRulesXCTests: what pins a tab, what counts as a running benchmark, a tool server's paths on another Mac, what the relay believes, that no copy from before a private action is kept or gone on from, that an event number no tab has is refused, that a tab can't turn private while its copy is on its way, that a tab pinned after a take-over still asks about what was done before, that a tab which may run nothing here loses its waits and steps, and that copies of more tabs than there are cores leave a thread for the heartbeat"},
   "suite-process-input": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ProcessRunnerInputXCTests: twice as many commands as cores, started together on the shared worker threads, each get their input; an input larger than a pipe arrives whole, and one that is never read harms nothing"},
@@ -1522,6 +1523,24 @@
    ]
   },
   {
+   "id": "cluster-live-hand-over-slow",
+   "title": "After a live hand-over the old main device went on coordinating for up to half a minute, because it counted the standby's closed connection as still waiting",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "unresolved",
+   "install": {
+    "host": "pending install",
+    "clients": "Windows pending install",
+    "evidence": "2026-12-25: the Windows host took about 26 s to step down. tests/cluster-standby-hosts.test.ts now allows 15 s and fails without the change. The Mac host had the same rule; ClusterStandbyTwoDevicesXCTests hands over live and allows 15 s."
+   },
+   "obligations": [
+    "contract-standby-hang-up-is-noticed",
+    "suite-cluster-standby-two-devices"
+   ]
+  },
+  {
    "id": "antigravity-cached-above-input",
    "title": "Turn records had more cached tokens than input: Antigravity reports the cached part beside its input, and Cantrip recorded the input without it, also on runs another backend finished",
    "refs": {
@@ -1848,6 +1867,7 @@
   }
  ],
  "unresolved_failures": [
+  {"id": "cluster-live-hand-over-slow-pending-install", "entry": "cluster-live-hand-over-slow", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-25: not in an installed build yet.", "closes_when": "The Macs and PCs of a pair have a build with this change."},
   {"id": "new-branch-push-pending-install", "entry": "new-branch-push-asked-without-a-finding", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "After an install, git switch -c x && git push -u origin x of clean commits to a public repository is logged as auto-approved."},
   {"id": "multi-line-sends-pending-install", "entry": "message-rule-missed-multi-line-sends", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "A host with this change is installed."},
   {"id": "message-rule-pending-install", "entry": "message-rule-asks-for-reads", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "After an install, a read-only osascript count of Mail's accounts runs with no approval in the host log."},
