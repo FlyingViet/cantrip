@@ -869,6 +869,44 @@ def cluster_commands_routed(root: Path) -> Result:
         Control("the script's list as it was", {"join", "leave", "service"} <= set(before), f"sent to an agent: {', '.join(before)}"))
 
 
+# What Witness/smoke.sh asks docker, answered as the real programs do: the store names its version on standard error.
+WITNESS_DOCKER = """#!/bin/bash
+case "$1 $2" in
+"image inspect") case "$4" in *Architecture*) echo arm64 ;; *) echo "${IMAGE_USER-cantrip}" ;; esac ;;
+"run --rm") [ -z "${STORE_BROKEN-}" ] || { echo "exec format error" >&2; exit 1; }; echo "rqlited v10.10.2 linux arm64 go1.27.4" >&2 ;;
+"run -d") echo started ;;
+"exec "*) printf 'HTTP/1.0 200 OK\\r\\n\\r\\n%s\\n' "{\\"host\\":\\"cantrip-witness\\",\\"protocol\\":${PROTOCOL-1},\\"state\\":\\"not-joined\\",\\"tier\\":\\"witness\\"}" ;;
+esac
+"""
+
+
+def witness_smoke_test(root: Path) -> Result:
+    """2026-12-25: the image's start-up test read the store's version from standard output, so it refused a good image."""
+    oid, script = "exec-witness-smoke-accepts-a-good-image", (root / "Witness" / "smoke.sh").read_text()
+
+    def problem(text: str, **env: str) -> Optional[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            docker, smoke = Path(tmp) / "docker", Path(tmp) / "smoke.sh"
+            docker.write_text(WITNESS_DOCKER)
+            docker.chmod(0o755)
+            smoke.write_text(text)
+            ran = subprocess.run(["sh", str(smoke), "cantrip-witness:arm64", "arm64"], capture_output=True, text=True, timeout=30,
+                                 env=dict(os.environ, PATH=f"{tmp}:{os.environ.get('PATH', '/usr/bin:/bin')}", **env))
+        return None if ran.returncode == 0 else (ran.stdout.strip().splitlines() or ["failed without a reason"])[-1]
+
+    try:
+        good, before = problem(script), problem(script.replace("-version 2>&1 |", "-version |"))
+        bad = [problem(script, STORE_BROKEN="1"), problem(script, IMAGE_USER=""), problem(script, PROTOCOL="2")]
+    except (OSError, subprocess.SubprocessError) as error:
+        return Result(oid, "DIFFERENTIAL", False, f"Witness/smoke.sh could not be run: {error}")
+    refused = bad == ["the store doesn't run", "the image runs as root", "/health doesn't report its protocol"]
+    return Result(
+        oid, "DIFFERENTIAL", good is None and refused,
+        "the witness image's real start-up test accepts a good image, and refuses one whose store doesn't start, that runs as "
+        "root or that speaks another protocol" if good is None and refused else f"good image: {good}; bad ones: {bad}",
+        Control("the script as it was, reading only standard output", before == "the store doesn't run", str(before)))
+
+
 # --- REPLAY FIXTURE ---------------------------------------------------------------------------
 
 def rows_overlap(rows: List[dict]) -> Optional[str]:

@@ -7,7 +7,7 @@ arch=$2
 name="cantrip-witness-smoke-$arch"
 [ "$(docker image inspect --format '{{.Architecture}}' "$image")" = "$arch" ] || { echo "the image isn't $arch"; exit 1; }
 [ "$(docker image inspect --format '{{.Config.User}}' "$image")" = cantrip ] || { echo "the image runs as root"; exit 1; }
-docker run --rm --platform "linux/$arch" --entrypoint /opt/cantrip/rqlited "$image" -version | grep -q 'rqlited v' || { echo "the store doesn't run"; exit 1; }
+docker run --rm --platform "linux/$arch" --entrypoint /opt/cantrip/rqlited "$image" -version 2>&1 | grep -q 'rqlited v' || { echo "the store doesn't run"; exit 1; }
 docker run -d --name "$name" --platform "linux/$arch" "$image" >/dev/null
 trap 'docker rm -f "$name" >/dev/null' EXIT
 tries=0

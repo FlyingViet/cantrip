@@ -44,6 +44,7 @@ def evaluate(root: Path, payloads: Dict[str, dict]) -> Tuple[List[Result], dict]
     results.append(obligations.ci_rerun_unassigned(root))
     results.append(obligations.release_build_vouched(root))
     results.append(obligations.cluster_commands_routed(root))
+    results.append(obligations.witness_smoke_test(root))
     results += obligations.replay_fixtures(swift)
     results += contracts.run_all(root)
     results += obligations.existing_suites(swift, check, payloads.get("host-fast"), payloads.get("witness"))
