@@ -279,6 +279,8 @@ final class CantripClusterFollowerTests: XCTestCase {
         }
         let model = CantripRemoteModel(urlSession: session, servers: kept, savedCopy: CantripSavedCopy(directory: nil),
                                        outboxStore: CantripOutboxStore(directory: nil), networkMonitor: CantripNetworkMonitor(startMonitoring: false))
+        model.appIsActive = true // refresh() reads nothing for an app in the background; set directly, so nothing polls by itself.
+        addTeardownBlock { @MainActor in model.setAppActive(false) }
         if profiles == nil {
             try await model.selectServer(try kept.add(ServerDraft(name: "Desk", url: "https://desk-a.example.ts.net", credential: devices.token, tailscaleOnly: true)))
         }
@@ -332,7 +334,6 @@ final class CantripClusterFollowerTests: XCTestCase {
 
     func testAMessageTheOldDeviceMayHaveIsHeldForALook() async throws {
         let d = ToldDevices(), model = try await pairedApp(d).model, path = "/api/v1/sessions/\(ToldDevices.sessionID)/messages"
-        model.setAppActive(true)
         d.loseAnswer(to: path)
         guard case .enqueued(let id) = await model.sendWithOutbox("Hello", mode: .auto, sessionID: ToldDevices.sessionID) else { return XCTFail("not queued") }
         try await until("the lost answer") { d.count("desk-a", "POST", path) == 1 }
@@ -344,7 +345,6 @@ final class CantripClusterFollowerTests: XCTestCase {
         XCTAssertEqual(d.count("desk-b", "POST", path), 0)
         model.retryOutboxItem(id: id)
         try await until("the second look's send") { d.count("desk-b", "POST", path) == 1 }
-        model.setAppActive(false)
     }
 
     func testASingleDeviceGetsNoExtraRequest() async throws {

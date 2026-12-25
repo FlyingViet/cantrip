@@ -46,7 +46,8 @@ final class ClusterClientKeysXCTests: XCTestCase {
         do { _ = try await body(); return "taken" } catch { return (error as? ClusterError)?.code ?? "\(error)" }
     }
     private func pass(_ app: ClientApp, _ keys: ClusterClientKeys) throws -> String {
-        try XCTUnwrap(try keys.session(try app.session(try keys.challenge()))["pass"] as? String)
+        let answer = try keys.session(try app.session(try keys.challenge())) // apart: XCTUnwrap records an expected refusal as a failure
+        return try XCTUnwrap(answer["pass"] as? String)
     }
     private func enroll(_ app: ClientApp, _ keys: ClusterClientKeys, token: String = "token-a") async throws -> [String: Any] {
         try await keys.enroll(try app.enrolment(try keys.challenge()), token: token)

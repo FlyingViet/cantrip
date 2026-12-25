@@ -37,9 +37,9 @@ final class RemoteLANTokenXCTests: XCTestCase {
 
     /// After the pairing token was replaced while Remote Control runs, the LAN port took the old one's key until a restart.
     func testTheLANPortTakesTheNewPairingTokenAndNotTheOld() async throws {
-        let server = RemoteControlServer(manager: SessionManager()), port = Int.random(in: 43_100...48_000)
+        let manager = SessionManager(), server = RemoteControlServer(manager: manager), port = Int.random(in: 43_100...48_000)
         server.advertisesLANService = false
-        defer { server.stop() }
+        defer { withExtendedLifetime(manager) { server.stop() } } // the server holds it weakly
         let lan = Port()
         server.onLANStatus = { status in let port = status?.port; DispatchQueue.main.async { MainActor.assumeIsolated { lan.port = port } } }
         func opened() async throws -> Int {

@@ -430,7 +430,7 @@ CONTRACTS = [
            "settingBackground: view.applied != wanted",
            "if settingBackground { window.backgroundColor = canvasColor }"]),
          ("Sources/Cantrip/RemoteControl/RemoteRouter.swift",
-          ["send(page: .webApp, on: connection)", "send(page: .familiar, on: connection)"]),
+          ["send(page: .webApp, policy: webAppPolicy(request), on: connection)", "send(page: .familiar, on: connection)"]),
          ("Sources/Cantrip/RemoteControlServer.swift",
           ["RemoteStaticPage.prepare()", "prepared?.entityTag ?? HTTPEntityTag.tag(for: body)",
            "prepared.map(\\.gzipped) ?? HTTPCompression.gzip(body)"]),

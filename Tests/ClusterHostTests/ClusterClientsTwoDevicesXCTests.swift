@@ -34,7 +34,7 @@ final class ClusterClientsTwoDevicesXCTests: TwoDevicesTestCase {
         try ClusterHost.shared.withKernel { try $0.requestProbe(self.other) }
         var b = ""
         try await wait("both addresses") {
-            b = ClusterHost.shared.withKernel { $0.clientHosts().first { $0.id == self.other }?.url } ?? nil ?? ""
+            b = ClusterHost.shared.withKernel { k in k.clientHosts().first { $0.id == self.other }?.url ?? "" } ?? ""
             return !b.isEmpty && ClusterHost.shared.withKernel { $0.clientHosts().allSatisfy { !$0.url.isEmpty } } == true
         }
         func page(_ base: String, _ method: String, _ path: String, _ origin: String) async throws -> HTTPURLResponse {
@@ -71,7 +71,12 @@ final class ClusterClientsTwoDevicesXCTests: TwoDevicesTestCase {
         let tab = try device.tab(in: folder), path = "sessions/\(tab.id.uuidString)"
         let moved = try await ask(a, "POST", "\(path)/placement", ["deviceID": other], bearer: pass)
         XCTAssertEqual(moved.status, 202, "\(moved.json)")
-        try await wait("the tab on desk-b") { TabPlacements.away(tab.id)?.deviceID == self.other && TabPlacements.blocked("POST", "/api/v1/\(path)/messages") == nil }
+        try await wait("the tab on desk-b") {
+            let rows = try await self.ask(a, "GET", "sessions", bearer: pass).json["sessions"] as? [[String: Any]]
+            let note = rows?.first { $0["id"] as? String == tab.id.uuidString }?["device"] as? [String: Any]
+            if note?["state"] as? String == "failed" { XCTFail("move failed: \(note?["message"] ?? "")"); throw TimedOut(what: "move") }
+            return note?["state"] == nil && note?["id"] as? String == self.other
+        }
         try await wait("its answer") { try await self.ask(a, "GET", path, bearer: pass).status == 200 }
         let byToken = try await ask(a, "GET", path, bearer: device.token)
         XCTAssertEqual(byToken.status, 200)

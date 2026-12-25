@@ -130,6 +130,9 @@ class TwoDevicesTestCase: XCTestCase {
             device.server.stop()
             ClusterRelay.shared.waitSeconds = 20
             ClusterHost.shared.eraseForTests()
+            // A test may end with this process as a member: it would send the next class's joins to a device that is gone.
+            ClusterSettings.member.stop()
+            ClusterSettings.member.reload()
             restore()
             ClusterSettings.refresh()
             try? FileManager.default.removeItem(at: dir)
