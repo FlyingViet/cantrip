@@ -37,6 +37,15 @@ final class ClusterMember: @unchecked Sendable {
         var approvers: [ClusterApprover]?
         /// The build an owner approved for an upgrade, as verified here.
         var approvedBuild: UpgradeBuild?
+        // For the day the coordinator is lost. All nil in older files.
+        /// How often the cluster had changed its coordinator by the one this device follows.
+        var coordinatorEpoch: Int?
+        /// Who else may coordinate, and where to ask them.
+        var candidates: [Succession.Candidate]?
+        /// Keys of the coordinators this device followed before, by ID: their grants lead to the next one.
+        var followed: [String: String]?
+        /// Every removal heard of. It only grows, so a coordinator that missed one can't undo it here.
+        var revoked: [String]?
     }
 
     private struct PendingJoin: Codable {
@@ -81,6 +90,12 @@ final class ClusterMember: @unchecked Sendable {
     private var steps: [String] = []
     /// Whether the last heartbeat reached the coordinator.
     private(set) var online = false
+    /// Heartbeats without an answer, and since when.
+    private var misses = 0, lostAt: Date?
+    /// The copy of the cluster's records, on the standby.
+    private(set) lazy var copy = StandbyCopy(self)
+    /// Another device coordinates from now on.
+    var onFollow: (@Sendable () -> Void)?
     /// The membership or what Settings show about it changed.
     var onChange: (@Sendable () -> Void)?
 
@@ -227,6 +242,7 @@ final class ClusterMember: @unchecked Sendable {
     /// Erases the key and everything the cluster gave this device; its settings keep their last values.
     func erase() {
         stop()
+        copy.drop()
         local?.services?.stopAllSoon()
         ClusterAdoptable(folder: host.folder).left()
         lock.withLock {
@@ -256,6 +272,7 @@ final class ClusterMember: @unchecked Sendable {
     func stop() {
         timer?.cancel()
         timer = nil
+        copy.stop()
     }
 
     func probeSoon() { lock.withLock { wantsProbe = true } }
@@ -269,7 +286,42 @@ final class ClusterMember: @unchecked Sendable {
         var outcome = await exchange()
         // A finished command answers right away, not a beat later.
         if outcome == .ok, lock.withLock({ !results.isEmpty }) { outcome = await exchange() }
+        if outcome == .ok { lock.withLock { (misses, lostAt) = (0, nil) } } else if outcome == .unreachable, await followNext() { outcome = await exchange() }
         return outcome
+    }
+
+    /// The coordinator didn't answer. After a few tries this device asks the others that may coordinate, and follows one that proves it does.
+    private func followNext() async -> Bool {
+        let due = lock.withLock { () -> Bool in
+            misses += 1
+            lostAt = lostAt ?? Date()
+            return misses >= 3 || Date().timeIntervalSince(lostAt!) > 6
+        }
+        let mark = lock.withLock { erasures }
+        guard due, let m = membership else { return false }
+        let trusted = (m.followed ?? [:]).merging([m.coordinatorId: m.coordinatorKey]) { $1 }
+        for c in m.candidates ?? [] where c.id != m.deviceId && c.id != m.coordinatorId {
+            guard let claim = await Succession.ask(c.address, clusterId: m.clusterId, rank: CoordinatorRank(epoch: m.coordinatorEpoch ?? 1, holder: m.coordinatorId),
+                                                   trusted: trusted, revoked: Set(m.revoked ?? []), over: self) else { continue }
+            guard claim.holder == c.id, claim.publicKey == c.key else { continue }
+            var next = m
+            (next.address, next.coordinatorId, next.coordinatorName, next.coordinatorKey, next.coordinatorEpoch) = (c.address, claim.holder, claim.name, claim.publicKey, claim.epoch)
+            next.followed = trusted
+            next.candidates = (m.candidates ?? []).filter { $0.id != c.id } + [.init(id: m.coordinatorId, key: m.coordinatorKey, name: m.coordinatorName, address: m.address)]
+            // It signed everything again itself, and nothing the last one signed counts any more.
+            (next.applied, next.settingsRevision) = ([:], 0)
+            guard lock.withLock({ () -> Bool in
+                guard staysLocked(m, mark), (try? PrivateFile.write(next, to: membershipFile)) != nil else { return false }
+                (cached, loaded, misses, lostAt, sentSettings, wantsProbe) = (next, true, 0, nil, "", true)
+                return true
+            }) else { return false }
+            Log.write("cluster-leader: \(m.coordinatorId) is gone; following \(claim.holder), epoch \(claim.epoch)")
+            copy.stop()
+            onFollow?()
+            onChange?()
+            return true
+        }
+        return false
     }
 
     private func exchange() async -> Outcome {
@@ -322,6 +374,14 @@ final class ClusterMember: @unchecked Sendable {
         m.clusterName = reply.json["clusterName"] as? String ?? m.clusterName
         m.coordinatorName = reply.json["coordinatorName"] as? String ?? m.coordinatorName
         if reply.json["probe"] as? Bool == true { probeSoon() }
+        if let list = reply.json["successors"] as? [[String: Any]] {
+            m.coordinatorEpoch = reply.json["coordinatorEpoch"] as? Int ?? m.coordinatorEpoch
+            m.candidates = list.compactMap { c in
+                guard let id = c["id"] as? String, let key = c["key"] as? String, let name = c["name"] as? String, let address = c["address"] as? String else { return nil }
+                return .init(id: id, key: key, name: name, address: address)
+            }
+            m.revoked = Set(m.revoked ?? []).union(reply.json["revoked"] as? [String] ?? []).sorted()
+        }
         await applySettings(reply.json, &m, local, mark)
         guard stays(m, mark) else { return left() }
         if let runner = local.services {
@@ -339,6 +399,7 @@ final class ClusterMember: @unchecked Sendable {
             await run(command, local)
         }
         guard stays(m, mark) else { return left() }
+        if let on = reply.json["standby"] as? Bool { copy.set(on) }
         if m.state == "draining" { _ = try? await request(m.address, "POST", "/cluster/v1/drained", body: Data("{}".utf8), signedAs: m.deviceId) }
         if visible { onChange?() }
         return .ok

@@ -2535,6 +2535,41 @@
       }
     },
     {
+      "id": "cluster-standby",
+      "platform": "macos",
+      "title": "Keep a standby: one device keeps a copy of the cluster and takes over by hand when the main device is lost; the old one steps down when it is back",
+      "ownerPaths": [
+        "Sources/CantripCluster/ClusterKernelLog.swift",
+        "Sources/CantripCluster/ClusterStandby.swift",
+        "Sources/Cantrip/Cluster/StandbyFeed.swift",
+        "Sources/Cantrip/Cluster/Succession.swift",
+        "Sources/Cantrip/Cluster/ClusterCLI.swift",
+        "Clients/CantripGatewayMac/windows/src/main/host/cluster/kernelLog.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/cluster/standby.ts",
+        "Tests/ClusterHostTests/ClusterStandbyTwoDevicesXCTests.swift",
+        "Tests/ClusterKernelTests/ClusterStandbyXCTests.swift"
+      ],
+      "navigation": "On the main device's console run cantrip cluster standby <device>. When the main device is lost, run cantrip cluster promote on that device's console.",
+      "driver": "shell-test",
+      "spec": {
+        "command": [
+          "swift",
+          "test",
+          "-j",
+          "3",
+          "--filter",
+          "ClusterStandbyTwoDevicesXCTests|ClusterStandbyXCTests"
+        ]
+      },
+      "proof": {
+        "assertions": [
+          "The standby has every change within seconds and goes on with the tabs after its owner promotes it.",
+          "A main device that was only cut off stops when the split heals and keeps its own changes for review; none is applied.",
+          "A private tab never reaches the standby."
+        ]
+      }
+    },
+    {
       "id": "cluster-services",
       "platform": "macos",
       "title": "Services that follow health: a service keeps its address and moves to another device when its host drains or fails, from a page of its own",

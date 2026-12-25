@@ -233,6 +233,12 @@ enum ClusterWorkspace {
         return Array(Set(refs + [line(root, ["rev-parse", "--verify", "HEAD"])].compactMap { $0 })).sorted()
     }
 
+    /// Commits any device can fetch from the project's remote, as this folder last saw it.
+    static func published(_ folder: String) -> [String] {
+        guard let root = root(of: folder) else { return [] }
+        return Array(Set((line(root, ["for-each-ref", "--format=%(objectname)", "--sort=-committerdate", "--count=2000", "refs/remotes"]) ?? "").split(separator: "\n").map(String.init))).sorted()
+    }
+
     /// What a device had when the tab left it.
     struct Left: Codable, Equatable { var root: String; var work: Work; var actualBranch: String? }
 
@@ -253,10 +259,19 @@ enum ClusterWorkspace {
                         keepRef: Bool = false, trusted: Bool = true) throws -> Restored {
         if keepRef {
             // Brought in earlier by the same move.
-        } else if let bundle {
-            try git(repository, ["fetch", "-q", "--no-tags", "--no-write-fetch-head", bundle.path, "+refs/cantrip/move/\(id.uuidString.lowercased()):\(ref(id))"], timeout: 600)
         } else {
-            try git(repository, ["update-ref", ref(id), work.head])
+            func bring() throws {
+                if let bundle {
+                    try git(repository, ["fetch", "-q", "--no-tags", "--no-write-fetch-head", bundle.path, "+refs/cantrip/move/\(id.uuidString.lowercased()):\(ref(id))"], timeout: 600)
+                } else {
+                    try git(repository, ["update-ref", ref(id), work.head])
+                }
+            }
+            do { try bring() } catch {
+                // A copy leaves out what is on the project's remote, and this folder may be older than that.
+                guard work.remote != nil, (try? git(repository, ["fetch", "-q", "origin"], timeout: 600)) != nil else { throw error }
+                try bring()
+            }
         }
         guard line(repository, ["rev-parse", "\(ref(id))^{tree}"]) == work.tree,
               line(repository, ["cat-file", "-t", work.head]) == "commit" else { throw Failure("damaged", "The tab's files didn't arrive whole. Nothing was changed.") }

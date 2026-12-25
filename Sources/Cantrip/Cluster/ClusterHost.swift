@@ -58,7 +58,19 @@ final class ClusterHost: @unchecked Sendable {
     /// One caller at a time on the kernel; nil when there is none.
     func withKernel<T>(_ body: (ClusterKernel) throws -> T) rethrows -> T? {
         guard let k = openKernel(), k.clusterId != nil else { return nil }
+        defer { StandbyFeed.shared.changed(self) }
         return try lock.withLock { try body(k) }
+    }
+
+    /// Ends this device's own kernel: `body` saves what must stay, and only then its files go.
+    func retireKernel<T>(_ body: (ClusterKernel) throws -> T) throws -> T {
+        guard let k = openKernel() else { throw ClusterError(code: "no-cluster", message: "This device has no cluster.", status: 404) }
+        return try lock.withLock {
+            let value = try body(k)
+            kernel = nil
+            for f in [kernelPath, kernelPath + "-wal", kernelPath + "-shm"] where FileManager.default.fileExists(atPath: f) { try FileManager.default.removeItem(atPath: f) }
+            return value
+        }
     }
 
     /// Called after a request that changes what Settings show (a join, a probe, an answered command).
@@ -147,6 +159,7 @@ final class ClusterHost: @unchecked Sendable {
     }
 
     func handle(method: String, path: String, headers: [String: String], body: Data, now: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> Reply {
+        defer { StandbyFeed.shared.changed(self) }
         do {
             return try route(method.uppercased(), path, headers, body, now)
         } catch let e as ClusterError {
@@ -178,6 +191,13 @@ final class ClusterHost: @unchecked Sendable {
             return Reply(status: 202, body: ["requestId": request.id, "code": request.code, "expiresAt": request.expiresAt, "clusterId": k.clusterId ?? ""])
         }
         guard let k = openKernel(), k.clusterId != nil else { throw ClusterError(code: "no-cluster", message: "This device has no cluster.", status: 404) }
+        // "I coordinate", with proof, for a device that lost its coordinator. It says nothing a member doesn't know.
+        if method == "GET", sub.hasPrefix("leader/") {
+            let nonce = String(sub.dropFirst("leader/".count))
+            guard nonce.range(of: "^[a-z0-9-]{16,64}$", options: .regularExpression) != nil else { throw ClusterError(code: "bad-request", message: "Malformed question.") }
+            let claim = try lock.withLock { try k.leaderClaim(nonce: nonce, sign: sign) }
+            return Reply(status: 200, body: try JSONSerialization.jsonObject(with: JSONEncoder().encode(claim)) as? [String: Any] ?? [:])
+        }
         if method == "GET", sub.hasPrefix("join/") {
             guard let r = k.joinRequest(String(sub.dropFirst("join/".count))) else { throw ClusterError(code: "no-request", message: "No such join request.", status: 404) }
             var device: Any = NSNull()
@@ -221,6 +241,10 @@ final class ClusterHost: @unchecked Sendable {
                 var body: [String: Any] = ["epoch": k.epoch, "members": members, "state": me.state.rawValue, "roles": me.roles.map(\.rawValue),
                                            "revoked": k.revokedKeys(), "holds": holds, "secrets": secrets,
                                            "coordinator": k.coordinatorId ?? "", "protocol": ClusterProtocol.version]
+                body["coordinatorEpoch"] = k.coordinatorEpoch
+                body["successors"] = k.successors().compactMap { g in k.device(g.deviceId).flatMap { d in Succession.address(d).map { ["id": d.id, "key": d.publicKey, "name": d.name, "address": $0] } } }
+                body["standby"] = k.standbyId == device.id
+                if k.deposedId == device.id { try k.heardDeposed() }
                 if try k.takeProbeRequest(device.id) { body["probe"] = true }
                 // Settings, approval keys and commands go to full members only.
                 if me.tier == .member {

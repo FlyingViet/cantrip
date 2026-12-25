@@ -52,12 +52,20 @@ final class TabMoves {
             OutsideActions.setRole(.member(ClusterSettings.member, runner))
             ClusterLink.shared.start()
             DeviceSleep.shared.start()
+            if started != nil { // It coordinated until now: the list of tabs elsewhere is the new coordinator's.
+                started = nil
+                lost.values.forEach { $0.cancel() }
+                lost = [:]
+                TabPlacements.setAway([:])
+                TabPlacements.setDevices([])
+            }
             runner.folder = { [host = ClusterSettings.host] in host.folder }
             reopenHosted()
             return
         }
         ClusterLink.shared.stop()
         DeviceSleep.shared.stop()
+        runner.adoptHosted(host)
         runner.leaveCluster() // While its outside actions are still refused.
         guard ClusterSettings.isCoordinatorSharing() else {
             // The last other device is gone. What it did for the tabs that are back still asks before it happens again.
@@ -397,7 +405,7 @@ final class TabMoves {
     }
 
     func checkProject(_ id: UUID, _ key: String?, from device: String) async throws {
-        let left = runner.state.left[id.uuidString]?.files?.work.key
+        let left = runner.state.left[id.uuidString]?.files?.work.key ?? placed[id.uuidString]?["project"] as? String
         let project = await Task.detached { left ?? UserDefaults.standard.string(forKey: TabDefaults.workdir(id)).flatMap(ClusterWorkspace.root).flatMap(ClusterWorkspace.identity)?.key }.value
         guard key == project else {
             throw ClusterError(code: "other-project", message: "This tab works in another project than when it left, so it stays on \(device). Give it its old folder, or close it.", status: 409)
@@ -474,6 +482,8 @@ final class TabMoves {
             var entry: [String: Any] = ["index": away.index, "row": away.row]
             entry["sectionID"] = away.sectionID
             entry["known"] = known[id]
+            // For a standby that takes over: it never saw the tab leave, so it couldn't tell another project from the tab's own.
+            entry["project"] = runner.state.left[id.uuidString]?.files?.work.key ?? placed[id.uuidString]?["project"]
             placed[id.uuidString] = entry
         } else { placed[id.uuidString] = nil; known[id] = nil }
         guard let data = try? JSONSerialization.data(withJSONObject: placed) else { return }
@@ -580,6 +590,12 @@ final class TabMoves {
         if ["draining", "drained"].contains(host.withKernel { $0.device(device)?.state.rawValue } ?? nil) { bringHome(from: device, idle: true) }
         for (key, epoch) in hosted {
             guard let id = UUID(uuidString: key), let s = host.withKernel({ $0.session(key) }) else { continue }
+            // Opened on the last coordinator after this one took over: nobody else has it, so it stays that device's own.
+            // One that is open here too was never given away, so the other copy goes.
+            if host.withKernel({ $0.knowsSession(key) }) == false, runner.manager()?.sessions.contains(where: { $0.id == id }) != true {
+                settle(id) { _ = try await ClusterRelay.shared.step(device, "keep", ["id": key], seconds: 30) }
+                continue
+            }
             guard s.deviceId != device || s.epoch != epoch || s.closed else { continue }
             let name = host.withKernel { $0.device(s.deviceId)?.name } ?? nil
             settle(id) {

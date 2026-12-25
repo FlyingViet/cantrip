@@ -105,10 +105,15 @@ export function kernelCopy(k: ClusterKernel, position: KernelPosition | null): K
       const rows = all(k, "SELECT tbl, op, row FROM kernel_log WHERE seq > ? ORDER BY seq", position.seq);
       return { ...head, changes: rows.map((r) => ({ t: String(r.tbl), o: String(r.op), r: JSON.parse(String(r.row)) as Row })) };
     }
-    const out: Record<string, Row[]> = {};
-    for (const table of tables(k).keys()) out[table] = all(k, `SELECT * FROM ${table}${own(table)}`).map((r) => ({ ...r }));
-    return { ...head, tables: out };
+    return { ...head, tables: everything(k) };
   });
+}
+
+/** Every row another device may have, by table. */
+export function everything(k: ClusterKernel): Record<string, Row[]> {
+  const out: Record<string, Row[]> = {};
+  for (const table of tables(k).keys()) out[table] = all(k, `SELECT * FROM ${table}${own(table)}`).map((r) => ({ ...r }));
+  return out;
 }
 
 /** What this copy has. Null before the first one arrived. */
@@ -121,6 +126,8 @@ export function copied(k: ClusterKernel): KernelPosition | null {
 export function applyCopy(k: ClusterKernel, body: KernelCopy): KernelPosition {
   const bad = () => new ClusterError("bad-copy", "Malformed copy.");
   if (typeof body.log !== "string" || !Number.isInteger(body.seq)) throw bad();
+  // A kernel that a device coordinates with is never written over, whatever still arrives for the copy it was made from.
+  if (!copied(k) && k.clusterId) throw new ClusterError("not-a-copy", "This is no copy of another device's records.", 409);
   const known = tables(k);
   const put = (table: string, row: Row) => {
     // A newer coordinator may have more tables or columns than this version.

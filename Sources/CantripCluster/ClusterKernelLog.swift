@@ -86,14 +86,30 @@ public extension ClusterKernel {
                     ["t": $0["tbl"]!.string, "o": $0["op"]!.string, "r": try JSONSerialization.jsonObject(with: Data($0["row"]!.string.utf8))]
                 }
             } else {
-                var all: [String: [[String: Any]]] = [:]
-                for (table, _) in try tables() {
-                    all[table] = try db.rows("SELECT * FROM \(table)\(table == "meta" ? " WHERE NOT " + Self.localMeta : "")").map { $0.mapValues(\.json) }
-                }
-                body["tables"] = all
+                body["tables"] = try everything()
             }
             return body
         }
+    }
+
+    /// Every row another device may have, by table.
+    func everything() throws -> [String: [[String: Any]]] {
+        try Dictionary(uniqueKeysWithValues: tables().map { table, _ in
+            (table, try db.rows("SELECT * FROM \(table)\(table == "meta" ? " WHERE NOT " + Self.localMeta : "")").map { $0.mapValues(\.json) })
+        })
+    }
+
+    /// Everything is in the one file afterwards, and this kernel can't be used any more.
+    func close() throws {
+        try db.exec("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode=DELETE;")
+        db.close()
+    }
+
+    /// Writes this kernel to a new file, whole or not at all.
+    func write(to path: String) throws {
+        try? FileManager.default.removeItem(atPath: path)
+        try db.run("VACUUM INTO ?", [.text(path)])
+        chmod(path, 0o600)
     }
 
     /// Also while the other device is away: it gets everything again when it comes back.
@@ -114,6 +130,8 @@ public extension ClusterKernel {
     @discardableResult
     func apply(_ body: [String: Any]) throws -> KernelPosition {
         guard let log = body["log"] as? String, let seq = (body["seq"] as? NSNumber)?.int64Value else { throw ClusterError(code: "bad-copy", message: "Malformed copy.") }
+        // A kernel that a device coordinates with is never written over, whatever still arrives for the copy it was made from.
+        guard copied != nil || clusterId == nil else { throw ClusterError(code: "not-a-copy", message: "This is no copy of another device's records.", status: 409) }
         let known = Dictionary(uniqueKeysWithValues: try tables().map { ($0.name, $0.columns) })
         func put(_ table: String, _ row: [String: Any]) throws {
             // A newer coordinator may have more tables or columns than this version.

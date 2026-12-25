@@ -322,6 +322,18 @@ function become(k: ClusterKernel, me: string, grant: RoleGrant, since: KernelPos
   k.db.exec("DELETE FROM session_homes");
   if (since) k.setMeta("since", JSON.stringify(since));
   k.db.exec("DELETE FROM meta WHERE key LIKE 'local.%'");
+  if (old) k.setMeta("local.deposed", old.id);
+}
+
+/** The last coordinator, until it is heard from as a member: its tabs go on elsewhere without a grace period. */
+export const deposedId = (k: ClusterKernel): string | null => k.meta("local.deposed") ?? null;
+
+/** Says that the coordinator runs this tab. Without a row that is true of whichever device coordinates, also after a change. */
+export function claimOwn(k: ClusterKernel, id: string): void {
+  if (!k.coordinatorId) return;
+  k.db
+    .prepare("INSERT INTO sessions (id, device_id, epoch, state) VALUES (?, ?, 0, 'open') ON CONFLICT(id) DO UPDATE SET state = 'open' WHERE device_id = excluded.device_id AND state <> 'open'")
+    .run(id, k.coordinatorId);
 }
 
 const chainOf = (k: ClusterKernel): Succession[] => JSON.parse(k.meta("chain") ?? "[]") as Succession[];

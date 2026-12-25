@@ -1283,6 +1283,11 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "not at all, with removals the copy missed; a device follows only a coordinator an owner let in, with a "
               "higher (epoch, ID); a role grows only with a fresh owner signature; two voters are refused; the Windows "
               "host ends with the same rows and the same proof"),
+        suite("suite-cluster-standby-two-devices", ["ClusterStandbyTwoDevicesXCTests"],
+              "two hosts as two processes: every change of the main device is on its standby within seconds, with the tabs "
+              "that may leave and none that read private data; cut off, the standby is promoted and goes on with the tab; "
+              "when the split heals the old main device stops, keeps what it did alone sealed for its owner and applies "
+              "none of it; the way back works after a kill, and a killed coordinator asks before it runs anything"),
         suite("suite-cluster-tab-rules", ["ClusterTabRulesXCTests"],
               "private tools pin a tab and ordinary ones don't, a benchmark's script counts under another program's "
               "name and an unreadable process list counts as one, a tool server's paths become this Mac's, a run this "

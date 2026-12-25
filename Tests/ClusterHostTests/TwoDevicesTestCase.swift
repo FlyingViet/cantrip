@@ -105,7 +105,8 @@ class TwoDevicesTestCase: XCTestCase {
             text += (((try? String(contentsOf: sample, encoding: .utf8)) ?? "").components(separatedBy: "Binary Images:").first ?? "").prefix(60_000) + "\n"
             for home in ((try? FileManager.default.contentsOfDirectory(at: dir.appendingPathComponent("b"), includingPropertiesForKeys: nil)) ?? []).sorted(by: { $0.path < $1.path }) {
                 guard let log = try? String(contentsOf: home.appendingPathComponent("Library/Logs/Cantrip.log"), encoding: .utf8) else { continue }
-                text += "\(home.lastPathComponent):\n\(log.suffix(6_000))\n"
+                let cluster = log.split(separator: "\n").filter { $0.contains("cluster-") }.suffix(60).joined(separator: "\n") // Requests crowd them out of the end.
+                text += "\(home.lastPathComponent):\n\(cluster)\n…\n\(log.suffix(6_000))\n"
             }
             return text
         }

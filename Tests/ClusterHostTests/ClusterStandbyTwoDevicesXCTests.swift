@@ -1,0 +1,113 @@
+import CantripCluster
+import XCTest
+@testable import Cantrip
+
+/// Phase 3 item 8, on two devices: the standby takes over from a main device that is cut off, then hands back after a kill.
+@MainActor
+final class ClusterStandbyTwoDevicesXCTests: TwoDevicesTestCase {
+    private var host: ClusterHost { .shared }
+
+    private func repository(_ name: String) throws -> URL {
+        let url = dir.appendingPathComponent("a/projects/\(name)")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        try "remember \(name)\n".write(to: url.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        for arguments in [["init", "-q", "-b", "main"], ["add", "."], ["commit", "-qm", "first"]] { _ = try ClusterWorkspace.git(url.path, arguments) }
+        return url
+    }
+
+    /// What `cantrip cluster standby desk-b` does after the owner confirmed it.
+    private func makeStandby(_ id: String) throws {
+        let key = try host.deviceKey()
+        try host.withKernel { k in
+            var g = try k.grantFor(id, roles: Array(Set(k.device(id)!.roles + [.coordinator])).sorted(), signerId: k.coordinatorId!)
+            g.signature = ClusterCrypto.sign(try ClusterText.roleGrant(g, clusterId: k.clusterId!), secretKey: key.secretKey)
+            try k.grantRoles(g)
+            try k.setStandby(id)
+        }
+        ClusterSettings.refresh()
+    }
+
+    private var theirs: URL {
+        let base = there.appendingPathComponent("Library/Application Support/Cantrip/cluster")
+        if FileManager.default.fileExists(atPath: base.path) { return base }
+        let all = FileManager.default.enumerator(at: there, includingPropertiesForKeys: nil)
+        while let url = all?.nextObject() as? URL { if url.lastPathComponent == "cluster", FileManager.default.fileExists(atPath: url.appendingPathComponent("device-key.json").path) { return url } }
+        return base
+    }
+    private func read(_ name: String) -> ClusterKernel? {
+        let file = theirs.appendingPathComponent(name).path
+        return ClusterKernel.exists(file) ? try? ClusterKernel(path: file) : nil
+    }
+
+    func testTheStandbyTakesOverAndTheOldOneStepsDownWithItsOwnChangesKept() async throws {
+        let me = me
+        XCTAssertFalse(host.withKernel { $0.isLogging }!, "no standby, nothing recorded")
+        XCTAssertNil(read("standby.sqlite"))
+        let tab = try device.tab(in: try repository("standby")), secret = try device.tab(in: try repository("private"))
+        TabPin.pin(secret.id, "It used Mail, which stays on this device.")
+        tab.submit("What do the notes say?")
+        try await wait("the turn") { !tab.isStreaming && tab.messages.count >= 2 }
+
+        // The probe that says where desk-b is, then the copy.
+        try host.withKernel { try $0.requestProbe(self.other) }
+        try await wait("its address") { self.host.withKernel { $0.device(self.other).flatMap(Succession.address) } ?? nil != nil }
+        try makeStandby(other)
+        await ClusterSettings.probeSelf()
+        try await wait("the tab's copy there") { TabShips.manifest(self.host).keys.contains(tab.id.uuidString) && FileManager.default.fileExists(atPath: self.theirs.appendingPathComponent("standby/\(tab.id.uuidString)/ship.json").path) }
+        XCTAssertNil(TabShips.manifest(host)[secret.id.uuidString], "what read private data never leaves")
+        _ = try host.withKernel { try $0.setHold(scope: "cluster", source: "person", reason: "before the split", until: nil) }
+        let began = Date()
+        // Both as they are now: other changes, a probe's say, may follow the hold.
+        try await wait("every change there", seconds: 5) {
+            guard let copy = self.read("standby.sqlite"), copy.holds(now: ClusterSettings.now()).map(\.reason) == ["before the split"] else { return false }
+            return try copy.contentDigest() == self.host.withKernel { try $0.contentDigest() }
+        }
+        print("STANDBY: a change was there after \(Int(Date().timeIntervalSince(began) * 1000)) ms")
+
+        // Cut off, not dead: desk-a goes on alone and doesn't know.
+        device.server.stop()
+        _ = try host.withKernel { try $0.setHold(scope: "cluster", source: "person", reason: "after the split", until: nil) }
+        try JSONSerialization.data(withJSONObject: ["promote": true]).write(to: there.appendingPathComponent("change"), options: .atomic)
+        try await wait("the promotion") { self.read("kernel.sqlite")?.coordinatorId == self.other }
+        try await wait("the tab going on there", seconds: 60) { self.read("kernel.sqlite")?.session(tab.id.uuidString).deviceId == self.other }
+        XCTAssertTrue(device.manager.sessions.contains { $0.id == tab.id })
+        let after = try XCTUnwrap(read("kernel.sqlite"))
+        XCTAssertEqual(after.coordinatorEpoch, 2)
+        XCTAssertEqual(after.holds(now: ClusterSettings.now()).map(\.reason), ["before the split"])
+        XCTAssertFalse(after.knowsSession(secret.id.uuidString))
+
+        // Healed. It stops, keeps what it did alone, and is the other one's standby.
+        let healed = Date()
+        device.server.start(port: device.port, token: device.token, servesLAN: false)
+        try await wait("desk-a to step down", seconds: 20) { !self.host.hasCluster && ClusterSettings.membership?.coordinatorId == self.other }
+        print("STANDBY: fenced \(Int(Date().timeIntervalSince(healed) * 1000)) ms after the split healed")
+        try await wait("its old copy of the tab to go", seconds: 30) { !self.device.manager.sessions.contains { $0.id == tab.id } }
+        XCTAssertTrue(device.manager.sessions.contains { $0.id == secret.id }, "a private tab is still this device's own")
+        let saved = SplitSnapshot.all(host, now: ClusterSettings.now())
+        XCTAssertEqual(saved.count, 1)
+        XCTAssertFalse(try String(contentsOf: SplitSnapshot.folder(host).appendingPathComponent("\(saved[0].id).json"), encoding: .utf8).contains("after the split"), "sealed")
+        let items = SplitSnapshot.items(try SplitSnapshot.open(saved[0], host))
+        XCTAssertTrue(items.contains { $0.what.contains("after the split") }, "\(items)")
+        XCTAssertFalse(items.contains { $0.what.contains("before the split") }, "\(items)")
+        XCTAssertEqual(read("kernel.sqlite")?.holds(now: ClusterSettings.now()).map(\.reason), ["before the split"], "nothing was applied by itself")
+        try await wait("the copy here", seconds: 30) { ClusterSettings.member.copy.position != nil && ClusterSettings.member.online }
+
+        // Now the other way round, and for real: desk-b loses power.
+        try await wait("the tab's copy here", seconds: 60) { FileManager.default.fileExists(atPath: self.host.folder.appendingPathComponent("standby/\(tab.id.uuidString)/ship.json").path) }
+        Self.shared!.kill()
+        let copy = ClusterSettings.member.copy
+        var p = try copy.promotion(signerId: me, now: ClusterSettings.now())
+        p.signature = try host.sign(ClusterText.promotion(p))
+        try copy.promote(p, now: ClusterSettings.now())
+        ClusterSettings.member.reload()
+        ClusterSettings.refresh()
+        XCTAssertEqual(host.withKernel { $0.coordinatorEpoch }, 3)
+        try await wait("the tab back here", seconds: 60) { self.device.manager.sessions.contains { $0.id == tab.id } }
+        XCTAssertTrue(device.manager.sessions.first { $0.id == tab.id }!.messages.contains { $0.text.contains("remember standby") }, "with its conversation")
+        // Started again it asks first, and is a member before anything runs there.
+        try Self.shared!.start()
+        try await wait("desk-b to join again", seconds: 60) { ClusterRelay.shared.isOnline(self.other) && self.read("kernel.sqlite") == nil }
+        XCTAssertEqual(host.withKernel { $0.session(tab.id.uuidString).deviceId }, me)
+        try await wait("desk-b's standby copy", seconds: 30) { try self.read("standby.sqlite")?.contentDigest() == self.host.withKernel { try $0.contentDigest() } }
+    }
+}

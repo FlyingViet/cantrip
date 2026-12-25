@@ -14,7 +14,8 @@ extension TabMoves {
             lost[device] = nil
         }
         for device in devices where !relay.isOnline(device) && lost[device] == nil {
-            let grace = graceSeconds
+            // The owner said that the last coordinator is gone.
+            let grace = host.withKernel({ $0.deposedId }) == device ? 0 : graceSeconds
             lost[device] = Task { [weak self] in
                 // This device's own sleep doesn't count: it couldn't have heard from anyone.
                 guard (try? await Task.sleep(for: .seconds(grace), clock: .suspending)) != nil else { return } // check:allow-timer: the grace period itself
@@ -28,10 +29,11 @@ extension TabMoves {
     /// Whether to try again later.
     private func takeOverWorking(_ device: String) async -> Bool {
         guard let me = host.withKernel({ $0.coordinatorId }) ?? nil else { return false }
-        let name = host.withKernel({ $0.device(me)?.name }) ?? nil
+        let name = host.withKernel({ $0.device(me)?.name }) ?? nil, deposed = host.withKernel({ $0.deposedId }) == device
         var again = false
         for (id, away) in TabPlacements.allAway where away.deviceID == device && !relay.isOnline(device) {
-            guard away.row["isStreaming"] as? Bool == true || TabShips.load(id, host: host)?.running == true else { continue }
+            let ship = TabShips.load(id, host: host)
+            guard away.row["isStreaming"] as? Bool == true || ship?.running == true || deposed && ship != nil else { continue }
             do { try await move(id, to: me, onlyIfLost: true) } catch {
                 let e = error as? ClusterError
                 Log.write("cluster-recover: \(id.uuidString.prefix(8)) not taken over: \(e?.code ?? error.localizedDescription)")

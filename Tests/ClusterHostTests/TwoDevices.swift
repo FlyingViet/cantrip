@@ -160,9 +160,10 @@ final class TestDevice {
             DispatchQueue.main.async { MainActor.assumeIsolated { endpoint.service = OpenAIEndpointService(runner: { _ in NamedModel(device: name) }) } }
             return endpoint
         }
+        ClusterSettings.ownAddress = { "http://127.0.0.1:\(port)" }
         ClusterSettings.probe = { [weak self] in
             // Only the first device can sign and has simulators.
-            ClusterProbe(capabilities: ["macos", "backend:claude", TabMoves.capability] + (name == "desk-a" ? ["signing", "simulator"] : []) + ServiceRunner.shared.capabilities(), signins: self?.signins ?? [:], details: ["os": "macOS", "arch": "arm64", "totalRamGB": 16, "freeRamGB": self?.freeRamGB ?? 8])
+            ClusterProbe(capabilities: ["macos", "backend:claude", TabMoves.capability] + (name == "desk-a" ? ["signing", "simulator"] : []) + ServiceRunner.shared.capabilities() + [StandbyFeed.capability], signins: self?.signins ?? [:], details: ["address": "http://127.0.0.1:\(port)", "os": "macOS", "arch": "arm64", "totalRamGB": 16, "freeRamGB": self?.freeRamGB ?? 8])
         }
     }
 
@@ -217,9 +218,14 @@ final class ClusterSecondDevice: XCTestCase {
             }
             return (try? String(contentsOf: folder.appendingPathComponent("lose"), encoding: .utf8))?.split(separator: " ").contains { $0 == op + (done ? "!" : "") } == true
         }
+        let coordinated = ClusterHost.shared.hasCluster
         ClusterSettings.start()
         let deadline = Date().addingTimeInterval(1_800)
         var state = "pending"
+        // Killed while it coordinated: it asks the other device first, and is a member once that one has taken over.
+        while coordinated, ClusterSettings.member.membership == nil, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20)) // check:allow-timer: it steps down within its first question
+        }
         if ClusterSettings.member.membership != nil { state = "admitted" } else { // Started again: it is a member already.
             let code = try await ClusterSettings.member.requestJoin(address, name: "desk-b")
             try (code ?? "").write(to: folder.appendingPathComponent("code"), atomically: true, encoding: .utf8)
@@ -242,7 +248,18 @@ final class ClusterSecondDevice: XCTestCase {
     /// The driver has this device do to a tab what only a tampered member would: `{"id":…,"workdir":…,"settings":{…},"queue":…}`.
     private func change(_ file: URL, _ device: TestDevice) throws {
         guard let data = try? Data(contentsOf: file), let what = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
-        let session = try XCTUnwrap(device.manager.sessions.first { $0.id.uuidString == what["id"] as? String }), key = "sessionTab-\(session.id.uuidString)"
+        @MainActor func tab() throws -> ChatSession { try XCTUnwrap(device.manager.sessions.first { $0.id.uuidString == what["id"] as? String }) }
+        // What `cantrip cluster promote` does after the owner confirmed it.
+        if what["promote"] != nil {
+            let copy = ClusterSettings.member.copy, now = ClusterSettings.now()
+            var p = try copy.promotion(signerId: ClusterSettings.member.membership?.deviceId ?? "", now: now)
+            p.signature = try ClusterHost.shared.sign(ClusterText.promotion(p))
+            try copy.promote(p, now: now)
+            ClusterSettings.member.reload()
+            ClusterSettings.refresh()
+            return try FileManager.default.removeItem(at: file)
+        }
+        let session = try tab(), key = "sessionTab-\(session.id.uuidString)"
         if let seconds = what["copies"] as? Double { TabShipper.shared.everySeconds = seconds }
         if let folder = what["workdir"] as? String { session.workdir = folder }
         if let settings = what["settings"] as? [String: Any] { UserDefaults.standard.set((UserDefaults.standard.dictionary(forKey: key) ?? [:]).merging(settings) { $1 }, forKey: key) }

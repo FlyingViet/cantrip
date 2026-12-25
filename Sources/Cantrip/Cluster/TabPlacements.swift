@@ -34,7 +34,7 @@ enum TabPlacements {
     private static func change(_ body: () -> Void) {
         lock.withLock {
             body()
-            active = !(away.isEmpty && guests.isEmpty && left.isEmpty && notes.isEmpty && devices.isEmpty && moving.isEmpty && placing.isEmpty && leaving.isEmpty)
+            active = !(away.isEmpty && guests.isEmpty && left.isEmpty && notes.isEmpty && devices.isEmpty && moving.isEmpty && placing.isEmpty && leaving.isEmpty && unconfirmed.isEmpty)
         }
     }
 

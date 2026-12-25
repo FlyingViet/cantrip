@@ -148,13 +148,39 @@ final class ClusterRunner: @unchecked Sendable {
         TabPlacements.setLeft(ids(s.left) { $0.device })
     }
 
+    /// Reads the file again: this device stepped down, and its tabs are the cluster's.
+    func reloadSaved() {
+        lock.withLock { loaded = false; saved = Saved() }
+        publish()
+    }
+
+    /// The coordinator's own tabs go on after a launch: no other device took over.
+    func confirmOwn() {
+        guard state.hosted.isEmpty else { return }
+        confirm(nil)
+    }
+
+    /// This device coordinates now. What it ran for the cluster is simply its own, and works on.
+    func adoptHosted(_ host: ClusterHost) {
+        let mine = host.withKernel { k in state.hosted.filter { (try? k.checkSession($0.key, deviceId: k.coordinatorId ?? "", epoch: $0.value.epoch)) != nil }.map(\.key) } ?? []
+        guard !mine.isEmpty else { return }
+        confirm(Set(mine.compactMap(UUID.init(uuidString:))))
+        do { try change { s in for key in mine { s.hosted[key] = nil } } } catch { return Log.write("cluster-move: couldn't save that \(mine.count) tab(s) are this device's own: \(error.localizedDescription)") }
+        Log.write("cluster-move: \(mine.count) tab(s) run here are this device's own now")
+    }
+
     /// Before this device's tabs are restored: which ones run elsewhere now.
     static func loadPlacements() {
+        ClusterHost.shared.settleFiles()
+        // A coordinator with a standby asks it first whether it took over; its tabs may be working there.
+        if let own = ClusterHost.shared.withKernel({ k in k.standbyId == nil ? [] : k.sessions(on: k.coordinatorId ?? "").compactMap { UUID(uuidString: $0.id) } }), !own.isEmpty {
+            shared.lock.withLock { shared.unconfirmed = Set(own) }
+            TabPlacements.setUnconfirmed(Set(own))
+        }
         guard FileManager.default.fileExists(atPath: shared.savedFile.path) else { return }
         shared.publish()
         let mine = Set(shared.state.hosted.keys.compactMap(UUID.init(uuidString:)))
-        shared.lock.withLock { shared.unconfirmed = mine }
-        TabPlacements.setUnconfirmed(mine)
+        TabPlacements.setUnconfirmed(shared.lock.withLock { shared.unconfirmed.formUnion(mine); return shared.unconfirmed })
     }
 
     /// Restored after a launch and not confirmed yet: it starts nothing.
@@ -236,6 +262,10 @@ final class ClusterRunner: @unchecked Sendable {
                 return [:]
             case "enqueue": try await enqueue(id, a); return [:]
             case "close": try await close(id); return [:]
+            case "keep":
+                try forget(id)
+                confirm(lock.withLock { unconfirmed.intersection([id]) })
+                return [:]
             case "private": try await turnPrivate(id, a["device"] as? String ?? "another device"); return [:]
             case "tab":
                 // What it says would go into an agent's context on another device (design section 8, rule 2).
@@ -652,7 +682,7 @@ final class ClusterRunner: @unchecked Sendable {
     /// Someone closed a tab here that this device runs for the cluster.
     @MainActor
     static func closed(_ id: UUID) {
-        guard TabPlacements.isGuest(id) else { return }
+        guard TabPlacements.isGuest(id) else { return TabShipper.closed(id) }
         try? shared.forget(id)
         ClusterLink.shared.closed(id)
     }

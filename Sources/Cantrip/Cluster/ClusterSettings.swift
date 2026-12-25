@@ -31,10 +31,13 @@ enum ClusterSettings {
             var probe = ClusterProbe.run(signins: signins)
             // Clients reach a tab here through this device's own server.
             if serves { probe.capabilities.append(TabMoves.capability) }
-            probe.capabilities += ServiceRunner.shared.capabilities()
+            probe.capabilities += ServiceRunner.shared.capabilities() + [StandbyFeed.capability]
+            // Where the other devices find this one, should it coordinate one day.
+            if serves, let address = await ownAddress() { probe.details["address"] = address }
             return probe
         }.value
     }
+    static var ownAddress: @Sendable () async -> String? = { await ClusterAdoptionHost.shared.address() }
     static var checkBackend: (String) -> Void = { id in MonitoredBackend(rawValue: id).map { BackendStatusMonitor.shared.check([$0]) } }
     static var workersFile = FleetConfigFile.defaultURL
     static var commandSeconds = 10.0
@@ -85,12 +88,19 @@ enum ClusterSettings {
         host.onServices = { device, said, k in ServiceKeeper.shared.heard(device, said, k) }
         host.onUpgrade = { device, said, k in UpgradeKeeper.shared.heard(device, said, k) }
         GracefulRestartCoordinator.shared.onRestart = { UpgradeAgent.shared.willRestart() }
+        host.settleFiles()
         let changed: @Sendable () -> Void = { DispatchQueue.main.async { MainActor.assumeIsolated { refresh(s) } } }
+        member.onFollow = {
+            ClusterLink.shared.stop() // What it still waits for was the last coordinator's.
+            ClusterLink.shared.start()
+            TabShipper.shared.again()
+        }
         host.onChange = changed
         member.onChange = changed
         // `cantrip cluster` works on the files from its own process; this is how it tells the app.
         observer = DistributedNotificationCenter.default().addObserver(forName: Notification.Name(notice), object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
+                host.settleFiles()
                 member.reload()
                 forgetBundles() // `cantrip cluster service` may have changed the draft.
                 refresh(s)
@@ -105,6 +115,7 @@ enum ClusterSettings {
     /// Starts or stops what only a cluster needs, then syncs.
     static func refresh(_ s: AppSettings = .shared) {
         if membership != nil { member.start() } else { member.stop() }
+        watchSuccession(s)
         let needed = membership != nil || isCoordinatorSharing()
         if needed, watch == nil {
             watch = s.objectWillChange.debounce(for: .milliseconds(300), scheduler: DispatchQueue.main).sink { _ in
@@ -125,6 +136,18 @@ enum ClusterSettings {
         TabMoves.shared.refresh()
         WatchInternetRoute.shared.clusterChanged()
         RemoteControlServer.activeServer?.publishMVCCSnapshot()
+    }
+
+    private static func watchSuccession(_ s: AppSettings) {
+        guard membership == nil, host.withKernel({ $0.standbyId }) ?? nil != nil else {
+            SuccessionWatch.shared.stop()
+            TabShipper.copyOwn(false)
+            return ClusterRunner.shared.confirmOwn()
+        }
+        let ready: @Sendable () -> Void = { ClusterRunner.shared.confirmOwn() }
+        SuccessionWatch.shared.start(host, member, ready: ready, stepped: {
+            DispatchQueue.main.async { MainActor.assumeIsolated { ClusterRunner.shared.reloadSaved(); refresh(s) } }
+        })
     }
 
     // MARK: Values

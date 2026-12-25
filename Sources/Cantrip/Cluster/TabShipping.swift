@@ -22,9 +22,35 @@ final class TabShipper: @unchecked Sendable {
     private var tabs: [UUID: Tab] = [:]
     private var silentUntil = Date.distantPast
 
-    /// Called for every turn and step of every tab: only one run for the cluster goes further.
+    /// This device coordinates and has a standby, which gets a copy of its own tabs too.
+    nonisolated(unsafe) private static var own = false
+    private static let ownLock = NSLock()
+    static var copiesOwn: Bool { ownLock.withLock { own } }
+
+    static func copyOwn(_ on: Bool) {
+        guard ownLock.withLock({ () -> Bool in defer { own = on }; return own != on }), on else { return }
+        Task { @MainActor in
+            for s in shared.runner.manager()?.sessions ?? [] where !StateStore.isExcludedSession(s.id) { progressed(s.id, now: true) }
+        }
+    }
+
+    /// Another device coordinates now: what the last one had doesn't count.
+    func again() {
+        lock.withLock { for id in tabs.keys { tabs[id]?.sent = nil } }
+        for id in runner.state.hosted.keys.compactMap(UUID.init(uuidString:)) { Self.progressed(id, now: true) }
+    }
+
+    /// Someone closed one of this device's own tabs.
+    static func closed(_ id: UUID) {
+        guard copiesOwn, !TabPlacements.isGuest(id) else { return }
+        let host = ClusterRelay.shared.host
+        _ = host.withKernel { k in if k.sessions(on: k.coordinatorId ?? "").contains(where: { $0.id == id.uuidString }) { try? k.setSessionClosed(id.uuidString, true) } }
+        TabShips.remove(id, host: host)
+    }
+
+    /// Called for every turn and step of every tab: only one run for the cluster, or one the standby keeps, goes further.
     static func progressed(_ id: UUID, now: Bool = false) {
-        guard TabPlacements.isGuest(id) else { return }
+        guard TabPlacements.isGuest(id) || (copiesOwn && !StateStore.isExcludedSession(id)) else { return }
         shared.lock.withLock {
             shared.tabs[id, default: Tab()].due = true
             if now { shared.tabs[id]?.next = .distantPast }
@@ -35,7 +61,10 @@ final class TabShipper: @unchecked Sendable {
     /// The Private switch: what the main device has of the tab goes, also when that is off or this device restarts first.
     /// Switched off again before that was heard, it still goes; the tab itself is no longer private.
     static func turnedPrivate(_ id: UUID, _ on: Bool) {
-        guard TabPlacements.isGuest(id) else { return }
+        guard TabPlacements.isGuest(id) else {
+            if on, copiesOwn { TabShips.remove(id, host: ClusterRelay.shared.host) }
+            return progressed(id, now: true)
+        }
         if on || shared.runner.state.hosted[id.uuidString]?.owesRemoval != nil {
             do { try shared.runner.change { $0.hosted[id.uuidString]?.owesRemoval = on } } catch { Log.write("cluster-ship: couldn't note that \(id.uuidString.prefix(8)) is \(on ? "" : "no longer ")private: \(error.localizedDescription)") }
         }
@@ -83,7 +112,8 @@ final class TabShipper: @unchecked Sendable {
 
     private func ship(_ id: UUID) async throws {
         let key = id.uuidString
-        guard let epoch = runner.state.hosted[key]?.epoch, !runner.isStill(id) else { return }
+        guard !runner.isStill(id) else { return }
+        guard let epoch = runner.state.hosted[key]?.epoch else { return try await shipOwn(id) }
         let found = await MainActor.run { () -> (ChatSession, TabBundle.Head, String, String?, Bool, Bool)? in
             guard let s = runner.manager()?.sessions.first(where: { $0.id == id }) else { return nil }
             return (s, TabBundle.Head(s), AppSettings.shared.claudeWorkdir, TabPin.quick(s), s.isStreaming || (!s.queued.isEmpty && !s.queuePaused), ClusterRunner.readsPrivateNow(s))
@@ -128,6 +158,50 @@ final class TabShipper: @unchecked Sendable {
     }
 }
 
+extension TabShipper {
+    /// A tab this device runs itself, for its standby. The same rules decide what may leave.
+    private func shipOwn(_ id: UUID) async throws {
+        let host = ClusterRelay.shared.host, key = id.uuidString
+        guard Self.copiesOwn, TabPlacements.away(id) == nil, TabPlacements.movingTo(id) == nil else { return }
+        let found = await MainActor.run { () -> (ChatSession, TabBundle.Head, String, String?, Bool, Bool, [String: Any])? in
+            guard let manager = runner.manager(), let index = manager.sessions.firstIndex(where: { $0.id == id }) else { return nil }
+            let s = manager.sessions[index]
+            var place: [String: Any] = ["index": index, "row": RemoteControlServer.activeServer?.snapshotFields(s, includeMessages: false, stepSummaries: true, reasoningSummaries: true) ?? [:]]
+            place["sectionID"] = s.tabMetadata.sectionID?.uuidString
+            place["known"] = ([s.isStreaming || s.isParkedForMove ? s.currentRunPrompt : nil].compactMap { $0 } + s.queued.map(\.text)).map(TabBundle.fingerprint)
+            return (s, TabBundle.Head(s), AppSettings.shared.claudeWorkdir, TabPin.quick(s), s.isStreaming || (!s.queued.isEmpty && !s.queuePaused), ClusterRunner.readsPrivateNow(s), place)
+        }
+        guard let (session, head, standard, pinned, running, reading, listed) = found else { return }
+        guard pinned == nil else {
+            if TabShips.load(id, host: host) != nil { TabShips.remove(id, host: host) }
+            return
+        }
+        guard !reading else { throw ClusterError(code: "busy", message: "", status: 409) }
+        guard let (me, name, epoch) = try host.withKernel({ k -> (String, String, Int) in
+            try k.claimOwn(key)
+            let me = k.coordinatorId ?? ""
+            return (me, k.device(me)?.name ?? me, k.session(key).epoch)
+        }) else { return }
+        let at = Int64(Date().timeIntervalSince1970 * 1000), move = UUID().uuidString
+        defer { try? FileManager.default.removeItem(at: ClusterRunner.file(move, "tab").deletingLastPathComponent()) }
+        let packed: ClusterRunner.Packed
+        do { packed = try await runner.pack(session, head, move: move, have: ClusterWorkspace.published(head.workdir), device: name, standard: standard) } catch {
+            // It may not leave any more, so neither may what was taken before.
+            if let e = error as? ClusterError, ["pinned", "not-repository"].contains(e.code) { TabShips.remove(id, host: host); throw ClusterError(code: "stale-session", message: e.message, status: 409) }
+            throw error
+        }
+        var place = listed
+        place["project"] = packed.left?.work.key
+        let hashes = Dictionary(uniqueKeysWithValues: packed.hashes)
+        let ship = TabShips.Ship(epoch: epoch, at: at, device: me, tab: hashes["tab"] ?? "", work: hashes["work"], key: packed.left?.work.key, remote: packed.left?.work.remote, running: running)
+        guard await MainActor.run(body: { TabPin.quick(session) }) == nil else { return TabShips.remove(id, host: host) }
+        try TabShips.keepOwn(ship, id, move: move, place: place, host: host) {
+            guard TabPin.reason(id) == nil, !StateStore.shared.isRevoked(id) else { throw ClusterError(code: "stale-session", message: "", status: 409) }
+            try host.withKernel { try $0.checkSession(key, deviceId: me, epoch: epoch) }
+        }
+    }
+}
+
 /// The copies the main device keeps of tabs other devices run: one each, the newest whole one.
 enum TabShips {
     struct Ship: Codable, Equatable {
@@ -135,6 +209,7 @@ enum TabShips {
         var tab: String, work: String?
         var key: String?, remote: String?
         var running: Bool
+        var parts: [(String, String)] { [("tab", tab)] + (work.map { [("work", $0)] } ?? []) }
     }
     private struct Open { var move: String, epoch: Int, at: Int64, device: String }
 
@@ -150,6 +225,94 @@ enum TabShips {
         try? PrivateFile.read(Ship.self, from: folder(host, id.uuidString).appendingPathComponent("ship.json"))
     }
 
+    /// Replaces the copy as one step.
+    private static func keep(_ ship: Ship, _ tab: String, move: String, place: [String: Any]? = nil, _ host: ClusterHost) throws {
+        let fm = FileManager.default, to = folder(host, tab), new = to.appendingPathExtension("new")
+        try? fm.removeItem(at: new)
+        try fm.createDirectory(at: new, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        for (part, _) in ship.parts { try fm.moveItem(at: ClusterRunner.file(move, part), to: new.appendingPathComponent(part)) }
+        try PrivateFile.write(ship, to: new.appendingPathComponent("ship.json"))
+        if let place { try PrivateFile.write(try JSONSerialization.data(withJSONObject: place), to: new.appendingPathComponent("place.json")) }
+        try? fm.removeItem(at: to)
+        try fm.moveItem(at: new, to: to)
+    }
+
+    // MARK: For the standby
+
+    /// A copy of a tab the main device runs itself. `check` runs as the copy is replaced.
+    static func keepOwn(_ ship: Ship, _ id: UUID, move: String, place: [String: Any], host: ClusterHost, check: () throws -> Void) throws {
+        try lock.withLock {
+            try check()
+            try keep(ship, id.uuidString, move: move, place: place, host)
+        }
+        StandbyFeed.shared.changed(host)
+    }
+
+    static func ship(_ json: Any?) -> Ship? {
+        guard let json, JSONSerialization.isValidJSONObject(json), let data = try? JSONSerialization.data(withJSONObject: json) else { return nil }
+        return try? JSONDecoder().decode(Ship.self, from: data)
+    }
+
+    private static func json(_ url: URL) -> [String: Any]? { (try? Data(contentsOf: url)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] }
+
+    /// Every copy here, with the tab's place in the list.
+    static func manifest(_ host: ClusterHost) -> [String: Any] {
+        let base = host.folder.appendingPathComponent("shipped")
+        let placed = json(host.folder.appendingPathComponent("placed.json")) ?? [:]
+        return lock.withLock {
+            var out: [String: Any] = [:]
+            for id in (try? FileManager.default.contentsOfDirectory(atPath: base.path)) ?? [] where UUID(uuidString: id) != nil {
+                guard let ship = json(base.appendingPathComponent("\(id)/ship.json")) else { continue }
+                out[id] = ["ship": ship, "place": placed[id] ?? json(base.appendingPathComponent("\(id)/place.json")) ?? [String: Any]()]
+            }
+            return out
+        }
+    }
+
+    /// Moves with the copies and the tabs' names, not with every word of a reply.
+    static func digest(_ all: [String: Any]) -> String {
+        ClusterCrypto.hashHex(all.compactMap { id, item -> String? in
+            guard let item = item as? [String: Any], let s = ship(item["ship"]) else { return nil }
+            let row = (item["place"] as? [String: Any])?["row"] as? [String: Any]
+            return "\(id)|\(s.device)|\(s.epoch)|\(s.at)|\(s.tab)|\(row?["title"] ?? "")|\(row?["customTitle"] ?? "")"
+        }.sorted().joined(separator: "\n"))
+    }
+
+    static func read(_ id: UUID, part: String, hash: String, index: Int, host: ClusterHost) throws -> (data: Data, end: Bool) {
+        try lock.withLock {
+            guard let ship = load(id, host: host), ship.parts.contains(where: { $0 == (part, hash) }) else { throw ClusterError(code: "no-copy", message: "That copy was replaced.", status: 404) }
+            let handle = try FileHandle(forReadingFrom: folder(host, id.uuidString).appendingPathComponent(part))
+            defer { try? handle.close() }
+            let size = try handle.seekToEnd(), offset = UInt64(index * ClusterRelay.chunk)
+            guard offset < size || index == 0 else { return (Data(), true) }
+            try handle.seek(toOffset: offset)
+            let data = try handle.read(upToCount: ClusterRelay.chunk) ?? Data()
+            return (data, offset + UInt64(data.count) >= size)
+        }
+    }
+
+    /// The standby takes over: the copies it kept are the main device's now, and so is the list of tabs others run.
+    static func adopt(from: URL, _ known: [String: Any], me: String, host: ClusterHost) throws {
+        let fm = FileManager.default, base = host.folder.appendingPathComponent("shipped")
+        try lock.withLock {
+            try? fm.removeItem(at: base)
+            try fm.createDirectory(at: base, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            var placed: [String: Any] = [:]
+            for (id, item) in known {
+                guard UUID(uuidString: id)?.uuidString == id, let item = item as? [String: Any], let ship = ship(item["ship"]), ship.device != me else { continue }
+                placed[id] = item["place"]
+                let copy = from.appendingPathComponent(id)
+                if fm.fileExists(atPath: copy.path) { try fm.copyItem(at: copy, to: base.appendingPathComponent(id)) }
+            }
+            try PrivateFile.write(try JSONSerialization.data(withJSONObject: placed), to: host.folder.appendingPathComponent("placed.json"))
+        }
+    }
+
+    /// This device coordinates no more: it keeps nobody's copies.
+    static func removeAll(host: ClusterHost) {
+        lock.withLock { try? FileManager.default.removeItem(at: host.folder.appendingPathComponent("shipped")) }
+    }
+
     /// The tab is home, closed, or private now.
     static func remove(_ id: UUID, host: ClusterHost, relay: ClusterRelay = .shared) {
         let left = lock.withLock { () -> Open? in
@@ -158,6 +321,7 @@ enum TabShips {
         }
         at?(.removed, id)
         if let left { relay.endTransfer(left.move) }
+        StandbyFeed.shared.changed(host)
     }
 
     /// Puts a copy where a move's files lie, for `stage`.
@@ -209,7 +373,8 @@ enum TabShips {
             relay.beginTransfer(new.move, writer: device, reader: "")
             // What the copy may leave out: what the folder it comes back to has.
             let root = ClusterRunner.shared.state.left[tab]?.files?.root
-            return ["move": new.move, "have": root.map(ClusterWorkspace.commits) ?? [String](), "name": host.withKernel { $0.device(device)?.name ?? device } ?? device]
+            // A standby may have to go on from it, and that one has only what is on the project's remote.
+            return ["move": new.move, "have": root.map(TabShipper.copiesOwn ? ClusterWorkspace.published : ClusterWorkspace.commits) ?? [String](), "name": host.withKernel { $0.device(device)?.name ?? device } ?? device]
         case "commit":
             guard let hash = json["tab"] as? String, let mine = lock.withLock({ open[tab] }), mine.move == json["move"] as? String, mine.device == device, mine.epoch == epoch else {
                 throw ClusterError(code: "no-transfer", message: "That copy was given up.", status: 409)
@@ -227,14 +392,9 @@ enum TabShips {
                 // Given up while its files were read: the tab acted on something private, turned private, or sent a newer one.
                 guard open[tab]?.move == mine.move else { throw ClusterError(code: "no-transfer", message: "That copy was given up.", status: 409) }
                 try check() // Taken over meanwhile: the copy the tab went on from stays.
-                let fm = FileManager.default, to = folder(host, tab), new = to.appendingPathExtension("new")
-                try? fm.removeItem(at: new)
-                try fm.createDirectory(at: new, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-                for part in ["tab"] + (ship.work == nil ? [] : ["work"]) { try fm.moveItem(at: ClusterRunner.file(mine.move, part), to: new.appendingPathComponent(part)) }
-                try PrivateFile.write(ship, to: new.appendingPathComponent("ship.json"))
-                try? fm.removeItem(at: to)
-                try fm.moveItem(at: new, to: to)
+                try keep(ship, tab, move: mine.move, host)
             }
+            StandbyFeed.shared.changed(host)
             return [:]
         case "drop":
             remove(id, host: host, relay: relay)
@@ -248,5 +408,6 @@ enum TabShips {
 enum TabShipper {
     static func progressed(_ id: UUID, now: Bool = false) {}
     static func turnedPrivate(_ id: UUID, _ on: Bool) {}
+    static func closed(_ id: UUID) {}
 }
 #endif

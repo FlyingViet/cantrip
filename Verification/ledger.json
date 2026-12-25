@@ -220,6 +220,7 @@
   "diff-spending-guardrail-decisions": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real compiled policy asks for each of 54 commands labelled as able to spend and for none of 24 labelled harmless; the rule before, a payment word anywhere, asks for the harmless ones too"},
   "suite-spending-guardrail": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SpendingGuardrailXCTests, through the real rule library, agent store and compiled policy: 24 commands that only mention a payment word in text, a search, a path or a git command don't ask, though the word alone finds each; 54 that can spend, or can't be read, still ask, wrapped in bash -c, env, pipes, substitutions, variables or files too; look-up tools don't ask and spending tools do"},
   "suite-cluster-kernel-log": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterKernelLogXCTests: a copy of the coordinator's kernel equals it after 600 random changes from two processes' connections; nothing is written without a copy; heartbeats, join codes and commands are never copied; a part of a batch or another coordinator's log is refused whole; the Windows host's copies read the same. Seen failing without the delete triggers, with heartbeats logged, and with a batch that isn't undone"},
+  "suite-cluster-standby-two-devices": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterStandbyTwoDevicesXCTests, two real hosts in two processes: a change reaches the standby (measured about 60 ms), a tab goes on there after a signed promotion, the old main device stops about 5 s after the split heals and keeps its own changes sealed for review with none applied, a private tab never leaves, and after a kill the roles go back. Seen failing when a tab's copy doesn't name its project (the new coordinator then refuses it)"},
   "suite-cluster-standby": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterStandbyXCTests: the standby's copy becomes the kernel only by an owner's signed, unexpired, unused approval for that device and epoch, whole or not at all; a removal the copy missed counts at once; what the last coordinator signed can be checked by a device that trusts only the new one; a device follows only a coordinator an owner let in, with a higher (epoch, ID); a role grows only with a fresh owner signature; two voters are refused; both hosts end with the same rows and the same proof. Seen failing with nothing signed again, any grant accepted, a promotion's signature unchecked, and an old grant accepted"},
   "suite-cluster-tab-rules": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterTabRulesXCTests: what pins a tab, what counts as a running benchmark, a tool server's paths on another Mac, what the relay believes, that no copy from before a private action is kept or gone on from, that an event number no tab has is refused, that a tab can't turn private while its copy is on its way, that a tab pinned after a take-over still asks about what was done before, that a tab which may run nothing here loses its waits and steps, and that copies of more tabs than there are cores leave a thread for the heartbeat"},
   "suite-process-input": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ProcessRunnerInputXCTests: twice as many commands as cores, started together on the shared worker threads, each get their input; an input larger than a pipe arrives whole, and one that is never read harms nothing"},
@@ -1465,14 +1466,15 @@
    "install": {
     "host": "n/a",
     "clients": "n/a",
-    "evidence": "2026-12-23: phase 3's entry spike only (docs/distributed-control-plane.md, section 16): the rules are model-checked and the store was measured on throwaway clusters. 2026-12-24: the kernel's change log and a signed promotion are built and tested in both hosts; nothing uses them yet."
+    "evidence": "2026-12-23: phase 3's entry spike only (docs/distributed-control-plane.md, section 16): the rules are model-checked and the store was measured on throwaway clusters. 2026-12-24: the kernel's change log and a signed promotion are built and tested in both hosts. The Mac host keeps a standby and promotes it by hand; the Windows host, the voter store and the clients are not done."
    },
    "obligations": [
     "tlc-CoordinatorLease",
     "tlc-StandbyPromotion",
     "tlc-SessionOwnership",
     "suite-cluster-kernel-log",
-    "suite-cluster-standby"
+    "suite-cluster-standby",
+    "suite-cluster-standby-two-devices"
    ]
   },
   {

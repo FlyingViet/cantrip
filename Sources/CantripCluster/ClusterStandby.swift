@@ -270,6 +270,32 @@ public extension ClusterKernel {
         try db.run("DELETE FROM session_homes")
         if let since { try setMeta("since", Self.json(since)) }
         try db.run("DELETE FROM meta WHERE key LIKE 'local.%'")
+        if let old { try setMeta("local.deposed", old) }
+    }
+
+    /// The last coordinator, until it is heard from as a member: its tabs go on elsewhere without a grace period.
+    var deposedId: String? { meta("local.deposed") }
+    func heardDeposed() throws { try db.run("DELETE FROM meta WHERE key = 'local.deposed'") }
+
+    /// When the standby last asked, and up to where it has everything.
+    var standbyHeard: (at: Int64, seq: Int64)? {
+        guard let parts = meta("local.standby")?.split(separator: " ").compactMap({ Int64($0) }), parts.count == 2 else { return nil }
+        return (parts[0], parts[1])
+    }
+    func hearStandby(seq: Int64, now: Int64) throws { try setMeta("local.standby", "\(now) \(seq)") }
+
+    /// Says that the coordinator runs this tab. Without a row that is true of whichever device coordinates, also after a change.
+    func claimOwn(_ id: String) throws {
+        guard let me = coordinatorId else { return }
+        try db.run("INSERT INTO sessions (id, device_id, epoch, state) VALUES (?, ?, 0, 'open') ON CONFLICT(id) DO UPDATE SET state = 'open' WHERE device_id = excluded.device_id AND state <> 'open'", [.text(id), .text(me)])
+    }
+
+    /// Whether the kernel has a word of its own about the tab.
+    func knowsSession(_ id: String) -> Bool { ((try? db.rows("SELECT 1 AS n FROM sessions WHERE id = ?", [.text(id)])) ?? []).isEmpty == false }
+
+    /// Open tabs a device runs, as far as the kernel says so itself.
+    func sessions(on device: String) -> [SessionPlacement] {
+        ((try? db.rows("SELECT * FROM sessions WHERE state = 'open' AND device_id = ? ORDER BY id", [.text(device)])) ?? []).map(sessionPlacement(from:))
     }
 
     private var chain: [Succession] { meta("chain").flatMap { Self.decode([Succession].self, $0) } ?? [] }
@@ -288,6 +314,20 @@ public extension ClusterKernel {
                             since: meta("since").flatMap { Self.decode(KernelPosition.self, $0) }, chain: chain, nonce: nonce)
         c.signature = try sign(ClusterText.leader(c))
         return c
+    }
+
+    /// A change that a device made after another one took over. Never applied anywhere: the owner reads it.
+    struct Divergence {
+        public var clusterId: String, epoch: Int, since: KernelPosition?
+        /// The changes alone, or every table when they can't be told apart any more.
+        public var body: [String: Any]
+    }
+
+    func divergence(since claim: LeaderClaim) throws -> Divergence {
+        let since = claim.since.flatMap { $0.log == logHead?.log ? $0 : nil }
+        var body = try since.flatMap { try copy(after: $0) } ?? [:]
+        if body["changes"] == nil { body = ["tables": try everything()] }
+        return Divergence(clusterId: clusterId ?? "", epoch: coordinatorEpoch, since: since, body: body)
     }
 
     /// The member list as another device may need it to find the next coordinator: who could be one.

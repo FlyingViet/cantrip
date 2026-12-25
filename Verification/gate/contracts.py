@@ -952,7 +952,7 @@ CONTRACTS = [
         "the tests with a second device in a process of its own have a CI job of their own: what the host job skips "
         "is exactly what that job runs, from one list",
         [(".github/workflows/ci.yml",
-          ["ClusterTwoDevices|ClusterServicesTwoDevices|ClusterUpgradeRollout",
+          ["ClusterTwoDevices|ClusterServicesTwoDevices|ClusterUpgradeRollout|ClusterStandbyTwoDevices",
            'swift test --skip "$TWO_DEVICE_SUITES"', 'swift test --filter "$TWO_DEVICE_SUITES"'])],
         (".github/workflows/ci.yml", 'swift test --filter "$TWO_DEVICE_SUITES"', "swift --version"),
     ),

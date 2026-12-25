@@ -272,6 +272,31 @@ gives none away, so it has no automatic choice either.
 
 Home's handoffs and its tab blocks don't reach a tab on another device: they are told which command to use instead.
 
+## Keep a standby
+
+With two always-on Macs, one can keep a copy of the cluster and take over when you say so. It needs
+no third device, no NAS and nothing else installed. Two devices can't do this by themselves: when
+they can't reach each other, neither can tell whether the other is off or only cut off, so a person decides.
+
+```
+cantrip cluster standby desk-b      # on the main device, at its console: Touch ID or your password
+cantrip cluster standby             # how far the copy is
+cantrip cluster promote             # on desk-b, when the main device is lost
+```
+
+- The copy holds the cluster's records (devices, settings, holds, services) and the conversations of tabs
+  that may run on another device. Private tabs never leave, and secrets that weren't shared with desk-b can't be opened there.
+- `promote` is only for a console with its owner there, never for an agent. First make sure the old main
+  device is off or can't be reached.
+- The other devices look for the new main device after a few missed answers and follow it only when it
+  can prove that an owner let it coordinate.
+- When the old main device is back it stops coordinating within seconds and joins as the new standby.
+  What it changed alone meanwhile is applied nowhere: it keeps that sealed for 30 days.
+  `cantrip cluster snapshot` lists it, `snapshot show <id>` says what it was, `snapshot forget <id>` removes it.
+- Its tabs go on on the new main device from their last copy. A tab opened alone on the old one stays its own.
+
+`cantrip cluster voters` explains why two devices can't replace each other automatically.
+
 ## Services that follow health
 
 A service is a program that keeps running and answers on a port, such as a builds page. In a cluster it can

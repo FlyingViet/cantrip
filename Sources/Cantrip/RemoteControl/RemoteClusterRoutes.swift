@@ -17,6 +17,13 @@ extension RemoteControlServer {
             }
             return true
         }
+        if StandbyFeed.takes(path) {
+            if path == StandbyFeed.route { connection.trace.waitsOnPurpose() }
+            StandbyFeed.shared.handle(.shared, method: request.method, path: path, headers: request.headers, body: request.body) { reply in
+                self.send(status: reply.status, contentType: "application/json; charset=utf-8", body: reply.data, on: connection)
+            }
+            return true
+        }
         // Cluster member routes: signed by device keys, not the pairing token, and off the main actor.
         if path.hasPrefix(ClusterHost.routePrefix) {
             let reply = ClusterHost.shared.handle(method: request.method, path: path, headers: request.headers, body: request.body)

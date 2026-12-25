@@ -43,7 +43,7 @@ concurrency:
 env:
   # These start a second device in a process of its own and wait for real timeouts, so they have a job and a limit
   # of their own. Both jobs read this one list: what the first skips is exactly what the second runs.
-  TWO_DEVICE_SUITES: "(ClusterTwoDevices|ClusterServicesTwoDevices|ClusterUpgradeRollout)XCTests"
+  TWO_DEVICE_SUITES: "(ClusterTwoDevices|ClusterServicesTwoDevices|ClusterUpgradeRollout|ClusterStandbyTwoDevices)XCTests"
 
 jobs:
   check:

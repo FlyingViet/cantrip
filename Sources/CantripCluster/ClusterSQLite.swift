@@ -16,7 +16,13 @@ final class ClusterSQLite {
         sqlite3_busy_timeout(db, 5000)
     }
 
-    deinit { sqlite3_close(db) }
+    deinit { close() }
+
+    /// Also moves what the log file still holds into the database.
+    func close() {
+        sqlite3_close(db)
+        db = nil
+    }
 
     func exec(_ sql: String) throws {
         var err: UnsafeMutablePointer<CChar>?

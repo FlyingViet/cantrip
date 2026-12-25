@@ -30,6 +30,9 @@ final class ClusterStandbyXCTests: XCTestCase {
         XCTAssertEqual(k.standbyId, "desk-a")
         XCTAssertEqual(k.device("desk-c")?.state, .removed, "the removal the copy had missed")
         XCTAssertNil(k.copied)
+        XCTAssertEqual(k.deposedId, "desk-a")
+        XCTAssertThrowsError(try k.apply(["log": "late", "seq": 1, "tables": [String: Any]()]), "a late answer of the old one") { XCTAssertEqual(($0 as? ClusterError)?.code, "not-a-copy") }
+        XCTAssertEqual(k.coordinatorId, "desk-b")
         try k.db.exec("DELETE FROM meta WHERE key IN ('chain', 'since')") // JSON: compared above.
         XCTAssertEqual(try k.contentDigest(), made.digest)
     }
@@ -122,6 +125,20 @@ final class ClusterStandbyXCTests: XCTestCase {
         XCTAssertTrue(k.successors().isEmpty)
         XCTAssertNil(ClusterKernel.votersRefusal(3))
         XCTAssertTrue(ClusterKernel.votersRefusal(2)?.contains("a majority of two is two") == true)
+    }
+
+    /// Without a row of its own a tab would be the next coordinator's after a change.
+    func testATabTheMainDeviceRunsStaysItsOwnAfterAChange() throws {
+        let k = try ClusterKernel(path: ":memory:")
+        try k.found(clusterName: "f", id: "desk-a", name: "Desk A", publicKey: key(1).publicKey, capabilities: [], now: 1)
+        try k.claimOwn("T1")
+        try k.claimOwn("T1")
+        try k.setMeta("coordinator", "desk-b")
+        XCTAssertEqual(k.placedSessions().map(\.id), ["T1"])
+        XCTAssertEqual(k.session("T1").deviceId, "desk-a")
+        try k.claimOwn("T1")
+        XCTAssertEqual(k.session("T1").deviceId, "desk-a", "claiming takes nothing from another device")
+        XCTAssertFalse(k.knowsSession("T2"))
     }
 
     /// While the standby is away the log stays small, without anyone asking for a copy.

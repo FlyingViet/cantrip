@@ -26,6 +26,9 @@ enum ClusterCLI {
       service add <name> --title T --port P [--data folder:DIR|shared:DIR,..|device:ID] [--requires cap,..] [--env K=V ..]
                   [--cwd DIR] [--health /path] [--ram GB] -- <program> [args, {port} is the port to listen on]
       service remove <name>                   Both change the draft; "Share Changes With All Devices" in Settings puts it to use
+      standby [<device> | off]                Keep a copy on another device, which can take over when you say so (owner, at a console)
+      promote                                 On the standby: take over from a main device that is off or can't be reached (owner, at a console)
+      snapshot [show <id> | forget <id>]      What this device changed alone, after another one had taken over
       upgrade [--device D]                    Give this Mac's build to the other devices, one at a time (owner, at a console)
       upgrade status | pause | resume | abort How it is going; stop before the next device; go on; end it
       secret                                  Secret names, scopes and recipients (values are never shown)
@@ -106,6 +109,9 @@ enum ClusterCLI {
         let positional = rest.enumerated().filter { i, a in !a.hasPrefix("--") && !(i > 0 && rest[i - 1].hasPrefix("--") && !rest[i - 1].contains("=")) }.map(\.element)
         if sub == "join" { return try join(positional.first, name: flag(rest, "--name")) }
         if sub == "leave" { return try leave() }
+        host.settleFiles()
+        if sub == "promote" { return try promote(host, to: positional.first) }
+        if sub == "snapshot" { return try snapshot(host, positional) }
         guard host.hasCluster, let k = host.openKernel() else {
             if sub == "status", let m = ClusterMember.shared.membership {
                 if json {
@@ -268,12 +274,95 @@ enum ClusterCLI {
             print("Saved the draft. Nothing changed yet: approve it in Settings › Devices with “Share Changes With All Devices”.")
         case "upgrade":
             return try upgrade(k, positional.first, only: flag(rest, "--device"), json: json, now: now, requireOwner)
+        case "standby":
+            return try standby(k, positional.first, now: now, requireOwner)
+        case "voters":
+            // Automatic failover needs a majority (design section 4.3).
+            let full = k.devices().filter { $0.tier == .member }.count
+            throw CantripCLI.Failure(message: ClusterKernel.votersRefusal(full) ?? "This version can't run a voter store yet. Use `cantrip cluster standby <device>`.")
         case "secret", "secrets":
             for s in k.secretList() { print("\(s.name)  v\(s.version)  \(s.recipients.joined(separator: " "))\(s.pending.isEmpty ? "" : "  waiting: \(s.pending.joined(separator: " "))")") }
         default:
             print(usage)
             return 1
         }
+        return 0
+    }
+
+    private static func ago(_ at: Int64, _ now: Int64) -> String { now - at < 60_000 ? "\(max(0, now - at) / 1_000) s ago" : "\((now - at) / 60_000) min ago" }
+
+    static func standby(_ k: ClusterKernel, _ target: String?, now: Int64, _ requireOwner: () throws -> (DeviceRecord, DeviceKeyPair)) throws -> Int32 {
+        guard let target else {
+            guard let d = k.standbyId.flatMap(k.device) else { print("No standby. If this device is lost, the cluster waits for it. Choose one with `cantrip cluster standby <device>`."); return 0 }
+            let head = k.logHead?.seq ?? 0
+            print("\(d.name) keeps a copy: \(k.standbyHeard.map { "asked \(ago($0.at, now)), \(max(0, head - $0.seq)) change(s) behind" } ?? "it hasn't asked for one yet").")
+            return 0
+        }
+        guard target == "off" || k.device(target) != nil else { throw CantripCLI.Failure(message: "No such device.") }
+        if let d = k.device(target), !d.capabilities.contains(StandbyFeed.capability) { throw CantripCLI.Failure(message: "Update Cantrip on \(d.name) first: its version can't keep a copy.") }
+        let (me, key) = try requireOwner()
+        guard target != "off", let d = k.device(target) else {
+            try k.setStandby(nil)
+            print("No device keeps a copy any more.")
+            return 0
+        }
+        if !k.successors().contains(where: { $0.deviceId == d.id }) {
+            var grant = try k.grantFor(d.id, roles: Array(Set(d.roles + [.coordinator])).sorted(), signerId: me.id)
+            grant.signature = ClusterCrypto.sign(try ClusterText.roleGrant(grant, clusterId: k.clusterId ?? ""), secretKey: key.secretKey)
+            try k.grantRoles(grant)
+        }
+        try k.setStandby(d.id)
+        print("\(d.name) keeps a copy from now on. If \(me.name) is lost, run `cantrip cluster promote` on \(d.name).")
+        let old = k.devices().filter { $0.id != d.id && $0.id != me.id && $0.tier == .member && !$0.capabilities.contains(StandbyFeed.capability) }
+        if !old.isEmpty { print("These won't follow \(d.name) until Cantrip on them is updated: \(old.map(\.name).joined(separator: ", ")).") }
+        return 0
+    }
+
+    /// Run on the standby itself, by its owner.
+    static func promote(_ host: ClusterHost, to target: String?) throws -> Int32 {
+        guard let m = ClusterMember.shared.membership else { throw CantripCLI.Failure(message: host.hasCluster ? "This device already coordinates its cluster." : "This device isn't in a cluster.") }
+        guard target == nil || target == m.deviceId else { throw CantripCLI.Failure(message: "Run this on \(target!) itself: only the standby can take over.") }
+        guard let position = ClusterMember.shared.copy.position else { throw CantripCLI.Failure(message: "This device keeps no copy of the cluster, so it can't take over.") }
+        if let refusal = ownerConsoleRefusal(environment: ProcessInfo.processInfo.environment, stdinIsTTY: isatty(0) == 1, stdoutIsTTY: isatty(1) == 1) {
+            throw CantripCLI.Failure(message: refusal.replacingOccurrences(of: " on the coordinator", with: " on this device"), code: 2)
+        }
+        print("""
+        This device takes over from \(m.coordinatorName), with everything up to change \(position.seq).
+        First make sure that \(m.coordinatorName) is off or can't be reached. If it still runs somewhere, what it changes from now on won't count: \
+        it keeps that as a snapshot for you when it is back.
+        Type "take over" to go on:
+        """, terminator: " ")
+        guard readLine()?.trimmingCharacters(in: .whitespaces).lowercased() == "take over" else { throw CantripCLI.Failure(message: "Nothing changed.", code: 1) }
+        try authenticateOwner("make this Mac coordinate your Cantrip cluster")
+        do {
+            var p = try ClusterMember.shared.copy.promotion(signerId: m.deviceId, knows: (m.epoch, []), now: nowMs())
+            p.signature = try host.sign(try ClusterText.promotion(p))
+            try ClusterMember.shared.copy.promote(p, now: nowMs())
+        } catch let e as ClusterError { throw CantripCLI.Failure(message: e.message) }
+        ClusterSettings.announce()
+        print("This device coordinates \(m.clusterName) now. Its other devices follow within a minute, and \(m.coordinatorName) joins again as the standby when it is back.")
+        return 0
+    }
+
+    static func snapshot(_ host: ClusterHost, _ words: [String]) throws -> Int32 {
+        let all = SplitSnapshot.all(host, now: nowMs())
+        func day(_ ms: Int64) -> String { Date(timeIntervalSince1970: Double(ms) / 1000).formatted(date: .abbreviated, time: .shortened) }
+        do {
+            switch words.first {
+            case nil:
+                if all.isEmpty { print("No snapshots: this device changed nothing alone.") }
+                for s in all { print("\(s.id)  \(day(s.at)), when \(s.holderName) had taken over. Goes on \(day(s.at + SplitSnapshot.keepMs)).") }
+            case "show":
+                guard let s = all.first(where: { $0.id == words.dropFirst().first }) else { throw CantripCLI.Failure(message: "No such snapshot.") }
+                let items = SplitSnapshot.items(try SplitSnapshot.open(s, host))
+                print(items.isEmpty ? "Nothing that matters changed here alone." : "Changed here alone. None of it was applied anywhere; do again on \(s.holderName) what you still want.")
+                for i in items { print("  \(pad(i.kind, 16))\(i.what)") }
+            case "forget":
+                try SplitSnapshot.forget(words.dropFirst().first ?? "", host)
+                print("Forgotten.")
+            default: throw CantripCLI.Failure(message: "Use snapshot, snapshot show <id> or snapshot forget <id>.")
+            }
+        } catch let e as ClusterError { throw CantripCLI.Failure(message: e.message) }
         return 0
     }
 
@@ -437,6 +526,7 @@ enum ClusterCLI {
         let devices = k.devices()
         let coordinator = devices.first { $0.id == k.coordinatorId }?.name ?? k.coordinatorId ?? "none"
         lines.append("Cluster \(k.clusterName) · \(devices.count) device\(devices.count == 1 ? "" : "s") · coordinator \(coordinator) (epoch \(k.epoch)) · protocol \(ClusterProtocol.version)")
+        if let s = k.standbyId.flatMap(k.device) { lines.append("Standby \(s.name) · \(k.standbyHeard.map { "asked \(ago($0.at, now))" } ?? "no copy yet")") }
         lines.append("")
         lines.append(pad("DEVICE", 16) + pad("ROLES", 44) + pad("STATE", 10) + "PROTO")
         for d in devices {
