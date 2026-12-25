@@ -13,17 +13,19 @@ final class ClusterRecoveryTraceXCTests: XCTestCase {
         defer { cluster.tearDown() }
         var members: [TestCluster.Member] = []
         for name in ["desk-b", "desk-c", "desk-d"] { members.append(try await cluster.join(name)) }
-        var traces: [[String: Any]] = [], seen: [String: Int] = [:], refused = 0
+        var traces: [[String: Any]] = [], seen: [String: Int] = [:], refused = 0, overtaken = 0
         for seed in UInt32(1)...12 {
             let world = try await RecoveryWorld(seed: seed, cluster: cluster, members: members)
             for _ in 0..<90 { try await world.step() }
             world.end()
             traces.append(world.trace())
             refused += world.refused
+            overtaken += world.overtaken
             for s in world.steps { seen[String((s["action"] as! String).prefix { $0 != "(" }), default: 0] += 1 }
         }
         for action in ["Intend", "Act", "Confirm", "Append", "Ship", "Recover", "SkipKnown", "Refused"] { XCTAssertGreaterThan(seen[action] ?? 0, 10, action) }
         XCTAssertGreaterThan(refused, 30, "what lost devices still asked for")
+        XCTAssertGreaterThan(overtaken, 5, "copies that arrived just too late")
         guard let dir = ProcessInfo.processInfo.environment["CANTRIP_VERIFY_TRACE_DIR"], !dir.isEmpty else { return }
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         try JSONSerialization.data(withJSONObject: ["traces": traces], options: [.sortedKeys]).write(to: URL(fileURLWithPath: dir).appendingPathComponent("recovery_traces.json"))
@@ -41,7 +43,7 @@ private final class RecoveryWorld {
     private var acted: [Int], heard = 0
     /// A copy on its way: who sends it, and as which move.
     private var sending: (device: Int, epoch: Int, move: String)?
-    private(set) var steps: [[String: Any]] = [], refused = 0
+    private(set) var steps: [[String: Any]] = [], refused = 0, overtaken = 0
     private var first: [String: Any] = [:]
 
     init(seed: UInt32, cluster: TestCluster, members: [TestCluster.Member]) async throws {
@@ -105,7 +107,12 @@ private final class RecoveryWorld {
         sending = nil
         let file = ClusterRunner.file(s.move, "tab"), before = shipped
         try PrivateFile.write(text(at[s.device]), to: file)
+        // Sometimes the tab goes on elsewhere just as its copy arrives.
+        let meanwhile = random.next() < 0.3 ? plan() : nil, lost = Lost()
+        TabShips.at = { stage, _ in if stage == .keeping { lost.epoch = meanwhile?.recover() } }
+        defer { TabShips.at = nil }
         let kept = try await ship(s.device, ["op": "commit", "epoch": s.epoch, "move": s.move, "tab": try ClusterRunner.hash(file), "running": true])
+        if let meanwhile, let epoch = lost.epoch { overtaken += 1; went(meanwhile, epoch) }
         guard kept.status == 200 else {
             XCTAssertEqual(kept.json["code"] as? String, "stale-session")
             XCTAssertEqual(shipped, before, "the copy the tab went on from stays")
@@ -116,7 +123,7 @@ private final class RecoveryWorld {
     }
 
     func step() async throws {
-        let holders = names.indices.filter { has[$0] != 0 }, id = tab.uuidString
+        let holders = names.indices.filter { has[$0] != 0 }
         let i = holders[min(holders.count - 1, Int(random.next() * Double(holders.count)))], next = at[i] + 1
         switch random.next() {
         case ..<0.40:
@@ -153,13 +160,23 @@ private final class RecoveryWorld {
             if sending == nil { try await begin(i) } else { try await commit() }
         default:
             // Its device was silent for too long: another one goes on, from the copy the lost one sent while the tab was its own.
-            let row = host.withKernel { $0.session(id) }!, lost = ids.firstIndex(of: row.deviceId)!
-            guard let copy = TabShips.load(tab, of: row, host: host) else { return }
-            let to = (lost + (random.next() < 0.5 ? 1 : 2)) % 3, target = ids[to], from = shipped
-            let epoch = host.withKernel { try? $0.recoverSession(id, from: row.deviceId, to: target, epoch: row.epoch, shippedAt: copy.at) } ?? nil
-            (has[to], at[to], may[to], record[to]) = (try XCTUnwrap(epoch), from, 0, nil)
-            wrote("Recover", to)
+            guard let p = plan() else { return }
+            went(p, try XCTUnwrap(p.recover()))
         }
+    }
+
+    private struct Recovery { var to: Int, from: Int, recover: @Sendable () -> Int? }
+    private final class Lost: @unchecked Sendable { var epoch: Int? }
+
+    private func plan() -> Recovery? {
+        let id = tab.uuidString, row = host.withKernel { $0.session(id) }!, lost = ids.firstIndex(of: row.deviceId)!
+        guard let copy = TabShips.load(tab, of: row, host: host) else { return nil }
+        let to = (lost + (random.next() < 0.5 ? 1 : 2)) % 3, target = ids[to], host = host
+        return Recovery(to: to, from: shipped) { host.withKernel { try? $0.recoverSession(id, from: row.deviceId, to: target, epoch: row.epoch, shippedAt: copy.at) } ?? nil }
+    }
+    private func went(_ p: Recovery, _ epoch: Int) {
+        (has[p.to], at[p.to], may[p.to], record[p.to]) = (epoch, p.from, 0, nil)
+        wrote("Recover", p.to)
     }
 
     func trace() -> [String: Any] {
