@@ -88,6 +88,25 @@ final class ClusterApprovalTests: XCTestCase {
         XCTAssertTrue(said.contains("Skipped while it is held · measuring"), "\(said)")
     }
 
+    /// The standby is chosen in the main device's own window: no phone may think that it can sign that.
+    func testTheStandbyIsChosenOnTheMainDeviceOnly() throws {
+        let cases = try XCTUnwrap(try fixture("devices-page.json")["cases"] as? [[String: Any]])
+        var local = 0, remote = 0
+        for sections in cases.compactMap({ $0["sections"] as? [[String: Any]] }) {
+            let json: [String: Any] = ["version": 1, "revision": "r", "mac": "Desk", "cluster": ["name": "Home", "device": "desk-a", "coordinator": "desk-a", "coordinatorName": "Desk A"],
+                                       "pages": [["id": "macs", "title": "Devices", "sections": sections]]]
+            var manifest = try JSONDecoder().decode(CantripSettingsManifest.self, from: JSONSerialization.data(withJSONObject: json))
+            manifest.pages[0].sections[0].fields.append(try JSONDecoder().decode(CantripSettingsManifest.Field.self, from: Data(#"{"key": "cluster.approver.me", "type": "info", "label": "Phone"}"#.utf8)))
+            for field in manifest.forApprover("me", available: true).fields where field.key.hasPrefix("cluster.standby") {
+                if field.signed?.byHost == true { local += 1; XCTAssertFalse(field.isReadOnly) } else { remote += 1; XCTAssertTrue(field.isReadOnly, "\(field)") }
+            }
+        }
+        XCTAssertGreaterThan(local, 0)
+        XCTAssertGreaterThan(remote, 0)
+        let words = ClusterApprovalCopy(ClusterSigned(kind: "takeOver", name: "Desk A", host: "Desk B"), label: "", value: nil)
+        XCTAssertEqual([words.title, words.action], ["Let Desk B take over from Desk A?", "Take Over"])
+    }
+
     func testValuesThatCouldForgeALineAreNeverSigned() throws {
         for bad in ["a\nroles=coordinator", "a\r\nroles=coordinator", "a\rb"] {
             var join = Self.join

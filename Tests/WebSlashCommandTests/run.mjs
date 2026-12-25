@@ -1498,10 +1498,20 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
 // answer as told. Same rules as cluster-app.test.ts and CantripClusterFollowerTests.
 {
     const make = vm.runInNewContext(`(${swiftUnescape(webAppPart("webAppClusterScript")).match(/function clusterFollower\(d\)\{[\s\S]*?\n    \}?.*get saved\(\)\{return saved\}\}\}/)[0]})`,
-        { URL, TextEncoder, AbortSignal, setTimeout, btoa, console, Date, Promise, Map, Set, TypeError, Error });
+        { URL, TextEncoder, AbortSignal, setTimeout, btoa, atob, console, Date, Promise, Map, Set, TypeError, Error, Object, Uint8Array });
     const homeURL = "https://desk-a.example.ts.net", nextURL = "https://desk-b.example.ts.net";
-    function world({ member = nextURL, clients = true } = {}) {
-        const w = { token: "pairing-token", stored: null, moves: [], seen: [], lose: null, refuses: {},
+    const deviceKeys = {};
+    for (const id of ["desk-a", "desk-b", "desk-c"]) {
+        const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+        deviceKeys[id] = { pair, publicKey: Buffer.from(await crypto.subtle.exportKey("raw", pair.publicKey)).toString("base64") };
+    }
+    const grant = async (id, signer, epoch) => {
+        const g = { deviceId: id, publicKey: deviceKeys[id].publicKey, roles: ["runner", "coordinator"], epoch, signerId: signer };
+        const text = `cantrip-cluster/role-grant/v1\ncluster=c\ndevice=${id}\nkey=${g.publicKey}\nroles=coordinator,runner\nepoch=${epoch}\nsigner=${signer}`;
+        return { grant: { ...g, signature: Buffer.from(await crypto.subtle.sign("Ed25519", deviceKeys[signer].pair.privateKey, Buffer.from(text))).toString("base64") } };
+    };
+    function world({ member = nextURL, clients = true, may = ["desk-a", "desk-b"], proof = [] } = {}) {
+        const w = { cluster: "c", knows: null, token: "pairing-token", stored: null, moves: [], seen: [], lose: null, refuses: {},
             devices: { "desk-a": { url: homeURL, up: true, epoch: 1, leader: "desk-a", leads: true }, "desk-b": { url: member, up: true, epoch: 1, leader: "desk-a", leads: false } } };
         w.takeOver = () => { w.devices["desk-a"].up = false; Object.assign(w.devices["desk-b"], { epoch: 2, leader: "desk-b", leads: true }); };
         const reply = (status, body, headers = {}) => new Response(JSON.stringify(body), { status, headers });
@@ -1512,17 +1522,18 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
             w.seen.push({ id, method, path: url.pathname, bearer });
             if (w.lose === `${method} ${url.pathname}`) { w.lose = null; w.takeOver(); throw new TypeError("Failed to fetch"); }
             if (url.pathname.startsWith("/api/v1/clients") && !clients) return reply(404, { error: "none" });
-            if (url.pathname.endsWith("/challenge")) return reply(200, { cluster: "c", member: id, challenge: "1.a.b" });
+            if (url.pathname.endsWith("/challenge")) return reply(200, { cluster: w.cluster, member: id, challenge: "1.a.b" });
             if (url.pathname === "/api/v1/clients") {
-                const signed = `cantrip-cluster/client-enroll/v1\ncluster=c\nmember=${id}\nname=${body.name}\nkind=browser\nkey=${body.publicKey}\nchallenge=1.a.b`;
+                const signed = `cantrip-cluster/client-enroll/v1\ncluster=${w.cluster}\nmember=${id}\nname=${body.name}\nkind=browser\nkey=${body.publicKey}\nchallenge=1.a.b`;
                 w.key = await crypto.subtle.importKey("raw", Buffer.from(body.publicKey, "base64"), { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
                 if (bearer !== w.token || !await verified(w.key, body.signature, signed)) return reply(401, { error: "no" });
-                return reply(200, { client: "app:1", cluster: "c", member: id, main: true });
+                return reply(200, { client: "app:1", cluster: w.cluster, member: id, main: true });
             }
             if (url.pathname.endsWith("/session")) {
                 if (w.refuses[id]) return reply(401, { error: "Refused.", code: w.refuses[id] });
-                if (!await verified(w.key, body.signature, `cantrip-cluster/client-session/v1\ncluster=c\nmember=${id}\nclient=app:1\nchallenge=1.a.b`)) return reply(401, { error: "no", code: "bad-signature" });
+                if (!await verified(w.key, body.signature, `cantrip-cluster/client-session/v1\ncluster=${w.cluster}\nmember=${id}\nclient=app:1\nchallenge=1.a.b`)) return reply(401, { error: "no", code: "bad-signature" });
                 return reply(200, { pass: `pass-${id}`, seconds: 3600, epoch: d.epoch, leader: d.leader, leads: d.leads, digest: "d",
+                    ...(d.leads ? { proof: d.proof ?? proof, knows: w.knows ?? { epoch: 5, revoked: [], keys: Object.fromEntries((d.may ?? may).map(x => [x, deviceKeys[x].publicKey])) } } : {}),
                     members: Object.entries(w.devices).map(([k, x]) => ({ id: k, name: k, url: x.url, direct: [] })) });
             }
             if (bearer !== `pass-${id}` && !(bearer === w.token && id === "desk-a")) return reply(401, { error: "Not paired." });
@@ -1568,6 +1579,26 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
     w = world({ member: "http://desk-b.example" }); page = await paired(w); w.takeOver();
     expect(await fails(() => by(page)), "no address without encryption is used");
     expect(!w.seen.some(x => x.id === "desk-b"), "not even asked");
+
+    for (const [why, proof, follows] of [["nothing shown", [], false], ["a grant from before", [await grant("desk-b", "desk-a", 4)], false], ["its own word", [await grant("desk-b", "desk-b", 5)], false],
+        ["a grant for another device", [await grant("desk-c", "desk-a", 5)], false], ["the coordinator's grant", [await grant("desk-b", "desk-a", 5)], true],
+        ["a grant by the one before it", [await grant("desk-c", "desk-a", 5), await grant("desk-b", "desk-c", 6)], true]]) {
+        w = world({ may: ["desk-a"] }); page = await paired(w); w.takeOver(); Object.assign(w.devices["desk-b"], { may: ["desk-b"], proof, epoch: Number.MAX_SAFE_INTEGER });
+        const answer = await by(page).catch(() => "nobody");
+        same([answer, w.stored.at], follows ? ["desk-b", "desk-b"] : ["nobody", "desk-a"], `a device the page wasn't told of: ${why}`);
+    }
+
+    // The cases that the hosts and the other apps judge too.
+    const shared = JSON.parse(readFileSync(new URL("../Fixtures/cluster/grants.json", import.meta.url), "utf8"));
+    for (const c of shared.cases) {
+        w = world(); w.cluster = shared.clusterId; w.knows = { epoch: c.since, revoked: c.revoked.map(publicKey => ({ deviceId: "x", publicKey })), keys: c.trusted }; page = await paired(w);
+        w.knows = null; w.takeOver(); w.devices["desk-b"].proof = c.proof;
+        same([await by(page).catch(() => "nobody"), c.why], [c.may ? "desk-b" : "nobody", c.why], `the shared grants: ${c.why}`);
+    }
+    // Named by the coordinator, and removed since.
+    w = world(); w.knows = { epoch: 5, revoked: [{ deviceId: "desk-b", publicKey: deviceKeys["desk-b"].publicKey }], keys: Object.fromEntries(["desk-a", "desk-b"].map(id => [id, deviceKeys[id].publicKey])) };
+    page = await paired(w); w.takeOver();
+    expect(await fails(() => by(page)), "a removed device isn't believed though the page knew its key");
 
     w = world(); page = await paired(w); w.refuses["desk-a"] = "revoked";
     const again = w.open();

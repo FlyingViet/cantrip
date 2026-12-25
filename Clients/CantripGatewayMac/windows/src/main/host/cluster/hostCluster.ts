@@ -1,5 +1,7 @@
 // The Windows host's cluster side, loaded with a dynamic import only when a kernel or membership file
 // exists or a /cluster/v1/ request arrives: a single device never loads libsodium or node:sqlite (design 19.1).
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import type { HostBackendMonitor } from "../cliDiscovery";
 import type { HostConfigStore, HostListenerStatus } from "../hostConfig";
 import type { HostMCPStore, HostSkillsStore } from "../hostExtras";
@@ -21,6 +23,7 @@ import { StandbyFeed } from "./standbyFeed";
 import { databaseFiles, outdatedRole, removeFiles, stepDown, SuccessionWatch } from "./succession";
 import { clusterStatus, memberStatus, singleDeviceStatus } from "./status";
 import type { VoterStoreOptions } from "./voterStore";
+import { ClusterTakeover } from "./takeover";
 import { ClusterVoting } from "./voting";
 
 export { SettingsRefusal } from "./settings";
@@ -61,6 +64,7 @@ export interface HostCluster {
   readonly voting: ClusterVoting;
   readonly clients: ClusterClients;
   readonly push: ClusterPush;
+  readonly takeover: ClusterTakeover;
   kernel(): ClusterKernel | null;
   status(now: number): unknown;
   /** `cantrip cluster` changed the files from its own process. */
@@ -136,6 +140,7 @@ export async function createHostCluster(options: HostClusterOptions): Promise<Ho
     key: () => loadOrCreate(keys),
     leads: () => voting.leads,
     silence: () => member.silence(),
+    takeover: () => takeover.forClient(),
     forward: async (body) => {
       const m = member.membership();
       return m ? member.request(m, "POST", "/cluster/v1/client", body, {}) : null;
@@ -150,6 +155,18 @@ export async function createHostCluster(options: HostClusterOptions): Promise<Ho
     log: options.log,
   });
   member.clients = clients;
+  const takeover = new ClusterTakeover({
+    member,
+    votes: () => existsSync(join(paths.dir, "voter", "plan.json")),
+    hostName: options.hostName,
+    now: () => Date.now(),
+    sign: (text) => sign(text, loadOrCreate(keys).secretKey),
+    promote: async (p) => {
+      await member.copy.promote(p, paths.kernel, Date.now());
+      reload();
+    },
+    log: options.log,
+  });
   const push = new ClusterPush({
     kernel: open,
     leads: () => {
@@ -214,9 +231,25 @@ export async function createHostCluster(options: HostClusterOptions): Promise<Ho
     version: options.version,
     probe: options.probe,
     clients,
+    takeover,
+    voters: () => {
+      const v = voting.status;
+      return v && v.voters.length > 1 ? { ready: v.ready.length, total: v.voters.length, leads: v.leads } : undefined;
+    },
     canVote: () => voting.store.binary !== null,
     log: options.log,
   });
+  const reload = (): void => {
+    member.reload();
+    settleRole();
+    if (!member.membership()) {
+      member.copy.drop();
+      if (!open()) voting.erase();
+    }
+    refreshed();
+    watchStandby();
+    voting.refresh();
+  };
   refreshed();
   watchStandby();
   voting.refresh();
@@ -228,6 +261,7 @@ export async function createHostCluster(options: HostClusterOptions): Promise<Ho
     voting,
     clients,
     push,
+    takeover,
     kernel: open,
     status: (now) => {
       const m = member.membership();
@@ -235,17 +269,7 @@ export async function createHostCluster(options: HostClusterOptions): Promise<Ho
       const k = open();
       return k ? clusterStatus(k, now, voting.status) : singleDeviceStatus(options.hostName());
     },
-    reload: () => {
-      member.reload();
-      settleRole();
-      if (!member.membership()) {
-        member.copy.drop();
-        if (!open()) voting.erase();
-      }
-      refreshed();
-      watchStandby();
-      voting.refresh();
-    },
+    reload,
     close: () => {
       closed = true;
       push.close();

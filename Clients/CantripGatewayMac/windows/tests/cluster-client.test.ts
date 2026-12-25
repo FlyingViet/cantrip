@@ -77,7 +77,7 @@ describe("the Devices page in the Windows Settings window", () => {
 
   it("says what an approval covers, and takes six digits", () => {
     const signed = manifests.flatMap((m) => m.pages[0].sections).flatMap((s) => s.fields).filter((f) => f.signed);
-    expect(new Set(signed.map((f) => f.signed!.kind))).toEqual(new Set(["join", "remove", "revoke", "share"]));
+    expect(new Set(signed.map((f) => f.signed!.kind))).toEqual(new Set(["join", "remove", "revoke", "share", "standby", "standbyOff"]));
     const join = approvalCopy({ kind: "join", name: "nas", tier: "linux-member", roles: ["executor", "storage"], tailnetNode: "", also: [{ key: "k", label: "Agent policy" }] });
     expect(join.title).toBe("Let nas join?");
     expect(join.rows).toEqual([["Device", "nas"], ["Type", "Linux member"], ["Does", "Jobs, Storage"], ["Identity", "Not verified"], ["Also shared", "Agent policy"]]);

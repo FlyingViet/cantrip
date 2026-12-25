@@ -572,7 +572,9 @@ export class WindowsHostServer {
       }
       this.remember(req, res, caller?.client.id ?? (this.isLocalClient(req) ? null : TOKEN_CALLER));
       if (caller?.client.main) res.setHeader("x-cantrip-coordinator", this.cluster!.clients.rank(caller.client.id));
-      if (caller?.limited && !(method === "GET" && ["/api/v1/cluster/status", "/api/v1/cluster/members"].includes(pathname))) {
+      // Taking over from a device that is gone: the approver's signature decides, not whether this device still hears who was removed.
+      const takesOver = method === "POST" && ["/api/v1/cluster/takeover", "/api/v1/cluster/takeover/approve"].includes(pathname);
+      if (caller?.limited && !takesOver && !(method === "GET" && ["/api/v1/cluster/status", "/api/v1/cluster/members"].includes(pathname))) {
         this.sendJSON(req, res, 503, { error: `${this.configStore.current.hostName || hostname()} hasn't heard from the device that coordinates for a while, so it can't check that this device is still paired.`, code: "cut-off" });
         return;
       }
@@ -596,6 +598,19 @@ export class WindowsHostServer {
           return this.sendError(req, res, status ?? 503, status ? message : "The cluster couldn't save that. Try again in a moment.");
         }
         return this.sendJSON(req, res, 200, push.status());
+      }
+
+      if (takesOver) {
+        const json = await this.readJSON(req, 256 * 1024), cluster = await this.clusterIfAny();
+        if (!cluster) return this.sendError(req, res, 404, "This device has no cluster.");
+        if (!json) return this.sendError(req, res, 400, "Send a JSON object.");
+        try {
+          this.sendJSON(req, res, 200, pathname.endsWith("/approve") ? await cluster.takeover.approve(json) : cluster.takeover.ask(json));
+        } catch (error) {
+          const e = error as { code?: string; status?: number; message: string }, known = typeof e.status === "number";
+          this.sendJSON(req, res, known ? e.status! : 500, { error: known ? e.message : "Taking over didn't work. Nothing changed.", code: known ? e.code : "failed" });
+        }
+        return;
       }
 
       if (pathname === "/api/v1/cluster/members" && method === "GET") {

@@ -31,6 +31,15 @@ export function approvalCopy(signed: SettingsSigned): ApprovalCopy {
       };
     case "revoke":
       return { title: `Stop ${name} from approving?`, detail: "Its key can't approve anything from now on. What it approved before stays.", action: "Stop", destructive: true, rows: [] };
+    case "takeOver":
+      return {
+        title: `Let ${signed.host ?? "this device"} take over from ${name}?`, action: "Take Over", destructive: false, rows: [],
+        detail: `First make sure that ${name} is off or can't be reached. If it still runs somewhere, what it changes from now on won't count: it keeps that as a snapshot for you when it is back.`,
+      };
+    case "standby":
+      return { title: `Make ${name} the standby?`, action: "Make Standby", destructive: false, rows: [], detail: `It keeps a copy of the cluster's records, and it may coordinate your devices when you let it take over from ${signed.host ?? "the main device"}. Nothing changes until then.` };
+    case "standbyOff":
+      return { title: `Stop keeping a copy on ${name}?`, action: "Stop", destructive: true, rows: [], detail: `If ${signed.host ?? "the main device"} is lost, the cluster then waits for it.` };
     default:
       return {
         title: "Share these with all your devices?", detail: "Sign-ins, credentials and private names stay where they are.", action: "Share", destructive: false,

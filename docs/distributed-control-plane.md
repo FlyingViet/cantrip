@@ -314,6 +314,10 @@ There are two first-class choices, and both ship in phase 3:
    expiring review snapshot (never replicated or auto-replayed; items are
    imported individually, and membership, revocations, client verifiers and
    secret scopes are never imported from the loser).
+   As built, the phone tap works while the paired app is open or opened: it
+   follows to the standby, which offers the takeover, and nothing is signed
+   until the owner uses Face ID or Touch ID
+   ([section 12.5](#125-pairing-and-owner-identity-on-every-node)).
 
 ### 4.4 Three or more voters
 
@@ -1460,6 +1464,32 @@ it (`Sources/Cantrip/RemoteControlServer.swift:572-576`, `:1033-1037`).
   only if it certainly never left the app; a queued message that may have
   arrived is held for the owner to look at, because the new coordinator can't
   tell whether the old one had it.
+- **Who may lead a client** (December 2026). Being a member isn't enough: any
+  member could say it coordinates and collect what the owner types. While it is
+  connected, an app remembers the coordinators and standbys it heard of from the
+  coordinator, with their keys, the epoch and the removed keys (`knows`). It
+  goes on with one of those. Any other device has to show, in its sign-in
+  answer (`proof`), a chain of role grants signed by owners the app already
+  knows, none older than its epoch. The Mac host, the Windows app and the Swift
+  apps judge the same cases (`Tests/Fixtures/cluster/grants.json`). A grant is
+  public, so a device also signs its sign-in answer, with the app's nonce, with
+  the key that the grant names; an app sends nothing to one that can't. That
+  matters on the LAN port, whose keys every former coordinator has held. The
+  browser page asks for no signature: it uses HTTPS only. Two limits:
+  an app that was closed since before a member joined doesn't know that member's
+  address and can't follow it, and one that was closed while a standby was
+  replaced still believes the old standby's grant. Stopping a standby
+  (`standbyOff`) doesn't take its grant back either; removing the device does.
+- **Taking over from a phone** (December 2026, both hosts). When the coordinator
+  is gone, the standby's sign-in answer to an approver's app names what it could
+  take over (`takeover`). The app shows it above the chat and on the Devices
+  page. `POST /api/v1/cluster/takeover` returns the promotion to sign. The app
+  checks that it is for this cluster, this device and a higher epoch, adds the
+  removals it knows of, and signs it with the same approval key as a join, after
+  Face ID or Touch ID. `POST /api/v1/cluster/takeover/approve`
+  applies it. The standby refuses while it still hears the coordinator. A lost
+  answer is looked up, never sent twice. Familiar, the browser page and the
+  Windows app follow afterwards but can't start a takeover.
 - **The browser page** (`RemoteWebApp+Cluster.swift`) follows by the same rules
   and stays at the address it was opened at. Its key is one the browser doesn't
   give out. A host lets the page of another full member read its answers (it
@@ -1474,14 +1504,16 @@ it (`Sources/Cantrip/RemoteControlServer.swift:572-576`, `:1033-1037`).
   notifications continue after a failover.
 - **How the alerts are built** (December 2026, both hosts). Where a client's
   alerts go is in its row, so a removed client's go with it. Apple's key is the
-  sealed secret `cantrip.apns`, readable by the coordinator and the devices that
-  can take over; it is sealed again when that list changes, and nothing is
+  sealed secret `cantrip.apns`, with the list of apps it may alert, readable by
+  the coordinator and the devices that can take over; it is sealed again when that list changes, and nothing is
   sealed while no device can take over. The coordinator alone sends to the
   clients paired with it; a member sends only to those paired with itself. An
   alert carries the mark the app registered instead of the sending device's
   token, so the app knows it whichever device sent it. The key enters the
   cluster only while a Mac that has it in `apns.json` coordinates. A Windows
-  coordinator sends no badge count.
+  coordinator sends no badge count. Removing a device that could take over seals
+  the key again without it, but that device may have read it before: the removal
+  says so, and only revoking the key at Apple takes it back.
 - **Certificates.** Each member serves its own name. Nothing needs a certificate
   to move.
 

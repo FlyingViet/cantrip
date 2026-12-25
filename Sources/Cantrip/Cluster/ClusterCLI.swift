@@ -217,7 +217,7 @@ enum ClusterCLI {
             let lost = rest.contains("--lost")
             let text = try ClusterText.removal(deviceId: target.id, publicKey: target.publicKey, epoch: k.epoch, signerId: me.id, lost: lost)
             let result = try k.remove(target.id, signerId: me.id, signature: ClusterCrypto.sign(text, secretKey: key.secretKey), lost: lost, now: now)
-            print("Removed \(target.name); its key is refused from epoch \(k.epoch).\(result.rotate.isEmpty ? "" : " Rotate at their source: \(result.rotate.joined(separator: ", ")).")")
+            print("Removed \(target.name); its key is refused from epoch \(k.epoch).\(result.rotate.isEmpty ? "" : " Rotate at their source: \(result.rotate.map(ClusterClientKeys.secretLabel).joined(separator: ", ")).")")
         case "recovery-key":
             _ = try requireOwner()
             guard let out = flag(rest, "--out") else { throw CantripCLI.Failure(message: "Give a file: `cantrip cluster recovery-key --out <file>`. The key is never printed.") }
@@ -307,12 +307,7 @@ enum ClusterCLI {
             print("No device keeps a copy any more.")
             return 0
         }
-        if !k.successors().contains(where: { $0.deviceId == d.id }) {
-            var grant = try k.grantFor(d.id, roles: Array(Set(d.roles + [.coordinator])).sorted(), signerId: me.id)
-            grant.signature = ClusterCrypto.sign(try ClusterText.roleGrant(grant, clusterId: k.clusterId ?? ""), secretKey: key.secretKey)
-            try k.grantRoles(grant)
-        }
-        try k.setStandby(d.id)
+        try k.chooseStandby(d.id, me: me.id) { ClusterCrypto.sign($0, secretKey: key.secretKey) }
         print("\(d.name) keeps a copy from now on. If \(me.name) is lost, run `cantrip cluster promote` on \(d.name).")
         let old = k.devices().filter { $0.id != d.id && $0.id != me.id && $0.tier == .member && !$0.capabilities.contains(StandbyFeed.capability) }
         if !old.isEmpty { print("These won't follow \(d.name) until Cantrip on them is updated: \(old.map(\.name).joined(separator: ", ")).") }

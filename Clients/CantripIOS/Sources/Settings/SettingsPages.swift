@@ -491,15 +491,20 @@ struct SettingsDevicesPage: View {
         projected.primary.filter(ClusterRequestSections.isRequest)
     }
 
+    private var leading: AnyView? {
+        // The device that has the settings is gone: this comes before anything it said.
+        if let takeover = remote.clusterTakeover { return AnyView(Section { ClusterTakeoverNotice(remote: remote, takeover: takeover) }) }
+        guard let store = macSettings, store.manifest?.cluster != nil || !joinRequests.isEmpty else { return nil }
+        return AnyView(ClusterRequestSections(store: store, sections: joinRequests))
+    }
+
     var body: some View {
         SettingsMacsPage(
             env: env,
             remote: remote,
             canChangeGateway: canChangeGateway,
             navigationTitleText: SettingsDestination.devices.title,
-            leading: macSettings.flatMap { store in
-                store.manifest?.cluster == nil && joinRequests.isEmpty ? nil : AnyView(ClusterRequestSections(store: store, sections: joinRequests))
-            }
+            leading: leading
         ) {
             SettingsProjectedManifestSections(
                 destination: .devices,

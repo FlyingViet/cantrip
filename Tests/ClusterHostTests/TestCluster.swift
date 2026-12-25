@@ -39,6 +39,10 @@ final class TestCluster {
         /// Its own shared server list, and what it is signed in to.
         var servers: [MCPServer] = []
         var signedIn: Set<String> = []
+        /// What its Cantrip can do.
+        var capabilities = ["macos"]
+        /// The coordinator can't be reached.
+        var cut = false
 
         @MainActor
         init(_ name: String, in dir: URL, coordinator: ClusterHost) {
@@ -47,6 +51,7 @@ final class TestCluster {
                                keyStore: .file(folder.appendingPathComponent("cluster/device-key.json")), deviceName: { name })
             weak var me: Member?
             agent = ClusterMember(host: host) { request in
+                if me?.cut == true { throw URLError(.cannotConnectToHost) }
                 let headers = Dictionary(uniqueKeysWithValues: (request.allHTTPHeaderFields ?? [:]).map { ($0.key.lowercased(), $0.value) })
                 let reply = coordinator.handle(method: request.httpMethod ?? "GET", path: request.url!.path, headers: headers, body: request.httpBody ?? Data())
                 var body = reply.body
@@ -67,7 +72,7 @@ final class TestCluster {
                 settings: { ("r1", ["version": 1, "pages": [["id": "home", "title": "Home & tabs", "sections": [["id": "builds", "title": "Builds", "fields":
                     [["key": "buildQueueSlots", "type": "integer", "label": "Slots", "value": 2, "scope": "device"]]] as [String: Any]]] as [String: Any]]]) },
                 run: { command in me?.commands.append(command); return me?.answer ?? [:] },
-                probe: { ClusterProbe(capabilities: ["macos"], signins: ["claude": .verified], details: ["os": "macOS", "arch": "arm64", "totalRamGB": 16, "freeRamGB": 8]) },
+                probe: { ClusterProbe(capabilities: me?.capabilities ?? [], signins: ["claude": .verified], details: ["os": "macOS", "arch": "arm64", "totalRamGB": 16, "freeRamGB": 8]) },
                 bundles: bundles)
         }
 

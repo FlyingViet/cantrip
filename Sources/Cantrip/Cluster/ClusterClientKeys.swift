@@ -51,6 +51,8 @@ final class ClusterClientKeys: @unchecked Sendable {
         var clients: [ClusterClient]
         var revoked: Set<String>
         var hosts: [ClientHost]
+        /// Of the member list, which every removal raises.
+        var membership: Int
         func removed(_ c: ClusterClient) -> Bool { c.revokedAt != nil || revoked.contains(c.publicKey) }
     }
 
@@ -64,12 +66,12 @@ final class ClusterClientKeys: @unchecked Sendable {
         if let m = member?.membership {
             let silence = member?.silence()
             return Role(me: m.deviceId, cluster: m.clusterId, epoch: m.coordinatorEpoch ?? 1, leader: m.coordinatorId, leads: false,
-                        stale: silence.map { $0 > Self.cutOffMs } ?? true, clients: m.clients ?? [], revoked: Set(m.revoked ?? []), hosts: m.hosts ?? [])
+                        stale: silence.map { $0 > Self.cutOffMs } ?? true, clients: m.clients ?? [], revoked: Set(m.revoked ?? []), hosts: m.hosts ?? [], membership: m.epoch)
         }
         guard host.hasCluster, let (found, replicated) = host.withKernel({ k -> (Role, Bool)? in
             guard let me = k.coordinatorId else { return nil }
             return (Role(me: me, cluster: k.clusterId ?? "", epoch: k.coordinatorEpoch, leader: me, leads: true, stale: false,
-                         clients: k.clients(), revoked: Set(k.revokedKeys()), hosts: k.clientHosts()), k.isReplicated)
+                         clients: k.clients(), revoked: Set(k.revokedKeys()), hosts: k.clientHosts(), membership: k.epoch), k.isReplicated)
         }) ?? nil else { return nil }
         var r = found
         r.leads = !replicated || host.voting.leads
@@ -166,7 +168,17 @@ final class ClusterClientKeys: @unchecked Sendable {
     }
 
     /// No token: the client's key is the proof, for this device only.
+    /// With a `nonce` the answer is signed with this device's key. The browser page sends none: it comes over HTTPS only.
     func session(_ body: [String: Any]) throws -> [String: Any] {
+        let answer = try signIn(body)
+        guard let nonce = body["nonce"] as? String else { return answer }
+        guard (16...128).contains(nonce.utf8.count) else { throw ClusterError(code: "bad-request", message: "Malformed request.") }
+        let said = String(decoding: try JSONSerialization.data(withJSONObject: answer, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self)
+        let text = try ClusterClients.answerText(cluster: answer["cluster"] as? String ?? "", member: answer["member"] as? String ?? "", client: body["client"] as? String ?? "", nonce: nonce, said: said)
+        return ["said": said, "signature": try host.sign(text)]
+    }
+
+    private func signIn(_ body: [String: Any]) throws -> [String: Any] {
         let r = try need(), id = body["client"] as? String ?? "", challenge = body["challenge"] as? String ?? ""
         try use(challenge)
         let caller = try accepted(r, id)
@@ -181,8 +193,22 @@ final class ClusterClientKeys: @unchecked Sendable {
             for old in mine.dropLast(Self.passesEach - 1) { passes[old.key] = nil }
             passes[ClusterCrypto.hashHex(pass)] = Pass(client: id, until: now + Self.passMs)
         }
-        return members(r, id).merging(["digest": digest(r, id), "pass": pass, "seconds": Int(Self.passMs / 1000), "limited": caller.limited]) { $1 }
+        var said = members(r, id).merging(["digest": digest(r, id), "pass": pass, "seconds": Int(Self.passMs / 1000), "limited": caller.limited]) { $1 }
+        guard caller.client.main else { return said }
+        if let offer = takeover.forClient() { said.merge(offer) { $1 } }
+        guard r.leads, let key = try? host.deviceKey().publicKey else { return said }
+        // What a phone brings along when it lets the standby take over: a removal the standby has not heard of yet still counts.
+        // `keys`: who may coordinate. An app believes nobody else, except with a `proof` that starts from one of these.
+        _ = host.withKernel { k in
+            let keys = Dictionary(k.successors().map { ($0.deviceId, $0.publicKey) } + [(r.me, key)]) { $1 }
+            said["knows"] = ["epoch": k.epoch, "revoked": k.revocations().map { ["deviceId": $0.deviceId, "publicKey": $0.publicKey] }, "keys": keys] as [String: Any]
+            said["proof"] = ClusterTakeover.json(k.proof())
+        }
+        return said
     }
+
+    /// Whose place this device could take, while the coordinator is gone.
+    let takeover = ClusterTakeover()
 
     /// Who coordinates and how to reach every full member. `leads` is only true on the coordinator itself.
     func members(_ client: String?) throws -> [String: Any] { members(try need(), client) }
@@ -198,7 +224,7 @@ final class ClusterClientKeys: @unchecked Sendable {
 
     private func digest(_ r: Role, _ client: String) -> String {
         let list = members(r, client)["members"] ?? []
-        return String(ClusterCrypto.hashHex(String(decoding: (try? JSONSerialization.data(withJSONObject: list, options: [.sortedKeys])) ?? Data(), as: UTF8.self)).prefix(12))
+        return String(ClusterCrypto.hashHex(String(decoding: (try? JSONSerialization.data(withJSONObject: [list, r.membership] as [Any], options: [.sortedKeys])) ?? Data(), as: UTF8.self)).prefix(12))
     }
 
     /// The client behind a pass, looked up anew each time: a removal counts at once. Without a pass nothing is opened.
@@ -228,7 +254,12 @@ final class ClusterClientKeys: @unchecked Sendable {
     // MARK: Alerts
 
     static let pushSecret = "cantrip.apns"
-    private struct PushKey: Codable { var keyID, teamID, privateKey: String }
+    /// What the owner reads about a secret that a removed device could open.
+    static func secretLabel(_ name: String) -> String {
+        name == pushSecret ? "Apple's push key (revoke it at developer.apple.com under Keys, then set up a new one)" : name
+    }
+    /// `topics`: the apps it may send to. The key works for every app of its team, so a Windows coordinator goes by this list.
+    private struct PushKey: Codable { var keyID, teamID, privateKey: String, topics: [String]? }
 
     /// Who hears from this device. A member leaves the coordinator's clients to the coordinator, and keeps those
     /// that paired with it alone.
@@ -243,6 +274,14 @@ final class ClusterClientKeys: @unchecked Sendable {
                                             inputNeeded: p.inputNeeded, topic: p.topic, mark: p.mark)
             return it.isValid ? it : nil
         }, clients: main.union(rows.keys))
+    }
+
+    /// Whether an alert to this client is this device's to send right now. Only the coordinator alerts the cluster's clients;
+    /// one that lost its lead may not have heard yet who has it.
+    func mayAlert(_ client: String) -> Bool {
+        guard let r = role() else { return true }
+        if member?.membership != nil { return r.clients.first { $0.id == client }?.main != true }
+        return r.leads
     }
 
     /// The cluster keeps a client's registration, so that the next coordinator has it. Nil: no more alerts.
@@ -285,7 +324,7 @@ final class ClusterClientKeys: @unchecked Sendable {
                 let readers = Set([r.me] + others)
                 // Nothing to keep before another device can take over.
                 guard envelope != nil || !others.isEmpty, held != value || envelope.map({ Set($0.sealed.keys) }) != readers else { return value }
-                let text = try JSONEncoder().encode(PushKey(keyID: value.keyID, teamID: value.teamID, privateKey: value.key.pemRepresentation))
+                let text = try JSONEncoder().encode(PushKey(keyID: value.keyID, teamID: value.teamID, privateKey: value.key.pemRepresentation, topics: RemotePushTopic.allowed.sorted()))
                 let sealed = try k.putSecret(Self.pushSecret, value: [UInt8](text), scope: SecretScope(devices: readers.sorted()), writer: me)
                 lock.withLock { openedPush = (sealed.signature, value) }
                 return value

@@ -75,6 +75,11 @@ public enum ClusterClients {
         try ClusterText.canonical("client-enroll", [("cluster", cluster), ("member", member), ("name", name), ("kind", kind), ("key", publicKey), ("challenge", challenge)])
     }
 
+    /// What a device signs so that an app knows who answers: a LAN key says less, since every device that coordinated has held it.
+    public static func answerText(cluster: String, member: String, client: String, nonce: String, said: String) throws -> String {
+        try ClusterText.canonical("client-answer", [("cluster", cluster), ("member", member), ("client", client), ("nonce", nonce), ("said", SHA256.hash(data: Data(said.utf8)).map { String(format: "%02x", $0) }.joined())])
+    }
+
     public static func sessionText(cluster: String, member: String, client: String, challenge: String) throws -> String {
         try ClusterText.canonical("client-session", [("cluster", cluster), ("member", member), ("client", client), ("challenge", challenge)])
     }

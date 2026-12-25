@@ -105,6 +105,9 @@ enum ClusterSettings {
             DispatchQueue.main.async { MainActor.assumeIsolated { RemoteControlServer.activeServer?.refreshClientLANKeys(); refresh(s) } }
         }
         host.onChange = changed
+        host.clients.takeover.onPromoted = {
+            DispatchQueue.main.async { MainActor.assumeIsolated { ClusterRunner.shared.reloadSaved(); member.reload(); refresh(s) } }
+        }
         member.onChange = changed
         // `cantrip cluster` works on the files from its own process; this is how it tells the app.
         observer = DistributedNotificationCenter.default().addObserver(forName: Notification.Name(notice), object: nil, queue: .main) { _ in
@@ -251,14 +254,16 @@ enum ClusterSettings {
     /// Added to the revision only in a cluster, so a single device's hash stays the same.
     static func stamp() -> String? {
         if let m = membership {
-            return ClusterBundles.text(["m": m.clusterId, "s": m.state, "r": m.settingsRevision, "o": member.online, "n": m.coordinatorName, "p": m.steps, "l": m.roles])
+            return ClusterBundles.text(["m": m.clusterId, "s": m.state, "r": m.settingsRevision, "o": member.online, "n": m.coordinatorName, "p": m.steps, "l": m.roles,
+                                       "t": host.clients.takeover.offer() != nil])
         }
         let found = ClusterAdoptionHost.shared.stamp()
         guard coordinates else { return found }
         let at = now()
         let shared = share(), next = UpgradeKeeper.shared.item() == nil ? nil : UpgradeKeeper.shared.available()
+        let votes = voters.map { "\($0.ready)/\($0.total)/\($0.leads)" } ?? ""
         return host.withKernel { k in
-            var lines = ["\(k.epoch)/\(k.settingsRevision)/\(k.hasRecoveryKey)", found ?? ""]
+            var lines = [votes, "\(k.standbyId ?? "")/\(k.standbyHeard != nil)", "\(k.epoch)/\(k.settingsRevision)/\(k.hasRecoveryKey)", found ?? ""]
             for d in k.devices() {
                 lines.append("\(d.id)|\(d.state.rawValue)|\(d.roles.map(\.rawValue))|\(ClusterCrypto.hashHex(d.probeJSON))|\(d.signins.map { "\($0.key)=\($0.value.rawValue)" }.sorted())|\(d.id != k.coordinatorId && at - d.lastSeen > 60_000)")
             }
@@ -319,7 +324,7 @@ enum ClusterSettings {
             }
             if pages[p]["id"] as? String == "macs" {
                 pages[p]["title"] = "Devices"
-                sections = (own.map(memberSections) ?? coordinatorSections(local: local)) + sections
+                sections = (own.map { memberSections($0, local: local) } ?? coordinatorSections(local: local)) + sections
             }
             pages[p]["sections"] = sections
         }
@@ -331,15 +336,20 @@ enum ClusterSettings {
 
     private static func coordinatorSections(local: Bool) -> [[String: Any]] {
         probeSelfIfStale()
-        let shared = share(), services = ServiceKeeper.shared.view(), upgrade = UpgradeKeeper.shared.view()
-        let sections = host.withKernel { ClusterDevicesPage.sections(DevicesView($0, local: local, now: now(), share: shared, services: services, upgrade: upgrade)) } ?? []
+        let shared = share(), services = ServiceKeeper.shared.view(), upgrade = UpgradeKeeper.shared.view(), votes = voters
+        let sections = host.withKernel { ClusterDevicesPage.sections(DevicesView($0, local: local, now: now(), share: shared, services: services, upgrade: upgrade, voters: votes)) } ?? []
         // With the requests, above the members: it's what someone adding a device came for.
         let at = (sections.lastIndex { ["cluster", "joinRequests"].contains($0["id"] as? String) } ?? -1) + 1
         let adoption = ClusterAdoptionHost.shared.section(local: local).merging(["scopeLabel": "All devices"]) { $1 }
         return sections[..<at] + [adoption] + sections[at...]
     }
 
-    private static func memberSections(_ m: ClusterMember.Membership) -> [[String: Any]] {
+    /// How the voters are, on their coordinator.
+    private static var voters: DevicesView.Succession.Voters? {
+        host.voting.status.flatMap { $0.voters.count > 1 ? .init(ready: $0.ready.count, total: $0.voters.count, leads: $0.leads) : nil }
+    }
+
+    private static func memberSections(_ m: ClusterMember.Membership, local: Bool) -> [[String: Any]] {
         func info(_ key: String, _ label: String, _ value: String, _ tone: String? = nil) -> [String: Any] {
             var f: [String: Any] = ["key": key, "type": "info", "label": label, "value": value]
             if let tone { f["tone"] = tone }
@@ -351,6 +361,12 @@ enum ClusterSettings {
         } else {
             let when = m.lastHeartbeat == 0 ? "Not connected yet" : "Settings from \(Date(timeIntervalSince1970: Double(m.lastHeartbeat) / 1000).formatted(date: .abbreviated, time: .shortened)) · can't reach \(m.coordinatorName)"
             fields.append(info("cluster.link", "Connection", when, "warning"))
+        }
+        if host.clients.takeover.offer() != nil {
+            let here = SettingsManifest.displayName
+            fields.append(local ? ["key": "cluster.takeOver", "type": "action", "label": "Take Over From \(m.coordinatorName)…",
+                                   "signed": ["kind": "takeOver", "name": m.coordinatorName, "host": here, "byHost": true] as [String: Any]]
+                : info("cluster.takeOver", "Taking over", "\(here) can. Let it in Cantrip on your phone, or on \(here)"))
         }
         for (i, step) in m.steps.sorted(by: { $0.key < $1.key }).flatMap(\.value).enumerated() { fields.append(info("cluster.step.\(i)", "Needs you", step, "warning")) }
         return [["id": "cluster", "title": m.clusterName, "fields": fields, "scopeLabel": "All devices",
@@ -475,6 +491,14 @@ enum ClusterSettings {
     static func perform(_ json: [String: Any], _ s: AppSettings, local: Bool) async throws -> [String: Any]? {
         guard let action = json["action"] as? String, action.hasPrefix("cluster.") else { return nil }
         if let adoption = try await ClusterAdoptionHost.shared.perform(action, json, s, local: local) { return adoption }
+        if action == "cluster.takeOver" {
+            guard local else { throw SettingsManifestError(status: 403, message: "Do this on \(SettingsManifest.displayName), or in Cantrip on your phone.") }
+            do {
+                return try await host.clients.takeover.atConsole { from in
+                    guard await confirmOwner("take over from \(from)") else { throw SettingsManifestError(status: 403, message: "Not confirmed, so nothing changed.") }
+                }
+            } catch { throw failure(error) }
+        }
         // The first approver asks while this Mac is still alone in its cluster.
         guard coordinates || (action == "cluster.enroll" && host.hasCluster) else { throw SettingsManifestError(status: 422, message: "There's no action \(action).") }
         defer { refresh(s) }
@@ -536,7 +560,7 @@ enum ClusterSettings {
                 }, also: [])
                 let result = try kernel { try $0.remove(device.id, signerId: approval.signerId, signature: approval.signature, lost: lost, now: at) }
                 Log.write("cluster: \(approval.signerId) removed \(device.id)")
-                return ["message": "Removed \(device.name). Its key no longer works.\(result.rotate.isEmpty ? "" : " Change these where they were issued: \(result.rotate.joined(separator: ", ")).")"]
+                return ["message": "Removed \(device.name). Its key no longer works.\(result.rotate.isEmpty ? "" : " Change these where they were issued: \(result.rotate.map(ClusterClientKeys.secretLabel).joined(separator: ", ")).")"]
             case "revoke":
                 let (client, epoch) = try kernel { k -> (ClusterApprover, Int) in
                     guard let a = k.approver(target) else { throw ClusterError(code: "no-approver", message: "That device can no longer approve.", status: 404) }
@@ -578,6 +602,18 @@ enum ClusterSettings {
                 try kernel { _ = try $0.addApprover(request.id, signerId: approval.signerId, signature: approval.signature, now: at) }
                 Log.write("cluster: \(request.id) may approve")
                 return ["message": "\(request.name) can approve now."]
+            case "standby", "standbyOff":
+                guard local else { throw SettingsManifestError(status: 403, message: "Do this once on \(SettingsManifest.displayName).") }
+                let d = verb == "standby" ? try kernel { try $0.liveDevice(target) } : nil
+                if let d, !d.capabilities.contains(StandbyFeed.capability) { throw SettingsManifestError(status: 409, message: "Update Cantrip on \(d.name) first: its version can't keep a copy.") }
+                guard await confirmOwner(d.map { "let \($0.name) keep a copy of your cluster and take over one day" } ?? "stop keeping a copy of your cluster on another device") else {
+                    throw SettingsManifestError(status: 403, message: "Not confirmed, so nothing changed.")
+                }
+                try kernel { k in
+                    if let d { try k.chooseStandby(d.id, me: k.coordinatorId ?? "", sign: host.sign) } else { try k.setStandby(nil) }
+                }
+                Log.write("cluster-standby: \(d.map { "\($0.id) was chosen" } ?? "switched off")")
+                return ["message": d.map { "\($0.name) keeps a copy from now on." } ?? "No device keeps a copy any more."]
             case "refuse":
                 try kernel { try $0.refuseRequest(target) }
                 return ["message": "Refused."]

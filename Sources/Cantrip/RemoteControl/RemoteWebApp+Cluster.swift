@@ -35,10 +35,36 @@ extension RemoteControlServer {
         const signature=await sign(pair.privateKey,text("client-enroll",[["cluster",c.cluster],["member",c.member],["name",name],["kind",kind],["key",publicKey],["challenge",c.challenge]]));
         const e=await call(d.home,"/api/v1/clients",{name,kind,publicKey,challenge:c.challenge,signature},token);
         if(token!==d.token()||saved)return;
-        saved={client:e.client,key:pair.privateKey,cluster:e.cluster,home:e.member,main:e.main===true,epoch:0,at:e.member,members:[]};
+        saved={client:e.client,key:pair.privateKey,cluster:e.cluster,home:e.member,main:e.main===true,epoch:0,at:e.member,members:[],knows:{epoch:0,revoked:[],keys:{}}};
         const mine=saved;
         try{await signIn(e.member)}catch(error){if(saved===mine)saved=null;throw error}
         if(saved===mine)await keep(saved)}
+      const bytes=value=>Uint8Array.from(atob(value),c=>c.charCodeAt(0));
+      // Ed25519 is a device's key; 65 bytes are a phone's P-256 key, which approves.
+      async function verified(key,signature,kindOf,fields){
+        if(!key||fields.some(([,value])=>/[\r\n]/.test(value)))return false;
+        try{
+          const raw=bytes(key),kind=raw.length===65?{name:"ECDSA",namedCurve:"P-256",hash:"SHA-256"}:{name:"Ed25519"};
+          return await d.crypto.subtle.verify(kind,await d.crypto.subtle.importKey("raw",raw,kind,false,["verify"]),bytes(signature),encoder.encode(text(kindOf,fields)))}
+        catch{return false}}
+      // Who coordinates said who may (`knows`). Any other member needs a grant since then, signed by one of those.
+      async function trusts(s,id,proof){
+        if(id===s.at)return true;
+        const gone=new Set(s.knows.revoked.map(r=>r.publicKey)),keys=new Map(Object.entries(s.knows.keys).filter(([,key])=>!gone.has(key)));
+        if(keys.has(id))return true;
+        const steps=Array.isArray(proof)&&proof.every(step=>Array.isArray(step?.grant?.roles))?proof:[];
+        for(const {grant:g,approver:a} of steps.slice(0,256)){
+          if(!g.roles.includes("coordinator")||gone.has(g.publicKey)||!(g.epoch>=s.knows.epoch))continue;
+          let signer=keys.get(g.signerId);
+          if(String(g.signerId).startsWith("client:")&&a?.id===g.signerId&&!gone.has(a.publicKey)
+            &&await verified(keys.get(a.signerId),a.signature,"approver",[["id",a.id],["name",a.name],["key",a.publicKey],["nonce",a.nonce],["signer",a.signerId]]))signer=a.publicKey;
+          const fields=[["cluster",s.cluster],["device",g.deviceId],["key",g.publicKey],["roles",[...g.roles].sort().join(",")],["epoch",g.epoch],["signer",g.signerId]];
+          if(await verified(signer,g.signature,"role-grant",fields))keys.set(g.deviceId,g.publicKey)}
+        return keys.has(id)}
+      function readKnows(k){
+        if(!Number.isSafeInteger(k?.epoch)||!Array.isArray(k.revoked)||typeof k.keys!=="object"||!k.keys)return null;
+        return{epoch:k.epoch,revoked:k.revoked.filter(r=>typeof r?.publicKey==="string").map(r=>({deviceId:String(r.deviceId),publicKey:r.publicKey})),
+          keys:Object.fromEntries(Object.entries(k.keys).filter(([,key])=>typeof key==="string").slice(0,64))}}
       function signIn(id){
         if(!signing.has(id))signing.set(id,signInNow(id).finally(()=>signing.delete(id)));
         return signing.get(id)}
@@ -49,12 +75,16 @@ extension RemoteControlServer {
         if(c.cluster!==s.cluster||c.member!==id)throw refused(id===s.home?"no-cluster":"elsewhere","That address belongs to another device now.");
         const signature=await sign(s.key,text("client-session",[["cluster",s.cluster],["member",id],["client",s.client],["challenge",c.challenge]]));
         const r=await call(at,"/api/v1/clients/session",{client:s.client,challenge:c.challenge,signature});
+        const believed=await trusts(s,id,r.proof);
         if(saved!==s)throw new TypeError("The pairing changed.");
         passes.set(id,{pass:String(r.pass),until:now()+Math.max(0,Number(r.seconds)-60)*1000});
-        if(r.leads===true)leaders.set(id,Number(r.epoch));
         const members=(Array.isArray(r.members)?r.members:[]).slice(0,32).filter(m=>typeof m?.id==="string"&&typeof m.name==="string").map(m=>({id:m.id,name:plain(m.name),url:origin(m.url)}));
-        // An older coordinator knows less than this page does.
-        if(members.length&&Number(r.epoch)>=s.epoch&&JSON.stringify(members)!==JSON.stringify(s.members)){s.members=members;keep(s)}
+        const epoch=Number(r.epoch),knows=r.leads===true?readKnows(r.knows):null;
+        if(believed&&Number.isSafeInteger(epoch)){
+          if(knows)leaders.set(id,{epoch,members,knows});
+          // An older coordinator knows less than this page does.
+          const next={...s,...(members.length?{members}:{}),...(knows&&id===s.at?{knows}:{})};
+          if(epoch>=s.epoch&&JSON.stringify(next)!==JSON.stringify(s))keep(Object.assign(s,next))}
         if(id===s.at){digest=String(r.digest||"");notice(`${r.epoch};${r.leader}`)}}
       async function pass(id){
         if(!(passes.get(id)?.until>now()))await signIn(id);
@@ -71,17 +101,18 @@ extension RemoteControlServer {
         return search}
       // Asks every device at once and goes on with the newest that says it coordinates itself. One that is gone may take
       // long to not answer: once one coordinates, the others have a moment to say they do since later.
+      const led=id=>leaders.get(id)?.epoch??-1;
       async function look(){
         const s=saved;if(!s?.main)return false;
-        const known=JSON.stringify(s.members),ids=[...new Set([s.at,s.home,...s.members.map(member=>member.id)])].filter(base);
+        const known=JSON.stringify(s.members),ids=[...new Set([s.at,...s.members.map(member=>member.id)])].filter(base);
         const all=Promise.allSettled(ids.map(signIn));
-        const any=Promise.any(ids.map(async id=>{await signIn(id);if(!((leaders.get(id)??-1)>=s.epoch))throw new Error("doesn't coordinate")})).then(()=>new Promise(resolve=>setTimeout(resolve,settle)),()=>all);
+        const any=Promise.any(ids.map(async id=>{await signIn(id);if(!(led(id)>=s.epoch))throw new Error("doesn't coordinate")})).then(()=>new Promise(resolve=>setTimeout(resolve,settle)),()=>all);
         await Promise.race([all,any]);
         if(saved!==s)return false;
-        const best=ids.filter(id=>(leaders.get(id)??-1)>=s.epoch).sort((a,b)=>leaders.get(b)-leaders.get(a))[0];
+        const best=ids.filter(id=>led(id)>=s.epoch).sort((a,b)=>led(b)-led(a))[0];
         // The device in use may only now have said where the next one is.
         if(best===undefined)return JSON.stringify(s.members)!==known?look():false;
-        const moved=best!==s.at;lost=false;s.epoch=leaders.get(best);s.at=best;keep(s);
+        const moved=best!==s.at,{epoch,members,knows}=leaders.get(best);lost=false;keep(Object.assign(s,{epoch,at:best,knows,...(members.length?{members}:{})}));
         if(moved)d.moved(device());
         return moved}
       function device(){return saved&&saved.at!==saved.home?saved.members.find(member=>member.id===saved.at)?.name||saved.at:null}

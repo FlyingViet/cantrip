@@ -31,6 +31,7 @@ final class ClusterHost: @unchecked Sendable {
         self.deviceName = deviceName
         voting.host = self
         clients.host = self
+        clients.takeover.host = self
     }
 
     var hasCluster: Bool { ClusterKernel.exists(kernelPath) }

@@ -82,6 +82,7 @@ function sampleView(local: boolean): DevicesView {
     holds: [{ id: "h1", scope: "device:desk-b", source: "person", reason: "measuring", until: T0 + 60_000 }, { id: "h2", scope: "cluster", source: "person", reason: "trip", until: null }],
     share: [{ key: "agentPolicy", label: "Agent policy", value: "ab12", revision: 5 }],
     autoPlace: local,
+    succession: local ? { standby: "desk-b", copying: true } : {},
     workers: [{ id: "w", name: "Worker", state: "cordoned", gateOffload: false }],
   };
 }
@@ -115,6 +116,14 @@ function upgradeViews(): DevicesView[] {
   return [{ ...base, local: true, upgrade: views[0] }, ...views.map((upgrade, i) => ({ ...base, devices: [base.devices[0], ...(i === 1 ? devices : devices.slice(-1))], upgrade }))];
 }
 
+/** What happens when the coordinator is lost, in each case. */
+function successionViews(): DevicesView[] {
+  const base: DevicesView = { ...sampleView(true), requests: [], approvers: [], approverRequests: [], secrets: [], audit: [], leases: [], holds: [], share: [], workers: [] };
+  const devices = base.devices.map((d) => (d.id === "desk-b" ? { ...d, capabilities: ["kernel-copy", "macos"] } : d));
+  const all: Array<DevicesView["succession"]> = [{}, { standby: "desk-b", copying: false }, { voters: { ready: 3, total: 3, leads: true } }, { voters: { ready: 2, total: 3, leads: true } }, { voters: { ready: 1, total: 3, leads: false } }];
+  return [...all.map((succession) => ({ ...base, devices, succession })), { ...base, local: false, devices, succession: {} }, { ...base, devices: [devices[0], devices[2]], succession: {} }];
+}
+
 beforeAll(async () => {
   await cryptoReady();
 });
@@ -132,6 +141,7 @@ describe("Devices page", () => {
   it("builds the page the macOS host builds (shared fixture)", () => {
     const cases = [true, false].map((local) => ({ view: sampleView(local), sections: devicesSections(sampleView(local)) }));
     cases.push({ view: servicesView(), sections: devicesSections(servicesView()) });
+    for (const view of successionViews()) cases.push({ view, sections: devicesSections(view) });
     for (const view of upgradeViews()) cases.push({ view, sections: devicesSections(view) });
     if (process.env.CANTRIP_WRITE_CLUSTER_FIXTURES === "1" || !existsSync(FIXTURE)) {
       const phone = phoneKey();

@@ -197,6 +197,11 @@ export class MemberAgent {
     return this.orNext(await this.report(withProbe), () => this.report(true));
   }
 
+  /** The coordinator didn't answer twice in a row. */
+  get isLost(): boolean {
+    return this.misses >= 2;
+  }
+
   /** An outcome, or when the coordinator is gone and another one is found, that one's. */
   protected async orNext<T extends string>(outcome: T, again: () => Promise<T>): Promise<T> {
     if (outcome === "ok") this.misses = this.lostAt = 0;

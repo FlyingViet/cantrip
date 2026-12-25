@@ -104,6 +104,9 @@ final class ClusterMember: @unchecked Sendable {
     /// The membership or what Settings show about it changed.
     var onChange: (@Sendable () -> Void)?
 
+    /// The coordinator didn't answer twice in a row.
+    var isLost: Bool { lock.withLock { misses >= 2 } }
+
     static let interval: DispatchTimeInterval = .seconds(2)
     static let probeEvery = 60
 

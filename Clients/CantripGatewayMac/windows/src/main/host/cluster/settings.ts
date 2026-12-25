@@ -9,7 +9,7 @@ import { HOST_BACKENDS, type ClusterSettingsView, type HostBackendKind, type Hos
 import { BUNDLE_LABELS, HostBundles, MCP_KEY, POLICY_KEY, SKILLS_KEY } from "./bundles";
 import { type ClusterClients, clientsOf, revokeClient } from "./clients";
 import { fingerprint, hashHex, sign, type DeviceKeyPair } from "./crypto";
-import { BACKEND_NAMES, devicesSections, devicesView, SIGNED_REASON, type Json, type ShareItem } from "./devicesPage";
+import { BACKEND_NAMES, devicesSections, devicesView, SIGNED_REASON, type Json, type ShareItem, type Succession } from "./devicesPage";
 import { ClusterError } from "./errors";
 import { type HostMember, SEED_PREFIX } from "./hostMember";
 import type { ClusterKernel } from "./kernel";
@@ -19,8 +19,11 @@ import { probeLocal, type ProbeReport } from "./probe";
 import { approvalText, approverRevokeText, approverText, CLUSTER_PROTOCOL_VERSION, type JoinApproval, removalText, settingText } from "./protocol";
 import { isClusterScope, scopeOf, SCOPES, UNLISTED } from "./scopes";
 import type { ClusterService } from "./service";
+import { chooseStandby, setStandby, standbyHeard, standbyId } from "./standby";
 import { COPY_CAPABILITY } from "./standbyFeed";
+import type { ClusterTakeover } from "./takeover";
 import { parseValue, sortedJSON, valueText } from "./valueText";
+import { secretLabel } from "./push";
 
 export const SIGNED_LABELS: Record<string, string> = { allowActions: "Act on my behalf" };
 const RELOADED = "Settings changed on another device. They've been reloaded; try again.";
@@ -58,6 +61,10 @@ export interface ClusterSettingsDeps {
   adoption?: Pick<AdoptionDeps, "showScreen" | "interfaces" | "announce" | "attest" | "notify"> & Pick<MainAdoptionDeps, "browse" | "browseMs"> & { address?(): string };
   probe?: () => Promise<ProbeReport>;
   clients: Pick<ClusterClients, "changed">;
+  /** Taking over from a coordinator that is gone. */
+  takeover: Pick<ClusterTakeover, "offer" | "atConsole">;
+  /** How the voters are, on their coordinator. */
+  voters?: () => Succession["voters"];
   /** This build comes with the cluster's store. */
   canVote?: () => boolean;
   now?: () => number;
@@ -211,14 +218,14 @@ export class ClusterSettings implements ClusterSettingsView {
 
   stamp(): string | null {
     const m = this.membership;
-    if (m?.cluster) return hashHex(sortedJSON([m.clusterId, m.state, m.roles, m.cluster.coordinatorName, this.d.member.state.settingsRevision, this.d.member.state.steps, this.d.member.online])).slice(0, 12);
+    if (m?.cluster) return hashHex(sortedJSON([m.clusterId, m.state, m.roles, m.cluster.coordinatorName, this.d.member.state.settingsRevision, this.d.member.state.steps, this.d.member.online, ...(this.d.takeover.offer() ? ["takeover"] : [])])).slice(0, 12);
     const k = this.d.kernel();
     const found = this.adoption.stamp();
     if (!k || !this.coordinates) return found?.slice(0, 12) ?? null;
     const at = this.now();
     return hashHex(
       sortedJSON([
-        k.epoch, k.settingsRevision, k.hasRecoveryKey(),
+        k.epoch, k.settingsRevision, k.hasRecoveryKey(), standbyId(k), !!standbyHeard(k), this.d.voters?.() ?? null,
         k.devices().map((d) => [d.id, d.state, d.roles, d.probe, d.signins, d.id !== k.coordinatorId && at - d.lastSeen > 60_000]),
         k.pendingRequests(at).map((r) => r.id), k.approvers().map((a) => a.id), k.approverRequests(at).map((a) => a.id), clientsOf(k).map((c) => [c.id, c.name, c.revokedAt]),
         k.secretList(), k.auditEntries().length, k.leases(at).map((l) => [l.resource, l.generation]), k.holds(at).map((h) => h.id), this.share(), ...(found ? [found] : []),
@@ -260,7 +267,7 @@ export class ClusterSettings implements ClusterSettingsView {
         return { ...section, fields, scopeLabel: labels[0] };
       });
       if (page.id !== "macs") return { ...page, sections };
-      sections = [...(own ? this.memberSections() : this.coordinatorSections(local)), ...sections] as typeof sections;
+      sections = [...(own ? this.memberSections(local) : this.coordinatorSections(local)), ...sections] as typeof sections;
       return { ...page, title: "Devices", sections };
     });
     const k = this.d.kernel();
@@ -272,19 +279,24 @@ export class ClusterSettings implements ClusterSettingsView {
 
   private coordinatorSections(local: boolean): Json[] {
     if (this.now() - this.probedAt > 300_000) void this.probeSelf();
-    const sections = devicesSections(devicesView(this.d.kernel()!, { local, now: this.now(), share: this.share(), selfSettings: false }));
+    const sections = devicesSections(devicesView(this.d.kernel()!, { local, now: this.now(), share: this.share(), selfSettings: false, voters: this.d.voters?.() }));
     // With the requests, above the members: it's what someone adding a device came for.
     const at = sections.map((s) => s.id === "cluster" || s.id === "joinRequests").lastIndexOf(true) + 1;
     return [...sections.slice(0, at), { ...this.adoption.section(local), scopeLabel: "All devices" }, ...sections.slice(at)];
   }
 
-  private memberSections(): Json[] {
+  private memberSections(local: boolean): Json[] {
     const m = this.membership!;
     const name = m.cluster!.coordinatorName;
     const info = (key: string, label: string, value: string, tone?: string): Json => ({ key, type: "info", label, value, ...(tone ? { tone } : {}) });
     const fields = [info("cluster.coordinator", "Coordinated by", name)];
     if (this.d.member.online) fields.push(info("cluster.link", "Connection", "Connected"));
     else fields.push(info("cluster.link", "Connection", m.lastHeartbeat ? `Settings from ${new Date(m.lastHeartbeat).toLocaleString()} · can't reach ${name}` : "Not connected yet", "warning"));
+    const here = this.d.config.current.hostName;
+    if (this.d.takeover.offer()) {
+      if (local) fields.push({ key: "cluster.takeOver", type: "action", label: `Take Over From ${name}…`, signed: { kind: "takeOver", name, host: here, byHost: true } });
+      else fields.push(info("cluster.takeOver", "Taking over", `${here} can. Let it in Cantrip on your phone, or on ${here}`));
+    }
     const steps = this.d.member.state.steps;
     Object.keys(steps).sort().flatMap((k) => steps[k]).forEach((step, i) => fields.push(info(`cluster.step.${i}`, "Needs you", step, "warning")));
     return [{ id: "cluster", title: m.cluster!.name, fields, scopeLabel: "All devices", footer: `See every device, approve joins and change shared settings on ${name}.` }];
@@ -415,6 +427,14 @@ export class ClusterSettings implements ClusterSettingsView {
     } finally {
       this.refresh();
     }
+    if (action === "cluster.takeOver") {
+      if (!local) throw new SettingsRefusal(403, `Do this on ${this.d.config.current.hostName}, or in Cantrip on your phone.`);
+      try {
+        return await this.d.takeover.atConsole((from) => this.confirm(`Take over from ${from}`));
+      } catch (e) {
+        throw refusal(e);
+      }
+    }
     const k = this.d.kernel();
     // The first approver asks while this PC is still alone in its cluster.
     if (!k || (!this.coordinates && action !== "cluster.enroll")) throw new SettingsRefusal(422, `There's no action ${action}.`);
@@ -452,7 +472,7 @@ export class ClusterSettings implements ClusterSettingsView {
           const epoch = k.epoch;
           await this.signatures(approval, local, `Remove ${d.name} from your cluster`, (me) => removalText(d.id, d.publicKey, epoch, me, lost));
           const { rotate } = k.remove(d.id, { signerId: approval.signerId, signature: approval.signature, lost }, now);
-          return { message: `Removed ${d.name}. Its key no longer works.${rotate.length ? ` Change these where they were issued: ${rotate.join(", ")}.` : ""}` };
+          return { message: `Removed ${d.name}. Its key no longer works.${rotate.length ? ` Change these where they were issued: ${rotate.map(secretLabel).join(", ")}.` : ""}` };
         }
         case "revoke": {
           const a = k.approver(target);
@@ -485,6 +505,16 @@ export class ClusterSettings implements ClusterSettingsView {
           await this.signatures(approval, true, `Let ${r.attested ? "" : "the unverified device "}${r.name} (key ${fingerprint(r.publicKey)}) approve for your cluster`, (me) => approverText({ ...r, signerId: me }));
           k.addApprover(r.id, approval, this.now());
           return { message: `${r.name} can approve now.` };
+        }
+        case "standby":
+        case "standbyOff": {
+          if (!local) throw new SettingsRefusal(403, `Do this once on ${here}.`);
+          const d = verb === "standby" ? k.requireLiveDevice(target) : null;
+          if (d && !d.capabilities.includes(COPY_CAPABILITY)) throw new SettingsRefusal(409, `Update Cantrip on ${d.name} first: its version can't keep a copy.`);
+          await this.confirm(d ? `Let ${d.name} keep a copy of your cluster and take over one day` : "Stop keeping a copy of your cluster on another device");
+          if (d) chooseStandby(k, d.id, k.coordinatorId!, (text) => sign(text, this.d.deviceKey().secretKey));
+          else setStandby(k, null);
+          return { message: d ? `${d.name} keeps a copy from now on.` : "No device keeps a copy any more." };
         }
         case "refuse":
           k.refuseRequest(target);

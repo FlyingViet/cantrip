@@ -47,6 +47,15 @@ public struct DevicesView: Codable {
         public var rollout: ClusterUpgrade?
         public init(offer: ClusterShareItem? = nil, build: String? = nil, rollout: ClusterUpgrade? = nil) { (self.offer, self.build, self.rollout) = (offer, build, rollout) }
     }
+    /// What happens when the coordinator is lost.
+    public struct Succession: Codable {
+        public struct Voters: Codable { public var ready, total: Int; public var leads: Bool; public init(ready: Int, total: Int, leads: Bool) { (self.ready, self.total, self.leads) = (ready, total, leads) } }
+        /// The device that keeps a copy, and whether it asked for one yet.
+        public var standby: String?
+        public var copying: Bool?
+        /// Voters choose the next coordinator by themselves.
+        public var voters: Voters?
+    }
     public struct Device: Codable {
         public var id, name, publicKey, tier: String
         public var roles: [String]
@@ -114,9 +123,10 @@ public struct DevicesView: Codable {
     public var services: [Service]?
     /// Nil on a host with nothing to upgrade to and no rollout yet.
     public var upgrade: Upgrade?
+    public var succession: Succession?
 
     /// Reads the kernel.
-    public init(_ k: ClusterKernel, local: Bool, now: Int64, share: [ClusterShareItem], services: [Service] = [], upgrade: Upgrade? = nil) {
+    public init(_ k: ClusterKernel, local: Bool, now: Int64, share: [ClusterShareItem], services: [Service] = [], upgrade: Upgrade? = nil, voters: Succession.Voters? = nil) {
         try? k.tick(now)
         name = k.clusterName
         epoch = k.epoch
@@ -145,6 +155,7 @@ public struct DevicesView: Codable {
         self.share = share
         self.services = services.isEmpty ? nil : services
         self.upgrade = upgrade?.offer == nil && upgrade?.rollout == nil ? nil : upgrade
+        succession = voters.map { Succession(voters: $0) } ?? k.standbyId.map { Succession(standby: $0, copying: k.standbyHeard != nil) } ?? Succession()
         autoPlace = k.autoPlace
         workers = k.attachedWorkers().map { w in
             let offload = (w["gateOffload"] ?? (w["deviceSettings"] as? [String: Any])?["gateOffload"]) as? [String: Any]
@@ -158,6 +169,8 @@ public enum ClusterDevicesPage {
     public static let backendNames: [(id: String, label: String)] = [("claude", "Claude Code"), ("copilot", "Copilot"), ("codex", "Codex"), ("antigravity", "Antigravity")]
     static let roleNames = ["coordinator": "Coordinator", "runner": "AI sessions", "executor": "Jobs", "service": "Services", "storage": "Storage"]
     static let stateNames = ["ready": "Ready", "canary": "Trial period", "cordoned": "Cordoned", "draining": "Draining", "drained": "Drained"]
+    /// A device that can keep a copy and take over says so.
+    public static let copyCapability = "kernel-copy"
     static let offlineAfterMs: Int64 = 60_000
 
     static func ago(_ ms: Int64) -> String {
@@ -253,6 +266,19 @@ public enum ClusterDevicesPage {
             v.recoveryKey ? info("cluster.recovery", "Recovery key", "Created")
                 : info("cluster.recovery", "Recovery key", "Not created. In a terminal on \(coordinator), run: cantrip cluster recovery-key --out FILE", tone: "warning"),
         ]
+        let next = v.devices.contains { $0.id != v.coordinator && $0.tier == "member" } ? v.succession : nil
+        if let next {
+            var text = "The cluster waits for it. Make another device the standby, on its page here", calm = true
+            if let voters = next.voters {
+                calm = voters.leads && voters.ready == voters.total
+                text = !voters.leads ? "Nothing can change until most of the voters answer again"
+                    : calm ? "Another device takes over by itself · \(voters.total) voters" : "Another device takes over by itself · only \(voters.ready) of \(voters.total) voters answer"
+            } else if let standby = next.standby {
+                calm = next.copying == true
+                text = calm ? "\(nameOf(standby)) has a copy, and you let it take over" : "\(nameOf(standby)) is going to keep a copy. It hasn't asked for one yet"
+            }
+            cluster.append(info("cluster.succession", "If \(coordinator) is lost", text, tone: calm ? nil : "warning"))
+        }
         if !v.share.isEmpty, v.devices.contains(where: { $0.id != v.coordinator && $0.tier == "member" }) {
             cluster.append(signed("cluster.share", "Share Changes With All Devices", ["kind": "share", "also": also],
                                   help: "Changed on \(coordinator) and not shared yet: \(v.share.map(\.label).joined(separator: ", ")). Other devices keep the last approved version."))
@@ -367,6 +393,14 @@ public enum ClusterDevicesPage {
             if d.state != "draining", d.state != "drained" {
                 f.append(action("cluster.drain.\(id)", "Drain", help: "Stops new work, lets running work finish and brings its tabs home.",
                                 confirmation: "Work still running on \(d.name) after 10 minutes is cancelled."))
+            }
+            if !isCoordinator, let next, next.voters == nil, d.tier == "member", id == next.standby || d.capabilities.contains(copyCapability) {
+                var f2 = id == next.standby ? signed("cluster.standbyOff", "Stop Keeping a Copy…", ["kind": "standbyOff", "name": d.name, "host": coordinator])
+                    : signed("cluster.standby.\(id)", "Make \(d.name) the Standby…", ["kind": "standby", "name": d.name, "host": coordinator],
+                             help: "It keeps a copy of the cluster's records and can take over from \(coordinator) when you say so.")
+                // Without `signed` no phone offers to approve it: only this device's own window can.
+                if !v.local { (f2["signed"], f2["readOnlyReason"]) = (nil, "Do this once on \(coordinator).") }
+                f.append(f2)
             }
             if !isCoordinator {
                 func removal(_ lost: Bool) -> [String: Any] { ["kind": "remove", "deviceId": id, "name": d.name, "publicKey": d.publicKey, "epoch": v.epoch, "lost": lost] }

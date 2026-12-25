@@ -34,6 +34,8 @@ struct CantripClusterPairing: Codable, Equatable {
     var epoch: Int
     var at: String
     var members: [Member]
+    /// Who may coordinate, as the device in use said last. Any other device's word counts for nothing.
+    var knows: CantripClusterKnowledge?
 }
 
 /// What proves this app to the device that answers, over HTTPS and on its LAN port.
@@ -82,6 +84,12 @@ enum CantripClusterClientKey {
         try ClusterSigned.canonical("client-session", [("cluster", cluster), ("member", member), ("client", client),
                                                        ("challenge", challenge)])
     }
+
+    /// What a device signs so that this app knows who answers: a LAN key says less, since every device that coordinated has held it.
+    static func answerText(cluster: String, member: String, client: String, nonce: String, said: String) throws -> String {
+        let hash = SHA256.hash(data: Data(said.utf8)).map { String(format: "%02x", $0) }.joined()
+        return try ClusterSigned.canonical("client-answer", [("cluster", cluster), ("member", member), ("client", client), ("nonce", nonce), ("said", hash)])
+    }
 }
 
 @MainActor
@@ -98,6 +106,8 @@ final class CantripClusterFollower {
         var save: (CantripClusterPairing?) -> Void
         /// Another device coordinates now, or the pairing with the cluster ended.
         var onMove: () -> Void
+        /// `offer` changed.
+        var onOffer: () -> Void = {}
         var now: () -> Date = Date.init
         var settle: Duration = .milliseconds(1500)
     }
@@ -113,14 +123,21 @@ final class CantripClusterFollower {
     private let d: Dependencies
     private var passes: [String: (pass: String, until: Date)] = [:]
     private var signing: [String: (id: UUID, task: Task<Void, Error>)] = [:]
-    private var leaders: [String: Int] = [:]
+    private struct Lead { let epoch: Int; let members: [CantripClusterPairing.Member]; let knows: CantripClusterKnowledge }
+    private var leaders: [String: Lead] = [:]
+    /// Standbys that could take over, with the key each one proved.
+    private var offers: [String: (takeover: CantripClusterTakeover, key: String)] = [:] {
+        didSet { if oldValue.mapValues({ $0.takeover }) != offers.mapValues({ $0.takeover }) { d.onOffer() } }
+    }
+    /// Only the standby offers itself, so there is one; the order just keeps it steady.
+    var offer: CantripClusterTakeover? { lost ? offers.values.map { $0.takeover }.min { $0.id < $1.id } : nil }
     private var search: Task<Bool, Never>?
     private var enrolling: Task<Void, Never>?
     private var asked = Date.distantPast
     /// Counts pairings, so that an answer for one that ended changes nothing.
     private var pairing = 0
     /// The device this app used is gone, and no other one coordinates yet.
-    private(set) var lost = false
+    private(set) var lost = false { didSet { if oldValue != lost, !offers.isEmpty { d.onOffer() } } }
     /// Of the device list that the device in use last gave.
     private var digest = ""
 
@@ -263,7 +280,7 @@ final class CantripClusterFollower {
         guard now == pairing, saved == nil, let client = e["client"] as? String, let cluster = e["cluster"] as? String,
               let member = e["member"] as? String else { return }
         saved = CantripClusterPairing(client: client, key: made.key, software: made.software, cluster: cluster, home: member,
-                                      main: e["main"] as? Bool == true, epoch: 0, at: member, members: [])
+                                      main: e["main"] as? Bool == true, epoch: 0, at: member, members: [], knows: nil)
         do { try await signIn(member) } catch {
             if now == pairing { saved = nil }
             throw error
@@ -285,6 +302,7 @@ final class CantripClusterFollower {
             pairing += 1
             passes = [:]
             leaders = [:]
+            offers = [:]
             lost = false
         }
         d.save(next)
@@ -294,7 +312,12 @@ final class CantripClusterFollower {
     /// One at a time for each device.
     private func signIn(_ id: String) async throws {
         if let running = signing[id] { return try await running.task.value }
-        let mark = UUID(), task = Task { try await self.signInNow(id) }
+        let mark = UUID(), task = Task {
+            do { try await self.signInNow(id) } catch {
+                if !(error is CancellationError) { self.offers[id] = nil }
+                throw error
+            }
+        }
         signing[id] = (mark, task)
         defer { if signing[id]?.id == mark { signing[id] = nil } }
         try await task.value
@@ -310,20 +333,40 @@ final class CantripClusterFollower {
         }
         let challenge = c["challenge"] as? String ?? ""
         let text = try CantripClusterClientKey.sessionText(cluster: s.cluster, member: id, client: s.client, challenge: challenge)
-        let r = try await call(routes, way, "/api/v1/clients/session", [
-            "client": s.client, "challenge": challenge,
+        let nonce = Data((0..<24).map { _ in UInt8.random(in: 0...255) }).base64EncodedString()
+        let answer = try await call(routes, way, "/api/v1/clients/session", [
+            "client": s.client, "challenge": challenge, "nonce": nonce,
             "signature": try CantripClusterClientKey.sign(text, key: s.key, software: s.software),
         ])
         guard now == pairing, var next = saved else { throw CancellationError() }
+        let said = answer["said"] as? String ?? "", r = (try? JSONSerialization.jsonObject(with: Data(said.utf8))) as? [String: Any] ?? [:]
+        // The device in use is the one this app believes. Another one has to show that an owner let it coordinate. Either
+        // way it answers with its own key; only the first answer of all comes before this app knows any.
+        let key = next.knows?.mayCoordinate(cluster: s.cluster, proof: id == next.at ? nil : r["proof"])[id]
+        if let key {
+            let text = try CantripClusterClientKey.answerText(cluster: s.cluster, member: id, client: s.client, nonce: nonce, said: said)
+            guard CantripClusterGrant.verify(text, signature: answer["signature"] as? String ?? "", publicKey: key) else {
+                throw Refused(code: "unproven", message: "That device couldn't prove which one it is.")
+            }
+        }
         guard let pass = r["pass"] as? String, !pass.isEmpty, let epoch = r["epoch"] as? Int else { throw CantripRemoteError.invalidResponse }
         passes[id] = (pass, d.now().addingTimeInterval(Double(max(0, (r["seconds"] as? Int ?? 0) - 60))))
-        if r["leads"] as? Bool == true { leaders[id] = epoch }
-        let members = Self.members(r["members"], old: next.members)
-        // An older coordinator knows less than this app does.
-        if !members.isEmpty, epoch >= next.epoch, members != next.members {
-            next.members = members
-            saved = next
-            d.save(next)
+        if id == next.at || key != nil {
+            let members = Self.members(r["members"], old: next.members)
+            let knows = r["leads"] as? Bool == true ? CantripClusterKnowledge(r["knows"]) : nil
+            if let knows { leaders[id] = Lead(epoch: epoch, members: members, knows: knows) }
+            var offered: (CantripClusterTakeover, String)?
+            if let key, id != next.at, let t = r["takeover"] as? [String: Any], t["from"] as? String == next.at, epoch >= next.epoch {
+                func name(_ id: String) -> String { next.members.first { $0.id == id }?.name ?? id }
+                offered = (CantripClusterTakeover(id: id, name: name(id), from: next.at, fromName: name(next.at)), key)
+            }
+            offers[id] = offered.map { ($0.0, $0.1) }
+            // An older coordinator knows less than this app does.
+            if epoch >= next.epoch {
+                if !members.isEmpty { next.members = members }
+                if let knows, id == next.at { next.knows = knows }
+                if next != saved { saved = next; d.save(next) }
+            }
         }
         if id == next.at {
             digest = r["digest"] as? String ?? ""
@@ -331,13 +374,14 @@ final class CantripClusterFollower {
         }
     }
 
-    /// Only what this app can use safely: https, or a LAN port that needs this app's own key.
+    /// Only what this app can use safely: https (or this machine itself, as `normalizedBaseURL` has it), or a LAN port that
+    /// needs this app's own key.
     static func members(_ value: Any?, old: [CantripClusterPairing.Member]) -> [CantripClusterPairing.Member] {
         (value as? [[String: Any]] ?? []).prefix(32).compactMap { m in
             guard let id = m["id"] as? String, let name = m["name"] as? String else { return nil }
             let url = (m["url"] as? String).flatMap { try? CantripRemoteModel.normalizedBaseURL($0) }
             let direct = (m["direct"] as? [String] ?? []).prefix(4).compactMap { (try? CantripDirectAddress.normalized($0)) ?? nil }
-            return .init(id: id, name: plain(name), url: url?.scheme?.lowercased() == "https" ? url!.absoluteString : "",
+            return .init(id: id, name: plain(name), url: url?.absoluteString ?? "",
                          direct: Array(direct), lan: m["lan"] as? String ?? old.first { $0.id == id }?.lan)
         }
     }
@@ -434,7 +478,7 @@ final class CantripClusterFollower {
             var settling = false
             for await heard in group {
                 if heard == .settled { break }
-                guard !settling, leaders.values.contains(where: { $0 >= s.epoch }) else { continue }
+                guard !settling, leaders.values.contains(where: { $0.epoch >= s.epoch }) else { continue }
                 settling = true
                 let settle = d.settle
                 group.addTask {
@@ -447,19 +491,59 @@ final class CantripClusterFollower {
             group.cancelAll()
         }
         guard now == pairing, var next = saved else { return false }
-        let best = ids.filter { (leaders[$0] ?? -1) >= next.epoch }.max { leaders[$0]! < leaders[$1]! }
-        guard let best else {
+        let best = ids.filter { (leaders[$0]?.epoch ?? -1) >= next.epoch }.max { leaders[$0]!.epoch < leaders[$1]!.epoch }
+        guard let best, let lead = leaders[best] else {
             // The device in use may only now have said where the next one is.
             return next.members != s.members ? await look() : false
         }
         let moved = best != next.at
         lost = false
-        next.epoch = leaders[best]!
-        next.at = best
+        offers = [:]
+        (next.epoch, next.at, next.knows) = (lead.epoch, best, lead.knows)
+        if !lead.members.isEmpty { next.members = lead.members }
         saved = next
         d.save(next)
         if moved { d.onMove() }
         return moved
+    }
+
+    // MARK: Taking over
+
+    /// The owner lets the standby of `offer` coordinate: `sign` is this device's approval key, behind Face ID.
+    /// It signs only for the device this app checked, only in place of the one it used, and with every removal it knows of.
+    func takeOver(_ takeover: CantripClusterTakeover, signer: String,
+                  sign: (_ text: String) async throws -> String) async throws {
+        guard let s = saved, let known = offers[takeover.id], known.takeover == takeover, s.at == takeover.from else {
+            throw Refused(code: "gone", message: "That's no longer needed. Check which device coordinates now.")
+        }
+        let now = pairing, id = takeover.id, path = "/api/v1/cluster/takeover"
+        func ask(_ path: String, _ body: [String: Any]) async throws -> [String: Any] {
+            if passes[id].map({ $0.until > d.now() }) != true { try await signIn(id) }
+            return try await call(routes(to: id), access(id, passes[id]?.pass ?? ""), path, body)
+        }
+        let asked = try await ask(path, ["signerId": signer])
+        guard now == pairing, let mine = saved else { throw CancellationError() }
+        guard let p = asked["promotion"].flatMap({ CantripClusterGrant.read(CantripClusterPromotion.self, $0) }),
+              p.clusterId == s.cluster, p.deviceId == id, p.publicKey == known.key, p.fromHolder == s.at, p.signerId == signer,
+              p.fromEpoch >= mine.epoch, p.fromEpoch < Int.max, p.toEpoch == p.fromEpoch + 1 else {
+            throw Refused(code: "mismatch", message: "\(takeover.name) asked for something else than taking over, so nothing was signed.")
+        }
+        var signed = p.knowing(mine.knows ?? .init())
+        signed.signature = try await sign(try signed.text())
+        guard now == pairing else { throw CancellationError() }
+        let body = try JSONSerialization.jsonObject(with: JSONEncoder().encode(signed))
+        do { _ = try await ask("\(path)/approve", ["promotion": body]) } catch let refused as Refused {
+            // The answer got lost on one route, and the next one came while it was being done or after.
+            guard ["coordinates", "busy"].contains(refused.code) else { throw refused }
+        } catch { guard CantripRemoteError.isRouteFailure(error) else { throw error } }
+        // Whatever arrived, only the device itself can say that it coordinates.
+        for attempt in 0..<6 {
+            if attempt > 0 { try await Task.sleep(for: d.settle) } // check:allow-timer: bounded wait for a takeover whose answer was lost
+            await findLeader()
+            guard now == pairing else { throw CancellationError() }
+            if saved?.at == id { return }
+        }
+        throw CantripRemoteError.transport("\(takeover.name) hasn't said that it took over. This app keeps looking.")
     }
 
     // MARK: This device

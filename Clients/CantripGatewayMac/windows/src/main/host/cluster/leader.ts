@@ -79,6 +79,8 @@ export function roleGrantText(g: RoleGrant, clusterId: string): string {
 }
 
 export function promotionText(p: Promotion): string {
+  // One entry that holds the separators would sign like two.
+  if (p.revoked.some((r) => /[|,]/.test(r.deviceId + r.publicKey))) throw new Error("a removed key cannot be signed: it contains a separator");
   return canonical("promotion", [
     ["cluster", p.clusterId],
     ["device", p.deviceId],
@@ -126,15 +128,24 @@ export function claimRefusal(c: LeaderClaim, known: { clusterId: string; nonce: 
   if (c.nonce !== known.nonce || !signed(() => leaderText(c), c.signature, c.publicKey)) return "its signature does not verify";
   const revoked = new Set(known.revoked);
   if (revoked.has(c.publicKey)) return "it was removed from the cluster";
+  if (mayCoordinate(c.chain, known).get(c.holder) !== c.publicKey) return "no owner let it coordinate";
+  return outranks(c, known.rank) ? null : "a newer coordinator is known";
+}
+
+/**
+ * The keys of every device that may coordinate: the `trusted` ones, and those the grants lead to from there. A grant from
+ * before the member list numbered `since` doesn't count: whoever has that list knows which of the older ones still hold.
+ */
+export function mayCoordinate(chain: Array<Pick<Succession, "grant" | "approver">>, known: { clusterId: string; trusted: Record<string, string>; revoked: string[] }, since = 0): Map<string, string> {
+  const revoked = new Set(known.revoked);
   const keys = new Map(Object.entries(known.trusted).filter(([, key]) => !revoked.has(key)));
-  for (const { grant: g, approver: a } of c.chain.slice(0, 256)) {
-    if (!g.roles.includes("coordinator") || revoked.has(g.publicKey)) continue;
+  for (const { grant: g, approver: a } of chain.slice(0, 256)) {
+    if (!g.roles.includes("coordinator") || revoked.has(g.publicKey) || !(g.epoch >= since)) continue;
     let signer = keys.get(g.signerId);
     if (g.signerId.startsWith(CLIENT_PREFIX) && a && a.id === g.signerId && !revoked.has(a.publicKey) && signed(() => approverText(a), a.signature, keys.get(a.signerId))) signer = a.publicKey;
     if (signed(() => roleGrantText(g, known.clusterId), g.signature, signer)) keys.set(g.deviceId, g.publicKey);
   }
-  if (keys.get(c.holder) !== c.publicKey) return "no owner let it coordinate";
-  return outranks(c, known.rank) ? null : "a newer coordinator is known";
+  return keys;
 }
 
 /** A device that may coordinate one day, or did. */

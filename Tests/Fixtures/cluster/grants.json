@@ -1,0 +1,420 @@
+{
+ "generatedBy": "Clients/CantripGatewayMac/windows/tests/cluster-app.test.ts",
+ "clusterId": "c",
+ "device": "desk-b",
+ "cases": [
+  {
+   "why": "the coordinator let it",
+   "proof": [
+    {
+     "grant": {
+      "deviceId": "desk-b",
+      "publicKey": "ZXF9wu6ZKkapj1gkqUGrSq+pITt1BLOcIzxVkvFBiB4=",
+      "roles": [
+       "coordinator",
+       "runner"
+      ],
+      "epoch": 5,
+      "signerId": "desk-a",
+      "signature": "KFFdx6zEWXJ6euw/K9YdkE8R95nVqf5P1hxs/GT0Za+G8eW3fDsJ6NiMDvxtsBlrPeWP5lxXfOct+JcH3KzXDA=="
+     }
+    }
+   ],
+   "may": true,
+   "trusted": {
+    "desk-a": "+K3wPS/GVtqtqNtFCutL6vqAv92+kRBVj7Pu6ej3Aps="
+   },
+   "revoked": [],
+   "since": 5
+  },
+  {
+   "why": "a phone that the coordinator added let it",
+   "proof": [
+    {
+     "grant": {
+      "deviceId": "desk-b",
+      "publicKey": "ZXF9wu6ZKkapj1gkqUGrSq+pITt1BLOcIzxVkvFBiB4=",
+      "roles": [
+       "coordinator",
+       "runner"
+      ],
+      "epoch": 5,
+      "signerId": "client:phone",
+      "signature": "unw68mFvG32dUG/mZ/sAMDhrG6Rs9Ir8zGsIPREO2DucEdlz9ke11Ic483MWIZIH8PLMXkX3VzdpxAHEy5Lpmw=="
+     },
+     "approver": {
+      "id": "client:phone",
+      "name": "Phone",
+      "publicKey": "BFOVwD+uFBJ/gowXTk9+sf7pjzNc1VXtISj+uTvPx9qXeE8wegYGa85nYeVdc3M/AURuHx3UCLTxQzStEEToLs8=",
+      "nonce": "n",
+      "signerId": "desk-a",
+      "signature": "u1vqr4nvQED0cjPoxS4L0Xdaeb0Ah83L74bDae/X2NdFVqWp3QTXEu/hGy5a8WpJQOD6vz+R9xUHtgzotHpYDA=="
+     }
+    }
+   ],
+   "may": true,
+   "trusted": {
+    "desk-a": "+K3wPS/GVtqtqNtFCutL6vqAv92+kRBVj7Pu6ej3Aps="
+   },
+   "revoked": [],
+   "since": 5
+  },
+  {
+   "why": "the one before it did",
+   "proof": [
+    {
+     "grant": {
+      "deviceId": "desk-c",
+      "publicKey": "BfAZktn7q4zt2LMGoX30haFOHBl6asiPcT3yvF9BxgA=",
+      "roles": [
+       "coordinator",
+       "runner"
+      ],
+      "epoch": 6,
+      "signerId": "desk-a",
+      "signature": "PdNvHTWOkGdRUUA4WmnwdeKYrRd4Pebxc762ryv8k2P8lYXDQCPKIg5KhOhNN1LdlY7b60/cg1+MMUPNzBqdCw=="
+     }
+    },
+    {
+     "grant": {
+      "deviceId": "desk-b",
+      "publicKey": "ZXF9wu6ZKkapj1gkqUGrSq+pITt1BLOcIzxVkvFBiB4=",
+      "roles": [
+       "coordinator",
+       "runner"
+      ],
+      "epoch": 7,
+      "signerId": "desk-c",
+      "signature": "7sWRNBCB0IJsz7OmHxLUWXAdpxCWvxV4ei8e0fsqb6j5Bce0LkmRYnd9k+eJnWkSA3O9hGUG7sAlD81soZ/kBw=="
+     }
+    }
+   ],
+   "may": true,
+   "trusted": {
+    "desk-a": "+K3wPS/GVtqtqNtFCutL6vqAv92+kRBVj7Pu6ej3Aps="
+   },
+   "revoked": [],
+   "since": 5
+  },
+  {
+   "why": "nothing shown",
+   "proof": [],
+   "may": false,
+   "trusted": {
+    "desk-a": "+K3wPS/GVtqtqNtFCutL6vqAv92+kRBVj7Pu6ej3Aps="
+   },
+   "revoked": [],
+   "since": 5
+  },
+  {
+   "why": "from before: the coordinator didn't name it any more",
+   "proof": [
+    {
+     "grant": {
+      "deviceId": "desk-b",
+      "publicKey": "ZXF9wu6ZKkapj1gkqUGrSq+pITt1BLOcIzxVkvFBiB4=",
+      "roles": [
+       "coordinator",
+       "runner"
+      ],
+      "epoch": 4,
+      "signerId": "desk-a",
+      "signature": "TnP0XCSB9n0hlIMtjbwhMowGg0dcy2tLMHng8iyQP1JQJ48VlztdZRxHSFynProoFuP+tW+fNCWvoI9Oyv3EAg=="
+     }
+    }
+   ],
+   "may": false,
+   "trusted": {
+    "desk-a": "+K3wPS/GVtqtqNtFCutL6vqAv92+kRBVj7Pu6ej3Aps="
+   },
+   "revoked": [],
+   "since": 5
+  },
+  {
+   "why": "by its own word",
+   "proof": [
+    {
+     "grant": {
+      "deviceId": "desk-b",
+      "publicKey": "ZXF9wu6ZKkapj1gkqUGrSq+pITt1BLOcIzxVkvFBiB4=",
+      "roles": [
+       "coordinator",
+       "runner"
+      ],
+      "epoch": 5,
+      "signerId": "desk-b",
+      "signature": "/NRDiglP+Tj5niDJ4dbGtVVEEAjsmbYVgzR9bd1qGEsSrk4IK9mlriwo9YOe1liFYC0Zp4TGcRfXFjQb2lQ9CQ=="
+     }
+    }
+   ],
+   "may": false,
+   "trusted": {
+    "desk-a": "+K3wPS/GVtqtqNtFCutL6vqAv92+kRBVj7Pu6ej3Aps="
+   },
+   "revoked": [],
+   "since": 5
+  },
+  {
+   "why": "signed with another key",
+   "proof": [
+    {
+     "grant": {
+      "deviceId": "desk-b",
+      "publicKey": "ZXF9wu6ZKkapj1gkqUGrSq+pITt1BLOcIzxVkvFBiB4=",
+      "roles": [
+       "coordinator",
+       "runner"
+      ],
+      "epoch": 5,
+      "signerId": "desk-a",
+      "signature": "rLY6xLoQKwYfBIKW3FSQ4uCePLN6IS3/ThP2wouOYVBYoRz6lenW7sRNi3vROjpdBUNCep0Uft392K/fafq2Dw=="
+     }
+    }
+   ],
+   "may": false,
+   "trusted": {
+    "desk-a": "+K3wPS/GVtqtqNtFCutL6vqAv92+kRBVj7Pu6ej3Aps="
+   },
+   "revoked": [],
+   "since": 5
+  },
+  {
+   "why": "a grant for another device",
+   "proof": [
+    {
+     "grant": {
+      "deviceId": "desk-c",
+      "publicKey": "BfAZktn7q4zt2LMGoX30haFOHBl6asiPcT3yvF9BxgA=",
+      "roles": [
+       "coordinator",
+       "runner"
+      ],
+      "epoch": 5,
+      "signerId": "desk-a",
+      "signature": "N+sO9GwumGdceWymA7c7uUDqkE5Z+rbWztWEiVFvUXjVwjiRQGDUPQRyEAekHZhtYVy6Ilm63/6KF19c9KntDw=="
+     }
+    }
+   ],
+   "may": false,
+   "trusted": {
+    "desk-a": "+K3wPS/GVtqtqNtFCutL6vqAv92+kRBVj7Pu6ej3Aps="
+   },
+   "revoked": [],
+   "since": 5
+  },
+  {
+   "why": "without the right to coordinate",
+   "proof": [
+    {
+     "grant": {
+      "deviceId": "desk-b",
+      "publicKey": "ZXF9wu6ZKkapj1gkqUGrSq+pITt1BLOcIzxVkvFBiB4=",
+      "roles": [
+       "runner"
+      ],
+      "epoch": 5,
+      "signerId": "desk-a",
+      "signature": "KFFdx6zEWXJ6euw/K9YdkE8R95nVqf5P1hxs/GT0Za+G8eW3fDsJ6NiMDvxtsBlrPeWP5lxXfOct+JcH3KzXDA=="
+     }
+    }
+   ],
+   "may": false,
+   "trusted": {
+    "desk-a": "+K3wPS/GVtqtqNtFCutL6vqAv92+kRBVj7Pu6ej3Aps="
+   },
+   "revoked": [],
+   "since": 5
+  },
+  {
+   "why": "let in as an ordinary member",
+   "proof": [
+    {
+     "grant": {
+      "deviceId": "desk-b",
+      "publicKey": "ZXF9wu6ZKkapj1gkqUGrSq+pITt1BLOcIzxVkvFBiB4=",
+      "roles": [
+       "runner"
+      ],
+      "epoch": 5,
+      "signerId": "desk-a",
+      "signature": "S/k/kPXhnltcxvYksomAtwynGuTHOq2yeiVdyUo5avfg3jddJEMiTGtkLCr4TA8b2bbaNGE6gbciYNnfysvoBg=="
+     }
+    }
+   ],
+   "may": false,
+   "trusted": {
+    "desk-a": "+K3wPS/GVtqtqNtFCutL6vqAv92+kRBVj7Pu6ej3Aps="
+   },
+   "revoked": [],
+   "since": 5
+  },
+  {
+   "why": "changed afterwards",
+   "proof": [
+    {
+     "grant": {
+      "deviceId": "desk-b",
+      "publicKey": "ZXF9wu6ZKkapj1gkqUGrSq+pITt1BLOcIzxVkvFBiB4=",
+      "roles": [
+       "coordinator",
+       "runner"
+      ],
+      "epoch": 9,
+      "signerId": "desk-a",
+      "signature": "KFFdx6zEWXJ6euw/K9YdkE8R95nVqf5P1hxs/GT0Za+G8eW3fDsJ6NiMDvxtsBlrPeWP5lxXfOct+JcH3KzXDA=="
+     }
+    }
+   ],
+   "may": false,
+   "trusted": {
+    "desk-a": "+K3wPS/GVtqtqNtFCutL6vqAv92+kRBVj7Pu6ej3Aps="
+   },
+   "revoked": [],
+   "since": 5
+  },
+  {
+   "why": "by a phone nobody added",
+   "proof": [
+    {
+     "grant": {
+      "deviceId": "desk-b",
+      "publicKey": "ZXF9wu6ZKkapj1gkqUGrSq+pITt1BLOcIzxVkvFBiB4=",
+      "roles": [
+       "coordinator",
+       "runner"
+      ],
+      "epoch": 5,
+      "signerId": "client:phone",
+      "signature": "unw68mFvG32dUG/mZ/sAMDhrG6Rs9Ir8zGsIPREO2DucEdlz9ke11Ic483MWIZIH8PLMXkX3VzdpxAHEy5Lpmw=="
+     },
+     "approver": {
+      "id": "client:phone",
+      "name": "Phone",
+      "publicKey": "BFOVwD+uFBJ/gowXTk9+sf7pjzNc1VXtISj+uTvPx9qXeE8wegYGa85nYeVdc3M/AURuHx3UCLTxQzStEEToLs8=",
+      "nonce": "n",
+      "signerId": "desk-a",
+      "signature": ""
+     }
+    }
+   ],
+   "may": false,
+   "trusted": {
+    "desk-a": "+K3wPS/GVtqtqNtFCutL6vqAv92+kRBVj7Pu6ej3Aps="
+   },
+   "revoked": [],
+   "since": 5
+  },
+  {
+   "why": "it was removed",
+   "proof": [
+    {
+     "grant": {
+      "deviceId": "desk-b",
+      "publicKey": "ZXF9wu6ZKkapj1gkqUGrSq+pITt1BLOcIzxVkvFBiB4=",
+      "roles": [
+       "coordinator",
+       "runner"
+      ],
+      "epoch": 5,
+      "signerId": "desk-a",
+      "signature": "KFFdx6zEWXJ6euw/K9YdkE8R95nVqf5P1hxs/GT0Za+G8eW3fDsJ6NiMDvxtsBlrPeWP5lxXfOct+JcH3KzXDA=="
+     }
+    }
+   ],
+   "may": false,
+   "trusted": {
+    "desk-a": "+K3wPS/GVtqtqNtFCutL6vqAv92+kRBVj7Pu6ej3Aps="
+   },
+   "revoked": [
+    "ZXF9wu6ZKkapj1gkqUGrSq+pITt1BLOcIzxVkvFBiB4="
+   ],
+   "since": 5
+  },
+  {
+   "why": "the phone was removed",
+   "proof": [
+    {
+     "grant": {
+      "deviceId": "desk-b",
+      "publicKey": "ZXF9wu6ZKkapj1gkqUGrSq+pITt1BLOcIzxVkvFBiB4=",
+      "roles": [
+       "coordinator",
+       "runner"
+      ],
+      "epoch": 5,
+      "signerId": "client:phone",
+      "signature": "unw68mFvG32dUG/mZ/sAMDhrG6Rs9Ir8zGsIPREO2DucEdlz9ke11Ic483MWIZIH8PLMXkX3VzdpxAHEy5Lpmw=="
+     },
+     "approver": {
+      "id": "client:phone",
+      "name": "Phone",
+      "publicKey": "BFOVwD+uFBJ/gowXTk9+sf7pjzNc1VXtISj+uTvPx9qXeE8wegYGa85nYeVdc3M/AURuHx3UCLTxQzStEEToLs8=",
+      "nonce": "n",
+      "signerId": "desk-a",
+      "signature": "u1vqr4nvQED0cjPoxS4L0Xdaeb0Ah83L74bDae/X2NdFVqWp3QTXEu/hGy5a8WpJQOD6vz+R9xUHtgzotHpYDA=="
+     }
+    }
+   ],
+   "may": false,
+   "trusted": {
+    "desk-a": "+K3wPS/GVtqtqNtFCutL6vqAv92+kRBVj7Pu6ej3Aps="
+   },
+   "revoked": [
+    "BFOVwD+uFBJ/gowXTk9+sf7pjzNc1VXtISj+uTvPx9qXeE8wegYGa85nYeVdc3M/AURuHx3UCLTxQzStEEToLs8="
+   ],
+   "since": 5
+  },
+  {
+   "why": "malformed",
+   "proof": [
+    null,
+    {
+     "grant": 7
+    },
+    {
+     "grant": {
+      "deviceId": "desk-b",
+      "publicKey": "ZXF9wu6ZKkapj1gkqUGrSq+pITt1BLOcIzxVkvFBiB4=",
+      "roles": [
+       "coordinator",
+       "runner"
+      ],
+      "epoch": 5,
+      "signerId": "desk-a",
+      "signature": "KFFdx6zEWXJ6euw/K9YdkE8R95nVqf5P1hxs/GT0Za+G8eW3fDsJ6NiMDvxtsBlrPeWP5lxXfOct+JcH3KzXDA=="
+     }
+    }
+   ],
+   "may": false,
+   "trusted": {
+    "desk-a": "+K3wPS/GVtqtqNtFCutL6vqAv92+kRBVj7Pu6ej3Aps="
+   },
+   "revoked": [],
+   "since": 5
+  }
+ ],
+ "promotion": {
+  "clusterId": "c",
+  "deviceId": "desk-b",
+  "publicKey": "k",
+  "fromHolder": "desk-a",
+  "fromEpoch": 1,
+  "toEpoch": 2,
+  "membershipEpoch": 5,
+  "revoked": [
+   {
+    "deviceId": "desk-x",
+    "publicKey": "x"
+   },
+   {
+    "deviceId": "desk-c",
+    "publicKey": "y"
+   }
+  ],
+  "nonce": "n",
+  "expiresAt": 1766300300000,
+  "signerId": "client:phone",
+  "signature": ""
+ },
+ "promotionText": "cantrip-cluster/promotion/v1\ncluster=c\ndevice=desk-b\nkey=k\nfrom=desk-a\nfrom-epoch=1\nto-epoch=2\nmembership=5\nrevoked=desk-c|y,desk-x|x\nnonce=n\nexpires=1766300300000\nsigner=client:phone"
+}

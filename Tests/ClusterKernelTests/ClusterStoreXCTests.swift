@@ -1,5 +1,6 @@
 @testable import CantripCluster
 import Foundation
+import Network
 import XCTest
 
 /// A store without voters: it does what a majority would, and nothing is ever lost unless a test says so.
@@ -39,6 +40,38 @@ final class MemoryStore: StoreDatabase, @unchecked Sendable {
                 case .null: return .null
                 }
             }
+        }
+    }
+}
+
+/// A voter that gives one answer to everything.
+private final class StubVoter: @unchecked Sendable {
+    private let listener: NWListener, queue = DispatchQueue(label: "stub-voter")
+    private let status: Int, body: String
+
+    init(_ status: Int, _ body: String) throws {
+        (self.status, self.body) = (status, body)
+        let p = NWParameters.tcp
+        p.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+        listener = try NWListener(using: p)
+    }
+    func start() throws -> RqliteDatabase {
+        let ready = DispatchSemaphore(value: 0)
+        listener.stateUpdateHandler = { if case .ready = $0 { ready.signal() } }
+        listener.newConnectionHandler = { [self] c in c.start(queue: queue); read(c, Data()) }
+        listener.start(queue: queue)
+        guard ready.wait(timeout: .now() + 5) == .success, let port = listener.port else { throw URLError(.cannotConnectToHost) }
+        return RqliteDatabase(port: Int(port.rawValue), password: "p")
+    }
+    func stop() { listener.cancel() }
+    /// Answers once the whole request is here.
+    private func read(_ c: NWConnection, _ had: Data) {
+        c.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [self] data, _, done, error in
+            let all = had + (data ?? Data()), parts = String(decoding: all, as: UTF8.self).components(separatedBy: "\r\n\r\n")
+            let length = parts[0].lowercased().components(separatedBy: "content-length: ").dropFirst().first.flatMap { Int($0.prefix { $0.isNumber }) } ?? 0
+            guard parts.count > 1, parts[1].utf8.count >= length else { return done || error != nil ? c.cancel() : read(c, all) }
+            let reply = "HTTP/1.1 \(status) X\r\nContent-Type: application/json\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+            c.send(content: Data(reply.utf8), completion: .contentProcessed { _ in c.cancel() })
         }
     }
 }
@@ -288,6 +321,24 @@ final class ClusterStoreXCTests: XCTestCase {
         try behind.follow(s, trust: t)
         XCTAssertEqual(try behind.contentDigest(), try k.contentDigest())
         XCTAssertEqual(try copy(s, t).contentDigest(), try k.contentDigest())
+    }
+
+    /// A store without a leader says 200 and an error. Taken for "no rows", that would be a cluster without records.
+    func testAnErrorOfTheStoreIsNeverAnEmptyAnswer() throws {
+        let read = StoreStatement("SELECT seq FROM base WHERE id = ?", [.int(1)])
+        for (status, body) in [(200, #"{"error":"leader not found"}"#), (200, #"{"results":[],"error":"leadership lost"}"#), (200, #"{"results":[{"error":"no such table: base"}]}"#),
+                               (200, #"{"results":[]}"#), (200, "{}"), (200, "x"), (503, "leader not found"), (401, "")] {
+            let voter = try StubVoter(status, body), db = try voter.start()
+            defer { voter.stop() }
+            XCTAssertThrowsError(try db.query(read, agreed: true), body)
+            XCTAssertThrowsError(try db.execute([read]), body)
+        }
+        let voter = try StubVoter(200, #"{"results":[{"columns":["seq"],"types":["integer"],"values":[[7]]}]}"#), db = try voter.start()
+        defer { voter.stop() }
+        XCTAssertEqual(try db.query(read, agreed: true).first?.first?.int, 7)
+        let none = try StubVoter(200, #"{"results":[{"columns":["seq"],"types":["integer"]}]}"#), empty = try none.start()
+        defer { none.stop() }
+        XCTAssertEqual(try empty.query(read, agreed: true).count, 0, "no rows is an answer too")
     }
 
     /// A lost voter is replaced: its successor votes before the store forgets the old one, though that one never answers.

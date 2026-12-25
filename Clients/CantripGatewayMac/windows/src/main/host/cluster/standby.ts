@@ -77,6 +77,16 @@ export function setStandby(k: ClusterKernel, id: string | null): void {
   k.setMeta("standby", id);
 }
 
+/** The owner's choice: `id` keeps a copy from now on, and may coordinate one day. */
+export function chooseStandby(k: ClusterKernel, id: string, me: string, sign: Sign): void {
+  const d = k.requireLiveDevice(id);
+  if (!successors(k).some((g) => g.deviceId === id)) {
+    const g = grantFor(k, id, [...new Set<Role>([...d.roles, "coordinator"])], me);
+    grantRoles(k, { ...g, signature: sign(roleGrantText(g, k.clusterId ?? "")) });
+  }
+  setStandby(k, id);
+}
+
 /** Only these numbers of voters can replace a lost one by themselves. Null when `count` is one of them. */
 export function votersRefusal(count: number): string | null {
   if (count === 1 || count === 3 || count === 5) return null;
@@ -243,6 +253,12 @@ export function divergence(k: ClusterKernel, claim: LeaderClaim): { epoch: numbe
   return { epoch: coordinatorEpoch(k), body: changes ? { changes } : { tables: everything(k) } };
 }
 
+/** The grants that led to this copy's coordinator, and the one `me` has: what an app checks before it believes `me`. */
+export function proofOf(k: ClusterKernel, me?: { id: string; publicKey: string }): Array<Pick<Succession, "grant" | "approver">> {
+  const grant = me && coordinatorGrant(k, me);
+  return [...chainOf(k).map(({ grant: g, approver }) => ({ grant: g, approver })), ...(grant ? [{ grant, approver: k.approver(grant.signerId) ?? undefined }] : [])];
+}
+
 const chainOf = (k: ClusterKernel): Succession[] => JSON.parse(k.meta("chain") ?? "[]") as Succession[];
 
 /** A removal another owner device signed that this copy missed. */
@@ -251,6 +267,8 @@ function drop(k: ClusterKernel, r: RevokedKey, epoch: number, now: number): void
   const d = k.devices().find((x) => x.publicKey === r.publicKey);
   if (d) k.dropDevice(d.id, now);
   k.db.prepare("DELETE FROM approvers WHERE public_key = ?").run(r.publicKey);
+  // A paired client gets no more alerts either.
+  k.db.prepare("UPDATE clients SET revoked_at = ?, push = NULL WHERE public_key = ? AND revoked_at IS NULL").run(now, r.publicKey);
 }
 
 /** Answers one question with proof that this device coordinates. */

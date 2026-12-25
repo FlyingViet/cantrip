@@ -2,7 +2,9 @@
 // device of a cluster it makes a key of its own and enrols it, signs in with it, and when the device that coordinates
 // is gone it asks the others and goes on with the one that coordinates now. Without a cluster nothing changes: the
 // pairing token is used, as before.
-import { createPrivateKey, generateKeyPairSync, sign as nodeSign } from "node:crypto";
+import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, sign as nodeSign } from "node:crypto";
+import { cryptoReady, verify } from "./host/cluster/crypto";
+import { mayCoordinate, type RevokedKey, type Succession } from "./host/cluster/leader";
 import { normalizeDirectAddress, normalizeURL, splitDirectAddress, type ServerConfig } from "./pairing";
 import { HostRouter, Route, routesFor } from "./router";
 import { CLIENT_PSK_PREFIX, HostRequest, HostResponse, PSK_IDENTITY, TransportError } from "./transport";
@@ -30,6 +32,20 @@ export interface ClusterPairing {
   epoch: number;
   at: string;
   members: ClusterMemberRoute[];
+  knows: Knowledge;
+}
+
+/** What the device that coordinates said last. A member that claims to coordinate must be in `keys`, or show a grant since `epoch` that one of them signed. */
+export interface Knowledge {
+  epoch: number;
+  revoked: RevokedKey[];
+  keys: Record<string, string>;
+}
+
+interface Lead {
+  epoch: number;
+  members: ClusterMemberRoute[];
+  knows: Knowledge;
 }
 
 /** One way to a device and what to show there. */
@@ -78,6 +94,15 @@ function newKey(): { publicKey: string; privateKey: string } {
 function signText(text: string, privateKey: string): string {
   const key = createPrivateKey({ key: Buffer.from(privateKey, "base64"), format: "der", type: "pkcs8" });
   return nodeSign("sha256", Buffer.from(text, "utf8"), { key, dsaEncoding: "ieee-p1363" }).toString("base64");
+}
+
+function readKnows(value: unknown): Knowledge | null {
+  const v = value as Partial<Knowledge> | null | undefined;
+  if (!v || !Number.isSafeInteger(v.epoch) || !Array.isArray(v.revoked) || !v.keys || typeof v.keys !== "object") return null;
+  return {
+    epoch: v.epoch!, revoked: v.revoked.filter((r) => typeof r?.deviceId === "string" && typeof r.publicKey === "string").map(({ deviceId, publicKey }) => ({ deviceId, publicKey })),
+    keys: Object.fromEntries(Object.entries(v.keys).filter(([, key]) => typeof key === "string").slice(0, 64)),
+  };
 }
 
 /** Only what this PC can use safely: https, or a LAN port that needs this PC's own key. */
@@ -198,7 +223,7 @@ export class ClusterClient {
     const text = canonical("client-enroll", [["cluster", String(c.cluster)], ["member", String(c.member)], ["name", name], ["kind", kind], ["key", key.publicKey], ["challenge", String(c.challenge)]]);
     const e = await call("/api/v1/clients", { name, kind, publicKey: key.publicKey, challenge: c.challenge, signature: signText(text, key.privateKey) });
     const member = String(e.member);
-    this.saved = { client: String(e.client), privateKey: key.privateKey, cluster: String(e.cluster), home: member, main: e.main === true, epoch: 0, at: member, members: [] };
+    this.saved = { client: String(e.client), privateKey: key.privateKey, cluster: String(e.cluster), home: member, main: e.main === true, epoch: 0, at: member, members: [], knows: { epoch: 0, revoked: [], keys: {} } };
     await this.signIn(member);
     this.keep(this.saved);
     this.d.log?.(`cluster: this PC has a key of its own${this.saved.main ? " and follows the device that coordinates" : ""}`);
@@ -255,7 +280,17 @@ export class ClusterClient {
     return p;
   }
 
-  private leaders = new Map<string, number>();
+  private leaders = new Map<string, Lead>();
+
+  /** The key `id` must answer with: the one it had when this PC last heard, or the one a grant gives it. */
+  private keyOf(s: ClusterPairing, id: string, proof: unknown): string | undefined {
+    const known = { clusterId: s.cluster, trusted: s.knows.keys, revoked: s.knows.revoked.map((r) => r.publicKey) };
+    try {
+      return mayCoordinate(id !== s.at && Array.isArray(proof) ? (proof as Succession[]) : [], known, s.knows.epoch).get(id);
+    } catch {
+      return undefined; // Malformed.
+    }
+  }
 
   private async signInNow(id: string): Promise<void> {
     const s = this.saved!;
@@ -265,15 +300,25 @@ export class ClusterClient {
     const c = await call("/api/v1/clients/challenge", {});
     if (c.cluster !== s.cluster || c.member !== id) throw new Refused(id === s.home ? "no-cluster" : "elsewhere", "That address belongs to another device now.", 409);
     const text = canonical("client-session", [["cluster", s.cluster], ["member", id], ["client", s.client], ["challenge", String(c.challenge)]]);
-    const r = await call("/api/v1/clients/session", { client: s.client, challenge: c.challenge, signature: signText(text, s.privateKey) });
+    const nonce = randomBytes(24).toString("base64url");
+    const answer = await call("/api/v1/clients/session", { client: s.client, challenge: c.challenge, nonce, signature: signText(text, s.privateKey) });
+    const said = String(answer.said ?? "");
+    let r: Record<string, unknown> = {};
+    try { r = JSON.parse(said) as Record<string, unknown>; } catch { /* refused below */ }
+    await cryptoReady();
+    const key = this.keyOf(s, id, r.proof), signed = canonical("client-answer", [["cluster", s.cluster], ["member", id], ["client", s.client], ["nonce", nonce], ["said", createHash("sha256").update(said, "utf8").digest("hex")]]);
+    // Only the first answer comes before this PC knows any key; it paired with that device a moment ago.
+    if (typeof r?.pass !== "string" || (key && !verify(signed, String(answer.signature ?? ""), key))) throw new Refused("unproven", "That device couldn't prove which one it is.", 401);
+    const believed = id === s.at || key !== undefined;
     if (this.saved !== s) throw new TransportError("The pairing changed.", false, "protocol");
     this.passes.set(id, { pass: String(r.pass), until: this.now() + Math.max(0, Number(r.seconds) - 60) * 1000 });
-    if (r.leads === true) this.leaders.set(id, Number(r.epoch));
-    const members = readMembers(r.members, s.members);
-    // An older coordinator knows less than this PC does.
-    if (members.length && Number(r.epoch) >= s.epoch && JSON.stringify(members) !== JSON.stringify(s.members)) {
-      s.members = members;
-      this.d.save(s);
+    const epoch = Number(r.epoch), members = readMembers(r.members, s.members);
+    if (believed && Number.isSafeInteger(epoch)) {
+      const knows = r.leads === true ? readKnows(r.knows) : null;
+      if (knows) this.leaders.set(id, { epoch, members, knows });
+      // An older coordinator knows less than this PC does.
+      const next = { ...s, ...(members.length ? { members } : {}), ...(knows && id === s.at ? { knows } : {}) };
+      if (epoch >= s.epoch && JSON.stringify(next) !== JSON.stringify(s)) this.d.save(Object.assign(s, next));
     }
     if (id === s.at) this.digest = String(r.digest ?? "");
     if (id === s.at) this.notice(`${Number(r.epoch)};${String(r.leader)}`);
@@ -308,26 +353,28 @@ export class ClusterClient {
     return this.search;
   }
 
+  private led = (id: string): number => this.leaders.get(id)?.epoch ?? -1;
+
   private async look(): Promise<boolean> {
     const s = this.saved;
     if (!s?.main) return false;
     const known = JSON.stringify(s.members);
-    const ids = [...new Set([s.at, s.home, ...s.members.map((m) => m.id)])].filter((id) => id === s.home || this.router(id) !== this.home);
+    const ids = [...new Set([s.at, ...s.members.map((m) => m.id)])].filter((id) => id === s.home || this.router(id) !== this.home);
     // The one that is gone may take long to not answer: once one coordinates, the others have a moment to say they do since later.
     const all = Promise.allSettled(ids.map((id) => this.signIn(id)));
     const any = Promise.any(ids.map(async (id) => {
       await this.signIn(id);
-      if ((this.leaders.get(id) ?? -1) < s.epoch) throw new Error("doesn't coordinate");
+      if (this.led(id) < s.epoch) throw new Error("doesn't coordinate");
     })).then(() => new Promise((r) => setTimeout(r, SETTLE_MS)), () => all);
     await Promise.race([all, any]);
     if (this.saved !== s) return false;
-    const best = ids.filter((id) => (this.leaders.get(id) ?? -1) >= s.epoch).sort((a, b) => this.leaders.get(b)! - this.leaders.get(a)!)[0];
+    const best = ids.filter((id) => this.led(id) >= s.epoch).sort((a, b) => this.led(b) - this.led(a))[0];
     // The device in use may only now have said where the next one is.
     if (best === undefined) return this.saved === s && JSON.stringify(s.members) !== known ? this.look() : false;
     const moved = best !== s.at;
     this.lost = false;
-    s.epoch = this.leaders.get(best)!;
-    s.at = best;
+    const { epoch, members, knows } = this.leaders.get(best)!;
+    Object.assign(s, { epoch, at: best, knows, ...(members.length ? { members } : {}) });
     this.d.save(s);
     if (moved) {
       this.d.log?.(`cluster: ${best} coordinates since epoch ${s.epoch}; this PC follows it`);

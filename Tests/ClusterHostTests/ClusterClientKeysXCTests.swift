@@ -279,6 +279,46 @@ final class ClusterClientKeysXCTests: XCTestCase {
         XCTAssertTrue(way.answers.allSatisfy { $0 == 404 } && !way.answers.isEmpty, "taken; that tab doesn't exist there: \(way.answers)")
     }
 
+    /// An app that sends a nonce gets an answer only this device can give.
+    func testADeviceSignsItsAnswer() async throws {
+        let app = ClientApp()
+        _ = try await c.join()
+        _ = try await enroll(app, main)
+        let nonce = String(repeating: "n", count: 32), key = try c.host.deviceKey().publicKey
+        let answer = try main.session(try app.session(try main.challenge()).merging(["nonce": nonce]) { $1 })
+        let said = try XCTUnwrap(answer["said"] as? String), signature = try XCTUnwrap(answer["signature"] as? String)
+        func good(_ said: String, _ nonce: String, member: String = "desk-a", client: String? = nil) throws -> Bool {
+            ClusterCrypto.verify(try ClusterClients.answerText(cluster: c.host.withKernel { $0.clusterId ?? "" } ?? "", member: member, client: client ?? app.id, nonce: nonce, said: said), signature: signature, publicKey: key)
+        }
+        XCTAssertTrue(try good(said, nonce))
+        XCTAssertEqual((try JSONSerialization.jsonObject(with: Data(said.utf8)) as? [String: Any])?["member"] as? String, "desk-a")
+        XCTAssertFalse(try good(said + " ", nonce))
+        XCTAssertFalse(try good(said, String(repeating: "m", count: 32)))
+        XCTAssertFalse(try good(said, nonce, member: "desk-b"))
+        XCTAssertFalse(try good(said, nonce, client: "app:other"))
+        let short = await code { try self.main.session(try app.session(try self.main.challenge()).merging(["nonce": "short"]) { $1 }) }
+        XCTAssertEqual(short, "bad-request")
+    }
+
+    /// A page may read this device's answers only when it came from a full member, at the address that one reports.
+    func testOnlyAMembersOwnPageMayReadAnswers() async throws {
+        let b = try await c.join()
+        func address(_ id: String, _ url: String) throws {
+            let details = String(decoding: try JSONSerialization.data(withJSONObject: ["address": url]), as: UTF8.self)
+            _ = try c.host.withKernel { try $0.recordProbe(id, capabilities: ["macos"], signins: [:], detailsJSON: details, proto: 1, now: ClusterSettings.now()) }
+        }
+        XCTAssertFalse(main.isPage("https://desk-b.example.ts.net"), "no address known yet")
+        try address("desk-a", "https://desk-a.example.ts.net")
+        try address("desk-b", "https://desk-b.example.ts.net:8443")
+        await b.agent.beat()
+        for keys in [main, b.host.clients] {
+            for page in ["https://desk-a.example.ts.net", "https://desk-b.example.ts.net:8443"] { XCTAssertTrue(keys.isPage(page), page) }
+            for page in ["https://example.com", "null", "", "https://desk-b.example.ts.net", "http://desk-a.example.ts.net", "https://desk-a.example.ts.net.example.com", "https://desk-c.example.ts.net"] {
+                XCTAssertFalse(keys.isPage(page), page)
+            }
+        }
+    }
+
     private func registration(_ token: String, mark: String? = "0123456789abcdef") -> RemotePushRegistration {
         .init(installationID: UUID(), serverID: UUID(), deviceToken: String(repeating: token, count: 32), environment: "production", inputNeeded: true, topic: RemotePushTopic.cantripAgent, mark: mark)
     }
@@ -305,6 +345,7 @@ final class ClusterClientKeysXCTests: XCTestCase {
         let there = try b.host.deviceKey(), elsewhere = try other.host.deviceKey()
         let text = try XCTUnwrap(c.host.withKernel { try $0.openSecret(ClusterClientKeys.pushSecret, reader: ("desk-b", there)) })
         XCTAssertTrue(String(decoding: text, as: UTF8.self).contains("TESTKEY123"))
+        XCTAssertEqual((try JSONSerialization.jsonObject(with: Data(text)) as? [String: Any])?["topics"] as? [String], RemotePushTopic.allowed.sorted(), "the only apps that a Windows PC may send to")
         XCTAssertThrowsError(try c.host.withKernel { try $0.openSecret(ClusterClientKeys.pushSecret, reader: ("desk-c", elsewhere)) })
         let changed = RemotePushConfiguration(keyID: "TESTKEY456", teamID: "TESTTEAM12", key: P256.Signing.PrivateKey())
         XCTAssertEqual(main.sharePushKey(own: changed), changed)
@@ -321,6 +362,7 @@ final class ClusterClientKeysXCTests: XCTestCase {
         let theirs = try XCTUnwrap(b.host.clients.subscribers())
         XCTAssertTrue(theirs.registrations.isEmpty)
         XCTAssertEqual(theirs.clients, [app.id], "its own client keeps hearing from it")
+        XCTAssertEqual([main.mayAlert(app.id), b.host.clients.mayAlert(app.id), b.host.clients.mayAlert(own.id)], [true, false, true])
         let there2 = await code { try b.host.clients.keepPush(it, for: app.id) }
         XCTAssertEqual(there2, "elsewhere")
         XCTAssertNoThrow(try b.host.clients.keepPush(it, for: own.id))
@@ -337,7 +379,7 @@ final class ClusterClientKeysXCTests: XCTestCase {
             got.append((String(r.url!.lastPathComponent.prefix(2)), (json?["cantrip"] as? [String: String])?["fingerprint"] ?? ""))
             return (Data(#"{"reason":"Unregistered"}"#.utf8), HTTPURLResponse(url: r.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
         }
-        func refuse() { status = 410 }
+        func refuse(_ on: Bool = true) { status = on ? 410 : 200 }
         func take() -> [String] { defer { got = [] }; return got.map { "\($0.token) \($0.mark)" }.sorted() }
     }
 
@@ -374,6 +416,14 @@ final class ClusterClientKeysXCTests: XCTestCase {
         got = try await alerts(1)
         XCTAssertEqual([got.count, lost.all.count], [1, 1])
         XCTAssertEqual(lost.all, ["app:alone bb"])
+        // It has the list, but no longer the lead: the next coordinator sends this one.
+        await apple.refuse(false)
+        await push.adopt({ .init(registrations: ["app:phone": phone], clients: ["app:phone"]) }, mayAlert: { _ in false }, onInvalid: { _, _ in })
+        got = try await alerts(1)
+        XCTAssertEqual(got, [])
+        await adopt(.init(registrations: ["app:phone": phone], clients: ["app:phone"]))
+        got = try await alerts(1)
+        XCTAssertEqual(Set(got), ["cc cccccccccccccccc"], "it leads again")
         await push.activate(fingerprint: nil)
     }
 

@@ -2,12 +2,12 @@
 // cluster by its public key, so it reaches the next coordinator without pairing again, and one of them can be
 // removed without the others noticing. The records hold no secret. Mirrors ClusterClients.swift.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { b64, hashHex, verify, type DeviceKeyPair } from "./crypto";
+import { b64, hashHex, sign, verify, type DeviceKeyPair } from "./crypto";
 import { ClusterError } from "./errors";
 import { plainName, type ClusterKernel } from "./kernel";
 import type { Membership } from "./member";
 import { approverRevokeText, canonical } from "./protocol";
-import { coordinatorEpoch } from "./standby";
+import { coordinatorEpoch, proofOf, revocations, successors } from "./standby";
 import { deviceAddress } from "./succession";
 
 /** Not `client:`, which is for keys that approve. */
@@ -66,6 +66,11 @@ export function clientEnrollText(e: { cluster: string; member: string; name: str
 
 export function clientSessionText(e: { cluster: string; member: string; client: string; challenge: string }): string {
   return canonical("client-session", [["cluster", e.cluster], ["member", e.member], ["client", e.client], ["challenge", e.challenge]]);
+}
+
+/** What a device signs so that an app knows who answers: a LAN key says less, since every device that coordinated has held it. */
+export function clientAnswerText(e: { cluster: string; member: string; client: string; nonce: string; said: string }): string {
+  return canonical("client-answer", [["cluster", e.cluster], ["member", e.member], ["client", e.client], ["nonce", e.nonce], ["said", createHash("sha256").update(e.said, "utf8").digest("hex")]]);
 }
 
 // ---- in the kernel ----
@@ -156,6 +161,8 @@ export interface ClusterClientsDeps {
   hear(): Promise<unknown>;
   /** This device's pairing tokens, the one that counts first, and how it gets a new one. */
   tokens(): string[];
+  /** Whose place this device could take, while the coordinator is gone. */
+  takeover?(): { takeover: Row; proof: unknown[] } | null;
   replaceToken(): void;
   /** Its open connections end now. */
   gone(client: string): void;
@@ -178,6 +185,8 @@ interface Role {
   clients: ClusterClient[];
   revoked: string[];
   hosts: ClientHost[];
+  /** Of the member list, which every removal raises. */
+  membership: number;
 }
 
 export interface Caller {
@@ -206,7 +215,7 @@ export class ClusterClients {
       const silence = this.d.silence();
       return {
         me: m.deviceId, cluster: m.clusterId, epoch: m.coordinatorEpoch ?? 1, leader: m.cluster.coordinatorId, leads: false,
-        stale: silence === null || silence > CUT_OFF_MS, clients: m.clients ?? [], revoked: m.revoked, hosts: m.hosts ?? [],
+        stale: silence === null || silence > CUT_OFF_MS, clients: m.clients ?? [], revoked: m.revoked, hosts: m.hosts ?? [], membership: m.epoch,
       };
     }
     const k = this.d.kernel(), me = k?.coordinatorId;
@@ -214,7 +223,7 @@ export class ClusterClients {
     const leads = !k.isReplicated || this.d.leads();
     if (leads) this.notLeading = null;
     else this.notLeading ??= this.ticks();
-    return { me, cluster: k.clusterId, epoch: coordinatorEpoch(k), leader: me, leads, stale: !leads && this.ticks() - this.notLeading! > CUT_OFF_MS, clients: clientsOf(k), revoked: k.revokedKeys(), hosts: clientHosts(k) };
+    return { me, cluster: k.clusterId, epoch: coordinatorEpoch(k), leader: me, leads, stale: !leads && this.ticks() - this.notLeading! > CUT_OFF_MS, clients: clientsOf(k), revoked: k.revokedKeys(), hosts: clientHosts(k), membership: k.epoch };
   }
 
   get active(): boolean {
@@ -300,7 +309,17 @@ export class ClusterClients {
   }
 
   /** No token: the client's key is the proof, for this device only. */
+  /** With a `nonce` the answer is signed with this device's key. The browser page sends none: it comes over HTTPS only. */
   session(body: Row): Row {
+    const answer = this.signIn(body);
+    if (body.nonce === undefined) return answer;
+    const nonce = text(body.nonce);
+    if (nonce.length < 16 || nonce.length > 128) throw new ClusterError("bad-request", "Malformed request.");
+    const said = JSON.stringify(answer);
+    return { said, signature: sign(clientAnswerText({ cluster: text(answer.cluster), member: text(answer.member), client: text(body.client), nonce, said }), this.d.key().secretKey) };
+  }
+
+  private signIn(body: Row): Row {
     const r = this.need(), id = text(body.client);
     this.use(text(body.challenge));
     const { client, limited } = this.accepted(r, id);
@@ -310,7 +329,12 @@ export class ClusterClients {
     for (const [p] of mine.slice(0, Math.max(0, mine.length - PASSES_EACH + 1))) this.passes.delete(p);
     const pass = randomBytes(32).toString("base64url");
     this.passes.set(hashHex(pass), { client: id, until: this.ticks() + PASS_TTL_MS });
-    return { pass, seconds: PASS_TTL_MS / 1000, limited, digest: this.digest(id), ...this.members(id) };
+    const offer = client.main ? this.d.takeover?.() : null, k = r.leads && client.main ? this.d.kernel() : null;
+    // What a phone brings along when it lets the standby take over: a removal the standby has not heard of yet still counts.
+    // `keys`: who may coordinate. An app believes nobody else, except with a `proof` that starts from one of these.
+    const keys = k ? Object.fromEntries([[r.me, this.d.key().publicKey], ...successors(k).map((g) => [g.deviceId, g.publicKey])]) : {};
+    const knows = k ? { knows: { epoch: k.epoch, revoked: revocations(k), keys }, proof: proofOf(k) } : {};
+    return { pass, seconds: PASS_TTL_MS / 1000, limited, digest: this.digest(id), ...this.members(id), ...offer, ...knows };
   }
 
   /** Who coordinates and how to reach every full member. `leads` is only true on the coordinator itself. */
@@ -332,7 +356,7 @@ export class ClusterClients {
   }
 
   private digest(client: string): string {
-    return hashHex(JSON.stringify(this.members(client).members)).slice(0, 12);
+    return hashHex(JSON.stringify([this.members(client).members, this.need().membership])).slice(0, 12);
   }
 
   /** The client behind a pass, looked up anew each time: a removal counts at once. */

@@ -38,7 +38,7 @@ struct ClusterSigned: Decodable, Equatable {
     var host: String?
     var also: [Item]?
 
-    var isDestructive: Bool { kind == "remove" || kind == "revoke" }
+    var isDestructive: Bool { kind == "remove" || kind == "revoke" || kind == "standbyOff" }
 
     /// The exact text the main signature covers.
     func text(signerId: String, code: String = "", value: CantripSettingValue? = nil) throws -> String {
@@ -78,7 +78,7 @@ struct ClusterSigned: Decodable, Equatable {
         return lines.joined(separator: "\n")
     }
 
-    private static func sortedList(_ values: [String]) -> String {
+    static func sortedList(_ values: [String]) -> String {
         values.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }.joined(separator: ",")
     }
 

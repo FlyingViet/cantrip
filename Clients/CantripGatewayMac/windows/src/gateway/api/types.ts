@@ -3435,6 +3435,7 @@ export interface SettingsSigned {
   kind: "join" | "remove" | "revoke" | "setting" | "share" | "enroll" | "code" | string;
   byHost?: boolean;
   name?: string;
+  host?: string;
   tier?: string;
   roles?: string[];
   tailnetNode?: string;

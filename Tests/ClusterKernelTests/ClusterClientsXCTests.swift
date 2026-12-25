@@ -39,6 +39,8 @@ final class ClusterClientsXCTests: XCTestCase {
                        "cantrip-cluster/client-enroll/v1\ncluster=c-1\nmember=desk-a\nname=Phone\nkind=phone\nkey=a2V5\nchallenge=1.a.b")
         XCTAssertEqual(try ClusterClients.sessionText(cluster: "c-1", member: "desk-a", client: "app:1", challenge: "1.a.b"),
                        "cantrip-cluster/client-session/v1\ncluster=c-1\nmember=desk-a\nclient=app:1\nchallenge=1.a.b")
+        XCTAssertEqual(try ClusterClients.answerText(cluster: "c-1", member: "desk-a", client: "app:1", nonce: "n", said: "{}"),
+                       "cantrip-cluster/client-answer/v1\ncluster=c-1\nmember=desk-a\nclient=app:1\nnonce=n\nsaid=44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a")
         XCTAssertThrowsError(try ClusterClients.sessionText(cluster: "c-1", member: "desk-a", client: "app:1\nchallenge=x", challenge: "1.a.b"))
     }
 
@@ -123,6 +125,7 @@ final class ClusterClientsXCTests: XCTestCase {
         XCTAssertEqual(k.clientPush()[second.id], push("aa"))
         _ = try revoke(k, second)
         XCTAssertTrue(k.clientPush().isEmpty)
+        XCTAssertEqual(try k.db.rows("SELECT id FROM clients WHERE push IS NOT NULL").count, 0, "not only hidden: the address is gone")
         XCTAssertEqual(code { try k.setClientPush(second.id, push("bb")) }, "no-client")
     }
 

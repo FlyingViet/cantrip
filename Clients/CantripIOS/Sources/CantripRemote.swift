@@ -354,6 +354,8 @@ final class CantripRemoteModel: ObservableObject {
     /// This app's place in the selected device's cluster, and the device it follows now when that is another one.
     var clusterFollower: CantripClusterFollower?
     @Published var followedDevice: String?
+    /// The device in use is gone, and this one could take its place if the owner says so.
+    @Published var clusterTakeover: CantripClusterTakeover?
     @Published var selectedServerID: UUID?
     @Published var notificationStatus: String?
     @Published var isUpdatingNotifications = false

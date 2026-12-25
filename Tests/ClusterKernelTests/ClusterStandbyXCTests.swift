@@ -37,6 +37,25 @@ final class ClusterStandbyXCTests: XCTestCase {
         XCTAssertEqual(try k.contentDigest(), made.digest)
     }
 
+    /// Tests/Fixtures/cluster/grants.json: what the Windows app, the iPhone app and both hosts must make of the same grants.
+    func testBelievesExactlyTheSharedGrants() throws {
+        var dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        while !FileManager.default.fileExists(atPath: dir.appendingPathComponent("Package.swift").path) { dir.deleteLastPathComponent() }
+        let f = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("Tests/Fixtures/cluster/grants.json"))) as? [String: Any])
+        let cases = try XCTUnwrap(f["cases"] as? [[String: Any]]), device = try XCTUnwrap(f["device"] as? String)
+        XCTAssertEqual(cases.count, 15)
+        for c in cases {
+            let chain = (try? JSONDecoder().decode([GrantProof].self, from: JSONSerialization.data(withJSONObject: c["proof"]!))) ?? []
+            let may = ClusterSuccession.mayCoordinate(chain, clusterId: f["clusterId"] as! String, trusted: c["trusted"] as! [String: String], revoked: Set(c["revoked"] as! [String]), since: c["since"] as! Int)
+            XCTAssertEqual(may[device] != nil, c["may"] as? Bool, "\(c["why"] ?? "")")
+        }
+        let p = try JSONDecoder().decode(Promotion.self, from: JSONSerialization.data(withJSONObject: f["promotion"]!))
+        XCTAssertEqual(try ClusterText.promotion(p), f["promotionText"] as? String)
+        var merged = p
+        merged.revoked = [RevokedKey(deviceId: p.revoked[1].deviceId, publicKey: "\(p.revoked[1].publicKey),\(p.revoked[0].deviceId)|\(p.revoked[0].publicKey)")]
+        XCTAssertThrowsError(try ClusterText.promotion(merged), "two removals made one would sign the same")
+    }
+
     func testADeviceFollowsOnlyWhomAnOwnerLetCoordinate() throws {
         let (made, k) = try fixture()
         func said(_ c: LeaderClaim, rank: CoordinatorRank = .init(epoch: 1, holder: "desk-a"), nonce: String = "q", revoked: Set<String> = []) -> String? {

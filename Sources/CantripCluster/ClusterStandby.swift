@@ -40,6 +40,12 @@ public struct Succession: Codable, Equatable, Sendable {
     public init(epoch: Int, grant: RoleGrant, approver: ClusterApprover? = nil) { (self.epoch, self.grant, self.approver) = (epoch, grant, approver) }
 }
 
+/// A grant and the phone that signed it, if one did: what an app checks before it believes another device.
+public struct GrantProof: Codable, Equatable, Sendable {
+    public var grant: RoleGrant, approver: ClusterApprover?
+    public init(grant: RoleGrant, approver: ClusterApprover? = nil) { (self.grant, self.approver) = (grant, approver) }
+}
+
 /// "I coordinate", answered to one question (`nonce`).
 public struct LeaderClaim: Codable, Equatable, Sendable {
     public var clusterId: String, epoch: Int, holder: String, publicKey: String, name: String
@@ -66,6 +72,10 @@ public extension ClusterText {
     }
 
     static func promotion(_ p: Promotion) throws -> String {
+        // One entry that holds the separators would sign like two.
+        guard !p.revoked.contains(where: { r in [r.deviceId, r.publicKey].contains { $0.contains("|") || $0.contains(",") } }) else {
+            throw ClusterError(code: "unsignable", message: "a removed key cannot be signed: it contains a separator")
+        }
         try canonical("promotion", [("cluster", p.clusterId), ("device", p.deviceId), ("key", p.publicKey), ("from", p.fromHolder), ("from-epoch", String(p.fromEpoch)),
                                     ("to-epoch", String(p.toEpoch)), ("membership", String(p.membershipEpoch)),
                                     ("revoked", sortedList(p.revoked.map { "\($0.deviceId)|\($0.publicKey)" })), ("nonce", p.nonce),
@@ -85,10 +95,17 @@ public enum ClusterSuccession {
         guard c.clusterId == clusterId else { return "it belongs to another cluster" }
         guard c.nonce == nonce, let text = try? ClusterText.leader(c), ClusterCrypto.verify(text, signature: c.signature, publicKey: c.publicKey) else { return "its signature does not verify" }
         guard !revoked.contains(c.publicKey) else { return "it was removed from the cluster" }
+        guard mayCoordinate(c.chain.map { GrantProof(grant: $0.grant, approver: $0.approver) }, clusterId: clusterId, trusted: trusted, revoked: revoked)[c.holder] == c.publicKey else { return "no owner let it coordinate" }
+        return CoordinatorRank(epoch: c.epoch, holder: c.holder) > rank ? nil : "a newer coordinator is known"
+    }
+
+    /// The keys of every device that may coordinate: the `trusted` ones, and those the grants lead to from there. A grant from
+    /// before the member list numbered `since` doesn't count: whoever has that list knows which of the older ones still hold.
+    public static func mayCoordinate(_ chain: [GrantProof], clusterId: String, trusted: [String: String], revoked: Set<String>, since: Int = 0) -> [String: String] {
         var keys = trusted.filter { !revoked.contains($0.value) }
-        for step in c.chain.prefix(256) {
+        for step in chain.prefix(256) {
             let g = step.grant
-            guard g.roles.contains(.coordinator), !revoked.contains(g.publicKey) else { continue }
+            guard g.roles.contains(.coordinator), !revoked.contains(g.publicKey), g.epoch >= since else { continue }
             var signer = keys[g.signerId]
             if g.signerId.hasPrefix(ClusterKernel.clientPrefix), let a = step.approver, a.id == g.signerId, !revoked.contains(a.publicKey), let root = keys[a.signerId],
                let text = try? ClusterText.approver(id: a.id, name: a.name, publicKey: a.publicKey, nonce: a.nonce, signerId: a.signerId),
@@ -96,8 +113,7 @@ public enum ClusterSuccession {
             guard let signer, let text = try? ClusterText.roleGrant(g, clusterId: clusterId), ClusterCrypto.verify(text, signature: g.signature, publicKey: signer) else { continue }
             keys[g.deviceId] = g.publicKey
         }
-        guard keys[c.holder] == c.publicKey else { return "no owner let it coordinate" }
-        return CoordinatorRank(epoch: c.epoch, holder: c.holder) > rank ? nil : "a newer coordinator is known"
+        return keys
     }
 }
 
@@ -162,6 +178,17 @@ public extension ClusterKernel {
             throw ClusterError(code: "no-grant", message: "\(d.name) may not coordinate this cluster yet.", status: 403)
         }
         try setMeta("standby", id)
+    }
+
+    /// The owner's choice: `id` keeps a copy from now on, and may coordinate one day.
+    func chooseStandby(_ id: String, me: String, sign: (String) throws -> String) throws {
+        let d = try liveDevice(id)
+        if !successors().contains(where: { $0.deviceId == id }) {
+            var g = try grantFor(id, roles: Array(Set(d.roles + [.coordinator])).sorted(), signerId: me)
+            g.signature = try sign(ClusterText.roleGrant(g, clusterId: clusterId ?? ""))
+            try grantRoles(g)
+        }
+        try setStandby(id)
     }
 
     /// Only these numbers of voters can replace a lost one by themselves. Nil when `count` is one of them.
@@ -262,6 +289,11 @@ public extension ClusterKernel {
         grants().first { $0.deviceId == me.id && $0.publicKey == me.publicKey && $0.roles.contains(.coordinator) }
     }
 
+    /// The grants that led to this copy's coordinator, and the one `me` has: what an app checks before it believes `me`.
+    func proof(of me: (id: String, publicKey: String)? = nil) -> [GrantProof] {
+        chain.map { GrantProof(grant: $0.grant, approver: $0.approver) } + (me.flatMap(coordinatorGrant).map { [GrantProof(grant: $0, approver: approver($0.signerId))] } ?? [])
+    }
+
     /// The step every change of coordinator takes, whoever decided it.
     func become(_ me: String, grant: RoleGrant, since: KernelPosition?, at epoch: Int, sign: (String) throws -> String) throws {
         let old = coordinatorId
@@ -315,6 +347,8 @@ public extension ClusterKernel {
         try db.run("INSERT OR REPLACE INTO revoked_keys (public_key, device_id, epoch, at) VALUES (?, ?, ?, ?)", [.text(r.publicKey), .text(r.deviceId), .int(Int64(epoch)), .int(now)])
         if let d = devices().first(where: { $0.publicKey == r.publicKey }) { try dropDevice(d.id, now: now) }
         try db.run("DELETE FROM approvers WHERE public_key = ?", [.text(r.publicKey)])
+        // A paired client gets no more alerts either.
+        try db.run("UPDATE clients SET revoked_at = ?, push = NULL WHERE public_key = ? AND revoked_at IS NULL", [.int(now), .text(r.publicKey)])
     }
 
     /// Every device that coordinated so far and wasn't removed, by ID: a device that steps down still checks what they signed.

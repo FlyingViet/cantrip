@@ -1327,6 +1327,10 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
         suite("suite-cluster-clients-two-devices", ["ClusterClientsTwoDevicesXCTests"],
               "over HTTP on two hosts: a client signs in on both with its key, and its removal ends its open stream and "
               "its passes on both while another client's stream goes on; a request forwarded to the other host needs its name"),
+        suite("suite-cluster-takeover", ["ClusterTakeoverXCTests"],
+              "a paired phone's signature, or the owner at the device, lets the standby take over, only while the main "
+              "device is gone; an unsigned, changed, late or older approval, one for another device or by the standby "
+              "itself is refused; a removal only the phone knew of comes along"),
         suite("suite-lan-port-token", ["RemoteLANTokenXCTests"],
               "after the pairing token was replaced while Remote Control runs, the encrypted LAN port takes the new one "
               "on the same port and refuses the old one"),

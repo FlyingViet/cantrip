@@ -134,7 +134,17 @@ The browser page goes on with the new main device too, without a reload, when bo
 
 Alerts go on too: the new main device sends them, without a new sign-up on the phone. For that the main device passes [Apple's key](remote-control.md) on, sealed, to the devices that can take over and to no other. A Mac with that key has to have been the main device once since they were added.
 
-Not yet: the Familiar page in a browser, widgets, Live Activities and the Watch still use the device they were paired with.
+Not yet, and limits:
+
+- The Familiar page in a browser, widgets, Live Activities and the Watch still use the device they were paired with.
+- Familiar, the browser page and the Windows app follow a takeover but can't start one.
+- An app that hasn't been open since before a device joined doesn't know that device, so it can't follow it. One that
+  was closed while you replaced a standby still believes the old one until it hears from the main device.
+- An older browser that can't check Ed25519 signatures follows only a device that the main device named while the page was open.
+- After **Stop Keeping a Copy…**, that device can no longer take over, but it may have read Apple's push key, and apps
+  still accept it as a former stand-in. Remove the device if you don't trust it.
+- Every voter, the witness too, holds where alerts go. Without Apple's key, which the witness never gets, that sends nothing.
+- A main device that runs Windows sends alerts without a badge count.
 
 ## Settings scopes
 
@@ -311,6 +321,10 @@ cantrip cluster promote             # on desk-b, when the main device is lost
   that may run on another device. Private tabs never leave, and secrets that weren't shared with desk-b can't be opened there.
 - `promote` is only for a console with its owner there, never for an agent. First make sure the old main
   device is off or can't be reached.
+- Or use your iPhone or iPad, if it approves devices for the cluster: open Cantrip Agent while the main device is
+  gone, tap the takeover above the chat (also in Settings › Devices) and confirm with Face ID or Touch ID.
+- You can also choose or stop a standby in Settings › Devices on the main device itself.
+- When you remove a device that could take over, revoke Apple's push key too if the device may be in other hands.
 - The other devices look for the new main device after a few missed answers and follow it only when it
   can prove that an owner let it coordinate.
 - When the old main device is back it stops coordinating within seconds and joins as the new standby.

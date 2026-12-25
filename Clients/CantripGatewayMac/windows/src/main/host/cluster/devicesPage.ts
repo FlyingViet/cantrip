@@ -5,6 +5,8 @@ import { fingerprint } from "./crypto";
 import { type ClusterClient, clientsOf } from "./clients";
 import type { ClusterKernel } from "./kernel";
 import type { ServiceData } from "./services";
+import { standbyHeard, standbyId } from "./standby";
+import { COPY_CAPABILITY } from "./standbyFeed";
 import { upgradeIsOpen, type ClusterUpgrade, type UpgradeDevice } from "./upgrade";
 
 export type Json = Record<string, unknown>;
@@ -43,6 +45,16 @@ export interface DevicesView {
   services?: ServiceView[];
   /** Missing on a host with nothing to upgrade to and no rollout yet. */
   upgrade?: UpgradeView;
+  /** What happens when the coordinator is lost. */
+  succession?: Succession;
+}
+
+export interface Succession {
+  /** The device that keeps a copy, and whether it asked for one yet. */
+  standby?: string;
+  copying?: boolean;
+  /** Voters choose the next coordinator by themselves. */
+  voters?: { ready: number; total: number; leads: boolean };
 }
 
 export interface UpgradeView {
@@ -142,6 +154,15 @@ export function devicesSections(v: DevicesView): Json[] {
       ? info("cluster.recovery", "Recovery key", "Created")
       : info("cluster.recovery", "Recovery key", `Not created. In a terminal on ${coordinator}, run: cantrip cluster recovery-key --out FILE`, { tone: "warning" }),
   ];
+  const others = v.devices.some((d) => d.id !== v.coordinator && d.tier === "member"), next = others ? v.succession : undefined;
+  if (next) {
+    const { voters, standby } = next, name = nameOf(standby ?? ""), whole = !!voters?.leads && voters.ready === voters.total;
+    const [text, calm] = voters
+      ? [!voters.leads ? "Nothing can change until most of the voters answer again" : whole ? `Another device takes over by itself · ${voters.total} voters` : `Another device takes over by itself · only ${voters.ready} of ${voters.total} voters answer`, whole]
+      : standby ? [next.copying ? `${name} has a copy, and you let it take over` : `${name} is going to keep a copy. It hasn't asked for one yet`, !!next.copying]
+      : ["The cluster waits for it. Make another device the standby, on its page here", true];
+    cluster.push(info("cluster.succession", `If ${coordinator} is lost`, text, calm ? {} : { tone: "warning" }));
+  }
   if (v.share.length && v.devices.some((d) => d.id !== v.coordinator && d.tier === "member")) {
     cluster.push(
       signed("cluster.share", "Share Changes With All Devices", { kind: "share", also }, {
@@ -264,6 +285,15 @@ export function devicesSections(v: DevicesView): Json[] {
     if (d.state !== "draining" && d.state !== "drained") {
       fields.push({ key: `cluster.drain.${d.id}`, type: "action", label: "Drain", help: "Stops new work, lets running work finish and brings its tabs home.", confirmation: `Work still running on ${d.name} after 10 minutes is cancelled.` });
     }
+    if (!isCoordinator && next && !next.voters && d.tier === "member" && (d.id === next.standby || d.capabilities.includes(COPY_CAPABILITY))) {
+      // Without `signed` no phone offers to approve it: only this device's own window can.
+      const once = v.local ? {} : { signed: undefined, readOnlyReason: `Do this once on ${coordinator}.` };
+      fields.push(
+        d.id === next.standby
+          ? { ...signed("cluster.standbyOff", "Stop Keeping a Copy…", { kind: "standbyOff", name: d.name, host: coordinator }), ...once }
+          : { ...signed(`cluster.standby.${d.id}`, `Make ${d.name} the Standby…`, { kind: "standby", name: d.name, host: coordinator }, { help: `It keeps a copy of the cluster's records and can take over from ${coordinator} when you say so.` }), ...once },
+      );
+    }
     if (!isCoordinator) {
       const base = { kind: "remove", deviceId: d.id, name: d.name, publicKey: d.publicKey, epoch: v.epoch };
       fields.push(signed(`cluster.remove.${d.id}`, `Remove ${d.name}…`, { ...base, lost: false }, { destructive: true }));
@@ -380,7 +410,7 @@ export function devicesSections(v: DevicesView): Json[] {
 }
 
 /** Reads the kernel into the view. */
-export function devicesView(k: ClusterKernel, opts: { local: boolean; now: number; share: ShareItem[]; selfSettings: boolean; upgrade?: UpgradeView }): DevicesView {
+export function devicesView(k: ClusterKernel, opts: { local: boolean; now: number; share: ShareItem[]; selfSettings: boolean; upgrade?: UpgradeView; voters?: Succession["voters"] }): DevicesView {
   k.tick(opts.now);
   const problem = k.verifyAudit();
   return {
@@ -401,6 +431,7 @@ export function devicesView(k: ClusterKernel, opts: { local: boolean; now: numbe
     leases: k.leases(opts.now),
     holds: k.holds(opts.now),
     share: opts.share,
+    succession: opts.voters ? { voters: opts.voters } : standbyId(k) ? { standby: standbyId(k)!, copying: !!standbyHeard(k) } : {},
     ...(opts.upgrade?.offer || opts.upgrade?.rollout ? { upgrade: opts.upgrade } : {}),
     workers: k.attachedWorkers().map((w) => ({ id: String(w.id), name: String(w.name), state: String(w.state), gateOffload: ((w.gateOffload ?? (w.deviceSettings as Json | undefined)?.gateOffload) as { enabled?: boolean } | undefined)?.enabled === true })),
   };

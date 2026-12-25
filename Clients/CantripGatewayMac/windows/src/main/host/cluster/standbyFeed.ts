@@ -230,6 +230,18 @@ export class StandbyCopy {
     return { m, copy: this.open() };
   }
 
+  /** Whether the copy knows this paired device as one that may approve. */
+  canApprove(signerId: string): boolean {
+    const { copy } = this.mine();
+    return copy.approver(signerId) !== null;
+  }
+
+  /** What shows an app that this device may take over. */
+  proof(): ReturnType<typeof standby.proofOf> {
+    const { m, copy } = this.mine(), me = copy.device(m.deviceId);
+    return me ? standby.proofOf(copy, me) : [];
+  }
+
   /** What the owner signs, here at the console or on a phone. */
   promotion(signerId: string, now: number, knows?: Parameters<typeof standby.promotionFor>[4]): standby.Promotion {
     const { m, copy } = this.mine();

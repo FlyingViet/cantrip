@@ -18,7 +18,7 @@ extension RemoteControlServer {
         guard clients.isActive else { return RemotePushConfiguration.fromCluster = nil }
         RemotePushConfiguration.fromCluster = clients.sharePushKey(own: try? .loadFile())
         afterNotificationActivation { [notifications] in
-            await notifications.adopt({ clients.subscribers() }, onInvalid: { clients.forgetPush($0, $1) })
+            await notifications.adopt({ clients.subscribers() }, mayAlert: { clients.mayAlert($0) }, onInvalid: { clients.forgetPush($0, $1) })
         }
     }
 
@@ -102,6 +102,28 @@ extension RemoteControlServer {
             return true
         }
         let asksMembers = request.method == "GET" && path == "/api/v1/cluster/members"
+        // Taking over from a device that is gone: the approver's signature decides, not whether this device still hears who was removed.
+        if request.method == "POST", let takes = ["/api/v1/cluster/takeover", "/api/v1/cluster/takeover/approve"].firstIndex(of: path), shared || own != nil {
+            guard request.body.count <= 256 * 1024 else {
+                sendError(413, "request too large", on: connection)
+                return true
+            }
+            guard clients.isActive else {
+                fail(ClusterError(code: "no-cluster", message: "This device has no cluster.", status: 404))
+                return true
+            }
+            guard let json = request.json else {
+                fail(ClusterError(code: "bad-request", message: "Send a JSON object.", status: 400))
+                return true
+            }
+            // Checking and changing the files takes a moment, which the server's queue shouldn't wait for.
+            Task.detached(priority: .userInitiated) {
+                do { reply(takes == 0 ? try clients.takeover.ask(json) : try clients.takeover.approve(json)) } catch {
+                    fail(error is ClusterError ? error : ClusterError(code: "failed", message: "Taking over didn't work. Nothing changed.", status: 500))
+                }
+            }
+            return true
+        }
         if own?.caller.limited == true, !asksMembers {
             fail(ClusterError(code: "cut-off", message: "\(ClusterHost.shared.ownName) hasn't heard from the device that coordinates for a while, so it can't check that this device is still paired.", status: 503))
             return true

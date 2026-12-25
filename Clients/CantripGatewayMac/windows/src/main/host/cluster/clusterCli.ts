@@ -20,6 +20,7 @@ import * as voters from "./voters";
 import { attachForCommand, votingStatus } from "./voting";
 import { votingLine } from "./votingStatus";
 import { databaseFiles, forgetSnapshot, openSnapshot, outdatedRole, removeFiles, SNAPSHOT_KEEP_MS, snapshotItems, snapshots } from "./succession";
+import { secretLabel } from "./push";
 
 export interface ClusterCliIO {
   out(line: string): void;
@@ -272,12 +273,9 @@ export async function runClusterCli(args: string[], paths: ClusterPaths, io: Clu
           if (d) {
             const confirm = (await io.prompt(`Let ${d.name} keep a copy of this cluster and coordinate it one day? Type the device name to confirm: `)).trim();
             if (confirm !== d.name) throw new ClusterError("not-confirmed", "Not confirmed; nothing changed.");
-            if (!standby.successors(k).some((g) => g.deviceId === d.id)) {
-              const g = standby.grantFor(k, d.id, [...new Set<Role>([...d.roles, "coordinator"])], self!.id);
-              standby.grantRoles(k, { ...g, signature: sign(standby.roleGrantText(g, k.clusterId ?? ""), ownerKey.secretKey) });
-            }
           }
-          standby.setStandby(k, d?.id ?? null);
+          if (d) standby.chooseStandby(k, d.id, self!.id, (text) => sign(text, ownerKey.secretKey));
+          else standby.setStandby(k, null);
           await io.announce?.();
           if (!d) {
             io.out("No device keeps a copy any more.");
@@ -330,7 +328,8 @@ export async function runClusterCli(args: string[], paths: ClusterPaths, io: Clu
           if (confirm !== target.name) throw new ClusterError("not-confirmed", "Not confirmed; nothing changed.");
           const signature = sign(removalText(target.id, target.publicKey, k.epoch, self!.id, lost), ownerKey.secretKey);
           const { rotate } = k.remove(target.id, { signerId: self!.id, signature, lost }, now);
-          io.out(`Removed ${target.name}; its key is refused from epoch ${k.epoch}.${rotate.length ? ` Rotate at their source: ${rotate.join(", ")}.` : ""}`);
+          await io.announce?.();
+          io.out(`Removed ${target.name}; its key is refused from epoch ${k.epoch}.${rotate.length ? ` Rotate at their source: ${rotate.map(secretLabel).join(", ")}.` : ""}`);
           return 0;
         }
         case "recovery-key": {

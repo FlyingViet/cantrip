@@ -24,7 +24,7 @@ final class ClusterDevicesPageXCTests: XCTestCase {
 
     func testBuildsTheSamePageAsTheWindowsHost() throws {
         let cases = try XCTUnwrap(fixture()["cases"] as? [[String: Any]])
-        XCTAssertEqual(cases.count, 9)
+        XCTAssertEqual(cases.count, 16)
         for c in cases {
             let view = try JSONDecoder().decode(DevicesView.self, from: JSONSerialization.data(withJSONObject: c["view"]!))
             let mine = ClusterDevicesPage.sections(view), theirs = try XCTUnwrap(c["sections"] as? [[String: Any]])

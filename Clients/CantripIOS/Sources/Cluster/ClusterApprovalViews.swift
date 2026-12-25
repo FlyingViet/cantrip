@@ -317,6 +317,21 @@ struct ClusterApprovalCopy: Equatable {
             title = "Stop \(name) from approving?"
             detail = "Its key can't approve anything from now on. What it approved before stays."
             action = "Stop"
+        case "takeOver":
+            heading = "Take Over"
+            title = "Let \(signed.host ?? "this device") take over from \(name)?"
+            detail = "First make sure that \(name) is off or can't be reached. If it still runs somewhere, what it changes from now on won't count: it keeps that as a snapshot for you when it is back."
+            action = "Take Over"
+        case "standby":
+            heading = "Standby"
+            title = "Make \(name) the standby?"
+            detail = "It keeps a copy of the cluster's records, and it may coordinate your devices when you let it take over from \(signed.host ?? "the main device"). Nothing changes until then."
+            action = "Make Standby"
+        case "standbyOff":
+            heading = "Standby"
+            title = "Stop keeping a copy on \(name)?"
+            detail = "If \(signed.host ?? "the main device") is lost, the cluster then waits for it."
+            action = "Stop"
         case "enroll":
             heading = "Approve From Here"
             title = "Use this device to approve?"

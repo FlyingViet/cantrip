@@ -9,7 +9,7 @@ final class StandbyFeed: @unchecked Sendable {
     static let shared = StandbyFeed()
     static let route = "/cluster/v1/standby"
     /// A device that can keep a copy and take over says so.
-    static let capability = "kernel-copy"
+    static let capability = ClusterDevicesPage.copyCapability
 
     private struct Waiter { var id = UUID(), position: KernelPosition?, tabs: String, send: ([String: Any]) -> Void, timer: DispatchSourceTimer }
     var waitSeconds = 20.0
@@ -267,6 +267,15 @@ final class StandbyCopy: @unchecked Sendable {
     }
 
     // MARK: Promotion
+
+    /// Whether the copy knows this paired device as one that may approve.
+    func canApprove(_ signerId: String) -> Bool { position != nil && (try? withMirror { $0.approver(signerId) != nil }) == true }
+
+    /// What shows an app that this device may take over.
+    func proof() -> [GrantProof] {
+        guard let m = member.membership, position != nil else { return [] }
+        return (try? withMirror { k in k.device(m.deviceId).map { k.proof(of: ($0.id, $0.publicKey)) } }) ?? []
+    }
 
     /// What the owner signs, here at the console or on a phone.
     func promotion(signerId: String, knows: (epoch: Int, revoked: [RevokedKey])? = nil, now: Int64) throws -> Promotion {

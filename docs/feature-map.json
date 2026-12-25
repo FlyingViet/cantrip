@@ -2547,9 +2547,11 @@
         "Clients/CantripGatewayMac/windows/src/main/host/cluster/kernelLog.ts",
         "Clients/CantripGatewayMac/windows/src/main/host/cluster/standby.ts",
         "Tests/ClusterHostTests/ClusterStandbyTwoDevicesXCTests.swift",
-        "Tests/ClusterKernelTests/ClusterStandbyXCTests.swift"
+        "Tests/ClusterKernelTests/ClusterStandbyXCTests.swift",
+        "Sources/Cantrip/Cluster/ClusterTakeover.swift",
+        "Tests/ClusterHostTests/ClusterTakeoverXCTests.swift"
       ],
-      "navigation": "On the main device's console run cantrip cluster standby <device>. When the main device is lost, run cantrip cluster promote on that device's console.",
+      "navigation": "On the main device's console run cantrip cluster standby <device>. When the main device is lost, run cantrip cluster promote on that device's console, or tap the takeover in Cantrip Agent on a paired iPhone.",
       "driver": "shell-test",
       "spec": {
         "command": [
@@ -2558,14 +2560,15 @@
           "-j",
           "3",
           "--filter",
-          "ClusterStandbyTwoDevicesXCTests|ClusterStandbyXCTests"
+          "ClusterStandbyTwoDevicesXCTests|ClusterStandbyXCTests|ClusterTakeoverXCTests"
         ]
       },
       "proof": {
         "assertions": [
           "The standby has every change within seconds and goes on with the tabs after its owner promotes it.",
           "A main device that was only cut off stops when the split heals and keeps its own changes for review; none is applied.",
-          "A private tab never reaches the standby."
+          "A private tab never reaches the standby.",
+          "A paired iPhone's signed approval makes the standby take over; without it, or while the main device answers, nothing does."
         ]
       }
     },
@@ -2805,6 +2808,8 @@
       "title": "iPhone, iPad, Familiar and the Home window go on with the device that takes over a cluster",
       "ownerPaths": [
         "Clients/CantripIOS/Sources/Remote/CantripClusterFollower.swift",
+        "Clients/CantripIOS/Sources/Remote/CantripClusterGrants.swift",
+        "Clients/CantripIOS/Sources/Cluster/ClusterTakeoverViews.swift",
         "Clients/CantripIOS/Sources/Remote/CantripRemoteModel+Cluster.swift",
         "Clients/CantripIOS/Tests/CantripClusterFollowerTests.swift"
       ],
@@ -2813,13 +2818,14 @@
       "simDevice": "iPhone",
       "spec": {
         "projectDir": "Clients/CantripIOS", "project": "Hermes.xcodeproj", "scheme": "Hermes",
-        "onlyTesting": ["HermesTests/CantripClusterFollowerTests"]
+        "onlyTesting": ["HermesTests/CantripClusterFollowerTests", "HermesTests/ClusterTakeoverRenderTests"]
       },
       "proof": {
         "assertions": [
           "One read after a takeover comes from the next main device, and the app starts there when it is opened again.",
           "A change or message that may have reached the old device isn't made again by itself.",
-          "The pairing token reaches no other device, and a single device gets no extra request."
+          "The pairing token reaches no other device, and a single device gets no extra request.",
+          "The app follows only a device an owner let coordinate, and signs a takeover only for the device and epoch it shows."
         ]
       }
     },
@@ -2923,9 +2929,11 @@
         "Clients/CantripGatewayMac/windows/src/main/host/cluster/hostCluster.ts",
         "Clients/CantripGatewayMac/windows/src/main/host/cluster/clusterCli.ts",
         "Clients/CantripGatewayMac/windows/tests/cluster-standby-hosts.test.ts",
-        "Clients/CantripGatewayMac/windows/tests/cluster-standby.test.ts"
+        "Clients/CantripGatewayMac/windows/tests/cluster-standby.test.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/cluster/takeover.ts",
+        "Clients/CantripGatewayMac/windows/tests/cluster-takeover.test.ts"
       ],
-      "navigation": "On the main PC's console run cantrip cluster standby <device>. When the main device is lost, run cantrip cluster promote on that device's console.",
+      "navigation": "On the main PC's console run cantrip cluster standby <device>. When the main device is lost, run cantrip cluster promote on that device's console, or tap the takeover in Cantrip Agent on a paired iPhone.",
       "driver": "shell-test",
       "spec": {
         "command": [
@@ -2936,7 +2944,8 @@
           "--",
           "--run",
           "tests/cluster-standby-hosts.test.ts",
-          "tests/cluster-standby.test.ts"
+          "tests/cluster-standby.test.ts",
+          "tests/cluster-takeover.test.ts"
         ]
       },
       "proof": {

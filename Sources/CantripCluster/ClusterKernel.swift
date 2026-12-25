@@ -280,7 +280,7 @@ public final class ClusterKernel {
         ((try? db.rows("SELECT public_key FROM revoked_keys ORDER BY public_key")) ?? []).map { $0["public_key"]!.string }
     }
 
-    func liveDevice(_ id: String) throws -> DeviceRecord {
+    public func liveDevice(_ id: String) throws -> DeviceRecord {
         guard let d = device(id), d.state != .removed else {
             throw ClusterError(code: "unknown-device", message: "No current member named \(id).", status: 404)
         }

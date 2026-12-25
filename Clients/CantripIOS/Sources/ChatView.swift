@@ -1135,6 +1135,7 @@ struct ChatView: View {
             || remote.selectedSession?.deliveryStatus != nil
             || remote.errorMessage != nil
             || remote.detailError != nil
+            || remote.clusterTakeover != nil
     }
 
     @ViewBuilder var remoteNotices: some View {
@@ -1171,6 +1172,7 @@ struct ChatView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 CantripDetailNotice(model: remote)
+                if let takeover = remote.clusterTakeover { ClusterTakeoverNotice(remote: remote, takeover: takeover) }
             }
             .padding(.horizontal)
             .padding(.vertical, 8)
