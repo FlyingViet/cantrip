@@ -100,7 +100,12 @@ final class ClusterKillLabXCTests: XCTestCase {
     /// When a client got its first answer from that device after `since`; nil while it has none.
     private func served(_ kind: String, by device: String, since: Double) -> Double? {
         let all = (try? String(contentsOf: clients!.appendingPathComponent("\(kind).seen"), encoding: .utf8)) ?? ""
-        return all.split(separator: "\n").lazy.map { $0.split(separator: " ") }.first { $0.count == 2 && $0[1] == device && Double($0[0])! / 1_000 > since }.flatMap { Double($0[0])! / 1_000 }
+        for line in all.split(separator: "\n") {
+            let p = line.split(separator: " ")
+            guard p.count == 2, p[1] == device, let ms = Double(p[0]) else { continue }
+            if ms / 1_000 > since { return ms / 1_000 }
+        }
+        return nil
     }
     private func startClients() throws {
         guard let clients else { return }
