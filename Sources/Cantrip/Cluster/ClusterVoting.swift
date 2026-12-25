@@ -270,7 +270,7 @@ final class ClusterVoting: @unchecked Sendable {
         defer { clear() }
         try copy.write(to: next.path)
         let k = try ClusterKernel(path: next.path)
-        try k.takeOver(store.store, epoch: epoch, me: (m.deviceId, key.publicKey), leads: { seat.leads }, sign: { ClusterCrypto.sign($0, secretKey: key.secretKey) })
+        try k.takeOver(store.store, epoch: epoch, me: (m.deviceId, key.publicKey), revoked: Set(m.revoked ?? []), leads: { seat.leads }, sign: { ClusterCrypto.sign($0, secretKey: key.secretKey) })
         try k.close()
         try member.copy.finish(next, me: m.deviceId)
         seat.succeeded()

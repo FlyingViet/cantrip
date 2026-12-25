@@ -343,7 +343,7 @@ public extension ClusterKernel {
     private var chain: [Succession] { meta("chain").flatMap { Self.decode([Succession].self, $0) } ?? [] }
 
     /// A removal another owner device signed that this copy missed.
-    private func drop(_ r: RevokedKey, epoch: Int, now: Int64) throws {
+    func drop(_ r: RevokedKey, epoch: Int, now: Int64) throws {
         try db.run("INSERT OR REPLACE INTO revoked_keys (public_key, device_id, epoch, at) VALUES (?, ?, ?, ?)", [.text(r.publicKey), .text(r.deviceId), .int(Int64(epoch)), .int(now)])
         if let d = devices().first(where: { $0.publicKey == r.publicKey }) { try dropDevice(d.id, now: now) }
         try db.run("DELETE FROM approvers WHERE public_key = ?", [.text(r.publicKey)])

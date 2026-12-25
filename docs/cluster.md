@@ -144,6 +144,10 @@ Not yet, and limits:
 - After **Stop Keeping a Copy…**, that device can no longer take over, but it may have read Apple's push key, and apps
   still accept it as a former stand-in. Remove the device if you don't trust it.
 - Every voter, the witness too, holds where alerts go. Without Apple's key, which the witness never gets, that sends nothing.
+- A voter that someone tampered with can't change your records or remove or add a device, but it can stop changes or make
+  another main device take over. Remove it with `cantrip cluster remove ID --lost`.
+- A device that was the main device once still knows the keys your apps use for their connections on the home network. If
+  it was stolen and can also redirect traffic there, it could act as such an app. Pair the apps again if you suspect that.
 - A main device that runs Windows sends alerts without a badge count.
 
 ## Settings scopes

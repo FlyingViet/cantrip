@@ -241,6 +241,69 @@ final class ClusterStoreXCTests: XCTestCase {
         XCTAssertFalse(old.leads)
     }
 
+    /// A voter can write the lease itself. Without the coordinator's signature that never ends the voting.
+    func testAVoterCannotCloseTheStore() throws {
+        let (k, m, s) = try cluster(), a = seat(s, 0), t = trust(k)
+        XCTAssertEqual(a.hold(epoch: 1), .none)
+        let close = StoreStatement("UPDATE coordinator SET epoch = epoch + 1, holder = ''")
+        func forged() throws -> StoreStatement {
+            let text = try StoreEntry.text(cluster: t.clusterId, kind: "close", seq: k.storeSeq, epoch: 1, holder: ids[0], body: "{}", prev: k.storeHash)
+            return StoreStatement("INSERT OR REPLACE INTO base VALUES (2, ?, 1, 'desk-a', '{}', ?, ?)", [.int(k.storeSeq), .text(k.storeHash), .text(try sign(2)(text))])
+        }
+        for write in [{ [close] }, { [try forged(), close] }] as [() throws -> [StoreStatement]] {
+            _ = try m.execute(write())
+            now += 5
+            XCTAssertEqual(a.hold(epoch: 1), .closed)
+            XCTAssertThrowsError(try k.unreplicate(me: ids[0], closed: true)) { XCTAssertEqual(($0 as? ClusterError)?.code, "not-closed") }
+            XCTAssertTrue(k.isReplicated)
+            XCTAssertEqual(a.hold(epoch: 1), .none)
+            XCTAssertTrue(a.leads, "it goes on")
+            try k.setHold(scope: "cluster", source: "t", reason: "after", until: nil)
+        }
+        // Another device coordinated in between and wrote: its records stay.
+        let b = try copy(s, t)
+        XCTAssertTrue(try s.take(from: s.row()!, holder: ids[1]))
+        try b.takeOver(s, epoch: 2, me: (ids[1], keys[1].publicKey), leads: { true }, sign: sign(1))
+        _ = try m.execute([StoreStatement("UPDATE coordinator SET holder = ''")])
+        try s.reopen(epoch: 1, holder: ids[0])
+        XCTAssertEqual(try s.row()?.holder, "")
+    }
+
+    /// A voter may keep the newest entries to itself. The one that takes over heard of a removal all the same.
+    func testARemovalThatAVoterKeptBackStillCounts() throws {
+        let (k, _, s) = try cluster(), t = trust(k), b = try copy(s, t)
+        try b.setMeta("voters.want", ClusterKernel.json(ids))
+        XCTAssertTrue(try s.take(from: s.row()!, holder: ids[1]))
+        try b.takeOver(s, epoch: 2, me: (ids[1], keys[1].publicKey), revoked: [keys[2].publicKey], leads: { true }, sign: sign(1))
+        XCTAssertTrue(b.isKeyRevoked(keys[2].publicKey))
+        XCTAssertEqual(b.device(ids[2])?.state, .removed)
+        XCTAssertEqual(b.wantedVoters, [], "two can't vote")
+        let other = try copy(s, t)
+        XCTAssertTrue(other.isKeyRevoked(keys[2].publicKey), "the others hear it from the store")
+        let gone = try copy(s, t)
+        XCTAssertThrowsError(try gone.takeOver(s, epoch: 3, me: (ids[0], keys[0].publicKey), revoked: [keys[0].publicKey], leads: { true }, sign: sign(0)))
+    }
+
+    /// A stolen witness must not go on getting the records.
+    func testARemovedDeviceVotesNoMore() throws {
+        func node(_ id: String) -> VoterNode { VoterNode(id: id, address: "\(id):7788", cert: "") }
+        for (voters, left) in [(ids, []), (ids + ["x", "y"], ["desk-a", "desk-b", "x", "y"]), (["desk-a", "desk-b", "x"], ["desk-a", "desk-b", "x"])] {
+            let (k, _, _) = try cluster()
+            try k.setMeta("voters.want", ClusterKernel.json(voters))
+            try k.savePlan(VoterPlan(generation: 1, nodes: (ids + (voters.contains("y") ? ["x", "y"] : [])).map(node), password: "", signerId: "desk-a"))
+            for id in ["x", "y"] {
+                try k.insert(DeviceRecord(id: id, name: id, publicKey: "key-\(id)", tier: .witness, roles: [.voter], state: .ready, owner: false, capabilities: [], probeJSON: "{}", signins: [:], proto: 1, joinedAt: 2, lastSeen: 2))
+            }
+            XCTAssertEqual(k.goneVoters, [])
+            let text = try ClusterText.removal(deviceId: ids[2], publicKey: keys[2].publicKey, epoch: k.epoch, signerId: ids[0], lost: true)
+            try k.remove(ids[2], signerId: ids[0], signature: sign(0)(text), lost: true, now: 5)
+            XCTAssertEqual(k.wantedVoters, left)
+            XCTAssertEqual(k.goneVoters, [ids[2]])
+            let next = VoterChange.next(wanted: k.wantedVoters, plan: k.voterPlan, replicated: true, reports: [:], gone: k.goneVoters)
+            XCTAssertEqual(next, voters.contains("y") ? .remove(ids[2]) : .stop)
+        }
+    }
+
     /// It heard of the new coordinator from that one, before its own store told it: its old lease must not keep it from its next turn.
     func testADeviceThatSteppedDownEarlyStillTakesItsTurn() throws {
         let (k, _, s) = try cluster(), t = trust(k), a = seat(s, 0), b = try copy(s, t)

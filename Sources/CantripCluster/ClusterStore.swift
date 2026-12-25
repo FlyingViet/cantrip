@@ -93,8 +93,29 @@ public struct KernelStore: Sendable {
     }
 
     /// Nobody can take this store's lease any more: the cluster goes on without it.
-    public func close(epoch: Int, holder: String) throws {
-        guard try db.execute([StoreStatement("UPDATE coordinator SET epoch = epoch + 1, holder = '' WHERE id = 1 AND epoch = ? AND holder = ?", [.int(Int64(epoch)), .text(holder)])]).first == 1 else { throw Self.deposed }
+    /// `proof` is signed: any voter could write the rest.
+    func close(_ proof: StoreEntry) throws {
+        let own: [StoreValue] = [.int(Int64(proof.epoch)), .text(proof.holder)]
+        let changed = try db.execute([
+            StoreStatement("INSERT OR REPLACE INTO base (id, seq, epoch, holder, body, prev, signature) SELECT 2, ?, ?, ?, ?, ?, ? WHERE \(Self.mine)",
+                           [.int(proof.seq), .int(Int64(proof.epoch)), .text(proof.holder), .text(proof.body), .text(proof.prev), .text(proof.signature)] + own),
+            StoreStatement("UPDATE coordinator SET epoch = epoch + 1, holder = '' WHERE id = 1 AND epoch = ? AND holder = ?", own),
+        ])
+        guard changed.last == 1 else { throw Self.deposed }
+    }
+
+    /// What the coordinator signed when it closed the store.
+    func closing() throws -> StoreEntry? {
+        try db.query(StoreStatement("SELECT seq, epoch, holder, body, prev, signature FROM base WHERE id = 2"), agreed: true).first.map(entry)
+    }
+
+    /// Undoes a close that nobody signed. Only while no later coordinator wrote anything.
+    func reopen(epoch: Int, holder: String) throws {
+        let e = StoreValue.int(Int64(epoch))
+        _ = try db.execute([StoreStatement("""
+        UPDATE coordinator SET epoch = ?, holder = ?, renew_count = renew_count + 1 WHERE id = 1 AND epoch = ? AND holder = ''
+        AND NOT EXISTS (SELECT 1 FROM entries WHERE epoch > ?) AND NOT EXISTS (SELECT 1 FROM base WHERE epoch > ?)
+        """, [e, .text(holder), .int(Int64(epoch + 1)), e, e])])
     }
 
     func head() throws -> Int64 {
@@ -152,7 +173,7 @@ public struct KernelStore: Sendable {
 final class StoreCommitter {
     let store: KernelStore, epoch: Int, me: String
     private unowned let kernel: ClusterKernel
-    private let sign: (String) throws -> String
+    let sign: (String) throws -> String
     /// An entry may have arrived that this kernel doesn't have: after an unknown answer, and at the start.
     var uncertain = true
     /// Fails at once, without asking the store, while the lease isn't held.
@@ -285,9 +306,17 @@ public extension ClusterKernel {
     /// answer or this process got lost before the rest.
     func unreplicate(me: String, closed: Bool = false) throws {
         guard let c = committer else { return }
-        if closed { try c.catchUp() } else {
+        if closed {
+            try c.catchUp()
+            guard let p = try c.store.closing(), p.seq == storeSeq, p.prev == storeHash, p.epoch == coordinatorEpoch, p.holder == me, let key = device(me)?.publicKey,
+                  let text = try? StoreEntry.text(cluster: clusterId ?? "", kind: "close", seq: p.seq, epoch: p.epoch, holder: p.holder, body: p.body, prev: p.prev),
+                  ClusterCrypto.verify(text, signature: p.signature, publicKey: key) else {
+                try c.store.reopen(epoch: coordinatorEpoch, holder: me)
+                throw ClusterError(code: "not-closed", message: "A voter says that this device closed the cluster's store, and it didn't. It goes on.", status: 409)
+            }
+        } else {
             try c.begin()
-            try c.store.close(epoch: coordinatorEpoch, holder: me)
+            try c.store.close(signedEntry([:], kind: "close", seq: storeSeq, epoch: coordinatorEpoch, me: me, sign: c.sign).entry)
         }
         (committer, db.hooks) = (nil, nil)
         try transaction {
@@ -372,9 +401,10 @@ public extension ClusterKernel {
         }
     }
 
-    /// Makes this copy the coordinator's kernel in `epoch`, which this device just got from the store.
-    func takeOver(_ store: KernelStore, epoch: Int, me: (id: String, publicKey: String), leads: @escaping () -> Bool, sign: @escaping (String) throws -> String) throws {
-        guard copied?.log == Self.storeLog, let d = device(me.id), d.state != .removed, d.publicKey == me.publicKey, !isKeyRevoked(me.publicKey) else {
+    /// Makes this copy the coordinator's kernel in `epoch`, which this device just got from the store. `revoked`: the keys
+    /// it heard were removed, which a voter may have kept out of the store.
+    func takeOver(_ store: KernelStore, epoch: Int, me: (id: String, publicKey: String), revoked: Set<String> = [], now: Int64 = Int64(Date().timeIntervalSince1970 * 1000), leads: @escaping () -> Bool, sign: @escaping (String) throws -> String) throws {
+        guard copied?.log == Self.storeLog, let d = device(me.id), d.state != .removed, d.publicKey == me.publicKey, !isKeyRevoked(me.publicKey), !revoked.contains(me.publicKey) else {
             throw ClusterError(code: "no-copy", message: "This device has no copy of the cluster to go on from.", status: 404)
         }
         let c = StoreCommitter(self, store, epoch: epoch, me: me.id, sign: sign)
@@ -404,7 +434,11 @@ public extension ClusterKernel {
             try db.run("DELETE FROM meta WHERE key = 'local.deposed'")
             try setMeta("local.log", log)
             try setStorePosition(seq, hash)
-            try bumpEpoch()
+            let next = try bumpEpoch()
+            for key in revoked.sorted() where !isKeyRevoked(key) {
+                let id = devices(includeRemoved: true).first { $0.publicKey == key }?.id ?? clients().first { $0.publicKey == key }?.id ?? "unknown"
+                try drop(RevokedKey(deviceId: id, publicKey: key), epoch: next, now: now)
+            }
             // It votes on, and the tabs that may move are copied to it again.
             try setMeta("standby", old == me.id ? standby : old.flatMap(device).map { $0.state != .removed } == true ? old! : "")
             c.claim = try leaderClaim(nonce: Self.storeNonce(epoch), sign: sign)

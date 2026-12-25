@@ -262,7 +262,7 @@ export function proofOf(k: ClusterKernel, me?: { id: string; publicKey: string }
 const chainOf = (k: ClusterKernel): Succession[] => JSON.parse(k.meta("chain") ?? "[]") as Succession[];
 
 /** A removal another owner device signed that this copy missed. */
-function drop(k: ClusterKernel, r: RevokedKey, epoch: number, now: number): void {
+export function drop(k: ClusterKernel, r: RevokedKey, epoch: number, now: number): void {
   k.db.prepare("INSERT OR REPLACE INTO revoked_keys (public_key, device_id, epoch, at) VALUES (?, ?, ?, ?)").run(r.publicKey, r.deviceId, epoch, now);
   const d = k.devices().find((x) => x.publicKey === r.publicKey);
   if (d) k.dropDevice(d.id, now);

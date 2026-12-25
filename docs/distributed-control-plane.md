@@ -500,7 +500,11 @@ records (membership, roles, revocations, paired-client verifiers, secret
 envelopes, coordinator/promote claims and minimum-version floors) are signed by
 an owner or holder key and carry monotonic epochs checked by every reader, so a
 compromised store voter can at most withhold data, never forge or roll back
-trust state.
+trust state. The lease row itself is not signed, so such a voter can also force a
+takeover by another eligible host or stop writes. It can't end the voting: closing
+the store takes the coordinator's signature, and without it the coordinator goes
+on. A device that takes over adds every removal it heard of itself, in case a
+voter kept one back.
 
 The kernel is reached through one interface, `KernelStore`, with ordered writes,
 compare-and-set and change notification. It has a local SQLite backing and a

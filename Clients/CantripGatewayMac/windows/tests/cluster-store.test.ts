@@ -8,6 +8,7 @@ import { ClusterKernel } from "../src/main/host/cluster/kernel";
 import { contentDigest } from "../src/main/host/cluster/kernelLog";
 import type { CoordinatorRank } from "../src/main/host/cluster/leader";
 import { mulberry32 } from "../src/main/host/cluster/placement";
+import { removalText } from "../src/main/host/cluster/protocol";
 import { CoordinatorSeat } from "../src/main/host/cluster/seat";
 import { coordinatorEpoch, deposedId, grantFor, grantRoles, rankOf, roleGrantText, setStandby, standbyId } from "../src/main/host/cluster/standby";
 import * as store from "../src/main/host/cluster/store";
@@ -224,6 +225,63 @@ describe("the replicated store", () => {
     now = 5;
     expect((await old.hold(1)).is).toBe("deposed");
     expect(old.leads).toBe(false);
+  });
+
+  it("goes on when a voter closed the store itself", async () => {
+    const { k, m, s, t } = cluster(), a = seat(s, 0);
+    await a.hold(1);
+    const close: StoreStatement = { sql: "UPDATE coordinator SET epoch = epoch + 1, holder = ''", args: [] };
+    const forged = (): StoreStatement => {
+      const e = { seq: store.storeSeq(k), epoch: 1, holder: IDS[0], body: "{}", prev: k.meta("local.store.hash")! };
+      return { sql: "INSERT OR REPLACE INTO base VALUES (2, ?, 1, 'desk-a', '{}', ?, ?)", args: [e.seq, e.prev, by(2)(store.entryText(t.clusterId, "close", e))] };
+    };
+    for (const write of [() => [close], () => [forged(), close]]) {
+      m.apply(write());
+      now += 5;
+      expect((await a.hold(1)).is).toBe("closed");
+      expect(code(() => store.unreplicate(k, IDS[0], true))).toBe("not-closed");
+      expect(k.isReplicated).toBe(true);
+      expect((await a.hold(1)).is).toBe("none");
+      expect(a.leads).toBe(true);
+      hold(k, "after");
+    }
+    // Another device coordinated in between and wrote: its records stay.
+    const b = copy(s, t);
+    await s.take((await s.row())!, IDS[1]);
+    store.takeOver(b, s, 2, me(1), () => true, by(1));
+    m.apply([{ sql: "UPDATE coordinator SET holder = ''", args: [] }]);
+    s.reopen(1, IDS[0]);
+    expect((await s.row())?.holder).toBe("");
+  });
+
+  it("counts a removal that a voter kept back", async () => {
+    const { s, t } = cluster(), b = copy(s, t);
+    b.setMeta("voters.want", JSON.stringify(IDS));
+    await s.take((await s.row())!, IDS[1]);
+    store.takeOver(b, s, 2, me(1), () => true, by(1), [me(2).publicKey]);
+    expect(b.isKeyRevoked(me(2).publicKey)).toBe(true);
+    expect(b.device(IDS[2])?.state).toBe("removed");
+    expect(voters.wantedVoters(b)).toEqual([]);
+    expect(copy(s, t).isKeyRevoked(me(2).publicKey)).toBe(true);
+    expect(code(() => store.takeOver(copy(s, t), s, 3, me(0), () => true, by(0), [me(0).publicKey]))).toBe("no-copy");
+  });
+
+  it("takes the vote from a removed device", () => {
+    const node = (id: string): voters.VoterNode => ({ id, address: `${id}:7788`, cert: "" });
+    for (const [wanted, left, next] of [
+      [IDS, [], { do: "stop" }],
+      [[...IDS, "x", "y"], ["desk-a", "desk-b", "x", "y"], { do: "remove", id: IDS[2] }],
+      [["desk-a", "desk-b", "x"], ["desk-a", "desk-b", "x"], { do: "stop" }],
+    ] as Array<[string[], string[], voters.VoterChange]>) {
+      const { k } = cluster(), all = wanted.includes("y") ? wanted : IDS;
+      for (const id of ["x", "y"]) k.db.prepare("INSERT INTO devices (id, name, public_key, tier, roles, state, owner, capabilities, probe, signins, protocol, joined_at, last_seen) VALUES (?,?,?,'witness','[\"voter\"]','ready',0,'[]','{}','{}',1,2,2)").run(id, id, `key-${id}`);
+      k.setMeta("voters.want", JSON.stringify(wanted));
+      voters.savePlan(k, { generation: 1, nodes: all.map(node), password: "", signerId: IDS[0], signature: "" });
+      expect(voters.goneVoters(k)).toEqual([]);
+      k.remove(IDS[2], { signerId: IDS[0], signature: by(0)(removalText(IDS[2], me(2).publicKey, k.epoch, IDS[0], true)), lost: true }, 5);
+      expect(voters.wantedVoters(k)).toEqual(left);
+      expect(voters.nextChange(voters.wantedVoters(k), voters.voterPlan(k), true, {}, voters.goneVoters(k))).toEqual(next);
+    }
   });
 
   it("lets a device that stepped down early take its next turn", async () => {

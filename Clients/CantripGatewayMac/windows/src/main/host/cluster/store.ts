@@ -2,13 +2,14 @@
 // ClusterStore.swift. The coordinator keeps working on its local kernel; a change counts only once a majority of the
 // voters has it, together with proof that this device still coordinates. Other hosts follow the same log. A voter can
 // withhold entries but not write any: each is signed by the coordinator and names the one before it.
+import { clientsOf } from "./clients";
 import { hashHex, verify } from "./crypto";
 import { ClusterError } from "./errors";
 import type { ClusterKernel } from "./kernel";
 import { applyChanges, applyCopy, copied, everything, setLogging, type KernelCopy } from "./kernelLog";
 import { claimRefusal, outranks, roleGrantText, type CoordinatorRank, type LeaderClaim, type RoleGrant } from "./leader";
 import { canonical } from "./protocol";
-import { become, coordinatorEpoch, coordinatorGrant, leaderClaim, rankOf, revocations } from "./standby";
+import { become, coordinatorEpoch, coordinatorGrant, drop, leaderClaim, rankOf, revocations } from "./standby";
 
 export type StoreValue = string | number | null;
 export interface StoreStatement {
@@ -47,7 +48,7 @@ export interface StoreEntry {
 }
 
 /** What the coordinator signs; its hash is the next entry's `prev`. */
-export function entryText(cluster: string, kind: "entry" | "base", e: Omit<StoreEntry, "signature">): string {
+export function entryText(cluster: string, kind: "entry" | "base" | "close", e: Omit<StoreEntry, "signature">): string {
   return canonical(`store-${kind}`, [["cluster", cluster], ["seq", e.seq], ["epoch", e.epoch], ["holder", e.holder], ["prev", e.prev], ["body", hashHex(e.body)]]);
 }
 
@@ -106,9 +107,27 @@ export class KernelStore {
     if (now?.epoch !== epoch || now.holder !== holder) throw deposed();
   }
 
-  /** Nobody can take this store's lease any more: the cluster goes on without it. */
-  close(epoch: number, holder: string): void {
-    if (this.db.execute([{ sql: "UPDATE coordinator SET epoch = epoch + 1, holder = '' WHERE id = 1 AND epoch = ? AND holder = ?", args: [epoch, holder] }])[0] !== 1) throw deposed();
+  /** Nobody can take this store's lease any more: the cluster goes on without it. `proof` is signed: any voter could
+   *  write the rest. */
+  close(proof: StoreEntry): void {
+    const own = [proof.epoch, proof.holder];
+    const changed = this.db.execute([
+      { sql: `INSERT OR REPLACE INTO base (id, ${COLUMNS}) SELECT 2, ?, ?, ?, ?, ?, ? WHERE ${MINE}`, args: [proof.seq, ...own, proof.body, proof.prev, proof.signature, ...own] },
+      { sql: "UPDATE coordinator SET epoch = epoch + 1, holder = '' WHERE id = 1 AND epoch = ? AND holder = ?", args: own },
+    ]);
+    if (changed[1] !== 1) throw deposed();
+  }
+
+  /** What the coordinator signed when it closed the store. */
+  closing(): StoreEntry | null {
+    return this.db.query({ sql: `SELECT ${COLUMNS} FROM base WHERE id = 2`, args: [] }, true).map(toEntry)[0] ?? null;
+  }
+
+  /** Undoes a close that nobody signed. Only while no later coordinator wrote anything. */
+  reopen(epoch: number, holder: string): void {
+    const sql = `UPDATE coordinator SET epoch = ?, holder = ?, renew_count = renew_count + 1 WHERE id = 1 AND epoch = ? AND holder = ''
+      AND NOT EXISTS (SELECT 1 FROM entries WHERE epoch > ?) AND NOT EXISTS (SELECT 1 FROM base WHERE epoch > ?)`;
+    this.db.execute([{ sql, args: [epoch, holder, epoch + 1, epoch, epoch] }]);
   }
 
   head(): number {
@@ -191,7 +210,7 @@ export class StoreCommitter {
     readonly me: string,
     /** Writes fail at once, without asking the store, while the lease isn't held. */
     private readonly leads: () => boolean,
-    private readonly sign: Sign,
+    readonly sign: Sign,
   ) {}
 
   /** Before a write: everything the store has is here. */
@@ -239,7 +258,7 @@ function setPosition(k: ClusterKernel, seq: number, hash: string): void {
   k.setMeta("local.store.hash", hash);
 }
 
-function signedEntry(k: ClusterKernel, body: unknown, kind: "entry" | "base", seq: number, epoch: number, holder: string, sign: Sign): { entry: StoreEntry; hash: string } {
+function signedEntry(k: ClusterKernel, body: unknown, kind: "entry" | "base" | "close", seq: number, epoch: number, holder: string, sign: Sign): { entry: StoreEntry; hash: string } {
   const e = { seq, epoch, holder, body: JSON.stringify(body), prev: storeHash(k) };
   const text = entryText(k.clusterId ?? "", kind, e);
   return { entry: { ...e, signature: sign(text) }, hash: hashHex(text) };
@@ -340,10 +359,17 @@ export function shortenStore(k: ClusterKernel, me: string, sign: Sign, after = 1
 export function unreplicate(k: ClusterKernel, me: string, closed = false): void {
   const c = k.committer;
   if (!c) return;
-  if (closed) c.catchUp();
-  else {
+  const epoch = coordinatorEpoch(k);
+  if (closed) {
+    c.catchUp();
+    const p = c.store.closing();
+    if (p?.seq !== storeSeq(k) || p.prev !== storeHash(k) || p.epoch !== epoch || p.holder !== me || !verify(entryText(k.clusterId ?? "", "close", p), p.signature, k.device(me)?.publicKey ?? "")) {
+      c.store.reopen(epoch, me);
+      throw new ClusterError("not-closed", "A voter says that this device closed the cluster's store, and it didn't. It goes on.", 409);
+    }
+  } else {
     c.begin();
-    c.store.close(coordinatorEpoch(k), me);
+    c.store.close(signedEntry(k, {}, "close", storeSeq(k), epoch, me, c.sign).entry);
   }
   k.committer = k.db.hooks = null;
   k.db.transaction(() => {
@@ -430,10 +456,11 @@ function takeBase(k: ClusterKernel, e: StoreEntry, trust: StoreTrust): void {
   });
 }
 
-/** Makes this copy the coordinator's kernel in `epoch`, which this device just got from the store. */
-export function takeOver(k: ClusterKernel, store: KernelStore, epoch: number, me: { id: string; publicKey: string }, leads: () => boolean, sign: Sign): void {
+/** Makes this copy the coordinator's kernel in `epoch`, which this device just got from the store. `revoked`: the keys it
+ *  heard were removed, which a voter may have kept out of the store. */
+export function takeOver(k: ClusterKernel, store: KernelStore, epoch: number, me: { id: string; publicKey: string }, leads: () => boolean, sign: Sign, revoked: string[] = []): void {
   const d = k.device(me.id);
-  if (!hasStoreCopy(k) || !d || d.state === "removed" || d.publicKey !== me.publicKey || k.isKeyRevoked(me.publicKey)) {
+  if (!hasStoreCopy(k) || !d || d.state === "removed" || d.publicKey !== me.publicKey || k.isKeyRevoked(me.publicKey) || revoked.includes(me.publicKey)) {
     throw new ClusterError("no-copy", "This device has no copy of the cluster to go on from.", 404);
   }
   const c = new StoreCommitter(k, store, epoch, me.id, leads, sign);
@@ -464,7 +491,11 @@ export function takeOver(k: ClusterKernel, store: KernelStore, epoch: number, me
     k.db.exec("DELETE FROM meta WHERE key = 'local.deposed'");
     k.setMeta("local.log", log);
     setPosition(k, seq, hash);
-    k.bumpEpoch();
+    const next = k.bumpEpoch(), known = new Set(k.revokedKeys());
+    for (const key of [...new Set(revoked)].sort().filter((r) => !known.has(r))) {
+      const id = k.devices(true).find((x) => x.publicKey === key)?.id ?? clientsOf(k).find((x) => x.publicKey === key)?.id ?? "unknown";
+      drop(k, { deviceId: id, publicKey: key }, next, Date.now());
+    }
     // It votes on, and the tabs that may move are copied to it again.
     const old = last ? k.device(last) : null;
     k.setMeta("standby", last === me.id ? standby : old && old.state !== "removed" ? old.id : "");

@@ -356,7 +356,7 @@ export class ClusterVoting {
       copy.db.prepare("VACUUM INTO ?").run(next);
       const k = ClusterKernel.open(next);
       try {
-        store.takeOver(k, this.store.store, epoch, { id: m.deviceId, publicKey: key.publicKey }, () => seat.leads, (text) => sign(text, key.secretKey));
+        store.takeOver(k, this.store.store, epoch, { id: m.deviceId, publicKey: key.publicKey }, () => seat.leads, (text) => sign(text, key.secretKey), m.revoked);
         // Everything is in the one file afterwards.
         k.db.exec("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode=DELETE;");
       } finally {
