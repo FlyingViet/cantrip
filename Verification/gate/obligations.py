@@ -775,10 +775,12 @@ RELEASE_STUBS = {
     "bin/make": 'touch made; mkdir -p .build/home-window/CantripHomeWindow.bundle',
     "bin/swift": "echo .build/bin",
     "bin/security": 'echo "  1) 0000000000000000000000000000000000000000 \\"Developer ID Application: Test\\""',
-    "bin/codesign": 'for last; do :; done; case " $* " in *" --sign "*) [ ! -d "$last/Contents/MacOS" ] || printf signed >> "$last/Contents/MacOS/Cantrip";; esac',
+    "bin/codesign": 'for last; do :; done; case "$last" in */cantrip-store) [ -e "$last" ] || { echo "$last: No such file" >&2; exit 1; };; esac; case " $* " in *" --sign "*) [ ! -d "$last/Contents/MacOS" ] || printf signed >> "$last/Contents/MacOS/Cantrip";; esac',
     "bin/hdiutil": 'for last; do :; done; printf image > "$last"',
     "Scripts/assemble-app.sh": 'mkdir -p "$1/Contents/MacOS" "$1/Contents/Resources"; printf binary > "$1/Contents/MacOS/Cantrip"; '
-                               'cp Info.plist "$1/Contents/Info.plist"',
+                               'cp Info.plist "$1/Contents/Info.plist"; [ ! -e .build/cluster-store/cantrip-store ] || '
+                               '{ mkdir -p "$1/Contents/Helpers"; cp .build/cluster-store/cantrip-store "$1/Contents/Helpers/"; }',
+    "Scripts/cluster-store": '[ "$*" = --store ] && mkdir -p .build/cluster-store && printf store > .build/cluster-store/cantrip-store',
     "Scripts/cluster-contract-replay": "exit 0",
 }
 # Another release can't share a cluster with this one.
@@ -828,21 +830,23 @@ def release_build_vouched(root: Path) -> Result:
     oid, script = "exec-release-build-carries-stamp", (root / "Scripts" / "release-mac.sh").read_text()
     without = "".join(line for line in script.splitlines(True) if "Scripts/verify-gate" not in line)
     unrecorded = "".join(line for line in script.splitlines(True) if "--record-build" not in line)
+    storeless = "".join(line for line in script.splitlines(True) if not line.startswith("Scripts/cluster-store"))
     try:
         good, blocked = release_build_problem(root, script), release_build_problem(root, script, stamped=False)
         broken = release_build_problem(root, script, stubs=RELEASE_REPLAY_FAILS)
         bug, half = release_build_problem(root, without), release_build_problem(root, unrecorded)
+        bare = release_build_problem(root, storeless)
     except (OSError, subprocess.SubprocessError) as error:
         return Result(oid, "DIFFERENTIAL", False, f"release-mac.sh could not be run: {error}")
     passed = good is None and blocked == "refused before compiling" and "nothing compiled" in (broken or "")
-    caught = "no verification stamp" in (bug or "") and "no build record" in (half or "")
+    caught = "no verification stamp" in (bug or "") and "no build record" in (half or "") and "cantrip-store: No such file" in (bare or "")
     return Result(
         oid, "DIFFERENTIAL", passed,
         "the real release-mac.sh, with signing and compiling stubbed, makes an app that passes the restart check, and "
         "compiles nothing for sources without a stamp or that break the cluster contract" if passed
         else f"stamped sources: {good}; unstamped sources: {blocked}; broken contract: {broken}",
-        Control("the script as it was, without the gate's steps, and one that never records the signed binary", caught,
-                f"{bug}; {half}"))
+        Control("the script as it was, without the gate's steps, one that never records the signed binary, and one that "
+                "never builds the cluster store", caught, f"{bug}; {half}; {bare}"))
 
 
 def cluster_commands_routed(root: Path) -> Result:
