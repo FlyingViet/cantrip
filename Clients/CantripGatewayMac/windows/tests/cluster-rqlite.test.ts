@@ -1,6 +1,7 @@
 // The store's client: questions that wait for their answer without the event loop, and what counts as no answer.
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
@@ -129,6 +130,47 @@ describe("the store's client", () => {
     expect(await gone.isReady()).toBe(false);
     expect(Date.now() - asked).toBeLessThan(1_000);
   }, 20_000);
+});
+
+const STORE = process.env.CANTRIP_STORE_BINARY;
+describe.skipIf(!STORE)("three real stores", () => {
+  it("take every change once while the lead goes from one to the next", async () => {
+    const ports = await Promise.all(Array.from({ length: 6 }, () => new Promise<number>((r) => {
+      const s = createServer().listen(0, "127.0.0.1", () => {
+        const { port } = s.address() as { port: number };
+        s.close(() => r(port));
+      });
+    })));
+    const folder = mkdtempSync(join(tmpdir(), "cantrip-stores-")), ids = ["desk-a", "desk-b", "desk-c"];
+    const children = ids.map((id, i) =>
+      spawn(STORE!, ["-node-id", id, "-http-addr", `127.0.0.1:${ports[i]}`, "-raft-addr", `127.0.0.1:${ports[i + 3]}`, "-bootstrap-expect", "3", "-join", ports.slice(3).map((p) => `127.0.0.1:${p}`).join(","), join(folder, id)], { stdio: "ignore" }));
+    try {
+      const stores = ids.map((_, i) => new RqliteDatabase(ports[i], "pw")), add = { sql: "UPDATE n SET v = v + 1", args: [] };
+      for (const from = Date.now(); !(await Promise.all(stores.map((s) => s.isReady()))).every(Boolean); await new Promise((r) => setTimeout(r, 200))) expect(Date.now() - from).toBeLessThan(30_000);
+      stores[0].execute([{ sql: "CREATE TABLE n (v INTEGER)", args: [] }, { sql: "INSERT INTO n VALUES (0)", args: [] }]);
+      let taken = 0, moves = 0;
+      const refused: string[] = [];
+      for (let i = 0; i < 40; i++) {
+        const moving = Promise.all(stores.map((s) => s.handOver(ids[i % 3]).catch(() => false)));
+        await new Promise((r) => setTimeout(r, i % 8));
+        const writes = stores.map((s) => s.lease.execute([add]).then(() => void taken++, (e: Error) => void refused.push(e.message)));
+        try {
+          stores[i % 3].execute([add]);
+          taken++;
+        } catch (e) {
+          refused.push((e as Error).message);
+        }
+        await Promise.all(writes);
+        moves += (await moving).filter(Boolean).length;
+      }
+      expect(refused).toEqual([]);
+      expect(moves).toBeGreaterThan(20);
+      expect(stores[0].query({ sql: "SELECT v FROM n", args: [] }, true)).toEqual([[taken]]);
+    } finally {
+      await Promise.all(children.map((c) => new Promise((r) => (c.once("exit", r), c.kill("SIGKILL")))));
+      rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
+    }
+  }, 90_000);
 });
 
 describe("a store that an earlier run left behind", () => {
