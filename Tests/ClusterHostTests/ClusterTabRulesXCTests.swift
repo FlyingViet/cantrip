@@ -650,4 +650,40 @@ final class ClusterTabRulesXCTests: XCTestCase {
         XCTAssertFalse(removed.isStreaming)
         XCTAssertEqual([removed, manager.homeSession].map { $0.messages.filter { $0.role == .user }.count + $0.queued.count }, [0, 0], "neither the stopped tab nor Home goes on: \([removed, manager.homeSession].map { $0.messages.map(\.text) + $0.queued.map(\.text) })")
     }
+
+    // MARK: Rows of tabs other devices run
+
+    /// A device that takes over lists the lost device's tabs from what it knows, which may be a title only. The iPhone, iPad and
+    /// Mac apps read the list as a whole: one row without a value they need left them without any tab until that device came back.
+    func testATabItsDeviceNeverDescribedHasEverythingTheAppsNeed() throws {
+        let models = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Clients/CantripIOS/Sources/Remote/CantripRemoteModels.swift")
+        let type = try XCTUnwrap(String(contentsOf: models, encoding: .utf8).components(separatedBy: "struct CantripRemoteSession: Decodable").last?.components(separatedBy: "\n}").first)
+        // Stored, not optional and without a value of its own.
+        let needed = type.split(separator: "\n").compactMap { line -> (String, String)? in
+            let words = line.split(separator: " ")
+            guard line.hasPrefix("    let ") || line.hasPrefix("    var "), words.count == 3, words[1].hasSuffix(":"), !words[2].hasSuffix("?") else { return nil }
+            return (String(words[1].dropLast()), String(words[2]))
+        }
+        XCTAssertEqual(Set(needed.map(\.0)), ["id", "title", "workdir", "isStreaming", "canResume", "councilMode", "queuedCount"], "control: what the apps' type needs")
+        let bare: [String: Any] = ["title": "Tab on desk-b", "customTitle": "", "isStreaming": false]
+        let own: [String: Any] = ["title": "Its own", "workdir": "/repo", "isStreaming": true, "canResume": true, "councilMode": true, "queuedCount": 2]
+        let (unknown, known) = (UUID(), UUID())
+        TabPlacements.setAway([unknown: .init(deviceID: "b", deviceName: "desk-b", index: 0, online: false, row: bare),
+                               known: .init(deviceID: "b", deviceName: "desk-b", index: 1, row: own)])
+        defer { TabPlacements.setAway([:]) }
+        let rows = TabPlacements.merge(into: [])
+        XCTAssertEqual(rows.compactMap { $0["id"] as? String }, [unknown.uuidString, known.uuidString])
+        for row in rows {
+            for (name, type) in needed {
+                switch type {
+                case "String": XCTAssertTrue(row[name] is String, name)
+                case "Bool": XCTAssertTrue(row[name] is Bool, name)
+                case "Int": XCTAssertTrue(row[name] is Int, name)
+                default: XCTFail("\(name) is a \(type): say here what a tab without one has")
+                }
+            }
+        }
+        XCTAssertEqual(rows.first?["title"] as? String, "Tab on desk-b")
+        XCTAssertEqual((own as NSDictionary).filter { (rows.last?[$0.key as? String ?? ""] as? NSObject) != ($0.value as? NSObject) }.count, 0, "what its device said stays")
+    }
 }

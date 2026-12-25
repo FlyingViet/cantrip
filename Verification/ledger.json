@@ -240,7 +240,7 @@
   "suite-cluster-witness": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "go vet and go test of cantrip-witness with three real stores: joins only as a witness, refuses work, roles, secrets, another signer's list and an older one, follows the next coordinator, erases itself when removed; a skipped test fails it"},
   "contract-standby-hang-up-is-noticed": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "both hosts drop a standby's waiting request when its connection closes, so a main device that handed over live asks at once and steps down"},
   "contract-windows-stopped-host-stays-stopped": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "a Windows host that has stopped starts neither its member nor its kernel again when a check-in's answer arrives after that"},
-  "suite-cluster-tab-rules": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterTabRulesXCTests: what pins a tab, what counts as a running benchmark, a tool server's paths on another Mac, what the relay believes, that no copy from before a private action is kept or gone on from, that an event number no tab has is refused, that a tab can't turn private while its copy is on its way, that a tab pinned after a take-over still asks about what was done before, that a tab which may run nothing here loses its waits and steps, and that copies of more tabs than there are cores leave a thread for the heartbeat"},
+  "suite-cluster-tab-rules": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterTabRulesXCTests: what pins a tab, what counts as a running benchmark, a tool server's paths on another Mac, what the relay believes, that no copy from before a private action is kept or gone on from, that an event number no tab has is refused, that a tab can't turn private while its copy is on its way, that a tab pinned after a take-over still asks about what was done before, that a tab which may run nothing here loses its waits and steps, that copies of more tabs than there are cores leave a thread for the heartbeat, and that a tab its device never described has every value the apps need to read the list (seen failing without those values)"},
   "suite-process-input": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ProcessRunnerInputXCTests: twice as many commands as cores, started together on the shared worker threads, each get their input; an input larger than a pipe arrives whole, and one that is never read harms nothing"},
   "contract-two-device-sleep-between-steps": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the test of a device that falls asleep stops it only when all the steps it may do are done and copied, never while it asks for the next one"},
   "contract-tests-ignore-earlier-tests-tabs": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "tests that count what Home was told, or what holds a restart, start without the conversations and tabs that earlier tests of the same process saved"},
@@ -1325,6 +1325,23 @@
     "suite-cluster-workspace",
     "suite-cluster-tab-rules",
     "suite-cluster-parity"
+   ]
+  },
+  {
+   "id": "takeover-list-unreadable",
+   "title": "After a takeover the iPhone, iPad and Mac apps could show no tab at all while the lost device was away: its tabs were listed with a title only, and those apps couldn't read a list with such a row",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "unresolved",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-25: found by killing a coordinator with real apps beside it. The iPad, and in another run the Mac app, got no usable answer for 90 s after the second takeover, while the new coordinator answered each of their requests with 200. Its list held a tab of the lost device that it had never had a description of. A tab switched to Private while it ran on another device was listed the same way. Browsers and the Windows app read the list without these values."
+   },
+   "obligations": [
+    "suite-cluster-tab-rules"
    ]
   },
   {
@@ -2421,6 +2438,7 @@
    "evidence": "2026-12-22: ClusterTwoDevicesXCTests with two processes and two homes. 2026-12-23: the same for working moves, a lost, sleeping or drained device, automatic placement and the memory measurement. The clients' replay of the recorded turn (CantripClusterStreamTests on the iPhone simulator and in the Home window's suite, tests/cluster-stream.test.ts) passes by hand and runs outside the stamp.",
    "closes_when": "Both Macs run a build with this, Scripts/mcp-copy-servers has run, a test tab completes a turn on the Studio, the owner moves a tab there and back from the iPhone, automatic placement puts a new coding tab on the Studio while no benchmark runs, and cantrip cluster memory reports the goal met over 24 hours."
   },
+  {"id": "takeover-list-unreadable-pending-install", "entry": "takeover-list-unreadable", "kind": "external wait", "summary": "The installed host still lists such a tab with a title only.", "evidence": "2026-12-25: not in an installed build yet.", "closes_when": "A host with this change is installed."},
   {"id": "cluster-services-pending-install", "entry": "cluster-services", "kind": "external wait", "summary": "Not installed on either Mac, and no real service has moved: the tests use stand-ins for the Builds page and the operations board, with both hosts on one computer. A Windows host keeps the registry and shows the pages but runs no services.", "evidence": "2026-12-23: ClusterServicesTwoDevicesXCTests with two processes and two homes.", "closes_when": "Both Macs run a build with this, the owner's Builds page is registered as a service, and draining its device keeps the page at the same address with the same builds."},
   {"id": "cluster-services-coordinator-dies", "entry": "cluster-services", "kind": "open gap", "summary": "A service's address is on the coordinator. When the coordinator itself fails, not drains, its services stop answering until it is back: that takeover is phase 3.", "evidence": "docs/distributed-control-plane.md, section 16, phase 4.", "closes_when": "Phase 3's coordinator failover is built and a test kills the coordinator with a service on it."},
   {"id": "cluster-upgrade-pending-install", "entry": "cluster-upgrade", "kind": "external wait", "summary": "No real device was upgraded this way: the tests run three hosts on one computer, without the menu bar app's own restart through Launch Services and launchd.", "evidence": "2026-12-23: ClusterUpgradeRolloutXCTests with three processes and three homes.", "closes_when": "Both Macs run a build with this, and after the owner's go an upgrade reaches both with a turn running on each."},

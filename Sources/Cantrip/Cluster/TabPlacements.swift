@@ -151,6 +151,10 @@ enum TabPlacements {
         return (try? JSONSerialization.data(withJSONObject: json, options: [.withoutEscapingSlashes])) ?? body
     }
 
+    /// What every tab's row has. A tab whose device hasn't described it to this one yet has only a title, and the iPhone,
+    /// iPad and Mac apps can't read a list in which one row lacks any of these.
+    nonisolated(unsafe) private static let blank: [String: Any] = ["title": "", "workdir": "", "isStreaming": false, "canResume": false, "councilMode": false, "queuedCount": 0]
+
     /// The coordinator's tab list with the tabs other devices run, each where it was.
     static func merge(into rows: [[String: Any]]) -> [[String: Any]] {
         guard active else { return rows }
@@ -158,7 +162,7 @@ enum TabPlacements {
         guard !tabs.isEmpty else { return rows }
         var out = rows
         for (id, tab) in tabs.sorted(by: { ($0.value.index, $0.key.uuidString) < ($1.value.index, $1.key.uuidString) }) {
-            var row = tab.row
+            var row = blank.merging(tab.row) { $1 }
             row["id"] = id.uuidString
             mark(&row, tab, said[id])
             if !tab.online {
