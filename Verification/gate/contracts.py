@@ -798,6 +798,16 @@ CONTRACTS = [
          '"store not ready"])', '"store not ready", "leadership lost while committing log"])'),
     ),
     Contract(
+        "contract-a-pin-removes-the-copy-at-once",
+        "a tab that may not leave its device any more tells the copier at once, also while a copy is on its way, so an "
+        "earlier copy doesn't wait for the time of the next one; the two-device test sets that a minute away and waits ten seconds",
+        [("Sources/Cantrip/Cluster/TabPin.swift", ["_ = known.insert(id) }\n        TabShipper.progressed(id, now: true)"]),
+         ("Sources/Cantrip/Cluster/TabShipping.swift", ["return tabs[id]?.next == .distantPast", "if !again || hurry { pump() }"]),
+         ("Tests/ClusterHostTests/ClusterTwoDevicesXCTests.swift",
+          ['change(id, ["copies": 60, "private": false])', 'wait("that copy to go", seconds: 10)'])],
+        ("Sources/Cantrip/Cluster/TabPin.swift", "TabShipper.progressed(id, now: true)", ""),
+    ),
+    Contract(
         "contract-standby-hang-up-is-noticed",
         "both hosts drop a standby's waiting request when its connection closes, so the main device asks at once whether the standby took over; both live hand-over tests allow 15 seconds",
         [("Sources/Cantrip/Cluster/StandbyFeed.swift", ["onGone? { [weak self] in self?.forget(mine.id) }"]),

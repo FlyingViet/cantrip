@@ -95,13 +95,15 @@ final class TabShipper: @unchecked Sendable {
             if e?.code == "not-found" { lock.withLock { silentUntil = Date().addingTimeInterval(3_600) } } // An older coordinator.
             Log.write("cluster-ship: \(id.uuidString.prefix(8)) not copied: \(e?.code ?? (error as? ClusterWorkspace.Failure)?.code ?? error.localizedDescription)")
         }
-        lock.withLock {
+        // Told to hurry while this copy was on its way. The next attempt sets a time again, so this can't go round.
+        let hurry = lock.withLock { () -> Bool in
             tabs[id]?.task = nil
             if again { tabs[id]?.due = true }
             // A large project takes at most a tenth of the time.
             if tabs[id]?.next != .distantPast { tabs[id]?.next = began.addingTimeInterval(max(everySeconds, 10 * Date().timeIntervalSince(began))) }
+            return tabs[id]?.next == .distantPast
         }
-        if !again { pump() }
+        if !again || hurry { pump() }
     }
 
     private func ask(_ body: [String: Any], seconds: Double = 90) async throws -> [String: Any] {

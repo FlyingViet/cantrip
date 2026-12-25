@@ -949,7 +949,8 @@ final class ClusterTwoDevicesXCTests: TwoDevicesTestCase {
         try await change(id, ["private": true])
         try await wait("the copy to go") { self.ship(id) == nil }
         try lose("ship!")
-        try await change(id, ["private": false])
+        // The next copy is due in a minute: a pin doesn't wait for that.
+        try await change(id, ["copies": 60, "private": false])
         try await wait("a copy whose answer is lost") { self.ship(id) != nil }
         try await change(id, ["pin": "It read Mail, which stays on this device."])
         try await wait("that copy to go", seconds: 10) { self.ship(id) == nil }

@@ -21,6 +21,7 @@ enum TabPin {
         // Written first: whoever finds it known must also find the reason.
         if self.reason(id) == nil { UserDefaults.standard.set(reason, forKey: TabDefaults.devicePin(id)) }
         lock.withLock { _ = known.insert(id) }
+        TabShipper.progressed(id, now: true) // An earlier copy on the main device or the standby goes now, not when the next one is due.
     }
 
     /// The device this tab came from checked everything up to `date`.
