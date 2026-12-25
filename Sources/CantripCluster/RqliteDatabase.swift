@@ -53,8 +53,18 @@ public final class RqliteDatabase: StoreDatabase, @unchecked Sendable {
         })
         // A whole kernel takes longer than one entry.
         let seconds = body.count > 262_144 ? 15.0 : 2.5
-        let (data, status) = try send("POST", "\(path)&timeout=\(Int(seconds * 1000) - 300)ms", body, seconds: seconds)
-        guard status == 200, let list = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["results"] as? [[String: Any]], list.count == statements.count || path.hasPrefix("/db/query") else {
+        func ask() throws -> (Data, Int) { try send("POST", "\(path)&timeout=\(Int(seconds * 1000) - 300)ms", body, seconds: seconds) }
+        var (data, status) = try ask()
+        // Nothing was written, and while one voter hands over to another (about 50 ms) that is over at once.
+        for _ in 1..<6 where path.hasPrefix("/db/execute") && status == 503 && String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == "leader not found" {
+            Thread.sleep(forTimeInterval: 0.05)
+            (data, status) = try ask()
+        }
+        let answer = status == 200 ? (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] : nil
+        // When the voter that leads is lost, the store says 200 with an error beside no results: that isn't an answer,
+        // least of all "no rows".
+        if let e = answer?["error"] as? String { throw Failure(description: String(e.prefix(200))) }
+        guard let list = answer?["results"] as? [[String: Any]], list.count == statements.count else {
             throw Failure(description: "the store answered \(status)")
         }
         for r in list { if let e = r["error"] as? String { throw Failure(description: e) } }
@@ -79,6 +89,23 @@ public final class RqliteDatabase: StoreDatabase, @unchecked Sendable {
 
     /// Whether it has joined the others and knows a leader.
     public var isReady: Bool { (try? send("GET", "/readyz", nil, seconds: 1.5))?.1 == 200 }
+
+    /// This voter's own name, and the voter that leads the store.
+    private func who() throws -> (me: String, leader: String)? {
+        let (data, status) = try send("GET", "/status", nil, seconds: 1.5)
+        guard status == 200, let store = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["store"] as? [String: Any], let me = store["node_id"] as? String else { return nil }
+        return (me, (store["leader"] as? [String: Any])?["node_id"] as? String ?? "")
+    }
+    public var leader: String? { ((try? who()) ?? nil)?.leader }
+
+    /// The voters elect any of themselves to order the writes, and losing that one stops them for some seconds. So it is
+    /// best the coordinator, without which nothing is written anyway. Only the one that has the part can pass it on.
+    public func handOver(to id: String) throws -> Bool {
+        guard let now = try who(), now.leader == now.me, now.me != id else { return false }
+        let (_, said) = try send("POST", "/leader?wait&timeout=1500ms", JSONSerialization.data(withJSONObject: ["id": id]), seconds: 2)
+        guard said == 200 else { throw Failure(description: "the store answered \(said)") }
+        return true
+    }
 
     /// The other voters forget this one.
     public func remove(_ id: String) throws {

@@ -128,6 +128,15 @@ final class ClusterVotersTwoDevicesXCTests: TwoDevicesTestCase {
         let me = me
         try await convert()
         XCTAssertTrue(host.withKernel { $0.isReplicated }!)
+        // Whichever voter leads the store, it is the coordinator again soon, so losing another one stops no change.
+        let store = host.voting.store
+        try await wait("the coordinator to lead the store", seconds: 20) { store.leader == me }
+        for voter in ["witness", other] {
+            XCTAssertTrue(try store.handOver(to: voter))
+            XCTAssertFalse(try store.handOver(to: voter), "only the one that leads can")
+            try await wait("\(voter) to lead the store") { store.leader == voter }
+            try await wait("\(voter) to hand it back", seconds: 20) { store.leader == me }
+        }
         try hold("before")
         let moved = try newTab("runs-there")
         try await TabMoves.shared.move(moved.id, to: other)

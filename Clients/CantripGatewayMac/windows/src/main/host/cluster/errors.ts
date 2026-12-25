@@ -4,7 +4,9 @@ export class ClusterError extends Error {
     readonly code: string,
     message: string,
     readonly status = 400,
+    /** For logs: what went wrong underneath. */
+    cause?: unknown,
   ) {
-    super(message);
+    super(message, cause === undefined ? undefined : { cause });
   }
 }

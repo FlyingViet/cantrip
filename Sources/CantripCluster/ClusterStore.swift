@@ -458,6 +458,9 @@ public struct CoordinatorLease: Sendable {
         if row != seen { (seen, since) = (row, now) }
     }
 
+    /// Another device renewed it just now.
+    public func isRenewed(_ now: Double) -> Bool { seen?.holder.isEmpty == false && now - since < 2 * Self.renewEvery }
+
     public func next(_ now: Double) -> Step {
         if let epoch { return now - renewed >= Self.renewEvery ? .renew(epoch: epoch) : .wait }
         guard let place, let seen, !seen.holder.isEmpty, now - since >= Self.length + Self.delayPerRank * Double(place) else { return .wait }

@@ -23,11 +23,13 @@ final class ClusterVoting: @unchecked Sendable {
 
     // On the queue only.
     private var replica: ClusterKernel?
-    private var waitingSince: UInt64?, shortened: UInt64 = 0, wrote: (text: String, at: UInt64) = ("", 0), problem = ""
+    private var waitingSince: UInt64?, shortened: UInt64 = 0, handed: UInt64 = 0, wrote: (text: String, at: UInt64) = ("", 0), problem = ""
 
     /// How long the first voters may take to get their stores ready before everything goes back.
     static let conversionMs: UInt64 = 120_000
     private static let freshMs: UInt64 = 15_000
+    /// How often a voter asks whether it leads the store.
+    private static let handOverMs: UInt64 = 5_000
 
     var store: VoterStore {
         lock.withLock {
@@ -241,7 +243,14 @@ final class ClusterVoting: @unchecked Sendable {
             if copy.copied == nil, !lock.withLock({ own.ready }) { return }
             let event = seat.watch(copy, trust: trust, place: copy.succession(of: m.deviceId))
             if let problem = seat.problem { note("This device can't follow the cluster's store: \(problem)") }
-            guard case .took(let epoch) = event else { return }
+            guard case .took(let epoch) = event else {
+                // Not to one that is gone: the voters would wait for it, when they are to agree on the next.
+                guard lock.withLock({ own.ready }), seat.isRenewed, clock() - handed > Self.handOverMs else { return }
+                handed = clock()
+                return attempt("The store couldn't be handed to the coordinator") {
+                    if try store.handOver(to: m.coordinatorId) { Log.write("cluster-voter: \(m.coordinatorId) leads the store from now on") }
+                }
+            }
             do { try takeOver(copy, epoch: epoch, m, seat) } catch {
                 seat.failed()
                 Log.write("cluster-voter: this device got the lease for epoch \(epoch) but couldn't take over: \((error as? ClusterError)?.message ?? "\(error)")")

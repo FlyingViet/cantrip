@@ -171,6 +171,11 @@ final class VoterStore: @unchecked Sendable {
         return (r.generation, database?.isReady ?? false)
     }
 
+    /// This voter passes the store's own lead on to the coordinator, if it has it.
+    func handOver(to id: String) throws -> Bool { try database?.handOver(to: id) ?? false }
+
+    var leader: String? { database?.leader }
+
     func forget(_ id: String) throws {
         guard let database else { throw KernelStore.unavailable }
         try database.remove(id)

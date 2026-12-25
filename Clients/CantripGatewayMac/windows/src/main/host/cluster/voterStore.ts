@@ -242,6 +242,11 @@ export class VoterStore {
     return { generation: r?.generation ?? 0, ready: (await this.database?.isReady()) ?? false };
   }
 
+  /** This voter passes the store's own lead on to the coordinator, if it has it. */
+  async handOver(to: string): Promise<boolean> {
+    return (await this.database?.handOver(to)) ?? false;
+  }
+
   async forget(id: string): Promise<void> {
     await this.asked().remove(id);
   }

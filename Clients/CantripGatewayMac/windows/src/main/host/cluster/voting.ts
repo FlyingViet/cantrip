@@ -21,6 +21,8 @@ import { VoterStore, type VoterStoreOptions } from "./voterStore";
 /** How long the first voters may take to get their stores ready before everything goes back. */
 const CONVERSION_MS = 120_000;
 const FRESH_MS = 15_000;
+/** How often a voter asks whether it leads the store. */
+const HAND_OVER_MS = 5_000;
 
 export const voterFolder = (dir: string): string => join(dir, "voter");
 
@@ -68,6 +70,7 @@ export class ClusterVoting {
   private replica: ClusterKernel | null = null;
   private waitingSince: number | null = null;
   private shortened = -Infinity;
+  private handed = -Infinity;
   private wrote = { text: "", at: -Infinity };
   private problem = "";
   /** This device is to vote no more; done by the next step. */
@@ -321,7 +324,16 @@ export class ClusterVoting {
     const event = await seat.watch(copy, trustIn(m), voters.successionPlace(copy, m.deviceId));
     if (!this.timer || this.erasing || this.replica !== copy) return;
     if (seat.problem) this.note(`This device can't follow the cluster's store: ${seat.problem}`);
-    if (event.is !== "took") return;
+    if (event.is !== "took") {
+      // Not to one that is gone: the voters would wait for it, when they are to agree on the next.
+      if (this.own.ready && seat.lease.isRenewed(performance.now() / 1_000) && performance.now() - this.handed > HAND_OVER_MS) {
+        this.handed = performance.now();
+        await this.attempt("The store couldn't be handed to the coordinator", async () => {
+          if (await this.store.handOver(m.cluster!.coordinatorId)) this.d.log?.(`cluster-voter: ${m.cluster!.coordinatorId} leads the store from now on`);
+        });
+      }
+      return;
+    }
     try {
       this.takeOver(copy, event.epoch, m, seat);
     } catch (e) {

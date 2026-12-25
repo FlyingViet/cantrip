@@ -49,6 +49,13 @@ const hold = (h: TestHost, reason: string) => h.kernel.setHold({ scope: "cluster
 const reasons = (h: TestHost) => h.kernel.holds(Date.now()).map((x) => x.reason).sort();
 const whole = (h: TestHost) => () => !!h.cluster.voting.status && isWhole(h.cluster.voting.status);
 const storeFolder = (h: TestHost) => join(h.dir, "cluster", "voter");
+/** The store of a voter, asked behind Cantrip's back. */
+const askStore = async (h: TestHost, path: string, body?: object): Promise<Response> => {
+  const r = JSON.parse(readFileSync(join(storeFolder(h), "running.json"), "utf8")) as { port: number; password: string };
+  return fetch(`http://127.0.0.1:${r.port}${path}`, { headers: { authorization: `Basic ${Buffer.from(`cantrip:${r.password}`).toString("base64")}`, "content-type": "application/json" }, ...(body ? { method: "POST", body: JSON.stringify(body) } : {}) });
+};
+const leaderOf = async (h: TestHost) => ((await (await askStore(h, "/status")).json()) as { store: { leader?: { node_id: string } } }).store.leader?.node_id;
+const handTo = async (h: TestHost, id: string) => (await askStore(h, "/leader?wait", { id })).status;
 const coordinates = (h: TestHost) => () => h.cluster.kernel()?.coordinatorId === h.name && h.cluster.voting.leads;
 const follows = (h: TestHost, other: TestHost) => () => h.cluster.member.membership()?.cluster?.coordinatorId === other.name && h.cluster.member.online;
 
@@ -165,8 +172,19 @@ describe.skipIf(!STORE)("three voters with Windows hosts", () => {
     hold(a, "before");
     expect(a.kernel.device("witness")).toMatchObject({ tier: "witness", roles: ["voter"], signins: {} });
 
-    // The witness is gone: everything goes on and says so. Then the owner replaces it.
+    // Whichever voter leads the store, it is the coordinator again soon. So nothing waits for an election when another
+    // one is lost: the witness is gone, and the very next change counts.
+    const leads = (id: string) => async () => (await leaderOf(a)) === id;
+    await within(leads("desk-a"), "the coordinator to lead the store");
+    expect(await handTo(a, "witness")).toBe(200);
+    await within(leads("witness"), "the witness to lead the store");
+    await within(leads("desk-a"), "the witness to hand it back", 20_000);
+    expect(await handTo(a, "desk-b")).toBe(200);
+    await within(leads("desk-b"), "desk-b to lead the store");
+    await within(leads("desk-a"), "desk-b to hand it back", 20_000);
     lose(w);
+    hold(a, "right after");
+    // Everything goes on and says so. Then the owner replaces it.
     await within(() => a.cluster.voting.status && !isWhole(a.cluster.voting.status), "the degraded state");
     hold(a, "without a witness");
     expect((await run(a, ["status"])).text).toContain("degraded, 2 of 3 voters · missing witness");
@@ -179,7 +197,7 @@ describe.skipIf(!STORE)("three voters with Windows hosts", () => {
     await a.kill();
     const took = await within(coordinates(b), "desk-b to take over", 40_000);
     expect(took).toBeLessThan(30_000);
-    expect(reasons(b)).toEqual(["before", "without a witness"]);
+    expect(reasons(b)).toEqual(["before", "right after", "without a witness"]);
     await a.start();
     await within(follows(a, b), "desk-a to follow");
     await within(whole(b), "three voters under desk-b");
@@ -189,7 +207,7 @@ describe.skipIf(!STORE)("three voters with Windows hosts", () => {
     expect(off.text).toContain("desk-b alone keeps the cluster's records");
     await within(() => !b.kernel.isReplicated && !existsSync(storeFolder(a)) && !existsSync(storeFolder(b)), "the stores to go");
     hold(b, "alone again");
-    expect(reasons(b)).toEqual(["alone again", "before", "without a witness"]);
+    expect(reasons(b)).toEqual(["alone again", "before", "right after", "without a witness"]);
     console.log(`two hosts and a witness: three voters after ${converted} ms, a witness replaced after ${replaced} ms, a new coordinator after ${took} ms`);
   }, 300_000);
 });

@@ -394,6 +394,30 @@ func TestThreeStores(t *testing.T) {
 	if a, b := execute(stores[1], "secret"), execute(stores[1], "wrong"); a != 200 || b != 401 {
 		t.Fatal("with the password ", a, ", without ", b)
 	}
+	// Whichever leads hands it over, and only that one can.
+	for _, to := range []string{"n1", "n2", "n0"} {
+		moved := 0
+		for _, s := range stores {
+			if done, err := s.handOver(to); err != nil {
+				t.Error("handing over to ", to, ": ", err)
+			} else if done {
+				moved++
+			}
+		}
+		if moved > 1 {
+			t.Error("handed over ", moved, " times to ", to)
+		}
+		status := 0
+		for end := time.Now().Add(time.Second); status != 200 && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+			status = execute(stores[1], "secret")
+		}
+		if status != 200 {
+			t.Error("nothing can be written after handing over to ", to, ": ", status)
+		}
+		if done, _ := stores[1].handOver(to); done {
+			t.Error(to, " didn't get it")
+		}
+	}
 	// A store with a certificate the others don't have never gets in.
 	stranger := &sidecar{dir: t.TempDir(), binary: binary, log: func(string, ...any) {}}
 	cert, _ := stranger.certificate()

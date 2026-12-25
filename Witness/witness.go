@@ -420,6 +420,14 @@ func (w *witness) exchange() string {
 		}
 	}
 	w.vote(m)
+	// Only now that the coordinator has answered: one that is gone couldn't take it.
+	if m.Plan != nil && w.beats%3 == 0 {
+		if done, err := w.store.handOver(m.Leader); err != nil {
+			w.log("the store can't be handed to %s: %v", m.Leader, err)
+		} else if done {
+			w.log("%s leads the store from now on", m.Leader)
+		}
+	}
 	return "ok"
 }
 

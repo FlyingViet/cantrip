@@ -255,6 +255,54 @@ func (s *sidecar) state() (generation int, ready bool) {
 	return generation, res.StatusCode == 200
 }
 
+// handOver passes the store's own lead on to the coordinator, if this voter has it: the voters elect any of themselves
+// to order the writes, and losing that one stops them for some seconds. Only the one that has the part can pass it on.
+func (s *sidecar) handOver(to string) (bool, error) {
+	s.mu.Lock()
+	generation, port, password := s.generation, s.port, s.password
+	s.mu.Unlock()
+	if generation == 0 || to == "" {
+		return false, nil
+	}
+	ask := func(method, path string, body io.Reader) (*http.Response, error) {
+		r, err := http.NewRequest(method, "http://127.0.0.1:"+strconv.Itoa(port)+path, body)
+		if err != nil {
+			return nil, err
+		}
+		r.SetBasicAuth("cantrip", password)
+		return (&http.Client{Timeout: 2 * time.Second}).Do(r)
+	}
+	res, err := ask("GET", "/status", nil)
+	if err != nil {
+		return false, err
+	}
+	defer res.Body.Close()
+	var said struct {
+		Store struct {
+			NodeID string `json:"node_id"`
+			Leader struct {
+				NodeID string `json:"node_id"`
+			} `json:"leader"`
+		} `json:"store"`
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&said); err != nil {
+		return false, err
+	}
+	if me := said.Store.NodeID; me == "" || me == to || said.Store.Leader.NodeID != me {
+		return false, nil
+	}
+	body, _ := json.Marshal(map[string]string{"id": to})
+	done, err := ask("POST", "/leader?wait&timeout=1500ms", strings.NewReader(string(body)))
+	if err != nil {
+		return false, err
+	}
+	defer done.Body.Close()
+	if done.StatusCode != 200 {
+		return false, fmt.Errorf("the store answered %d", done.StatusCode)
+	}
+	return true, nil
+}
+
 // lastLines passes on the store's own warnings, a line at a time and never more than one a second.
 type lastLines struct {
 	log  func(string, ...any)

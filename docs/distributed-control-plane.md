@@ -569,6 +569,13 @@ coordinator(epoch, holder, renew_count)
   device that wakes after a nap knows it must stop acting before it does anything.
 - **Preference.** Candidates wait a short delay ordered by a priority list, so
   the coordinator settles on the intended device and does not flap.
+- **The store's lead follows the coordinator.** Losing the voter that leads the
+  store stops every write for two to three seconds, until the others have elected
+  another. So a voter that finds itself leading hands that over to the
+  coordinator, without which nothing is written anyway (about 50 ms, in which a
+  write is tried again). Any other device, a witness too, can then be lost without
+  a pause. Nothing depends on it: until then, and with no coordinator, any voter
+  leads.
 
 The epoch is the **fencing token**:
 

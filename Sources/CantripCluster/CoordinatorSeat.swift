@@ -33,6 +33,9 @@ public final class CoordinatorSeat {
     /// May this device act as the coordinator right now? Asked before every write, from any thread.
     public var leads: Bool { lock.withLock { lease.leads(clock()) } }
 
+    /// Another device renewed it just now.
+    public var isRenewed: Bool { lock.withLock { lease.isRenewed(clock()) } }
+
     private func change(_ body: (inout CoordinatorLease) -> Void) { lock.withLock { body(&lease) } }
 
     /// The coordinator's step. Its kernel says in which epoch it coordinates.

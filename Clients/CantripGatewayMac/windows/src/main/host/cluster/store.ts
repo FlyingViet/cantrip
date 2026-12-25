@@ -56,7 +56,7 @@ const HEAD = "MAX(COALESCE((SELECT MAX(seq) FROM entries), 0), COALESCE((SELECT 
 const ROW = "SELECT epoch, holder, renew_count FROM coordinator WHERE id = 1";
 const COLUMNS = "seq, epoch, holder, body, prev, signature";
 
-const unavailable = () => new ClusterError("no-majority", "Most of the cluster's voters can't be reached, so nothing can change right now. Running work goes on.", 503);
+const unavailable = (cause?: unknown) => new ClusterError("no-majority", "Most of the cluster's voters can't be reached, so nothing can change right now. Running work goes on.", 503, cause);
 const deposed = () => new ClusterError("deposed", "Another device coordinates the cluster now.", 409);
 const behind = () => new ClusterError("behind", "The cluster's records just changed. Try again.", 503);
 const badEntry = (message: string) => new ClusterError("bad-entry", message, 409);
@@ -137,8 +137,8 @@ export class KernelStore {
           args: [e.seq, e.epoch, e.holder, e.body, e.prev, e.signature, e.epoch, e.holder, e.seq - 1],
         },
       ])[0];
-    } catch {
-      throw unavailable();
+    } catch (e) {
+      throw unavailable(e);
     }
     if (changed !== 1) throw this.refused(e.epoch, e.holder) === "mine" ? behind() : deposed();
   }
@@ -155,8 +155,8 @@ export class KernelStore {
         },
         { sql: `DELETE FROM entries WHERE seq <= ? AND ${MINE}`, args: [e.seq - keep, e.epoch, e.holder] },
       ])[0];
-    } catch {
-      throw unavailable();
+    } catch (e) {
+      throw unavailable(e);
     }
     if (changed !== 1 && this.refused(e.epoch, e.holder) === "other") throw deposed();
   }
@@ -204,8 +204,8 @@ export class StoreCommitter {
     let list: StoreEntry[];
     try {
       list = this.store.entries(storeSeq(this.k), true, 10_000);
-    } catch {
-      throw unavailable();
+    } catch (e) {
+      throw unavailable(e);
     }
     if (list.length) adoptOwn(this.k, list, this.epoch, this.me);
     this.uncertain = false;
@@ -529,6 +529,11 @@ export class CoordinatorLease {
     if (s?.epoch === row.epoch && s.holder === row.holder && s.renewals === row.renewals) return;
     this.seen = row;
     this.since = now;
+  }
+
+  /** Another device renewed it just now. */
+  isRenewed(now: number): boolean {
+    return this.seen !== null && this.seen.holder !== "" && now - this.since < 2 * RENEW_EVERY;
   }
 
   next(now: number): LeaseStep {

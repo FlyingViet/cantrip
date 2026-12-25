@@ -10,15 +10,20 @@ import { VoterStore } from "../src/main/host/cluster/voterStore";
 
 // In a thread of its own: this one stands still while it waits.
 const SERVER = `const { parentPort } = require("node:worker_threads");
+let handing = 0, leader = "desk-b";
 const server = require("node:http").createServer((req, res) => {
   let body = "";
   req.on("data", (d) => (body += d)).on("end", () => {
     const say = (status, json, ms = 0) => setTimeout(() => (res.writeHead(status), res.end(typeof json === "string" ? json : JSON.stringify(json))), ms);
     if (req.headers.authorization !== "Basic " + Buffer.from("cantrip:pw").toString("base64")) return say(401, "");
     if (req.url === "/readyz") return say(200, "ok");
-    if (req.url === "/status") return say(200, { store: { node_id: "desk-a" } });
+    if (req.url === "/status") return say(200, { store: { node_id: "desk-a", leader: { node_id: leader } } });
     if (req.method === "DELETE") return say(JSON.parse(body).id === "desk-b" ? 200 : 500, "");
+    if (req.url.startsWith("/leader")) return (leader = JSON.parse(body).id) === "desk-z" ? say(500, { error: "gone" }) : say(200, "");
     const all = JSON.parse(body), sql = all[0][0];
+    if (sql === "lead") return (leader = all[0][1]), say(200, { results: [{ rows_affected: 0 }] });
+    if (sql === "handing" && handing++ % 3 < 2) return say(503, "leader not found\\n");
+    if (sql === "lost") return say(200, { results: [], error: "dial tcp: connection refused" });
     if (sql === "late") return say(200, { results: [{ rows_affected: 99 }] }, 3200);
     if (sql === "bad") return say(200, { results: [{ error: "near bad: syntax error" }] });
     if (sql === "broken") return say(200, "not json");
@@ -53,12 +58,32 @@ describe("the store's client", () => {
   });
 
   it("takes nothing but a full answer for one", async () => {
-    for (const [text, why] of [["bad", "syntax error"], ["broken", "200"], ["leaderless", "503"], ["short", "something else"]]) {
+    for (const [text, why] of [["bad", "syntax error"], ["broken", "200"], ["leaderless", "503"], ["short", "something else"], ["lost", "connection refused"]]) {
       expect(() => db.execute([sql(text)]), text).toThrow(why);
       await expect(db.lease.execute([sql(text)]), text).rejects.toThrow(why);
     }
+    // Least of all "no rows": a coordinator would take its records for complete.
+    for (const [text, why] of [["short", "something else"], ["lost", "connection refused"]]) {
+      expect(() => db.query(sql(text), true), text).toThrow(why);
+      await expect(db.lease.query(sql(text), true), text).rejects.toThrow(why);
+    }
     expect(() => new RqliteDatabase(db.port, "guess").execute([sql("x")])).toThrow("401");
     expect(await new RqliteDatabase(db.port, "guess").nodeId()).toBeNull();
+  });
+
+  it("writes though one voter is just handing the lead to another", async () => {
+    expect(db.execute([sql("handing")])).toEqual([1]);
+    expect(await db.lease.execute([sql("handing")])).toEqual([1]);
+  });
+
+  it("hands the lead over only when it has it", async () => {
+    expect(await db.handOver("desk-c")).toBe(false); // desk-b leads.
+    db.execute([sql("lead", "desk-a")]);
+    expect(await db.handOver("desk-a")).toBe(false);
+    expect([await db.handOver("desk-c"), await db.handOver("desk-c")]).toEqual([true, false]);
+    db.execute([sql("lead", "desk-a")]);
+    await expect(db.handOver("desk-z")).rejects.toThrow("500");
+    expect(await new RqliteDatabase(1, "pw").handOver("desk-c")).toBe(false);
   });
 
   it("drops an answer whose question was given up", async () => {

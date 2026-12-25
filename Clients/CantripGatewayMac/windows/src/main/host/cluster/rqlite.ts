@@ -96,13 +96,21 @@ export class RqliteDatabase implements StoreDatabase {
   ) {
     this.auth = `Basic ${Buffer.from(`cantrip:${password}`).toString("base64")}`;
     this.lease = {
-      execute: async (s) => rowsChanged(s.length, await this.send(executing(s))),
+      execute: async (s) => {
+        for (let tries = LEADERLESS_TRIES; ; await new Promise((r) => setTimeout(r, LEADERLESS_MS))) {
+          const a = await this.send(executing(s));
+          if (!isLeaderless(a) || --tries <= 0) return rowsChanged(s.length, a);
+        }
+      },
       query: async (s, agreed) => values(await this.send(querying(s, agreed))),
     };
   }
 
   execute(statements: StoreStatement[]): number[] {
-    return rowsChanged(statements.length, this.wait(executing(statements)));
+    for (let tries = LEADERLESS_TRIES; ; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, LEADERLESS_MS)) {
+      const a = this.wait(executing(statements));
+      if (!isLeaderless(a) || --tries <= 0) return rowsChanged(statements.length, a);
+    }
   }
 
   query(statement: StoreStatement, agreed: boolean): StoreValue[][] {
@@ -114,14 +122,29 @@ export class RqliteDatabase implements StoreDatabase {
     return (await this.send({ method: "GET", path: "/readyz", body: "", ms: 1_500 })).status === 200;
   }
 
-  /** The store's own name for itself; null when something else answers, or nothing. */
-  async nodeId(): Promise<string | null> {
+  /** The store's own name for itself and which voter leads the store; null when something else answers, or nothing. */
+  private async who(): Promise<{ me: string; leader: string } | null> {
     const a = await this.send({ method: "GET", path: "/status", body: "", ms: 1_500 });
     try {
-      return a.status === 200 ? String((JSON.parse(a.text) as { store: { node_id: string } }).store.node_id) : null;
+      const s = a.status === 200 ? (JSON.parse(a.text) as { store: { node_id: string; leader?: { node_id?: string } } }).store : null;
+      return s && { me: String(s.node_id), leader: s.leader?.node_id ?? "" };
     } catch {
       return null;
     }
+  }
+
+  async nodeId(): Promise<string | null> {
+    return (await this.who())?.me ?? null;
+  }
+
+  /** The voters elect any of themselves to order the writes, and losing that one stops them for some seconds. So it is
+   *  best the coordinator, without which nothing is written anyway. Only the one that has the part can pass it on. */
+  async handOver(to: string): Promise<boolean> {
+    const now = await this.who();
+    if (!now || now.leader !== now.me || now.me === to) return false;
+    const a = await this.send({ method: "POST", path: "/leader?wait&timeout=1500ms", body: JSON.stringify({ id: to }), ms: 2_000 });
+    if (a.status !== 200) throw new Error(`the store answered ${a.status} ${a.text.slice(0, 200)}`);
+    return true;
   }
 
   /** The other voters forget this one. */
@@ -148,23 +171,29 @@ function posting(path: string, statements: StoreStatement[]): Pick<Ask, "method"
 const executing = (s: StoreStatement[]) => posting("/db/execute?transaction", s);
 const querying = (s: StoreStatement, agreed: boolean) => posting(`/db/query?level=${agreed ? "linearizable" : "none"}`, [s]);
 
+/** Nothing was written, and while one voter hands over to another (about 50 ms) that is over at once. */
+const LEADERLESS_TRIES = 6, LEADERLESS_MS = 50;
+const isLeaderless = (a: Answer): boolean => a.status === 503 && a.text.trim() === "leader not found";
+
 type Rows = Array<{ error?: string; rows_affected?: number; values?: StoreValue[][] }>;
 
-function results(a: Answer): Rows {
-  let list: Rows | undefined;
+/** One result for each statement. When the voter that leads is lost, the store says 200 with an error beside no results:
+ *  that isn't an answer, least of all "no rows". */
+function results(a: Answer, count: number): Rows {
+  let list: Rows | undefined, error: string | undefined;
   try {
-    if (a.status === 200) list = (JSON.parse(a.text) as { results?: Rows }).results;
+    if (a.status === 200) ({ results: list, error } = JSON.parse(a.text) as { results?: Rows; error?: string });
   } catch {
     /* below */
   }
-  if (!Array.isArray(list)) throw new Error(a.status ? `the store answered ${a.status}` : a.text);
+  if (error) throw new Error(String(error).slice(0, 200));
+  if (!Array.isArray(list)) throw new Error(a.status ? `the store answered ${a.status} ${a.text.slice(0, 100)}` : a.text);
   for (const r of list) if (r.error) throw new Error(r.error);
+  if (list.length !== count) throw new Error("the store answered something else");
   return list;
 }
 
 function rowsChanged(count: number, a: Answer): number[] {
-  const list = results(a);
-  if (list.length !== count) throw new Error("the store answered something else");
-  return list.map((r) => r.rows_affected ?? 0);
+  return results(a, count).map((r) => r.rows_affected ?? 0);
 }
-const values = (a: Answer): StoreValue[][] => results(a)[0]?.values ?? [];
+const values = (a: Answer): StoreValue[][] => results(a, 1)[0].values ?? [];
