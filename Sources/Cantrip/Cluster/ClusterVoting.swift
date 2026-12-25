@@ -178,7 +178,11 @@ final class ClusterVoting: @unchecked Sendable {
                 switch next {
                 case .none, .waiting: problem = ""
                 case .plan(let nodes):
-                    try host.withKernel { try $0.planVoters(nodes, signerId: me, sign: sign) }
+                    do { try host.withKernel { try $0.planVoters(nodes, signerId: me, sign: sign) } } catch {
+                        // The first list: trying it again every second would never end.
+                        if plan == nil { try host.withKernel { try $0.dropVoters() } }
+                        throw error
+                    }
                     Log.write("cluster-voter: a new list of \(nodes.count) voters: \(nodes.map(\.id).joined(separator: ", "))")
                 case .replicate:
                     try host.withKernel { k in
@@ -303,7 +307,10 @@ final class ClusterVoting: @unchecked Sendable {
 
     /// On the coordinator, with its kernel held: what a voter says, and what it should do next.
     func heard(_ id: String, _ json: Any?, _ k: ClusterKernel) -> [String: Any]? {
-        let said = Self.object(VoterReport.self, json), plan = k.voterPlan
+        var said = Self.object(VoterReport.self, json)
+        // Each speaks for itself only: another one's name would end up on the list twice.
+        if let node = said?.node, node.id != id { said?.node = nil }
+        let plan = k.voterPlan
         if let said { lock.withLock { reports[id] = (said, clock()) } }
         if let plan, plan.nodes.contains(where: { $0.id == id }) {
             guard let said, said.generation != plan.generation, VoterChange.mayTake(id, plan: plan, last: k.coordinatorId ?? "", reports: fresh()) else { return nil }

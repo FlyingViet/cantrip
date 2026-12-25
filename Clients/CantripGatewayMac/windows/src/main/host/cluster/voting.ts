@@ -258,7 +258,13 @@ export class ClusterVoting {
             this.problem = "";
             return;
           case "plan":
-            voters.planVoters(k, next.nodes, me, this.sign);
+            try {
+              voters.planVoters(k, next.nodes, me, this.sign);
+            } catch (e) {
+              // The first list: trying it again every second would never end.
+              if (!plan) voters.dropVoters(k);
+              throw e;
+            }
             this.d.log?.(`cluster-voter: a new list of ${next.nodes.length} voters: ${next.nodes.map((n) => n.id).join(", ")}`);
             return;
           case "replicate":
@@ -392,7 +398,7 @@ export class ClusterVoting {
 
   /** On the coordinator: what a voter says, and what it should do next. */
   heard(id: string, json: unknown, k: ClusterKernel): Record<string, unknown> | null {
-    const reported = readReport(json), plan = voters.voterPlan(k), wanted = voters.wantedVoters(k);
+    const reported = readReport(json, id), plan = voters.voterPlan(k), wanted = voters.wantedVoters(k);
     if (reported) this.reports[id] = { said: reported, at: performance.now() };
     if (plan?.nodes.some((n) => n.id === id)) {
       return reported && reported.generation !== plan.generation && voters.mayTake(id, plan, k.coordinatorId ?? "", this.fresh()) ? { plan } : null;
@@ -435,12 +441,13 @@ export function trustIn(m: Membership): store.StoreTrust {
   return { clusterId: m.clusterId, rank: { epoch: m.coordinatorEpoch ?? 1, holder: c.coordinatorId }, keys: { ...m.followed, [c.coordinatorId]: c.coordinatorKey }, revoked: m.revoked };
 }
 
-function readReport(json: unknown): VoterReport | null {
+/** Each speaks for itself only: another one's name would end up on the list twice. */
+export function readReport(json: unknown, id: string): VoterReport | null {
   const r = json as VoterReport | null;
   if (!r || typeof r !== "object" || !Number.isInteger(r.generation) || typeof r.ready !== "boolean") return null;
   const n = r.node;
   if (n && (typeof n.id !== "string" || typeof n.address !== "string" || typeof n.cert !== "string")) return null;
-  return { node: n ? { id: n.id, address: n.address, cert: n.cert } : null, generation: r.generation, ready: r.ready };
+  return { node: n?.id === id ? { id: n.id, address: n.address, cert: n.cert } : null, generation: r.generation, ready: r.ready };
 }
 
 const said = (e: unknown): string => (e instanceof ClusterError || e instanceof Error ? e.message : String(e));

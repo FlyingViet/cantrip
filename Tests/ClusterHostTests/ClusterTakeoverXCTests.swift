@@ -1,4 +1,4 @@
-import CantripCluster
+@testable import CantripCluster
 import XCTest
 @testable import Cantrip
 
@@ -194,5 +194,15 @@ final class ClusterTakeoverXCTests: XCTestCase {
         XCTAssertEqual(got, 200)
         XCTAssertEqual(b.host.withKernel { "\($0.coordinatorId ?? "") \($0.coordinatorEpoch)" }, "desk-b 2")
         XCTAssertEqual(c.asked.last, "take over from Desk A")
+    }
+
+    /// A voter that names another one would put that one on the list twice.
+    func testAVoterSpeaksForItselfOnly() throws {
+        let k = try ClusterKernel(path: ":memory:"), key = ClusterCrypto.generateDeviceKey()
+        try k.found(clusterName: "t", id: "desk-a", name: "desk-a", publicKey: key.publicKey, capabilities: [], now: 1)
+        try k.setMeta("voters.want", #"["desk-a","desk-b","witness"]"#)
+        func said(_ id: String) -> [String: Any] { ["node": ["id": id, "address": "192.0.2.1:7788", "cert": ""], "generation": 0, "ready": false] }
+        XCTAssertNil(ClusterVoting().heard("witness", said("witness"), k))
+        XCTAssertEqual(ClusterVoting().heard("witness", said("desk-b"), k)?["offer"] as? Bool, true, "asked again")
     }
 }

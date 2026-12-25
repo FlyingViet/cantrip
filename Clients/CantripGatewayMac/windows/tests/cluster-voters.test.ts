@@ -8,6 +8,7 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { cryptoReady, generateDeviceKey, hashHex, sign } from "../src/main/host/cluster/crypto";
 import type { Membership } from "../src/main/host/cluster/member";
 import { ClusterVoting } from "../src/main/host/cluster/voting";
+import { readReport } from "../src/main/host/cluster/voting";
 import * as voters from "../src/main/host/cluster/voters";
 import type { VoterNode, VoterPlan, VoterReport } from "../src/main/host/cluster/voters";
 
@@ -95,6 +96,12 @@ describe("who votes", () => {
     const now = `${JSON.stringify(fixture(), null, 1)}\n`;
     if (process.env.CANTRIP_WRITE_CLUSTER_FIXTURES === "1") writeFileSync(FIXTURE, now);
     expect(JSON.parse(now)).toEqual(JSON.parse(readFileSync(FIXTURE, "utf8")));
+  });
+
+  it("lets each voter speak for itself only", () => {
+    const report = { node: C, generation: 0, ready: false };
+    expect(readReport(report, C.id)?.node).toEqual(C);
+    expect(readReport(report, "desk-b")?.node).toBeNull();
   });
 
   it("takes only a list that its coordinator signed, as it is, and never fewer voters than it had", () => {
