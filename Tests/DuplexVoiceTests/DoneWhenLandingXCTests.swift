@@ -215,7 +215,13 @@ final class DoneWhenLandingXCTests: XCTestCase {
         try git(["push", "-q", "-u", "origin", "main"], in: repo)
         try "b\n".write(to: repo.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
         try git(["commit", "-q", "-am", "Checkpoint long turns"], in: repo)
-        let commit = try git(["rev-parse", "HEAD"], in: repo)
+        var commit = try git(["rev-parse", "HEAD"], in: repo), tries = 0
+        // One ID in about 40 starts with eight digits, and a number without a letter is never taken for a commit.
+        while !commit.prefix(8).contains(where: \.isLetter) {
+            tries += 1
+            try git(["commit", "-q", "--amend", "-m", "Checkpoint long turns", "-m", "Try \(tries)"], in: repo)
+            commit = try git(["rev-parse", "HEAD"], in: repo)
+        }
 
         let saved = CantripHomeLanding.repositories
         let path = repo.path
