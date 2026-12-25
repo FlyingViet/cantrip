@@ -142,6 +142,78 @@ expect("messages-send someone@example.com 'hi'", .ask, "outbound-messages")
 expect("mail -s Hello someone@example.com", .ask, "outbound-messages")
 expect(#"osascript -e 'tell application "Messages" to send "hi" to buddy "x"'"#, .ask, "outbound-messages")
 expect(#"osascript -e 'tell application "Messenger" to keystroke "hi"'"#, .ask, "outbound-messages")
+// An AppleScript that only reads, and a program called Mail that isn't the Unix mail sender, send nothing.
+let probe = #"osascript -e 'with timeout of 5 seconds' -e 'tell application "Mail" to return (count of accounts)' -e 'end timeout' 2>&1"#
+let readOnlyMessageCommands = [
+    probe, "date; time \(probe); sysctl vm.swapusage", "( \(probe) ) ; echo \"rc=$?\"", "bash -c \"osascript -e 'tell application \\\"Mail\\\" to return 1'\"",
+    #"osascript -e 'tell application "Mail" to return {name of every window, visible of every window}'"#,
+    #"osascript -e 'tell application "System Events" to tell process "Mail"' -e 'set out to ""' -e 'repeat with w in windows' -e 'set out to out & (name of w) & " | " & (subrole of w) & " | sheets " & (count of sheets of w)' -e 'if name of w contains "Cleanup" then' -e 'repeat with e in (entire contents of w)' -e 'try' -e 'if role of e is "AXButton" then set out to out & "[" & (name of e) & "] "' -e 'end try' -e 'end repeat' -e 'end if' -e 'set out to out & linefeed' -e 'end repeat' -e 'return out' -e 'end tell' | cut -c1-2500"#,
+    #"osascript -e 'if application "Mail" is running then' -e 'tell application "Mail" to return (count of accounts)' -e 'else' -e 'return "not running, will not send"' -e 'end if'"#,
+    "osascript <<'EOF'\ntell application \"Mail\" to return unread count of inbox\nEOF",
+    "open -g -a Mail",
+    "$D/Mail.app/Contents/MacOS/Mail >/dev/null 2>&1 &", "/tmp/new/Mail.app/Contents/MacOS/Mail",
+    "/System/Applications/Mail.app/Contents/MacOS/Mail",
+]
+for command in readOnlyMessageCommands { expect(command, .allow, "imported-shell") }
+for command in [
+    // Sends, however the rest of the script reads.
+    #"osascript -e 'tell application "Mail" to send (first message of drafts)' -e 'return 1'"#,
+    #"osascript -e 'tell application "Messages"' -e 'set b to buddy "x"' -e 'send "hi" to b' -e 'return 1' -e 'end tell'"#,
+    #"osascript -e 'set send to 1' -e 'tell application "Messages" to send "hi" to buddy "x"'"#,
+    #"osascript -e 'set post to 1' -e 'tell application "Slack" to post "return"'"#,
+    #"osascript -e 'set notify to 1' -e 'tell application "Slack" to notify "return"'"#,
+    #"osascript -e 'set notify to 1' -e 'tell application "Slack" to return (notify to buddy "x")'"#,
+    #"osascript -e 'tell application "System Events" to tell process "Mail" to click button "Send" of window 1'"#,
+    #"osascript -e 'tell application "Mail" to activate' -e 'tell application "System Events" to keystroke return'"#,
+    #"osascript -e 'tell application "System Events" to tell process "Slack" to key code 36 -- return'"#,
+    #"osascript -e 'tell application "System Events" to perform action "AXPress" of button 1 of window 1 of process "Mail"' -e 'return 1'"#,
+    // Changes something, or runs something else.
+    #"osascript -e 'tell application "Mail" to set read status of message 1 of inbox to true' -e 'return 1'"#,
+    #"osascript -e 'tell application "System Events" to tell process "Mail" to set visible to false' -e 'return 1'"#,
+    #"osascript -e 'do shell script "mail -s hi x"' -e 'return 1'"#, #"osascript -e 'tell application "Mail" to return (run script "x")'"#,
+    #"osascript -l JavaScript -e 'Application("Mail").accounts().length; return 1'"#,
+    #"osascript -e 'tell application "Mail" to «event emsgsend» message 1' -e 'return 1'"#,
+    // A quote inside a block comment doesn't start a string.
+    #"osascript -e '(* " *) tell application "Messages" to send "hi" to buddy "x" (* " *)'"#,
+    "osascript -e 'tell application \"Mail\" to return 1 -- \u{2028} \" ' -e 'send m -- \"'",
+    // Another script beside the heredoc, which the shell may use instead or as well.
+    "osascript <<'EOF' <<<'tell application \"Messages\" to send \"hi\" to buddy \"x\"'\nlog 1\nEOF",
+    "cat more | osascript <<'EOF'\ntell application \"Mail\" to return 1\nEOF",
+    "(cat more) | osascript <<'EOF'\ntell application \"Mail\" to return 1\nEOF",
+    "cat more - <<'EOF' | osascript\ntell application \"Mail\" to return 1\nEOF",
+    // More script than can be read here.
+    #"osascript -e 'tell application "Mail" to return 1' -e "$MORE""#, #"osascript -e 'tell application "Mail" to return 1'$(cat more)"#,
+    #"osascript -e 'tell application "Mail" to return 1' -e "$(cat more)""#, #"osascript -e 'tell application "Mail" to return 1' $'\x2de' "#,
+    #"cat more | xargs osascript -e 'tell application "Mail" to return 1' -e 'return 2'"#,
+    #"cat more | xargs -I{} bash -c "osascript -e 'tell application \"Mail\" to return {}'""#,
+    #"bash -c "osascript -e 'tell application \"Mail\" to return 1' $(cat more)""#,
+    "osascript <<EOF\ntell application \"Mail\" to return $MORE\nEOF",
+    #"osascript -e 'tell application "Mail" to return 1'; osascript -e "$(cat return)""#,
+    #"osascript -e 'tell application "Mail" to return (count of accounts)' && mail -s hi x"#,
+    // The Unix senders, by any name or path. File names ignore case, so a bare Mail is the sender.
+    "mail x", "Mail -s hi x", "/usr/bin/mail x", "/usr/bin/Mail x", "mailx x", "sendmail x", "/usr/sbin/sendmail x", "msmtp x",
+    "ln -s /usr/bin/mail /new/x.app/Contents/MacOS/Mail && echo hi | /new/x.app/Contents/MacOS/Mail -s hi x",
+    "echo x | xargs /new/x.app/Contents/MacOS/Mail",
+    "/nowhere/yet/Mail x", "/nowhere/Mail.app/Contents/MacOS/mail x", "sudo_x=1 env A=/a.app/Contents/MacOS/Mail /usr/bin/mail x",
+    "Scripts/messages-send someone 'return'",
+] {
+    expect(command, .ask, "outbound-messages")
+    check(shell(command).rule?.askEveryTime == true, "asks every time: \(command)")
+}
+// A copy of the rule saved in a policy file excuses the same commands; another rule with the same words doesn't.
+let savedPolicy = try! AgentPolicyStore.decoder.decode(AgentPolicyDocument.self, from: AgentPolicyStore.encoder.encode(policy))
+check(savedPolicy.evaluate(.shell(probe), context: context).verdict == .allow, "a saved copy of the rule excuses a read")
+var ownRule = policy
+ownRule.rules = ownRule.rules.map { rule in
+    var rule = rule
+    if rule.id == "outbound-messages" { rule.id = "my-messages" }
+    return rule
+}
+check(ownRule.evaluate(.shell(probe), context: context).ruleID == "my-messages", "a rule of the user's own is matched as written")
+var typed = CantripHomeActionRequest.shell(probe)
+typed.taskInput = true
+check(decide(typed).ruleID == "outbound-messages", "text typed into a program isn't read as a command line")
+
 let mcpSend = decide(.init(kind: .mcp, server: "agent_chrome", tool: "send_message"))
 check(mcpSend.ruleID == "outbound-messages" && mcpSend.rule?.askEveryTime == true, "MCP send_message asks every time")
 check(decide(.init(kind: .mcp, server: "chat", tool: "sendMessage")).ruleID == "outbound-messages", "camelCase send asks")

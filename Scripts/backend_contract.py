@@ -33,7 +33,7 @@ INPUTS = (
     "Specs/turn-events", "Sources/Cantrip/Backends", SUITE, SETTINGS, "Package.swift", "Package.resolved",
     "Sources/Cantrip/AgentPolicy.swift", "Sources/Cantrip/AgentPolicyGate.swift", "Sources/Cantrip/BackendLimits.swift",
     "Sources/Cantrip/CantripPaths.swift", "Sources/Cantrip/CodexUsage.swift", "Sources/Cantrip/CommitAttribution.swift",
-    "Sources/Cantrip/CopilotUsage.swift", "Sources/Cantrip/RemoteGeneratedImages.swift", "Sources/Cantrip/ToolLocator.swift",
+    "Sources/Cantrip/CopilotUsage.swift", "Sources/Cantrip/OutboundMessageCommand.swift", "Sources/Cantrip/RemoteGeneratedImages.swift", "Sources/Cantrip/ToolLocator.swift",
     "Sources/Cantrip/Session/ChatSessionPrivacyAndContext.swift", "Scripts/backend_contract.py",
 )
 

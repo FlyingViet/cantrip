@@ -90,6 +90,12 @@ A rule matches any of these, limited by optional `hours` (`"21:45-22:50"`),
   matching call instead of letting an earlier approval cover identical calls
   for the rest of the turn.
 
+The built-in message rule (`outbound-messages`) finds commands by name, so Cantrip
+also reads what they do: an AppleScript that only reads from an app (`return (count
+of accounts)`) and a program called Mail that isn't the Unix mail sender run without
+asking. Anything that sends, clicks, types or can't be read whole still asks every
+time. This applies to the copy of the rule in an existing policy file too.
+
 `projects` holds per-folder overrides (extra rules, and Mac-wide rules turned
 off there) in the same file, so nothing is written into your repositories. A
 new Mac starts with: deny administrator commands, deny deletes outside the

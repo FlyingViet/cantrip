@@ -464,6 +464,10 @@ struct AgentPolicyMatcher {
         var words: [String]
         var segment: String
         var directory: String?
+        /// A substitution or `xargs` adds words that aren't in `words`.
+        var isCompletedElsewhere = false
+        /// A heredoc osascript reads as its script, with the script as the last word.
+        var isHeredocBody = false
     }
 
     struct PathUse {
@@ -513,7 +517,14 @@ struct AgentPolicyMatcher {
             hits.append(Hit(matched: describe(), action: actionText(), directory: context.worktree))
         }
         if let patterns = rule.commands, !patterns.isEmpty, request.kind == .shell {
+            // The built-in message rule finds commands by name; one that only reads sends nothing. Text typed
+            // into a running program isn't a command line that can be read here.
+            let messages = OutboundMessageCommand.isBuiltInRule(rule) && !request.taskInput
             for run in runs {
+                let patterns = !messages ? patterns
+                    : OutboundMessageCommand.onlyReads(run) ? patterns.filter { !OutboundMessageCommand.isScriptPattern($0) }
+                    : OutboundMessageCommand.isOtherMailProgram(run, context: context) ? patterns.filter { $0.lowercased() != "mail" }
+                    : patterns
                 for variant in Self.variants(run.words) {
                     let line = variant.joined(separator: " ")
                     if patterns.contains(where: { Self.commandMatches($0, line: line.lowercased()) }) {
@@ -526,8 +537,9 @@ struct AgentPolicyMatcher {
             }
             // Named groups and expressions also see the whole line (`osascript -e '…' -e '…'`).
             let whole = request.command.lowercased()
+            let scriptsOnlyRead = messages && OutboundMessageCommand.scriptsOnlyRead(request.command, runs: runs)
             if hits.isEmpty, patterns.contains(where: { pattern in
-                (pattern.hasPrefix("@") || pattern.hasPrefix("re:")) && Self.commandMatches(pattern, line: whole)
+                !(scriptsOnlyRead && OutboundMessageCommand.isScriptPattern(pattern)) && (pattern.hasPrefix("@") || pattern.hasPrefix("re:")) && Self.commandMatches(pattern, line: whole)
             }) {
                 hits.append(Hit(matched: request.command, action: "run `\(request.command.prefix(80))`",
                                 directory: request.cwd ?? context.worktree))
@@ -635,7 +647,10 @@ struct AgentPolicyMatcher {
             while directories.count < segment.depth + 1 { directories.append(directories.last ?? nil) }
             let here = directories[segment.depth]
             guard !words[index].isEmpty else { continue }
-            runs.append(Run(words: words[index], segment: segment.text, directory: here))
+            let completedElsewhere = OutboundMessageCommand.isCompletedElsewhere(segment)
+            runs.append(Run(words: words[index], segment: segment.text, directory: here, isCompletedElsewhere: completedElsewhere))
+            let firstInner = runs.count
+            defer { if completedElsewhere { for inner in runs.indices[firstInner...] { runs[inner].isCompletedElsewhere = true } } }
             let args = Array(words[index].dropFirst())
             if ["cd", "pushd"].contains(names[index]), !["|", "&"].contains(segment.separator) {
                 let target = args.first { !$0.hasPrefix("-") }
@@ -668,7 +683,11 @@ struct AgentPolicyMatcher {
                 if ["bash", "sh", "zsh", "dash", "ksh", "fish", "source", "."].contains(names[reader]) {
                     runs += Self.runs(in: body, cwd: here, context: context, depth: depth + 1)
                 } else if names[reader] == "osascript" {
-                    runs.append(Run(words: ["osascript", "-e", body], segment: body, directory: here))
+                    // Alone when nothing else is piped or redirected into the script.
+                    let alone = reader == index && OutboundMessageCommand.readsOneHeredoc(segment.text)
+                        && (index == 0 || [";", "\n", "&&", "||"].contains(segments[index - 1].separator))
+                    runs.append(Run(words: ["osascript", "-e", body], segment: body, directory: here,
+                                    isCompletedElsewhere: !alone, isHeredocBody: true))
                 }
             }
         }

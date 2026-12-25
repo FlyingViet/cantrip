@@ -359,6 +359,23 @@ def differential(swift: Optional[dict]) -> List[Result]:
                 f"{len(caught)} harmless commands would ask" if caught else "no disagreement"),
         json.dumps(bad[0], sort_keys=True) if bad else "", "swift-host"))
 
+    reads = (artifacts.get("message_reads.json") or {}).get("rows") or []
+    sends = (artifacts.get("message_sends.json") or {}).get("rows") or []
+    bad = [r for r in reads + sends if r["asks"] != r["sends"]]
+    # Before: an app's name with a word like `return` after it, or a program called mail, was enough to ask.
+    named = re.compile(r"osascript\b.*\b(messages|mail|messenger|whatsapp|discord|slack|telegram)\b.*"
+                       r"\b(send|keystroke|click|return)\b|(^|/)mail( |$)", re.I)
+    caught = [r for r in reads if named.search(r["command"])]
+    complete = bool(reads) and bool(sends)
+    results.append(Result(
+        "diff-message-rule-decisions", "DIFFERENTIAL", complete and not bad,
+        f"{len(reads)} commands that only read from a messaging app or run another program called Mail don't ask and "
+        f"{len(sends)} that send, or can't be read, do: the real gate decides each as labelled, with a rule saved by an older host"
+        if complete and not bad else (f"{len(bad)} decisions differ from their label" if complete else "no recording"),
+        Control("the rule before (the app's name and the word return, or a program called mail, ask)", bool(caught),
+                f"{len(caught)} commands that only read would ask" if caught else "no disagreement"),
+        json.dumps(bad[0], sort_keys=True) if bad else "", "swift-host"))
+
     approval_rows = (artifacts.get("familiar_approvals.json") or {}).get("rows") or []
     bad = familiar_approvals.mismatches(approval_rows)
     caught = familiar_approvals.mismatches(approval_rows, honor_edits=False)
@@ -1250,6 +1267,10 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "approval before spending, through the compiled policy: text, searches, paths and git commands with a payment "
               "word don't ask, though the word alone finds each of them; payment programs, scripts and requests ask, also in "
               "bash -c, env, pipes, substitutions, variables and files that are run; look-up tools don't ask"),
+        suite("suite-message-rule", ["MessageRuleXCTests"],
+              "the built-in message rule from a saved policy file, through the real gate: AppleScripts that only read, opening "
+              "Mail and another program called Mail don't ask; sends by AppleScript, keystroke or click, the Unix mail senders "
+              "by any path or link, messages-send and scripts that can't be read whole ask, each time anew"),
         suite("suite-process-input", ["ProcessRunnerInputXCTests"],
               "twice as many commands as cores, all started from the shared worker threads, each get their input at once; "
               "one larger than a pipe arrives whole, and one that is never read harms nothing"),
