@@ -33,6 +33,9 @@ export interface ProbeReport {
   };
 }
 
+/** What the Linux member was built from: scripts/build-member.mjs writes it into the program. */
+const MEMBER_BUILD = process.env.CANTRIP_MEMBER_BUILD ?? "";
+
 const GB = 1024 ** 3;
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
@@ -167,6 +170,7 @@ export async function probeLocal(opts: { tier: DeviceTier; diskPath: string; slo
       slotsTotal,
       slotsFree: slotsTotal,
       pendingManualSteps: pending,
+      ...(opts.tier === "linux-member" && MEMBER_BUILD ? { build: MEMBER_BUILD } : {}),
     },
   };
 }

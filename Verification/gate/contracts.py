@@ -762,6 +762,18 @@ CONTRACTS = [
          "} catch {\n      return stays() ? \"unreachable\" : \"not-member\";\n    }\n    json = ((await res.json()) ?? {}) as typeof json;"),
     ),
     Contract(
+        "contract-linux-member-names-its-build",
+        "the Linux member's build is written into the program when it is made, which stops without a name for it, and its probe carries it; the packaged program's test reads it back",
+        [("Clients/CantripGatewayMac/windows/scripts/build-member.mjs",
+          ["if (!identity) {", 'define: { "process.env.CANTRIP_MEMBER_BUILD": JSON.stringify(identity) },']),
+         ("Clients/CantripGatewayMac/windows/src/main/host/cluster/probe.ts",
+          ['...(opts.tier === "linux-member" && MEMBER_BUILD ? { build: MEMBER_BUILD } : {}),']),
+         ("Clients/CantripGatewayMac/windows/tests/cluster-member.test.ts",
+          ["carries its build in its probe, which the cluster's status shows"])],
+        ("Clients/CantripGatewayMac/windows/src/main/host/cluster/probe.ts",
+         '...(opts.tier === "linux-member" && MEMBER_BUILD ? { build: MEMBER_BUILD } : {}),', ""),
+    ),
+    Contract(
         "contract-windows-hook-test-no-clock",
         "the Windows client's agy hook test gets its six answers from the installed helper inside the test process, and its one real process start has no time limit; the hook engine test and the checkpointed turns, which start several real processes in a row, end by each step's own limit",
         [("Clients/CantripGatewayMac/windows/tests/host-policy-hooks.test.ts", ["compileFunction(readFileSync(helperPath, \"utf8\")", "and hard policy precedence\", { timeout: 0 }, async () => {", "const runHelper = (env: Record<string, string>, payload: unknown) => runHelperHere(installed.helperPath, env, payload);", "{ timeout: 0 }, async () => {"]),

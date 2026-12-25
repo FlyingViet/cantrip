@@ -1,7 +1,7 @@
 // End to end over real HTTP: a Linux member joins the Windows host with one request
 // and one signed approval, reports its probe, receives only its scoped secrets,
 // drains, and is removed. Also the single-device side: no cluster file, no port.
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -17,6 +17,7 @@ import { ClusterKernel } from "../src/main/host/cluster/kernel";
 import { clusterPaths, loadOrCreateKey } from "../src/main/host/cluster/clusterCli";
 import { fileKeyStore } from "../src/main/host/cluster/keyStore";
 import { cryptoReady, generateDeviceKey, sign } from "../src/main/host/cluster/crypto";
+import { clusterStatus } from "../src/main/host/cluster/status";
 import { approvalText, removalText } from "../src/main/host/cluster/protocol";
 
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -256,8 +257,9 @@ describe.each(["member", "linux-member"] as const)("a %s whose check-in gets no 
 describe("the packaged cantrip-member", () => {
   const dir = mkdtempSync(join(tmpdir(), "cantrip-member-bundle-"));
   const program = join(dir, "cantrip-member.cjs");
+  const BUILD = "v1.2.3-4-g0a1b2c3";
   beforeAll(() => {
-    execFileSync(process.execPath, ["scripts/build-member.mjs", dir], { cwd: join(__dirname, "..") });
+    execFileSync(process.execPath, ["scripts/build-member.mjs", dir], { cwd: join(__dirname, ".."), env: { ...process.env, CANTRIP_MEMBER_BUILD: BUILD } });
   });
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -274,8 +276,10 @@ describe("the packaged cantrip-member", () => {
       (res) => res.destroy(),
     ];
     let asked = 0;
+    let sent = "";
     const coordinator = createServer((req, res) => {
-      req.resume().on("end", () => {
+      sent = "";
+      req.on("data", (d) => (sent += d)).on("end", () => {
         const answer = answers[asked++];
         if (answer) answer(res);
         else res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ epoch: 7, state: "ready" }));
@@ -300,5 +304,27 @@ describe("the packaged cantrip-member", () => {
     expect(child.exitCode, output).toBeNull();
     expect(asked).toBeGreaterThan(answers.length);
     expect([...output.matchAll(/ state (\S+)/g)].map((m) => m[1])).toEqual(["unreachable", "ready"]);
+    expect((JSON.parse(sent) as { probe: ProbeReport }).probe.details.build).toBe(BUILD);
+  });
+
+  it("carries its build in its probe, which the cluster's status shows", () => {
+    // What the container is started with doesn't change what the program was built from.
+    const env = { ...process.env, CANTRIP_MEMBER_DIR: dir, CANTRIP_MEMBER_BUILD: "v9.9.9" };
+    const report = JSON.parse(execFileSync(process.execPath, [program, "probe"], { env, encoding: "utf8" })) as ProbeReport;
+    expect(report.details.build).toBe(BUILD);
+
+    const k = ClusterKernel.open(":memory:");
+    cleanups.push(() => k.close());
+    k.found({ clusterName: "one", device: { id: "nas", name: "nas", publicKey: generateDeviceKey().publicKey, tier: "linux-member", capabilities: [], probe: {}, signins: {} } }, 0);
+    k.recordProbe("nas", report as unknown as Parameters<ClusterKernel["recordProbe"]>[1], 1);
+    expect(clusterStatus(k, 1).devices[0].probe.build).toBe(BUILD);
+  });
+
+  it("isn't built without a name for its build", () => {
+    const env = { ...process.env, CANTRIP_MEMBER_BUILD: "", GIT_DIR: join(dir, "none") };
+    const made = spawnSync(process.execPath, ["scripts/build-member.mjs", join(dir, "unnamed")], { cwd: join(__dirname, ".."), env, encoding: "utf8" });
+    expect(made.status).toBe(1);
+    expect(made.stderr).toContain("CANTRIP_MEMBER_BUILD");
+    expect(existsSync(join(dir, "unnamed"))).toBe(false);
   });
 });

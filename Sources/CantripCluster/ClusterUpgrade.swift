@@ -247,7 +247,7 @@ public struct ClusterUpgrade: Codable, Equatable, Sendable {
             if devices[f.id] == nil { devices[f.id] = UpgradeDevice(since: now) }
             let d = devices[f.id]!
             if d.step.isActive || d.step == .failed || d.step == .done { continue }
-            if f.platform != build.platform { set(f.id, .separate, f.platform == "linux" ? "Update its container image" : "Update Cantrip on it") }
+            if f.platform != build.platform { set(f.id, .separate, f.build == build.id ? "It already has this build" : f.platform == "linux" ? "Update its container image" : "Update Cantrip on it") }
             else if f.build == build.id { set(f.id, .done) }
             else if !f.online { set(f.id, .offline) }
             else if !f.date.isEmpty, f.date >= build.date { set(f.id, .separate, "It already has a newer build") }

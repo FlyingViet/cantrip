@@ -13,6 +13,7 @@ built=$(docker image inspect --format '{{.Architecture}}' "$image")
 probe=$(docker run --rm --platform "linux/$arch" "$image" probe)
 echo "$probe"
 echo "$probe" | grep -q "\"arch\": *\"$arch\"" || { echo "the probe doesn't say $arch"; exit 1; }
+echo "$probe" | grep -q '"build": *"[^"]' || { echo "the probe doesn't name its build"; exit 1; }
 
 docker run -d --name "$name" --platform "linux/$arch" "$image" >/dev/null
 trap 'docker rm -f "$name" >/dev/null' EXIT

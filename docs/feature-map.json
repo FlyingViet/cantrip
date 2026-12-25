@@ -2761,6 +2761,7 @@
         "assertions": [
           "A single device opens no kernel and adds no listener; a sidecar listener is caught by the same check",
           "A Linux member joins over real HTTP, is refused with a wrong code, forged signature or a protocol two versions behind, and erases its key when removed",
+          "The packaged Linux member keeps running through empty and dropped check-in replies, and its probe names the build it was made from",
           "The canary-secret gate finds a planted secret in output and passes masked output",
           "The committed parity fixture is regenerated identically",
           "One device answers Settings exactly as v1.1.39 did; an added Cluster name field and the real Devices page fail the same comparison",

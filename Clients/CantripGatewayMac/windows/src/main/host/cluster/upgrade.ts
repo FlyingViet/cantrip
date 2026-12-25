@@ -231,7 +231,7 @@ export function advanceUpgrade(u: ClusterUpgrade, facts: UpgradeFact[], now: num
     if (u.only !== undefined && u.only !== f.id) continue;
     const d = (u.devices[f.id] ??= fresh(now));
     if (ACTIVE.has(d.step) || d.step === "failed" || d.step === "done") continue;
-    if (f.platform !== u.build.platform) set(f.id, "separate", f.platform === "linux" ? "Update its container image" : "Update Cantrip on it");
+    if (f.platform !== u.build.platform) set(f.id, "separate", f.build === u.build.id ? "It already has this build" : f.platform === "linux" ? "Update its container image" : "Update Cantrip on it");
     else if (f.build === u.build.id) set(f.id, "done");
     else if (!f.online) set(f.id, "offline");
     else if (f.date !== "" && f.date >= u.build.date) set(f.id, "separate", "It already has a newer build");

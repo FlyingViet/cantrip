@@ -156,6 +156,13 @@ describe("cluster upgrade", () => {
     expect(u.state).toBe("done");
   });
 
+  it("says whether a Linux member already has the build, and never takes it as proof for a Mac", () => {
+    const u = newUpgrade("u", NEW, T0);
+    advanceUpgrade(u, [fact("a", { coordinator: true }), fact("b", { online: false }), fact("n1", { platform: "linux" }), fact("n2", { platform: "linux", build: NEW.id })], T0, timing);
+    expect(["n1", "n2"].map((id) => [u.devices[id].step, u.devices[id].detail])).toEqual([["separate", "Update its container image"], ["separate", "It already has this build"]]);
+    expect(u.devices.a).toMatchObject({ step: "waiting", detail: "Waits until another device runs it" });
+  });
+
   it("orders helpers, then voters, then the coordinator", () => {
     expect(upgradeOrder([fact("a", { coordinator: true, voter: true }), fact("b", { voter: true }), fact("c"), fact("d", { voter: true })])).toEqual(["c", "b", "d", "a"]);
   });

@@ -62,6 +62,17 @@ final class ClusterUpgradeXCTests: XCTestCase {
         XCTAssertEqual(u.order(for: "v1"), "fetch")
     }
 
+    func testALinuxMemberSaysWhetherItHasTheBuildAndIsNoProofForAMac() {
+        func fact(_ id: String, _ platform: String, build: String = "old", online: Bool = true) -> UpgradeFact {
+            UpgradeFact(id: id, name: id, platform: platform, coordinator: id == "a", voter: false, online: online, build: build, date: "", state: "ready", holds: [], idle: true, capabilities: [], checked: true, phase: "", detail: "")
+        }
+        var u = ClusterUpgrade(id: "u", build: UpgradeBuild(id: "new", date: "2", digest: "d", platform: "macos"), now: 0)
+        _ = u.advance([fact("a", "macos"), fact("b", "macos", online: false), fact("n1", "linux"), fact("n2", "linux", build: "new")], now: 0)
+        XCTAssertEqual([u.devices["n1"]?.detail, u.devices["n2"]?.detail], ["Update its container image", "It already has this build"])
+        XCTAssertEqual([u.devices["n1"]?.step, u.devices["n2"]?.step], [.separate, .separate])
+        XCTAssertEqual(u.devices["a"]?.detail, "Waits until another device runs it")
+    }
+
     func testTheKernelKeepsTheRolloutAndTheStateADeviceHadBefore() throws {
         let owner = ClusterCrypto.generateDeviceKey(seed: [UInt8](repeating: 1, count: 32)), k = try ClusterKernel(path: ":memory:")
         try k.found(clusterName: "Home", id: "desk-a", name: "Desk A", publicKey: owner.publicKey, capabilities: [], now: 0)

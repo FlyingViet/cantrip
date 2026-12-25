@@ -1220,7 +1220,8 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "the browser's Settings draws the shared Devices page: each service opens to its own fields with live "
               "buttons and says why it runs nowhere, approvals stay locked"),
         suite("suite-cluster-upgrade", ["ClusterUpgradeXCTests"],
-              "the steps of a rolling upgrade, on the macOS kernel: the same as the Windows host's fixture, a voter is "
+              "the steps of a rolling upgrade, on the macOS kernel: the same as the Windows host's fixture, a Linux member "
+              "that has the build says so and is no proof for a Mac, a voter is "
               "never restarted without a majority left, the approval has to be signed, and a device still hears how an "
               "earlier or stopped rollout ended for it"),
         suite("suite-cluster-upgrade-rollout", ["ClusterUpgradeRolloutXCTests"],

@@ -329,7 +329,8 @@ device is touched.
 
 Limits:
 
-- Macs only. Update a Windows PC with its own installer and a Linux member by its container image; the page says so.
+- Macs only. Update a Windows PC with its own installer and a Linux member by its container image; the page says so,
+  and whether the member already has the build.
 - While the main device restarts, clients show *Reconnecting*.
 - A Mac that restarts in the middle of its trial *and* can't start the new build has to be put back by hand.
 
@@ -337,7 +338,7 @@ Limits:
 
 `cantrip-member` is a small Node program in a container for a Linux box or a NAS running
 Docker. It is optional: no layout needs one. It holds its own device key, joins with the same
-signed approval, reports a probe (OS, architecture, CPU, RAM, disk, Docker) and its protocol in
+signed approval, reports a probe (OS, architecture, CPU, RAM, disk, Docker, its build) and its protocol in
 `/health`, follows cordon, drain and remove, and receives only secrets scoped to it.
 While the coordinator restarts it keeps running and asks again every two seconds.
 
@@ -351,6 +352,11 @@ Build it from `Clients/CantripGatewayMac/windows`:
 npm run build:member                      # dist-member/cantrip-member.cjs
 docker build -f member/Dockerfile -t cantrip-member .
 ```
+
+The first command writes the build's name into the program, from git: `v1.2.3`, or `v1.2.3-4-gabc1234`
+between releases. In sources without git, such as a `git archive`, name it yourself, or it stops:
+`CANTRIP_MEMBER_BUILD=v1.2.3 npm run build:member`. `cantrip cluster status --json` shows it as the
+member's `probe.build`, Settings › Devices as its version, and an upgrade says when the member already has the build.
 
 CI ([cantrip-member.yml](../.github/workflows/cantrip-member.yml)) builds it for amd64 and arm64,
 starts each one and keeps both as one OCI artifact. Nothing is published.
