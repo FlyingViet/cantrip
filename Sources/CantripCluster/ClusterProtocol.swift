@@ -12,18 +12,21 @@ public enum ClusterProtocol {
 public enum DeviceTier: String, Codable, Sendable, CaseIterable {
     case member
     case linuxMember = "linux-member"
+    /// Votes in the cluster's store and does nothing else (`cantrip-witness`).
+    case witness
 
     /// Roles a tier may ever hold, whatever an approval says (design section 5).
     public var allowedRoles: [ClusterRole] {
         switch self {
         case .member: return [.coordinator, .runner, .executor, .service, .storage]
         case .linuxMember: return [.executor, .storage]
+        case .witness: return [.voter]
         }
     }
 }
 
 public enum ClusterRole: String, Codable, Sendable, CaseIterable, Comparable {
-    case coordinator, runner, executor, service, storage
+    case coordinator, runner, executor, service, storage, voter
     public static func < (a: ClusterRole, b: ClusterRole) -> Bool { a.rawValue < b.rawValue }
 }
 
@@ -32,6 +35,7 @@ public enum ClusterCapabilities {
     static let linuxForbiddenPrefixes = ["backend:", "private:"]
 
     public static func isForbidden(_ capability: String, for tier: DeviceTier) -> Bool {
+        if tier == .witness { return capability != "voter" }
         guard tier == .linuxMember else { return false }
         return linuxForbidden.contains(capability) || linuxForbiddenPrefixes.contains { capability.hasPrefix($0) }
     }

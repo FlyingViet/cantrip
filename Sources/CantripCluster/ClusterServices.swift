@@ -215,8 +215,7 @@ extension ClusterKernel {
     /// rises, so whatever the last device still says or runs is refused.
     @discardableResult
     public func assignService(_ name: String, epoch: Int, to: String, state: ServicePlacement.State, detail: String = "", now: Int64) throws -> Int {
-        try db.exec("BEGIN IMMEDIATE")
-        do {
+        return try db.transaction {
             if !to.isEmpty {
                 let d = try liveDevice(to)
                 guard d.tier == .member, d.roles.contains(.service), d.state == .ready else {
@@ -226,11 +225,7 @@ extension ClusterKernel {
             let changed = try db.run("UPDATE services SET device_id = ?, epoch = epoch + 1, state = ?, detail = ?, since = ?, holder = CASE WHEN ? = '' THEN holder ELSE ? END WHERE name = ? AND epoch = ?",
                                      [.text(to), .text(state.rawValue), .text(detail), .int(now), .text(to), .text(to), .text(name), .int(Int64(epoch))])
             guard changed == 1 else { throw ClusterError(code: "stale-service", message: "This service moved in the meantime.", status: 409) }
-            try db.exec("COMMIT")
             return epoch + 1
-        } catch {
-            try? db.exec("ROLLBACK")
-            throw error
         }
     }
 

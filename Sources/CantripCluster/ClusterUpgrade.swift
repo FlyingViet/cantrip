@@ -305,21 +305,16 @@ extension ClusterKernel {
     /// Reads, changes and writes it at once: the app and `cantrip cluster upgrade` both do.
     @discardableResult
     public func changeUpgrade<T>(_ body: (inout ClusterUpgrade) throws -> T) throws -> T {
-        try db.exec("BEGIN IMMEDIATE")
-        do {
+        return try db.transaction {
             guard var u = upgrade() else { throw ClusterError(code: "no-upgrade", message: "No upgrade is open.", status: 409) }
             let before = u, out = try body(&u)
             if u != before { try saveUpgrade(u) }
-            try db.exec("COMMIT")
             return out
-        } catch {
-            try? db.exec("ROLLBACK")
-            throw error
         }
     }
 
-    /// Which devices vote. Until the coordinator is replicated (phase 3) it is the only one.
-    public func voters() -> Set<String> { Set([coordinatorId].compactMap { $0 }) }
+    /// Which devices vote: the coordinator alone while its records aren't replicated.
+    public func voters() -> Set<String> { isReplicated ? Set(voterPlan?.nodes.map(\.id) ?? []) : Set([coordinatorId].compactMap { $0 }) }
 
     /// The build an owner approved, checked again here.
     public func approvedBuild() -> UpgradeBuild? {

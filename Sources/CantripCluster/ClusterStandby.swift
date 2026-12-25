@@ -204,6 +204,11 @@ public extension ClusterKernel {
             g.signature = try sign(ClusterText.roleGrant(g, clusterId: cluster))
             try save(g)
         }
+        if var p = voterPlan, p.signerId != me {
+            p.signerId = me
+            p.signature = try sign(ClusterText.voterPlan(p, clusterId: cluster))
+            try savePlan(p)
+        }
     }
 
     // MARK: Promotion
@@ -227,7 +232,7 @@ public extension ClusterKernel {
         guard p.clusterId == clusterId, p.deviceId == me.id, p.publicKey == me.publicKey, let d = device(me.id), d.state != .removed, d.publicKey == me.publicKey, !isKeyRevoked(me.publicKey) else {
             throw refuse("mismatch", "This approval is for another device.")
         }
-        guard d.roles.contains(.coordinator), let grant = grants().first(where: { $0.deviceId == me.id && $0.publicKey == me.publicKey && $0.roles.contains(.coordinator) }) else {
+        guard d.roles.contains(.coordinator), let grant = coordinatorGrant(me) else {
             throw refuse("no-grant", "\(d.name) may not coordinate this cluster.")
         }
         guard p.fromHolder == coordinatorId, p.fromHolder != me.id, p.fromEpoch == coordinatorEpoch, p.toEpoch == p.fromEpoch + 1 else {
@@ -252,8 +257,13 @@ public extension ClusterKernel {
         }
     }
 
+    /// The owner's word that this member may coordinate.
+    func coordinatorGrant(_ me: (id: String, publicKey: String)) -> RoleGrant? {
+        grants().first { $0.deviceId == me.id && $0.publicKey == me.publicKey && $0.roles.contains(.coordinator) }
+    }
+
     /// The step every change of coordinator takes, whoever decided it.
-    private func become(_ me: String, grant: RoleGrant, since: KernelPosition?, at epoch: Int, sign: (String) throws -> String) throws {
+    func become(_ me: String, grant: RoleGrant, since: KernelPosition?, at epoch: Int, sign: (String) throws -> String) throws {
         let old = coordinatorId
         let approver = approvers().first { $0.id == grant.signerId }
         try setMeta("chain", Self.json(Array((chain + [Succession(epoch: epoch, grant: grant, approver: approver)]).suffix(Self.chainKept))))
@@ -268,7 +278,7 @@ public extension ClusterKernel {
         try db.run("UPDATE devices SET owner = 1 WHERE id = ?", [.text(me)])
         // What the last coordinator kept of a tab that left it isn't here.
         try db.run("DELETE FROM session_homes")
-        if let since { try setMeta("since", Self.json(since)) }
+        if let since { try setMeta("since", Self.json(since)) } else { try db.run("DELETE FROM meta WHERE key = 'since'") }
         try db.run("DELETE FROM meta WHERE key LIKE 'local.%'")
         if let old { try setMeta("local.deposed", old) }
     }
@@ -306,6 +316,9 @@ public extension ClusterKernel {
         if let d = devices().first(where: { $0.publicKey == r.publicKey }) { try dropDevice(d.id, now: now) }
         try db.run("DELETE FROM approvers WHERE public_key = ?", [.text(r.publicKey)])
     }
+
+    /// Every device that coordinated so far and wasn't removed, by ID: a device that steps down still checks what they signed.
+    func coordinatorKeys() -> [String: String] { Dictionary(uniqueKeysWithValues: devices().filter { $0.owner && $0.state != .removed }.map { ($0.id, $0.publicKey) }) }
 
     /// Answers one question with proof that this device coordinates.
     func leaderClaim(nonce: String, sign: (String) throws -> String) throws -> LeaderClaim {

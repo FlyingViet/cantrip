@@ -10,11 +10,14 @@
     - the copy is asynchronous: a promotion can miss the primary's last writes
     - both devices alive across a split, and promoting either of them, so epochs can tie
     - a promotion carries the revocations the approving phone has seen
-    - on reconnect the lower (epoch, device) stops and keeps what only it had as a snapshot
+    - on reconnect the lower (epoch, device) stops and keeps what only it had as a snapshot, a removal
+      too: the winner never takes one from it, the owner reads it there
 *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS MaxEpoch, Writes
+
+Removal == 0    \* in a snapshot: the owner's revocation, which only this device had
 
 Devices == {1, 2}
 Other(d) == 3 - d
@@ -25,7 +28,7 @@ VARIABLES
     up,             \* [Devices -> BOOLEAN]
     linked,         \* the two can talk
     kernel,         \* [Devices -> SUBSET Writes]
-    snapshot,       \* [Devices -> SUBSET Writes]: kept for the owner to review
+    snapshot,       \* [Devices -> SUBSET (Writes \cup {Removal})]: kept for the owner to review
     written,        \* writes some coordinator acknowledged
     revoked,        \* [Devices -> BOOLEAN]: that kernel has the owner's revocation
     phone,          \* the approving phone has seen the revocation
@@ -41,7 +44,7 @@ TypeOK ==
     /\ up \in [Devices -> BOOLEAN]
     /\ linked \in BOOLEAN
     /\ kernel \in [Devices -> SUBSET Writes]
-    /\ snapshot \in [Devices -> SUBSET Writes]
+    /\ snapshot \in [Devices -> SUBSET (Writes \cup {Removal})]
     /\ written \subseteq Writes
     /\ revoked \in [Devices -> BOOLEAN]
     /\ phone \in BOOLEAN
@@ -123,7 +126,7 @@ Settle(d) ==
     /\ kernel' = [kernel EXCEPT ![d] = kernel[Other(d)]]
     /\ epoch' = [epoch EXCEPT ![d] = epoch[Other(d)]]
     /\ holder' = [holder EXCEPT ![d] = holder[Other(d)]]
-    /\ revoked' = [x \in Devices |-> revoked[1] \/ revoked[2]]
+    /\ revoked' = [revoked EXCEPT ![d] = revoked[Other(d)]]
     /\ UNCHANGED <<up, linked, written, phone, runner, obeyed, missed>>
 
 \* A runner either coordinator can still reach.
@@ -151,6 +154,8 @@ OneCoordinatorOnceHealed ==
     (Coordinates(1) /\ Coordinates(2)) => (Newer(Rank(1), Rank(2)) \/ Newer(Rank(2), Rank(1)))
 
 RevocationSurvivesPromotion == ~missed
+
+RevocationNotForgotten == phone => \E d \in Devices : revoked[d] \/ Removal \in snapshot[d]
 
 RunnerObeysNewest == ~obeyed
 ==============================================================================

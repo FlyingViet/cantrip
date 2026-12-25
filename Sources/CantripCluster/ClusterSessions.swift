@@ -106,8 +106,7 @@ extension ClusterKernel {
 
     private func moveSession(_ id: String, from: String, to: String, epoch: Int, lostSince: Int64?) throws -> Int {
         guard id.range(of: "^[A-Za-z0-9-]{1,64}$", options: .regularExpression) != nil else { throw ClusterError(code: "bad-session", message: "Malformed tab ID.") }
-        try db.exec("BEGIN IMMEDIATE")
-        do {
+        return try db.transaction {
             let target = try liveDevice(to)
             let current = session(id)
             guard current.deviceId == from, current.epoch == epoch, !current.closed else {
@@ -124,11 +123,7 @@ extension ClusterKernel {
                 try db.run("UPDATE intents SET state = 'known' WHERE session_id = ? AND state = 'done' AND at >= ?", [.text(id), .int(lostSince)])
                 try db.run("UPDATE intents SET state = 'unknown' WHERE session_id = ? AND (state = 'open' OR state = 'ended' AND at >= ?)", [.text(id), .int(lostSince)])
             }
-            try db.exec("COMMIT")
             return epoch + 1
-        } catch {
-            try? db.exec("ROLLBACK")
-            throw error
         }
     }
 

@@ -125,6 +125,8 @@ public final class ClusterKernel {
     public static let schema = 1
 
     let db: ClusterSQLite
+    /// Set while this kernel's changes count only in the replicated store.
+    var committer: StoreCommitter?
     public let path: String
 
     public static func exists(_ path: String) -> Bool {
@@ -184,6 +186,8 @@ public final class ClusterKernel {
         if try !db.rows("PRAGMA table_info(approver_requests)").contains(where: { $0["name"]?.string == "attested" }) {
             try db.run("ALTER TABLE approver_requests ADD COLUMN attested INTEGER NOT NULL DEFAULT 0")
         }
+        // The coordinator's own, whose changes count only with a majority: nothing changes before `attach`.
+        if isReplicated, copied == nil { db.hooks = (begin: { throw KernelStore.unavailable }, commit: { throw KernelStore.unavailable }) }
     }
 
     // MARK: meta
@@ -290,7 +294,7 @@ public final class ClusterKernel {
     public func recordProbe(_ id: String, capabilities: [String], signins: [String: SigninState], detailsJSON: String, proto: Int, now: Int64) throws -> DeviceRecord {
         let d = try liveDevice(id)
         let caps = ClusterCapabilities.sanitize(capabilities, tier: d.tier)
-        let s = d.tier == .linuxMember ? [:] : signins
+        let s = d.tier == .member ? signins : [:]
         try db.run("UPDATE devices SET capabilities = ?, signins = ?, probe = ?, protocol = ?, last_seen = ? WHERE id = ?",
                    [.text(Self.json(caps)), .text(Self.json(s.mapValues(\.rawValue))), .text(detailsJSON), .int(Int64(proto)), .int(now), .text(id)])
         return device(id)!
@@ -354,6 +358,7 @@ public final class ClusterKernel {
             if runningJobs(id).isEmpty, !hasServices(id), !tabsLeft { try setState(id, .drained) }
         }
         try db.run("DELETE FROM leases WHERE expires_at <= ?", [.int(now)])
+        try db.run("DELETE FROM holds WHERE until <= ?", [.int(now)])
         try pruneLog()
     }
 
@@ -565,7 +570,7 @@ public final class ClusterKernel {
 
     public func leases(now: Int64) -> [LeaseGrant] {
         try? tick(now)
-        return ((try? db.rows("SELECT resource FROM leases ORDER BY resource")) ?? []).compactMap { lease($0["resource"]!.string) }
+        return ((try? db.rows("SELECT resource FROM leases WHERE expires_at > ? ORDER BY resource", [.int(now)])) ?? []).compactMap { lease($0["resource"]!.string) }
     }
 
     /// Fencing: an action under a lease must carry the newest generation of an unexpired lease.
@@ -601,8 +606,8 @@ public final class ClusterKernel {
     }
 
     public func holds(now: Int64) -> [DeployHold] {
-        _ = try? db.run("DELETE FROM holds WHERE until IS NOT NULL AND until <= ?", [.int(now)])
-        return ((try? db.rows("SELECT * FROM holds ORDER BY scope, id")) ?? []).map {
+        // Only a read: it must also be right while nothing can change.
+        return ((try? db.rows("SELECT * FROM holds WHERE until IS NULL OR until > ? ORDER BY scope, id", [.int(now)])) ?? []).map {
             DeployHold(id: $0["id"]!.string, scope: $0["scope"]!.string, source: $0["source"]!.string, reason: $0["reason"]!.string,
                        until: $0["until"]!.isNull ? nil : $0["until"]!.int)
         }
@@ -630,7 +635,7 @@ public final class ClusterKernel {
     /// `allMembers` never includes a Linux member; it is in a scope only by ID or the `linux-member` role.
     public func resolveScope(_ scope: SecretScope) -> [DeviceRecord] {
         var out: [String: DeviceRecord] = [:]
-        for d in devices() where d.state != .removed {
+        for d in devices() where d.state != .removed && d.tier != .witness { // A witness is given no secret, not even by name.
             if scope.devices?.contains(d.id) == true { out[d.id] = d }
             if scope.allMembers == true, d.tier == .member { out[d.id] = d }
             for role in scope.roles ?? [] where role == d.tier.rawValue || d.roles.map(\.rawValue).contains(role) || d.capabilities.contains(role) {

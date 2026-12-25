@@ -4,6 +4,8 @@ import SQLite3
 /// A minimal SQLite handle for the cluster kernel. One connection, used from one thread at a time.
 final class ClusterSQLite {
     private var db: OpaquePointer?
+    /// Set while each write also needs the replicated store: `begin` before the outermost transaction, `commit` before it counts.
+    var hooks: (begin: () throws -> Void, commit: () throws -> Void)?
     private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
     init(path: String) throws {
@@ -39,9 +41,31 @@ final class ClusterSQLite {
         case null
     }
 
+    var inTransaction: Bool { sqlite3_get_autocommit(db) == 0 }
+
+    /// One step, also inside a larger one. The outermost asks the hooks, so no change may commit any other way.
+    func transaction<T>(_ body: () throws -> T) throws -> T {
+        let inner = inTransaction
+        if !inner { try hooks?.begin() }
+        try exec(inner ? "SAVEPOINT step" : "BEGIN IMMEDIATE")
+        do {
+            let value = try body()
+            if !inner { try hooks?.commit() }
+            try exec(inner ? "RELEASE step" : "COMMIT")
+            return value
+        } catch {
+            try? exec(inner ? "ROLLBACK TO step; RELEASE step" : "ROLLBACK")
+            throw error
+        }
+    }
+
     @discardableResult
     func run(_ sql: String, _ args: [Value] = []) throws -> Int {
         let stmt = try prepare(sql, args)
+        if hooks != nil, !inTransaction, sqlite3_stmt_readonly(stmt) == 0 {
+            sqlite3_finalize(stmt)
+            return try transaction { try run(sql, args) } // Counted by itself.
+        }
         defer { sqlite3_finalize(stmt) }
         let rc = sqlite3_step(stmt)
         guard rc == SQLITE_DONE || rc == SQLITE_ROW else {

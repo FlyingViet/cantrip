@@ -1,0 +1,306 @@
+@testable import CantripCluster
+import Foundation
+import XCTest
+
+/// A store without voters: it does what a majority would, and nothing is ever lost unless a test says so.
+final class MemoryStore: StoreDatabase, @unchecked Sendable {
+    struct Down: Error {}
+    private let db = try! ClusterSQLite(path: ":memory:")
+    /// Answers nobody hears: the next write counts and fails anyway.
+    var loseAnswers = 0, down = false
+    /// Keeps the writes to send them again later.
+    var record = false, recorded: [[StoreStatement]] = []
+    /// Writes are on their way and nobody has heard of them yet.
+    var hold = false
+
+    private func value(_ v: StoreValue) -> ClusterSQLite.Value {
+        switch v {
+        case .text(let s): return .text(s)
+        case .int(let n): return .int(n)
+        case .null: return .null
+        }
+    }
+    func execute(_ statements: [StoreStatement]) throws -> [Int] {
+        if down { throw Down() }
+        if record { recorded.append(statements) }
+        if hold { throw Down() }
+        let out = try db.transaction { try statements.map { try db.run($0.sql, $0.args.map(value)) } }
+        if loseAnswers > 0 { loseAnswers -= 1; throw Down() }
+        return out
+    }
+    func query(_ s: StoreStatement, agreed: Bool) throws -> [[StoreValue]] {
+        if down, agreed { throw Down() }
+        let names = s.sql.hasPrefix("SELECT MAX") ? nil : s.sql.dropFirst("SELECT ".count).components(separatedBy: " FROM ")[0].components(separatedBy: ", ")
+        return try db.rows(s.sql, s.args.map(value)).map { r in
+            (names?.map { r[$0]! } ?? Array(r.values)).map { v in
+                switch v {
+                case .text(let t): return .text(t)
+                case .int(let n): return .int(n)
+                case .null: return .null
+                }
+            }
+        }
+    }
+}
+
+/// The rules around a lease that changes hands, one at a time. The simulation runs them together.
+final class ClusterStoreXCTests: XCTestCase {
+    private let keys = (1...3).map { ClusterCrypto.generateDeviceKey(seed: [UInt8](repeating: UInt8($0), count: 32)) }
+    private let ids = ["desk-a", "desk-b", "desk-c"]
+    private var now = 0.0
+
+    private func sign(_ i: Int) -> (String) throws -> String { let key = keys[i].secretKey; return { ClusterCrypto.sign($0, secretKey: key) } }
+
+    private func cluster() throws -> (ClusterKernel, MemoryStore, KernelStore) {
+        let k = try ClusterKernel(path: ":memory:"), m = MemoryStore(), s = KernelStore(m)
+        try k.found(clusterName: "t", id: ids[0], name: ids[0], publicKey: keys[0].publicKey, capabilities: [], now: 1)
+        for i in 1...2 {
+            try k.insert(DeviceRecord(id: ids[i], name: ids[i], publicKey: keys[i].publicKey, tier: .member, roles: [.runner], state: .ready, owner: false, capabilities: [],
+                                      probeJSON: "{}", signins: [:], proto: 1, joinedAt: 2, lastSeen: 2))
+            var g = try k.grantFor(ids[i], roles: [.coordinator, .runner], signerId: ids[0])
+            g.signature = try sign(0)(ClusterText.roleGrant(g, clusterId: k.clusterId!))
+            try k.grantRoles(g)
+        }
+        try k.setStandby(ids[1])
+        try k.replicate(s, me: ids[0], sign: sign(0))
+        k.attach(s, me: ids[0], leads: { true }, sign: sign(0))
+        return (k, m, s)
+    }
+    private func trust(_ k: ClusterKernel) -> StoreTrust { StoreTrust(clusterId: k.clusterId!, rank: CoordinatorRank(epoch: 1, holder: ids[0]), keys: [ids[0]: keys[0].publicKey], revoked: []) }
+    private func copy(_ s: KernelStore, _ t: StoreTrust) throws -> ClusterKernel {
+        let c = try ClusterKernel(path: ":memory:")
+        try c.follow(s, trust: t)
+        return c
+    }
+    private func seat(_ s: KernelStore, _ i: Int) -> CoordinatorSeat { CoordinatorSeat(s, me: ids[i], clock: { [unowned self] in now }) }
+
+    /// A voter that hides the newest entries can't make a device that knows better go on from old records.
+    func testACopyThatIsBehindWhatTheDeviceKnowsNeverCounts() throws {
+        let (k, _, s) = try cluster(), t = trust(k), c = seat(s, 2)
+        let later = StoreTrust(clusterId: t.clusterId, rank: CoordinatorRank(epoch: 2, holder: ids[1]), keys: t.keys, revoked: [])
+        let old = try copy(s, later)
+        XCTAssertFalse(old.isCurrent(later))
+        for _ in 0..<40 { now += 1; if case .took = c.watch(old, trust: later, place: 0) { return XCTFail("took over with old records") } }
+    }
+
+    /// One that joined under the second coordinator knows only that one's key.
+    func testANewVoterReadsALogThatStartsWithItsOwnCoordinator() throws {
+        let (k, _, s) = try cluster(), t = trust(k), b = try copy(s, t)
+        XCTAssertTrue(try s.take(from: s.row()!, holder: ids[1]))
+        try b.takeOver(s, epoch: 2, me: (ids[1], keys[1].publicKey), leads: { true }, sign: sign(1))
+        let new = StoreTrust(clusterId: t.clusterId, rank: b.rank, keys: [ids[1]: keys[1].publicKey], revoked: [])
+        XCTAssertThrowsError(try copy(s, new))
+        try b.shortenStore(me: ids[1], sign: sign(1))
+        XCTAssertEqual(try copy(s, new).contentDigest(), try b.contentDigest())
+        XCTAssertEqual(try copy(s, t).contentDigest(), try b.contentDigest())
+    }
+
+    /// The device in between got the lease and died before its first entry, so the founder goes on. It has no grant from anyone.
+    func testTheFounderGoesOnAfterADeviceThatNeverWrote() throws {
+        let (k, _, s) = try cluster(), t = trust(k)
+        XCTAssertTrue(try s.take(from: s.row()!, holder: ids[1]))
+        XCTAssertThrowsError(try k.setHold(scope: "cluster", source: "t", reason: "late", until: nil))
+        let mine = try copy(s, t), other = try copy(s, t)
+        XCTAssertTrue(try s.take(from: s.row()!, holder: ids[0]))
+        try mine.takeOver(s, epoch: 3, me: (ids[0], keys[0].publicKey), leads: { true }, sign: sign(0))
+        XCTAssertEqual(mine.coordinatorEpoch, 3)
+        XCTAssertEqual(mine.standbyId, ids[1], "the tabs' standby stays")
+        try mine.setHold(scope: "cluster", source: "t", reason: "after", until: nil)
+        try other.follow(s, trust: t)
+        XCTAssertEqual(try other.contentDigest(), try mine.contentDigest(), "the others accept it")
+        // Any other device still needs the owner's word.
+        let stranger = try copy(s, t)
+        try stranger.db.run("DELETE FROM role_grants WHERE device_id = 'desk-b'")
+        XCTAssertTrue(try s.take(from: s.row()!, holder: ids[1]))
+        XCTAssertThrowsError(try stranger.takeOver(s, epoch: 4, me: (ids[1], keys[1].publicKey), leads: { true }, sign: sign(1))) { XCTAssertEqual(($0 as? ClusterError)?.code, "no-grant") }
+    }
+
+    func testADeviceThatCannotTakeOverLetsAnotherOne() throws {
+        let (k, _, s) = try cluster(), t = trust(k)
+        let b = seat(s, 1), c = seat(s, 2), copyB = try copy(s, t), copyC = try copy(s, t)
+        var took: Double?
+        while took == nil, now < 90 {
+            now += 1
+            if case .took = b.watch(copyB, trust: t, place: 0) { b.failed() } // Its disk is full, say.
+            if case .took(let epoch) = c.watch(copyC, trust: t, place: 1) {
+                try copyC.takeOver(s, epoch: epoch, me: (ids[2], keys[2].publicKey), leads: { c.leads }, sign: sign(2))
+                c.succeeded()
+                took = now
+            }
+        }
+        XCTAssertNotNil(took, "the cluster stayed without a coordinator")
+        XCTAssertLessThan(took ?? 99, 30)
+        XCTAssertEqual(try s.row()?.holder, ids[2])
+        XCTAssertFalse(b.leads)
+    }
+
+    /// Its copy can't be used, so it must not keep the lease from a device whose copy is good.
+    func testADeviceWhoseCopyIsBadLetsAnotherOneTakeOver() throws {
+        final class Damaged: StoreDatabase, @unchecked Sendable {
+            let real: MemoryStore, next: () -> Int64
+            init(_ real: MemoryStore, _ next: @escaping () -> Int64) { (self.real, self.next) = (real, next) }
+            func execute(_ s: [StoreStatement]) throws -> [Int] { try real.execute(s) }
+            func query(_ s: StoreStatement, agreed: Bool) throws -> [[StoreValue]] {
+                agreed && s.sql.contains("FROM entries WHERE") ? [[.int(next()), .int(1), .text("desk-a"), .text("{}"), .text("x"), .text("x")]] : try real.query(s, agreed: agreed)
+            }
+        }
+        let (k, m, s) = try cluster(), t = trust(k), copyB = try copy(s, t), copyC = try copy(s, t), c = seat(s, 2), b = seat(KernelStore(Damaged(m) { copyB.storeSeq + 1 }), 1)
+        var took: Double?, said = Set<String>()
+        while took == nil, now < 90 {
+            now += 1
+            if case .took = b.watch(copyB, trust: t, place: 0) { return XCTFail("took over with a copy it can't use") }
+            if let p = b.problem { said.insert(p) }
+            if case .took = c.watch(copyC, trust: t, place: 1) { took = now }
+        }
+        XCTAssertLessThan(took ?? 99, 45)
+        XCTAssertTrue(said.contains { $0.contains("doesn't belong there") }, "\(said)")
+        XCTAssertFalse(b.leads)
+    }
+
+    /// A voter holds the log, and may only withhold it.
+    func testWhatAVoterWroteItselfIsIgnored() throws {
+        let (k, m, s) = try cluster(), t = trust(k), honest = try copy(s, t)
+        try k.setHold(scope: "cluster", source: "t", reason: "real", until: nil)
+        var e = try XCTUnwrap(s.entries(after: honest.storeSeq, agreed: true).first)
+        e.body = e.body.replacingOccurrences(of: "real", with: "fake")
+        let forged = try sign(1)(StoreEntry.text(cluster: t.clusterId, kind: "entry", seq: e.seq, epoch: e.epoch, holder: e.holder, body: e.body, prev: e.prev))
+        for change in [StoreStatement("UPDATE entries SET body = ?", [.text(e.body)]), StoreStatement("UPDATE entries SET signature = ?", [.text(forged)]), StoreStatement("UPDATE entries SET holder = 'desk-b', epoch = 2")] {
+            _ = try m.execute([change])
+            XCTAssertThrowsError(try honest.follow(s, trust: t)) { XCTAssertEqual(($0 as? ClusterError)?.code, "bad-entry") }
+            XCTAssertEqual(honest.holds(now: 1).count, 0)
+        }
+        _ = try m.execute([StoreStatement("UPDATE base SET body = replace(body, 'desk-c', 'desk-x')")])
+        XCTAssertThrowsError(try copy(s, t)) { XCTAssertEqual(($0 as? ClusterError)?.code, "bad-entry") }
+    }
+
+    /// Only an owner's promotion says that the last coordinator is gone; its tabs keep their grace period otherwise.
+    func testAnAutomaticTakeoverDoesNotDeclareTheLastOneGone() throws {
+        let (k, _, s) = try cluster(), t = trust(k), b = try copy(s, t)
+        XCTAssertTrue(try s.take(from: s.row()!, holder: ids[1]))
+        try b.takeOver(s, epoch: 2, me: (ids[1], keys[1].publicKey), leads: { true }, sign: sign(1))
+        XCTAssertNil(b.deposedId)
+        XCTAssertEqual(b.standbyId, ids[0])
+    }
+
+    func testOnlyTheLastCoordinatorGoesOnFromAClosedStore() throws {
+        // Closed, and the answer got lost.
+        let (k, m, s) = try cluster(), a = seat(s, 0)
+        XCTAssertEqual(a.hold(epoch: 1), .none)
+        m.loseAnswers = 1
+        XCTAssertThrowsError(try k.unreplicate(me: ids[0]))
+        XCTAssertTrue(k.isReplicated)
+        now = 5
+        XCTAssertEqual(a.hold(epoch: 1), .closed)
+        try k.unreplicate(me: ids[0], closed: true)
+        XCTAssertFalse(k.isReplicated)
+        m.down = true
+        try k.setHold(scope: "cluster", source: "t", reason: "alone", until: nil)
+
+        // Another took over first and closed it later: the first one must step down instead.
+        let (k2, _, s2) = try cluster(), t2 = trust(k2), old = seat(s2, 0), b = try copy(s2, t2)
+        now = 0
+        XCTAssertEqual(old.hold(epoch: 1), .none)
+        XCTAssertTrue(try s2.take(from: s2.row()!, holder: ids[1]))
+        try b.takeOver(s2, epoch: 2, me: (ids[1], keys[1].publicKey), leads: { true }, sign: sign(1))
+        try b.unreplicate(me: ids[1])
+        now = 5
+        XCTAssertEqual(old.hold(epoch: 1), .deposed)
+        XCTAssertFalse(old.leads)
+    }
+
+    /// It heard of the new coordinator from that one, before its own store told it: its old lease must not keep it from its next turn.
+    func testADeviceThatSteppedDownEarlyStillTakesItsTurn() throws {
+        let (k, _, s) = try cluster(), t = trust(k), a = seat(s, 0), b = try copy(s, t)
+        XCTAssertEqual(a.hold(epoch: 1), .none)
+        XCTAssertTrue(try s.take(from: s.row()!, holder: ids[1]))
+        try b.takeOver(s, epoch: 2, me: (ids[1], keys[1].publicKey), leads: { true }, sign: sign(1))
+        // It follows epoch 2 from now on, and the log still starts in epoch 1.
+        let t2 = StoreTrust(clusterId: t.clusterId, rank: b.rank, keys: [ids[0]: keys[0].publicKey, ids[1]: keys[1].publicKey], revoked: [])
+        let mine = try copy(s, t2)
+        XCTAssertEqual(mine.rank, b.rank)
+        var took = false
+        while !took, now < 60 {
+            now += 1
+            if case .took = a.watch(mine, trust: t2, place: 0) { took = true }
+        }
+        XCTAssertTrue(took)
+        XCTAssertLessThan(now, 15)
+    }
+
+    /// Shortened up to its newest entry, the log has no entry left that shows a copy what it lacks.
+    func testACopyNoticesAChangeThatOnlyTheStartOfTheLogStillHas() throws {
+        let (k, _, s) = try cluster(), t = trust(k), behind = try copy(s, t)
+        try k.setHold(scope: "cluster", source: "t", reason: "acknowledged", until: nil)
+        try k.shortenStore(after: 0, me: ids[0], sign: sign(0))
+        XCTAssertEqual(try s.entries(after: 0, agreed: true), [])
+        try behind.follow(s, trust: t, agreed: true)
+        XCTAssertEqual(behind.holds(now: 1).map(\.reason), ["acknowledged"])
+    }
+
+    func testNothingChangesWithoutAMajority() throws {
+        let (k, m, _) = try cluster()
+        try k.setHold(scope: "cluster", source: "t", reason: "over", until: 5)
+        XCTAssertEqual(k.holds(now: 4).count, 1)
+        _ = try k.acquireLease("r", holder: "h", deviceId: ids[0], ttlMs: 4, now: 1)
+        m.down = true
+        XCTAssertEqual(k.leases(now: 4).count, 1)
+        XCTAssertEqual(k.leases(now: 6).count, 0, "what ran out is over, though it can't be cleared away")
+        XCTAssertThrowsError(try k.setHold(scope: "cluster", source: "t", reason: "x", until: nil)) { XCTAssertEqual(($0 as? ClusterError)?.code, "no-majority") }
+        XCTAssertEqual(k.holds(now: 6).count, 0)
+        m.down = false
+        // The write counted, but its answer got lost: the next one finds it, and it is there once.
+        m.loseAnswers = 1
+        XCTAssertThrowsError(try k.setHold(scope: "cluster", source: "t", reason: "y", until: nil))
+        XCTAssertEqual(k.holds(now: 6).count, 0)
+        try k.settleStore()
+        XCTAssertEqual(k.holds(now: 6).count, 1)
+        try k.setHold(scope: "cluster", source: "t", reason: "z", until: nil)
+        XCTAssertEqual(Set(k.holds(now: 6).map(\.reason)), ["y", "z"])
+    }
+
+    func testAWriteThatArrivesLateIsNoticed() throws {
+        let (k, m, s) = try cluster(), t = trust(k)
+        (m.record, m.hold) = (true, true)
+        XCTAssertThrowsError(try k.setHold(scope: "cluster", source: "t", reason: "late", until: nil))
+        (m.record, m.hold) = (false, false)
+        try k.settleStore()
+        for late in m.recorded { _ = try m.execute(late) }
+        XCTAssertEqual(k.holds(now: 1).count, 0)
+        try k.settleStore()
+        XCTAssertEqual(k.holds(now: 1).count, 1)
+        XCTAssertEqual(try copy(s, t).contentDigest(), try k.contentDigest())
+    }
+
+    /// A request to shorten the log that arrives after a newer one would leave a gap that no copy gets over.
+    func testTheStartOfTheLogOnlyMovesForward() throws {
+        let (k, m, s) = try cluster(), t = trust(k), behind = try copy(s, t)
+        func write(_ n: Int) throws { for i in 0..<n { try k.setHold(scope: "cluster", source: "t", reason: "r\(k.storeSeq)-\(i)", until: nil) } }
+        try write(6)
+        m.record = true
+        try k.shortenStore(after: 2, me: ids[0], sign: sign(0))
+        m.record = false
+        try write(6)
+        try k.shortenStore(after: 2, me: ids[0], sign: sign(0))
+        let start = try s.base(agreed: true)?.seq
+        XCTAssertEqual(m.recorded.count, 1)
+        for late in m.recorded { _ = try m.execute(late) }
+        XCTAssertEqual(try s.base(agreed: true)?.seq, start)
+        try behind.follow(s, trust: t)
+        XCTAssertEqual(try behind.contentDigest(), try k.contentDigest())
+        XCTAssertEqual(try copy(s, t).contentDigest(), try k.contentDigest())
+    }
+
+    /// A lost voter is replaced: its successor votes before the store forgets the old one, though that one never answers.
+    func testALostVoterDoesNotHoldUpTheOneThatReplacesIt() {
+        func node(_ id: String) -> VoterNode { VoterNode(id: id, address: "\(id):7788", cert: "") }
+        let plan = VoterPlan(generation: 2, nodes: ["a", "b", "lost", "new"].map(node), password: "", signerId: "a")
+        var reports = ["a": VoterReport(node: nil, generation: 1, ready: true), "b": VoterReport(node: nil, generation: 1, ready: true), "new": VoterReport(node: node("new"))]
+        func turn() -> [String] { plan.nodes.map(\.id).filter { VoterChange.mayTake($0, plan: plan, last: "a", reports: reports) && reports[$0]?.generation != 2 } }
+        for next in ["b", "a", "new"] {
+            XCTAssertEqual(turn(), [next])
+            reports[next] = VoterReport(node: nil, generation: 2, ready: true)
+        }
+        XCTAssertEqual(turn(), ["lost"], "it may still come back")
+        XCTAssertEqual(VoterChange.next(wanted: ["a", "b", "new"], plan: plan, replicated: true, reports: reports), .remove("lost"))
+    }
+}

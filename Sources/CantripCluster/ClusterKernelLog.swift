@@ -132,33 +132,41 @@ public extension ClusterKernel {
         guard let log = body["log"] as? String, let seq = (body["seq"] as? NSNumber)?.int64Value else { throw ClusterError(code: "bad-copy", message: "Malformed copy.") }
         // A kernel that a device coordinates with is never written over, whatever still arrives for the copy it was made from.
         guard copied != nil || clusterId == nil else { throw ClusterError(code: "not-a-copy", message: "This is no copy of another device's records.", status: 409) }
-        let known = Dictionary(uniqueKeysWithValues: try tables().map { ($0.name, $0.columns) })
-        func put(_ table: String, _ row: [String: Any]) throws {
-            // A newer coordinator may have more tables or columns than this version.
-            guard let columns = known[table]?.filter({ row[$0.name] != nil }), !columns.isEmpty else { return }
-            try db.run("INSERT OR REPLACE INTO \(table) (\(columns.map(\.name).joined(separator: ", "))) VALUES (\(columns.map { _ in "?" }.joined(separator: ", ")))",
-                       columns.map { .init(json: row[$0.name]) })
-        }
         return try transaction {
             if let all = body["tables"] as? [String: [[String: Any]]] {
-                for table in known.keys.sorted() {
+                for (table, columns) in try tables() {
                     try db.run("DELETE FROM \(table)\(table == "meta" ? " WHERE NOT " + Self.localMeta : "")")
-                    for row in all[table] ?? [] { try put(table, row) }
+                    for row in all[table] ?? [] { try put(table, row, columns) }
                 }
             } else {
-                guard let changes = body["changes"] as? [[String: Any]], let have = copied, have.log == log, have.seq <= seq else {
-                    throw ClusterError(code: "bad-copy", message: "Malformed copy.")
-                }
-                for c in changes {
-                    guard let table = c["t"] as? String, let op = c["o"] as? String, let row = c["r"] as? [String: Any] else { throw ClusterError(code: "bad-copy", message: "Malformed copy.") }
-                    if op == "put" { try put(table, row); continue }
-                    guard let keys = known[table]?.filter(\.key), !keys.isEmpty else { continue }
-                    try db.run("DELETE FROM \(table) WHERE \(keys.map { "\($0.name) = ?" }.joined(separator: " AND "))", keys.map { .init(json: row[$0.name]) })
-                }
+                guard let have = copied, have.log == log, have.seq <= seq else { throw ClusterError(code: "bad-copy", message: "Malformed copy.") }
+                try applyChanges(body)
             }
             try setMeta("local.copy.log", log)
             try setMeta("local.copy.seq", String(seq))
             return KernelPosition(log: log, seq: seq)
+        }
+    }
+
+    private func put(_ table: String, _ row: [String: Any], _ all: [Column]) throws {
+        // A newer coordinator may have more tables or columns than this version.
+        let columns = all.filter { row[$0.name] != nil }
+        guard !columns.isEmpty else { return }
+        try db.run("INSERT OR REPLACE INTO \(table) (\(columns.map(\.name).joined(separator: ", "))) VALUES (\(columns.map { _ in "?" }.joined(separator: ", ")))",
+                   columns.map { .init(json: row[$0.name]) })
+    }
+
+    /// Another kernel's changes, in order.
+    func applyChanges(_ body: [String: Any]) throws {
+        guard let changes = body["changes"] as? [[String: Any]] else { throw ClusterError(code: "bad-copy", message: "Malformed copy.") }
+        let known = Dictionary(uniqueKeysWithValues: try tables().map { ($0.name, $0.columns) })
+        for c in changes {
+            guard let table = c["t"] as? String, let op = c["o"] as? String, let row = c["r"] as? [String: Any] else { throw ClusterError(code: "bad-copy", message: "Malformed copy.") }
+            guard let columns = known[table] else { continue }
+            if op == "put" { try put(table, row, columns); continue }
+            let keys = columns.filter(\.key)
+            guard !keys.isEmpty else { continue }
+            try db.run("DELETE FROM \(table) WHERE \(keys.map { "\($0.name) = ?" }.joined(separator: " AND "))", keys.map { .init(json: row[$0.name]) })
         }
     }
 
@@ -174,17 +182,7 @@ public extension ClusterKernel {
     }
 
     /// One step, also inside a larger one.
-    func transaction<T>(_ body: () throws -> T) throws -> T {
-        try db.exec("SAVEPOINT step")
-        do {
-            let value = try body()
-            try db.exec("RELEASE step")
-            return value
-        } catch {
-            try? db.exec("ROLLBACK TO step; RELEASE step")
-            throw error
-        }
-    }
+    func transaction<T>(_ body: () throws -> T) throws -> T { try db.transaction(body) }
 }
 
 extension ClusterSQLite.Value {

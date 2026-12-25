@@ -96,19 +96,14 @@ public extension ClusterKernel {
     /// An attested phone's request. The first one ever, while the coordinator is alone, may approve at once, with the
     /// coordinator's own signature; any other waits for the owner. Checked and set in one transaction.
     func enrollAttested(id: String, name: String, publicKey: String, now: Int64, sign: (String) throws -> String) throws -> (request: ApproverRequest, approves: Bool) {
-        try db.run("BEGIN IMMEDIATE")
-        do {
+        return try db.transaction {
             let first = !hadApprover && devices().count == 1
             let r = try requestApprover(id: id, name: name, publicKey: publicKey, now: now, attested: true)
             if first, let me = coordinatorId {
                 let signature = try sign(ClusterText.approver(id: r.id, name: r.name, publicKey: r.publicKey, nonce: r.nonce, signerId: me))
                 try addApprover(r.id, signerId: me, signature: signature, now: now)
             }
-            try db.run("COMMIT")
             return (r, first)
-        } catch {
-            _ = try? db.run("ROLLBACK")
-            throw error
         }
     }
 
