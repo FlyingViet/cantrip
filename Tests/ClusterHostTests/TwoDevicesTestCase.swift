@@ -32,6 +32,7 @@ class TwoDevicesTestCase: XCTestCase {
             TabMoves.shared.leases = { [] }
             TabMoves.shared.fleet = { FleetConfigFile(workers: [TwoDevicesTestCase.worker]) }
             let port = Int.random(in: 22_000...43_000)
+            setenv("CANTRIP_STORE_ADDRESS", "127.0.0.1:\(port + 3)", 1)
             device = try TestDevice(folder: dir.appendingPathComponent("a"), name: "desk-a", port: port, token: UUID().uuidString) { nil }
             ClusterSettings.start()
             address = (port + 1, "http://127.0.0.1:\(port)")
@@ -39,7 +40,16 @@ class TwoDevicesTestCase: XCTestCase {
         }
 
         /// Power off, not a quit: nothing on it gets to say goodbye.
-        func kill() { Darwin.kill(second.processIdentifier, SIGKILL); second.waitUntilExit() }
+        func kill() {
+            Darwin.kill(second.processIdentifier, SIGKILL)
+            second.waitUntilExit()
+            // Its store is a program of its own, and would outlive it.
+            let all = FileManager.default.enumerator(at: dir.appendingPathComponent("b"), includingPropertiesForKeys: nil)
+            while let url = all?.nextObject() as? URL {
+                guard url.lastPathComponent == "running.json", let pid = (try? JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])?["pid"] as? Int32, pid > 1 else { continue }
+                Darwin.kill(pid, SIGKILL)
+            }
+        }
 
         /// Asleep: nothing on it runs, and nothing on it knows.
         func sleep() { Darwin.kill(second.processIdentifier, SIGSTOP) }
@@ -68,7 +78,7 @@ class TwoDevicesTestCase: XCTestCase {
             second.arguments = ["xctest", "-XCTest", "ClusterHostTests.ClusterSecondDevice", Bundle(for: TwoDevicesTestCase.self).bundlePath]
             second.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("XCTest") }
                 .merging(["HOME": there, "CFFIXED_USER_HOME": there, "CANTRIP_TWO_DEVICES_FOLDER": there,
-                          "CANTRIP_TWO_DEVICES_PORT": "\(port)", "CANTRIP_TWO_DEVICES_DEFAULTS": defaults, "CANTRIP_TWO_DEVICES_COORDINATOR": coordinator, "CANTRIP_XCTEST_HOME_NAME": "b"]) { $1 }
+                          "CANTRIP_TWO_DEVICES_PORT": "\(port)", "CANTRIP_TWO_DEVICES_DEFAULTS": defaults, "CANTRIP_TWO_DEVICES_COORDINATOR": coordinator, "CANTRIP_XCTEST_HOME_NAME": "b", "CANTRIP_STORE_ADDRESS": "127.0.0.1:\(port + 1)"]) { $1 }
             let log = dir.appendingPathComponent("b.log")
             if !FileManager.default.fileExists(atPath: log.path) { FileManager.default.createFile(atPath: log.path, contents: nil) }
             let out = try FileHandle(forWritingTo: log)

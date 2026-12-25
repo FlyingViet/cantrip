@@ -28,7 +28,8 @@ enum Succession {
     }
 }
 
-/// On a coordinator with a standby: asks that one whether it took over, at the start and while it isn't heard.
+/// On a coordinator with a standby: asks that one whether it took over, at the start and while it isn't heard. With
+/// voters it asks every device that may have, for as long as this one doesn't hold the lease.
 final class SuccessionWatch: @unchecked Sendable {
     static let shared = SuccessionWatch()
     var everySeconds = 3.0
@@ -42,13 +43,13 @@ final class SuccessionWatch: @unchecked Sendable {
             loop = Task.detached(priority: .userInitiated) { [self] in
                 var first = true
                 while !Task.isCancelled {
-                    guard host.withKernel({ $0.standbyId }) ?? nil != nil else { break }
-                    if first || !StandbyFeed.shared.isHeard, await check(host, member) {
+                    guard let (standby, voters) = host.withKernel({ ($0.standbyId != nil, $0.isReplicated) }), standby || voters else { break }
+                    if voters ? !host.voting.leads : first || !StandbyFeed.shared.isHeard, await check(host, member) {
                         lock.withLock { loop = nil }
                         return stepped()
                     }
-                    if first { first = false; ready() }
-                    try? await Task.sleep(for: .seconds(everySeconds)) // check:allow-timer: bounded; only while a standby exists, and it asks only while that one isn't heard
+                    if first, !voters || host.voting.leads { first = false; ready() }
+                    try? await Task.sleep(for: .seconds(first ? 1 : everySeconds)) // check:allow-timer: bounded; only with a standby or voters, and it asks only while the standby isn't heard or the lease isn't held
                 }
                 if first { ready() }
                 lock.withLock { loop = nil }
@@ -60,10 +61,16 @@ final class SuccessionWatch: @unchecked Sendable {
 
     /// True when another device coordinates and this one has stepped down.
     func check(_ host: ClusterHost, _ member: ClusterMember) async -> Bool {
-        guard let (address, cluster, me, rank, revoked) = host.withKernel({ k -> (String, String, DeviceRecord, CoordinatorRank, Set<String>)? in
-            guard let other = k.standbyId.flatMap(k.device), let address = Succession.address(other), let me = k.coordinatorId.flatMap(k.device) else { return nil }
-            return (address, k.clusterId ?? "", me, k.rank, Set(k.revokedKeys()))
-        }) ?? nil, let claim = await Succession.ask(address, clusterId: cluster, rank: rank, trusted: [me.id: me.publicKey], revoked: revoked, over: member) else { return false }
+        guard let (addresses, cluster, me, rank, revoked) = host.withKernel({ k -> ([String], String, DeviceRecord, CoordinatorRank, Set<String>)? in
+            guard let me = k.coordinatorId.flatMap(k.device) else { return nil }
+            let others = k.isReplicated ? k.successors().compactMap { k.device($0.deviceId) } : [k.standbyId.flatMap(k.device)].compactMap { $0 }
+            return (others.compactMap(Succession.address), k.clusterId ?? "", me, k.rank, Set(k.revokedKeys()))
+        }) ?? nil else { return false }
+        var found: (claim: LeaderClaim, address: String)?
+        for address in addresses where found == nil {
+            if let claim = await Succession.ask(address, clusterId: cluster, rank: rank, trusted: [me.id: me.publicKey], revoked: revoked, over: member) { found = (claim, address) }
+        }
+        guard let (claim, address) = found else { return false }
         do {
             try host.stepDown(for: claim, at: address)
             member.reload()
@@ -152,7 +159,8 @@ extension ClusterHost {
     func stepDown(for claim: LeaderClaim, at address: String, now: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) throws {
         let lines = try retireKernel { k in
             guard let me = k.coordinatorId.flatMap(k.device) else { throw ClusterError(code: "no-cluster", message: "This device has no cluster.", status: 404) }
-            let saved = try SplitSnapshot.save(k.divergence(since: claim), for: claim, host: self, now: now)
+            // With voters nothing changed here alone: what the others don't have was never acknowledged.
+            let saved = k.isReplicated ? "none" : try SplitSnapshot.save(k.divergence(since: claim), for: claim, host: self, now: now).id
             // The tabs it ran are the cluster's to give: the new coordinator says which of them are still its own.
             let runner = ClusterRunner(), folder = folder
             runner.folder = { folder }
@@ -162,12 +170,12 @@ extension ClusterHost {
             var m = ClusterMember.Membership(address: address, clusterId: claim.clusterId, clusterName: k.clusterName, deviceId: me.id, coordinatorId: claim.holder, coordinatorName: claim.name,
                                              coordinatorKey: claim.publicKey, roles: me.roles.map(\.rawValue))
             m.coordinatorEpoch = claim.epoch
-            m.followed = [me.id: me.publicKey]
+            m.followed = k.coordinatorKeys()
             m.revoked = k.revokedKeys()
             m.candidates = others.filter { $0.id != claim.holder }
             m.seeded = true
             try PrivateFile.write(m, to: folder.appendingPathComponent("membership.json"))
-            return saved.id
+            return saved
         }
         TabShipper.copyOwn(false)
         TabShips.removeAll(host: self)

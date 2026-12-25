@@ -340,7 +340,7 @@ COMMAND_ACTIONS = {
     "fleet": {"status", "pick", "run", "fanout", "route", "ssh", "scp", "rsync", "help"},
     "cluster": {"status", "approve", "cordon", "uncordon", "drain", "remove", "recovery-key", "hold", "lease",
                 "secret", "migrate", "join", "leave", "service", "upgrade", "auto-place", "memory",
-                "standby", "promote", "snapshot", "help"},
+                "standby", "promote", "snapshot", "voters", "help"},
     "schedule": {"add", "wait", "describe", "list", "cancel", "resume", "help"},
     "space": {"publish", "list", "history", "help"},
     "spaces": {"publish", "list", "history", "help"},

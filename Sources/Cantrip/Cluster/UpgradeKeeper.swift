@@ -132,12 +132,12 @@ final class UpgradeKeeper {
     nonisolated static func probe(_ d: DeviceRecord) -> (build: String, date: String, platform: String) {
         let p = ClusterBundles.object(d.probeJSON) ?? [:]
         let os = (p["os"] as? String ?? "").lowercased()
-        return (p["build"] as? String ?? "", p["buildDate"] as? String ?? "", d.tier == .linuxMember ? "linux" : os.hasPrefix("win") ? "windows" : "macos")
+        return (p["build"] as? String ?? "", p["buildDate"] as? String ?? "", d.tier == .witness ? "witness" : d.tier == .linuxMember ? "linux" : os.hasPrefix("win") ? "windows" : "macos")
     }
 
     // MARK: The loop
 
-    private func facts(_ k: ClusterKernel, _ u: ClusterUpgrade, now: Int64) -> [UpgradeFact] {
+    func facts(_ k: ClusterKernel, _ u: ClusterUpgrade, now: Int64) -> [UpgradeFact] {
         let me = k.coordinatorId ?? "", voters = k.voters(), clock = ServiceRunner.clock()
         let exclusive = TabMoves.shared.exclusive(k, running: ServiceKeeper.shared.benchmark), services = k.services()
         let known = lock.withLock { said }
@@ -156,7 +156,9 @@ final class UpgradeKeeper {
             // A service no other device can take keeps running here until the restart.
             let stuck = services.filter { $0.deviceId == d.id && $0.state != .off }.allSatisfy { $0.state == .running && $0.detail.hasPrefix("No eligible host") }
             // The probe is the new process's own: only it says this build.
-            return UpgradeFact(id: d.id, name: d.name, platform: p.platform, coordinator: own, voter: voters.contains(d.id), online: own || clock - min(clock, s.at) < 10_000,
+            return UpgradeFact(id: d.id, name: d.name, platform: p.platform, coordinator: own, voter: voters.contains(d.id),
+                               // A voter counts as there only while its store does: a witness says nothing else.
+                               online: own || (k.isReplicated && voters.contains(d.id) ? host.voting.isReady(d.id) && (d.tier == .witness || clock - min(clock, s.at) < 10_000) : clock - min(clock, s.at) < 10_000),
                                build: build, date: own ? PendingUpdate.buildDate(of: agent.app) ?? "" : p.date, state: d.state.rawValue, holds: Array(Set(holds)).sorted(),
                                idle: own || (k.runningJobs(d.id).isEmpty && stuck), capabilities: d.capabilities, checked: p.build == build && !build.isEmpty && (!own || heard),
                                phase: current ? s.phase : "", detail: current ? s.detail : "")

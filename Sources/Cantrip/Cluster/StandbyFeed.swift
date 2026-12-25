@@ -61,6 +61,8 @@ final class StandbyFeed: @unchecked Sendable {
             reply(.init(status: 200, body: ["payload": payload, "signature": ClusterCrypto.sign(text, secretKey: key)]))
         }
         let began = try host.withKernel { k -> Bool in
+            // With voters the records come from the store, and only the tabs' copies from here.
+            guard !k.isReplicated else { return false }
             let new = !k.isLogging
             try k.setLogging(true)
             if k.standbyHeard.map({ now - $0.at > 5_000 || $0.seq != position?.seq ?? 0 }) ?? true { try k.hearStandby(seq: position?.seq ?? 0, now: now) }
@@ -102,8 +104,9 @@ final class StandbyFeed: @unchecked Sendable {
             lock.withLock { looking = false }
             guard let (position, tabs) = lock.withLock({ waiter.map { ($0.position, $0.tabs) } }) else { return }
             var body: [String: Any] = [:]
-            let new = (try? host.withKernel { k -> [String: Any]? in k.logHead == position ? nil : try k.copy(after: position) }) ?? nil
+            let (voters, new) = (try? host.withKernel { k -> (Bool, [String: Any]?) in k.isReplicated ? (true, nil) : (false, k.logHead == position ? nil : try k.copy(after: position)) }) ?? (false, nil)
             if let new { body["copy"] = new }
+            if voters, position != nil { body["voters"] = true }
             let all = TabShips.manifest(host), digest = TabShips.digest(all)
             if digest != tabs { (body["tabs"], body["digest"]) = (all, digest) }
             if !body.isEmpty { answer(body) }
@@ -153,7 +156,16 @@ final class StandbyCopy: @unchecked Sendable {
     /// Another device is the standby now: nothing of the cluster's records stays here.
     func drop() {
         stop()
-        for f in [file.path, file.path + "-wal", file.path + "-shm", tabs.path] { try? FileManager.default.removeItem(atPath: f) }
+        forgetRecords()
+        try? FileManager.default.removeItem(at: tabs)
+    }
+
+    /// The voters keep the records now: an old copy must never be promoted.
+    private func forgetRecords() {
+        lock.withLock {
+            mirror = nil
+            for f in [file.path, file.path + "-wal", file.path + "-shm"] { try? FileManager.default.removeItem(atPath: f) }
+        }
     }
 
     private func withMirror<T>(_ body: (ClusterKernel) throws -> T) throws -> T {
@@ -177,6 +189,7 @@ final class StandbyCopy: @unchecked Sendable {
               let text = try? StandbyFeed.signedText(m.deviceId, nonce, payload), ClusterCrypto.verify(text, signature: signature, publicKey: m.coordinatorKey),
               !Task.isCancelled, let json = (try? JSONSerialization.jsonObject(with: Data(payload.utf8))) as? [String: Any] else { return false }
         do {
+            if json["voters"] as? Bool == true { forgetRecords() }
             if let copy = json["copy"] as? [String: Any] { _ = try withMirror { try $0.apply(copy) } }
         } catch {
             Log.write("cluster-standby: a change couldn't be kept: \(error)")
@@ -243,6 +256,7 @@ final class StandbyCopy: @unchecked Sendable {
 
     /// What the owner signs, here at the console or on a phone.
     func promotion(signerId: String, knows: (epoch: Int, revoked: [RevokedKey])? = nil, now: Int64) throws -> Promotion {
+        try refuseWithVoters()
         guard let m = member.membership, position != nil else { throw ClusterError(code: "no-copy", message: "This device keeps no copy of the cluster, so it can't take over.", status: 404) }
         return try withMirror { try $0.promotionFor(m.deviceId, signerId: signerId, knows: knows, now: now) }
     }
@@ -250,6 +264,7 @@ final class StandbyCopy: @unchecked Sendable {
     /// Makes this device the coordinator. Everything happens in a second file that takes its place as the last step,
     /// so a failure or a power cut before that leaves a standby.
     func promote(_ p: Promotion, now: Int64) throws {
+        try refuseWithVoters()
         guard let m = member.membership, position != nil else { throw ClusterError(code: "no-copy", message: "This device keeps no copy of the cluster, so it can't take over.", status: 404) }
         let key = try host.deviceKey(), fm = FileManager.default, next = host.folder.appendingPathComponent("kernel.next.sqlite")
         try withMirror { try $0.write(to: next.path) }
@@ -259,10 +274,19 @@ final class StandbyCopy: @unchecked Sendable {
             try k.promote(p, me: (m.deviceId, key.publicKey), now: now, sign: { ClusterCrypto.sign($0, secretKey: key.secretKey) })
             try k.close()
         }
-        stop()
-        try TabShips.adopt(from: tabs, known(), me: m.deviceId, host: host)
-        try fm.moveItem(at: next, to: URL(fileURLWithPath: host.kernelPath))
+        try finish(next, me: m.deviceId)
         Log.write("cluster-standby: \(m.deviceId) coordinates now, epoch \(p.toEpoch), after \(p.fromHolder)")
+    }
+
+    private func refuseWithVoters() throws {
+        guard !host.voting.votes else { throw ClusterError(code: "voters", message: "This cluster's voters choose the next main device by themselves, so there is nothing to promote.", status: 409) }
+    }
+
+    /// The last steps of a change of coordinator, whoever decided it. `next` is this device's kernel, ready and closed.
+    func finish(_ next: URL, me: String) throws {
+        stop()
+        try TabShips.adopt(from: tabs, known(), me: me, host: host)
+        try FileManager.default.moveItem(at: next, to: URL(fileURLWithPath: host.kernelPath))
         host.settleFiles()
         drop()
     }

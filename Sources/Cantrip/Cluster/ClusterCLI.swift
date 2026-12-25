@@ -28,6 +28,9 @@ enum ClusterCLI {
       service remove <name>                   Both change the draft; "Share Changes With All Devices" in Settings puts it to use
       standby [<device> | off]                Keep a copy on another device, which can take over when you say so (owner, at a console)
       promote                                 On the standby: take over from a main device that is off or can't be reached (owner, at a console)
+      voters                                  Which devices keep the cluster's records together, and whether all of them do
+      voters add <device>.. [--replace <old>] Three or five devices that choose the next main device by themselves (owner, at a console)
+      voters remove <device>.. | off          With fewer than three, one device keeps the records again
       snapshot [show <id> | forget <id>]      What this device changed alone, after another one had taken over
       upgrade [--device D]                    Give this Mac's build to the other devices, one at a time (owner, at a console)
       upgrade status | pause | resume | abort How it is going; stop before the next device; go on; end it
@@ -277,9 +280,7 @@ enum ClusterCLI {
         case "standby":
             return try standby(k, positional.first, now: now, requireOwner)
         case "voters":
-            // Automatic failover needs a majority (design section 4.3).
-            let full = k.devices().filter { $0.tier == .member }.count
-            throw CantripCLI.Failure(message: ClusterKernel.votersRefusal(full) ?? "This version can't run a voter store yet. Use `cantrip cluster standby <device>`.")
+            return try voters(host, k, rest, now: now, requireOwner)
         case "secret", "secrets":
             for s in k.secretList() { print("\(s.name)  v\(s.version)  \(s.recipients.joined(separator: " "))\(s.pending.isEmpty ? "" : "  waiting: \(s.pending.joined(separator: " "))")") }
         default:
@@ -318,10 +319,71 @@ enum ClusterCLI {
         return 0
     }
 
+    /// The voters an owner's words ask for. Fewer than three after a removal means none: the coordinator keeps the records alone.
+    static func wantedVoters(_ k: ClusterKernel, _ rest: [String]) throws -> [String] {
+        let me = k.coordinatorId ?? "", now = k.wantedVoters.isEmpty ? [me] : k.wantedVoters, replaced = flag(rest, "--replace")
+        let names = rest.dropFirst().enumerated().filter { i, a in !a.hasPrefix("--") && rest[i] != "--replace" }.map(\.element)
+        for id in names + [replaced].compactMap({ $0 }) where k.device(id) == nil { throw CantripCLI.Failure(message: "No such device: \(id).") }
+        switch rest.first {
+        case "off": return []
+        case "add":
+            guard !names.isEmpty else { throw CantripCLI.Failure(message: "Name the devices: `cantrip cluster voters add <device> <device>`.") }
+            if let replaced, !now.contains(replaced) { throw CantripCLI.Failure(message: "\(replaced) isn't a voter.") }
+            let all = now.filter { $0 != replaced } + names.filter { !now.contains($0) }
+            // Checked here too, so that the answer comes before a password prompt.
+            if let refusal = ClusterKernel.votersRefusal(all.count) { throw CantripCLI.Failure(message: refusal) }
+            return all
+        case "remove":
+            guard let gone = names.first(where: now.contains) else { throw CantripCLI.Failure(message: "Name a voter to remove.") }
+            guard !names.contains(me) else { throw CantripCLI.Failure(message: "\(gone) coordinates the cluster now. Replace it once another device does.") }
+            let left = now.filter { !names.contains($0) }
+            if left.count < 3 { return [] }
+            if let refusal = ClusterKernel.votersRefusal(left.count) { throw CantripCLI.Failure(message: refusal) }
+            return left
+        default: throw CantripCLI.Failure(message: "Use voters, voters add <device>.. [--replace <old>], voters remove <device>.. or voters off.")
+        }
+    }
+
+    /// Writes down what the owner wants. The app does it, one step at a time.
+    static func setVoters(_ k: ClusterKernel, _ ids: [String], me: String, sign: (String) throws -> String) throws {
+        for id in ids where id != me {
+            guard let d = k.device(id), d.tier == .member, k.voterProblem(d) == nil, !k.successors().contains(where: { $0.deviceId == id }) else { continue }
+            var grant = try k.grantFor(id, roles: Array(Set(d.roles + [.coordinator])).sorted(), signerId: me)
+            grant.signature = try sign(ClusterText.roleGrant(grant, clusterId: k.clusterId ?? ""))
+            try k.grantRoles(grant)
+        }
+        try k.wantVoters(ids)
+        // The first that may take over also has the tabs' copies.
+        if ids.count > 1, k.standbyId == nil, let first = k.successors().first(where: { g in ids.contains(g.deviceId) && k.device(g.deviceId)?.capabilities.contains(StandbyFeed.capability) == true }) { try k.setStandby(first.deviceId) }
+    }
+
+    private static func voters(_ host: ClusterHost, _ k: ClusterKernel, _ rest: [String], now: Int64, _ requireOwner: () throws -> (DeviceRecord, DeviceKeyPair)) throws -> Int32 {
+        guard let verb = rest.first, !verb.hasPrefix("--") else {
+            let wanted = k.wantedVoters, status = host.voting.status
+            if wanted.isEmpty, k.voterPlan == nil { print("One device keeps the cluster's records. \(k.standbyId.flatMap(k.device).map { "\($0.name) has a copy, and you promote it yourself." } ?? "If it is lost, the cluster waits for it.")"); return 0 }
+            print("Records: \(status?.line ?? "Cantrip isn't running here, so nobody knows how the voters are")")
+            for id in Array(Set(wanted + (k.voterPlan?.nodes.map(\.id) ?? []))).sorted() {
+                let d = k.device(id), ready = status?.ready.contains(id) == true
+                print("  \(pad(d?.name ?? id, 20))\(pad(d?.tier == .witness ? "witness" : id == k.coordinatorId ? "main device" : "can take over", 16))\(ready ? "voting" : wanted.contains(id) ? "not heard" : "leaving")")
+            }
+            return 0
+        }
+        do {
+            let ids = try wantedVoters(k, rest)
+            for d in ids.compactMap(k.device) { if let problem = k.voterProblem(d) { throw CantripCLI.Failure(message: problem) } }
+            let (me, key) = try requireOwner()
+            try setVoters(k, ids, me: me.id) { ClusterCrypto.sign($0, secretKey: key.secretKey) }
+            print(ids.isEmpty ? "\(me.name) alone keeps the cluster's records from now on.\(k.standbyId.flatMap(k.device).map { " \($0.name) stays the standby, which you promote yourself." } ?? "")"
+                : "\(ids.count) voters: \(ids.map { k.device($0)?.name ?? $0 }.joined(separator: ", ")). Follow it with `cantrip cluster voters`; Cantrip has to be running here.")
+        } catch let e as ClusterError { throw CantripCLI.Failure(message: e.message) }
+        return 0
+    }
+
     /// Run on the standby itself, by its owner.
     static func promote(_ host: ClusterHost, to target: String?) throws -> Int32 {
         guard let m = ClusterMember.shared.membership else { throw CantripCLI.Failure(message: host.hasCluster ? "This device already coordinates its cluster." : "This device isn't in a cluster.") }
         guard target == nil || target == m.deviceId else { throw CantripCLI.Failure(message: "Run this on \(target!) itself: only the standby can take over.") }
+        guard !host.voting.votes else { throw CantripCLI.Failure(message: "This cluster's voters choose the next main device by themselves, so there is nothing to promote.") }
         guard let position = ClusterMember.shared.copy.position else { throw CantripCLI.Failure(message: "This device keeps no copy of the cluster, so it can't take over.") }
         if let refusal = ownerConsoleRefusal(environment: ProcessInfo.processInfo.environment, stdinIsTTY: isatty(0) == 1, stdoutIsTTY: isatty(1) == 1) {
             throw CantripCLI.Failure(message: refusal.replacingOccurrences(of: " on the coordinator", with: " on this device"), code: 2)
@@ -516,6 +578,8 @@ enum ClusterCLI {
             "joinRequests": k.pendingRequests(now: now).map { ["id": $0.id, "device": $0.deviceId, "name": $0.name, "tier": $0.tier.rawValue,
                                                                "roles": $0.requestedRoles.map(\.rawValue), "viaTailnet": !$0.tailnetNode.isEmpty] },
             "recoveryKey": k.hasRecoveryKey,
+            "kernel": k.isReplicated ? ["voters": k.voters().sorted(), "ready": ClusterHost.shared.voting.status?.ready ?? [], "state": ClusterHost.shared.voting.status.map { $0.isWhole ? "ok" : $0.leads ? "degraded" : "no-majority" } ?? "unknown"] as [String: Any]
+                : ["voters": [k.coordinatorId ?? ""], "ready": [k.coordinatorId ?? ""], "state": "ok"],
         ]
     }
 
@@ -526,11 +590,12 @@ enum ClusterCLI {
         let devices = k.devices()
         let coordinator = devices.first { $0.id == k.coordinatorId }?.name ?? k.coordinatorId ?? "none"
         lines.append("Cluster \(k.clusterName) · \(devices.count) device\(devices.count == 1 ? "" : "s") · coordinator \(coordinator) (epoch \(k.epoch)) · protocol \(ClusterProtocol.version)")
+        if k.isReplicated || k.voterPlan != nil { lines.append("Kernel \(ClusterHost.shared.voting.status?.line ?? "state unknown: Cantrip isn't running here")") }
         if let s = k.standbyId.flatMap(k.device) { lines.append("Standby \(s.name) · \(k.standbyHeard.map { "asked \(ago($0.at, now))" } ?? "no copy yet")") }
         lines.append("")
         lines.append(pad("DEVICE", 16) + pad("ROLES", 44) + pad("STATE", 10) + "PROTO")
         for d in devices {
-            let roles = d.roles.map(\.rawValue).joined(separator: " ") + (d.tier == .linuxMember ? " (linux member)" : "")
+            let roles = d.roles.map(\.rawValue).joined(separator: " ") + (d.tier == .linuxMember ? " (linux member)" : d.tier == .witness ? " (witness)" : "")
             lines.append(pad(d.name, 16) + pad(roles, 44) + pad(d.state.rawValue, 10) + String(d.proto))
         }
         lines.append("")
@@ -540,7 +605,7 @@ enum ClusterCLI {
         lines.append("BACKENDS (signed in)")
         for d in devices {
             let verified = d.signins.filter { $0.value == .verified }.keys.sorted()
-            lines.append(pad(d.name, 16) + (d.tier == .linuxMember ? "none (Linux members take no AI sessions)" : verified.isEmpty ? "none · sign in on this device to take sessions" : verified.joined(separator: " ")))
+            lines.append(pad(d.name, 16) + (d.tier == .witness ? "none (a witness only votes)" : d.tier == .linuxMember ? "none (Linux members take no AI sessions)" : verified.isEmpty ? "none · sign in on this device to take sessions" : verified.joined(separator: " ")))
         }
         let requests = k.pendingRequests(now: now)
         if !requests.isEmpty {

@@ -31,7 +31,7 @@ enum ClusterSettings {
             var probe = ClusterProbe.run(signins: signins)
             // Clients reach a tab here through this device's own server.
             if serves { probe.capabilities.append(TabMoves.capability) }
-            probe.capabilities += ServiceRunner.shared.capabilities() + [StandbyFeed.capability]
+            probe.capabilities += ServiceRunner.shared.capabilities() + [StandbyFeed.capability] + (VoterStore.binary == nil ? [] : ["voter"])
             // Where the other devices find this one, should it coordinate one day.
             if serves, let address = await ownAddress() { probe.details["address"] = address }
             return probe
@@ -115,6 +115,7 @@ enum ClusterSettings {
     /// Starts or stops what only a cluster needs, then syncs.
     static func refresh(_ s: AppSettings = .shared) {
         if membership != nil { member.start() } else { member.stop() }
+        host.voting.refresh(member) { DispatchQueue.main.async { MainActor.assumeIsolated { ClusterRunner.shared.reloadSaved(); member.reload(); refresh(s) } } }
         watchSuccession(s)
         let needed = membership != nil || isCoordinatorSharing()
         if needed, watch == nil {
@@ -139,7 +140,7 @@ enum ClusterSettings {
     }
 
     private static func watchSuccession(_ s: AppSettings) {
-        guard membership == nil, host.withKernel({ $0.standbyId }) ?? nil != nil else {
+        guard membership == nil, host.withKernel({ $0.standbyId != nil || $0.isReplicated }) == true else {
             SuccessionWatch.shared.stop()
             TabShipper.copyOwn(false)
             return ClusterRunner.shared.confirmOwn()

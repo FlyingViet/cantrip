@@ -109,5 +109,9 @@ final class ClusterStandbyTwoDevicesXCTests: TwoDevicesTestCase {
         try await wait("desk-b to join again", seconds: 60) { ClusterRelay.shared.isOnline(self.other) && self.read("kernel.sqlite") == nil }
         XCTAssertEqual(host.withKernel { $0.session(tab.id.uuidString).deviceId }, me)
         try await wait("desk-b's standby copy", seconds: 30) { try self.read("standby.sqlite")?.contentDigest() == self.host.withKernel { try $0.contentDigest() } }
+        // A pair needs no store (item 6): nobody was asked for one, so no folder for one and no program.
+        XCTAssertFalse(FileManager.default.fileExists(atPath: host.folder.appendingPathComponent("voter").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: theirs.appendingPathComponent("voter").path))
+        XCTAssertFalse(host.voting.votes)
     }
 }

@@ -163,7 +163,7 @@ final class TestDevice {
         ClusterSettings.ownAddress = { "http://127.0.0.1:\(port)" }
         ClusterSettings.probe = { [weak self] in
             // Only the first device can sign and has simulators.
-            ClusterProbe(capabilities: ["macos", "backend:claude", TabMoves.capability] + (name == "desk-a" ? ["signing", "simulator"] : []) + ServiceRunner.shared.capabilities() + [StandbyFeed.capability], signins: self?.signins ?? [:], details: ["address": "http://127.0.0.1:\(port)", "os": "macOS", "arch": "arm64", "totalRamGB": 16, "freeRamGB": self?.freeRamGB ?? 8])
+            ClusterProbe(capabilities: ["macos", "backend:claude", TabMoves.capability] + (name == "desk-a" ? ["signing", "simulator"] : []) + ServiceRunner.shared.capabilities() + [StandbyFeed.capability] + (VoterStore.binary == nil ? [] : ["voter"]), signins: self?.signins ?? [:], details: ["address": "http://127.0.0.1:\(port)", "os": "macOS", "arch": "arm64", "totalRamGB": 16, "freeRamGB": self?.freeRamGB ?? 8])
         }
     }
 
@@ -204,7 +204,8 @@ final class ClusterSecondDevice: XCTestCase {
         func exists(_ name: String) -> Bool { FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path) }
         // Its tabs come back through the cluster, with the scripted backend.
         CantripPaths.defaults.set([String](), forKey: "openSessionIDs")
-        let device = try TestDevice(folder: folder, name: "desk-b", port: port, token: UUID().uuidString) {
+        let name = env["CANTRIP_TWO_DEVICES_NAME"] ?? "desk-b"
+        let device = try TestDevice(folder: folder, name: name, port: port, token: UUID().uuidString) {
             FileManager.default.fileExists(atPath: folder.appendingPathComponent("benchmark").path) ? "example-bench" : nil
         }
         defer { device.server.stop() }
@@ -218,16 +219,19 @@ final class ClusterSecondDevice: XCTestCase {
             }
             return (try? String(contentsOf: folder.appendingPathComponent("lose"), encoding: .utf8))?.split(separator: " ").contains { $0 == op + (done ? "!" : "") } == true
         }
+        // The kill lab's owner says yes: a throwaway cluster must not put up this Mac's own prompt.
+        if env["CANTRIP_KILL_LAB"] != nil { ClusterSettings.confirmOwner = { _ in true } }
         let coordinated = ClusterHost.shared.hasCluster
         ClusterSettings.start()
         let deadline = Date().addingTimeInterval(1_800)
         var state = "pending"
         // Killed while it coordinated: it asks the other device first, and is a member once that one has taken over.
-        while coordinated, ClusterSettings.member.membership == nil, Date() < deadline {
+        while coordinated, env["CANTRIP_KILL_LAB"] == nil, ClusterSettings.member.membership == nil, Date() < deadline {
             try await Task.sleep(for: .milliseconds(20)) // check:allow-timer: it steps down within its first question
         }
-        if ClusterSettings.member.membership != nil { state = "admitted" } else { // Started again: it is a member already.
-            let code = try await ClusterSettings.member.requestJoin(address, name: "desk-b")
+        // One of the kill lab's devices coordinates from the start, or since it took over from one that was killed.
+        if address == "none" || ClusterSettings.member.membership != nil || (env["CANTRIP_KILL_LAB"] != nil && coordinated) { state = "admitted" } else { // Started again: it is a member already.
+            let code = try await ClusterSettings.member.requestJoin(address, name: name)
             try (code ?? "").write(to: folder.appendingPathComponent("code"), atomically: true, encoding: .utf8)
         }
         while state == "pending", Date() < deadline {
@@ -238,15 +242,26 @@ final class ClusterSecondDevice: XCTestCase {
         ClusterSettings.refresh()
         device.manager.continueRestoredWork(after: 0.2, spacing: 0.1) // As the app does after a launch.
         while !exists("finish"), Date() < deadline {
-            try change(folder.appendingPathComponent("change"), device)
+            try await change(folder.appendingPathComponent("change"), device)
+            if exists("writes") { try count(folder.appendingPathComponent("acknowledged")) }
             try await Task.sleep(for: .milliseconds(100)) // check:allow-timer: waits for the driver's stop file
         }
         ClusterLink.shared.stop()
         ClusterSettings.member.stop()
     }
 
+    /// One more write each round while this device coordinates. A number is in the file only once the kernel acknowledged it.
+    private func count(_ file: URL) throws {
+        let host = ClusterHost.shared, now = ClusterSettings.now()
+        guard host.hasCluster, host.voting.leads else { return }
+        guard let (epoch, lease) = try? host.withKernel({ k in (k.coordinatorEpoch, try k.acquireLease("lab", holder: "lab", deviceId: k.coordinatorId ?? "", ttlMs: 60_000, now: now)) }), case .granted(let g) = lease else { return }
+        let line = Data("\(epoch) \(g.generation) \(now)\n".utf8)
+        if let out = try? FileHandle(forWritingTo: file) { try out.seekToEnd(); try out.write(contentsOf: line); try out.close() } else { try line.write(to: file) }
+        _ = try? host.withKernel { try $0.releaseLease("lab", generation: g.generation) }
+    }
+
     /// The driver has this device do to a tab what only a tampered member would: `{"id":…,"workdir":…,"settings":{…},"queue":…}`.
-    private func change(_ file: URL, _ device: TestDevice) throws {
+    private func change(_ file: URL, _ device: TestDevice) async throws {
         guard let data = try? Data(contentsOf: file), let what = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
         @MainActor func tab() throws -> ChatSession { try XCTUnwrap(device.manager.sessions.first { $0.id.uuidString == what["id"] as? String }) }
         // What `cantrip cluster promote` does after the owner confirmed it.
@@ -256,6 +271,20 @@ final class ClusterSecondDevice: XCTestCase {
             p.signature = try ClusterHost.shared.sign(ClusterText.promotion(p))
             try copy.promote(p, now: now)
             ClusterSettings.member.reload()
+            ClusterSettings.refresh()
+            return try FileManager.default.removeItem(at: file)
+        }
+        if let code = what["approve"] as? String {
+            guard let action = TestCluster.fields(SettingsManifest.manifest(local: true)).keys.first(where: { $0.hasPrefix("cluster.approve.") }) else { return } // Asked again.
+            _ = try await SettingsManifest.handle(["action": action, "approval": ["code": code]], local: true)
+            return try FileManager.default.removeItem(at: file)
+        }
+        if let ids = what["voters"] as? [String] {
+            let host = ClusterHost.shared
+            // Their probes say that they can, and where they are.
+            guard host.withKernel({ k in ids.allSatisfy { id in k.device(id).map { $0.capabilities.contains("voter") && ($0.tier == .witness || Succession.address($0) != nil) } == true } }) == true else { return }
+            await ClusterSettings.probeSelf()
+            try host.withKernel { k in try ClusterCLI.setVoters(k, try ClusterCLI.wantedVoters(k, ["add"] + ids), me: k.coordinatorId ?? "", sign: host.sign) }
             ClusterSettings.refresh()
             return try FileManager.default.removeItem(at: file)
         }

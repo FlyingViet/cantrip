@@ -129,6 +129,11 @@ final class ClusterMember: @unchecked Sendable {
 
     func reload() { lock.withLock { loaded = false } }
 
+    /// Whose word counts here, for the store's entries.
+    static func trust(_ m: Membership) -> StoreTrust {
+        StoreTrust(clusterId: m.clusterId, rank: CoordinatorRank(epoch: m.coordinatorEpoch ?? 1, holder: m.coordinatorId), keys: (m.followed ?? [:]).merging([m.coordinatorId: m.coordinatorKey]) { $1 }, revoked: Set(m.revoked ?? []))
+    }
+
     private func save(_ m: Membership) throws {
         try PrivateFile.write(m, to: membershipFile)
         lock.withLock { cached = m; loaded = true }
@@ -243,6 +248,7 @@ final class ClusterMember: @unchecked Sendable {
     func erase() {
         stop()
         copy.drop()
+        host.voting.erase()
         local?.services?.stopAllSoon()
         ClusterAdoptable(folder: host.folder).left()
         lock.withLock {
@@ -346,6 +352,7 @@ final class ClusterMember: @unchecked Sendable {
         let services = local.services?.reports ?? [:], asked = ServiceRunner.clock()
         if !services.isEmpty { body["services"] = services.mapValues(\.json) }
         if let said = await local.upgrades?.report() { body["upgrade"] = said }
+        if let vote = host.voting.report(m.deviceId) { body["store"] = vote }
         guard let data = try? JSONSerialization.data(withJSONObject: body) else { return .unreachable }
         guard stays(m, mark) else { return left() } // Signing would make a new key.
         let answer = try? await request(m.address, "POST", "/cluster/v1/heartbeat", body: data, signedAs: m.deviceId)
@@ -400,6 +407,7 @@ final class ClusterMember: @unchecked Sendable {
         }
         guard stays(m, mark) else { return left() }
         if let on = reply.json["standby"] as? Bool { copy.set(on) }
+        if let store = reply.json["store"] as? [String: Any] { host.voting.told(store, m) }
         if m.state == "draining" { _ = try? await request(m.address, "POST", "/cluster/v1/drained", body: Data("{}".utf8), signedAs: m.deviceId) }
         if visible { onChange?() }
         return .ok

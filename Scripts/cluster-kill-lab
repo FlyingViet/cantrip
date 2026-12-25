@@ -1,0 +1,32 @@
+#!/bin/bash
+# Phase 3 item 1, measured: kills the coordinator of a throwaway cluster again and again while it writes, once with
+# three hosts and once with two hosts and a witness, both at the same time, each device a process of its own.
+#   Scripts/cluster-kill-lab [kills, default 20]     about 15 minutes for 20; one line a round, then the summary
+# Fails unless a new coordinator writes within 30 s (p95), no acknowledged write is lost and none is numbered twice.
+# It touches no real cluster: every device has its own folder, port and key, deleted afterwards.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+kills="${1:-20}"
+eval "$(Scripts/cluster-store --env)"
+swift build --build-tests -j "${JOBS:-4}"
+# Killed devices start again during the run, so it uses a copy: another build here can't change it underneath.
+frozen="$(mktemp -d "${TMPDIR:-/tmp}/cluster-kill-lab.XXXXXX")"
+trap 'rm -rf "$frozen"' EXIT
+cp -cR "$(swift build --show-bin-path)" "$frozen/build"
+bundle="$frozen/build/ClusterHostTests.xctest"
+[ -d "$bundle" ] || { echo "The test build has no ClusterHostTests.xctest." >&2; exit 1; }
+logs="$PWD/.build/cluster-kill-lab"
+rm -rf "$logs"
+mkdir -p "$logs"
+export CANTRIP_KILL_LAB="$kills"
+lab() { xcrun xctest -XCTest ClusterHostTests.ClusterKillLabXCTests "$bundle" >"$logs/$1.log" 2>&1; }
+CANTRIP_KILL_LAB_LOGS="$logs/three-hosts" lab three-hosts & hosts=$!
+CANTRIP_KILL_LAB_LOGS="$logs/witness" CANTRIP_KILL_LAB_WITNESS=1 lab witness & witness=$!
+failed=0
+wait "$hosts" || failed=1
+wait "$witness" || failed=1
+grep -hE '^LAB|error:' "$logs/three-hosts.log" "$logs/witness.log" || true
+# A run that was skipped or never got to its summary proves nothing.
+[ "$(grep -hcE '^LAB .*: [0-9]+ kills' "$logs/three-hosts.log" "$logs/witness.log" | paste -sd+ - | bc)" = 2 ] || failed=1
+echo "Logs: $logs"
+exit $failed

@@ -18,6 +18,8 @@ final class ClusterHost: @unchecked Sendable {
     private var seenNonces: [String: Int64] = [:]
     private let keyStore: ClusterKeyStore
     private let deviceName: () -> String
+    /// This device's vote. Idle, without a file or a timer, until an owner wants voters.
+    let voting = ClusterVoting()
 
     init(kernelPath: String = CantripPaths.appSupport("cluster/kernel.sqlite").path,
          keyStore: ClusterKeyStore = .standard,
@@ -25,6 +27,7 @@ final class ClusterHost: @unchecked Sendable {
         self.kernelPath = kernelPath
         self.keyStore = keyStore
         self.deviceName = deviceName
+        voting.host = self
     }
 
     var hasCluster: Bool { ClusterKernel.exists(kernelPath) }
@@ -37,6 +40,7 @@ final class ClusterHost: @unchecked Sendable {
             if let kernel { return kernel }
             guard ClusterKernel.exists(kernelPath) else { return nil }
             kernel = try? ClusterKernel(path: kernelPath)
+            if let kernel, kernel.isReplicated { voting.attach(kernel, sign: sign) }
             return kernel
         }
     }
@@ -184,7 +188,7 @@ final class ClusterHost: @unchecked Sendable {
         }
         if method == "POST", sub == "join" {
             let k = try foundIfNeeded(now: now)
-            let tier: DeviceTier = (json["tier"] as? String) == DeviceTier.linuxMember.rawValue ? .linuxMember : .member
+            let tier = (json["tier"] as? String).flatMap(DeviceTier.init(rawValue:)) ?? .member
             let roles = ((json["roles"] as? [String]) ?? []).compactMap(ClusterRole.init(rawValue:))
             let request = try lock.withLock {
                 try k.requestJoin(deviceId: json["deviceId"] as? String ?? "", name: json["name"] as? String ?? "",
@@ -249,6 +253,7 @@ final class ClusterHost: @unchecked Sendable {
                 body["coordinatorEpoch"] = k.coordinatorEpoch
                 body["successors"] = k.successors().compactMap { g in k.device(g.deviceId).flatMap { d in Succession.address(d).map { ["id": d.id, "key": d.publicKey, "name": d.name, "address": $0] } } }
                 body["standby"] = k.standbyId == device.id
+                if let store = voting.heard(device.id, json["store"], k) { body["store"] = store }
                 if k.deposedId == device.id { try k.heardDeposed() }
                 if try k.takeProbeRequest(device.id) { body["probe"] = true }
                 // Settings, approval keys and commands go to full members only.

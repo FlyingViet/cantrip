@@ -238,6 +238,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     func applicationWillTerminate(_ notification: Notification) {
         services.stop()
+        ClusterHost.shared.voting.halt()
     }
 
     @objc func stopRequest() {

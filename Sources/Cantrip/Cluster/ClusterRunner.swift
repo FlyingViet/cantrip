@@ -172,8 +172,8 @@ final class ClusterRunner: @unchecked Sendable {
     /// Before this device's tabs are restored: which ones run elsewhere now.
     static func loadPlacements() {
         ClusterHost.shared.settleFiles()
-        // A coordinator with a standby asks it first whether it took over; its tabs may be working there.
-        if let own = ClusterHost.shared.withKernel({ k in k.standbyId == nil ? [] : k.sessions(on: k.coordinatorId ?? "").compactMap { UUID(uuidString: $0.id) } }), !own.isEmpty {
+        // A coordinator with a standby or voters finds out first whether another one took over; its tabs may be working there.
+        if let own = ClusterHost.shared.withKernel({ k in k.standbyId == nil && !k.isReplicated ? [] : k.sessions(on: k.coordinatorId ?? "").compactMap { UUID(uuidString: $0.id) } }), !own.isEmpty {
             shared.lock.withLock { shared.unconfirmed = Set(own) }
             TabPlacements.setUnconfirmed(Set(own))
         }
