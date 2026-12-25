@@ -406,7 +406,8 @@ final class ClusterMember: @unchecked Sendable {
             }
             m.revoked = Set(m.revoked ?? []).union(reply.json["revoked"] as? [String] ?? []).sorted()
         }
-        m.clients = Self.list(reply.json["clients"]) ?? m.clients
+        // A coordinator that went back to an older version has no list, and then this device takes none either.
+        m.clients = reply.json["clients"] == nil ? nil : Self.list(reply.json["clients"]) ?? m.clients
         m.hosts = Self.list(reply.json["hosts"]) ?? m.hosts
         await applySettings(reply.json, &m, local, mark)
         guard stays(m, mark) else { return left() }

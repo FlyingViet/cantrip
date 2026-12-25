@@ -12,6 +12,8 @@ final class ClusterClientKeys: @unchecked Sendable {
     /// A member that hasn't heard its coordinator for this long can't know who was removed since.
     static let cutOffMs: UInt64 = 5 * 60_000
     private static let passesEach = 8
+    /// Whose forwarded request it is when it came from the coordinator's own app.
+    static let ownApp = "local"
 
     weak var host: ClusterHost!
     weak var member: ClusterMember?
@@ -215,6 +217,32 @@ final class ClusterClientKeys: @unchecked Sendable {
     }
 
     // MARK: Between the members
+
+    /// Why this member doesn't take a request the coordinator forwards. `claim` is whom it says it asks for: part of what
+    /// it signed, together with the method, the target with its query and the body (design section 12.2).
+    func refusal(of claim: Any?) async -> ClusterError? {
+        guard let member, let m = member.membership else { return ClusterError(code: "not-member", message: "This device left the cluster.", status: 403) }
+        guard let claim else {
+            // An older coordinator has no list of clients and names none.
+            return m.clients == nil ? nil : ClusterError(code: "no-client", message: "The request doesn't say which device it is from.", status: 403)
+        }
+        let id = claim as? String ?? ""
+        if id == Self.ownApp || id == RemoteControlServer.tokenCaller { return nil }
+        // Enrolled a moment ago: the next heartbeat brings it.
+        for _ in 0..<40 where id.hasPrefix(ClusterClients.prefix) && role()?.clients.contains(where: { $0.id == id }) != true {
+            guard await member.beat() == .busy else { break }
+            try? await Task.sleep(for: .milliseconds(50)) // check:allow-timer: another heartbeat is on its way; two seconds at most
+        }
+        do {
+            let r = try need(), caller = try accepted(r, id)
+            guard caller.client.main || caller.client.via.contains(where: { $0.member == r.leader }) else { throw ClusterError(code: "elsewhere", message: "This device is paired with another device of the cluster only.", status: 403) }
+            return caller.limited ? ClusterError(code: "cut-off", message: "\(host.ownName) can't check right now that this device is still paired.", status: 503) : nil
+        } catch {
+            // Not 401: the client's pass is the coordinator's, and still good there.
+            let e = error as? ClusterError
+            return ClusterError(code: e?.code ?? "refused", message: e?.message ?? "The request was refused.", status: 403)
+        }
+    }
 
     /// What this member's heartbeat says: its LAN keys, and removals the coordinator has missed.
     func report(_ m: ClusterMember.Membership, probing: Bool) -> [String: Any]? {

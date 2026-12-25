@@ -181,6 +181,7 @@ extension RemoteControlServer {
         // `rawTarget` is what the client sent, so a query reaches the device unchanged.
         let headers = Self.relayedHeaders(request.headers)
         var call: [String: Any] = ["kind": "http", "method": request.method, "target": request.rawTarget ?? request.target, "headers": headers]
+        call["client"] = connection.caller ?? ClusterClientKeys.ownApp
         if !request.body.isEmpty { call["body"] = request.body.base64EncodedString() }
         let requestID = connection.trace.id
         answer.call = ClusterRelay.shared.start(away.deviceID, call) { chunk in

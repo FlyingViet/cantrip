@@ -452,6 +452,10 @@ final class ClusterLink: @unchecked Sendable {
     /// A client's request for a tab this device runs, on this device's own server.
     private func replay(_ id: String, _ call: [String: Any]) async {
         let json = "application/json; charset=utf-8"
+        if let no = await member.host.clients.refusal(of: call["client"]) {
+            Log.write("cluster-clients: refused a forwarded request: \(no.code)")
+            return await send(id, no.status, json, (try? JSONSerialization.data(withJSONObject: ["error": no.message, "code": no.code])) ?? Data())
+        }
         guard let target = call["target"] as? String, let method = call["method"] as? String, let url = URLComponents(string: target),
               url.scheme == nil, url.host == nil, let tab = await Self.tab(of: url.path), !url.path.contains("/.."), let server = await server(), let full = URL(string: "http://127.0.0.1:\(server.port)\(target)"),
               TabPlacements.isGuest(tab) || runner.state.staged[tab.uuidString] != nil else {

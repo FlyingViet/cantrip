@@ -189,6 +189,95 @@ final class ClusterClientKeysXCTests: XCTestCase {
         XCTAssertEqual(keys.caller(theirs)?.limited, false, "it answers again")
     }
 
+    /// A forwarded request says for whom, and the device it goes to checks that itself.
+    func testAForwardedRequestNamesAClientThatIsStillPaired() async throws {
+        let b = try await c.join(), app = ClientApp(), kept = ClientApp(name: "Laptop"), own = ClientApp(name: "Kitchen"), keys = b.host.clients
+        var now: UInt64 = 1_000_000
+        keys.ticks = { now }
+        for a in [app, kept] { _ = try await enroll(a, main) }
+        func said(_ claim: Any?) async -> String { await keys.refusal(of: claim)?.code ?? "taken" }
+        var got = await said(app.id)
+        XCTAssertEqual(got, "taken", "enrolled after the last heartbeat")
+        _ = try await enroll(own, keys, token: "token-b")
+        for (claim, expected) in [(nil, "no-client"), ("", "unknown-client"), (7, "unknown-client"), ("app:\(String(repeating: "0", count: 32))", "unknown-client"), ("Token", "unknown-client"),
+                                  (app.publicKey, "unknown-client"), (own.id, "elsewhere"), ("token", "taken"), ("local", "taken"), (kept.id, "taken")] as [(Any?, String)] {
+            got = await said(claim)
+            XCTAssertEqual(got, expected, "\(claim ?? "none")")
+        }
+        _ = try await c.post(["action": "cluster.unpair.\(app.id)"], local: true)
+        await b.agent.beat()
+        got = await said(app.id)
+        XCTAssertEqual(got, "revoked")
+        now += ClusterClientKeys.cutOffMs + 1
+        got = await said(kept.id)
+        XCTAssertEqual(got, "cut-off", "it can't know who was removed since")
+        await b.agent.beat()
+        got = await said(kept.id)
+        XCTAssertEqual(got, "taken")
+        // The coordinator went back to a version that names nobody and has no list.
+        b.tamper = { $0["clients"] = nil }
+        await b.agent.beat()
+        got = await said(nil)
+        XCTAssertEqual(got, "taken")
+        got = await said(kept.id)
+        XCTAssertEqual(got, "unknown-client")
+        b.tamper = nil
+        await b.agent.beat()
+        got = await said(nil)
+        XCTAssertEqual(got, "no-client")
+    }
+
+    /// Whom a request is from is part of what the coordinator signed: changed on the way, no call is taken.
+    func testACallChangedOnTheWayIsRefused() async throws {
+        let b = try await c.join(), app = ClientApp(), other = ClientApp(name: "Laptop"), relay = ClusterRelay(), link = ClusterLink()
+        for a in [app, other] { _ = try await enroll(a, main) }
+        await b.agent.beat()
+        (relay.host, relay.waitSeconds) = (c.host, 0.2)
+        final class Way: @unchecked Sendable { var change: (String) -> String = { $0 }; var answers: [Int] = [] }
+        let way = Way(), coordinator = c.host
+        link.runner = ClusterRunner()
+        link.member = ClusterMember(host: b.host) { request in
+            let body = request.httpBody ?? Data(), path = request.url!.path, method = request.httpMethod ?? "GET"
+            let headers = Dictionary(uniqueKeysWithValues: (request.allHTTPHeaderFields ?? [:]).map { ($0.key.lowercased(), $0.value) })
+            guard ClusterRelay.takes(path) else {
+                let reply = coordinator.handle(method: method, path: path, headers: headers, body: body)
+                return (reply.data, reply.status)
+            }
+            if path.contains("/relay/result/"), let json = try JSONSerialization.jsonObject(with: body) as? [String: Any] { way.answers.append(json["status"] as? Int ?? 0) }
+            let reply = await withCheckedContinuation { done in
+                relay.handle(method: method, path: path, headers: headers, body: body) { done.resume(returning: $0) }
+            }
+            var json = reply.body
+            if let payload = json["payload"] as? String { json["payload"] = way.change(payload) }
+            return (try JSONSerialization.data(withJSONObject: json), reply.status)
+        }
+        link.member.local = b.agent.local
+        let beat = await link.member.beat()
+        XCTAssertEqual(beat, .ok)
+        let id = try XCTUnwrap(b.agent.membership?.deviceId), tab = "/api/v1/sessions/\(UUID().uuidString)"
+        func send() async throws -> Int {
+            way.answers = []
+            relay.start(id, ["kind": "http", "method": "GET", "target": "\(tab)?recentExchanges=1", "headers": [String: String](), "client": app.id])
+            let outcome = await link.poll()
+            for _ in 0..<40 where outcome == 200 && way.answers.isEmpty { try await Task.sleep(for: .milliseconds(50)) } // check:allow-timer: the answer is on its way
+            return outcome
+        }
+        _ = await link.poll()
+        for (what, change) in [("the client", { $0.replacingOccurrences(of: app.id, with: other.id) }), ("the query", { $0.replacingOccurrences(of: "recentExchanges=1", with: "recentExchanges=9") }),
+                               ("the method", { $0.replacingOccurrences(of: "\"GET\"", with: "\"POST\"") }), ("no client", { $0.replacingOccurrences(of: "\"client\":", with: "\"whose\":") })] as [(String, (String) -> String)] {
+            var changed = false
+            way.change = { let new = change($0); changed = changed || new != $0; return new }
+            let outcome = try await send()
+            XCTAssertTrue(changed, what)
+            XCTAssertEqual(outcome, 0, what)
+            XCTAssertEqual(way.answers, [], what)
+        }
+        way.change = { $0 }
+        let outcome = try await send()
+        XCTAssertEqual(outcome, 200, "the same request, as it was signed")
+        XCTAssertTrue(way.answers.allSatisfy { $0 == 404 } && !way.answers.isEmpty, "taken; that tab doesn't exist there: \(way.answers)")
+    }
+
     func testARemovalTheNewCoordinatorMissedComesBackFromAMember() async throws {
         let b = try await c.join(), app = ClientApp(), kept = ClientApp(name: "Laptop")
         for a in [app, kept] { _ = try await enroll(a, main) }

@@ -28,6 +28,42 @@ final class ClusterClientsTwoDevicesXCTests: TwoDevicesTestCase {
         XCTAssertEqual(done.status, 200, "\(done.json)")
     }
 
+    /// A client's request for a tab on desk-b goes through desk-a, which says for whom; desk-b takes none without that.
+    func testAForwardedRequestNeedsAPairedClient() async throws {
+        let a = "http://127.0.0.1:\(device.port)", app = ClientApp(name: "Tablet")
+        try await enroll(app, a)
+        let signedIn = try await signIn(app, a), pass = try XCTUnwrap(signedIn)
+        let folder = dir.appendingPathComponent("a/projects/forwarded")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for arguments in [["init", "-q", "-b", "main"], ["commit", "-qm", "first", "--allow-empty"]] { _ = try ClusterWorkspace.git(folder.path, arguments) }
+        let tab = try device.tab(in: folder), path = "sessions/\(tab.id.uuidString)"
+        let moved = try await ask(a, "POST", "\(path)/placement", ["deviceID": other], bearer: pass)
+        XCTAssertEqual(moved.status, 202, "\(moved.json)")
+        try await wait("the tab on desk-b") { TabPlacements.away(tab.id)?.deviceID == self.other && TabPlacements.blocked("POST", "/api/v1/\(path)/messages") == nil }
+        try await wait("its answer") { try await self.ask(a, "GET", path, bearer: pass).status == 200 }
+        let byToken = try await ask(a, "GET", path, bearer: device.token)
+        XCTAssertEqual(byToken.status, 200)
+
+        final class Said: @unchecked Sendable { private let lock = NSLock(); private var chunk: ClusterRelay.Chunk?; func set(_ c: ClusterRelay.Chunk) { lock.withLock { chunk = c } }; var now: ClusterRelay.Chunk? { lock.withLock { chunk } } }
+        func forwarded(_ client: Any?) async throws -> (Int, String) {
+            var call: [String: Any] = ["kind": "http", "method": "GET", "target": "/api/v1/\(path)", "headers": [String: String]()]
+            call["client"] = client
+            let said = Said()
+            ClusterRelay.shared.start(other, call) { said.set($0); return true }
+            try await wait("an answer") { said.now?.end == true }
+            let json = (try? JSONSerialization.jsonObject(with: said.now?.data ?? Data())) as? [String: Any]
+            return (said.now?.status ?? 0, json?["code"] as? String ?? "")
+        }
+        let named = try await forwarded(app.id), missing = try await forwarded(nil), forged = try await forwarded("app:\(String(repeating: "0", count: 32))")
+        XCTAssertEqual(named.0, 200)
+        XCTAssertEqual([missing.0, forged.0], [403, 403])
+        XCTAssertEqual([missing.1, forged.1], ["no-client", "unknown-client"])
+        _ = try await SettingsManifest.handle(["action": "cluster.unpair.\(app.id)"], local: true)
+        try await wait("desk-b to refuse it", seconds: 20) { try await forwarded(app.id).1 == "revoked" }
+        let again = try await ask(a, "GET", path, bearer: device.token)
+        XCTAssertEqual(again.status, 200, "others notice nothing")
+    }
+
     func testAClientUsesBothDevicesUntilItIsRemoved() async throws {
         let a = "http://127.0.0.1:\(device.port)", app = ClientApp(name: "Old phone"), kept = ClientApp(name: "Laptop"), old = device.token
         try ClusterHost.shared.withKernel { try $0.requestProbe(self.other) }

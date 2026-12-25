@@ -1346,11 +1346,17 @@ Forwarding has rules of its own:
   The client's token is never used between members.
 - A forwarded request carries the client's identity as a claim signed by the
   member that authenticated it, and the receiver checks the client is still
-  paired. The claim proves which member said so, not that the client asked: a
-  compromised full member could invent requests for a client it serves, and a
-  compromised coordinator for any client. Clients talk to the coordinator
-  directly whenever they reach it, which keeps such claims rare. *Not built
-  yet* (December 2026): members still forward with their own identity only.
+  paired. Only the coordinator forwards: a client's request for a tab that
+  another Mac runs. It signs the claim together with the method, the target with
+  its query, the headers and the body, for one waiting request of that member.
+  A claim that is missing, unknown, of a removed client or changed on the way is
+  refused. A client that still uses the shared token is named as that. An
+  older coordinator, which has no list of clients, names none
+  (`Sources/Cantrip/Cluster/ClusterClientKeys.swift`, `refusal`). The claim
+  proves that the coordinator said so, not that the client asked: a compromised
+  coordinator could invent requests for any client. Clients talk to the
+  coordinator directly whenever they reach it. The Windows host runs no tabs for
+  the cluster, so it forwards and receives none.
 - The member-to-member listener is separate from the client API, bound only to
   the routes members use, and absent until a device has joined a cluster.
 - Joining a cluster never turns on remote control or the LAN listener on a
