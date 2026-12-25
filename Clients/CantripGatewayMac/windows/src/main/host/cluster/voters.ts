@@ -78,8 +78,9 @@ export type VoterChange =
 
 type Reports = Record<string, VoterReport | undefined>;
 
-/** The next step from the voters there are to the voters the owner wants. Only decides. */
-export function nextChange(wanted: string[], plan: VoterPlan | null, replicated: boolean, reports: Reports): VoterChange {
+/** The next step from the voters there are to the voters the owner wants. Only decides. `gone`: devices on the list that
+ *  an owner removed from the cluster. */
+export function nextChange(wanted: string[], plan: VoterPlan | null, replicated: boolean, reports: Reports, gone: string[] = []): VoterChange {
   if (!plan) {
     if (votersRefusal(wanted.length) !== null || wanted.length <= 1) return { do: "none" };
     // What is left of an earlier try goes first: a store starts only once.
@@ -94,6 +95,9 @@ export function nextChange(wanted: string[], plan: VoterPlan | null, replicated:
     const late = now.filter((id) => !settled(id));
     return late.length ? { do: "wait", for: late } : { do: "replicate" };
   }
+  // A removed device may be stolen, so it goes at once: nobody waits for its replacement or for the others.
+  const removed = now.find((id) => gone.includes(id));
+  if (removed !== undefined) return now.length > 3 ? { do: "remove", id: removed } : { do: "stop" };
   // The new one votes before the old one goes, so there are never fewer voters than before.
   const next = wanted.find((id) => !now.includes(id)), old = now.find((id) => !wanted.includes(id));
   if (next !== undefined) {
@@ -121,6 +125,8 @@ export function mayTake(id: string, plan: VoterPlan, last: string, reports: Repo
 const read = <T>(text: string | null, none: T): T => (text ? (JSON.parse(text) as T) : none);
 export const voterPlan = (k: ClusterKernel): VoterPlan | null => read<VoterPlan | null>(k.meta("voters.plan"), null);
 export const wantedVoters = (k: ClusterKernel): string[] => read<string[]>(k.meta("voters.want"), []);
+/** Devices on the voters' list that are no longer in the cluster. */
+export const goneVoters = (k: ClusterKernel): string[] => (voterPlan(k)?.nodes ?? []).map((n) => n.id).filter((id) => (k.device(id)?.state ?? "removed") === "removed");
 export const savePlan = (k: ClusterKernel, p: VoterPlan | null): void => k.setMeta("voters.plan", p ? JSON.stringify(p) : "");
 
 /** Which devices vote: the coordinator alone while its records aren't replicated. */

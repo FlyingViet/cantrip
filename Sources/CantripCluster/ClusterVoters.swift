@@ -65,7 +65,8 @@ public enum VoterChange: Equatable, Sendable {
     /// The records go back to the coordinator alone.
     case stop
 
-    public static func next(wanted: [String], plan: VoterPlan?, replicated: Bool, reports: [String: VoterReport]) -> VoterChange {
+    /// `gone`: devices on the list that an owner removed from the cluster.
+    public static func next(wanted: [String], plan: VoterPlan?, replicated: Bool, reports: [String: VoterReport], gone: Set<String> = []) -> VoterChange {
         func settled(_ p: VoterPlan, _ id: String) -> Bool { reports[id].map { $0.generation == p.generation && $0.ready } ?? false }
         guard let plan else {
             guard ClusterKernel.votersRefusal(wanted.count) == nil, wanted.count > 1 else { return .none }
@@ -80,6 +81,8 @@ public enum VoterChange: Equatable, Sendable {
             let late = now.filter { !settled(plan, $0) }
             return late.isEmpty ? .replicate : .waiting(late)
         }
+        // A removed device may be stolen, so it goes at once: nobody waits for its replacement or for the others.
+        if let id = now.first(where: gone.contains) { return now.count > 3 ? .remove(id) : .stop }
         // The new one votes before the old one goes, so there are never fewer voters than before.
         let new = wanted.filter { !now.contains($0) }, old = now.filter { !wanted.contains($0) }
         if let id = new.first {
@@ -107,6 +110,9 @@ public enum VoterChange: Equatable, Sendable {
 public extension ClusterKernel {
     var voterPlan: VoterPlan? { meta("voters.plan").flatMap { $0.isEmpty ? nil : Self.decode(VoterPlan.self, $0) } }
     var wantedVoters: [String] { meta("voters.want").flatMap { Self.decode([String].self, $0) } ?? [] }
+
+    /// Devices on the voters' list that are no longer in the cluster.
+    var goneVoters: Set<String> { Set((voterPlan?.nodes ?? []).map(\.id).filter { device($0)?.state ?? .removed == .removed }) }
 
     internal func savePlan(_ p: VoterPlan?) throws { try setMeta("voters.plan", p.map { Self.json($0) } ?? "") }
 

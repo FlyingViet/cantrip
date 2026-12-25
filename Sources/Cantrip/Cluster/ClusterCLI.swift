@@ -216,8 +216,10 @@ enum ClusterCLI {
             guard let target = k.device(positional.first ?? "") else { throw CantripCLI.Failure(message: "No such device.") }
             let lost = rest.contains("--lost")
             let text = try ClusterText.removal(deviceId: target.id, publicKey: target.publicKey, epoch: k.epoch, signerId: me.id, lost: lost)
+            let voted = k.wantedVoters.contains(target.id)
             let result = try k.remove(target.id, signerId: me.id, signature: ClusterCrypto.sign(text, secretKey: key.secretKey), lost: lost, now: now)
             print("Removed \(target.name); its key is refused from epoch \(k.epoch).\(result.rotate.isEmpty ? "" : " Rotate at their source: \(result.rotate.map(ClusterClientKeys.secretLabel).joined(separator: ", ")).")")
+            if voted { print(k.wantedVoters.isEmpty ? "It was one of three voters, so \(me.name) alone keeps the cluster's records from now on. `cantrip cluster voters add` brings voting back." : "It votes no more.\(k.wantedVoters.count == 4 ? " Add another voter: four survive no more failures than three." : "")") }
         case "recovery-key":
             _ = try requireOwner()
             guard let out = flag(rest, "--out") else { throw CantripCLI.Failure(message: "Give a file: `cantrip cluster recovery-key --out <file>`. The key is never printed.") }

@@ -358,6 +358,10 @@ There are two first-class choices, and both ship in phase 3:
   numbers it, and gives it to one voter at a time, itself last of those that
   vote already. If the first voters don't get their stores ready within two
   minutes, the list is dropped and nothing has changed.
+- **A removed voter** (`cantrip cluster remove`) may be stolen, so it loses its
+  vote at once, before any replacement is ready. With three voters the main
+  device keeps the records alone from then on; with five, the store forgets it
+  and the others restart with a list that no longer has its certificate.
 
 ---
 

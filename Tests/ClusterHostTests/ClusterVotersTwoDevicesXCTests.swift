@@ -222,6 +222,17 @@ final class ClusterVotersTwoDevicesXCTests: TwoDevicesTestCase {
         try await wait("the stores to go", seconds: 30) { self.stores().isEmpty && !FileManager.default.fileExists(atPath: self.clusterOfB.appendingPathComponent("voter").path) }
         assertNoStore("voters off")
         try hold("alone again")
+
+        // Three once more, and the witness is stolen: removing it from the cluster ends its vote, though it still answers.
+        try host.withKernel { k in try ClusterCLI.setVoters(k, try ClusterCLI.wantedVoters(k, ["add", self.other, "witness-2"]), me: me, sign: self.host.sign) }
+        try await wait("three voters again", seconds: 90) { self.host.voting.status?.isWhole == true }
+        try host.withKernel { k in
+            let d = try XCTUnwrap(k.device("witness-2")), text = try ClusterText.removal(deviceId: d.id, publicKey: d.publicKey, epoch: k.epoch, signerId: me, lost: true)
+            try k.remove(d.id, signerId: me, signature: self.host.sign(text), lost: true, now: ClusterSettings.now())
+        }
+        XCTAssertTrue(witness.isRunning, "control: nobody stopped it")
+        try await wait("its vote to end", seconds: 60) { self.host.withKernel { !$0.isReplicated && $0.voterPlan == nil } == true && self.stores().isEmpty }
+        try hold("without the stolen one")
     }
 
     /// What an upgrade says about restarting this device now, from what the coordinator really knows.

@@ -522,6 +522,9 @@ public final class ClusterKernel {
         try db.run("DELETE FROM device_commands WHERE device_id = ?", [.text(id)])
         try db.run("DELETE FROM role_grants WHERE device_id = ?", [.text(id)])
         if meta("standby") == id { try setStandby(nil) }
+        // It votes no more. The coordinator's next step takes it off the voters' list (`VoterChange.next`).
+        let voters = wantedVoters
+        if voters.contains(id) { try setMeta("voters.want", Self.json(voters.count > 3 ? voters.filter { $0 != id } : [])) }
     }
 
     public func addRecoveryKey(_ publicKey: String, now: Int64) throws {

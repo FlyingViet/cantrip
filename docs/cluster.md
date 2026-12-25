@@ -175,7 +175,7 @@ policies, because their rules can't express each other; each says so in a "Needs
 | `cantrip cluster auto-place [on\|off]` | Start new tabs on the device with the most room, or say whether that is on. Off by default |
 | `cantrip cluster drain ID` | Cordon, bring the tabs that run there home (a working one at its next step), and wait for the rest of its work |
 | `cantrip cluster memory [--json]` | What the agents' programs take on this Mac per working tab and its peak swap over 24 hours, against the time when every tab ran here |
-| `cantrip cluster remove ID [--lost]` | Revoke its key, raise the membership epoch, reseal secrets without it |
+| `cantrip cluster remove ID [--lost]` | Revoke its key, raise the membership epoch, reseal secrets without it. A voter loses its vote at once: with three voters, the main device then keeps the records alone until you add another |
 | `cantrip cluster recovery-key --out FILE` | Make the offline recovery key (store it off the machine) |
 | `cantrip cluster hold add --scope ... --reason R` / `hold lift ID` | Deploy holds for the cluster, one device or the coordinator role |
 | `cantrip cluster lease list` | Leases and their generations |

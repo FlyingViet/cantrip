@@ -49,7 +49,7 @@ function fixture() {
   const all = { "desk-a": says(0, false, A), "desk-b": says(0, false, B), "desk-c": says(0, false, C) };
   const settled = (g: number, ...ids: string[]) => Object.fromEntries(ids.map((id) => [id, says(g, true)]));
   const one = plan(1, [A, B, C]), abc = ["desk-a", "desk-b", "desk-c"], abd = ["desk-a", "desk-b", "desk-d"], four = plan(3, [A, B, C, D]);
-  const steps: Array<[string, string[], VoterPlan | null, boolean, Record<string, VoterReport>]> = [
+  const steps: Array<[string, string[], VoterPlan | null, boolean, Record<string, VoterReport>, string[]?]> = [
     ["nobody asked", [], null, false, {}],
     ["one device", ["desk-a"], null, false, all],
     ["two are refused", ["desk-a", "desk-b"], null, false, all],
@@ -69,6 +69,9 @@ function fixture() {
     ["its replacement joins first", abd, one, true, { ...settled(1, "desk-a", "desk-b"), "desk-d": says(0, false, D) }],
     ["the replacement isn't ready, so nobody goes", abd, four, true, settled(3, "desk-a", "desk-b", "desk-c")],
     ["the replacement votes, so the old one goes", abd, four, true, settled(3, ...abd)],
+    ["a removed voter of three ends the voting at once", [], one, true, settled(1, "desk-a", "desk-b"), ["desk-c"]],
+    ["one removed while its replacement hasn't offered", abd, one, true, settled(1, "desk-a", "desk-b"), ["desk-c"]],
+    ["a removed one goes before the others are ready", abd, four, true, settled(3, "desk-a"), ["desk-c"]],
   ];
   const turns: Array<[string, VoterPlan, Record<string, VoterReport>]> = [
     ["the first list, all at once", one, {}],
@@ -84,7 +87,7 @@ function fixture() {
     hashes: [0, 1, 127, 128, 129, 255, 256, 257, 1_000].map((length) => ({ length, blake2b: hashHex("a".repeat(length)) })),
     lists: { clusterId: CLUSTER, leader: { id: "desk-a", key: key(1).publicKey }, mine: C, cases: refusals.map(([name, p, current]) => ({ name, plan: p, current, refusal: voters.planRefusal(p, CLUSTER, { id: "desk-a", key: key(1).publicKey }, C, current) })) },
     nodes: nodes.map((n) => ({ node: n, valid: voters.validNode(n) })),
-    steps: steps.map(([name, wanted, p, replicated, reports]) => ({ name, wanted, plan: p, replicated, reports, change: voters.nextChange(wanted, p, replicated, reports) })),
+    steps: steps.map(([name, wanted, p, replicated, reports, gone]) => ({ name, wanted, plan: p, replicated, reports, ...(gone ? { gone } : {}), change: voters.nextChange(wanted, p, replicated, reports, gone) })),
     turns: turns.map(([name, p, reports]) => ({ name, plan: p, last: "desk-a", reports, may: p.nodes.map((n) => n.id).filter((id) => voters.mayTake(id, p, "desk-a", reports)) })),
   };
 }
@@ -133,6 +136,9 @@ describe("who votes", () => {
       ["its replacement joins first", "list desk-a,desk-b,desk-c,desk-d"],
       ["the replacement isn't ready, so nobody goes", "wait for desk-d"],
       ["the replacement votes, so the old one goes", "remove desk-c"],
+      ["a removed voter of three ends the voting at once", "stop"],
+      ["one removed while its replacement hasn't offered", "stop"],
+      ["a removed one goes before the others are ready", "remove desk-c"],
     ]);
     expect(turns.map((t) => [t.name, t.may.join()])).toEqual([
       ["the first list, all at once", "desk-a,desk-b,desk-c"],

@@ -327,9 +327,11 @@ export async function runClusterCli(args: string[], paths: ClusterPaths, io: Clu
           const confirm = (await io.prompt(`Remove ${target.name}${lost ? " as lost" : ""}? Type the device name to confirm: `)).trim();
           if (confirm !== target.name) throw new ClusterError("not-confirmed", "Not confirmed; nothing changed.");
           const signature = sign(removalText(target.id, target.publicKey, k.epoch, self!.id, lost), ownerKey.secretKey);
+          const voted = voters.wantedVoters(k).includes(target.id);
           const { rotate } = k.remove(target.id, { signerId: self!.id, signature, lost }, now);
           await io.announce?.();
           io.out(`Removed ${target.name}; its key is refused from epoch ${k.epoch}.${rotate.length ? ` Rotate at their source: ${rotate.map(secretLabel).join(", ")}.` : ""}`);
+          if (voted) io.out(voters.wantedVoters(k).length ? `It votes no more.${voters.wantedVoters(k).length === 4 ? " Add another voter: four survive no more failures than three." : ""}` : `It was one of three voters, so ${k.device(k.coordinatorId ?? "")?.name ?? "the main device"} alone keeps the cluster's records from now on. \`cantrip cluster voters add\` brings voting back.`);
           return 0;
         }
         case "recovery-key": {

@@ -249,7 +249,7 @@ export class ClusterVoting {
   }
 
   private async change(k: ClusterKernel, me: string, plan: VoterPlan | null, wanted: string[], replicated: boolean): Promise<void> {
-    const next = voters.nextChange(wanted, plan, replicated, this.fresh());
+    const next = voters.nextChange(wanted, plan, replicated, this.fresh(), voters.goneVoters(k));
     if (next.do !== "wait") {
       this.waitingSince = null;
       return this.attempt("The voters couldn't be changed", async () => {

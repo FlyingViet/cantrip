@@ -135,7 +135,7 @@ final class ClusterVoting: @unchecked Sendable {
     }
 
     private func coordinate() {
-        guard let (me, epoch, plan, wanted, replicated) = host.withKernel({ ($0.coordinatorId ?? "", $0.coordinatorEpoch, $0.voterPlan, $0.wantedVoters, $0.isReplicated) }) else { return }
+        guard let (me, epoch, plan, wanted, gone, replicated) = host.withKernel({ ($0.coordinatorId ?? "", $0.coordinatorEpoch, $0.voterPlan, $0.wantedVoters, $0.goneVoters, $0.isReplicated) }) else { return }
         replica = nil // From when this device followed another one.
         if plan == nil, wanted.count <= 1, !replicated {
             rest()
@@ -161,7 +161,7 @@ final class ClusterVoting: @unchecked Sendable {
         defer { writeStatus(plan, replicated) }
         guard !replicated || leads else { return }
         if replicated { attempt("The last change couldn't be checked") { try host.withKernel { try $0.settleStore() } } }
-        change(me, plan, wanted, replicated)
+        change(me, plan, wanted, gone, replicated)
         if replicated, clock() - shortened > 60_000 {
             shortened = clock()
             attempt("The log couldn't be shortened") {
@@ -170,8 +170,8 @@ final class ClusterVoting: @unchecked Sendable {
         }
     }
 
-    private func change(_ me: String, _ plan: VoterPlan?, _ wanted: [String], _ replicated: Bool) {
-        let next = VoterChange.next(wanted: wanted, plan: plan, replicated: replicated, reports: fresh())
+    private func change(_ me: String, _ plan: VoterPlan?, _ wanted: [String], _ gone: Set<String>, _ replicated: Bool) {
+        let next = VoterChange.next(wanted: wanted, plan: plan, replicated: replicated, reports: fresh(), gone: gone)
         guard case .waiting(let late) = next else {
             waitingSince = nil
             return attempt("The voters couldn't be changed") {

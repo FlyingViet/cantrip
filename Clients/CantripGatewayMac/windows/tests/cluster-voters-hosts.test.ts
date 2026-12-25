@@ -210,4 +210,19 @@ describe.skipIf(!STORE)("three voters with Windows hosts", () => {
     expect(reasons(b)).toEqual(["alone again", "before", "right after", "without a witness"]);
     console.log(`two hosts and a witness: three voters after ${converted} ms, a witness replaced after ${replaced} ms, a new coordinator after ${took} ms`);
   }, 300_000);
+
+  it.skipIf(!WITNESS)("takes the vote and the records from a witness that is removed while it runs", async () => {
+    const a = await host("desk-a"), b = await host("desk-b");
+    await join2(b, a);
+    await witness("witness", a);
+    await convert(a, ["desk-b", "witness"]);
+    hold(a, "before");
+    // Stolen, say: it answers all the while.
+    const gone = await run(a, ["remove", "witness", "--lost"], "witness");
+    expect(gone.text).toContain("It was one of three voters, so desk-a alone keeps the cluster's records");
+    await within(() => !a.kernel.isReplicated && !existsSync(storeFolder(a)) && !existsSync(storeFolder(b)), "the voting to end");
+    hold(a, "after");
+    expect(reasons(a)).toEqual(["after", "before"]);
+    expect(a.kernel.device("witness")?.state).toBe("removed");
+  }, 180_000);
 });

@@ -1604,6 +1604,153 @@
     "do": "remove",
     "id": "desk-c"
    }
+  },
+  {
+   "name": "a removed voter of three ends the voting at once",
+   "wanted": [],
+   "plan": {
+    "generation": 1,
+    "nodes": [
+     {
+      "id": "desk-a",
+      "address": "192.0.2.1:7788",
+      "cert": "-----BEGIN CERTIFICATE-----\nAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB\n-----END CERTIFICATE-----\n"
+     },
+     {
+      "id": "desk-b",
+      "address": "192.0.2.2:7788",
+      "cert": "-----BEGIN CERTIFICATE-----\nAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIC\n-----END CERTIFICATE-----\n"
+     },
+     {
+      "id": "desk-c",
+      "address": "192.0.2.3:7788",
+      "cert": "-----BEGIN CERTIFICATE-----\nAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMD\n-----END CERTIFICATE-----\n"
+     }
+    ],
+    "password": "pw",
+    "signerId": "desk-a",
+    "signature": "ab9urLy1I2fHELNkS+44guY+YRShlIr+7cHZh6HnpSjMqHHVxQOysBvHatYiSM8UQiXcDkTp351WB7OFM0/tCg=="
+   },
+   "replicated": true,
+   "reports": {
+    "desk-a": {
+     "node": null,
+     "generation": 1,
+     "ready": true
+    },
+    "desk-b": {
+     "node": null,
+     "generation": 1,
+     "ready": true
+    }
+   },
+   "gone": [
+    "desk-c"
+   ],
+   "change": {
+    "do": "stop"
+   }
+  },
+  {
+   "name": "one removed while its replacement hasn't offered",
+   "wanted": [
+    "desk-a",
+    "desk-b",
+    "desk-d"
+   ],
+   "plan": {
+    "generation": 1,
+    "nodes": [
+     {
+      "id": "desk-a",
+      "address": "192.0.2.1:7788",
+      "cert": "-----BEGIN CERTIFICATE-----\nAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB\n-----END CERTIFICATE-----\n"
+     },
+     {
+      "id": "desk-b",
+      "address": "192.0.2.2:7788",
+      "cert": "-----BEGIN CERTIFICATE-----\nAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIC\n-----END CERTIFICATE-----\n"
+     },
+     {
+      "id": "desk-c",
+      "address": "192.0.2.3:7788",
+      "cert": "-----BEGIN CERTIFICATE-----\nAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMD\n-----END CERTIFICATE-----\n"
+     }
+    ],
+    "password": "pw",
+    "signerId": "desk-a",
+    "signature": "ab9urLy1I2fHELNkS+44guY+YRShlIr+7cHZh6HnpSjMqHHVxQOysBvHatYiSM8UQiXcDkTp351WB7OFM0/tCg=="
+   },
+   "replicated": true,
+   "reports": {
+    "desk-a": {
+     "node": null,
+     "generation": 1,
+     "ready": true
+    },
+    "desk-b": {
+     "node": null,
+     "generation": 1,
+     "ready": true
+    }
+   },
+   "gone": [
+    "desk-c"
+   ],
+   "change": {
+    "do": "stop"
+   }
+  },
+  {
+   "name": "a removed one goes before the others are ready",
+   "wanted": [
+    "desk-a",
+    "desk-b",
+    "desk-d"
+   ],
+   "plan": {
+    "generation": 3,
+    "nodes": [
+     {
+      "id": "desk-a",
+      "address": "192.0.2.1:7788",
+      "cert": "-----BEGIN CERTIFICATE-----\nAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB\n-----END CERTIFICATE-----\n"
+     },
+     {
+      "id": "desk-b",
+      "address": "192.0.2.2:7788",
+      "cert": "-----BEGIN CERTIFICATE-----\nAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIC\n-----END CERTIFICATE-----\n"
+     },
+     {
+      "id": "desk-c",
+      "address": "192.0.2.3:7788",
+      "cert": "-----BEGIN CERTIFICATE-----\nAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMD\n-----END CERTIFICATE-----\n"
+     },
+     {
+      "id": "desk-d",
+      "address": "192.0.2.4:7788",
+      "cert": "-----BEGIN CERTIFICATE-----\nBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE\n-----END CERTIFICATE-----\n"
+     }
+    ],
+    "password": "pw",
+    "signerId": "desk-a",
+    "signature": "N/lDwyCLq1RaVlgVR6a4py5asuNYEkQO4HcH1HcSDMxtdpIMaS6+y16GAcYi3/bpWNQnJv4A4dpV1cYwUBfdAw=="
+   },
+   "replicated": true,
+   "reports": {
+    "desk-a": {
+     "node": null,
+     "generation": 3,
+     "ready": true
+    }
+   },
+   "gone": [
+    "desk-c"
+   ],
+   "change": {
+    "do": "remove",
+    "id": "desk-c"
+   }
   }
  ],
  "turns": [

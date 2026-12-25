@@ -664,6 +664,9 @@ export class ClusterKernel {
       this.setMeta("standby", "");
       setLogging(this, false);
     }
+    // It votes no more. The coordinator's next step takes it off the voters' list (`nextChange`).
+    const voters = JSON.parse(this.meta("voters.want") || "[]") as string[];
+    if (voters.includes(id)) this.setMeta("voters.want", JSON.stringify(voters.length > 3 ? voters.filter((v) => v !== id) : []));
   }
 
   addRecoveryKey(publicKey: string, now: number): void {

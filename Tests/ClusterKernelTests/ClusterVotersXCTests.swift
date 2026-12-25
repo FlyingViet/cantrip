@@ -25,7 +25,7 @@ final class ClusterVotersXCTests: XCTestCase {
                 }
             }
         }
-        struct Step: Decodable { var name: String, wanted: [String], plan: VoterPlan?, replicated: Bool, reports: [String: VoterReport], change: Change }
+        struct Step: Decodable { var name: String, wanted: [String], plan: VoterPlan?, replicated: Bool, reports: [String: VoterReport], gone: Set<String>?, change: Change }
         struct Turn: Decodable { var name: String, plan: VoterPlan, last: String, reports: [String: VoterReport], may: [String] }
         var hashes: [Hash], lists: Lists, nodes: [Node], steps: [Step], turns: [Turn]
     }
@@ -48,10 +48,10 @@ final class ClusterVotersXCTests: XCTestCase {
 
     func testVotersChangeOneStepAtATime() throws {
         let f = try fixture()
-        XCTAssertGreaterThanOrEqual(f.steps.count, 19)
+        XCTAssertGreaterThanOrEqual(f.steps.count, 22)
         for s in f.steps {
             let expected = try XCTUnwrap(s.change.value, s.name)
-            XCTAssertEqual(VoterChange.next(wanted: s.wanted, plan: s.plan, replicated: s.replicated, reports: s.reports), expected, s.name)
+            XCTAssertEqual(VoterChange.next(wanted: s.wanted, plan: s.plan, replicated: s.replicated, reports: s.reports, gone: s.gone ?? []), expected, s.name)
         }
         for t in f.turns { XCTAssertEqual(t.plan.nodes.map(\.id).filter { VoterChange.mayTake($0, plan: t.plan, last: t.last, reports: t.reports) }, t.may, t.name) }
     }
