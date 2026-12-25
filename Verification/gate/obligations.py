@@ -343,6 +343,22 @@ def differential(swift: Optional[dict]) -> List[Result]:
                 if caught else "no disagreement"),
         json.dumps(bad[0], sort_keys=True) if bad else "", "swift-host"))
 
+    harmless = (artifacts.get("harmless_commands.json") or {}).get("rows") or []
+    spending = (artifacts.get("spending_commands.json") or {}).get("rows") or []
+    bad = [r for r in harmless + spending if r["asks"] != r["spends"]]
+    # Before: the word anywhere in the command was enough to ask.
+    words = re.compile(r"\b(pay|purchase|checkout|transfer|stripe|venmo|paypal)\b", re.I)
+    caught = [r for r in harmless + spending if bool(words.search(r["command"])) != r["spends"]]
+    complete = bool(harmless) and bool(spending)
+    results.append(Result(
+        "diff-spending-guardrail-decisions", "DIFFERENTIAL", complete and not bad,
+        f"{len(harmless)} commands that only mention a payment word don't ask and {len(spending)} that can spend, or "
+        f"can't be read, do: the real compiled policy decides each as labelled"
+        if complete and not bad else (f"{len(bad)} decisions differ from their label" if complete else "no recording"),
+        Control("the rule before (a payment word anywhere in the command asks)", bool(caught),
+                f"{len(caught)} harmless commands would ask" if caught else "no disagreement"),
+        json.dumps(bad[0], sort_keys=True) if bad else "", "swift-host"))
+
     approval_rows = (artifacts.get("familiar_approvals.json") or {}).get("rows") or []
     bad = familiar_approvals.mismatches(approval_rows)
     caught = familiar_approvals.mismatches(approval_rows, honor_edits=False)
@@ -1229,6 +1245,10 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "whole and only from the device that runs the tab, and a private tab on a member still asks before it acts, which ends its copy first, also one still on its way; "
               "waits and scheduled steps of a tab that was taken over or whose device was removed wake nobody, an event number no tab has is refused, a tab can't turn private while its copy is on its way, and one pinned after a take-over still asks about what was done before; "
               "copies of more tabs than there are cores leave a thread for the heartbeat"),
+        suite("suite-spending-guardrail", ["SpendingGuardrailXCTests"],
+              "approval before spending, through the compiled policy: text, searches, paths and git commands with a payment "
+              "word don't ask, though the word alone finds each of them; payment programs, scripts and requests ask, also in "
+              "bash -c, env, pipes, substitutions, variables and files that are run; look-up tools don't ask"),
         suite("suite-process-input", ["ProcessRunnerInputXCTests"],
               "twice as many commands as cores, all started from the shared worker threads, each get their input at once; "
               "one larger than a pipe arrives whole, and one that is never read harms nothing"),

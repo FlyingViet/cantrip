@@ -358,7 +358,10 @@ struct AgentCompiledPolicy: Equatable, Sendable {
         if case .deny = botOutcome { return botOutcome }
         guard !hardRules.isEmpty else { return botOutcome }
         let doc = AgentPolicyDocument(rules: hardRules)
-        let decision = doc.evaluate(request, context: context)
+        // A payment word in text, a search or a git command, or in a read-only tool's name, spends
+        // nothing. Only the spending rules are left out; every other rule still decides.
+        let settled = Set(hardRules.map(\.id).filter { Self.spendsNothing(request, ruleID: $0) })
+        let decision = doc.evaluate(request, context: context, excluding: settled)
         switch decision.verdict {
         case .deny:
             return .deny(
@@ -385,6 +388,29 @@ struct AgentCompiledPolicy: Equatable, Sendable {
         case .allow, .none:
             return botOutcome
         }
+    }
+
+    static let spendingShellRulePrefix = "agent-guardrail-spending-shell-"
+    static let spendingMCPRulePrefix = "agent-guardrail-spending-mcp-"
+
+    /// Look-up tools whose names hold a spending word as a noun. Listed by name: a tool that only
+    /// sounds like a look-up keeps asking.
+    private static let spendingLookups: [String: Set<String>] = [
+        "seats_aero": ["list_transfer_partners", "list_transfer_program_mileage_programs"],
+        "uber": ["uber_eats_track_order"],
+    ]
+
+    private static func spendsNothing(_ request: CantripHomeActionRequest, ruleID: String) -> Bool {
+        if ruleID.hasPrefix(spendingShellRulePrefix) {
+            // Text typed into a running program isn't a command line that can be read here.
+            return request.kind == .shell && !request.taskInput && SpendingShellCommand.isHarmless(request.command)
+        }
+        if ruleID.hasPrefix(spendingMCPRulePrefix) {
+            guard request.kind == .mcp else { return false }
+            let server = DuplexVoiceToolPolicy.normalizeServerName(request.server ?? "")
+            return spendingLookups[server]?.contains((request.tool ?? "").lowercased()) == true
+        }
+        return false
     }
 
     private func matchedBlockedProjectPath(
@@ -566,7 +592,7 @@ enum SharedRuleCompiler {
     private static func spendingApprovalRules(idSuffix: String, reason: String) -> [AgentPolicyRule] {
         [
             AgentPolicyRule(
-                id: "agent-guardrail-spending-mcp-\(idSuffix)",
+                id: AgentCompiledPolicy.spendingMCPRulePrefix + idSuffix,
                 effect: .ask,
                 reason: reason,
                 enabled: true,
@@ -576,12 +602,12 @@ enum SharedRuleCompiler {
                 askEveryTime: true
             ),
             AgentPolicyRule(
-                id: "agent-guardrail-spending-shell-\(idSuffix)",
+                id: AgentCompiledPolicy.spendingShellRulePrefix + idSuffix,
                 effect: .ask,
                 reason: reason,
                 enabled: true,
                 source: "agent-guardrail",
-                commands: ["re:(?i)\\b(pay|purchase|checkout|transfer|stripe|venmo|paypal)\\b"],
+                commands: ["re:" + SpendingShellCommand.pattern],
                 askEveryTime: true
             ),
         ]

@@ -211,6 +211,8 @@
   "suite-cluster-upgrade-rollout": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterUpgradeRolloutXCTests: three hosts with real app bundles: no turn lost, held device skipped until the hold lifts, bad builds stop at the first device, which goes back by itself, and stopping leaves the owner's staged update in place; negative controls: ignoring turns, the guard or holds fails their tests"},
   "suite-cluster-contract": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterContractXCTests: this build serves, follows and opens every recorded release, and the recording is current; Scripts/cluster-contract-replay runs it against the previous release both ways; negative control: a renamed heartbeat field fails both directions"},
   "suite-cluster-workspace": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterWorkspaceXCTests: uncommitted work travels between real repositories; ignored files, credentials and unsafe remotes don't, nothing is pushed or overwritten, and a member's tab returns in place only with the commits that were there"},
+  "diff-spending-guardrail-decisions": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real compiled policy asks for each of 54 commands labelled as able to spend and for none of 24 labelled harmless; the rule before, a payment word anywhere, asks for the harmless ones too"},
+  "suite-spending-guardrail": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "SpendingGuardrailXCTests, through the real rule library, agent store and compiled policy: 24 commands that only mention a payment word in text, a search, a path or a git command don't ask, though the word alone finds each; 54 that can spend, or can't be read, still ask, wrapped in bash -c, env, pipes, substitutions, variables or files too; look-up tools don't ask and spending tools do"},
   "suite-cluster-tab-rules": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClusterTabRulesXCTests: what pins a tab, what counts as a running benchmark, a tool server's paths on another Mac, what the relay believes, that no copy from before a private action is kept or gone on from, that an event number no tab has is refused, that a tab can't turn private while its copy is on its way, that a tab pinned after a take-over still asks about what was done before, that a tab which may run nothing here loses its waits and steps, and that copies of more tabs than there are cores leave a thread for the heartbeat"},
   "suite-process-input": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ProcessRunnerInputXCTests: twice as many commands as cores, started together on the shared worker threads, each get their input; an input larger than a pipe arrives whole, and one that is never read harms nothing"},
   "contract-two-device-sleep-between-steps": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the test of a device that falls asleep stops it only when all the steps it may do are done and copied, never while it asks for the next one"},
@@ -236,6 +238,21 @@
    "contract-claude-home-context-signals": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Claude reports the session of each turn and every compaction, stopped turns' too, and a message for another session goes in full"}
  },
  "entries": [
+  {
+   "id": "spending-guardrail-asks-for-text",
+   "title": "The approval-before-spending guardrail asked about harmless commands that only mention a payment word (echo text about a git checkout, a search pattern), and an unattended run waited ten minutes for each",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "fixed",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-24: negative controls seen: with the word alone deciding, as before, testTextSearchesPathsAndGitDoNotAsk fails; with every shell command called harmless, testCommandsThatCanSpendStillAsk fails."
+   },
+   "obligations": ["diff-spending-guardrail-decisions", "suite-spending-guardrail"]
+  },
   {
    "id": "familiar-chat-opened-blank",
    "title": "Familiar's Chat page opened as a bare background with no composer: a finished swipe back left the page past the screen's edge, and the chat stays mounted; it was also bare while its conversation was loading or couldn't load",
@@ -1706,6 +1723,7 @@
   }
  ],
  "unresolved_failures": [
+  {"id": "spending-guardrail-pending-install", "entry": "spending-guardrail-asks-for-text", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "After an install, an unattended run of an agent with this guardrail echoes text with the word checkout and the host log shows no ask for it."},
   {"id": "claude-message-lost-pending-install", "entry": "claude-message-lost-to-a-missing-session", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "A host with this change is installed."},
   {"id": "cluster-device-silent-pending-install", "entry": "cluster-device-silent-while-it-copies", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "The Macs of the cluster have a build with the fix."},
   {"id": "process-input-waits-pending-install", "entry": "process-input-waits-for-a-shared-thread", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "A host with this change is installed."},
