@@ -51,6 +51,10 @@
       {
         "from": "assets/cantrip.cmd",
         "to": "bin/cantrip.cmd"
+      },
+      {
+        "from": "../../../.build/cluster-store/cantrip-store.exe",
+        "to": "cantrip-store/cantrip-store.exe"
       }
     ],
     "publish": {

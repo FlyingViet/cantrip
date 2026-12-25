@@ -2,7 +2,7 @@
 # Assembles an unsigned Cantrip.app at the given path from `make build` and `make home-window`
 # output: the binary, Info.plist stamped with the build identity and date, the icon, the helper
 # scripts (CantripInstall.bundledScripts), the native MCP relay, the background engine's login
-# agent and the Home window plug-in when it was built.
+# agent, and the Home window plug-in and the cluster store when they were built.
 # `make app` signs it with the development identity; Scripts/release-mac.sh with Developer ID.
 #
 #   BUILD_DIR=$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path) \
@@ -44,5 +44,10 @@ bash Scripts/engine-agent-plist.sh "$BUNDLE_ID" "$EXECUTABLE" "$DEST/Contents/Li
 if [ -d .build/home-window/CantripHomeWindow.bundle ]; then
     mkdir -p "$DEST/Contents/PlugIns"
     ditto .build/home-window/CantripHomeWindow.bundle "$DEST/Contents/PlugIns/CantripHomeWindow.bundle"
+fi
+# The store a device runs only while it votes in a cluster (Scripts/cluster-store), when it was built.
+if [ -x .build/cluster-store/cantrip-store ]; then
+    mkdir -p "$DEST/Contents/Helpers"
+    cp .build/cluster-store/cantrip-store "$DEST/Contents/Helpers/cantrip-store"
 fi
 bash Scripts/verify-macos-architectures.sh "$DEST"

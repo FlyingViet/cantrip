@@ -50,6 +50,7 @@ Scripts/cluster-contract-replay macos
 make HOME_WINDOW_SOURCE=Clients/CantripGatewayMac build icon home-window
 [ -d .build/home-window/CantripHomeWindow.bundle ] \
     || { echo "The Home window didn't build (see .build/home-window/build.log); releases include it." >&2; exit 1; }
+Scripts/cluster-store --store
 rm -rf "$OUT"
 mkdir -p "$OUT"
 BUILD_DIR="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)" bash Scripts/assemble-app.sh "$APP"
@@ -64,8 +65,9 @@ say "Signing ($SIGN_IDENTITY, hardened runtime)"
 codesign --force --deep --options runtime --timestamp --sign "$SIGN_IDENTITY" \
     "$APP/Contents/PlugIns/CantripHomeWindow.bundle"
 # Mach-O helpers in Resources/bin aren't nested bundles, so the app's signature only seals them.
-codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" \
-    "$APP/Contents/Resources/bin/cantrip-mcp-relay"
+for helper in Resources/bin/cantrip-mcp-relay Helpers/cantrip-store; do
+    codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP/Contents/$helper"
+done
 codesign --force --options runtime --timestamp --entitlements Resources/Cantrip.entitlements \
     --sign "$SIGN_IDENTITY" "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"

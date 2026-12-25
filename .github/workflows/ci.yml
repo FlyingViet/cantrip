@@ -43,7 +43,7 @@ concurrency:
 env:
   # These start a second device in a process of its own and wait for real timeouts, so they have a job and a limit
   # of their own. Both jobs read this one list: what the first skips is exactly what the second runs.
-  TWO_DEVICE_SUITES: "(ClusterTwoDevices|ClusterServicesTwoDevices|ClusterUpgradeRollout|ClusterStandbyTwoDevices)XCTests"
+  TWO_DEVICE_SUITES: "(ClusterTwoDevices|ClusterServicesTwoDevices|ClusterUpgradeRollout|ClusterStandbyTwoDevices|ClusterVotersTwoDevices)XCTests"
 
 jobs:
   check:
@@ -80,6 +80,9 @@ jobs:
       - uses: actions/checkout@v5
       - name: Swift toolchain version
         run: swift --version
+      - name: Build the cluster's store and the witness for the voter tests
+        shell: bash # With pipefail: without them those tests would skip.
+        run: Scripts/cluster-store --env | sed 's/^export //' | tr ' ' '\n' >> "$GITHUB_ENV"
       - name: Run the tests with a second device in its own process
         run: swift test --filter "$TWO_DEVICE_SUITES"
 

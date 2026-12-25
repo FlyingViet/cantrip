@@ -8,9 +8,9 @@ on:
   push:
     branches: [main]
     tags: ["windows-v*"]
-    paths: ["Clients/CantripGatewayMac/windows/**", "Tests/Fixtures/cluster/**", "Scripts/cluster-contract-replay", ".github/workflows/gateway-windows.yml"]
+    paths: ["Clients/CantripGatewayMac/windows/**", "Tests/Fixtures/cluster/**", "Scripts/cluster-contract-replay", "Scripts/cluster-store", "Witness/**", ".github/workflows/gateway-windows.yml"]
   pull_request:
-    paths: ["Clients/CantripGatewayMac/windows/**", "Tests/Fixtures/cluster/**", "Scripts/cluster-contract-replay", ".github/workflows/gateway-windows.yml"]
+    paths: ["Clients/CantripGatewayMac/windows/**", "Tests/Fixtures/cluster/**", "Scripts/cluster-contract-replay", "Scripts/cluster-store", "Witness/**", ".github/workflows/gateway-windows.yml"]
   workflow_dispatch:
     inputs:
       publish:
@@ -40,6 +40,10 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: Clients/CantripGatewayMac/windows/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.5"
+          cache: false
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
@@ -60,6 +64,17 @@ jobs:
         run: npx electron scripts/psk-smoke.cjs
       - name: Interactive Spaces CSP & sandbox smoke test (Electron Chromium)
         run: npx electron scripts/space-csp-smoke.cjs
+      - name: Get the cluster store the installer carries
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: Scripts/cluster-store --windows
+      - name: Three real hosts, then two and a witness, on this Windows PC
+        shell: bash
+        run: |
+          (cd "$GITHUB_WORKSPACE" && Scripts/cluster-store --witness windows-amd64)
+          built="$(cygpath -m "$GITHUB_WORKSPACE")/.build/cluster-store"
+          CANTRIP_STORE_BINARY="$built/cantrip-store.exe" CANTRIP_WITNESS_BINARY="$built/witness/windows-amd64/cantrip-witness.exe" \
+            npx vitest run tests/cluster-voters-hosts.test.ts tests/cluster-rqlite.test.ts
       - name: Build the installer
         run: npx electron-builder --win nsis --x64 --publish never
         env:
