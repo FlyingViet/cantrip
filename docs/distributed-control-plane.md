@@ -607,8 +607,9 @@ The epoch is the **fencing token**:
 
 Starting values, to be tuned by the spike: a 10-second lease renewed every 3
 seconds, so a dead coordinator is replaced within about 15 seconds.
-As built, 20 kills in each layout: 9.9 s median, 11.9 s p95 with three hosts;
-13.5 s median, 17.0 s p95 with two hosts and a witness, on one Mac. Liveness
+As built, on one Mac, in several runs of 20 kills each: 11.9 to 13.0 s p95 with three
+hosts, 14.2 to 17.0 s with two hosts and a witness. A browser, the Windows app's
+router and the iPhone, iPad and Mac apps were each served again within 18.6 s. Liveness
 heartbeats between devices stay in memory and are not written to the store; only
 state changes are.
 
