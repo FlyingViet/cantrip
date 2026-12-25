@@ -381,7 +381,17 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
             try handle.write(contentsOf: data)
             turnInFlight = true
         } catch {
-            fail(.crashed("Could not write message to Claude: \(error.localizedDescription)"))
+            // The CLI is quitting, and `processEnded` knows why: a saved session that is gone is retried in a new one,
+            // anything else fails with the CLI's own words.
+            Log.write("claude: couldn't write the message (\(error.localizedDescription)); waiting for the process to end")
+            turnInFlight = true
+            let owner = process
+            queue.asyncAfter(deadline: .now() + 3) { [weak self] in // check:allow-timer: bounds a CLI that reads nothing any more but never exits
+                guard let self, let owner, self.process === owner else { return }
+                let onEvent = self.currentOnEvent
+                self.cancel()
+                self.fail(.crashed("Could not write message to Claude: \(error.localizedDescription)"), to: onEvent)
+            }
         }
     }
 

@@ -232,7 +232,7 @@
    "contract-steering-notes-carried": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the context switch takes the turn's notes along before the old session goes, and the end of a turn queues the unread ones"},
    "suite-claude-turn-cost": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClaudeTurnCostXCTests: totals 238.93, 239.80, 240.61, a restart, 1.57 and 2.00 become unknown, 0.87, 0.81, 1.57 and 0.43; a scripted CLI through the real session gives each turn's own cost in turn records and daily totals, with two results in one turn, a killed process and a Cantrip restart; stored running totals stay and are left out of sums"},
    "contract-claude-cost-is-the-turns": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Claude's result cost goes through the ledger that takes the running total apart"},
-   "suite-claude-home-background": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClaudeHomeBackgroundXCTests: what a scripted CLI received from the real Home session; unchanged background once, a changed task still sent, everything again after compaction (also inside the compacted turn), a lost, cleared or reset session, and a model or private mode change; a resumed session still holds it; backends other than Copilot and Claude get everything"},
+   "suite-claude-home-background": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "ClaudeHomeBackgroundXCTests: what a scripted CLI received from the real Home session; unchanged background once, a changed task still sent, everything again after compaction (also inside the compacted turn), a lost, cleared or reset session, and a model or private mode change; a resumed session still holds it; backends other than Copilot and Claude get everything; a 220,000-character message the CLI quit without reading over a missing session goes once in the new one, without an error; negative control: failing at the first write error fails that test every time"},
    "contract-claude-home-context-signals": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "Claude reports the session of each turn and every compaction, stopped turns' too, and a message for another session goes in full"}
  },
  "entries": [
@@ -1615,6 +1615,21 @@
    ]
   },
   {
+   "id": "claude-message-lost-to-a-missing-session",
+   "title": "A message sent to a Claude Code session that no longer exists failed with 'Could not write message to Claude', and Claude counted as unavailable for 5 minutes, when the CLI quit before Cantrip had written the message",
+   "refs": {
+    "handoffs": [],
+    "commits": []
+   },
+   "status": "unresolved",
+   "install": {
+    "host": "pending install",
+    "clients": "n/a",
+    "evidence": "2026-12-24: failed one gate run on a busy Mac. With the write's error reported at once, testAMessageTheOldSessionNeverReadIsSentOnceInTheNewOne fails 3 of 3 times (its message is longer than a pipe holds). Waiting for the process to end, which knows the reason, the suite passes 8 of 8 times at a load of 65, and the write failed in each of those runs."
+   },
+   "obligations": ["suite-claude-home-background"]
+  },
+  {
    "id": "process-input-waits-for-a-shared-thread",
    "title": "A command that reads its input hung until its timeout when every shared worker thread was waiting for such a command: the input was written from one of those threads",
    "refs": {
@@ -1691,6 +1706,7 @@
   }
  ],
  "unresolved_failures": [
+  {"id": "claude-message-lost-pending-install", "entry": "claude-message-lost-to-a-missing-session", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "A host with this change is installed."},
   {"id": "cluster-device-silent-pending-install", "entry": "cluster-device-silent-while-it-copies", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "The Macs of the cluster have a build with the fix."},
   {"id": "process-input-waits-pending-install", "entry": "process-input-waits-for-a-shared-thread", "kind": "external wait", "summary": "No installed host has the fix yet.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "A host with this change is installed."},
   {"id": "child-tab-handoff-pending-install", "entry": "child-tab-closed-with-its-handoff-unmet", "kind": "external wait", "summary": "The installed host still closes a child tab with nothing to merge before its handoff's Done when is confirmed.", "evidence": "2026-12-24: not in an installed build yet.", "closes_when": "After an install, a child tab with nothing to merge whose handoff isn't met stays in the tab list with that reason on its card."},

@@ -134,6 +134,19 @@ final class ClaudeHomeBackgroundXCTests: XCTestCase {
         assertFull(try await ask("Eighth"), "after a reset")
     }
 
+    /// The CLI quits over the missing session before it has read the message, so writing it fails: only the retry counts.
+    /// Longer than a pipe holds, the message can never be written in time.
+    func testAMessageTheOldSessionNeverReadIsSentOnceInTheNewOne() async throws {
+        try start([.init(), .init(sessionGone: true), .init()])
+        try await ask("Good morning")
+        home.claudeCode.terminateProcessForShutdown()
+        let long = String(repeating: "long words ", count: 20_000)
+        let sent = try await ask(long)
+        XCTAssertTrue(sent.contains(long.trimmingCharacters(in: .whitespaces)))
+        XCTAssertEqual(claude.messages.map(\.session), ["session-1", "session-2"])
+        XCTAssertEqual(home.messages.filter { $0.role == .assistant && !$0.text.isEmpty }.count, 2, "each message has its answer")
+    }
+
     /// Stopping an idle process keeps its session, so a resumed one still holds the background.
     func testAResumedSessionStillHoldsTheBackground() async throws {
         try start([.init()])

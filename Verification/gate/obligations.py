@@ -1278,7 +1278,8 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
         suite("suite-claude-home-background", ["ClaudeHomeBackgroundXCTests"],
               "attended Home on Claude, reading what a scripted CLI received: unchanged background goes once, a "
               "changed task still goes, and everything goes again after a compaction (also in the compacted turn), a "
-              "lost, cleared or reset session and a model or private mode change; other backends get everything"),
+              "lost, cleared or reset session and a model or private mode change; other backends get everything; a "
+              "message the CLI quit without reading is sent once in a new session"),
         suite("suite-steering-notes", ["SteeringNoteDeliveryXCTests"],
               "a note sent into a running turn on the real ChatSession: one sent while the checkpoint is being "
               "written is in the fresh context in full, also when a wait notice joins the turn; tab read and tab notes "
