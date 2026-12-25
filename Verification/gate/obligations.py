@@ -22,7 +22,7 @@ VERIFICATION = Path(__file__).resolve().parent.parent
 if str(VERIFICATION) not in sys.path:
     sys.path.insert(0, str(VERIFICATION))
 
-from reference import (backend_contract, context_checkpoints, duo_sdk_settings, engine_recovery, familiar_approvals,  # noqa: E402
+from reference import (backend_contract, cluster_join, context_checkpoints, duo_sdk_settings, engine_recovery, familiar_approvals,  # noqa: E402
                        familiar_roundups, handoff_proved_later, host_command_caller, limit_phrases, model_scoped_limits, replay_window,
                        reply_checkpoints, space_publishing, turn_contract)
 from specs import engine  # noqa: E402
@@ -478,6 +478,17 @@ def differential(swift: Optional[dict]) -> List[Result]:
                 f"{len(caught)} decisions disagree with the reference, first: {json.dumps(caught[0]['event'], sort_keys=True)}"
                 if caught else "no disagreement"),
         json.dumps(caller_bad[0], sort_keys=True) if caller_bad else "", "swift-host"))
+
+    join_rows = (artifacts.get("cluster_join.json") or {}).get("rows") or []
+    bad = cluster_join.mismatches(join_rows)
+    caught = cluster_join.mismatches(join_rows, member_founds=True)
+    results.append(Result(
+        "diff-cluster-join-one-cluster", "DIFFERENTIAL", bool(join_rows) and not bad,
+        f"{len(join_rows)} joins (a device in no cluster, a member, a coordinator): the real host founds a cluster only when it is in none"
+        if join_rows and not bad else (f"{len(bad)} of {len(join_rows)} joins disagree" if join_rows else "no recording"),
+        Control("the host before the fix, where a member asked to let a device join founded a second cluster", bool(caught),
+                f"{len(caught)} joins disagree with it" if caught else "no disagreement"),
+        json.dumps(bad[0], sort_keys=True) if bad else "", "swift-host"))
 
     later_rows = (artifacts.get("handoff_proved_later.json") or {}).get("rows") or []
 

@@ -106,6 +106,37 @@ final class ClusterHostXCTests: XCTestCase {
         XCTAssertTrue(host.hasCluster)
     }
 
+    /// Every standing a device can have when a join arrives, for the gate's differential check
+    /// (`Verification/reference/cluster_join.py`).
+    func testRecordedJoinAnswers() throws {
+        var rows: [[String: Any]] = []
+        for standing in ["single", "member", "coordinator"] {
+            for tier in ["member", "linux-member"] {
+                try? FileManager.default.removeItem(at: dir)
+                let host = makeHost()
+                func ask(_ id: String) -> ClusterHost.Reply {
+                    let key = ClusterCrypto.generateDeviceKey().publicKey
+                    let body = #"{"deviceId":"\#(id)","name":"\#(id)","publicKey":"\#(key)","tier":"\#(tier)","roles":["executor"],"nonce":"\#(id)","protocol":1}"#
+                    return host.handle(method: "POST", path: "/cluster/v1/join", headers: [:], body: Data(body.utf8))
+                }
+                if standing == "coordinator" { XCTAssertEqual(ask("desk-c").status, 202) }
+                if standing == "member" {
+                    try PrivateFile.write(ClusterMember.Membership(address: "http://127.0.0.1:1", clusterId: "cluster-1", clusterName: "f", deviceId: "desk-a", coordinatorId: "desk-b",
+                                                                   coordinatorName: "Desk B", coordinatorKey: "k", roles: ["runner"]), to: host.folder.appendingPathComponent("membership.json"))
+                }
+                let before = host.openKernel()?.clusterId
+                let reply = ask("desk-d"), after = host.openKernel()?.clusterId
+                rows.append(["event": ["standing": standing, "tier": tier],
+                             "result": ["status": reply.status, "namesCoordinator": (reply.body["error"] as? String ?? "").contains("Desk B"),
+                                        "founded": after != nil && after != before, "hasCluster": host.hasCluster]])
+            }
+        }
+        XCTAssertEqual(rows.count, 6)
+        guard let path = ProcessInfo.processInfo.environment["CANTRIP_VERIFY_TRACE_DIR"] else { return }
+        let data = try JSONSerialization.data(withJSONObject: ["rows": rows], options: [.sortedKeys])
+        try data.write(to: URL(fileURLWithPath: path).appendingPathComponent("cluster_join.json"), options: .atomic)
+    }
+
     func testProtocolTwoBehindIsRefusedWithTheFix() {
         let host = makeHost()
         let key = ClusterCrypto.generateDeviceKey()

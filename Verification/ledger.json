@@ -108,6 +108,7 @@
   "suite-home-prefix-counts-own-turns": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "HomeFTS5RetrievalXCTests in the gate's own test process, after HandoffProvedLaterXCTests, which leaves a Home transcript behind: the prefix test saves a leftover Home transcript itself, the new Home session restores it, and the two turns it sends are the only user turns counted, each with its prompt usage"},
   "contract-home-prefix-test-starts-empty": {"tier": "SOURCE CONTRACT", "exercises": "source-text", "summary": "the Home prefix test saves a leftover Home transcript, creates the Home session and empties its messages before the first turn, in that order"},
   "suite-home-run-blob-cleanup-off-main": {"tier": "EXISTING SUITE", "exercises": "real-code", "summary": "HomeRunBlobCleanupXCTests: retiring a real Home background run (discardCantripHomeRun) returns with the run's rows deleted and its blob still on disk while the maintenance queue is held, and the cleanup removes it once the queue runs; a full cleanup started from another thread between a session event's blob being indexed and its row being written deletes nothing, and the blob still loads"},
+  "diff-cluster-join-one-cluster": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "a join sent to the real Mac host in no cluster, as a member and as a coordinator: it founds a cluster only when it is in none, and a member names its coordinator; negative control: the host before the fix, where a member founded a second cluster"},
   "exec-cluster-commands-reach-the-app": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "every cluster command the app's own help lists is sent to the app by the real cantrip script; negative control: the list as it was sends join, leave and service to an agent"},
   "exec-release-build-carries-stamp": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real release-mac.sh, with compiling and signing stubbed, makes an app that --check-app verifies and refuses sources without a stamp; negative controls: the script without the gate's steps, and without the build record"},
   "diff-streaming-ui-gate-ignores-load": {"tier": "DIFFERENTIAL", "exercises": "real-code", "summary": "the real iOS streaming UI gate script gives the wanted verdict for 10 recorded or altered runs: hitch time and frozen-frame runs (which follow machine load) never fail it; anchor drift, scroll jumps and reversals, flicker, blank spans, a crash and a probe that never ran do"},
@@ -741,7 +742,7 @@
    "refs": {"handoffs": [], "commits": []},
    "status": "fixed",
    "install": {"host": "pending install", "clients": "n/a", "evidence": "2026-12-24: found by killing the coordinator again and again in a throwaway three-host cluster: the member's takeover failed because a second kernel file was in its place. Control seen failing: without the check the join is answered with 202 and the file is there. The Windows host refused such a join already."},
-   "obligations": ["suite-cluster-host", "suite-cluster-standby-two-devices"]
+   "obligations": ["diff-cluster-join-one-cluster", "suite-cluster-host", "suite-cluster-standby-two-devices"]
   },
   {
    "id": "host-command-forged-tab",
