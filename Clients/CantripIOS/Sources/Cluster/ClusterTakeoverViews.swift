@@ -59,37 +59,42 @@ struct ClusterTakeoverSheet: View {
         ClusterApprovalCopy(ClusterSigned(kind: "takeOver", name: takeover.fromName, host: takeover.name), label: "", value: nil)
     }
 
+    private var over: String? { Self.over(takeover, offer: remote.clusterTakeover, working: working, follows: remote.followedDevice) }
+
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    LabeledContent("Takes over", value: takeover.name)
-                    LabeledContent("Isn't answering", value: takeover.fromName)
-                } header: {
-                    Text(copy.title).font(.headline).foregroundStyle(Color.primary).textCase(nil)
-                }
-                Section {
-                    if let over = Self.over(takeover, offer: remote.clusterTakeover, working: working, follows: remote.followedDevice) {
-                        Text(over).accessibilityIdentifier("cluster.takeover.over")
-                    } else {
-                        Text(copy.detail)
+                if let over {
+                    // What it asked no longer holds, so only this is left to read.
+                    Section { Text(over).accessibilityIdentifier("cluster.takeover.over") }
+                } else {
+                    Section {
+                        LabeledContent("Takes over", value: takeover.name)
+                        LabeledContent("Isn't answering", value: takeover.fromName)
+                    } header: {
+                        Text(copy.title).font(.headline).foregroundStyle(Color.primary).textCase(nil)
                     }
+                    Section { Text(copy.detail) }
                 }
-                Section {
-                    Button(action: approve) {
-                        HStack {
-                            Text("\(copy.action) with \(ClusterApprovalKey.gateName)").fontWeight(.semibold)
-                            if working { ProgressView().controlSize(.small) }
+                if over == nil || error != nil {
+                    Section {
+                        if over == nil {
+                            Button(action: approve) {
+                                HStack {
+                                    Text("\(copy.action) with \(ClusterApprovalKey.gateName)").fontWeight(.semibold)
+                                    if working { ProgressView().controlSize(.small) }
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 32)
+                            }
+                            .disabled(working)
+                            .accessibilityIdentifier("cluster.takeover.confirm")
                         }
-                        .frame(maxWidth: .infinity, minHeight: 32)
-                    }
-                    .disabled(working || Self.over(takeover, offer: remote.clusterTakeover, working: working, follows: remote.followedDevice) != nil)
-                    .accessibilityIdentifier("cluster.takeover.confirm")
-                    if let error {
-                        Label { Text(error) } icon: { Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange) }
-                            .font(.callout)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityIdentifier("cluster.takeover.error")
+                        if let error {
+                            Label { Text(error) } icon: { Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange) }
+                                .font(.callout)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("cluster.takeover.error")
+                        }
                     }
                 }
             }
@@ -97,7 +102,7 @@ struct ClusterTakeoverSheet: View {
             .navigationTitle(copy.heading)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(working) }
+                ToolbarItem(placement: .cancellationAction) { Button(over == nil ? "Cancel" : "Close") { dismiss() }.disabled(working) }
             }
         }
         .interactiveDismissDisabled(working)

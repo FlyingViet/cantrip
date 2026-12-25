@@ -33,7 +33,7 @@ final class ClusterTakeoverRenderTests: XCTestCase {
         try look(window)
     }
     /// Pixels in the notice's one colour, the button's: its words are grey. (A hosted view in a unit test has no accessibility tree to read.)
-    private func green(_ window: UIWindow) throws -> Int {
+    private func green(_ window: UIWindow, below top: Int = 0) throws -> Int {
         let format = UIGraphicsImageRendererFormat()
         (format.scale, format.preferredRange) = (1, .standard)
         let image = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
@@ -44,7 +44,7 @@ final class ClusterTakeoverRenderTests: XCTestCase {
                                                   space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
             context.draw(drawn, in: CGRect(x: 0, y: 0, width: width, height: height))
         }
-        return stride(from: 0, to: bytes.count, by: 4).filter { Int(bytes[$0 + 1]) - max(Int(bytes[$0]), Int(bytes[$0 + 2])) > 40 }.count
+        return stride(from: top * width * 4, to: bytes.count, by: 4).filter { Int(bytes[$0 + 1]) - max(Int(bytes[$0]), Int(bytes[$0 + 2])) > 40 }.count
     }
 
     func testOnlyADeviceThatApprovesGetsTheButton() async throws {
@@ -52,6 +52,15 @@ final class ClusterTakeoverRenderTests: XCTestCase {
             try await shown(try notice(approves: approves).padding().tint(Color(red: 0, green: 0.7, blue: 0))) { window in
                 let pixels = try green(window)
                 if approves { XCTAssertGreaterThan(pixels, 100) } else { XCTAssertEqual(pixels, 0) }
+            }
+        }
+        // The sheet: nothing left to press once the offer has ended.
+        for open in [true, false] {
+            let remote = CantripRemoteModel()
+            if open { remote.clusterTakeover = Self.takeover }
+            try await shown(ClusterTakeoverSheet(remote: remote, takeover: Self.takeover, key: try key(approves: true)).tint(Color(red: 0, green: 0.7, blue: 0))) { window in
+                let pixels = try green(window, below: 120) // The bar's Close button has the colour too.
+                if open { XCTAssertGreaterThan(pixels, 100) } else { XCTAssertEqual(pixels, 0) }
             }
         }
         XCTAssertFalse(ClusterTakeoverNotice.detail(Self.takeover, approves: true).contains("cantrip cluster promote"))
@@ -79,6 +88,8 @@ final class ClusterTakeoverRenderTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(plain.height, 44, "the button is at least 44 pt tall")
         XCTAssertLessThanOrEqual(large.width, 288.5)
         XCTAssertGreaterThan(large.height, plain.height * 2)
+        // As large as the chat lets it get, on the narrowest phone: a keyboard leaves about 400 pt.
+        XCTAssertLessThan(try size(288, .accessibility2).height, 300)
     }
 
     /// Set TEST_RUNNER_TAKEOVER_ARTIFACT_DIR to keep the images as files too.

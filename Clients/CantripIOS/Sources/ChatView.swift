@@ -1141,6 +1141,7 @@ struct ChatView: View {
     @ViewBuilder var remoteNotices: some View {
         if hasRemoteNotices {
             VStack(spacing: 8) {
+                if let takeover = remote.takeoverShown { ClusterTakeoverNotice(remote: remote, takeover: takeover).dynamicTypeSize(...DynamicTypeSize.accessibility2) } // First, so the others never push its button down; it must leave room for the chat.
                 CantripSavedCopyNotice(model: remote, scope: .chat, inBand: true)
                 if vm.activeLane == .cantrip, let session = remote.selectedSession, session.isWaitingOnWait {
                     CantripTabWaitingBanner(session: session, compact: compactActivity)
@@ -1172,7 +1173,6 @@ struct ChatView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 CantripDetailNotice(model: remote)
-                if let takeover = remote.takeoverShown { ClusterTakeoverNotice(remote: remote, takeover: takeover).dynamicTypeSize(...DynamicTypeSize.accessibility2) } // It must leave room for the chat.
             }
             .padding(.horizontal)
             .padding(.vertical, 8)
