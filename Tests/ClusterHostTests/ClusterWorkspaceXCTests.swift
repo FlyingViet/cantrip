@@ -80,6 +80,23 @@ final class ClusterWorkspaceXCTests: XCTestCase {
     }
 
     /// What a lost device did after its last copy stays findable there, and its folder isn't touched.
+    /// A project whose first commit is empty has nothing for `git add -u .` to match, which Git calls an error.
+    func testAProjectWithoutATrackedFileTravelsAndItsWorkIsKept() throws {
+        let c = dir.appendingPathComponent("c/repo").path
+        try FileManager.default.createDirectory(atPath: c, withIntermediateDirectories: true)
+        try git(c, "init", "-q", "-b", "main"); try git(c, "commit", "-qm", "first", "--allow-empty")
+        XCTAssertNil(failure { _ = try ClusterWorkspace.export(c, id: id, have: [], to: bundle) }, "nothing at all yet")
+        try write(c, "new.txt", "untracked\n")
+        XCTAssertNil(failure {
+            let out = try ClusterWorkspace.export(c, id: id, have: [], to: bundle)
+            XCTAssertNotEqual(out.work.tree, try git(c, "rev-parse", "HEAD^{tree}"), "the new file travels")
+        })
+        XCTAssertNil(failure {
+            let kept = try XCTUnwrap(try ClusterWorkspace.keepOrphan(c, id: id, epoch: 3))
+            XCTAssertEqual(try git(c, "show", "\(kept):new.txt"), "untracked")
+        })
+    }
+
     func testWorkOfATabThatWasTakenOverIsKeptInACommit() throws {
         try write(a, "app/main.txt", "after the copy\n"); try write(a, "new.txt", "new\n")
         let before = try git(a, "status", "--porcelain"), head = try git(a, "rev-parse", "HEAD")

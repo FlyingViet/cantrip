@@ -102,7 +102,7 @@ enum ClusterWorkspace {
                 $0.count <= largestUntracked && !SecretScan.scan(text: String(decoding: $0, as: UTF8.self), file: path).isEmpty } ?? true))
             if path.hasSuffix("/") || secret || (values?.fileSize ?? 0) > largestUntracked { stayed.append(path) } else { travel.append(path) }
         }
-        try git(root, ["add", "-u", "."], environment: index)
+        try git(root, ["add", "-u"], environment: index)
         if !travel.isEmpty {
             try git(root, ["add", "--pathspec-from-file=-", "--pathspec-file-nul"], environment: index, input: Data(travel.joined(separator: "\0").utf8))
         }
