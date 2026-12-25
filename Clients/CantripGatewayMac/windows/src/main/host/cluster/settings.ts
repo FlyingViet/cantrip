@@ -81,6 +81,7 @@ export class ClusterSettings implements ClusterSettingsView {
   private probedAt = 0;
   private probing = false;
   private statusTimer: ReturnType<typeof setInterval> | null = null;
+  private closed = false;
   readonly adoption: ClusterAdoption;
 
   constructor(private readonly d: ClusterSettingsDeps) {
@@ -126,6 +127,7 @@ export class ClusterSettings implements ClusterSettingsView {
 
   /** Starts or stops what only a cluster needs, then syncs. */
   refresh(): void {
+    if (this.closed) return; // An answer to a heartbeat from before.
     this.d.config.setClusterView(this);
     if (this.membership) this.d.member.start();
     else this.d.member.stop();
@@ -133,6 +135,7 @@ export class ClusterSettings implements ClusterSettingsView {
   }
 
   close(): void {
+    this.closed = true;
     this.adoption.screen.close();
     this.d.member.stop();
     if (this.statusTimer) clearInterval(this.statusTimer);

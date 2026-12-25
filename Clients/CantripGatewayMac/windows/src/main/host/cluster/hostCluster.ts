@@ -58,8 +58,10 @@ export async function createHostCluster(options: HostClusterOptions): Promise<Ho
   const paths = clusterPaths(options.dataDir, options.workersFile);
   const keys = options.keyStore ?? hostKeyStore(paths);
   let kernel: ClusterKernel | null = null;
+  let closed = false;
   const open = (): ClusterKernel | null => {
     if (kernel) return kernel;
+    if (closed) return null;
     if (!ClusterKernel.exists(paths.kernel)) return null;
     kernel = ClusterKernel.open(paths.kernel);
     return kernel;
@@ -159,6 +161,7 @@ export async function createHostCluster(options: HostClusterOptions): Promise<Ho
       watchStandby();
     },
     close: () => {
+      closed = true;
       watch.stop();
       feed.close();
       settings.close();

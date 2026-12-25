@@ -751,6 +751,18 @@ CONTRACTS = [
         ("Clients/CantripGatewayMac/windows/src/main/host/server.ts", "(this.options.detectTailscale ?? detectTailscaleDNSName)()", "detectTailscaleDNSName()"),
     ),
     Contract(
+        "contract-windows-stopped-host-stays-stopped",
+        "a Windows host that has closed neither starts its member nor opens its kernel for an answer that comes later; its test holds a check-in back until after the close",
+        [("Clients/CantripGatewayMac/windows/src/main/host/cluster/settings.ts",
+          ["refresh(): void {\n    if (this.closed) return;", "close(): void {\n    this.closed = true;"]),
+         ("Clients/CantripGatewayMac/windows/src/main/host/cluster/hostCluster.ts",
+          ["if (closed) return null;", "close: () => {\n      closed = true;"]),
+         ("Clients/CantripGatewayMac/windows/tests/cluster-standby-hosts.test.ts",
+          ["a heartbeat that is answered after Cantrip stopped starts nothing again"])],
+        ("Clients/CantripGatewayMac/windows/src/main/host/cluster/settings.ts",
+         "refresh(): void {\n    if (this.closed) return;", "refresh(): void {"),
+    ),
+    Contract(
         "contract-linux-member-unreadable-reply-is-no-answer",
         "the Linux member reads a check-in's reply inside the step whose failure means no answer, so an empty or cut-off one is asked again; the packaged program is run against such replies by its test",
         [("Clients/CantripGatewayMac/windows/src/main/host/cluster/member.ts",

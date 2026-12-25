@@ -8,7 +8,7 @@ import { cryptoReady, generateDeviceKey, sign } from "../src/main/host/cluster/c
 import { ClusterKernel } from "../src/main/host/cluster/kernel";
 import { contentDigest, isLogging } from "../src/main/host/cluster/kernelLog";
 import { leaderText } from "../src/main/host/cluster/leader";
-import { MemberAgent } from "../src/main/host/cluster/member";
+import { MemberAgent, type Fetch } from "../src/main/host/cluster/member";
 import { coordinatorEpoch, leaderClaim, standbyId } from "../src/main/host/cluster/standby";
 import { join2, synced, TestHost, until } from "./clusterHosts";
 
@@ -150,4 +150,24 @@ describe("a pair of Windows hosts", () => {
     // A changed role that was cut off half way is settled by who is newer: this device was only ever a member.
     expect(await until(() => a.cluster.kernel()?.coordinatorId, "desk-a")).toBe("desk-a");
   }, 60_000);
+
+  it("a heartbeat that is answered after Cantrip stopped starts nothing again", async () => {
+    const a = await host("desk-a"), b = await host("desk-b");
+    await join2(b, a);
+    const old = b.cluster, member = old.member as unknown as { http: Fetch; timer: unknown; online: boolean };
+    let answer = () => undefined as void, asked = 0;
+    const real = member.http;
+    member.http = async (url, init) => {
+      asked += 1;
+      const reply = await real(url, init);
+      await new Promise<void>((r) => (answer = r));
+      return reply;
+    };
+    await until(async () => (void old.member.beat(), asked > 0), "a heartbeat under way");
+    member.online = false; // So that its answer changes something to show.
+    await b.kill();
+    answer();
+    await new Promise((r) => setTimeout(r, 300));
+    expect([asked, member.timer, old.kernel()]).toEqual([1, null, null]);
+  }, 30_000);
 });
