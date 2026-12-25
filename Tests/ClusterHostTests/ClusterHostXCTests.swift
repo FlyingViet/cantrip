@@ -89,6 +89,23 @@ final class ClusterHostXCTests: XCTestCase {
         XCTAssertEqual(after.body["code"] as? String, "revoked")
     }
 
+    /// Anyone who reaches a device can ask it to let them join. A member must not found a second cluster for that: its
+    /// kernel would be in the way when this device is to coordinate the first one.
+    func testAMemberSendsAJoinToItsCoordinatorAndFoundsNothing() throws {
+        let host = makeHost(), file = host.folder.appendingPathComponent("membership.json"), key = ClusterCrypto.generateDeviceKey()
+        let join = Data(#"{"deviceId":"desk-c","name":"desk-c","publicKey":"\#(key.publicKey)","tier":"member","roles":["runner"],"nonce":"n","protocol":1}"#.utf8)
+        try PrivateFile.write(ClusterMember.Membership(address: "http://127.0.0.1:1", clusterId: "cluster-1", clusterName: "f", deviceId: "desk-a", coordinatorId: "desk-b", coordinatorName: "Desk B",
+                                                       coordinatorKey: "k", roles: ["runner"]), to: file)
+        let refused = host.handle(method: "POST", path: "/cluster/v1/join", headers: [:], body: join)
+        XCTAssertEqual(refused.status, 409)
+        XCTAssertEqual(refused.body["error"] as? String, "This device is in a cluster coordinated by Desk B. Join there.")
+        XCTAssertFalse(host.hasCluster)
+        // Control: the same request founds one on a device that is in none.
+        try FileManager.default.removeItem(at: file)
+        XCTAssertEqual(host.handle(method: "POST", path: "/cluster/v1/join", headers: [:], body: join).status, 202)
+        XCTAssertTrue(host.hasCluster)
+    }
+
     func testProtocolTwoBehindIsRefusedWithTheFix() {
         let host = makeHost()
         let key = ClusterCrypto.generateDeviceKey()

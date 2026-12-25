@@ -1215,7 +1215,7 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "the macOS host's member routes driven like cantrip-member: one device creates no cluster file and "
               "keeps its health body, a Linux member joins, is stripped to its roles, gets only its own secret and "
               "is refused after removal; forged and two-behind requests are refused; console approval refuses "
-              "agents; the gate-offload settings migrate exactly"),
+              "agents; the gate-offload settings migrate exactly; a member founds no second cluster"),
         suite("suite-cluster-settings", ["ClusterSettingsXCTests"],
               "Settings in a cluster on the macOS host: every manifest key has one scope, a paired phone approves "
               "with one signature and each refusal (wrong code, forged, replayed, widened, revoked, not enrolled) has "

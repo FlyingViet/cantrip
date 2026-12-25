@@ -124,6 +124,11 @@ final class ClusterHost: @unchecked Sendable {
     /// Founds the cluster when the first join request arrives: this device becomes the owner member with every role.
     func foundIfNeeded(now: Int64) throws -> ClusterKernel {
         if let k = openKernel(), k.clusterId != nil { return k }
+        // One device is in one cluster: joins go to its coordinator. A second kernel here would also keep this device
+        // from ever coordinating the first one.
+        if let m = try PrivateFile.read(ClusterMember.Membership.self, from: folder.appendingPathComponent("membership.json")) {
+            throw ClusterError(code: "member", message: "This device is in a cluster coordinated by \(m.coordinatorName). Join there.", status: 409)
+        }
         let key = try deviceKey()
         return try lock.withLock {
             let k = try kernel ?? ClusterKernel(path: kernelPath)
