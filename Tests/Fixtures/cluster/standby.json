@@ -1,0 +1,187 @@
+{
+ "copy": {
+  "log": "log-1",
+  "seq": 0,
+  "tables": {
+   "meta": [
+    {
+     "key": "cluster_id",
+     "value": "cluster-1"
+    },
+    {
+     "key": "cluster_name",
+     "value": "f"
+    },
+    {
+     "key": "membership_epoch",
+     "value": "2"
+    },
+    {
+     "key": "coordinator",
+     "value": "desk-a"
+    },
+    {
+     "key": "settings_revision",
+     "value": "2"
+    },
+    {
+     "key": "standby",
+     "value": "desk-b"
+    }
+   ],
+   "devices": [
+    {
+     "id": "desk-a",
+     "name": "Desk A",
+     "public_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+     "tier": "member",
+     "roles": "[\"coordinator\",\"runner\",\"executor\",\"service\",\"storage\"]",
+     "state": "ready",
+     "owner": 1,
+     "capabilities": "[\"macos\"]",
+     "probe": "{}",
+     "signins": "{}",
+     "protocol": 1,
+     "joined_at": 1,
+     "last_seen": 1
+    },
+    {
+     "id": "desk-b",
+     "name": "desk-b",
+     "public_key": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+     "tier": "member",
+     "roles": "[\"coordinator\",\"runner\"]",
+     "state": "ready",
+     "owner": 0,
+     "capabilities": "[]",
+     "probe": "{}",
+     "signins": "{}",
+     "protocol": 1,
+     "joined_at": 2,
+     "last_seen": 2
+    },
+    {
+     "id": "desk-c",
+     "name": "desk-c",
+     "public_key": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+     "tier": "member",
+     "roles": "[\"executor\"]",
+     "state": "ready",
+     "owner": 0,
+     "capabilities": "[]",
+     "probe": "{}",
+     "signins": "{}",
+     "protocol": 1,
+     "joined_at": 2,
+     "last_seen": 2
+    }
+   ],
+   "revoked_keys": [],
+   "used_nonces": [],
+   "recovery_keys": [],
+   "leases": [],
+   "lease_generations": [],
+   "holds": [],
+   "jobs": [],
+   "drains": [],
+   "secrets": [],
+   "seen_versions": [],
+   "audit": [],
+   "settings": [
+    {
+     "key": "mcp.shared",
+     "value": "abc",
+     "signer": "desk-a",
+     "signature": "jblNdNTg59WUcvYxJq/JSluzjNmDN2jiP/wDNfqKhiwGX6AsyxxXUzBwn2qDx28GQcmE2VUUP/1U/kqHvqsmAw==",
+     "revision": 1
+    },
+    {
+     "key": "theme",
+     "value": "dark",
+     "signer": null,
+     "signature": null,
+     "revision": 2
+    }
+   ],
+   "blobs": [],
+   "approvers": [
+    {
+     "id": "client:phone-0001",
+     "name": "Phone",
+     "public_key": "/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=",
+     "nonce": "n-1",
+     "signer": "desk-a",
+     "signature": "4EaqWUMTQwi76BL9hZKyVVeJoKopPOg0Qry26va4NImpLc4Ygs4B+mDYSaVAr98O5+vd+tc0XiVKfOs6nUq3Dg==",
+     "created_at": 1
+    }
+   ],
+   "attached_workers": [],
+   "sessions": [],
+   "session_homes": [],
+   "repositories": [],
+   "repository_paths": [],
+   "intents": [],
+   "services": [],
+   "role_grants": [
+    {
+     "device_id": "desk-b",
+     "public_key": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+     "roles": "[\"coordinator\",\"runner\"]",
+     "epoch": 1,
+     "signer": "desk-a",
+     "signature": "zNJzZjGKZVIePwLAWGo5bq7dUTVx7AYs3DFG7QeBxZEeXfN+xIBS7E2NkbkRplIt3r+03Yilefcs25SZvFlKAQ=="
+    }
+   ]
+  }
+ },
+ "promotion": {
+  "clusterId": "cluster-1",
+  "deviceId": "desk-b",
+  "publicKey": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+  "fromHolder": "desk-a",
+  "fromEpoch": 1,
+  "toEpoch": 2,
+  "membershipEpoch": 7,
+  "revoked": [
+   {
+    "deviceId": "desk-c",
+    "publicKey": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E="
+   }
+  ],
+  "nonce": "fixed",
+  "expiresAt": 1300000,
+  "signerId": "client:phone-0001",
+  "signature": "kN8dWjCxqV7EMUhnl0LbH3ga0I+wum9Y0mCgNUqBqqVGtSKa42yyEp6iuapkJcSZ/PO1gQzL94AkqlJU5YckCg=="
+ },
+ "claim": {
+  "clusterId": "cluster-1",
+  "epoch": 2,
+  "holder": "desk-b",
+  "publicKey": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+  "name": "desk-b",
+  "since": {
+   "log": "log-1",
+   "seq": 0
+  },
+  "chain": [
+   {
+    "epoch": 2,
+    "grant": {
+     "deviceId": "desk-b",
+     "publicKey": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+     "roles": [
+      "coordinator",
+      "runner"
+     ],
+     "epoch": 1,
+     "signerId": "desk-a",
+     "signature": "zNJzZjGKZVIePwLAWGo5bq7dUTVx7AYs3DFG7QeBxZEeXfN+xIBS7E2NkbkRplIt3r+03Yilefcs25SZvFlKAQ=="
+    }
+   }
+  ],
+  "nonce": "q",
+  "signature": "Kl+nwpJ6ejmbgvj2NADDRLVjxFRY7aMuvTESXcPSKquM+Z17w6QLZwGP3fJhVB22LELG2fEQIir9tXOocAlYAQ=="
+ },
+ "now": 1000000,
+ "digest": "b72126ab1ae125f003e6132d2d074a735a1f6b7bc5c561b70fd684e5a3df17a9"
+}

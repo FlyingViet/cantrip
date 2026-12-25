@@ -354,6 +354,7 @@ public final class ClusterKernel {
             if runningJobs(id).isEmpty, !hasServices(id), !tabsLeft { try setState(id, .drained) }
         }
         try db.run("DELETE FROM leases WHERE expires_at <= ?", [.int(now)])
+        try pruneLog()
     }
 
     // MARK: join, approval, removal
@@ -498,6 +499,13 @@ public final class ClusterKernel {
         let newEpoch = try bumpEpoch()
         try db.run("INSERT OR REPLACE INTO revoked_keys (public_key, device_id, epoch, at) VALUES (?, ?, ?, ?)",
                    [.text(d.publicKey), .text(id), .int(Int64(newEpoch)), .int(now)])
+        try dropDevice(id, now: now)
+        let rotate = envelopes().filter { $0.sealed[id] != nil }.map(\.name)
+        return (device(id)!, rotate)
+    }
+
+    /// What a removed device had: its work, its tabs, its services, and its say in who coordinates.
+    func dropDevice(_ id: String, now: Int64) throws {
         try db.run("UPDATE jobs SET state = 'cancelled' WHERE device_id = ? AND state = 'running'", [.text(id)])
         try db.run("DELETE FROM leases WHERE device_id = ?", [.text(id)])
         try returnSessions(of: id)
@@ -505,8 +513,8 @@ public final class ClusterKernel {
         try setState(id, .removed)
         try db.run("DELETE FROM device_settings WHERE device_id = ?", [.text(id)])
         try db.run("DELETE FROM device_commands WHERE device_id = ?", [.text(id)])
-        let rotate = envelopes().filter { $0.sealed[id] != nil }.map(\.name)
-        return (device(id)!, rotate)
+        try db.run("DELETE FROM role_grants WHERE device_id = ?", [.text(id)])
+        if meta("standby") == id { try setStandby(nil) }
     }
 
     public func addRecoveryKey(_ publicKey: String, now: Int64) throws {

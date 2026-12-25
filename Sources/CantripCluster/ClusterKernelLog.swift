@@ -77,7 +77,7 @@ public extension ClusterKernel {
 
     /// Everything after `position`, as one object to send; the whole kernel when that can't be told. Nil without a log.
     func copy(after position: KernelPosition?) throws -> [String: Any]? {
-        if let head = logHead, head.seq - (try oldestChange()) > 2 * Self.logKept { try? db.run("DELETE FROM kernel_log WHERE seq <= ?", [.int(head.seq - Self.logKept)]) }
+        try? pruneLog()
         return try transaction {
             guard let head = logHead else { return nil }
             var body: [String: Any] = ["log": head.log, "seq": head.seq]
@@ -94,6 +94,12 @@ public extension ClusterKernel {
             }
             return body
         }
+    }
+
+    /// Also while the other device is away: it gets everything again when it comes back.
+    func pruneLog() throws {
+        guard let head = logHead, head.seq - (try oldestChange()) > 2 * Self.logKept else { return }
+        try db.run("DELETE FROM kernel_log WHERE seq <= ?", [.int(head.seq - Self.logKept)])
     }
 
     private func oldestChange() throws -> Int64 { try db.rows("SELECT MIN(seq) AS n FROM kernel_log").first?["n"]?.int ?? 0 }

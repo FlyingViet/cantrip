@@ -40,6 +40,7 @@ import {
 } from "./crypto";
 import type { DeviceState, PlacementDevice } from "./placement";
 import { envelopeText, openEnvelope, type SecretEnvelope } from "./secrets";
+import { pruneLog, setLogging } from "./kernelLog";
 import { placedSessions, returnSessions, SESSION_TABLES } from "./sessions";
 import { hasServices, releaseServices, SERVICE_TABLES } from "./services";
 export { envelopeText, openEnvelope, type SecretEnvelope } from "./secrets";
@@ -236,12 +237,12 @@ export class ClusterKernel {
 
   // ---- meta ----
 
-  private meta(key: string): string | null {
+  meta(key: string): string | null {
     const row = this.db.prepare("SELECT value FROM meta WHERE key = ?").get(key) as Row | undefined;
     return row ? String(row.value) : null;
   }
 
-  private setMeta(key: string, value: string | number): void {
+  setMeta(key: string, value: string | number): void {
     this.db.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, String(value));
   }
 
@@ -257,7 +258,7 @@ export class ClusterKernel {
     return Number(this.meta("settings_revision") ?? "0");
   }
 
-  private bumpEpoch(): number {
+  bumpEpoch(): number {
     const next = this.epoch + 1;
     this.setMeta("membership_epoch", next);
     return next;
@@ -354,7 +355,7 @@ export class ClusterKernel {
     this.db.prepare("UPDATE devices SET last_seen = ? WHERE id = ?").run(now, deviceId);
   }
 
-  private requireLiveDevice(id: string): DeviceRecord {
+  requireLiveDevice(id: string): DeviceRecord {
     const d = this.device(id);
     if (!d || d.state === "removed") throw new ClusterError("unknown-device", `No current member named ${id}.`, 404);
     return d;
@@ -425,6 +426,7 @@ export class ClusterKernel {
       if (this.runningJobs(id).length === 0 && !hasServices(this, id) && !tabsLeft) this.setState(id, "drained");
     }
     this.db.prepare("DELETE FROM leases WHERE expires_at <= ?").run(now);
+    pruneLog(this);
   }
 
   // ---- join, approval, removal ----
@@ -499,7 +501,7 @@ export class ClusterKernel {
   }
 
   /** Public keys allowed to sign approvals and removals: current owner devices and recovery keys. */
-  private approverKey(signerId: string): string | null {
+  approverKey(signerId: string): string | null {
     if (signerId.startsWith("recovery:")) {
       const key = signerId.slice("recovery:".length);
       return this.db.prepare("SELECT 1 FROM recovery_keys WHERE public_key = ?").get(key) ? key : null;
@@ -511,6 +513,10 @@ export class ClusterKernel {
     const d = this.device(signerId);
     if (!d || !d.owner || d.state === "removed" || this.isKeyRevoked(d.publicKey)) return null;
     return d.publicKey;
+  }
+
+  nonceUsed(nonce: string): boolean {
+    return !!this.db.prepare("SELECT 1 FROM used_nonces WHERE nonce = ?").get(nonce);
   }
 
   /** Builds the unsigned approval an owner device signs with one tap. */
@@ -536,7 +542,7 @@ export class ClusterKernel {
   /** A current owner device signed exactly this, and it wasn't used before. An adoption checks this before
    *  it contacts the new device, so nobody else can spend a guess at its code. */
   checkSigned(approval: JoinApproval): void {
-    if (this.db.prepare("SELECT 1 FROM used_nonces WHERE nonce = ?").get(approval.nonce)) {
+    if (this.nonceUsed(approval.nonce)) {
       throw new ClusterError("replayed", "This approval was already used.", 403);
     }
     const signerKey = this.approverKey(approval.signerId);
@@ -550,7 +556,7 @@ export class ClusterKernel {
     if (!approval) throw new ClusterError("no-approval", "A join needs an approval from a paired owner device.", 403);
     const request = this.joinRequest(approval.requestId);
     if (!request || request.state !== "pending") {
-      if (this.db.prepare("SELECT 1 FROM used_nonces WHERE nonce = ?").get(approval.nonce)) {
+      if (this.nonceUsed(approval.nonce)) {
         throw new ClusterError("replayed", "This approval was already used.", 403);
       }
       throw new ClusterError("no-request", "No pending join request matches this approval.", 404);
@@ -615,13 +621,7 @@ export class ClusterKernel {
     }
     const epoch = this.bumpEpoch();
     this.db.prepare("INSERT OR REPLACE INTO revoked_keys (public_key, device_id, epoch, at) VALUES (?, ?, ?, ?)").run(d.publicKey, id, epoch, now);
-    this.db.prepare("UPDATE jobs SET state = 'cancelled' WHERE device_id = ? AND state = 'running'").run(id);
-    this.db.prepare("DELETE FROM leases WHERE device_id = ?").run(id);
-    returnSessions(this, id);
-    releaseServices(this, id, now);
-    this.setState(id, "removed");
-    this.db.prepare("DELETE FROM device_settings WHERE device_id = ?").run(id);
-    this.db.prepare("DELETE FROM device_commands WHERE device_id = ?").run(id);
+    this.dropDevice(id, now);
     const rotate: string[] = [];
     for (const env of this.secretEnvelopes()) {
       if (env.sealed[id]) rotate.push(env.name);
@@ -632,6 +632,22 @@ export class ClusterKernel {
   // ---- recovery key ----
 
   /** Registers the public half of the offline recovery key. The secret half is returned once and never stored. */
+  /** What a removed device had: its work, its tabs, its services, and its say in who coordinates. */
+  dropDevice(id: string, now: number): void {
+    this.db.prepare("UPDATE jobs SET state = 'cancelled' WHERE device_id = ? AND state = 'running'").run(id);
+    this.db.prepare("DELETE FROM leases WHERE device_id = ?").run(id);
+    returnSessions(this, id);
+    releaseServices(this, id, now);
+    this.setState(id, "removed");
+    this.db.prepare("DELETE FROM device_settings WHERE device_id = ?").run(id);
+    this.db.prepare("DELETE FROM device_commands WHERE device_id = ?").run(id);
+    this.db.prepare("DELETE FROM role_grants WHERE device_id = ?").run(id);
+    if (this.meta("standby") === id) {
+      this.setMeta("standby", "");
+      setLogging(this, false);
+    }
+  }
+
   addRecoveryKey(publicKey: string, now: number): void {
     this.db.prepare("INSERT OR IGNORE INTO recovery_keys (public_key, created_at) VALUES (?, ?)").run(publicKey, now);
   }

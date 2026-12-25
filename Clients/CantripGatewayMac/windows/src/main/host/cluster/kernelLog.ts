@@ -29,15 +29,6 @@ function all(k: ClusterKernel, sql: string, ...args: Cell[]): Row[] {
   return k.db.prepare(sql).all(...args) as Row[];
 }
 
-function meta(k: ClusterKernel, key: string): string | null {
-  const row = all(k, "SELECT value FROM meta WHERE key = ?", key)[0];
-  return row ? String(row.value) : null;
-}
-
-function setMeta(k: ClusterKernel, key: string, value: string): void {
-  k.db.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
-}
-
 function tables(k: ClusterKernel): Map<string, Array<{ name: string; key: boolean }>> {
   const out = new Map<string, Array<{ name: string; key: boolean }>>();
   for (const t of COPIED_TABLES) {
@@ -48,7 +39,7 @@ function tables(k: ClusterKernel): Map<string, Array<{ name: string; key: boolea
 }
 
 /** One step, also inside a larger one. */
-function step<T>(k: ClusterKernel, body: () => T): T {
+export function step<T>(k: ClusterKernel, body: () => T): T {
   k.db.exec("SAVEPOINT step");
   try {
     const value = body();
@@ -61,7 +52,7 @@ function step<T>(k: ClusterKernel, body: () => T): T {
 }
 
 export function isLogging(k: ClusterKernel): boolean {
-  return meta(k, "local.log") !== null;
+  return k.meta("local.log") !== null;
 }
 
 /** Starts the log when the first copy is wanted, stops it with the last. */
@@ -83,14 +74,14 @@ export function setLogging(k: ClusterKernel, on: boolean): void {
         CREATE TRIGGER log_${table}_del AFTER DELETE ON ${table} WHEN ${shared("OLD")} ${write("del", object("OLD", columns.filter((c) => c.key)))}
       `);
     }
-    if (on) return setMeta(k, "local.log", randomUUID());
+    if (on) return k.setMeta("local.log", randomUUID());
     k.db.exec("DROP TABLE IF EXISTS kernel_log; DELETE FROM meta WHERE key = 'local.log'");
   });
 }
 
 /** Where the log is now; null while nobody keeps a copy. */
 export function logHead(k: ClusterKernel): KernelPosition | null {
-  const log = meta(k, "local.log");
+  const log = k.meta("local.log");
   if (!log) return null;
   // From SQLite's own counter: the rows themselves are pruned.
   return { log, seq: Number(all(k, "SELECT seq FROM sqlite_sequence WHERE name = 'kernel_log'")[0]?.seq ?? 0) };
@@ -98,10 +89,15 @@ export function logHead(k: ClusterKernel): KernelPosition | null {
 
 const oldest = (k: ClusterKernel) => Number(all(k, "SELECT MIN(seq) AS n FROM kernel_log")[0]?.n ?? 0);
 
+/** Also while the other device is away: it gets everything again when it comes back. */
+export function pruneLog(k: ClusterKernel): void {
+  const head = logHead(k);
+  if (head && head.seq - oldest(k) > 2 * LOG_KEPT) k.db.prepare("DELETE FROM kernel_log WHERE seq <= ?").run(head.seq - LOG_KEPT);
+}
+
 /** Everything after `position`; the whole kernel when that can't be told. Null without a log. */
 export function kernelCopy(k: ClusterKernel, position: KernelPosition | null): KernelCopy | null {
-  const now = logHead(k);
-  if (now && now.seq - oldest(k) > 2 * LOG_KEPT) k.db.prepare("DELETE FROM kernel_log WHERE seq <= ?").run(now.seq - LOG_KEPT);
+  pruneLog(k);
   return step(k, () => {
     const head = logHead(k);
     if (!head) return null;
@@ -117,8 +113,8 @@ export function kernelCopy(k: ClusterKernel, position: KernelPosition | null): K
 
 /** What this copy has. Null before the first one arrived. */
 export function copied(k: ClusterKernel): KernelPosition | null {
-  const log = meta(k, "local.copy.log");
-  return log ? { log, seq: Number(meta(k, "local.copy.seq") ?? 0) } : null;
+  const log = k.meta("local.copy.log");
+  return log ? { log, seq: Number(k.meta("local.copy.seq") ?? 0) } : null;
 }
 
 /** Takes over what `kernelCopy` gave, as one step: whole transactions of the coordinator's, never a part. */
@@ -151,8 +147,8 @@ export function applyCopy(k: ClusterKernel, body: KernelCopy): KernelPosition {
         if (keys.length) k.db.prepare(`DELETE FROM ${c.t} WHERE ${keys.map((x) => `${x.name} = ?`).join(" AND ")}`).run(...keys.map((x) => c.r[x.name] ?? null));
       }
     }
-    setMeta(k, "local.copy.log", body.log);
-    setMeta(k, "local.copy.seq", String(body.seq));
+    k.setMeta("local.copy.log", body.log);
+    k.setMeta("local.copy.seq", String(body.seq));
     return { log: body.log, seq: body.seq };
   });
 }

@@ -1278,6 +1278,11 @@ def existing_suites(swift: Optional[dict], make_check: Optional[dict],
               "a copy of the coordinator's kernel equals it after 600 random changes made through two connections, and "
               "nothing is written without a copy; heartbeats, join codes and commands are never copied; a part of a "
               "batch or another coordinator's log is refused whole; the Windows host's copies read the same"),
+        suite("suite-cluster-standby", ["ClusterStandbyXCTests"],
+              "a standby's copy becomes the kernel only by an owner's signed approval for that device and epoch, whole or "
+              "not at all, with removals the copy missed; a device follows only a coordinator an owner let in, with a "
+              "higher (epoch, ID); a role grows only with a fresh owner signature; two voters are refused; the Windows "
+              "host ends with the same rows and the same proof"),
         suite("suite-cluster-tab-rules", ["ClusterTabRulesXCTests"],
               "private tools pin a tab and ordinary ones don't, a benchmark's script counts under another program's "
               "name and an unreadable process list counts as one, a tool server's paths become this Mac's, a run this "
