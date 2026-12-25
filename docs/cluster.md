@@ -339,6 +339,7 @@ Limits:
 Docker. It is optional: no layout needs one. It holds its own device key, joins with the same
 signed approval, reports a probe (OS, architecture, CPU, RAM, disk, Docker) and its protocol in
 `/health`, follows cordon, drain and remove, and receives only secrets scoped to it.
+While the coordinator restarts it keeps running and asks again every two seconds.
 
 It is a **linux-member**: executor and storage roles only. Private data, signing, notarization,
 TestFlight, the simulator, Xcode, GUI sessions and AI sessions never go to it; the registry

@@ -751,6 +751,17 @@ CONTRACTS = [
         ("Clients/CantripGatewayMac/windows/src/main/host/server.ts", "(this.options.detectTailscale ?? detectTailscaleDNSName)()", "detectTailscaleDNSName()"),
     ),
     Contract(
+        "contract-linux-member-unreadable-reply-is-no-answer",
+        "the Linux member reads a check-in's reply inside the step whose failure means no answer, so an empty or cut-off one is asked again; the packaged program is run against such replies by its test",
+        [("Clients/CantripGatewayMac/windows/src/main/host/cluster/member.ts",
+          ["json = ((await res.json()) ?? {}) as typeof json;\n    } catch {\n      return stays() ? \"unreachable\" : \"not-member\";"]),
+         ("Clients/CantripGatewayMac/windows/tests/cluster-member.test.ts",
+          ["keeps running and asks again after an empty check-in reply and dropped connections"])],
+        ("Clients/CantripGatewayMac/windows/src/main/host/cluster/member.ts",
+         "json = ((await res.json()) ?? {}) as typeof json;\n    } catch {\n      return stays() ? \"unreachable\" : \"not-member\";\n    }",
+         "} catch {\n      return stays() ? \"unreachable\" : \"not-member\";\n    }\n    json = ((await res.json()) ?? {}) as typeof json;"),
+    ),
+    Contract(
         "contract-windows-hook-test-no-clock",
         "the Windows client's agy hook test gets its six answers from the installed helper inside the test process, and its one real process start has no time limit; the hook engine test and the checkpointed turns, which start several real processes in a row, end by each step's own limit",
         [("Clients/CantripGatewayMac/windows/tests/host-policy-hooks.test.ts", ["compileFunction(readFileSync(helperPath, \"utf8\")", "and hard policy precedence\", { timeout: 0 }, async () => {", "const runHelper = (env: Record<string, string>, payload: unknown) => runHelperHere(installed.helperPath, env, payload);", "{ timeout: 0 }, async () => {"]),

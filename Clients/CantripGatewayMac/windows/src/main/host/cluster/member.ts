@@ -184,12 +184,14 @@ export class MemberAgent {
     const body = JSON.stringify({ probe: this.lastProbe });
     if (!stays()) return "not-member"; // Signing would make a new key.
     let res: { status: number; json(): Promise<unknown> };
+    let json: Partial<Membership> & { code?: string };
     try {
       res = await this.http(`${trimSlash(m.address)}${path}`, { method: "POST", headers: await this.signedHeaders(m.deviceId, "POST", path, body), body });
+      // Empty or cut off while the coordinator restarts: no answer, so the next heartbeat asks again.
+      json = ((await res.json()) ?? {}) as typeof json;
     } catch {
       return stays() ? "unreachable" : "not-member";
     }
-    const json = (await res.json()) as Partial<Membership> & { code?: string };
     if (!stays()) return "not-member";
     if (res.status === 401 && json.code === "revoked") {
       this.eraseClusterMaterial();

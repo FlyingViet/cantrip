@@ -1,10 +1,13 @@
 // End to end over real HTTP: a Linux member joins the Windows host with one request
 // and one signed approval, reports its probe, receives only its scoped secrets,
 // drains, and is removed. Also the single-device side: no cluster file, no port.
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { WindowsHostServer } from "../src/main/host/server";
 import type { SecretBox } from "../src/main/store";
 import { HostMember } from "../src/main/host/cluster/hostMember";
@@ -226,4 +229,76 @@ it("a device that leaves before its heartbeat is sent sends nothing and makes no
   m.seen.onProbe = () => m.agent.eraseClusterMaterial();
   expect(await m.beat()).toBe("not-member");
   expect([m.seen.sent, existsSync(m.agent.keyPath)]).toEqual([[], false]);
+});
+
+describe.each(["member", "linux-member"] as const)("a %s whose check-in gets no usable answer", (tier) => {
+  const good = { status: 200, json: { epoch: 2, state: "ready", settingsRevision: 0, settings: [] } };
+  const parsed = (text: string) => async () => JSON.parse(text) as unknown;
+  const failures: Array<[string, Fetch]> = [
+    ["an empty reply", async () => ({ status: 200, json: parsed("") })],
+    ["an empty error from the proxy in front of it", async () => ({ status: 502, json: parsed("") })],
+    ["a reply cut off halfway", async () => ({ status: 200, json: parsed('{"epoch":2,"sta') })],
+    ["a connection that drops", async () => Promise.reject(new TypeError("fetch failed"))],
+  ];
+
+  it.each(failures)("keeps its membership and asks again: %s", async (_, broken) => {
+    const m = await heartbeating(tier, () => undefined, good);
+    const working = (m.agent as unknown as { http: Fetch }).http;
+    Object.assign(m.agent, { http: broken });
+    expect(await m.beat()).toBe("unreachable");
+    expect(m.agent.membership()).toEqual(m.membership);
+    Object.assign(m.agent, { http: working });
+    expect(await m.beat()).toBe("ok");
+    expect(m.agent.membership()?.epoch).toBe(2);
+  });
+});
+
+describe("the packaged cantrip-member", () => {
+  const dir = mkdtempSync(join(tmpdir(), "cantrip-member-bundle-"));
+  const program = join(dir, "cantrip-member.cjs");
+  beforeAll(() => {
+    execFileSync(process.execPath, ["scripts/build-member.mjs", dir], { cwd: join(__dirname, "..") });
+  });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("keeps running and asks again after an empty check-in reply and dropped connections", async () => {
+    await cryptoReady();
+    const state = mkdtempSync(join(tmpdir(), "cantrip-member-run-"));
+    cleanups.push(() => rmSync(state, { recursive: true, force: true }));
+    const answers: Array<(res: ServerResponse) => void> = [
+      (res) => res.writeHead(200, { "content-length": 0 }).end(),
+      (res) => {
+        res.writeHead(200, { "content-type": "application/json", "content-length": 100 });
+        res.write('{"epoch":', () => res.destroy());
+      },
+      (res) => res.destroy(),
+    ];
+    let asked = 0;
+    const coordinator = createServer((req, res) => {
+      req.resume().on("end", () => {
+        const answer = answers[asked++];
+        if (answer) answer(res);
+        else res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ epoch: 7, state: "ready" }));
+      });
+    });
+    await new Promise<void>((r) => coordinator.listen(0, "127.0.0.1", r));
+    cleanups.push(() => void coordinator.close());
+    const address = `http://127.0.0.1:${(coordinator.address() as AddressInfo).port}`;
+    const membership: Membership = { address, clusterId: "one", deviceId: "nas", roles: ["executor"], tier: "linux-member", epoch: 1, revoked: [], members: [], state: "ready", secrets: [], seen: {}, lastHeartbeat: 0 };
+    fileKeyStore(join(state, "device-key.json")).save(generateDeviceKey());
+    writeFileSync(join(state, "membership.json"), JSON.stringify(membership));
+
+    const child = spawn(process.execPath, [program, "run"], { env: { ...process.env, CANTRIP_MEMBER_DIR: state, CANTRIP_MEMBER_PORT: "0" } });
+    let output = "";
+    child.stdout.on("data", (d) => (output += d));
+    child.stderr.on("data", (d) => (output += d));
+    cleanups.push(() => void child.kill("SIGKILL"));
+    const epoch = () => (JSON.parse(readFileSync(join(state, "membership.json"), "utf8")) as Membership).epoch;
+    await vi.waitFor(() => {
+      if (child.exitCode === null) expect(epoch(), output).toBe(7);
+    }, { timeout: 25_000, interval: 100 });
+    expect(child.exitCode, output).toBeNull();
+    expect(asked).toBeGreaterThan(answers.length);
+    expect([...output.matchAll(/ state (\S+)/g)].map((m) => m[1])).toEqual(["unreachable", "ready"]);
+  });
 });
