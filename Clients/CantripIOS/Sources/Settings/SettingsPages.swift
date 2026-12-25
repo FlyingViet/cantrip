@@ -493,7 +493,7 @@ struct SettingsDevicesPage: View {
 
     private var leading: AnyView? {
         // The device that has the settings is gone: this comes before anything it said.
-        if let takeover = remote.clusterTakeover { return AnyView(Section { ClusterTakeoverNotice(remote: remote, takeover: takeover) }) }
+        if let takeover = remote.takeoverShown { return AnyView(Section { ClusterTakeoverNotice(remote: remote, takeover: takeover) }) }
         guard let store = macSettings, store.manifest?.cluster != nil || !joinRequests.isEmpty else { return nil }
         return AnyView(ClusterRequestSections(store: store, sections: joinRequests))
     }

@@ -11,18 +11,20 @@ struct ClusterTakeoverNotice: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) { words.fixedSize(horizontal: false, vertical: true); Spacer(minLength: 0); button }
-            VStack(alignment: .leading, spacing: 8) { words; button }
+            HStack(spacing: 12) { words.fixedSize(horizontal: false, vertical: true); Spacer(minLength: 0); button.fixedSize() }
+            VStack(alignment: .leading, spacing: 8) { words; button.fixedSize(horizontal: false, vertical: true) } // wraps at the largest text
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .task { approves = key.approver(name: "") != nil }
+        .onChange(of: asking) { remote.takeoverOpen = asking } // Keeps this notice, and so the sheet, when the offer ends meanwhile.
+        .onDisappear { if asking != nil { remote.takeoverOpen = nil } }
         .sheet(item: $asking) { ClusterTakeoverSheet(remote: remote, takeover: $0, key: key) }
     }
 
     private var words: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("\(takeover.fromName) doesn't answer").font(.subheadline.weight(.semibold))
-            Text(Self.detail(takeover, approves: approves ?? true)).font(.caption).foregroundStyle(.secondary)
+            Text("\(takeover.fromName) isn't answering").font(.subheadline.weight(.semibold))
+            Text(Self.detail(takeover, approves: approves ?? true)).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("cluster.takeover")
@@ -32,20 +34,21 @@ struct ClusterTakeoverNotice: View {
         if approves != false {
             Button("Take Over…") { asking = takeover }
                 .buttonStyle(.bordered)
-                .fixedSize()
+                .buttonBorderShape(.roundedRectangle(radius: 12))
+                .controlSize(.large)
                 .accessibilityIdentifier("cluster.takeover.open")
         }
     }
 
     static func detail(_ takeover: CantripClusterTakeover, approves: Bool) -> String {
-        approves ? "\(takeover.name) has a copy and can go on in its place."
-            : "\(takeover.name) can go on in its place. Let it on a device that approves, or run there: cantrip cluster promote"
+        approves ? "\(takeover.name) has a copy and can take over."
+            : "\(takeover.name) can take over, but this device isn't set up to approve it. Use a device that is, or run this in Terminal on \(takeover.name):\ncantrip cluster promote"
     }
 }
 
 /// What happens, then Face ID or Touch ID. The signature covers exactly this change, for five minutes.
 struct ClusterTakeoverSheet: View {
-    let remote: CantripRemoteModel
+    @ObservedObject var remote: CantripRemoteModel
     let takeover: CantripClusterTakeover
     var key = ClusterApprovalKey()
     @Environment(\.dismiss) private var dismiss
@@ -61,11 +64,16 @@ struct ClusterTakeoverSheet: View {
             Form {
                 Section {
                     LabeledContent("Takes over", value: takeover.name)
-                    LabeledContent("Doesn't answer", value: takeover.fromName)
+                    LabeledContent("Isn't answering", value: takeover.fromName)
                 } header: {
                     Text(copy.title).font(.headline).foregroundStyle(Color.primary).textCase(nil)
-                } footer: {
-                    Text(copy.detail)
+                }
+                Section {
+                    if let over = Self.over(takeover, offer: remote.clusterTakeover, working: working, follows: remote.followedDevice) {
+                        Text(over).accessibilityIdentifier("cluster.takeover.over")
+                    } else {
+                        Text(copy.detail)
+                    }
                 }
                 Section {
                     Button(action: approve) {
@@ -75,12 +83,11 @@ struct ClusterTakeoverSheet: View {
                         }
                         .frame(maxWidth: .infinity, minHeight: 32)
                     }
-                    .disabled(working)
+                    .disabled(working || Self.over(takeover, offer: remote.clusterTakeover, working: working, follows: remote.followedDevice) != nil)
                     .accessibilityIdentifier("cluster.takeover.confirm")
                     if let error {
-                        Label(error, systemImage: "exclamationmark.triangle")
+                        Label { Text(error) } icon: { Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange) }
                             .font(.callout)
-                            .foregroundStyle(.orange)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("cluster.takeover.error")
                     }
@@ -97,6 +104,11 @@ struct ClusterTakeoverSheet: View {
         #if os(macOS)
         .frame(minWidth: 440, minHeight: 320)
         #endif
+    }
+
+    /// The offer ended while the sheet was open: the device is back, or another one was let take over.
+    static func over(_ takeover: CantripClusterTakeover, offer: CantripClusterTakeover?, working: Bool, follows: String?) -> String? {
+        working || offer == takeover ? nil : "\(follows ?? takeover.fromName) is answering now, so there's nothing to take over. Nothing was changed here."
     }
 
     private func approve() {
@@ -116,6 +128,8 @@ struct ClusterTakeoverSheet: View {
 }
 
 #Preview("Takeover sheet") {
-    ClusterTakeoverSheet(remote: CantripRemoteModel(), takeover: .init(id: "desk-b", name: "Studio", from: "desk-a", fromName: "Mac mini"))
+    let remote = CantripRemoteModel(), takeover = CantripClusterTakeover(id: "desk-b", name: "Studio", from: "desk-a", fromName: "Mac mini")
+    let _ = remote.clusterTakeover = takeover
+    ClusterTakeoverSheet(remote: remote, takeover: takeover)
 }
 #endif

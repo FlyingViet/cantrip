@@ -356,6 +356,9 @@ final class CantripRemoteModel: ObservableObject {
     @Published var followedDevice: String?
     /// The device in use is gone, and this one could take its place if the owner says so.
     @Published var clusterTakeover: CantripClusterTakeover?
+    /// The one whose sheet is open: its notice stays until that closes.
+    @Published var takeoverOpen: CantripClusterTakeover?
+    var takeoverShown: CantripClusterTakeover? { takeoverOpen ?? clusterTakeover }
     @Published var selectedServerID: UUID?
     @Published var notificationStatus: String?
     @Published var isUpdatingNotifications = false

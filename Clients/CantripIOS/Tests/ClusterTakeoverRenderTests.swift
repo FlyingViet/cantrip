@@ -32,21 +32,42 @@ final class ClusterTakeoverRenderTests: XCTestCase {
         window.layoutIfNeeded()
         try look(window)
     }
-    private func labels(_ root: NSObject) -> [String] {
-        let here = [root.accessibilityLabel].compactMap { $0 }
-        let inside = (root.accessibilityElements ?? []).compactMap { $0 as? NSObject } + ((root as? UIView)?.subviews ?? [])
-        return here + inside.flatMap(labels)
+    /// Pixels in the notice's one colour, the button's: its words are grey. (A hosted view in a unit test has no accessibility tree to read.)
+    private func green(_ window: UIWindow) throws -> Int {
+        let format = UIGraphicsImageRendererFormat()
+        (format.scale, format.preferredRange) = (1, .standard)
+        let image = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
+        let drawn = try XCTUnwrap(image.cgImage), (width, height) = (drawn.width, drawn.height)
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        try bytes.withUnsafeMutableBytes { buffer in
+            let context = try XCTUnwrap(CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(drawn, in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
+        return stride(from: 0, to: bytes.count, by: 4).filter { Int(bytes[$0 + 1]) - max(Int(bytes[$0]), Int(bytes[$0 + 2])) > 40 }.count
     }
 
     func testOnlyADeviceThatApprovesGetsTheButton() async throws {
         for approves in [true, false] {
-            try await shown(try notice(approves: approves).padding()) { window in
-                let said = labels(window)
-                XCTAssertTrue(said.contains { $0.contains("Mac mini doesn't answer") }, "\(said)")
-                XCTAssertEqual(said.contains { $0.contains("Take Over") }, approves, "\(said)")
-                XCTAssertEqual(said.contains { $0.contains("cantrip cluster promote") }, !approves, "\(said)")
+            try await shown(try notice(approves: approves).padding().tint(Color(red: 0, green: 0.7, blue: 0))) { window in
+                let pixels = try green(window)
+                if approves { XCTAssertGreaterThan(pixels, 100) } else { XCTAssertEqual(pixels, 0) }
             }
         }
+        XCTAssertFalse(ClusterTakeoverNotice.detail(Self.takeover, approves: true).contains("cantrip cluster promote"))
+        XCTAssertTrue(ClusterTakeoverNotice.detail(Self.takeover, approves: false).contains("cantrip cluster promote"))
+    }
+
+    func testAnOpenSheetSaysWhyItIsNoLongerNeeded() {
+        let t = Self.takeover, remote = CantripRemoteModel()
+        XCTAssertNil(ClusterTakeoverSheet.over(t, offer: t, working: false, follows: nil))
+        XCTAssertNil(ClusterTakeoverSheet.over(t, offer: nil, working: true, follows: nil), "its own approval ends the offer too")
+        XCTAssertTrue(ClusterTakeoverSheet.over(t, offer: nil, working: false, follows: nil)?.hasPrefix("Mac mini is answering") == true)
+        XCTAssertTrue(ClusterTakeoverSheet.over(t, offer: nil, working: false, follows: "Studio")?.hasPrefix("Studio is answering") == true)
+        (remote.clusterTakeover, remote.takeoverOpen) = (nil, t)
+        XCTAssertEqual(remote.takeoverShown, t, "the notice that holds the sheet stays")
+        remote.takeoverOpen = nil
+        XCTAssertNil(remote.takeoverShown)
     }
 
     func testTheNoticeWrapsAtTheLargestText() throws {
@@ -55,6 +76,7 @@ final class ClusterTakeoverRenderTests: XCTestCase {
         }
         let plain = try size(361, .large), large = try size(288, .accessibility5)
         XCTAssertLessThan(plain.height, 130)
+        XCTAssertGreaterThanOrEqual(plain.height, 44, "the button is at least 44 pt tall")
         XCTAssertLessThanOrEqual(large.width, 288.5)
         XCTAssertGreaterThan(large.height, plain.height * 2)
     }
@@ -73,7 +95,9 @@ final class ClusterTakeoverRenderTests: XCTestCase {
                 add(attachment)
             }
         }
-        let sheet = ClusterTakeoverSheet(remote: CantripRemoteModel(), takeover: Self.takeover, key: try key(approves: true))
+        let remote = CantripRemoteModel()
+        remote.clusterTakeover = Self.takeover
+        let sheet = ClusterTakeoverSheet(remote: remote, takeover: Self.takeover, key: try key(approves: true))
         func form(_ approves: Bool) throws -> some View { Form { try! notice(approves: approves) }.formStyle(.grouped) }
         try await keep("notice", try form(true), height: 220)
         try await keep("notice-no-key", try form(false), height: 220, style: .dark)
@@ -82,5 +106,6 @@ final class ClusterTakeoverRenderTests: XCTestCase {
         try await keep("sheet-dark", sheet, style: .dark)
         try await keep("sheet-large", sheet, width: 320, height: 1100, size: .accessibility5)
         try await keep("sheet-wide", sheet, width: 744, height: 640)
+        try await keep("sheet-over", ClusterTakeoverSheet(remote: CantripRemoteModel(), takeover: Self.takeover, key: try key(approves: true)))
     }
 }
