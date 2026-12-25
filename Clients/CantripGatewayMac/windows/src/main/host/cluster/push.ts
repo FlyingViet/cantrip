@@ -10,7 +10,9 @@ import type { ClusterKernel } from "./kernel";
 import { successors } from "./standby";
 
 export const PUSH_SECRET = "cantrip.apns";
-/** An app names itself when it asks for alerts; Apple refuses an app that the key isn't for. */
+/** What the owner reads about a secret that a removed device could open. */
+export const secretLabel = (name: string): string => (name === PUSH_SECRET ? "Apple's push key (revoke it at developer.apple.com under Keys, then set up a new one)" : name);
+/** The shape only: which apps may get alerts comes sealed with Apple's key (`topics`), since that key works for every app of its team. */
 const APP_ID = /^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+){2,7}$/;
 const KEEP_MS = 60 * 60_000;
 /** Apple refuses a sign-in older than an hour, and one that changes more often than every 20 minutes. */
@@ -35,6 +37,8 @@ export interface PushKey {
   keyID: string;
   teamID: string;
   privateKey: string;
+  /** The apps that the Mac it came from sends to. */
+  topics: string[];
 }
 
 export type PushAlert =
@@ -76,8 +80,8 @@ export function clientPush(k: ClusterKernel): Map<string, PushRegistration> {
 
 function pushKey(bytes: Uint8Array): PushKey | null {
   try {
-    const { keyID, teamID, privateKey } = JSON.parse(Buffer.from(bytes).toString("utf8")) as PushKey;
-    return [keyID, teamID].every((x) => /^[0-9A-Z]{10}$/.test(x)) && typeof privateKey === "string" ? { keyID, teamID, privateKey } : null;
+    const { keyID, teamID, privateKey, topics } = JSON.parse(Buffer.from(bytes).toString("utf8")) as PushKey;
+    return [keyID, teamID].every((x) => /^[0-9A-Z]{10}$/.test(x)) && typeof privateKey === "string" && Array.isArray(topics) ? { keyID, teamID, privateKey, topics: topics.filter((x) => typeof x === "string") } : null;
   } catch {
     return null;
   }
@@ -196,7 +200,9 @@ export class ClusterPush {
   register(client: string, to: PushRegistration | null): void {
     const c = this.coordinating();
     if (!c) throw new ClusterError("elsewhere", "Another device coordinates the cluster now. Try again in a moment.", 503);
-    if (to && !openPushKey(c.k, c.me)) throw new ClusterError("no-key", String(this.status().message), 503);
+    const key = to && openPushKey(c.k, c.me);
+    if (to && !key) throw new ClusterError("no-key", String(this.status().message), 503);
+    if (to && !key!.topics.includes(to.topic)) throw new ClusterError("bad-request", "This app doesn't get alerts from Cantrip.");
     setClientPush(c.k, client, to);
   }
 
@@ -259,7 +265,7 @@ export class ClusterPush {
   private async deliver(x: Delivery, now: number): Promise<boolean> {
     try {
       const c = this.coordinating(), to = c && clientPush(c.k).get(x.client), key = c && to && openPushKey(c.k, c.me);
-      if (!c || !to || !key || (x.alert.kind === "input" && x.alert.expiresAt * 1000 <= now)) return false;
+      if (!c || !to || !key?.topics.includes(to.topic) || (x.alert.kind === "input" && x.alert.expiresAt * 1000 <= now)) return false;
       const name = hashHex(JSON.stringify(key));
       if (this.signIn?.key !== name || now - this.signIn.at > SIGN_IN_MS) this.signIn = { key: name, value: pushSignIn(key, now), at: now };
       const answer = await this.post(pushRequest(x.id, x.alert, to, this.signIn.value, now, this.d.origin));
@@ -291,7 +297,12 @@ export class ClusterPush {
 
   private post(r: PushRequest): Promise<{ status: number; reason: string }> {
     if (this.session && (this.session.origin !== r.origin || this.session.to.closed || this.session.to.destroyed)) this.hangUp();
-    const to = (this.session ??= { origin: r.origin, to: connect(r.origin) }).to;
+    if (!this.session) {
+      this.session = { origin: r.origin, to: connect(r.origin) };
+      // Between two alerts nobody else listens, and an error without a listener would end Cantrip.
+      this.session.to.on("error", () => undefined);
+    }
+    const { to } = this.session;
     return new Promise((done, failed) => {
       const lost = (e: Error) => failed(e);
       to.once("error", lost);

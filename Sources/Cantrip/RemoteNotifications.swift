@@ -210,6 +210,7 @@ actor RemoteNotifications {
     private var badgeInputs: [UUID: (sessionID: UUID, askedAt: Date, topic: String)] = [:]
     /// Tells the cluster that Apple no longer knows a client's address.
     private var onInvalid: (@Sendable (_ client: String, _ deviceToken: String) -> Void)?
+    private var mayAlert: (@Sendable (_ client: String) -> Bool)?
 
     init(file: URL = CantripPaths.cache("notifications/state.json"),
          configuration: @escaping () throws -> RemotePushConfiguration = RemotePushConfiguration.load,
@@ -249,8 +250,11 @@ actor RemoteNotifications {
 
     /// Takes over the cluster's list of who hears from this Mac. `read` is asked here, so that a registration which
     /// arrives meanwhile counts; nil leaves everything as it is.
-    func adopt(_ read: @Sendable () -> RemoteClusterSubscribers?, onInvalid: @escaping @Sendable (_ client: String, _ deviceToken: String) -> Void) {
+    /// `mayAlert` is asked again before each alert: another device may coordinate by then, and send its own.
+    func adopt(_ read: @Sendable () -> RemoteClusterSubscribers?, mayAlert: @escaping @Sendable (_ client: String) -> Bool = { _ in true },
+               onInvalid: @escaping @Sendable (_ client: String, _ deviceToken: String) -> Void) {
         self.onInvalid = onInvalid
+        self.mayAlert = mayAlert
         guard let fingerprint, let list = read(), let now = try? load() else { return }
         var next = now
         next.subscribers.removeAll { s in s.client.map { list.clients.contains($0) && s.registration.mark != nil && list.registrations[$0] != s.registration } ?? false }
@@ -582,7 +586,10 @@ actor RemoteNotifications {
                 guard let subscriber = next.subscribers.first(where: { $0.revision == delivery.subscriberRevision }) else { continue }
                 var retry = false
                 var invalidToken = false
-                do {
+                if subscriber.registration.mark != nil, let client = subscriber.client, mayAlert?(client) == false {
+                    // Tried again like an alert Apple didn't take. By then this device leads again, or its list no longer has the client.
+                    retry = true
+                } else { do {
                     let config = try configuration()
                     let authorization = try tokens.value(for: config, now: now)
                     let request = try Self.request(deliveryID: delivery.id, completion: delivery.completion,
@@ -605,7 +612,7 @@ actor RemoteNotifications {
                 catch {
                     retry = true
                     report("Apple push delivery failed: \(error.localizedDescription)")
-                }
+                } }
                 guard !Task.isCancelled, generation == revision else { return }
                 // Registration/opt-out may have changed while the network request ran.
                 next = try load()

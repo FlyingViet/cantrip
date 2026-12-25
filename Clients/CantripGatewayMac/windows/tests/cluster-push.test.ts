@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { cryptoReady } from "../src/main/host/cluster/crypto";
 import { clientsOf } from "../src/main/host/cluster/clients";
-import { clientPush, PUSH_SECRET, pushRegistration } from "../src/main/host/cluster/push";
+import { clientPush, ClusterPush, PUSH_SECRET, pushRegistration } from "../src/main/host/cluster/push";
 import { loadOrCreate } from "../src/main/host/cluster/keyStore";
 import { normalizeToolAction } from "../src/main/host/backends";
 import { ClusterClient, type ClusterPairing } from "../src/main/clusterClient";
@@ -44,7 +44,7 @@ class Apple {
 const hosts: TestHost[] = [], apples: Apple[] = [];
 let apple: Apple;
 const pair = generateKeyPairSync("ec", { namedCurve: "P-256" });
-const KEY = { keyID: "TESTKEY123", teamID: "TESTTEAM12", privateKey: pair.privateKey.export({ format: "pem", type: "pkcs8" }) as string };
+const KEY = { keyID: "TESTKEY123", teamID: "TESTTEAM12", topics: ["com.example.agent", "com.example.agent.familiar"], privateKey: pair.privateKey.export({ format: "pem", type: "pkcs8" }) as string };
 const letters = (n: number) => String(n).repeat(64);
 
 async function host(name: string): Promise<TestHost> {
@@ -125,6 +125,7 @@ describe("alerts of a cluster", () => {
     expect((await phone.ask("/api/v1/notifications", "POST", phone.registration())).status).toBe(503);
     a.kernel.putSecret(PUSH_SECRET, Buffer.from(JSON.stringify(KEY)), { devices: ["desk-a"] }, me(a));
 
+    expect((await phone.ask("/api/v1/notifications", "POST", phone.registration({ topic: "com.example.another" }))).status, "another app of the key's team").toBe(400);
     await run(a, ["standby", "desk-b"], "desk-b");
     await until(() => readers(a).length === 2, "the key is sealed to the standby");
     expect(readers(a)).toEqual(["desk-a", "desk-b"]); // Not to desk-c, which can't take over.
@@ -191,6 +192,27 @@ describe("alerts of a cluster", () => {
     await new Promise((r) => setTimeout(r, 700));
     expect([apple.of(letters(4)).length, apple.of(letters(5)).length]).toEqual([1, sent]);
     expect([...clientPush(a.kernel).values()].map((r) => r.deviceToken)).toEqual([letters(5)]);
+
+    // Between two tries nobody waits for an answer. Apple hanging up then must not end Cantrip (an unheard error would).
+    apple.refuse.set(letters(5), [503, "ServiceUnavailable"]);
+    const push = new ClusterPush({ kernel: () => a.kernel, leads: () => true, key: () => me(a).key, origin: apple.origin, retryMs: 60 });
+    const before = apple.of(letters(5)).length;
+    push.tell({ kind: "completion", id: randomUUID().toUpperCase(), sessionID: randomUUID().toUpperCase(), title: "Tab", summary: "Done" });
+    const held = push as unknown as { working: boolean; session: { to: { destroy(e: Error): void } } | null };
+    await until(() => apple.of(letters(5)).length > before && !held.working, "the refused try");
+    held.session!.to.destroy(new Error("reset"));
+    apple.refuse.delete(letters(5));
+    const refused = apple.of(letters(5)).length;
+    await until(() => apple.of(letters(5)).length > refused, "a try over a new connection");
+    push.close();
+
+    // A device that could take over had Apple's key: removing it tells the owner what to replace, and where.
+    await run(a, ["standby", "desk-b"], "desk-b");
+    await until(() => readers(a).length === 2, "the key is sealed to the standby");
+    const io = a.cliIO({ prompt: async () => "desk-b" });
+    expect(await a.cli(["remove", "desk-b"], io)).toBe(0);
+    expect(io.lines.join("\n")).toContain("Rotate at their source: Apple's push key (revoke it at developer.apple.com under Keys, then set up a new one).");
+    await until(() => readers(a).length === 1, "the next copy is this device's alone");
 
     // Not for the shared token, nor for a registration that isn't one.
     const headers = { authorization: `Bearer ${a.server.token}`, "content-type": "application/json" };
