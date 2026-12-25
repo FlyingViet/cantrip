@@ -185,17 +185,7 @@ final class ClusterTabRulesXCTests: XCTestCase {
     // MARK: The relay
 
     private func ask(_ member: TestCluster.Member, _ relay: ClusterRelay, _ route: String, _ body: [String: Any], signer: TestCluster.Member? = nil) async throws -> (status: Int, json: [String: Any]) {
-        let m = try XCTUnwrap(member.agent.membership)
-        let agent = ClusterMember(host: (signer ?? member).host) { request in
-            await withCheckedContinuation { done in
-                relay.handle(method: request.httpMethod ?? "GET", path: request.url!.path,
-                             headers: Dictionary(uniqueKeysWithValues: (request.allHTTPHeaderFields ?? [:]).map { ($0.key.lowercased(), $0.value) }), body: request.httpBody ?? Data()) {
-                    done.resume(returning: ((try? JSONSerialization.data(withJSONObject: $0.body)) ?? Data(), $0.status))
-                }
-            }
-        }
-        let reply = try await agent.request(m.address, "POST", "/cluster/v1/\(route)", body: try JSONSerialization.data(withJSONObject: body), signedAs: m.deviceId)
-        return (reply.status, reply.json)
+        try await member.ask(relay, route, body, signer: signer)
     }
 
     func testTheRelayAnswersOnlyItsMemberAndTakesEachResultOnce() async throws {

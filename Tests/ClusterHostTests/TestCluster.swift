@@ -77,6 +77,22 @@ final class TestCluster {
         }
 
         var bundles: ClusterBundles { agent.local!.bundles }
+
+        /// A signed request to the coordinator's relay, by its real route.
+        @MainActor
+        func ask(_ relay: ClusterRelay, _ route: String, _ body: [String: Any], signer: Member? = nil) async throws -> (status: Int, json: [String: Any]) {
+            let m = try XCTUnwrap(agent.membership)
+            let agent = ClusterMember(host: (signer ?? self).host) { request in
+                await withCheckedContinuation { done in
+                    relay.handle(method: request.httpMethod ?? "GET", path: request.url!.path,
+                                 headers: Dictionary(uniqueKeysWithValues: (request.allHTTPHeaderFields ?? [:]).map { ($0.key.lowercased(), $0.value) }), body: request.httpBody ?? Data()) {
+                        done.resume(returning: ((try? JSONSerialization.data(withJSONObject: $0.body)) ?? Data(), $0.status))
+                    }
+                }
+            }
+            let reply = try await agent.request(m.address, "POST", "/cluster/v1/\(route)", body: try JSONSerialization.data(withJSONObject: body), signedAs: m.deviceId)
+            return (reply.status, reply.json)
+        }
     }
 
     init() {

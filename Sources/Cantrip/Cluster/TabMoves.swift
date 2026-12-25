@@ -490,10 +490,15 @@ final class TabMoves {
         do { try PrivateFile.write(data, to: placedFile) } catch { Log.write("cluster-move: couldn't save the list of placed tabs: \(error.localizedDescription)") }
     }
 
+    /// Whether what a device says about a tab counts: only while the tab is its own, under the newest epoch.
+    static func takes(_ id: UUID, from device: String, epoch: Int, _ host: ClusterHost) -> Bool {
+        host.withKernel { (try? $0.checkSession(id.uuidString, deviceId: device, epoch: epoch)) != nil } == true
+    }
+
     private func rows(_ device: String, _ rows: [(id: UUID, epoch: Int, row: [String: Any])]) {
         for var r in rows {
             r.row = TabPlacements.sound(r.row)
-            guard host.withKernel({ (try? $0.checkSession(r.id.uuidString, deviceId: device, epoch: r.epoch)) != nil }) == true, let old = TabPlacements.away(r.id) else { continue }
+            guard Self.takes(r.id, from: device, epoch: r.epoch, host), let old = TabPlacements.away(r.id) else { continue }
             TabPlacements.updateAway(r.id) { $0.row = TabPlacements.newer(r.row, than: $0.row); $0.online = true }
             // While a reply streams only its counters change; those needn't be on disk.
             if Self.shown(old.row) != Self.shown(r.row) || !old.online { listChanged() }

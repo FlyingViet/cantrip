@@ -2492,6 +2492,7 @@
         "Tests/ClusterHostTests/TwoDevices.swift",
         "Tests/ClusterHostTests/ClusterWorkspaceXCTests.swift",
         "Tests/ClusterHostTests/ClusterTabRulesXCTests.swift",
+        "Tests/ClusterHostTests/ClusterRecoveryTraceXCTests.swift",
         "Clients/CantripIOS/Tests/CantripTabSectionsTests.swift",
         "Scripts/mcp-copy-servers",
         "Sources/Cantrip/Cluster/AutoPlacement.swift",

@@ -225,6 +225,11 @@ enum TabShips {
         try? PrivateFile.read(Ship.self, from: folder(host, id.uuidString).appendingPathComponent("ship.json"))
     }
 
+    /// The copy a tab may go on from: the one its last device sent while the tab was its own.
+    static func load(_ id: UUID, of at: SessionPlacement, host: ClusterHost) -> Ship? {
+        load(id, host: host).flatMap { $0.epoch == at.epoch && $0.device == at.deviceId ? $0 : nil }
+    }
+
     /// Replaces the copy as one step.
     private static func keep(_ ship: Ship, _ tab: String, move: String, place: [String: Any]? = nil, _ host: ClusterHost) throws {
         let fm = FileManager.default, to = folder(host, tab), new = to.appendingPathExtension("new")

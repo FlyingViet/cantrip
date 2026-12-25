@@ -49,7 +49,7 @@ extension TabMoves {
     func takeOver(_ id: UUID, _ at: SessionPlacement, me: String, from: String, name: String, move: String) async throws {
         let key = id.uuidString, row = TabPlacements.away(id)?.row ?? [:], began = Date()
         if let pinned = row["devicePin"] as? String { throw ClusterError(code: "pinned", message: "\(from) is offline. \(pinned)", status: 409) }
-        guard let ship = TabShips.load(id, host: host), ship.epoch == at.epoch, ship.device == at.deviceId else {
+        guard let ship = TabShips.load(id, of: at, host: host) else {
             throw ClusterError(code: "no-copy", message: "\(from) is offline and this Mac has no copy of the tab's work, so it waits for \(from).", status: 409)
         }
         note(id, "moving", name, "Going on from the last copy")

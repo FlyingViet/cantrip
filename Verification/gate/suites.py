@@ -34,7 +34,7 @@ SWIFT_FILTER = "|".join([
     "MainThreadWorkXCTests", "GatesApprovalXCTests", "GateBusyLimitXCTests", "GatePackageClonesXCTests", "SavedTabCommandsXCTests", "TranscriptSaveXCTests", "RemoteSnapshotPublishXCTests",
     "TabModelCLIXCTests", "TabChecksXCTests",
     "TurnContractConformanceXCTests", "BackendCheckpointConformanceXCTests", "ReplyCheckpointsXCTests",
-    "ClusterParityXCTests", "ClusterKernelXCTests", "ClusterKernelLogXCTests", "ClusterStandbyXCTests", "ClusterStandbyTwoDevicesXCTests", "ClusterStoreXCTests", "ClusterStoreSimulationXCTests", "ClusterTraceXCTests", "ClusterVotersXCTests", "ClusterVotersTwoDevicesXCTests", "ClusterClientsXCTests", "ClusterClientKeysXCTests", "ClusterClientsTwoDevicesXCTests", "ClusterTakeoverXCTests", "RemoteLANTokenXCTests", "RemoteLANClientKeysXCTests", "ClusterHostXCTests",
+    "ClusterParityXCTests", "ClusterKernelXCTests", "ClusterKernelLogXCTests", "ClusterStandbyXCTests", "ClusterStandbyTwoDevicesXCTests", "ClusterStoreXCTests", "ClusterStoreSimulationXCTests", "ClusterTraceXCTests", "ClusterRecoveryTraceXCTests", "ClusterVotersXCTests", "ClusterVotersTwoDevicesXCTests", "ClusterClientsXCTests", "ClusterClientKeysXCTests", "ClusterClientsTwoDevicesXCTests", "ClusterTakeoverXCTests", "RemoteLANTokenXCTests", "RemoteLANClientKeysXCTests", "ClusterHostXCTests",
     "MainThreadWatchXCTests", "ProcessRunnerInputXCTests",
     "ClusterDevicesPageXCTests", "ClusterSettingsXCTests", "SingleDeviceSettingsParityXCTests",
     "VoiceDisplayXCTests", "VoiceDisplayRelayXCTests", "AnswerDisplayXCTests", "VoiceFoodXCTests", "NearMeTextXCTests", "UberEatsCardAddressXCTests",
@@ -55,7 +55,7 @@ TRACE_FILES = ("limit_classification.json", "replay_window.json", "sse_traces.js
                "familiar_approvals.json", "space_publishing.json", "host_command_caller.json", "handoff_proved_later.json", "cluster_join.json", "context_checkpoints.json",
                "turn_contract.json", "model_scoped_limits.json", "reply_checkpoints.json", "backend_contract.json",
                "harmless_commands.json", "spending_commands.json",
-               "message_reads.json", "message_sends.json", "push_scans.json", "lease_traces.json", "standby_traces.json")
+               "message_reads.json", "message_sends.json", "push_scans.json", "lease_traces.json", "standby_traces.json", "recovery_traces.json")
 
 
 @dataclass

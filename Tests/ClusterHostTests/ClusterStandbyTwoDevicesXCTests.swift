@@ -136,7 +136,15 @@ final class ClusterStandbyTwoDevicesXCTests: TwoDevicesTestCase {
 
         // Now the other way round, and for real: desk-b loses power.
         try await wait("the tab's copy here", seconds: 60) { FileManager.default.fileExists(atPath: self.host.folder.appendingPathComponent("standby/\(tab.id.uuidString)/ship.json").path) }
+        // A turn that runs here meanwhile isn't touched by the loss or the promotion (item 4).
+        let mine = try device.tab(in: try repository("runs-here")), file6 = (mine.workdir ?? "") + "/steps.txt"
+        func steps() -> [String] { ((try? String(contentsOfFile: file6, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init) }
+        Self.shared!.limit(2, on: "a")
+        defer { Self.shared!.limit(nil, on: "a") }
+        mine.submit("Do the six steps inside for runs-here")
+        try await wait("two steps here") { steps().count == 2 }
         Self.shared!.kill()
+        Self.shared!.limit(4, on: "a")
         let copy = ClusterSettings.member.copy
         var p = try copy.promotion(signerId: me, now: ClusterSettings.now())
         p.signature = try host.sign(ClusterText.promotion(p))
@@ -144,6 +152,12 @@ final class ClusterStandbyTwoDevicesXCTests: TwoDevicesTestCase {
         ClusterSettings.member.reload()
         ClusterSettings.refresh()
         XCTAssertEqual(host.withKernel { $0.coordinatorEpoch }, 3)
+        try await wait("two more steps, across the promotion") { steps().count == 4 }
+        XCTAssertTrue(mine.isStreaming, "still the same turn")
+        Self.shared!.limit(nil, on: "a")
+        try await wait("the end of that turn") { !mine.isStreaming }
+        XCTAssertEqual(steps(), (1...6).map { "step \($0)" }, "each step once")
+        XCTAssertEqual(ScriptedBackend.prompts(dir.appendingPathComponent("a/prompts.jsonl")).filter { "\($0["prompt"] ?? "")\($0["user"] ?? "")".contains("runs-here") }.count, 1, "not started again")
         try await wait("the tab back here", seconds: 60) { self.device.manager.sessions.contains { $0.id == tab.id } }
         XCTAssertTrue(device.manager.sessions.first { $0.id == tab.id }!.messages.contains { $0.text.contains("remember standby") }, "with its conversation")
         let sent = alerts("a").count

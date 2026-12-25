@@ -160,6 +160,8 @@ TRACE_OBLIGATIONS = [
      "CoordinatorSeat, KernelStore and StoreCommitter under random faults"),
     ("trace-cluster-standby", "standby_traces.json", "StandbyPromotion",
      "ClusterKernel copies, promotions, step-downs and leader claims of a pair"),
+    ("trace-cluster-recovery", "recovery_traces.json", "SessionOwnership",
+     "ClusterRelay routes, TabShips, OutsideActions records and ClusterKernel.recoverSession while devices are lost"),
 ]
 
 
